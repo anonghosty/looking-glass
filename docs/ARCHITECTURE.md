@@ -260,6 +260,12 @@ These risks are known and accepted, or left to the operator. They are listed her
     backup made before this release also brings no notice. That person could read the accounts and `.env` anyway,
     so the notice is a tripwire for mistakes and careless access, not a defence against an intruder on the server.
     The codes protect the pages; they do not protect the server.
+- **The sign-in and password reset pages do not tell which names are accounts.** After a wrong password or code the
+  name box comes back empty for every name, with the same message, so trying a name tells nothing about it.
+  Informational, very low risk even before: a name alone gives no password, code, access or data, a sign-in name is
+  not an e-mail address (nothing to phish), the reset does not use e-mail (the authenticator code and recovery code,
+  or an administrator's approval and the authenticator), and signing in still needs the password and the
+  authenticator code or passkey, with lockouts after repeated failures.
 - **What a connector sends is then protected by the receiving platform.** It goes to the CSIRT's own OpenCTI or MISP
   with its TLP and, in MISP, shared with your organisation only and never published; who can read it there is that
   platform's to decide. Whoever can read `.env` (`CONNECTOR_KEY_SECRET`) can decrypt the stored connector keys.

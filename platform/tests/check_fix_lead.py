@@ -93,8 +93,8 @@ ok("signing out needs the session's own CSRF token, compared in constant time (b
    'request.form.get("csrf_token"' in lo and "hmac.compare_digest(" in lo and 'live.get("csrf")' in lo)
 
 fg = s.split('return page("forgot.html", 401, mode=mode, username=', 1)[-1][:60]
-ok("a failed password reset fills the typed name back in only when it is an account (a password typed there never returns)",
-   fg.startswith("name if is_account(name) else"))
+ok("a failed password reset leaves the name box empty for every name (filled for accounts only, it told which names are "
+   "accounts: security review 2026-11-28; a password typed there never returns)", fg.startswith('"",'))
 
 print("An advisory preview's watermark shows on both looks (combo_pdf.py; the user, 2026-11-27: gone on white pages)")
 try:

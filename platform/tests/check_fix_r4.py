@@ -426,8 +426,8 @@ try:
        and SECRET not in r.get_data(as_text=True), str(r.status_code))
     throttle.fail.clear()
     r = A.app.test_client().post("/login", data={"username": "r4-known", "password": "wrong"}, headers=HD)
-    ok("…an account's name is filled in again, as before", r.status_code == 401 and 'value="r4-known"' in r.get_data(as_text=True),
-       str(r.status_code))
+    ok("…an account's name is not filled in again either: the same empty box as for any name (2026-11-28)",
+       r.status_code == 401 and 'value="r4-known"' not in r.get_data(as_text=True), str(r.status_code))
     throttle.fail.clear()
 
     print("r4-3c: a damaged people-codes key, signed in")

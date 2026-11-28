@@ -5,6 +5,16 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
 [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update an installation, follow
 [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-11-28 (2)
+### Security
+- **Informational, very low risk: the sign-in and password reset pages no longer tell which names are accounts.**
+  After a wrong password the name box comes back empty for every name; before, it was filled in only when the name was
+  an account, so one try told anyone whether a name exists. That one fact was all it gave away: no password, no code,
+  no access and no data. A sign-in name is not an e-mail address, so there is nothing to phish, and the password reset
+  does not use e-mail at all: it needs the person's authenticator code and recovery code, or an administrator's
+  approval and the authenticator. Signing in still needs the password and the authenticator code or passkey. No action
+  is needed beyond the usual update.
+
 ## 2026-11-28
 ### Security
 - **A password typed into the name box no longer reaches the Locked sign-ins list or the audit log.** A name that is

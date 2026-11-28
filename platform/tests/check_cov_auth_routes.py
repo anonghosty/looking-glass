@@ -348,6 +348,26 @@ try:
     ok("a locked name: 429", f.post("/forgot", data={"username": "cov-research", "code": "1"}, headers=HD).status_code == 429)
     throttle.clear_address("127.0.0.1")
 
+    # security review 2026-11-28: the name box came back filled for accounts and empty for other names, so one wrong
+    # password told anyone whether a name is an account
+    print("A wrong password: the page does not tell whether the name is an account")
+    pages = {}
+    for nm in ("cov-analyst", "cov-nobody-here"):
+        rr = A.app.test_client().post("/login", data={"username": nm, "password": "Wrong-Guess-Here-99!"}, headers=HD)
+        pages[nm] = (rr.status_code, rr.get_data(as_text=True))
+    ok("an account and an unknown name: the same 401, neither name sent back (was: the account's name filled in)",
+       pages["cov-analyst"][0] == pages["cov-nobody-here"][0] == 401 and "cov-analyst" not in pages["cov-analyst"][1]
+       and "cov-nobody-here" not in pages["cov-nobody-here"][1])
+    for nm in ("cov-research", "cov-nobody-here"):
+        rr = f.post("/forgot", data={"username": nm, "code": "000000", "password": "Bright-Ocean-Window-58!",
+                                     "password2": "Bright-Ocean-Window-58!"}, headers=HD)
+        pages[nm] = (rr.status_code, rr.get_data(as_text=True))
+    ok("…the same on the password reset page: the same 401, neither name sent back",
+       pages["cov-research"][0] == pages["cov-nobody-here"][0] == 401
+       and "cov-research" not in pages["cov-research"][1] and "cov-nobody-here" not in pages["cov-nobody-here"][1],
+       (pages["cov-research"][0], pages["cov-nobody-here"][0]))
+    throttle.clear_address("127.0.0.1")
+
     print("Sign out")
     ok("a link (GET) cannot sign out: only to the sign-in page", A.app.test_client().get("/logout", headers=HD).status_code == 302)
     cL, _, tokL = client("cov-external")

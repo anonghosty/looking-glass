@@ -1372,10 +1372,11 @@ def install(app, base_dir, logger):
         if not ok:
             throttle.failed(ip, name)
             audit.add("login_failed", user=name if u else "", detail="wrong name or password" + ("" if u else " (unknown name)"))
-            # the name is filled in again only when it is an account: a password typed into the name box is never sent
-            # back into the page (review 2026-11-28)
+            # the name box comes back EMPTY, for every name: filled in only for accounts, it told anyone which names are
+            # accounts, one try each (security review, 2026-11-28); a password typed into the name box is never sent
+            # back into the page either (review 2026-11-28)
             return page("login.html", 401, next=nxt, view="signin", error=attempts_msg("Wrong name or password.", ip, name),
-                        username=name if is_account(name) else "")
+                        username="")
         status = u.get("status", "active")
         if status == "disabled":
             audit.add("login_refused", user=name, detail="account revoked")
@@ -1686,9 +1687,9 @@ def install(app, base_dir, logger):
         if not ok:
             throttle.failed(ip, name)
             audit.add("reset_failed", user=name if u else "", detail="" if u else "unknown name")
-            # the typed name is filled back in only when it is an account: a password typed into the name box is never
-            # sent back in the page (as the sign-in page, review 2026-11-28)
-            return page("forgot.html", 401, mode=mode, username=name if is_account(name) else "",
+            # the name box comes back empty for every name, as on the sign-in page: filled in only for accounts it told
+            # which names are accounts (security review, 2026-11-28)
+            return page("forgot.html", 401, mode=mode, username="",
                         error=attempts_msg("The name, authenticator code or recovery code is not right.", ip, name))
         # the new password's rules only AFTER the person proved who they are: checked first, they told anyone whether an
         # account exists and let its owner's name be guessed, without counting a failed try (external review, 2026-11-12)
