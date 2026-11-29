@@ -131,11 +131,13 @@ def bell(base_dir, now=None):
     except OSError:
         size = None
     if size is not None and size < MIN_KEY:
+        t = float(now or time.time())
+        day = t - t % 86400                   # how things stand, not an event: 00:00 UTC (system_alerts.day_start)
         out.append({"key": "person-code-damaged", "problem": True, "title": "The key for the people codes is damaged",
                     "text": ("data/person_code.key is shorter than a key, so pages that name people (the map, Findings, "
                              "Notes) cannot open. On the server, remove that file and restart Looking Glass "
                              "(deploy/reload.sh): a new key is made and map pins are cleared once."),
-                    "at": now or time.time(), "link": "/settings#monitor"})
+                    "at": day, "link": "/settings#monitor"})
     return out
 
 

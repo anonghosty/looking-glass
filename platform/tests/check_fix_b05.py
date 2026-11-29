@@ -24,6 +24,10 @@ from flask import Flask, g  # noqa: E402
 import intel as I  # noqa: E402
 import intel_match as IM  # noqa: E402
 from beacon_samples import encode, line, made_up, rkey  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
 
 checks, fails = 0, []
 
@@ -59,7 +63,7 @@ RESEARCHER, ANALYST = {"definitions"}, {"unmasked", "view"}
 
 def as_role(perms, fn):
     with app.test_request_context("/api/intel"):
-        g.user = {"user": "t", "perms": set(perms), "csrf": "tok"}
+        g.user = {"user": RUN + "-viewer", "perms": set(perms), "csrf": "tok"}
         return fn()
 
 
@@ -199,7 +203,7 @@ INTL.install(app2, {"db": _DB(blocklist=_Coll([{"ip": "192.0.2.44", "filename": 
                     "audit": type("A", (), {"add": lambda self, ev, **k: audited.append((ev, k))})(),
                     "svc_reports": lambda: set(), "network": lambda a: "", "cross": lambda hosts: {}})
 with app2.test_request_context("/api/intelligence/host", method="POST", json={"ip": "192.0.2.44"}):
-    g.user = {"user": "lg-check", "role": "analyst", "perms": {"view", "unmasked", "export"}, "csrf": "tok"}
+    g.user = {"user": RUN + "-analyst", "role": "analyst", "perms": {"view", "unmasked", "export"}, "csrf": "tok"}
     r = app2.view_functions["api_intelligence_host"]()
 hl = [k for ev, k in audited if ev == "intelligence_host"]
 ok("the host look-up is logged", len(hl) == 1, str(audited))
@@ -238,7 +242,7 @@ with tempfile.TemporaryDirectory() as td:
 
 print("8. Account changes by the server script are audited (5-12)")
 import runpy  # noqa: E402
-import auth  # noqa: E402
+WHO = RUN + "-account"                                  # the made-up account: this run's reserved test name
 SRC = os.path.join(os.environ.get("B05_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "manage", "manage_users.py")          # B05_ROOT: the old copy, to show this check fails on it
 with tempfile.TemporaryDirectory() as td:
@@ -247,16 +251,16 @@ with tempfile.TemporaryDirectory() as td:
     with open(SRC, encoding="utf-8") as fh, open(fake, "w", encoding="utf-8") as out:
         out.write(fh.read())
     u0 = auth.Users(os.path.join(td, "data", "users.json"))
-    u0.data = {"users": {"grace": {"role": "analyst", "status": "active"}}, "deleted_names": []}
+    u0.data = {"users": {WHO: {"role": "analyst", "status": "active"}}, "deleted_names": []}
     u0.save()
     mod = runpy.run_path(fake, run_name="manage_users_check")
-    mod["main"](["role", "grace", "researcher"])
-    mod["main"](["remove", "grace"])
+    mod["main"](["role", WHO, "researcher"])
+    mod["main"](["remove", WHO])
     log = os.path.join(td, "data", "audit.log")
     lines = [json.loads(x) for x in open(log, encoding="utf-8")] if os.path.exists(log) else []
     evs = [(x.get("event"), x.get("target"), x.get("detail")) for x in lines]
-    ok("the role change is in the audit log", ("user_role", "grace", "analyst -> researcher") in evs, str(evs))
-    ok("... and the removal", any(e == "user_delete" and t == "grace" for e, t, _ in evs), str(evs))
+    ok("the role change is in the audit log", ("user_role", WHO, "analyst -> researcher") in evs, str(evs))
+    ok("... and the removal", any(e == "user_delete" and t == WHO for e, t, _ in evs), str(evs))
     ok("... made by the manage script", lines and all(x.get("user") == "manage script" for x in lines if x.get("event") in ("user_role", "user_delete")))
 
 print("9. A count is never started twice after a long wait (5-10)")

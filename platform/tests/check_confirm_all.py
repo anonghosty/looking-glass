@@ -23,6 +23,12 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)                                            # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-confirm-all")   # before the platform is imported: every write lands in a copy
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 FIX = os.path.join(HERE, "fixtures", "attack_map")
 
@@ -59,7 +65,7 @@ try:
     v2.pop("full", None)
     # the sinkhole DNS rule's T1071.004 and the brute force rule's T1110.001 are in the fixture; add nothing else
     json.dump(dict(v2, fetched="2026-11-14T00:00:00+00:00"), open(os.path.join(tmp, ON.ATTACK_FILE), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(ROOT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    shutil.copy(os.path.join(PLAT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
     rm = {k: dict(v) for k, v in RM.items()}
 
     import app as A
@@ -72,7 +78,7 @@ try:
     am = A.ATTACK
     am.sync()
 
-    def call(path, perms, method="GET", body=None, token="good", user="lg-t-x", role="researcher"):
+    def call(path, perms, method="GET", body=None, token="good", user=f"{RUN}-x", role="researcher"):
         with A.app.test_request_context(path, method=method, json=body, headers={"X-CSRF-Token": token}):
             g.user = {"user": user, "role": role, "perms": set(perms), "csrf": "good", "created": 9e9}
             ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
@@ -103,7 +109,7 @@ try:
         audited.clear()
         sent = shown("event4_sinkhole_http", "event4_honeypot_brute_force") + [{"report": "scan_rdp", "techniques": ["T1133"]},
                                                                               {"report": "scan_fixture_new", "techniques": ["T1133"]}]
-        st, j = call("/api/attack/mapping/bulk", RES, "POST", {"items": sent}, user="lg-t-res")
+        st, j = call("/api/attack/mapping/bulk", RES, "POST", {"items": sent}, user=f"{RUN}-researcher")
         ok("confirms exactly the reports sent, as shown", st == 200 and sorted(j["confirmed"]) == ["event4_honeypot_brute_force", "event4_sinkhole_http"]
            and status("event4_sinkhole_http") == "reviewed" and status("event4_honeypot_brute_force") == "reviewed", j)
         ok("...a report not sent stays suggested", status("event4_sinkhole_dns") == "suggested")
@@ -115,7 +121,7 @@ try:
            sorted(t for e, t, _ in audited if e == "attack_mapping_reviewed") == ["event4_honeypot_brute_force", "event4_sinkhole_http"]
            and all("Confirm all" in (d or "") for _, _, d in audited), audited)
         m = am.mapping("event4_sinkhole_http")
-        ok("recorded like a single confirm: who, when, the ATT&CK version", m["by"] == "lg-t-res" and m["at"] and m["version"] == "2.0" and not m.get("nofit"))
+        ok("recorded like a single confirm: who, when, the ATT&CK version", m["by"] == f"{RUN}-researcher" and m["at"] and m["version"] == "2.0" and not m.get("nofit"))
         st, j = call("/api/attack/mapping/bulk", RES, "POST", {"items": [{"report": "event4_sinkhole_http", "techniques": m["techniques"]}]})
         ok("a reviewed one sent again is skipped (no longer a suggestion)", st == 200 and not j["confirmed"] and j["skipped"][0]["report"] == "event4_sinkhole_http")
         st, j = call("/api/attack/mapping", RES, "POST", {"report": "event4_sinkhole_http", "techniques": ["T1071"]})
@@ -134,7 +140,7 @@ try:
            and "replacement changed" in j["skipped"][0]["reason"], j)
         st, j = call("/api/attack/mapping/bulk", RES, "POST", {"kind": "check", "items": [{"report": "event4_sinkhole_dns", "techniques": ["T1071.004"]},
                                                                                        {"report": "event4_honeypot_brute_force", "techniques": ["T1110.001"]}]},
-                     user="lg-t-res")
+                     user=f"{RUN}-researcher")
         m = am.mapping("event4_sinkhole_dns")
         ok("Use recommended: the report takes MITRE's replacement and is reviewed", st == 200 and j["confirmed"] == ["event4_sinkhole_dns"]
            and m["status"] == "reviewed" and m["techniques"] == ["T1071.004"] and "recommended" in (m.get("note") or ""), (j, m))
@@ -152,7 +158,7 @@ try:
         print("Advisory editor: Confirm all for this advisory")
         F = A.FINDINGS
         x1 = {"id": "1", "kind": "finding", "status": "advisor", "title": "Fixture finding", "review": {"decision": "researcher"},
-              "history": [], "codes": [], "assignee": "lg-t-adv"}
+              "history": [], "codes": [], "assignee": f"{RUN}-advisor"}
         fkeep = {"get": F.get, "sees": F.sees, "advisory_sent": getattr(F, "advisory_sent", None)}
         F.get = lambda fid: x1 if str(fid) == "1" else None
         F.sees = lambda *a, **k: True
@@ -171,26 +177,26 @@ try:
             # the organisation the finding's kept devices are in, as the advisory page offers it
             NET = organisation(A)
             st, j = call("/api/advisory/1/net", ADVP, "POST", {"network": NET, "subject": "Fixture", "description": "d", "actions": "a",
-                                                               "recipients": ["Team A"]}, user="lg-t-adv", role="advisor")
+                                                               "recipients": ["Team A"]}, user=f"{RUN}-advisor", role="advisor")
             att = j["advisory"]["attack"]
             pend = [t["key"] for t in att["pending"]]
             ok("the advisory has suggested techniques waiting", st == 200 and len(pend) >= 3, pend)
-            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, token="forged", user="lg-t-adv", role="advisor")
+            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, token="forged", user=f"{RUN}-advisor", role="advisor")
             ok("without the security token: refused (403)", st == 403)
             st, j = call("/api/advisory/1/attack", RES, "POST", {"network": NET, "action": "confirm_all"})
             ok("a researcher cannot confirm for an advisory (403)", st == 403)
             audited.clear()
-            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all", "keys": pend[:2]}, user="lg-t-adv", role="advisor")
+            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all", "keys": pend[:2]}, user=f"{RUN}-advisor", role="advisor")
             left = [t["key"] for t in j["advisory"]["attack"]["pending"]]
             ok("confirms only the techniques shown (keys given), the rest stay pending", st == 200 and j["confirmed"] == 2 and left == pend[2:], left)
             ok("one audit entry per technique", [t for e, t, d in audited if e == "advisory_attack_confirm"] and len([1 for e, _, _ in audited if e == "advisory_attack_confirm"]) == 2)
-            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, user="lg-t-adv", role="advisor")
+            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, user=f"{RUN}-advisor", role="advisor")
             ok("then all still pending", st == 200 and not j["advisory"]["attack"]["pending"]
                and all(t["status"] in AA.REVIEWED for t in j["advisory"]["attack"]["techniques"]))
-            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, user="lg-t-adv", role="advisor")
+            st, j = call("/api/advisory/1/attack", ADVP, "POST", {"network": NET, "action": "confirm_all"}, user=f"{RUN}-advisor", role="advisor")
             ok("nothing left: a clear refusal (400)", st == 400 and "Nothing left" in j.get("error", ""))
             ok("the researchers' mappings are untouched (still suggested globally)", status("event4_sinkhole_dns") == "suggested" and status("scan_rdp") == "suggested")
-            st, j = call("/api/advisory/1/generate", ADVP, "POST", {"network": NET}, user="lg-t-adv", role="advisor")
+            st, j = call("/api/advisory/1/generate", ADVP, "POST", {"network": NET}, user=f"{RUN}-advisor", role="advisor")
             ok("the report can then be generated", st == 200, j.get("error", ""))
         finally:
             F.get, F.sees = fkeep["get"], fkeep["sees"]

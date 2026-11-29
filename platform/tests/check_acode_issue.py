@@ -6,6 +6,7 @@ that carry it, the same code when ticked again, nothing for a CVE none of them c
 no address in the answer. Stand-ins for the code book and the days (no database). Run: .venv/bin/python tests/check_acode_issue.py"""
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -14,6 +15,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from flask import Flask, g  # noqa: E402
 
 import acodes  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
+MEMBER = f"{RUN}-participant"   # in the finding's channel (acts as a researcher and as an analyst)
+OUTSIDER = f"{RUN}-outsider"    # an analyst outside the channel
+ADMIN = f"{RUN}-admin"
 
 checks, fails = 0, []
 
@@ -53,7 +60,7 @@ class Findings:
     asked_of = None
 
     def of_code(self, c):
-        return ({"id": "7", "participants": ["rachel"], "title": "a finding", "text": "", "status": "analyst", "user": "rachel"}
+        return ({"id": "7", "participants": [MEMBER], "title": "a finding", "text": "", "status": "analyst", "user": MEMBER}
                 if c == SRC else None)
 
     def sees(self, f, user, admin, strict=False):
@@ -98,7 +105,7 @@ with open(os.path.join(api.paths["ids"], f"{SRC}.json"), "w") as fh:
     json.dump(["r1", "r2", "r3"], fh)
 
 
-def tick(name, role="researcher", user="rachel", code=SRC):
+def tick(name, role="researcher", user=MEMBER, code=SRC):
     path = f"/api/intel/acode/{code}/issue"
     with app.test_request_context(path, method="POST", json={"name": name}):
         g.user = {"user": user, "role": role}
@@ -121,7 +128,7 @@ st2, d2 = tick("CVE-2023-48795")
 ok("ticked again: the same code", st2 == 200 and d2.get("code") == code, str(d2))
 ok("a CVE none of its devices carry: refused, said why", tick("CVE-1999-0001")[0] == 409)
 ok("no name: refused", tick("")[0] == 400)
-ok("someone outside the finding's channel: refused as unknown", tick("CVE-2024-6387", user="grace")[0] == 404)
+ok("someone outside the finding's channel: refused as unknown", tick("CVE-2024-6387", user=OUTSIDER)[0] == 404)
 ok("a role that does not read codes: refused", tick("CVE-2024-6387", role="external")[0] == 403)
 CSRF[0] = False
 ok("without the page's token: refused", tick("CVE-2024-6387")[0] == 403)
@@ -145,30 +152,30 @@ def listed(user):
     return as_user(user, "analyst", f)
 
 
-ok("an analyst outside the channel cannot open it (pages, searches, Executive)", not as_user("grace", "analyst", lambda: api.allowed(code)))
-ok("…nor sees it in the analysts' list", code not in listed("grace") and SRC not in listed("grace"), str(listed("grace")))
-ok("a participant can open it and sees it listed", as_user("rachel", "analyst", lambda: api.allowed(code)) and code in listed("rachel"))
-ok("an admin can open it", as_user("ann", "admin", lambda: api.allowed(code)))
+ok("an analyst outside the channel cannot open it (pages, searches, Executive)", not as_user(OUTSIDER, "analyst", lambda: api.allowed(code)))
+ok("…nor sees it in the analysts' list", code not in listed(OUTSIDER) and SRC not in listed(OUTSIDER), str(listed(OUTSIDER)))
+ok("a participant can open it and sees it listed", as_user(MEMBER, "analyst", lambda: api.allowed(code)) and code in listed(MEMBER))
+ok("an admin can open it", as_user(ADMIN, "admin", lambda: api.allowed(code)))
 book.put("LG-A-0000CCCC", {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"from_code": code, "issue": "x"}})
-ok("a code ticked on the ticked code: still the first finding's channel", not as_user("grace", "analyst", lambda: api.allowed("LG-A-0000CCCC")))
+ok("a code ticked on the ticked code: still the first finding's channel", not as_user(OUTSIDER, "analyst", lambda: api.allowed("LG-A-0000CCCC")))
 print("A chain that cannot be followed to its end stays closed (security review of c0f9311)")
 book.put("LG-A-0000DDDD", {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"from_code": "LG-A-0000DDDD"}})
 ok("a chain that loops back on itself: no endless walk, closed to analysts",
-   not as_user("grace", "analyst", lambda: api.allowed("LG-A-0000DDDD")))
-ok("…an admin can still open it", as_user("ann", "admin", lambda: api.allowed("LG-A-0000DDDD")))
+   not as_user(OUTSIDER, "analyst", lambda: api.allowed("LG-A-0000DDDD")))
+ok("…an admin can still open it", as_user(ADMIN, "admin", lambda: api.allowed("LG-A-0000DDDD")))
 prev = code
 for i in range(40):                                        # 40 codes, each ticked on the one before
     c_ = f"LG-A-1{i:07X}"
     book.put(c_, {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"from_code": prev, "issue": "x"}})
     prev = c_
-ok("a chain longer than the walk: closed to analysts, even participants", not as_user("rachel", "analyst", lambda: api.allowed(prev)))
+ok("a chain longer than the walk: closed to analysts, even participants", not as_user(MEMBER, "analyst", lambda: api.allowed(prev)))
 book.put("LG-A-0000EEEE", {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"from_code": "LG-A-0000GONE"}})
-ok("a parent code no longer kept: closed to analysts", not as_user("grace", "analyst", lambda: api.allowed("LG-A-0000EEEE")))
+ok("a parent code no longer kept: closed to analysts", not as_user(OUTSIDER, "analyst", lambda: api.allowed("LG-A-0000EEEE")))
 book.put("LG-A-0000FFFF", {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"query": []}})
 ok("a code made before channels (no parent, no finding): open to analysts, as before",
-   as_user("grace", "analyst", lambda: api.allowed("LG-A-0000FFFF")))
+   as_user(OUTSIDER, "analyst", lambda: api.allowed("LG-A-0000FFFF")))
 perms["admin"] = {"settings", "unmasked", "export"}         # an admin reads the analysts' list too
-admin_list = as_user("ann", "admin", lambda: [c["code"] for c in app.view_functions["api_acode_list"]().get_json()["codes"]])
+admin_list = as_user(ADMIN, "admin", lambda: [c["code"] for c in app.view_functions["api_acode_list"]().get_json()["codes"]])
 ok("the admins' list still works with closed chains in it", "LG-A-0000DDDD" in admin_list)
 
 print("A selection made from decoded beacons keeps the 5-device rule for researchers (security review of 3ba9e60)")
@@ -182,7 +189,7 @@ with open(os.path.join(api.paths["ids"], f"{SRCB}.json"), "w") as fh:
 def tick_as(name, role, perms_, code):
     path = f"/api/intel/acode/{code}/issue"
     with app.test_request_context(path, method="POST", json={"name": name}):
-        g.user = {"user": "rachel", "role": role, "perms": perms_}
+        g.user = {"user": MEMBER, "role": role, "perms": perms_}
         ep, kw = app.url_map.bind("localhost").match(path, method="POST")
         rv = app.view_functions[ep](**kw)
         rv, st = rv if isinstance(rv, tuple) else (rv, 200)
@@ -197,7 +204,7 @@ ok("…an analyst, who sees the devices, gets its code", st_a == 200 and d_a.get
 def devices_as(role, perms_, code):
     path = f"/api/intel/acode/{code}/devices"
     with app.test_request_context(path):
-        g.user = {"user": "rachel", "role": role, "perms": perms_}
+        g.user = {"user": MEMBER, "role": role, "perms": perms_}
         ep, kw = app.url_map.bind("localhost").match(path)
         rv = app.view_functions[ep](**kw)
         rv = rv[0] if isinstance(rv, tuple) else rv
@@ -233,7 +240,7 @@ def page_as(role, perms_, code):
     """The analyst code's page (/api/intel/acode/<code>), where the chain is."""
     path = f"/api/intel/acode/{code}"
     with app.test_request_context(path):
-        g.user = {"user": "rachel", "role": role, "perms": perms_}
+        g.user = {"user": MEMBER, "role": role, "perms": perms_}
         ep, kw = app.url_map.bind("localhost").match(path)
         rv = app.view_functions[ep](**kw)
         rv = rv[0] if isinstance(rv, tuple) else rv

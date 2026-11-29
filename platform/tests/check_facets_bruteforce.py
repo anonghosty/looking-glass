@@ -14,6 +14,7 @@ one filter, three or four filters at once, the map's "carries every ticked infec
 Run: .venv/bin/python tests/check_facets_bruteforce.py"""
 import collections
 import os
+import secrets
 import shutil
 import sys
 import tempfile
@@ -21,6 +22,8 @@ import tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tests"))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-facets")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -49,7 +52,7 @@ saved = dict(get=users.get, perms=roles.perms, spath=sessions.path, s=dict(sessi
 sessions.path = os.path.join(tmp, "sessions.json")
 sessions.s.clear()
 audit.add = lambda *a, **k: None
-ANA, UA = auth.TEST_PREFIX + "facets-analyst", "lg-check-facets"
+ANA, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-facets-analyst", "lg-check-facets"   # lg-test-<random>, once per run
 users.get = lambda n: {"status": "active", "role": "lg-facets-ana", "changed": 0} if n == ANA else saved["get"](n)
 roles.perms = lambda r: {"view", "unmasked", "export"} if r == "lg-facets-ana" else saved["perms"](r)
 H = {"User-Agent": UA}

@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import zipfile
@@ -29,8 +30,14 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.pop("COPY_SEAL_KEY", None)
 import insider as I  # noqa: E402
+import auth  # noqa: E402
 
 checks, fails = 0, []
+# this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+GRACE, SARAH = f"{RUN}-analyst", f"{RUN}-auditor"          # the one who copies and downloads; the one who traces
+ANALYST1, EXTERNAL1, INSIDER1 = f"{RUN}-analyst1", f"{RUN}-external1", f"{RUN}-insider1"
+AUDITOR1, AUDITOR2, AUDITOR3, AUDITOR39 = f"{RUN}-auditor1", f"{RUN}-auditor2", f"{RUN}-auditor3", f"{RUN}-auditor39"
 
 
 def ok(label, cond, info=""):
@@ -63,7 +70,7 @@ print("2. A copy, recorded first")
 from flask import Flask, Response, g, render_template_string, request  # noqa: E402
 app = Flask("insider-check")
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024                 # as security.py sets it
-who = {"user": "grace", "perms": {"view"}, "csrf": True}
+who = {"user": GRACE, "perms": {"view"}, "csrf": True}
 audit = []
 
 
@@ -113,18 +120,18 @@ def _page():
 
 base = tempfile.mkdtemp()
 api = I.install(app, {"base_dir": base, "has_perm": lambda p: p in who["perms"], "csrf_ok": lambda: who["csrf"],
-                      "audit": Audit(), "people_name": lambda u: {"grace": "Grace Mensah", "sarah": "Sarah Owusu"}.get(u, "")})
+                      "audit": Audit(), "people_name": lambda u: {GRACE: "Grace Mensah", SARAH: "Sarah Owusu"}.get(u, "")})
 seals = os.path.join(base, "data", "copy_seals.jsonl")
 c = app.test_client()
 rec = lambda **b: c.post("/api/copy/record", json=b)  # noqa: E731
 who["user"] = ""
 ok("signed out: refused", rec(text=TEXT, kind="addresses").status_code == 401)
-who["user"], who["csrf"] = "grace", False
+who["user"], who["csrf"] = GRACE, False
 ok("without the page's CSRF token: refused", rec(text=TEXT, kind="addresses").status_code == 403)
 who["csrf"] = True
 r = rec(text=TEXT, kind="addresses", what="the addresses of a combination (2)", page="Combination search")
 e = audit[-1]
-ok("recorded: the audit entry says who, what, how many and the seal", r.status_code == 200 and e[0] == "copied" and e[1]["user"] == "grace"
+ok("recorded: the audit entry says who, what, how many and the seal", r.status_code == 200 and e[0] == "copied" and e[1]["user"] == GRACE
    and e[1]["target"] == "the addresses of a combination (2)" and "3 lines, 2 addresses" in e[1]["detail"] and r.get_json()["id"] in e[1]["detail"], str(e))
 ok("…never the text: not in the audit entry, not in the seal", "198.51.100" not in json.dumps(audit) and "198.51.100" not in open(seals).read()
    and "beacon" not in open(seals).read())
@@ -171,14 +178,14 @@ c.get("/x/hosts.csv")
 who["automation"] = False
 ok("the local check scripts' downloads (automation key) are not sealed: people only", sum(1 for _ in open(seals)) == n0)
 c.get("/x/hosts.csv"); c.get("/x/hosts.csv"); c.get("/x/other.csv")
-for p in ("ama", "kofi", "esi", "yaw", "abena"):        # five more PEOPLE download it: the CSV header is common
+for p in (f"{RUN}-viewer1", f"{RUN}-viewer2", f"{RUN}-viewer3", f"{RUN}-viewer4", f"{RUN}-viewer5"):   # five more PEOPLE download it: the CSV header is common
     who["user"] = p; c.get("/x/other.csv")
-who["user"] = "grace"
+who["user"] = GRACE
 
 print("5. Trace a leak")
 tr = lambda **b: c.post("/api/audit/trace", json=b)  # noqa: E731
 ok("not an auditor or administrator: refused", tr(text=TEXT).status_code == 403)
-who["perms"], who["user"] = {"audit"}, "sarah"
+who["perms"], who["user"] = {"audit"}, SARAH
 who["csrf"] = False
 ok("without the page's CSRF token: refused", tr(text=TEXT).status_code == 403)
 who["csrf"] = True
@@ -200,7 +207,7 @@ r = c.post("/api/audit/trace", data={"file": (io.BytesIO(zbuf.getvalue()), "x.zi
 ok("a file from a ZIP downloaded, renamed and zipped again: found", any(m["what"] == "pack.zip" for m in r["matches"]), str(r)[:200])
 ok("nothing that was never copied or downloaded: no match", tr(text="192.0.2.250\nnot from here at all\n").get_json()["total"] == 0)
 traced = [x for x in audit if x[0] == "leak_traced"]
-ok("each trace audited: who, how many matches, never what was searched", traced and traced[-1][1]["user"] == "sarah"
+ok("each trace audited: who, how many matches, never what was searched", traced and traced[-1][1]["user"] == SARAH
    and re.fullmatch(r"\d+ match(es)?", traced[-1][1]["detail"]) and "192.0.2" not in json.dumps(traced))
 ok("…what was given is not kept", "192.0.2.250" not in open(seals).read() and "not from here" not in open(seals).read())
 codes = [tr(text="203.0.113.9").status_code for _ in range(3)]
@@ -209,10 +216,10 @@ ok("at most 5 a minute per person", 429 in codes, str(codes))
 print("5b. The external review's findings (2026-11-19)")
 import ipaddress  # noqa: E402
 secret = ["198.18.37.201", "198.18.140.9", "198.18.200.77"]           # a test range (RFC 2544), made up
-who["user"] = "analyst1"
+who["user"] = ANALYST1
 r = rec(text="ip,network\n" + "\n".join(f"{ip},Example Net" for ip in secret), kind="addresses")
 ok("(set-up) an analyst copies three addresses", r.status_code == 200)
-who["user"], who["perms"] = "auditor1", {"audit"}
+who["user"], who["perms"] = AUDITOR1, {"audit"}
 guess = lambda net: "\n".join(str(a) for a in ipaddress.ip_network(net))      # noqa: E731
 r = tr(text=guess("198.18.0.0/16")).get_json()
 ok("a whole /16 of guesses (65,536): compared as a whole only, nothing matches, and the answer says why",
@@ -224,17 +231,17 @@ r = tr(text="\n".join(secret + ["198.18.1.1"])).get_json()
 ok("…a real excerpt (3 of the 4 lines leaked): found", r.get("total") >= 1 and r["matches"][0]["matched"] >= 3 and r["matches"][0]["given"] == 8,
    str(r.get("matches"))[:200])
 I.TRACE_PER_DAY, keep_day = 2, I.TRACE_PER_DAY
-who["user"] = "auditor2"
+who["user"] = AUDITOR2
 codes = [tr(text="203.0.113.9").status_code for _ in range(3)]
 I.TRACE_PER_DAY = keep_day
 ok("a daily limit per person besides the minute's", codes[:2] == [200, 200] and codes[2] == 429, str(codes))
 # small traces (at most 3 lines) watched: many in 24 hours put an alert in the administrators' bell (the user, 2026-11-20)
 watch = os.path.join(base, "data", I.WATCH_FILE)
 wd = json.load(open(watch)) if os.path.exists(watch) else {}
-ok("small traces are noted: who and when only", wd.get("auditor2") and all(isinstance(t, int) for t in wd["auditor2"])
+ok("small traces are noted: who and when only", wd.get(AUDITOR2) and all(isinstance(t, int) for t in wd[AUDITOR2])
    and "203.0.113" not in open(watch).read(), str(wd)[:160])
 ok("…the notes file is owner-only (0600)", (os.stat(watch).st_mode & 0o777) == 0o600)
-ok("…a trace of more than 3 lines is not noted as small", "auditor1" not in wd or len(wd["auditor1"]) <= 1, str(wd.get("auditor1")))
+ok("…a trace of more than 3 lines is not noted as small", AUDITOR1 not in wd or len(wd[AUDITOR1]) <= 1, str(wd.get(AUDITOR1)))
 # the external review of e6702c4 (2026-11-20): a guess sent as a file, a ZIP, or padded with filler lines was not counted
 
 
@@ -253,14 +260,14 @@ small_cases = [("an uploaded file of one address", lambda: trace_file(b"198.18.3
                ("a ZIP holding a one-line file", lambda: trace_file(zb.getvalue(), "guess.zip")),
                ("one address pasted with filler lines", lambda: tr(text="198.18.37.201\nfiller one\nfiller two\nfiller three\nfiller four"))]
 for i, (label, send) in enumerate(small_cases):
-    who["user"] = f"auditor3{i}"
+    who["user"] = f"{RUN}-auditor3{i}"
     r = send()
     ok(f"…{label}: still answers, and is noted as small", r.status_code == 200 and r.get_json().get("total", 0) >= 1
-       and noted(f"auditor3{i}") == 1, f"{r.status_code} {str(r.get_json())[:120]} noted={noted(f'auditor3{i}')}")
-who["user"] = "auditor39"
+       and noted(f"{RUN}-auditor3{i}") == 1, f"{r.status_code} {str(r.get_json())[:120]} noted={noted(who['user'])}")
+who["user"] = AUDITOR39
 r = trace_file(b"%PDF-1.7 made-up, no readable lines\n", "report.pdf")
 ok("…a PDF (matched as the exact file only, so no guesses) is not noted as small",
-   r.status_code == 200 and noted("auditor39") == 0, f"{r.status_code} noted={noted('auditor39')}")
+   r.status_code == 200 and noted(AUDITOR39) == 0, f"{r.status_code} noted={noted(AUDITOR39)}")
 wd = json.load(open(watch))
 ok("…the notes still hold who and when only", "198.18.37" not in open(watch).read() and "filler" not in open(watch).read())
 import system_alerts as SA  # noqa: E402
@@ -278,20 +285,20 @@ json.dump({"mallory": [round(now) - i for i in range(2 * I.SMALL_TRACE_ALERT)]},
 a2 = SA.Alerts(base)._small_traces(now)
 ok("…a new alert (a new key) at each further limit", a2 and a2[0]["key"] != alerts[0]["key"], str([a["key"] for a in a2]))
 os.remove(watch)
-who["user"], who["perms"] = "external1", {"view"}
+who["user"], who["perms"] = EXTERNAL1, {"view"}
 n_seals, n_audit = sum(1 for _ in open(seals)), len(audit)
 codes = [rec(text=f"line {i} 192.0.2.{i % 250}", kind="text").status_code for i in range(32)]
 ok("copies recorded: at most 30 a minute per person, the rest refused (429)", codes[:30] == [200] * 30 and codes[30:] == [429, 429], str(codes[28:]))
 ok("…a refused one writes no seal and no audit entry", sum(1 for _ in open(seals)) == n_seals + 30 and len(audit) == n_audit + 30)
 # one person copying the same rows many times cannot make them "common" (and so hidden from a trace)
-who["user"] = "insider1"
+who["user"] = INSIDER1
 rows = "192.0.2.201,Example Net\n192.0.2.202,Example Net\n"
 for _ in range(25):
     rec(text=rows, kind="addresses")
-who["user"], who["perms"] = "auditor3", {"audit"}
+who["user"], who["perms"] = AUDITOR3, {"audit"}
 r = tr(text=rows).get_json()
 ok("rows copied 25 times by one person are still found (common counts people, not copies)",
-   any(m["user"] == "insider1" for m in r.get("matches") or []) and r.get("common_left_out") == 0, str({k: r.get(k) for k in ("total", "common_left_out")}))
+   any(m["user"] == INSIDER1 for m in r.get("matches") or []) and r.get("common_left_out") == 0, str({k: r.get(k) for k in ("total", "common_left_out")}))
 old = {"id": "S-old", "t": 1.0, "user": "x", "kind": "copy", "items": ["aa"]}
 api["sealer"].write(dict(old))
 api["pruned"]["at"] = 0.0                                 # a day passed since the last prune
@@ -305,7 +312,7 @@ ok("seals past the retention are removed every day (not only at start)", '"S-old
 src = open(I.__file__, encoding="utf-8").read()
 ok("a trace reads the seals one line at a time (no list of them all)", "list(self.all())" not in src)
 who["perms"] = {"audit"}
-who["user"] = "grace"
+who["user"] = GRACE
 with app.test_request_context("/x/page"):
     _u()
     html = render_template_string("signed in as {{ lg_name }}")
@@ -316,11 +323,11 @@ held = lambda n, sub: os.path.join(S, n + ".new") if S and os.path.exists(os.pat
 tdir = os.path.join(HERE, "templates")
 pages = [f for f in os.listdir(tdir) if f.endswith(".html") and not f.startswith("_") and f not in
          ("login.html", "enrol.html", "enrol_done.html", "forgot.html", "denied.html", "auth_base.html")]
-username = [p for p in pages + ["_page_nav.html"] if "lg_user }} ({{ lg_role" in open(held(p, "templates"), encoding="utf-8").read()]
+username = [pg for pg in pages + ["_page_nav.html"] if "lg_user }} ({{ lg_role" in open(held(pg, "templates"), encoding="utf-8").read()]
 ok("no header or tooltip names the person by username (full name, lg_name)", not username, str(username))
 nav = open(held("_page_nav.html", "templates"), encoding="utf-8").read()
-no_copy = [p for p in pages if "lg-copy.js" not in open(held(p, "templates"), encoding="utf-8").read()
-           and "_page_nav.html" not in open(held(p, "templates"), encoding="utf-8").read()]
+no_copy = [pg for pg in pages if "lg-copy.js" not in open(held(pg, "templates"), encoding="utf-8").read()
+           and "_page_nav.html" not in open(held(pg, "templates"), encoding="utf-8").read()]
 ok("lg-copy.js on every signed-in page (the shared navigation or the page itself)", "lg-copy.js" in nav and not no_copy, str(no_copy))
 jdir = os.path.join(HERE, "static", "js")
 direct = []

@@ -5,8 +5,10 @@
 (clear the kept answers, how long they are kept) need CSRF and a fresh sign-in, refuse bad values, take effect and are
 in the audit log. A throwaway file for the chosen time: the real setting is never changed.
 Run: .venv/bin/python tests/check_task_monitor.py"""
-import json, os, re, shutil, sys, tempfile
+import json, os, re, secrets, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-task-monitor")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
 import auth  # noqa: E402
@@ -24,7 +26,8 @@ def ok(label, cond, info=""):
 
 
 users, sessions, audit = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["audit"]
-ADMIN, ANALYST, UA = auth.TEST_PREFIX + "mon-admin", auth.TEST_PREFIX + "mon-analyst", "lg-check-monitor"
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+ADMIN, ANALYST, UA = RUN + "-mon-admin", RUN + "-mon-analyst", "lg-check-monitor"
 real_get, real_add, logged = users.get, audit.add, []
 users.get = lambda n: ({"status": "active", "role": "admin", "changed": 0} if n == ADMIN else
                        {"status": "active", "role": "analyst", "changed": 0} if n == ANALYST else real_get(n))

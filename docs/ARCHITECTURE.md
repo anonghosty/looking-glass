@@ -260,12 +260,19 @@ These risks are known and accepted, or left to the operator. They are listed her
     backup made before this release also brings no notice. That person could read the accounts and `.env` anyway,
     so the notice is a tripwire for mistakes and careless access, not a defence against an intruder on the server.
     The codes protect the pages; they do not protect the server.
-- **The sign-in and password reset pages do not tell which names are accounts.** After a wrong password or code the
-  name box comes back empty for every name, with the same message, so trying a name tells nothing about it.
-  Informational, very low risk even before: a name alone gives no password, code, access or data, a sign-in name is
-  not an e-mail address (nothing to phish), the reset does not use e-mail (the authenticator code and recovery code,
-  or an administrator's approval and the authenticator), and signing in still needs the password and the
-  authenticator code or passkey, with lockouts after repeated failures.
+- **No page tells which names or e-mail addresses have accounts.** After a wrong password or code the sign-in and
+  password reset pages bring the name box back empty for every name, with the same message. Sign-up gives a taken name
+  or e-mail address (any letter case, also a deleted account's name) the same steps and last page as a free one and
+  makes no account; the administrators are told instead (the bell, the audit log). An account waiting for approval
+  answers a sign-in exactly like a wrong password, so signing up and then signing in tells nothing either.
+  Informational: a name alone gives no password, code, access or data; signing in needs the password and the
+  authenticator code or passkey, with lockouts after repeated failures, and the reset does not use e-mail.
+  - **Accounted for:** the same reply at every step and the same counting of failed tries; open sign-up is off by
+    default for new installations (sign-up links instead).
+  - **Not accounted for:** a person who picks a taken name by mistake is not told; their sign-up waits like any
+    other until an administrator sees the bell and invites them. Two people still learn one fact, by design: the
+    holder of a sign-up link (a free name ends "active", a taken one "waiting"; the link works once) and the holder
+    of the first-run setup code (told plainly, as they control the server).
 - **What a connector sends is then protected by the receiving platform.** It goes to the CSIRT's own OpenCTI or MISP
   with its TLP and, in MISP, shared with your organisation only and never published; who can read it there is that
   platform's to decide. Whoever can read `.env` (`CONNECTOR_KEY_SECRET`) can decrypt the stored connector keys.

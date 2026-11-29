@@ -16,16 +16,19 @@ list, and while the routes run every file write outside the temporary folder, ev
 and every connection to another computer is refused. Answers that need the reports database are skipped where there is
 none (as on GitHub): such a route counts by its refusal, which comes first.
 Run: .venv/bin/python tests/check_role_refusals.py"""
-import base64, builtins, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import base64, builtins, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
+# run on its own too: the fresh check before high-value actions would answer 403 "stepup" before the permission check,
+# and a route missing its permission would then pass as "refused" (review 2026-11-29); check_stepup.py tests that gate
+os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAP_FILE = os.path.join(HERE, "role_access_map.json")
 sys.path.insert(0, HERE)
 import lg_inproc  # noqa: E402
 
-lg_inproc.platform_copy("lg-role-refusals")        # the app runs on a copy of data/, never the live one
+PLAT = lg_inproc.platform_copy("lg-role-refusals")  # the app runs on a copy of data/, never the live one
 DATA_BEFORE = lg_inproc.data_snapshot()
 import app as A  # noqa: E402
 import auth  # noqa: E402
@@ -54,6 +57,17 @@ audit.add = lambda ev, **k: None
 sessions.path, throttle.path, roles.path = (os.path.join(tmp, n) for n in ("sessions.json", "login_counters.json", "roles.json"))
 AU["setup"].path = os.path.join(tmp, "setup_code")
 sessions.s.clear(); throttle.fail.clear()
+# Trace a leak's record of copies: every file a signed-in account downloads is sealed into it (insider.py); the walk
+# downloads audit CSVs, PDFs and host lists, so the record is a temporary file too (never data/copy_seals.jsonl)
+SEALER = ((getattr(A, "FEATURES", {}) or {}).get("insider") or {}).get("sealer")
+if SEALER is not None:
+    SEALER.path = os.path.join(tmp, "copy_seals.jsonl")
+ok("Trace a leak's record of copies is a temporary file before the first request",
+   SEALER is None or os.path.realpath(SEALER.path).startswith(os.path.realpath(tmp) + os.sep), getattr(SEALER, "path", ""))
+RUN = "lg-test-" + str(secrets.randbelow(10**9))      # the made-up accounts of this run (auth.CHECK_PREFIX, reserved)
+import person_code  # noqa: E402
+person_code.configure(tmp)       # the person-code key too: made here, before the guards (a fresh key folder would else
+person_code._key()               # be written mid-walk, refused, and a refusal page answer 500, counted as "through")
 PERMS = sorted(auth.PERMS)
 BUILTIN = sorted(set(auth.DEFAULT_ROLES) | set(auth.FIXED_ROLES))
 # made-up roles: none, and one per permission
@@ -62,7 +76,7 @@ for p in PERMS:
 roles.roles["lgperm-none"] = []
 H = generate_password_hash("Steady-Harbour-Lantern-63!")
 WHO = {"none": "lgperm-none", **{"perm:" + p: "lgperm-" + p for p in PERMS}, **{"role:" + r: r for r in BUILTIN}}
-ACC = {f"lgrr-{i}": {"hash": H, "role": role, "status": "active", "totp": base64.b32encode(os.urandom(20)).decode().rstrip("="),
+ACC = {f"{RUN}-{i}": {"hash": H, "role": role, "status": "active", "totp": base64.b32encode(os.urandom(20)).decode().rstrip("="),
                      "changed": 0, "created": 1, "pw_set_at": int(time.time()), "profile": {"full_name": f"Check {i}"}}
        for i, (who, role) in enumerate(WHO.items())}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
@@ -96,6 +110,19 @@ def refuse(what):
 
 
 builtins.open = guarded_open
+real_os_open, W_FLAGS = os.open, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def guarded_os_open(path, flags, *a, **k):      # the append-only stores (copy record, audit chain) write through os.open
+    if flags & W_FLAGS and isinstance(path, (str, bytes, os.PathLike)) and \
+            not os.path.realpath(os.fsdecode(path)).startswith(tmp_real + os.sep):
+        refused.append("write")
+        raise PermissionError("check_role_refusals: no writes")
+    return real_os_open(path, flags, *a, **k)
+
+
+os.open = guarded_os_open
+COPY_BEFORE = lg_inproc.data_snapshot(PLAT)   # the copy's data/ too: nothing of it may change while the routes run
 real_makedirs = os.makedirs
 for fn in ("replace", "rename", "remove", "unlink", "rmdir", "makedirs", "mkdir", "chmod"):
     setattr(os, fn, refuse("os." + fn))
@@ -207,6 +234,8 @@ changed, notes = lg_inproc.data_changes(DATA_BEFORE, lg_inproc.data_snapshot())
 for n in notes:
     print(n)
 ok("the live data/ folder is untouched (the routes ran on a copy of it)", not changed, changed[:10])
+copy_changed = sorted(k for k, v in lg_inproc.data_snapshot(PLAT).items() if COPY_BEFORE.get(k) != v)
+ok("…and so is the copy's data/ (seals went to the temporary record only)", not copy_changed, copy_changed[:10])
 
 print(f"\n{checks - len(fails)} of {checks} role refusal checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.stdout.flush(); sys.stderr.flush()

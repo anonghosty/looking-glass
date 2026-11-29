@@ -15,6 +15,7 @@ changed (the full sign-up through a link is in security_testing/security_retest.
 Usage: tests/check_accounts.py"""
 import json
 import os
+import secrets
 import sys
 import tempfile
 import time
@@ -25,6 +26,10 @@ os.environ.setdefault("LG_QUIET", "1")
 import invites as I  # noqa: E402
 
 checks, fails = 0, []
+# the made-up accounts: lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once per run; the suffix keeps each
+# distinct and none a part of another (the bell's text is searched for them)
+RUN = "lg-test-" + str(secrets.randbelow(10**9))
+ADMIN, WAITING, SECOND = RUN + "-admin", RUN + "-waiting", RUN + "-second"
 
 
 def ok(label, cond, info=""):
@@ -38,19 +43,19 @@ def ok(label, cond, info=""):
 print("1. Sign-up links")
 tmp = tempfile.mkdtemp()
 store = I.Invites(os.path.join(tmp, "data", "invites.json"))
-tok, e = store.make("analyst", "Grace Mensah", "admin1")
+tok, e = store.make("analyst", "Grace Mensah", ADMIN)
 raw = open(store.path).read()
 ok("only the link's hash is kept: the file holds no working link", tok not in raw and I.h(tok) in raw, raw[:120])
 ok("the file is owner-only", oct(os.stat(store.path).st_mode & 0o777) == "0o600")
-ok("a fresh link is open, with its role and who made it", (store.check(tok) or {}).get("role") == "analyst" and store.check(tok)["by"] == "admin1")
+ok("a fresh link is open, with its role and who made it", (store.check(tok) or {}).get("role") == "analyst" and store.check(tok)["by"] == ADMIN)
 ok("an unknown or empty token: nothing", store.check("made-up-token") is None and store.check("") is None and store.check(None) is None)
-used = store.use(tok, "grace")
+used = store.use(tok, WAITING)
 ok("used once: it works", used and used["role"] == "analyst")
 ok("…and never again", store.use(tok, "someone-else") is None and store.check(tok) is None)
-tok2, e2 = store.make("researcher", "", "admin1")
-ok("revoked: it no longer works", store.revoke(e2["id"], "admin1") and store.check(tok2) is None and store.use(tok2, "x") is None)
-ok("…revoking again: nothing to revoke", store.revoke(e2["id"], "admin1") is None)
-tok3, e3 = store.make("analyst", "", "admin1")
+tok2, e2 = store.make("researcher", "", ADMIN)
+ok("revoked: it no longer works", store.revoke(e2["id"], ADMIN) and store.check(tok2) is None and store.use(tok2, "x") is None)
+ok("…revoking again: nothing to revoke", store.revoke(e2["id"], ADMIN) is None)
+tok3, e3 = store.make("analyst", "", ADMIN)
 d = json.load(open(store.path)); d[I.h(tok3)]["expires"] = time.time() - 1; json.dump(d, open(store.path, "w"))
 ok("expired: it no longer works", store.check(tok3) is None and store.use(tok3, "x") is None)
 os.environ["INVITE_HOURS"] = "5"
@@ -71,7 +76,7 @@ finally:
 print("2. The Admin page's API")
 from flask import Flask, g  # noqa: E402
 app = Flask("acc-check")
-who = {"user": "admin1", "perms": {"users"}, "csrf": True, "fresh": True}
+who = {"user": ADMIN, "perms": {"users"}, "csrf": True, "fresh": True}
 audit, hook = [], {"check": None, "use": None}
 
 
@@ -93,13 +98,13 @@ api = I.install(app, {"base_dir": base, "has_perm": lambda p: p in who["perms"],
                       "fresh": lambda: who["fresh"], "audit": Audit(),
                       "roles": lambda: ["admin", "analyst", "auditor", "custom-boss", "researcher"],
                       "perms_of": lambda r: ROLE_PERMS.get(r, set()),
-                      "hook": hook, "people_name": lambda u: {"admin1": "Ama Owusu"}.get(u, "")})
+                      "hook": hook, "people_name": lambda u: {ADMIN: "Ama Owusu"}.get(u, "")})
 c = app.test_client()
 ok("auth.py is given the link check (the hook)", hook["check"] is not None and hook["use"] is not None)
 r = c.post("/api/admin/invites", json={"role": "analyst", "name": "Grace Mensah"}, base_url="https://lg.example.org")
 link = (r.get_json() or {}).get("link", "")
 ok("an administrator makes a link: this site's address, /register?invite=", r.status_code == 200 and link.startswith("https://lg.example.org/register?invite="), link[:60])
-ok("…audited: who, for whom, which role; never the link", audit and audit[-1][0] == "invite_made" and audit[-1][1]["user"] == "admin1"
+ok("…audited: who, for whom, which role; never the link", audit and audit[-1][0] == "invite_made" and audit[-1][1]["user"] == ADMIN
    and "analyst" in audit[-1][1]["detail"] and link.split("=", 1)[1] not in json.dumps(audit))
 lst = c.get("/api/admin/invites").get_json()
 ok("the open links are listed, with who made them (full name), never the link", len(lst["open"]) == 1 and lst["open"][0]["by"] == "Ama Owusu"
@@ -152,28 +157,28 @@ print("4. The bell: people waiting for approval")
 import system_alerts as SA  # noqa: E402
 b2 = tempfile.mkdtemp(); os.makedirs(os.path.join(b2, "data"))
 now = time.time()
-users = {"admin1": {"status": "active", "role": "admin"},
-         "grace": {"status": "pending", "profile": {"full_name": "Grace Mensah"}, "registered": {"at": now - 60}},
+users = {ADMIN: {"status": "active", "role": "admin"},
+         WAITING: {"status": "pending", "profile": {"full_name": "Grace Mensah"}, "registered": {"at": now - 60}},
          "lg-selftest-x": {"status": "pending", "registered": {"at": now}}}
 json.dump({"users": users}, open(os.path.join(b2, "data", "users.json"), "w"))
 al = SA.Alerts(b2)
 one = al._signups()
 import people as _people  # noqa: E402
 ok("one person waiting: named by full name (never the sign-in name), leading to the Admin page", len(one) == 1
-   and one[0]["title"] == "Grace Mensah asks for an account" and "grace" not in json.dumps(one).replace("Grace", "")
+   and one[0]["title"] == "Grace Mensah asks for an account" and WAITING not in json.dumps(one)
    and one[0]["link"] == "/admin", one)
 ok("…the self-test's temporary accounts are not announced", "lg-selftest" not in json.dumps(one))
-users["kofi"] = {"status": "pending", "registered": {"at": now}}
+users[SECOND] = {"status": "pending", "registered": {"at": now}}
 json.dump({"users": users}, open(os.path.join(b2, "data", "users.json"), "w"))
 two = al._signups()
 ok("two waiting: one notice, \"2 people are waiting for your approval\", naming them", len(two) == 1
-   and two[0]["title"] == "2 people are waiting for your approval" and _people.person_label("kofi") in two[0]["text"]
-   and "Grace Mensah" in two[0]["text"] and "kofi" not in two[0]["text"], two)
+   and two[0]["title"] == "2 people are waiting for your approval" and _people.person_label(SECOND) in two[0]["text"]
+   and "Grace Mensah" in two[0]["text"] and SECOND not in two[0]["text"], two)
 ok("…a new person changes the notice (cleared ones come back)", two[0]["key"] != one[0]["key"])
-users["grace"]["status"] = "active"
+users[WAITING]["status"] = "active"
 json.dump({"users": users}, open(os.path.join(b2, "data", "users.json"), "w"))
 ok("…someone approved: the notice stays the same (no new one for an approval)", al._signups()[0]["key"] == two[0]["key"])
-users["kofi"]["status"] = "active"
+users[SECOND]["status"] = "active"
 json.dump({"users": users}, open(os.path.join(b2, "data", "users.json"), "w"))
 ok("nobody waiting: no notice", al._signups() == [])
 

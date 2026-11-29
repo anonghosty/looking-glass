@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1130
+# files: 1137
 .env.example
 .gitignore
 README.md
@@ -180,6 +180,7 @@ severity_map.py
 shares.py
 signin_check.py
 signin_welcome.py
+signup_conflicts.py
 slow_log.py
 small_codes.py
 sources.py
@@ -877,7 +878,6 @@ tests/check_cov_acodes.py
 tests/check_cov_admin_tools.py
 tests/check_cov_app.py
 tests/check_cov_audit.py
-tests/check_cov_audit_portal.py
 tests/check_cov_auth_routes.py
 tests/check_cov_auth_units.py
 tests/check_cov_combos.py
@@ -964,6 +964,8 @@ tests/check_ip_find.py
 tests/check_issue_codes.py
 tests/check_job_overlap.py
 tests/check_kb_report_names.py
+tests/check_left_no_trace.py
+tests/check_left_no_trace_cases.py
 tests/check_libraries.py
 tests/check_loader_everywhere.py
 tests/check_loader_retry.py
@@ -1013,6 +1015,7 @@ tests/check_report_map.py
 tests/check_reports.py
 tests/check_request_limits.py
 tests/check_requirements_complete.py
+tests/check_reserved_prefix.py
 tests/check_response_cache.py
 tests/check_retest_reset.py
 tests/check_review_fixes.py
@@ -1032,6 +1035,8 @@ tests/check_share_words.py
 tests/check_signed_out.py
 tests/check_signin_check.py
 tests/check_signin_motion.py
+tests/check_signup_closed.py
+tests/check_signup_names.py
 tests/check_single_worker.py
 tests/check_slow_log.py
 tests/check_small_codes.py
@@ -1044,10 +1049,12 @@ tests/check_suite_split.py
 tests/check_svc_patterns.py
 tests/check_system_alerts.py
 tests/check_task_monitor.py
+tests/check_test_names.py
 tests/check_ticked_names.py
 tests/check_time_offsets.py
 tests/check_timezones.py
 tests/check_tour.py
+tests/check_trace_skips_checks.py
 tests/check_uninstall.py
 tests/check_unusual.py
 tests/check_user_words.py

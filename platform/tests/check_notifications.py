@@ -12,13 +12,19 @@ on this site; no address anywhere.
 Usage: tests/check_notifications.py"""
 import json, os, re, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-notifications")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import app as A  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
 from flask import g  # noqa: E402
 
 fails, checks = [], 0
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-RES, MGR, ANA, OUT = "lg-n-researcher", "lg-n-management", "lg-n-analyst", "lg-n-outsider"
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
+RES, MGR, ANA, OUT = f"{RUN}-researcher", f"{RUN}-management", f"{RUN}-analyst", f"{RUN}-outsider"
 
 
 def ok(label, cond, info=""):

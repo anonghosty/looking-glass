@@ -59,6 +59,7 @@ import throttle_prune
 import password_policy
 import external_access
 import system_alerts
+import signup_conflicts
 import filesig  # noqa: E402
 
 # one-time sign-up links (invites.py sets these): check(token) -> the open invite or None; use(token, user) -> it, once
@@ -82,8 +83,26 @@ PASSWORD_CHANGED = "Password changed. Log in with the new password."
 LOGIN_NOTICES = frozenset((PASSWORD_CHANGED,))        # the sign-in page shows no other ?notice= text
 ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 TEST_PREFIX = "lg-selftest-"      # reserved for security_testing/security_retest.py; cannot be registered
+CHECK_PREFIX = "lg-test-"         # the checks' made-up accounts (lg-test-<random number>); reserved, never registered
+# Entries earlier versions of two checks wrote into the installation's own audit log (made-up names, documentation
+# addresses, the client name "x"); harmless: nothing was changed, the entries only record the checks' own calls.
+# Matched on every field, so a real account with one of these names is never hidden, and only when written before
+# OLD_CHECKS_UNTIL (2026-11-29 08:00 UTC, when the checks stopped writing there): a new entry is never matched. They
+# stay in the chain.
+OLD_CHECKS_UNTIL = 1795939200
+# the made-up names earlier checks wrote under from inside the program (no address, no client name), 10-14 Nov 2026:
+# combination exports, report PDFs, finding decisions on the checks' own findings. Only with an empty address AND an
+# empty client name AND written before OLD_CHECKS_UNTIL (a request to the running service always has an address).
+OLD_CHECK_NAMES = frozenset({"lg-check", "lg-check-analyst3", "lg-pdfcheck", "lg-probe", "t-management"})
+OLD_CHECK_ENTRIES = frozenset({
+    ("login_failed", "grace", "192.0.2.10", "x", "", "wrong code (made-up)"),
+    ("roles_changed", "daniel", "192.0.2.11", "x", "", '{"analyst": ["view", "unmasked"]}'),
+    ("peace_of_mind", "daniel", "192.0.2.11", "x", "", "off"),
+})
 MIN_PASSWORD = 12
 _DUMMY_HASH = generate_password_hash("not-a-real-password-" + secrets.token_hex(8))
+# one reply for a wrong name or password AND an account still waiting for approval (security review, 2026-11-28)
+WRONG_SIGNIN = "Wrong name or password, or the account is still waiting for an administrator's approval."
 
 PERMS = {
     "view": "See both platforms (real addresses, network and host names masked unless the role also has 'unmasked')",
@@ -582,8 +601,27 @@ class Audit:
         """Made by the built-in security test (installer, security_retest.py): its temporary lg-selftest-* accounts
         and its own client name. Kept in the log like everything else; hidden by default on the Admin page.
         The client name alone does not count: anyone can send it, so it marks a self-test only from the server itself
-        (loopback), where the test runs (review 2026-11-13)."""
-        if (r.get("user") or "").startswith(TEST_PREFIX) or (r.get("target") or "").startswith(TEST_PREFIX):
+        (loopback), where the test runs (review 2026-11-13). Also the checks' reserved lg-test-* accounts, and the
+        entries earlier checks wrote (OLD_CHECK_ENTRIES, every field matched; the CSRF check's step-up asks from the
+        server itself) (2026-11-29)."""
+        user, target = str(r.get("user") or ""), str(r.get("target") or "")
+        if user.startswith((TEST_PREFIX, CHECK_PREFIX)):
+            return True
+        # a target of the checks' names counts only when the checks themselves acted (no person, the system, the
+        # automation): a target is often chosen by the person acting (a copy record's "what", a connector's name),
+        # and a real person's action is never hidden by what they named (review 2026-11-29)
+        if target.startswith((TEST_PREFIX, CHECK_PREFIX)) and user in ("", "automation", "Looking Glass", "system"):
+            return True
+        try:
+            before = float(r.get("t") or 0) < OLD_CHECKS_UNTIL
+        except (TypeError, ValueError):
+            before = False
+        if before and (r.get("event"), user, r.get("ip"), r.get("ua"), target, r.get("detail")) in OLD_CHECK_ENTRIES:
+            return True
+        if before and user in OLD_CHECK_NAMES and not r.get("ip") and not r.get("ua"):
+            return True
+        if (before and r.get("event") == "stepup_asked" and user == "chk-csrf-admin" and r.get("ua") == "lg-check-csrf"
+                and _is_loopback(r.get("ip"))):
             return True
         return (r.get("ua") or "").startswith("LookingGlass-retest") and _is_loopback(r.get("ip"))
 
@@ -943,6 +981,23 @@ class Throttle:
                 del self.fail[k]
             self._save()
             return len(gone)
+
+    def adopt(self, name):
+        """A name just became an account (sign-up): its failures counted while it was no account ("?" + HMAC) are
+        moved onto the account's own key, so the count goes on unbroken. Without this a new account started with an
+        empty count while a taken name kept its own, and "N attempts left" told the two apart (security review,
+        2026-11-28). Returns how many counters moved."""
+        n = str(name or "").lower()
+        if not n:
+            return 0
+        hk = "?" + hmac.new(self._hash_key(), b"lg-typed-name:" + n.encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:12]
+        with self.lock:
+            moved = [k for k in self.fail if isinstance(k, tuple) and len(k) == 2 and k[1] == hk]
+            for k in moved:
+                self.fail[(k[0], n)] = sorted(self.fail.get((k[0], n), []) + self.fail.pop(k))
+            if moved:
+                self._save()
+            return len(moved)
 
     def count(self, key, window, add=False):
         with self.lock:
@@ -1375,9 +1430,17 @@ def install(app, base_dir, logger):
             # the name box comes back EMPTY, for every name: filled in only for accounts, it told anyone which names are
             # accounts, one try each (security review, 2026-11-28); a password typed into the name box is never sent
             # back into the page either (review 2026-11-28)
-            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg("Wrong name or password.", ip, name),
+            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, ip, name),
                         username="")
         status = u.get("status", "active")
+        if status == "pending" and u.get("totp"):
+            # the same reply as a wrong password, counted the same (security review, 2026-11-28): sign-up gives a taken
+            # name the same steps as a free one and makes no account, so "waiting for approval" after the password just
+            # chosen would tell that the name was free, and a wrong password that it was taken
+            throttle.failed(ip, name)
+            audit.add("login_refused", user=name, detail="awaiting approval")
+            return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, ip, name),
+                        username="")
         if status == "disabled":
             audit.add("login_refused", user=name, detail="account revoked")
             return page("login.html", 403, next=nxt, view="signin", error="This account has been revoked. Contact an admin.")
@@ -1388,9 +1451,6 @@ def install(app, base_dir, logger):
             secret = totp_new_secret()
             tok = new_step({"kind": "enrol", "user": name, "secret": secret, "reset": True})
             return step_response(enrol_page(name, secret, nxt), tok)
-        if status == "pending":
-            audit.add("login_refused", user=name, detail="awaiting approval")
-            return page("login.html", 403, next=nxt, view="signin", error="Your account is waiting for an admin to approve it.")
         if passkeys_public() and PASSKEYS["store"].count(name) >= PASSKEYS["min_public"]:
             # public installation: the passkey replaces the authenticator code (a look-alike site cannot relay it)
             tok = new_step({"kind": "passkey", "user": name, "remember": remember})
@@ -1517,8 +1577,40 @@ def install(app, base_dir, logger):
                 audit.add("mfa_enrolled", user=name, detail="after reset")
                 status = u["status"]
             else:
-                if name_taken(name):                       # also a deleted account's name (review 2026-11-13)
-                    return page("login.html", 409, view="register", error="That name was taken meanwhile. Choose another.")
+                # a taken name (also a deleted account's, review 2026-11-13) or e-mail address, seen at the first step or
+                # taken meanwhile: the same last page as a free one, but no account (security review, 2026-11-28: the
+                # 409 told anyone which names and e-mail addresses have accounts); the administrators are told
+                prof = st.get("profile") or {}
+                em = str(prof.get("email") or "").lower()
+                conflict = st.get("conflict") or ("name" if name_taken(name) else
+                                                  "email" if em and any(((u.get("profile") or {}).get("email") or "").lower() == em
+                                                                        for u in users.data["users"].values()) else "")
+                if conflict and st.get("setup") and not active_admins():
+                    # the first administrator proved access to the server with the setup code: told plainly, as they
+                    # control the server anyway (an earlier sign-up or a deleted account holds the name)
+                    return page("login.html", 409, view="register",
+                                error="That name or e-mail address is already used on this server. Choose another.")
+                if conflict:
+                    if st.get("invite") and INVITE["use"]:
+                        # a sign-up link is used up by a sign-up that ends without an account too: one try per link,
+                        # so its holder cannot test name after name (security review, 2026-11-28)
+                        used = INVITE["use"](st["invite"], "(no account: the name or e-mail address was already in use)")
+                        if used:
+                            # recorded under the administrator who made the link: a name typed into the invite can
+                            # never hide this entry (a target counts as the checks' own only with no person; review
+                            # 2026-11-29)
+                            audit.add("invite_used", user=used.get("by") or "", target=used.get("name") or used.get("role", ""),
+                                      detail=f"sign-up link {used.get('id', '')} made by {used.get('by', '')}: "
+                                             "no account (the name or e-mail address was already in use)")
+                    users.save()          # the same writes as a free name's (the last step's time tells nothing)
+                    if not name.lower().startswith(TEST_PREFIX):     # the self-tests' own sign-ups stay out of the bell
+                        # beside users.json (the checks point that at a throwaway folder: never the installation's data)
+                        signup_conflicts.record(os.path.dirname(users.path), conflict, prof.get("full_name", ""),
+                                                prof.get("email", ""))
+                    audit.add("register_conflict", user=name if conflict == "name" else "",
+                              detail=("a sign-up used this account's name" if conflict == "name"
+                                      else "a sign-up used an e-mail address that already has an account") + ": no account made")
+                    return page("enrol_done.html", name=name, codes=codes, status="pending")
                 # the setup code (checked at the first step) is the proof of access to the server, not "this computer":
                 # behind a reverse proxy the administrator comes through the proxy, over HTTPS (remote_needs_tls)
                 first_admin = (not active_admins() and bool(st.get("setup"))
@@ -1539,6 +1631,8 @@ def install(app, base_dir, logger):
                 if inv:
                     users.data["users"][name].update(approved_by=inv.get("by", ""), approved_at=int(_now()))
                 users.save()
+                # the failures counted for this name while it was no account go on under the account (see adopt)
+                throttle.adopt(name)
                 if first_admin:
                     setup.discard()             # used: an administrator exists now
                 audit.add("registered", user=name, detail="first admin (setup code)" if first_admin
@@ -1575,11 +1669,16 @@ def install(app, base_dir, logger):
             return fail(403, "Create accounts over HTTPS from other computers (see docs/INSTALLATION.md).")
         if request.form.get("step") == "enrol":
             return enrol_submit("/")
-        if closed or bad_link:
+        ip, _ = client()
+        # the installation's own self-test (the reserved test prefix with the automation key, from this computer) signs up
+        # also when sign-up is closed (2026-11-28: closed is the installer's default now, and the security retest the
+        # installer runs could not test sign-up at all); the key already has every permission, so this opens nothing
+        self_test = (str(f["username"]).lower().startswith(TEST_PREFIX) and _is_loopback(ip) and hmac.compare_digest(
+            request.headers.get("X-LG-Automation", "").encode("utf-8", "replace"), automation_key.encode("utf-8", "replace")))
+        if (closed and not self_test) or bad_link:
             return page("login.html", 403, next="/", view="signin",
                         error="This sign-up link no longer works (used, expired or revoked). Ask an administrator for a new one."
                         if bad_link else "Registration is closed. Ask an admin for an account.")
-        ip, _ = client()
         if throttle.count(("register", ip), 3600) >= 5:
             audit.add("register_limited")
             return fail(429, "Too many new accounts from this address. Try again later.")
@@ -1588,7 +1687,7 @@ def install(app, base_dir, logger):
         is_test = name.lower().startswith(TEST_PREFIX)
         test_key_ok = _is_loopback(ip) and hmac.compare_digest(request.headers.get("X-LG-Automation", "").encode("utf-8", "replace"),
                                                                 automation_key.encode("utf-8", "replace"))
-        if not NAME_RE.match(name) or (is_test and not test_key_ok):
+        if not NAME_RE.match(name) or (is_test and not test_key_ok) or name.lower().startswith(CHECK_PREFIX):
             return fail(400, "User name: 2-40 letters, digits, dot, dash or underscore.")
         # the first administrator: "this computer" is not proof enough (a reverse proxy set up wrongly makes every
         # visitor look local), so the one-time setup code from the server is needed too (first_run.py)
@@ -1616,11 +1715,20 @@ def install(app, base_dir, logger):
             return fail(400, problem)
         # names and e-mail addresses that differ only in letter case are the same (review 2026-11-13: "Grace" could
         # register beside "grace", and pass for her on every page that shows a user name)
-        if name_taken(name):
-            return fail(409, "That user name is taken. Choose another.")
-        if any(((u.get("profile") or {}).get("email") or "").lower() == f["email"].lower() for u in users.all().values()):
-            return fail(409, "An account with this email address already exists. Use Forgot password, or ask an administrator.")
-        if sum(1 for u in users.all().values() if u.get("status") == "pending") >= 100:
+        # A taken name or e-mail address is not refused here (2026-11-28, informational): the 409 said a name was taken.
+        # It goes through the same steps as a free one and ends on the same page, without an account (enrol_submit);
+        # the administrators are told (signup_conflicts.py).
+        conflict = ("name" if name_taken(name) else
+                    "email" if any(((u.get("profile") or {}).get("email") or "").lower() == f["email"].lower()
+                                   for u in users.all().values()) else "")
+        # at most 100 sign-ups waiting from the last 7 days: accounts waiting for approval AND sign-ups that ended without
+        # an account (a taken name or e-mail address), both over the same 7 days, so both age out together. Counted
+        # otherwise, the limit filled or freed up differently for free and taken names and told them apart (security
+        # review, 2026-11-28; the user chose the 7 days for both)
+        week = _now() - 7 * 86400
+        if (sum(1 for u in users.all().values() if u.get("status") == "pending"
+                and float((u.get("registered") or {}).get("at") or u.get("created") or 0) >= week)
+                + len(signup_conflicts.recent(os.path.dirname(users.path), days=7))) >= 100:
             return fail(429, "Too many accounts are waiting for approval. Try again later.")
         problem = password_problem(name, pw, pw2, avoid=(f["full_name"], f["email"].split("@")[0], f["organisation"]))
         if problem:
@@ -1628,7 +1736,7 @@ def install(app, base_dir, logger):
         throttle.count(("register", ip), 3600, add=True)     # only registrations that reach the authenticator step count
         secret = totp_new_secret()
         tok = new_step({"kind": "enrol", "user": name, "secret": secret, "hash": generate_password_hash(pw), "setup": first,
-                        "invite": inv_tok if (inv and not first) else "",
+                        "invite": inv_tok if (inv and not first) else "", "conflict": conflict,
                         "profile": {"full_name": f["full_name"], "organisation": f["organisation"], "email": f["email"], "country": f["country"]}})
         return step_response(enrol_page(name, secret, "/"), tok)
 
@@ -1660,6 +1768,11 @@ def install(app, base_dir, logger):
                     users.save()
                 audit.add("reset_requested", user=name)
             else:
+                # the same write as for an account, content unchanged, so the reply's time tells nothing about the name
+                # (security review, 2026-11-28)
+                with users.lock:
+                    users._load()
+                    users.save()
                 # never the value typed: an unknown name may be a password (audit 2026-11-27)
                 audit.add("reset_requested", user=name if u else "", detail="revoked account" if u else "unknown name")
             return page("forgot.html", mode="done", notice="If the account exists, the administrators have been notified. "

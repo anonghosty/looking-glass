@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import needs_db  # noqa: E402
 needs_db.require()   # no reachable MongoDB (a fresh clone, CI): skipped, not crashed
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-notes")   # before app is imported: every write lands in a temporary copy of the platform
 import app as A  # noqa: E402
 import notes as N  # noqa: E402
 from flask import g  # noqa: E402

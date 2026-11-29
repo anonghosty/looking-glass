@@ -15,6 +15,9 @@ Run: .venv/bin/python tests/check_pipeline_settings.py"""
 import hashlib, hmac, json, os, shutil, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT_COPY = lg_inproc.platform_copy("lg-test-pipeline-settings")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -39,7 +42,8 @@ def ok(label, cond, info=""):
 
 # the throwaway pipeline: its .env (with passwords that must never come out), mail_auth.py, a held-back report, results
 real_pipe = next(p for p in ([Path(os.environ["LG_TEST_PIPELINE_SRC"])] if os.environ.get("LG_TEST_PIPELINE_SRC") else [])
-                 + [Path(A.BASE_DIR).parent / "database", Path(A.BASE_DIR).parent / "shadowserver"] if (p / "mail_auth.py").exists())
+                 + [Path(lg_inproc.LIVE).parent / "database", Path(lg_inproc.LIVE).parent / "shadowserver"]   # read only
+                 if (p / "mail_auth.py").exists())
 shutil.copy(real_pipe / "mail_auth.py", PIPE / "mail_auth.py")
 shutil.copy(real_pipe / "worker_settings.py", PIPE / "worker_settings.py")
 PLAT = tmp / "platform-data"                        # the platform's data folder for this check (requests go here)
@@ -92,7 +96,9 @@ MA.write_meta(qdir, "kf", dict(base, result="fail", reason="body changed"), "For
 
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
-ADMIN, AUDITOR, ANALYST, UA = "chk-workers-admin", "chk-workers-auditor", "chk-workers-analyst", "lg-check-workers"
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # this run's made-up people: lg-test-<random>-<role>
+ADMIN, AUDITOR, ANALYST, UA = RUN + "-workers-admin", RUN + "-workers-auditor", RUN + "-workers-analyst", "lg-check-workers"
 PW = "the right pass phrase 42"
 FAKE = {ADMIN: {"status": "active", "role": "lg-adm", "changed": 0, "hash": generate_password_hash(PW)},
         AUDITOR: {"status": "active", "role": auth.AUDITOR_ROLE, "changed": 0}, ANALYST: {"status": "active", "role": "lg-ana", "changed": 0}}

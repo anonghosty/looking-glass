@@ -42,6 +42,7 @@ check_downloads.py              # every download logged (static analysis)
 check_error_text.py             # no browser error text (static analysis)
 check_https_only.py             # .env addresses fetched over https (static analysis)
 check_code_readonly.py          # the unit file and every write site (static analysis)
+check_test_names.py             # the checks' own made-up names are reserved ones (static analysis of tests/)
 
 # the installer, Caddy, update and uninstall scripts, run in scratch folders with stand-ins
 check_caddy_front.py

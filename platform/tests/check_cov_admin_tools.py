@@ -27,6 +27,12 @@ import notes as N  # noqa: E402
 import organisation as O  # noqa: E402
 import pipeline_settings as PS  # noqa: E402
 import task_monitor as TM  # noqa: E402
+import secrets  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+ADMIN = f"{RUN}-admin"
+RESEARCHER = f"{RUN}-researcher"
+MANAGER = f"{RUN}-management"
 
 checks, fails = 0, []
 
@@ -41,12 +47,12 @@ def ok(label, cond, info=""):
 
 tmp = tempfile.mkdtemp(prefix="lg-cov-admintools-")
 os.makedirs(os.path.join(tmp, "data"))
-ME = {"user": "cov-admin", "role": "admin", "csrf": "tok", "perms": {"settings", "users"}}
+ME = {"user": ADMIN, "role": "admin", "csrf": "tok", "perms": {"settings", "users"}}
 FLAGS = {"demo": False, "csrf": True, "fresh": True}
 logged = []
 AUDIT = types.SimpleNamespace(add=lambda ev, **k: logged.append((ev, k.get("user", ""), k.get("target", ""), k.get("detail", ""))))
 PW = "Steady-Harbour-Lantern-63!"
-USERS = {"cov-admin": {"hash": generate_password_hash(PW), "status": "active", "role": "admin"}}
+USERS = {ADMIN: {"hash": generate_password_hash(PW), "status": "active", "role": "admin"}}
 
 
 def new_app():
@@ -118,7 +124,7 @@ try:
 
     class People:
         def name(self, user, saved=""):
-            return {"cov-research": "Ama Owusu"}.get(user, saved or user)
+            return {RESEARCHER: "Ama Owusu"}.get(user, saved or user)
 
         def full_name(self, user):
             return self.name(user)
@@ -152,7 +158,7 @@ try:
             self.made = []
 
         def recipient(self, role, to):
-            return (to, "") if to == "cov-mgmt" else (None, "Name the manager who should follow it up.")
+            return (to, "") if to == MANAGER else (None, "Name the manager who should follow it up.")
 
         def create(self, note, section, name, title, user, role, to, to_role, extra=None):
             self.made.append((note["id"], name, title, to))
@@ -163,13 +169,13 @@ try:
     notes.findings = Track()
     r = c.post("/api/notes", json={"name": "examplebot", "text": "C2 moved", "finding": {"to": "nobody"}})
     ok("tracking as a finding without a manager named: 400", r.status_code == 400 and "manager" in r.json["error"])
-    ME.update(user="cov-research", role="researcher", perms={"definitions"})
+    ME.update(user=RESEARCHER, role="researcher", perms={"definitions"})
     r = c.post("/api/notes", json={"name": "ExampleBot", "section": "bogus", "text": "C2 moved to a new domain\r\n",
-                                   "codes": ["lg-c-0000abcd", "LG-C-0000ABCD"], "finding": {"to": "cov-mgmt", "title": "C2 moved"}})
+                                   "codes": ["lg-c-0000abcd", "LG-C-0000ABCD"], "finding": {"to": MANAGER, "title": "C2 moved"}})
     n = r.json.get("note", {}) if r.status_code == 200 else {}
     ok("a note with a code (any case, once) tracked as a finding: saved, the finding made",
        r.status_code == 200 and [x["code"] for x in n.get("codes", [])] == ["LG-C-0000ABCD"] and notes.findings.made
-       and notes.findings.made[0][3] == "cov-mgmt", str(r.json))
+       and notes.findings.made[0][3] == MANAGER, str(r.json))
     listed = (notes.list("infections", "examplebot") or [{}])[0]
     ok("…shown with the author's full name, its role, the finding's number", n.get("by") == "Ama Owusu" and n.get("role") == "Researcher/TI"
        and listed.get("finding", {}).get("number") == "#7", str(listed))
@@ -180,15 +186,15 @@ try:
     ok("a card that is not a dict, or has no notes: as it is", notes.attach("text", "infections", "x") == "text"
        and notes.attach({"a": 1}, "issues", "nothing") == {"a": 1})
     nid = n.get("id", "")
-    ME.update(user="cov-analyst2", role="analyst", perms={"view"})
+    ME.update(user=f"{RUN}-analyst", role="analyst", perms={"view"})
     r = c.post("/api/notes/delete", json={"id": nid})
     ok("someone else removing it: 403", r.status_code == 403 and "author" in r.json["error"])
     ok("an unknown id: 404", c.post("/api/notes/delete", json={"id": "nope"}).status_code == 404)
-    ME.update(user="cov-admin", role="admin", perms={"settings", "users"})
+    ME.update(user=ADMIN, role="admin", perms={"settings", "users"})
     r = c.post("/api/notes/delete", json={"id": nid})
     ok("an administrator removes it; the name's list is gone", r.status_code == 200 and notes.list("infections", "examplebot") == []
        and "examplebot" not in notes.data["infections"])
-    adm = notes.add("issues", "openssl", "admin note", "cov-admin", "admin")
+    adm = notes.add("issues", "openssl", "admin note", ADMIN, "admin")
     ok("an administrator's note is labelled as the role it played", adm["role"] == "Administrator acting as Researcher/TI")
     with open(notes.path, "w") as fh:
         fh.write("{broken")
@@ -197,7 +203,7 @@ try:
     r = c.get("/api/notes?section=issues&name=openssl")
     ok("reading through the API", r.status_code == 200 and len(r.json["notes"]) == 1)
     with open(notes.path, "w") as fh:
-        json.dump({"services": {"scan_ssh": [{"id": "abc123", "text": "written elsewhere", "user": "gone-user", "name": "Kofi Mensah",
+        json.dump({"services": {"scan_ssh": [{"id": "abc123", "text": "written elsewhere", "user": f"{RUN}-gone", "name": "Kofi Mensah",
                                               "role": "management", "at": 5}]}}, fh)
     os.utime(notes.path, (time.time() + 10, time.time() + 10))
     got = notes.list("services", "SCAN_SSH")
@@ -337,7 +343,7 @@ try:
         print("Settings → Workers: no pipeline beside the platform")
         os.environ.pop("PIPELINE_DIR", None)
         app = new_app(); PS.install(app, CTX); c = app.test_client()
-        ME.update(user="cov-admin", perms={"settings"})
+        ME.update(user=ADMIN, perms={"settings"})
         ok("the settings: not on this computer", c.get("/api/pipeline/settings").json == {"found": False, "message": PS.NOT_HERE})
         ok("the held-back reports: none; the 7-day view: not found", c.get("/api/pipeline/held").json == {"held": []}
            and c.get("/api/pipeline/sender-week").json == {"found": False})
@@ -365,7 +371,7 @@ SPEC = {f[0]: f for f in FIELDS}
 CHOICE_LABELS = {"REPORT_SOURCE": {"mail": "E-mail"}}
 MADE = []
 def results(d, limit=8):
-    return [{"id": "r1", "status": "applied", "kind": "settings", "changed": ["MAX_FILES 10 -> 20"], "by": "cov-admin",
+    return [{"id": "r1", "status": "applied", "kind": "settings", "changed": ["MAX_FILES 10 -> 20"], "by": "@ADMIN@",
              "confirmed_on_server": "op"}, {"id": "r2", "status": "refused", "kind": "release", "reason": "gone"}, {"status": "x"}]
 def pending(d):                      # an older pipeline: no confirmation step (one argument only)
     return [{"kind": "release", "qid": "a" * 20, "qids": ["b" * 20]}]
@@ -378,7 +384,7 @@ def make_request(d, kind, payload, by):
     return "req%d" % len(MADE)
 def valid_api(k, s):
     return bool(k and s)
-''')
+'''.replace("@ADMIN@", ADMIN))
         q1, q2 = "1" * 20, "2" * 20
         (pdir / "mail_auth.py").write_text(f'''
 from pathlib import Path

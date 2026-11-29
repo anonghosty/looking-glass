@@ -8,9 +8,26 @@ answer holds a constituent address (a source address of the communications or a 
 Usage: tests/check_intel.py      (the app in-process; nothing is written)"""
 import json, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-intel")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import app as A  # noqa: E402
 from flask import g  # noqa: E402
+import atexit, shutil, tempfile  # noqa: E401,E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+
+# the installation's code book (data/combo_codes.json) and place cache (data/geocache.json) are never written: the book
+# is read as it is, then every code this check hands out is kept in a temporary folder, removed at the end
+_TMP = tempfile.mkdtemp(prefix="lg-check-intel-")
+atexit.register(shutil.rmtree, _TMP, True)
+with A.COMBOS.lock:
+    A.COMBOS._load()
+    A.COMBOS.path = os.path.join(_TMP, "combo_codes.json")
+A.geocoder.cache_path = os.path.join(_TMP, "geocache.json")
 
 fails, checks = [], 0
 
@@ -24,7 +41,7 @@ def ok(label, cond, info=""):
 
 def call(path, perms):
     with A.app.test_request_context(path):
-        g.user = {"user": "lg-selftest-intel", "role": "x", "perms": set(perms), "csrf": None}
+        g.user = {"user": f"{RUN}-intel", "role": "x", "perms": set(perms), "csrf": None}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0])
         r = A.app.view_functions[ep[0]](**ep[1])
         code = r[1] if isinstance(r, tuple) else r.status_code

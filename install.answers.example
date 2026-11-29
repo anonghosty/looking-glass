@@ -89,7 +89,8 @@ ACCESS_MODE=local
 #ALLOWED_HOSTS=lookingglass.example.org
 # 443 with a domain certificate (what browsers use for https://), else 5000
 LG_PORT=5000
-REGISTRATION=yes
+# open sign-up on the sign-in page: no (recommended) = only people an administrator invites with a sign-up link
+REGISTRATION=no
 SERVICE_NAME=looking-glass
 RUN_CHECKS=yes
 

@@ -14,7 +14,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import needs_db  # noqa: E402
 needs_db.require()
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-acodes")      # before app is imported: every write lands in a temporary copy
 import app as A  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 from flask import g  # noqa: E402
 
 fails, checks = [], 0
@@ -28,7 +33,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-def call(path, perms, method="GET", body=None, role="analyst", raw=False, user="lg-check"):
+def call(path, perms, method="GET", body=None, role="analyst", raw=False, user=f"{RUN}-check"):
     with A.app.test_request_context(path, method=method, json=body):
         g.user = {"user": user, "role": role, "perms": set(perms), "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
@@ -48,7 +53,7 @@ real_exports = book.export_paths["dir"]; book.export_paths["dir"] = os.path.join
 audit = A.AUTH["audit"]; real_add = audit.add; audited = []
 audit.add = lambda *a, **k: audited.append(a[0] if a else "")
 real_people = F.people_of        # the accounts that do each job: test accounts here (findings.py channels)
-F.people_of = lambda kind: [{"user": f"lg-check-{kind}", "name": f"Check {kind}", "role": kind}]
+F.people_of = lambda kind: [{"user": f"{RUN}-{kind}", "name": f"Check {kind}", "role": kind}]
 jids = []
 try:
     day = A.store.get(A.replay_now()); A.svc["store"].get(A.replay_now())
@@ -65,9 +70,9 @@ try:
     ok("demo mode: refused", st == 403)
     st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "no recipient"})
     ok("a code without the researcher it goes to is refused", st == 400 and "researcher" in d.get("error", ""), d.get("error", ""))
-    st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "x", "to": "lg-nobody"})
+    st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "x", "to": f"{RUN}-nobody"})
     ok("…and one sent to someone who is not a researcher", st == 400)
-    st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "to": "lg-check-researcher",
+    st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "to": f"{RUN}-researcher",
                                                           "title": "Test host on two sinkholes", "text": "Which infections share a C2 here?"})
     ok("the analyst makes an LG-A code and a finding", st == 200 and re.match(r"^LG-A-[0-9A-F]{8}$", d.get("code", "")) and d.get("finding") == "#1",
        f"{d.get('code')} {d.get('finding')} · {d.get('records')} records")
@@ -77,7 +82,7 @@ try:
     p_ids = os.path.join(A.ACODES.paths["ids"], f"{code}.json")
     ok("its exact records are kept (owner-only file), so every role sees the same records", os.path.exists(p_ids)
        and oct(os.stat(p_ids).st_mode & 0o777) == "0o600" and len(json.load(open(p_ids))) == len(want))
-    st, d2 = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "again", "to": "lg-check-researcher"})
+    st, d2 = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "again", "to": f"{RUN}-researcher"})
     # (external review, 2026-11-12: the same code overwrote the first one's records and the second finding's page was 404)
     code2 = d2.get("code") or ""
     ok("the same selection asked for again gets a code of its own, with its own finding",
@@ -95,28 +100,28 @@ try:
        and all(re.match(r"^LG-C-", c["code"]) for n in v["names"] for c in n["combinations"]), ", ".join(names))
     st, _ = call(f"/api/intel/acode/{code}", {"view"}, role="external")
     ok("external: refused", st == 403)
-    st, _ = call(f"/api/intel/acode/{code}", RESEARCHER, role="researcher", user="lg-check-researcher")
+    st, _ = call(f"/api/intel/acode/{code}", RESEARCHER, role="researcher", user=f"{RUN}-researcher")
     ok("the researcher it was sent to opens it", st == 200)
-    st, _ = call(f"/api/intel/acode/{code}", RESEARCHER, role="researcher", user="lg-outsider")
+    st, _ = call(f"/api/intel/acode/{code}", RESEARCHER, role="researcher", user=f"{RUN}-outsider")
     ok("a researcher outside its channel does not (as unknown)", st == 404)
     # the number of devices beside each code on the Findings page (2026-11-14): the code page's own figures
-    st, cd = call(f"/api/intel/acode/{code}/devices", RESEARCHER, role="researcher", user="lg-check-researcher")
+    st, cd = call(f"/api/intel/acode/{code}/devices", RESEARCHER, role="researcher", user=f"{RUN}-researcher")
     m = cd.get("devices") or {}
     want_m = {c["code"]: c["devices"] for n in v["names"] for c in n["combinations"]}
     ok("each answering code's devices within the selection, as the code's page counts them", st == 200 and m.get(code) == v["devices"]
        and all(m.get(k) == n_ for k, n_ in want_m.items()), f"{len(m)} codes")
     ok("…only numbers, no address", ip not in json.dumps(cd))
-    st, _ = call(f"/api/intel/acode/{code}/devices", RESEARCHER, role="researcher", user="lg-outsider")
+    st, _ = call(f"/api/intel/acode/{code}/devices", RESEARCHER, role="researcher", user=f"{RUN}-outsider")
     ok("…and nothing for someone outside its channel", st == 404)
-    st, _ = call("/api/findings/1/reply", RESEARCHER, "POST", {"text": "sneaking in"}, role="researcher", user="lg-outsider")
+    st, _ = call("/api/findings/1/reply", RESEARCHER, "POST", {"text": "sneaking in"}, role="researcher", user=f"{RUN}-outsider")
     ok("…and cannot reply on its finding", st == 404)
-    st, fl = call("/api/findings", RESEARCHER, role="researcher", user="lg-outsider")
+    st, fl = call("/api/findings", RESEARCHER, role="researcher", user=f"{RUN}-outsider")
     ok("…nor see it on the Findings page", st == 200 and not fl["findings"])
-    st, _ = call(f"/api/combo-codes/{code}", ANALYST, user="lg-outsider")
+    st, _ = call(f"/api/combo-codes/{code}", ANALYST, user=f"{RUN}-outsider")
     ok("an analyst outside the channel cannot look the code up", st == 404)
     reply_code = v["names"][0]["combinations"][0]["code"]
     st, r = call("/api/findings/1/reply", RESEARCHER, "POST", {"text": "Shares the C2 with another family.", "codes": [reply_code]},
-                 role="researcher", user="lg-check-researcher")
+                 role="researcher", user=f"{RUN}-researcher")
     ok("the researcher replies on the finding with a code", st == 200 and r["finding"]["history"][-1]["kind"] == "reply"
        and r["finding"]["history"][-1]["codes"][0]["code"] == reply_code)
     ok("…and it goes back to the analyst who asked", r["finding"]["status"] == "analyst"
@@ -156,13 +161,13 @@ try:
     ok("a code made with “Everything”: the finding says so", (f1.get("codes") or [{}])[0].get("asked", "").startswith("Everything"),
        (f1.get("codes") or [{}])[0].get("asked", ""))
     st, d3 = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "focus": "across",
-                                                          "to": "lg-check-researcher", "title": "Across reports only"})
+                                                          "to": f"{RUN}-researcher", "title": "Across reports only"})
     ok("the same selection asked across reports only is a code of its own", st == 200 and d3.get("code") not in (None, code), d3.get("code", ""))
     st, fl = call("/api/findings", ANALYST)
     f3 = next((f for f in fl.get("findings") or [] if f["number"] == d3.get("finding")), {})
     ok("…and its finding says “Just across-report combinations”", (f3.get("codes") or [{}])[0].get("asked", "").startswith("Just across-report"),
        (f3.get("codes") or [{}])[0].get("asked", ""))
-    st, fr = call("/api/findings", RESEARCHER, role="researcher", user="lg-check-researcher")
+    st, fr = call("/api/findings", RESEARCHER, role="researcher", user=f"{RUN}-researcher")
     ok("the researcher it was sent to sees the same", any((f.get("codes") or [{}])[0].get("asked", "").startswith("Just across-report")
                                                           for f in fr.get("findings") or []))
     print("An older code over many days: read one day at a time, once (review 2026-11-13)")

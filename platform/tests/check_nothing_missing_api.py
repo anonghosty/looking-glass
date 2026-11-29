@@ -24,6 +24,9 @@ import tempfile
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-nothing-missing-api")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -34,6 +37,10 @@ import services as SV  # noqa: E402
 import sources  # noqa: E402
 from flask import g  # noqa: E402
 from shares import pct  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up analyst's name: lg-test-<random>, once per run
 
 checks, fails = 0, []
 
@@ -57,7 +64,7 @@ A._enrich_names = lambda ordered: ({}, {}, "")             # no Malpedia
 SPECS, DRAWN = [], []
 reports_pdf.build = lambda spec: (SPECS.append(spec), REAL["build"](spec))[1]
 reports_pdf.P = lambda text, st, **kw: (DRAWN.append(str(text)), REAL["P"](text, st, **kw))[1]
-USER = {"user": "made-up-analyst", "perms": {"view", "unmasked", "export", "malpedia"}}
+USER = {"user": f"{RUN}-analyst", "perms": {"view", "unmasked", "export", "malpedia"}}
 
 RN = A.replay_now()
 START = A.day_start(RN)

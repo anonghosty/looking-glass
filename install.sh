@@ -1521,10 +1521,11 @@ Leave empty if none." "" ""; ALLOWED_HOSTS="$REPLY"
     [ -n "$LG_PORT" ] || fail "No free port between 5000 and 5099 for Looking Glass behind Caddy."
     passed "Caddy will answer on port $PUBLIC_PORT; Looking Glass listens on this computer only, port $LG_PORT."
   fi
-  ask_yesno REGISTRATION "Accounts" "Let people request an account on the sign-in page?
-Yes: requests wait for an administrator's approval (the administrators are told in the bell).
-No:  only people an administrator invites (Admin page, Add a person: a one-time sign-up link).
-Either way the first administrator signs up with the one-time setup code." yes
+  # No by default (security review, 2026-11-28): open sign-up lets anyone on the network ask for an account
+  ask_yesno REGISTRATION "Accounts" "Let anyone request an account on the sign-in page?
+No (recommended): only people an administrator invites (Admin page, Add a person: a one-time sign-up link).
+Yes: anyone who can reach the page can ask; requests wait for an administrator's approval (told in the bell).
+Either way the first administrator signs up with the one-time setup code." no
   REGISTRATION=$([ "$REPLY" = yes ] && echo 1 || echo 0)
   # the names of the networks in the reports (the user, 2026-11-19: asked, No by default, saying what No means)
   ask_yesno NAMES_LOOKUP "Network names" "Look up the names of the networks in your reports once they are loaded?

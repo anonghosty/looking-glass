@@ -36,6 +36,11 @@ def ok(label, cond, info=""):
 
 
 import signin_check as SC  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up administrator's name: lg-test-<random>, once per run
+ADMIN = f"{RUN}-admin"
 
 tmp = tempfile.mkdtemp(prefix="lg-signin-check-")
 saved_env = {k: os.environ.get(k) for k in ("ACCESS_MODE", "VIEWER_NETWORKS", "SIGNIN_CHECK")}
@@ -84,10 +89,10 @@ try:
     print("3. the API")
     from flask import Flask, g
     app = Flask(__name__)
-    ME = {"user": "grace", "perms": {"settings"}}
+    ME = {"user": ADMIN, "perms": {"settings"}}
     FLAGS = {"csrf": True, "fresh": True}
     logged = []
-    counts = {"grace": 0}
+    counts = {ADMIN: 0}
 
     class Store:
         def count(self, name):
@@ -124,7 +129,7 @@ try:
     ok("…before the administrator has their own 2 passkeys: refused, saying how many", r.status_code == 400
        and "2 passkeys" in r.json["error"] and "You have 0" in r.json["error"], r.json)
     ok("…nothing written, nothing logged", SC.source() == "default" and not logged)
-    counts["grace"] = 2
+    counts[ADMIN] = 2
     r = post({"mode": "passkey"}, host="lg.example.org", https=True)
     ok("with HTTPS, a host name and 2 passkeys: passkeys in force, chosen here", r.status_code == 200
        and SC.mode() == "passkey" and SC.source() == "settings", r.json)

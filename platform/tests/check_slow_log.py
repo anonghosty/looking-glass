@@ -6,9 +6,17 @@ arrive after it expired (app._name_evidence). No database, no network; a throwaw
 Run: .venv/bin/python tests/check_slow_log.py"""
 import json, os, shutil, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-slow-log")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g  # noqa: E402
 import slow_log  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up analyst's name: lg-test-<random>, once per run
+ANALYST = f"{RUN}-analyst"
 
 checks, fails = 0, []
 
@@ -30,7 +38,7 @@ try:
 
     @app.before_request
     def _who():
-        g.user = {"user": "alice", "role": "analyst"}
+        g.user = {"user": ANALYST, "role": "analyst"}
 
     @app.route("/fast")
     def fast():
@@ -57,7 +65,7 @@ try:
     r = lines[0] if lines else {}
     ok("…with the route pattern, not the address", r.get("route") == "/api/host/<ip>", r.get("route"))
     ok("…no address, query text, value or name anywhere in the file",
-       not any(s in raw for s in ("41.66.1.2", "203.0.113.7", "secret", "alice")), raw[:200])
+       not any(s in raw for s in ("41.66.1.2", "203.0.113.7", "secret", ANALYST)), raw[:200])
     ok("…the role, method, time and requests running", r.get("role") == "analyst" and r.get("method") == "GET"
        and r.get("s", 0) >= 0.2 and r.get("running", 0) >= 1, str(r))
     ok("…and the answer's status", r.get("status") == 200 and (lines[1] if len(lines) > 1 else {}).get("status") == 503)

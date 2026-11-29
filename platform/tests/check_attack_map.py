@@ -25,12 +25,19 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-attack-map")   # before any platform module: every write lands in a copy
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 FIX = os.path.join(HERE, "fixtures", "attack_map")
 
 import attack_map as AM  # noqa: E402
 import offline_names as ON  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+RES_USER = f"{RUN}-researcher"
 fails, checks = [], 0
 
 
@@ -137,22 +144,22 @@ try:
        and am.mapping("event4_sinkhole_http")["techniques"] == ["T1071.001"])
     ok("a report with no rule: not mapped yet, asked about", am.mapping("scan_fixture_new")["status"] == "none"
        and "scan_fixture_new" in [x["report"] for x in am.todo()])
-    m, err = am.review("scan_rdp", ["T1133", "javascript:alert(1)"], False, "", "lg-t-res")
+    m, err = am.review("scan_rdp", ["T1133", "javascript:alert(1)"], False, "", RES_USER)
     ok("a made-up technique is refused", m is None and "Not a current ATT&CK technique" in err, err)
-    m, err = am.review("scan_rdp", ["T9003"], False, "", "lg-t-res")
+    m, err = am.review("scan_rdp", ["T9003"], False, "", RES_USER)
     ok("a revoked technique is refused", m is None and err, err)
-    m, err = am.review("scan_rdp", ["T1133"], True, "", "lg-t-res")
+    m, err = am.review("scan_rdp", ["T1133"], True, "", RES_USER)
     ok("techniques and 'none fits' together are refused", m is None and err)
-    m, err = am.review("scan_rdp", [], False, "", "lg-t-res")
+    m, err = am.review("scan_rdp", [], False, "", RES_USER)
     ok("nothing chosen is refused", m is None and err)
-    m, err = am.review("no_such_report", ["T1133"], False, "", "lg-t-res")
+    m, err = am.review("no_such_report", ["T1133"], False, "", RES_USER)
     ok("an unknown report is refused", m is None and err)
-    m, err = am.review("scan_rdp", ["t1133", "T1021", "T1133"], False, "  remote <b>desktop</b>  ", "lg-t-res", "Grace")
+    m, err = am.review("scan_rdp", ["t1133", "T1021", "T1133"], False, "  remote <b>desktop</b>  ", RES_USER, "Grace")
     ok("a researcher's choice is saved: several techniques, no duplicates", m and m["status"] == "reviewed" and m["techniques"] == ["T1133", "T1021"]
        and m["by_name"] == "Grace" and m["version"] == "1.0", m)
     ok("...the note kept as plain text", m and m["note"] == "remote <b>desktop</b>")
     ok("...and audited", aud.rows and aud.rows[-1][0] == "attack_mapping_reviewed" and aud.rows[-1][1]["target"] == "scan_rdp")
-    m, err = am.review("scan_fixture_new", [], True, "inventory only", "lg-t-res")
+    m, err = am.review("scan_fixture_new", [], True, "inventory only", RES_USER)
     ok("'No ATT&CK technique fits' is a valid, recorded choice", m and m["nofit"] and m["status"] == "reviewed"
        and am.report_items("scan_fixture_new") == [])
     am.sync()
@@ -177,7 +184,7 @@ try:
 
     print("a new ATT&CK version")
     for key, tids in (("scan_old_c2", ["T9001"]), ("scan_goaway", ["T9002"]), ("scan_scanny", ["T1595"]), ("event4_sinkhole_http", ["T1071.001"])):
-        am.review(key, tids, False, "", "lg-t-res")
+        am.review(key, tids, False, "", RES_USER)
     ok("same version: nothing to do", AM.apply_update(tmp, v1, v1) is None)
     n = AM.apply_update(tmp, v1, v2)
     ok("one notice with the counts", n and n["text"] == "ATT&CK v1.0 → v2.0: 3 mappings to check, 2 new techniques, 1 malware family updated, 1 renamed", n and n["text"])
@@ -248,7 +255,7 @@ try:
     try:
         def call(view, path, perms, method="GET", body=None, token="good"):
             with A.app.test_request_context(path, method=method, json=body, headers={"X-CSRF-Token": token}):
-                g.user = {"user": "lg-t-x", "role": "x", "perms": perms, "csrf": "good", "created": 1.0}
+                g.user = {"user": f"{RUN}-x", "role": "x", "perms": perms, "csrf": "good", "created": 1.0}
                 rv = A.app.view_functions[view]()
                 return (rv[1], rv[0].get_json()) if isinstance(rv, tuple) else (rv.status_code, rv.get_json())
         ok("other roles cannot see the mappings (403)", call("api_attack", "/api/attack", {"view"})[0] == 403)

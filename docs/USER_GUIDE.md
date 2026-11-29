@@ -79,8 +79,11 @@ country's situation at a glance on a wall screen.
 4. On **Findings**, **Mark as sent**: the sub-finding closes, then its case once every sub-finding is closed.
 
 **Add a colleague**
-- They sign up themselves: **Create an account** on the sign-in page, with an authenticator app. Every administrator is
-  told in the bell (*"… asks for an account"*); one approves them in **Admin → Users** with a role, or refuses.
+- They sign up themselves, where sign-up on the sign-in page is open: **Create an account**, with an authenticator
+  app. Every administrator is told in the bell (*"… asks for an account"*); one approves them in **Admin → Users** with
+  a role, or refuses. Until then, signing in answers as for a wrong password. The page never says that a name or
+  e-mail address is already taken: such a sign-up ends like any other, but no account is made, and the bell says so
+  (*"A sign-up used a name or e-mail address that already has an account"*). If it was a real person, invite them.
 - Or an administrator invites them: **Admin → Users → Add a person** makes a one-time sign-up link (their role, 72
   hours). They set their own password and authenticator, and the account works at once with that role, even when
   sign-up on the sign-in page is closed.
@@ -1203,6 +1206,11 @@ notifications. Management, advisors and administrators also get one alert when a
 ([Quarterly reports](#quarterly-reports)). Everyone's bell also says when a passkey is added to or removed from their
 own account.
 
+System alerts (these, and an administrator's platform alerts below) come first in the bell: those marked **Waiting
+for you** first, then those for your information, the newest first in each; the findings notifications follow. An
+alert that says how things stand rather than that something happened (a daily reminder, such as the mail server's
+certificate not being checked) shows 00:00 UTC of the day, so anything that happens that day comes above it.
+
 Administrators' bells also carry the platform's own alerts, among them: a report run that had problems, in the
 pipeline's own words for each one (a report that was refused, failed, quarantined or could not be downloaded, and the
 reason when the mailbox could not be read, for example *the mail server's certificate has expired*: whoever runs the
@@ -1563,7 +1571,13 @@ dates, in UTC) applies to every tab.
   ![Control checks: NIST controls, CIS's safeguards as published, and Looking Glass's own reading beside each](media/screens/57-audit-cis.png)
 - **One tab per kind of event:** Authentication, Accounts and access, Sessions, Configuration changes, Data access
   and exports, Workflow, and System and self-test (which keeps the installation check's events apart). Each has its
-  count, a search, *Alerts only* and **Export CSV**. **Data access and exports** holds every export (reports, CSV
+  count, a search, *Alerts only*, *Include self-test events* and **Export CSV**. Self-test events are the checks'
+  own: the security retest's `lg-selftest-` accounts, the checks' `lg-test-` accounts (names kept for them: sign-up
+  refuses them), and the harmless entries earlier checks wrote when the suite ran on the installation before 29
+  November 2026 (made-up names such as "daniel" and "grace" with an example address 192.0.2.x and the client name "x",
+  matched on every field; and names such as "lg-check" and "t-management" with no address and no client name, which
+  only a check inside the program writes). A later entry is never hidden this way, nor a real person's action because
+  of the target they chose. They stay in the audit chain; the tick shows them. **Data access and exports** holds every export (reports, CSV
   files, advisories, audit evidence, host-list downloads) and every **view of host-level data** (map events, services
   records, one host's activity, the hosts behind a figure, a record's details, an analysis): who, when, from where and
   what (every filter of the view), hosts by their reference, never their address. The same person viewing the same

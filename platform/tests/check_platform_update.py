@@ -169,9 +169,12 @@ os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import flask  # noqa: E402
 import platform_update as PU  # noqa: E402
 import stepup  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
 app = flask.Flask("t")
 audit = []
-who = {"user": "admin1", "perms": {"settings"}}
+ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-admin"   # the made-up administrator: lg-test-<random>, once per run
+who = {"user": ADMIN, "perms": {"settings"}}
 flags = {"csrf": True, "fresh": True}
 base = os.path.join(tmp, "base")
 os.makedirs(os.path.join(base, "data"))

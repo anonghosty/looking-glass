@@ -9,18 +9,49 @@ checks called view functions directly with the automation user, skipping sign-in
    automation-key route. A new route that forgets it fails here.
 2. For real: a signed-in session (a real cookie, through _require_login and the path gate) with every permission, but
    without the page's CSRF token, is refused (403) on every route that needs a session; nothing is changed.
-Run: .venv/bin/python tests/check_csrf_routes.py"""
+Run: .venv/bin/python tests/check_csrf_routes.py
+
+Nothing of the installation is written, also when run on its own: a made-up lg-test-<number> account, and the
+sessions, the audit log (the step-up asks), the sign-in counters, Trace a leak's copy record and the person-code key
+point at a temporary folder before the first call; the slow-request log is off (2026-11-29: the session went into
+data/sessions.json and, without LG_STEPUP_TESTS_OFF, 19 "stepup_asked" entries into the real audit log)."""
+import atexit
 import inspect
 import os
 import re
+import secrets
+import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-csrf-routes")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
+TMP = tempfile.mkdtemp(prefix="lg-check-csrf-")
+atexit.register(shutil.rmtree, TMP, True)
+os.environ["SLOW_REQUEST_S"] = "0"                    # data/slow_requests.jsonl off (slow_log.py)
+os.environ.setdefault("LG_PERSON_CODE_DIR", TMP)      # the person-code key (person_code.py), when run on its own
+# the step-up gate (tests/check_stepup.py tests it) would answer high-value POSTs with 403 {"stepup": ...} before the
+# CSRF check runs: off here, also when run on its own, and such an answer never counts as "refused for the token"
+os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 import app as A  # noqa: E402
+import audit_chain  # noqa: E402
 import auth  # noqa: E402
+
+_audit = A.AUTH["audit"]
+_audit.path = os.path.join(TMP, "audit.log")
+_audit.chain = audit_chain.Chain(_audit.path)
+_audit.gap_path, _audit.failing = os.path.join(TMP, "audit_write_failed.json"), None
+A.AUTH["sessions"].path = os.path.join(TMP, "sessions.json")
+A.AUTH["sessions"].s.clear()
+A.AUTH["throttle"].path = os.path.join(TMP, "login_counters.json")
+_sealer = (getattr(A, "FEATURES", {}) or {}).get("insider", {}).get("sealer")
+if _sealer:
+    _sealer.path = os.path.join(TMP, "copy_seals.jsonl")
 
 checks, fails = 0, []
 
@@ -58,7 +89,7 @@ ok("every write route calls a CSRF check (or is a public form / the automation-o
 print("For real: a signed-in session without the CSRF token")
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
-NAME, UA = "chk-csrf-admin", "lg-check-csrf"
+NAME, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)), "lg-check-csrf"     # lg-test-<number>, made per run
 users.get = lambda name: {"status": "active", "role": "lg-csrf-all", "changed": 0} if name == NAME else real_get(name)
 roles.perms = lambda role: set(auth.PERMS) if role == "lg-csrf-all" else real_perms(role)
 token = sessions.create(NAME, "127.0.0.1", UA)
@@ -71,7 +102,9 @@ try:
             continue
         path = re.sub(r"<[^>]+>", "1", r.rule)
         resp = c.post(path, json={}, headers={"User-Agent": UA})          # no X-CSRF-Token
-        (refused if resp.status_code == 403 else acted).append(f"{r.rule} {resp.status_code}")
+        stepup = resp.is_json and isinstance(resp.get_json(silent=True), dict) and "stepup" in resp.get_json(silent=True)
+        (refused if resp.status_code == 403 and not stepup else acted).append(
+            f"{r.rule} {resp.status_code}" + (" (the step-up gate, not the CSRF check)" if stepup else ""))
     ok("every one refuses it with 403 (sign-in and path gate passed, the token missing)", not acted, "; ".join(acted[:6]))
     ok(f"…{len(refused)} routes checked through the real sign-in", len(refused) >= 35, str(len(refused)))
 finally:

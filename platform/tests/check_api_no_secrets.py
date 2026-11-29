@@ -21,6 +21,9 @@ import base64, builtins, json, os, re, secrets, shutil, subprocess, sys, tempfil
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # called in-process (proxy_guard.py)
+# run on its own too: without it the fresh check refuses the exports and reveal=1 answers, which are then never
+# searched for secrets (review 2026-11-29); check_stepup.py tests that gate
+os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402
@@ -90,6 +93,14 @@ audit.add = lambda ev, **k: logged.append(ev)
 sessions.path, throttle.path, roles.path = (os.path.join(tmp, n) for n in ("sessions.json", "login_counters.json", "roles.json"))
 AU["setup"].path = os.path.join(tmp, "setup_code")      # the first-run code: never the installation's own
 sessions.s.clear(); throttle.fail.clear()
+# Trace a leak's record of copies: every file a signed-in account downloads is sealed into it (insider.py); the walk
+# downloads files, so the record is a temporary file too (never data/copy_seals.jsonl)
+SEALER = ((getattr(A, "FEATURES", {}) or {}).get("insider") or {}).get("sealer")
+if SEALER is not None:
+    SEALER.path = os.path.join(tmp, "copy_seals.jsonl")
+ok("Trace a leak's record of copies is a temporary file before the first request",
+   SEALER is None or os.path.realpath(SEALER.path).startswith(os.path.realpath(tmp) + os.sep), getattr(SEALER, "path", ""))
+RUN = "lg-test-" + str(secrets.randbelow(10**9))      # the made-up accounts of this run (auth.CHECK_PREFIX, reserved)
 ROLES = sorted(set(auth.DEFAULT_ROLES) | set(auth.FIXED_ROLES))
 b32 = lambda: base64.b32encode(os.urandom(20)).decode().rstrip("=")
 ACC = {}
@@ -99,8 +110,8 @@ for r in ROLES:
     secret(pw, "a made-up account's password"); secret(h, "a password hash"); secret(totp, "an authenticator secret")
     for x in rec:
         secret(x, "a recovery code hash")
-    ACC["lgsec-" + r] = {"hash": h, "role": r, "status": "active", "totp": totp, "totp_last": 0, "recovery": rec, "changed": 0,
-                        "created": 1, "pw_set_at": int(time.time()), "approved_by": "lgsec-admin", "approved_at": 1,
+    ACC[f"{RUN}-{r}"] = {"hash": h, "role": r, "status": "active", "totp": totp, "totp_last": 0, "recovery": rec, "changed": 0,
+                        "created": 1, "pw_set_at": int(time.time()), "approved_by": f"{RUN}-admin", "approved_at": 1,
                         "profile": {"full_name": f"Sec {r.title()}", "organisation": "Made-up CSIRT", "email": f"sec-{r}@csirt-made-up.org", "country": "GH"}}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
     json.dump({"users": ACC}, fh)
@@ -115,6 +126,13 @@ for name, a in ACC.items():
     CLIENTS[a["role"]], OWN[a["role"]] = c, {tok, csrf}     # a session's own form token is its own to see
 CLIENTS["signed out"], OWN["signed out"] = A.app.test_client(), set()
 ok("secrets to look for: planted ones and this installation's own", len(SECRETS) >= 6 * len(ROLES), len(SECRETS))
+
+# the person-code key and the greeting record before the guards: otherwise every page that needs them answers 500
+# under the guards and is never searched for secrets (review 2026-11-29; check_role_refusals does the same)
+import person_code  # noqa: E402
+person_code.configure(tmp); person_code._key()
+if getattr(A, "GREETED", None) is not None:
+    A.GREETED.path = os.path.join(tmp, "greetings.json")
 
 # ------------------------------------------------------------------ nothing may be written while the routes run
 refused = []
@@ -138,6 +156,18 @@ def refuse(what):
 
 
 builtins.open = guarded_open
+real_os_open, W_FLAGS = os.open, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def guarded_os_open(path, flags, *a, **k):      # the append-only stores (copy record, audit chain) write through os.open
+    if flags & W_FLAGS and isinstance(path, (str, bytes, os.PathLike)) and \
+            not os.path.realpath(os.fsdecode(path)).startswith(tmp_real + os.sep):
+        refused.append(f"write {os.fsdecode(path)}")
+        raise PermissionError("check_api_no_secrets: no writes")
+    return real_os_open(path, flags, *a, **k)
+
+
+os.open = guarded_os_open
 for fn in ("replace", "rename", "remove", "unlink", "rmdir", "makedirs", "mkdir", "chmod"):
     setattr(os, fn, refuse("os." + fn))
 shutil.rmtree, shutil.move, shutil.copy, shutil.copy2, shutil.copyfile = (refuse("shutil") for _ in range(5))

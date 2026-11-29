@@ -21,11 +21,17 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-advlook")      # before advisory / app are imported: every write lands in a copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 checks, fails = 0, []
 
 
@@ -65,7 +71,7 @@ try:
 
     @fapp.before_request
     def _who():
-        g.user = {"user": "made-up-advisor", "role": "advisor", "perms": perms}
+        g.user = {"user": f"{RUN}-advisor", "role": "advisor", "perms": perms}
     c = fapp.test_client()
     base = {"subject": "Made-up advisory", "network": "", "recipients": []}
 
@@ -102,7 +108,6 @@ try:
     # ------------------------------------------------------------------ 2. can_research, per role
     print("2. can_research: exactly the roles that research")
     import app as A
-    import auth
     AU = A.AUTH
     users, roles, sessions, audit = AU["users"], AU["roles"], AU["sessions"], AU["audit"]
     saved = dict(get=users.get, spath=sessions.path, s=dict(sessions.s), add=audit.add)
@@ -113,7 +118,7 @@ try:
         UA = "lg-check-advlook"
         got, refused = {}, []
         for role in sorted(auth.DEFAULT_ROLES):
-            name = auth.TEST_PREFIX + "role-" + role
+            name = RUN + "-role-" + role
             users.get = (lambda n, _n=name, _r=role: {"status": "active", "role": _r, "changed": 0} if n == _n else saved["get"](n))
             tok = sessions.create(name, "127.0.0.1", UA)
             cl = A.app.test_client()
@@ -146,7 +151,7 @@ try:
     nets = [str(a) for a in range(4200000100, 4200000400) if str(a) not in reg][:300]
     ranges = [f"198.51.100.{n * 4}/30" for n in range(60)] + ["203.0.113.0/26", "2001:db8:100::/48"]
     sessions.path = os.path.join(tmp, "sessions.json")
-    adm = auth.TEST_PREFIX + "scope-admin"
+    adm = RUN + "-scope-admin"
     users.get = lambda n: {"status": "active", "role": "admin", "changed": 0} if n == adm else saved["get"](n)
     audit.add = lambda *a, **k: None
     tok = sessions.create(adm, "127.0.0.1", "lg-check-advlook")

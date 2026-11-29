@@ -5,9 +5,11 @@
 2026-11-11: ?at=…+05:37, +05:38, … each kept a shifted day in memory that was never dropped). Every request time is
 turned into UTC, and both day caches start a day at 00:00 UTC whatever time they are given.
 Run: .venv/bin/python tests/check_time_offsets.py"""
-import os, sys
+import os, secrets, sys
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-time-offsets")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -49,7 +51,7 @@ for name, f in (("communications", A.day_start), ("services", services.ServiceSt
 print("Many offsets in requests load the day once")
 users, roles = A.AUTH["users"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
-VIEWER, UA = auth.TEST_PREFIX + "offset-viewer", "lg-check-offsets"
+VIEWER, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-offset-viewer", "lg-check-offsets"   # lg-test-<random>, once per run
 users.get = lambda n: {"status": "active", "role": "lg-offset", "changed": 0} if n == VIEWER else real_get(n)
 roles.perms = lambda r: {"view", "unmasked"} if r == "lg-offset" else real_perms(r)
 token = None

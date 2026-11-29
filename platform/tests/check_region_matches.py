@@ -17,6 +17,11 @@ sys.path.insert(0, HERE)
 from flask import Flask, g  # noqa: E402
 
 import region_matches as RM  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up administrator's name: lg-test-<random>, once per run
+ADMIN = f"{RUN}-admin"
 
 checks, fails = 0, []
 
@@ -192,7 +197,7 @@ with tempfile.TemporaryDirectory() as d:
 
     @app.before_request
     def _who():
-        g.user = {"user": "test.admin"}
+        g.user = {"user": ADMIN}
 
     RM.install(app, ctx)
     c = app.test_client()
@@ -209,7 +214,7 @@ with tempfile.TemporaryDirectory() as d:
     p = os.path.join(d, "region_matches.json")
     ok("kept in data/region_matches.json, readable by the service only (0600)",
        json.load(open(p)) == {"GH": {"BONO EAST": "BRONG AHAFO"}} and stat.S_IMODE(os.stat(p).st_mode) == 0o600)
-    ok("audited: region_match_set, with who and what", audit[-1][0] == "region_match_set" and audit[-1][1]["user"] == "test.admin"
+    ok("audited: region_match_set, with who and what", audit[-1][0] == "region_match_set" and audit[-1][1]["user"] == ADMIN
        and "Brong Ahafo" in audit[-1][1]["detail"], str(audit[-1:]))
     rows = {x["name"]: x for x in c.get("/api/settings/region-matches?country=GH").get_json()["rows"]}
     ok("the list now shows it as chosen", rows["Bono East"]["status"] == "chosen" and rows["Bono East"]["target"] == "BRONG AHAFO")

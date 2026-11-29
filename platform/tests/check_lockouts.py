@@ -4,8 +4,11 @@
 """Locked sign-ins (auth.Throttle limits from .env within bounds; lockouts.py: the admin's list and Unlock). In-process,
 no database, nothing real touched: a fresh Throttle for the counters, the app's own for the routes (test addresses only).
 Run: .venv/bin/python tests/check_lockouts.py"""
-import os, sys
+import os, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-lockouts")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import auth  # noqa: E402
 
@@ -79,7 +82,8 @@ sessions.path, throttle.path = os.path.join(TMP, "sessions.json"), os.path.join(
 sessions.s.clear(); throttle.fail.clear()
 ok("the counters and sessions of this check are kept in a temporary folder",
    throttle.path.startswith(TMP) and sessions.path.startswith(TMP))
-ADMIN, ANALYST, UA = auth.TEST_PREFIX + "locks-admin", auth.TEST_PREFIX + "locks-analyst", "lg-check-lockouts"
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+ADMIN, ANALYST, UA = RUN + "-locks-admin", RUN + "-locks-analyst", "lg-check-lockouts"
 real_get, real_add, logged = users.get, audit.add, []
 # "carol" is an account here: a typed name that is no account is counted under a keyed fingerprint and listed as
 # "an unknown name" (check_fix_r4 covers that); this check locks and unlocks a real account by its name

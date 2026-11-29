@@ -463,6 +463,15 @@ os.remove(os.path.join(qd, "purge_result.json"))
 ref = {role: [x for x in bell(role) if x["id"].startswith("sys:quarterly-purge-refused")] for role in ROLES}
 ok("a purge Looking Glass allowed but the pipeline refused: a problem for admins only",
    len(ref["admin"]) == 1 and "not the rule" in ref["admin"][0]["text"] and not any(ref[r] for r in ROLES if r != "admin"))
+ok("...with no time in the pipeline's record: dated 00:00 UTC of the day, not the moment the bell asks (2026-11-29)",
+   ref["admin"] and ref["admin"][0]["when"].endswith(" 00:00 UTC") and ref["admin"][0]["at"] % 86400 == 0,
+   [x["when"] for x in ref["admin"]])
+json.dump({"last": {"quarter": Q, "outcome": "refused", "why": "the permit's dates are not the rule's",
+                    "at": "2026-11-20T03:15:00+00:00"}},
+          open(os.path.join(os.environ["PIPELINE_DIR"], "quarterly_purge_status.json"), "w"))
+ref2 = [x for x in bell("admin") if x["id"].startswith("sys:quarterly-purge-refused")]
+ok("...with its time in the record: shown at the time the pipeline refused it (Ponytail, 2026-11-29)",
+   len(ref2) == 1 and ref2[0]["when"] == "2026-11-20 03:15 UTC", [x["when"] for x in ref2])
 
 print("\nWhere the quarter stands (r89): before, at and after its end, and on the 3rd day")
 st_dec31 = qq.stands(date(2026, 12, 31), "management", ["2026Q3"], on=True)

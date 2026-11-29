@@ -78,18 +78,18 @@ def bell(base=None, now=None, **kw):
     """Administrators' alerts: Caddy behind the newest version, and automatic updates not running for it."""
     now = now or time.time()
     st = cached_state(now, **kw)
-    out = []
+    out, day = [], now - now % 86400      # how things stand, not an event: dated 00:00 UTC (system_alerts.day_start)
     if st.get("behind"):
         out.append({"key": f"caddy-behind:{st['candidate']}", "problem": True,
                     "title": f"Caddy {st['candidate']} is available (this server runs {st['installed']})",
                     "text": ("Caddy, in front of Looking Glass on the internet, has a newer version in its signed repository. "
                              "Update it on the server: sudo deploy/caddy_front.sh update (it checks the repository's key, "
                              "updates Caddy only and checks the site through it)."),
-                    "at": now, "link": "/settings#monitor", "perms": ("settings",)})
+                    "at": day, "link": "/settings#monitor", "perms": ("settings",)})
     if st and not st.get("auto_updates", True):
         out.append({"key": "caddy-autoupdates:" + "|".join(st.get("reasons") or []), "problem": True,
                     "title": "Caddy's updates do not install by themselves",
                     "text": ("; ".join(st.get("reasons") or []) + ". Run sudo deploy/caddy_front.sh update now, and switch "
                              "automatic updates on: sudo dpkg-reconfigure -plow unattended-upgrades (docs/INSTALLATION.md)."),
-                    "at": now, "link": "/settings#monitor", "perms": ("settings",)})
+                    "at": day, "link": "/settings#monitor", "perms": ("settings",)})
     return out

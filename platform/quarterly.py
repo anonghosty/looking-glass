@@ -1760,10 +1760,14 @@ def bell(base, now=None):
         lq = last["quarter"]
         mine = dict(kept).get(lq) or {}
         if mine.get("permit"):                         # a purge Looking Glass allowed, and the pipeline did not do
+            try:                                       # when the pipeline refused it (its record, like purge_result)
+                when = datetime.fromisoformat(str(last.get("at"))).timestamp()
+            except (TypeError, ValueError, OverflowError, OSError):
+                when = now - now % 86400               # no readable time: 00:00 UTC of the day (system_alerts.day_start)
             out.append({"key": f"quarterly-purge-refused:{lq}:{last.get('why', '')[:60]}", "problem": True,
                         "title": f"The {lq} purge did not run",
                         "text": f"the database pipeline says: {last.get('why', '')}. Nothing was deleted. See Settings → Quarterly.",
-                        "at": now, "link": "/settings#quarterly", "perms": ("settings",)})
+                        "at": when, "link": "/settings#quarterly", "perms": ("settings",)})
     return out
 
 

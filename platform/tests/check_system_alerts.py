@@ -4,8 +4,10 @@
 """System alerts in the admins' bell (system_alerts.py, notifications.py): restarts, a failed or missing pipeline run,
 a low disk, a failed name refresh; admins only; cleared per person; a new event shows again; a broken file never
 breaks the bell. Throwaway folders only; no database. Run: .venv/bin/python tests/check_system_alerts.py"""
-import json, os, shutil, sys, tempfile, time
+import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-system-alerts")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import system_alerts as SA  # noqa: E402
 
@@ -133,6 +135,44 @@ try:
     ok("bell items carry what the bell shows (System, title, text, when, link, waiting for problems)",
        all(i["id"].startswith("sys:") and i["number"] == "System" and i["title"] and i["when"] and i["link"].startswith("/") for i in items)
        and any(i["waiting"] for i in items) and any(not i["waiting"] for i in items))
+    order = [(not i["waiting"], -i["at"]) for i in items]
+    ok("…in order: waiting for them first, then the rest, newest first in each", order == sorted(order), str(order))
+    fixed = SA.Alerts(plat)
+    mk = lambda k, p, t: {"key": k, "problem": p, "title": k, "text": k, "at": t, "link": "/admin"}  # noqa: E731
+    fixed.personal = lambda u, n=None: [mk("passkey-added:1", True, now - 86400)]             # yesterday's, personal
+    fixed.current = lambda n=None: [mk("restart:1", False, now - 3600), mk("old-problem:1", True, now - 7200),
+                                    mk("signup-conflict:1", True, now - 60)]                    # the newest, last
+    got = [i["id"] for i in fixed.for_user("ann", now)]
+    ok("…a newer alert waiting for them comes before an older personal one (2026-11-29: a sign-up alert was fifth)",
+       got == ["sys:signup-conflict:1", "sys:old-problem:1", "sys:passkey-added:1", "sys:restart:1"], str(got))
+    rem = SA.Alerts(plat, env={"ACCESS_MODE": "private"})
+    rem.CADDYFILE = os.path.join(plat, "no-Caddyfile")                # no Caddy in front: the daily reminder
+    noon = now - now % 86400 + 12 * 3600
+    nc = [a for a in rem.current(noon) if a["key"].startswith("no-caddy-internal:")]
+    ok("a daily reminder is dated 00:00 UTC of its day, not the time the bell asks (2026-11-29)",
+       len(nc) == 1 and nc[0]["at"] == SA.day_start(noon) == noon - 12 * 3600, str(nc))
+    ok("…so the same reminder asked again later that day keeps its time",
+       [a["at"] for a in rem.current(noon + 3600) if a["key"].startswith("no-caddy-internal:")] == [nc[0]["at"]])
+    rem.personal = lambda u, n=None: []
+    base_current = rem.current
+    rem.current = lambda n=None: base_current(noon) + [mk("signup-conflict:2", True, noon - 60)]
+    got = [i["id"].split(":")[1] for i in rem.for_user("ann", noon)]
+    ok("…and a sign-up a minute ago comes before it in the bell", got.index("signup-conflict") < got.index("no-caddy-internal"), str(got))
+    ra = SA.Alerts(plat)
+    ra_users = os.path.join(plat, "data", "users.json")
+    ra_old = open(ra_users, encoding="utf-8").read() if os.path.exists(ra_users) else None
+    json.dump({"users": {"lg-test-joe": {"status": "active"}, "someone": {"status": "active"},
+                         "lg-test-gone": {"status": "revoked"}}}, open(ra_users, "w"))
+    found = [a for a in ra.current(now) if a["key"].startswith("reserved-accounts:")]
+    ok("an account under the checks' names (registered before they were kept) is named in the administrators' bell",
+       len(found) == 1 and "lg-test-joe" in found[0]["text"] and "someone" not in found[0]["text"]
+       and "lg-test-gone" not in found[0]["text"] and found[0]["problem"], str(found)[:200])
+    json.dump({"users": {"someone": {"status": "active"}}}, open(ra_users, "w"))
+    ok("…and no alert when there is none", not [a for a in ra.current(now) if a["key"].startswith("reserved-accounts:")])
+    if ra_old is None:
+        os.remove(ra_users)
+    else:
+        open(ra_users, "w", encoding="utf-8").write(ra_old)
     first = items[0]["id"]
     ok("clearing one hides it for that person", A.clear("ann", [first]) == 1 and first not in {i["id"] for i in A.for_user("ann")})
     ok("…not for another admin", first in {i["id"] for i in A.for_user("bob")})
@@ -195,7 +235,8 @@ try:
     import app as APP
     import auth
     users, sessions = APP.AUTH["users"], APP.AUTH["sessions"]
-    ADMIN, ANALYST, UA = auth.TEST_PREFIX + "sys-admin", auth.TEST_PREFIX + "sys-analyst", "lg-check-sysalerts"
+    RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))  # the made-up accounts' names: lg-test-<random>, once per run
+    ADMIN, ANALYST, UA = RUN + "-sys-admin", RUN + "-sys-analyst", "lg-check-sysalerts"
     real_get = users.get
     users.get = lambda u: ({"status": "active", "role": "admin", "changed": 0} if u == ADMIN else
                            {"status": "active", "role": "analyst", "changed": 0} if u == ANALYST else real_get(u))
@@ -222,7 +263,7 @@ try:
         ja = a.get("/api/notifications", headers={"User-Agent": UA}).json or {}
         jn = n.get("/api/notifications", headers={"User-Agent": UA}).json or {}
         sys_a = [i for i in ja.get("items", []) if i["id"].startswith("sys:")]
-        ok("an admin's bell lists the failed run first, waiting", sys_a and ja["items"][0]["id"].startswith("sys:") and sys_a[0]["waiting"], str(ja)[:200])
+        ok("an admin's bell lists the system alerts first, one waiting for them on top", sys_a and ja["items"][0]["id"].startswith("sys:") and sys_a[0]["waiting"], str(ja)[:200])
         ok("an analyst's bell has no system alert", not any(i["id"].startswith("sys:") for i in jn.get("items", [])))
         r = a.post("/api/notifications/clear", json={"ids": [sys_a[0]["id"]]}, headers={"User-Agent": UA, "X-CSRF-Token": csrf})
         ja2 = a.get("/api/notifications", headers={"User-Agent": UA}).json or {}

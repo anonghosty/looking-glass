@@ -20,6 +20,7 @@ Run: .venv/bin/python tests/check_cov_app.py"""
 import io
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -29,6 +30,9 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-cov-app")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -67,7 +71,7 @@ A.SEEN.path, A.SEEN.backfill = os.path.join(TMP, "seen_names.json"), lambda *a, 
 pdf_refs.KNOWN["path"], pdf_refs.SEEN["path"] = os.path.join(TMP, "name_levels.json"), os.path.join(TMP, "name_kinds.json")
 A._kb["mtime"] = A._ikb["mtime"] = None
 
-P = auth.TEST_PREFIX
+P = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-"   # the made-up accounts' names: lg-test-<random>-..., once per run
 ROLES = {"cov-admin": {"view", "unmasked", "settings", "export", "malpedia", "definitions", "networks", "management"},
          "cov-analyst": {"view", "unmasked", "export", "malpedia"},
          "cov-plain": {"view", "unmasked"},
@@ -699,9 +703,10 @@ try:
     A.malpedia.token = real_token
     r = rc.get("/api/infections", headers=RR)
     ok("the definitions list names who wrote one, never the account", r.status_code == 200 and "curated_by" not in json.dumps(r.json.get("newbot", {})))
-    # people for the "send to" lists
+    # people for the "send to" lists (in memory only; the security retest's own lg-selftest-* account is the test account
+    # under test here: intel_match_api._people_of leaves out auth.TEST_PREFIX names)
     users.all = lambda: {"grace": {"status": "active", "role": "cov-analyst"}, "daniel": {"status": "disabled", "role": "cov-analyst"},
-                         P + "x": {"status": "active", "role": "cov-analyst"}, "sarah": {"status": "active", "role": "cov-plain"}}
+                         auth.TEST_PREFIX + "x": {"status": "active", "role": "cov-analyst"}, "sarah": {"status": "active", "role": "cov-plain"}}
     ok("people who do a job: active analysts only, never test or disabled accounts",
        [p["user"] for p in A._people_of("analyst")] == ["grace"] and A._people_of("management") == [])
     users.all = real_all

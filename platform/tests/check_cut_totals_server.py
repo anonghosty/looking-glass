@@ -29,7 +29,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up administrator's name: lg-test-<random>, once per run
+ADMIN = f"{RUN}-admin"
 passed = failed = 0
 
 
@@ -224,7 +228,7 @@ else:
     done.mkdir(parents=True)
     for i in range(60):
         p = done / f"r{i:03d}.json"
-        p.write_text(json.dumps({"id": f"r{i:03d}", "kind": "settings", "by": "admin", "status": "applied", "changed": [f"c{i}"],
+        p.write_text(json.dumps({"id": f"r{i:03d}", "kind": "settings", "by": ADMIN, "status": "applied", "changed": [f"c{i}"],
                                  "applied_at": "2026-11-20T10:00"}))
         os.utime(p, (1764000000 + i, 1764000000 + i))
     old = os.environ.get("PIPELINE_DIR")
@@ -235,7 +239,7 @@ else:
 
     @papp.before_request
     def _who():
-        g.user = {"user": "admin", "csrf": "x"}
+        g.user = {"user": ADMIN, "csrf": "x"}
 
     s = papp.test_client().get("/api/pipeline/settings").get_json() or {}
     ok("60 requests done: the newest 50 sent and 'totals': {'results': 60}", s.get("found") and len(s.get("results", [])) == 50

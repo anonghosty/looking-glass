@@ -30,6 +30,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import logging  # noqa: E402
 logging.disable(logging.WARNING)
 import beacon_decode as B  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+VIEWER = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-viewer"   # this run's made-up viewer (its perms set its role)
 
 checks, fails = 0, []
 
@@ -258,7 +262,7 @@ app = Flask(__name__)
 
 def as_role(perms, fn):
     with app.test_request_context("/api/intel"):
-        g.user = {"user": "t", "perms": set(perms), "csrf": "tok"}
+        g.user = {"user": VIEWER, "perms": set(perms), "csrf": "tok"}
         return fn()
 
 
@@ -317,7 +321,7 @@ B.install(api, {"csrf_ok": lambda: g.user.get("csrf") == "tok", "sees_hosts": la
 
 def post(perms, token, body):
     with api.test_request_context("/api/beacon/decode", method="POST", json=body):
-        g.user = {"user": "t", "perms": set(perms), "csrf": token}
+        g.user = {"user": VIEWER, "perms": set(perms), "csrf": token}
         r = api.view_functions["api_beacon_decode"]()
         r, code = (r if isinstance(r, tuple) else (r, 200))
         return code, r.get_json()

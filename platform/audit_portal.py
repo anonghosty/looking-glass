@@ -41,7 +41,7 @@ TABS = [("auth", "Authentication"), ("accounts", "Accounts and access"), ("sessi
 TAB_OF = {}
 for _tab, _events in {
     "auth": ("login", "login_failed", "login_locked", "login_refused", "logout", "mfa_enrolled", "recovery_code_used",
-             "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited"),
+             "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict"),
     "accounts": ("registered", "user_approve", "user_role", "user_revoke", "user_restore", "user_reset_mfa", "user_delete",
                  "user_allow_reset", "roles_changed", "login_unlocked"),
     "sessions": ("kicked", "session_misuse", "user_kick"),
@@ -65,6 +65,7 @@ LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked":
          "user_revoke": "Account revoked", "user_restore": "Account restored", "user_reset_mfa": "Authenticator reset",
          "user_delete": "Account deleted", "user_allow_reset": "Password reset allowed", "roles_changed": "Role permissions changed",
          "settings_changed": "Settings changed", "register_limited": "Registration limit reached",
+         "register_conflict": "Sign-up with a name or e-mail address already in use (no account made)",
          "setup_code_wrong": "Wrong setup code (first administrator)", "reset_requested": "Password reset requested",
          "reset_failed": "Password reset failed", "password_reset": "Password reset", "networks_identify": "Networks identified",
          "network_edited": "Network name edited", "network_type_added": "Network type added", "definition_saved": "Definition saved",
@@ -169,7 +170,7 @@ for _e, _l, _t in (("passkeys_reset", "Passkeys reset by an admin", "accounts"),
                    ("invite_used", "Sign-up link used", "accounts")):
     LABEL[_e], TAB_OF[_e] = _l, _t
 # "locked", not "unlocked": an admin lifting a lock is not an alert (audit 2026-11-27)
-ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong")
+ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict")
 PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user_restore", "user_delete", "user_reset_mfa",
               "user_allow_reset", "settings_changed", "peace_of_mind", "kicked", "user_kick",
               "pipeline_unlock", "pipeline_settings_saved", "pipeline_apikey_saved", "sender_release",

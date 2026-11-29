@@ -18,11 +18,16 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-cov-combos")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
 import combos as C  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
 from flask import g  # noqa: E402
 
 checks, fails = 0, []
@@ -38,7 +43,8 @@ def ok(label, cond, info=""):
 
 ANALYST = {"view", "unmasked", "export"}
 RESEARCHER = {"definitions"}
-ME = "lg-cov-analyst"
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
+ME, OTHER = f"{RUN}-analyst", f"{RUN}-other-analyst"
 
 
 def call(path, perms, method="GET", body=None, user=ME):
@@ -111,9 +117,9 @@ try:
     c, d = call(f"{S}/{J}", ANALYST)
     ok("its status, without the internals (no user, no inputs, no _private keys)", c == 200 and d["file"] == "LG-C-0000000C.zip"
        and "user" not in d and "_secret" not in d and "inputs" not in d)
-    ok("…another analyst does not see it (404)", call(f"{S}/{J}", ANALYST, user="someone-else")[0] == 404)
+    ok("…another analyst does not see it (404)", call(f"{S}/{J}", ANALYST, user=OTHER)[0] == 404)
     ok("…a researcher: 403", call(f"{S}/{J}", RESEARCHER)[0] == 403)
-    ok("stop: someone else's: 404; yours: stopping", call(f"{S}/{J}/stop", ANALYST, "POST", user="someone-else")[0] == 404
+    ok("stop: someone else's: 404; yours: stopping", call(f"{S}/{J}/stop", ANALYST, "POST", user=OTHER)[0] == 404
        and call(f"{S}/{J}/stop", ANALYST, "POST")[1] == {"stopping": True} and book.jobs[J]["cancel"] is True)
     ok("…a researcher: 403", call(f"{S}/{J}/stop", RESEARCHER, "POST")[0] == 403)
     ok("enrich without the search's records: expired (404)", call(f"{S}/{J}/enrich", ANALYST, "POST")[0] == 404)
@@ -152,10 +158,10 @@ try:
     keep("1" * 16)
     c, d = call(f"{S}/{'1' * 16}", ANALYST)
     ok("after a restart: a kept search still answers, finished", c == 200 and d["state"] == "done" and d["file"] == "1" * 16 + ".zip")
-    ok("…for its owner only", call(f"{S}/{'1' * 16}", ANALYST, user="someone-else")[0] == 404)
+    ok("…for its owner only", call(f"{S}/{'1' * 16}", ANALYST, user=OTHER)[0] == 404)
     c, d = call(f"{S}/{'1' * 16}/download", ANALYST)
     ok("…its download, audited as kept on disk", c == 200 and d == b"PK-kept" and "kept on disk before a restart" in audited[-1][1]["detail"])
-    ok("…someone else's: 404", call(f"{S}/{'1' * 16}/download", ANALYST, user="someone-else")[0] == 404)
+    ok("…someone else's: 404", call(f"{S}/{'1' * 16}/download", ANALYST, user=OTHER)[0] == 404)
     keep("2" * 16, gated=True)
     c, d = call(f"{S}/{'2' * 16}/download", ANALYST)
     ok("…kept while waiting for management: 409", c == 409 and d["needs_review"])
@@ -188,7 +194,7 @@ finally:
             setattr(book, k, saved[k])
         else:
             book.__dict__.pop(k, None)
-    for k in [k for k, j in list(book.jobs.items()) if j.get("user") in (ME, "someone-else")]:
+    for k in [k for k, j in list(book.jobs.items()) if j.get("user") in (ME, OTHER)]:
         book.jobs.pop(k, None)
     book.export_paths["dir"] = real_exports
     audit.add = real_add

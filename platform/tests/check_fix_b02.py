@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Whole-codebase audit 2026-11-27, batch 02 (attack_map, audit_chain, audit_checkpoint, audit_portal, audit_proof,
 audit_report, audit_verifier, auth, beacon_decode), in-process on made-up accounts and temporary folders only: the
-installation's accounts, sessions, counters, seals and audit log are never read or written (each store is pointed at a
-temporary folder for the checks and put back after).
+installation's accounts, sessions, counters, seals, audit log and first-run setup code are never read or written (each
+store is pointed at a temporary folder for the checks and put back after; made-up accounts are lg-test-<random>).
  2-1  the proof package an auditor (not the self-test) downloads still verifies with its own verifier; stamped, it would not
  2-2  a name typed at sign-in that is no account (often a password) is never written to the audit log; the lock still works
  2-3  the Audit portal looks each account up once per list, not twice per entry
@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,13 @@ import types
 import zipfile
 
 ROOT = os.environ.get("LG_B02_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.environ.get("LG_B02_ROOT") and os.path.realpath(ROOT) == os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+    sys.exit("LG_B02_ROOT names this installation itself: it is for another copy (unset it to test this one on a copy)")
 sys.path.insert(0, ROOT)
+if not os.environ.get("LG_B02_ROOT"):            # another copy named: that copy's own data, as before
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+    import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+    PLAT = lg_inproc.platform_copy("lg-test-fix-b02")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -60,6 +67,8 @@ def safely(fn):
 
 
 TMP = tempfile.mkdtemp(prefix="lg-fix-b02-")
+# the second entry's made-up name in the throwaway chains below: lg-test-<random number> (auth.CHECK_PREFIX), per run
+FILLER = "lg-test-" + str(secrets.randbelow(10**9))
 
 # ------------------------------------------------------------------ 2-6
 print("2-6: valid JSON that is not an entry")
@@ -74,7 +83,7 @@ ch = audit_chain.Chain(p6)
 ch.append({"t": time.time(), "event": "login", "user": "a", "target": "", "detail": "", "ip": "", "location": "", "ua": ""})
 with open(p6, "a") as f:
     f.write('"audit_retention_set"\n"audit_archived"\n["audit_sealed", 1]\n')
-_, err = safely(lambda: ch.append({"t": time.time(), "event": "login", "user": "b", "target": "", "detail": "", "ip": "",
+_, err = safely(lambda: ch.append({"t": time.time(), "event": "login", "user": FILLER, "target": "", "detail": "", "ip": "",
                                    "location": "", "ua": ""}))
 ok("a sign-in's entry is still written", not err, err)
 _, err = safely(ch.record_retention_setting)
@@ -154,7 +163,7 @@ with open(os.path.join(d10, "audit_archive", "removed.jsonl"), "w") as f:
 c10 = audit_chain.Chain(p10)
 c10.append({"t": time.time(), "event": "login", "user": "a", "target": "", "detail": "", "ip": "", "location": "", "ua": ""})
 os.remove(os.path.join(d10, "audit.head"))           # lost: rebuilt with the next entry
-c10.append({"t": time.time(), "event": "login", "user": "b", "target": "", "detail": "", "ip": "", "location": "", "ua": ""})
+c10.append({"t": time.time(), "event": "login", "user": FILLER, "target": "", "detail": "", "ip": "", "location": "", "ua": ""})
 with open(os.path.join(d10, "audit.head")) as f:
     head = json.load(f)
 ok("audit.head rebuilt: the entries kept plus the 5 removed", head["entries"] == len(c10.lines()) + 5, f"{head['entries']} vs {len(c10.lines())}+5")
@@ -277,11 +286,16 @@ print("2-2: names that are no account are never written down")
 import app as A  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 AU = A.AUTH
-users, sessions, throttle, audit = AU["users"], AU["sessions"], AU["throttle"], AU["audit"]
+users, sessions, throttle, audit, setup = AU["users"], AU["sessions"], AU["throttle"], AU["audit"], AU["setup"]
 sealer = (getattr(A, "FEATURES", {}) or {}).get("insider", {}).get("sealer")
 saved = dict(users=(users.path, users.mtime, users.data), sessions=(sessions.path, dict(sessions.s)),
              throttle=(throttle.path, dict(throttle.fail)), add=audit.add, chain=(audit.chain, audit.path),
-             sealer=sealer.path if sealer else None)
+             sealer=sealer.path if sealer else None, setup=setup.path)
+# the made-up accounts below hold no administrator, so every sign-in page shown makes a first-run setup code
+# (auth.page -> setup.sync(no_admin=True), first_run.py): it goes to the temporary folder, never data/setup_code
+setup.path = os.path.join(TMP, "setup_code")
+_n = secrets.randbelow(10**9)
+KNOWN, AUDITOR = "lg-test-" + str(_n), "lg-test-" + str((_n + 1) % 10**9)    # made-up names sign-up refuses
 tokens = []
 try:
     PW = "Steady-Harbour-Lantern-63!"
@@ -290,7 +304,7 @@ try:
     acc = lambda role: {"hash": H, "role": role, "status": "active", "totp": TOTP, "changed": 0, "created": 1,  # noqa: E731
                         "pw_set_at": int(time.time()), "profile": {"full_name": f"B02 {role.title()}"}}
     with open(os.path.join(TMP, "users.json"), "w") as f:
-        json.dump({"users": {"b02-known": acc("analyst"), "b02-auditor": acc("auditor")}}, f)
+        json.dump({"users": {KNOWN: acc("analyst"), AUDITOR: acc("auditor")}}, f)
     users.path, users.mtime = os.path.join(TMP, "users.json"), None
     sessions.path, throttle.path = os.path.join(TMP, "sessions.json"), os.path.join(TMP, "login_counters.json")
     sessions.s.clear(); throttle.fail.clear()
@@ -315,9 +329,9 @@ try:
     ok("…locked after too many tries (the throttle still counts the name)", r.status_code == 429, str(r.status_code))
     ok("…the lockout is logged, without the name", ll and all(SECRET not in x[1] + x[2] for x in ll), str(ll))
     for _ in range(throttle.account_fails):
-        throttle.failed("127.0.0.1", "b02-known")
-    A.app.test_client().post("/login", data={"username": "b02-known", "password": "x"}, headers=HD)
-    ok("…a real account's lockout still names the account", any(x[0] == "login_locked" and x[1] == "b02-known" for x in logged))
+        throttle.failed("127.0.0.1", KNOWN)
+    A.app.test_client().post("/login", data={"username": KNOWN, "password": "x"}, headers=HD)
+    ok("…a real account's lockout still names the account", any(x[0] == "login_locked" and x[1] == KNOWN for x in logged))
     throttle.fail.clear()
     A.app.test_client().post("/forgot", data={"mode": "ask", "username": SECRET + "-ask"}, headers=HD)
     rr = [x for x in logged if x[0] == "reset_requested"]
@@ -331,7 +345,7 @@ try:
     throttle.fail.clear()
 
     print("2-1: the proof package an auditor downloads verifies")
-    tok = sessions.create("b02-auditor", "127.0.0.1", HD["User-Agent"]); tokens.append(tok)
+    tok = sessions.create(AUDITOR, "127.0.0.1", HD["User-Agent"]); tokens.append(tok)
     ca = A.app.test_client(); ca.set_cookie("lg_session", tok)
 
     def verify_download():
@@ -349,7 +363,7 @@ try:
     ok("downloaded by an auditor (not the self-test): RESULT: verified", res == "RESULT: verified", res)
     ok("…the internal mark never reaches the browser", "X-LG-No-Stamp" not in r.headers)
     ok("…and the download was sealed (Trace a leak finds it)", sealer is None or (os.path.exists(sealer.path)
-       and "b02-auditor" in open(sealer.path).read()))
+       and AUDITOR in open(sealer.path).read()))
     view = A.app.view_functions["api_audit_proof"]
 
     def without_mark(*a, **k):
@@ -365,6 +379,7 @@ try:
 finally:
     audit.add = saved["add"]
     audit.chain, audit.path = saved["chain"]
+    setup.path = saved["setup"]
     if sealer:
         sealer.path = saved["sealer"]
     for t in tokens:

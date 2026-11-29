@@ -20,16 +20,22 @@ import collections
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-svc-patterns")   # every write lands in a temporary copy of the platform
 import logging  # noqa: E402
 logging.disable(logging.WARNING)
 import hostmask  # noqa: E402
 import svc_patterns as SP  # noqa: E402
 from report_map import sibling  # noqa: E402
+import auth  # noqa: E402
+
+RESEARCHER = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-researcher"   # this run's made-up researcher, once per run
 
 fails, checks = [], 0
 
@@ -42,7 +48,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = PLAT                                    # the shipped pattern files are read from the copy's data/
 print("1. svc_patterns")
 tmp = tempfile.mkdtemp(prefix="lg_patterns_")
 try:
@@ -63,39 +69,49 @@ try:
     ok("tags are a set, without the CVEs", P.value("tags", "iot;Mikrotik;cve-2023-1234;winbox;iot") == ["iot", "mikrotik", "winbox"])
     ok("fields that name or locate a host are never pattern fields", all(P.never(f) for f in ("ip", "hostname", "sysname", "mac_address", "cert_valid_from", "src_ip")))
     try:
-        P.save("scan_snmp", [{"field": "sysname", "kind": "exact"}], "lg-selftest"); refused = False
+        P.save("scan_snmp", [{"field": "sysname", "kind": "exact"}], RESEARCHER); refused = False
     except ValueError:
         refused = True
     ok("…and saving one is refused", refused)
-    P.save("scan6_snmp", [{"field": "community", "kind": "exact", "label": "Community"}], "lg-selftest", ["community", "sysdesc"])
+    P.save("scan6_snmp", [{"field": "community", "kind": "exact", "label": "Community"}], RESEARCHER, ["community", "sysdesc"])
     ok("a researcher's choice wins (made on the IPv6 report, kept for both)", [f["field"] for f in P.fields_for("scan_snmp")] == ["community", "tag"]
-       and P.choice("scan6_snmp")["by"] == "lg-selftest")
+       and P.choice("scan6_snmp")["by"] == RESEARCHER)
     P.reset("scan_snmp")
     ok("…and can be taken back to the shipped one", "sysdesc" in [f["field"] for f in P.fields_for("scan_snmp")])
     # a coarse file-system clock (reported from a server that pulled the release, 2026-11-16): a save and a reset in
     # the same tick leave the same modification time; what is shown must still follow the last write
     local = os.path.join(tmp, "data", "pattern_fields_local.json")
-    P.save("scan_snmp", [{"field": "community", "kind": "exact"}], "lg-selftest")
+    P.save("scan_snmp", [{"field": "community", "kind": "exact"}], RESEARCHER)
     P.fields_for("scan_snmp")                                     # read and cached at this modification time
     st = os.stat(local)
     P.reset("scan_snmp")
     os.utime(local, ns=(st.st_atime_ns, st.st_mtime_ns))          # the reset in the same clock tick
     ok("…even when the reset lands in the same tick of a coarse file-system clock",
        "sysdesc" in [f["field"] for f in P.fields_for("scan_snmp")] and P.choice("scan_snmp") is None)
-    P.add_rule("Zeta-OS", "Zeta OS", True, "lg-selftest")
+    P.add_rule("Zeta-OS", "Zeta OS", True, RESEARCHER)
     ok("…and a new product rule is used at once", P.product("Zeta-OS 3.0") == "Zeta OS 3.0")
     try:
-        P.add_rule("router.example.org", "X", True, "lg-selftest"); refused = False
+        P.add_rule("router.example.org", "X", True, RESEARCHER); refused = False
     except ValueError:
         refused = True
     ok("a product rule may not hold a host name", refused)
-    P.add_rule("Acme-OS", "Acme OS", True, "lg-selftest")
+    P.add_rule("Acme-OS", "Acme OS", True, RESEARCHER)
     ok("a researcher's rule is tried first", P.product("Acme-OS 2.1 Linux 5.4") == "Acme OS 2.1")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
 import app as A  # noqa: E402
 from flask import g  # noqa: E402
+import atexit  # noqa: E402
+
+# the installation's code book (data/combo_codes.json) and place cache (data/geocache.json) are never written: the book
+# is read as it is, then every code this check hands out is kept in a temporary folder, removed at the end
+_TMP = tempfile.mkdtemp(prefix="lg-check-svc-patterns-")
+atexit.register(shutil.rmtree, _TMP, True)
+with A.COMBOS.lock:
+    A.COMBOS._load()
+    A.COMBOS.path = os.path.join(_TMP, "combo_codes.json")
+A.geocoder.cache_path = os.path.join(_TMP, "geocache.json")
 
 
 def call(path, perms, method="GET", body=None):
@@ -103,7 +119,7 @@ def call(path, perms, method="GET", body=None):
     if body is not None:
         kw.update(data=json.dumps(body), content_type="application/json")
     with A.app.test_request_context(path, **kw):
-        g.user = {"user": "lg-selftest-patterns", "role": "x", "perms": set(perms), "csrf": None}
+        g.user = {"user": RESEARCHER, "role": "x", "perms": set(perms), "csrf": None}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
         r = A.app.view_functions[ep[0]](**ep[1])
         code = r[1] if isinstance(r, tuple) else r.status_code

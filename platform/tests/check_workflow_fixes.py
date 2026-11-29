@@ -14,8 +14,10 @@ look-up leaves the computer (the look-up is counted instead).
 6. Admin → Users keeps the role picked for a waiting account across its 30-second refresh;
 7. the Executive page builds its 7-day baselines on a fixed number of threads with a bounded waiting list.
 Run: .venv/bin/python tests/check_workflow_fixes.py"""
-import json, os, shutil, sys, tempfile
+import json, os, secrets, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-workflow-fixes")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -135,6 +137,16 @@ audit = A.AUTH["audit"]; real_add = audit.add; audited = []
 audit.add = lambda *a, **k: audited.append((a[0] if a else "", k.get("detail", "")))
 users, sessions, throttle = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["throttle"]
 real_users = (users.path, users.mtime, users.data)
+# the session made below and the /register counters live in the throwaway folder too (2026-11-29: they wrote the
+# installation's data/sessions.json and data/login_counters.json)
+real_sess, real_thr = (sessions.path, dict(sessions.s)), (throttle.path, dict(throttle.fail))
+sessions.path, throttle.path = os.path.join(tmp, "sessions.json"), os.path.join(tmp, "login_counters.json")
+sessions.s.clear(); throttle.fail.clear()
+# the made-up accounts carry the checks' reserved names (lg-test-<random number>, made once per run, never the same twice)
+ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+WAITING = ADMIN
+while WAITING == ADMIN:
+    WAITING = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
 real_lookup = auth.email_domain_problem
 MADE, IP, SETUP_REAL = [], "127.0.0.77", []
 try:
@@ -170,29 +182,29 @@ try:
     print("3. Approve: only an account waiting for approval")
     upath = os.path.join(tmp, "users.json")
     with open(upath, "w", encoding="utf-8") as fh:
-        json.dump({"users": {"chk-admin": {"status": "active", "role": "admin", "totp": "x", "changed": 0},
-                             "chk-waiting": {"status": "pending", "role": "external", "totp": "x"}}}, fh)
+        json.dump({"users": {ADMIN: {"status": "active", "role": "admin", "totp": "x", "changed": 0},
+                             WAITING: {"status": "pending", "role": "external", "totp": "x"}}}, fh)
     users.path, users.mtime = upath, None
     # these throwaway accounts hold an administrator: the first-run code follows them to the throwaway folder, or the
     # /register pages below would delete the real installation's data/setup_code (review 2026-11-13)
     setup = A.AUTH["setup"]; SETUP_REAL.append(setup.path); setup.path = os.path.join(tmp, "setup_code")
-    token = sessions.create("chk-admin", "127.0.0.1", "lg-check-workflow"); MADE.append(token)
-    # the CSRF token of THIS session, by its key: the first "chk-admin" session found could be one another check left
+    token = sessions.create(ADMIN, "127.0.0.1", "lg-check-workflow"); MADE.append(token)
+    # the CSRF token of THIS session, by its key: the first administrator session found could be one another check left
     # behind (one that crashed before ending it), and its token made every request below fail (2026-11-13)
     csrf = sessions.s[auth._h(token)]["csrf"]
     c = A.app.test_client(); c.set_cookie("lg_session", token)
     H = {"User-Agent": "lg-check-workflow", "X-CSRF-Token": csrf}
-    r = c.post("/api/admin/users/chk-admin", json={"action": "approve", "role": "external"}, headers=H)
-    ok("the only administrator cannot be 'approved' as an external", r.status_code == 400 and users.get("chk-admin")["role"] == "admin",
+    r = c.post(f"/api/admin/users/{ADMIN}", json={"action": "approve", "role": "external"}, headers=H)
+    ok("the only administrator cannot be 'approved' as an external", r.status_code == 400 and users.get(ADMIN)["role"] == "admin",
        f"{r.status_code} {(r.json or {}).get('error', '')}")
-    r = c.post("/api/admin/users/chk-waiting", json={"action": "approve", "role": "analyst"}, headers=H)
-    ok("an account waiting for approval is approved with its role", r.status_code == 200 and users.get("chk-waiting")["status"] == "active"
-       and users.get("chk-waiting")["role"] == "analyst", f"{r.status_code} {(r.json or {}).get('error', '')}")
-    r = c.post("/api/admin/users/chk-waiting", json={"action": "approve", "role": "admin"}, headers=H)
+    r = c.post(f"/api/admin/users/{WAITING}", json={"action": "approve", "role": "analyst"}, headers=H)
+    ok("an account waiting for approval is approved with its role", r.status_code == 200 and users.get(WAITING)["status"] == "active"
+       and users.get(WAITING)["role"] == "analyst", f"{r.status_code} {(r.json or {}).get('error', '')}")
+    r = c.post(f"/api/admin/users/{WAITING}", json={"action": "approve", "role": "admin"}, headers=H)
     ok("…approving it again (an active account) is refused: roles change with Role", r.status_code == 400
-       and users.get("chk-waiting")["role"] == "analyst", str(r.status_code))
-    r = c.post("/api/admin/users/chk-admin", json={"action": "role", "role": "external"}, headers=H)
-    ok("…and Role still keeps the last administrator", r.status_code == 400 and users.get("chk-admin")["role"] == "admin", str(r.status_code))
+       and users.get(WAITING)["role"] == "analyst", str(r.status_code))
+    r = c.post(f"/api/admin/users/{ADMIN}", json={"action": "role", "role": "external"}, headers=H)
+    ok("…and Role still keeps the last administrator", r.status_code == 400 and users.get(ADMIN)["role"] == "admin", str(r.status_code))
 
     print("4. /register: every e-mail domain look-up counts")
     looked = []
@@ -275,10 +287,8 @@ finally:
     users.path, users.mtime, users.data = real_users
     if SETUP_REAL:
         A.AUTH["setup"].path = SETUP_REAL[0]
-    for t in MADE:
-        sessions.end(token=t)
-    for ip in (IP, "127.0.0.78"):
-        throttle.clear_address(ip)
+    sessions.path = real_sess[0]; sessions.s.clear(); sessions.s.update(real_sess[1])     # in memory only: nothing written
+    throttle.path = real_thr[0]; throttle.fail.clear(); throttle.fail.update(real_thr[1])
     shutil.rmtree(tmp, ignore_errors=True)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

@@ -24,6 +24,12 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)                                            # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-cve-attack")   # before the platform is imported: every write lands in a copy
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 FIX = os.path.join(HERE, "fixtures", "attack_map")
 
@@ -61,7 +67,7 @@ try:
     v2.pop("full", None)
     json.dump(dict(v2, fetched="2026-11-14T00:00:00+00:00"), open(os.path.join(tmp, ON.ATTACK_FILE), "w", encoding="utf-8"))
     json.dump(kev, open(os.path.join(tmp, AM.KEV_FILE), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(ROOT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    shutil.copy(os.path.join(PLAT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
     rm = {"scan_rdp": {"type": "vulnerable-system", "section": "Services", "title": "Accessible RDP Report", "group": ""}}
     am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {})
 
@@ -114,7 +120,7 @@ try:
     keep = {k: getattr(A.ATTACK, k) for k in ("dir", "offline", "report_map", "audit")}
     A.ATTACK.dir, A.ATTACK.offline, A.ATTACK.report_map, A.ATTACK.audit = tmp, ON.OfflineNames(tmp), (lambda: rm), aud
 
-    def call(path, perms, method="GET", body=None, token="good", user="lg-t-x", role="admin"):
+    def call(path, perms, method="GET", body=None, token="good", user=f"{RUN}-x", role="admin"):
         with A.app.test_request_context(path, method=method, json=body, headers={"X-CSRF-Token": token}):
             g.user = {"user": user, "role": role, "perms": set(perms), "csrf": "good", "created": 9e9}
             ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
@@ -133,8 +139,8 @@ try:
         ok("an admin without the security token: refused (403)", s == 403 and A.ATTACK.ctid_trust()["on"] is False)
         s, j = call("/api/attack/ctid-trust", {"settings"}, "POST", {"trust": "yes"})
         ok("a wrong type: refused (400)", s == 400)
-        s, j = call("/api/attack/ctid-trust", {"settings"}, "POST", {"trust": True}, user="lg-t-admin")
-        ok("an admin trusts CTID; audited", s == 200 and j["ctid_trust"]["on"] and j["ctid_trust"]["by"] == "lg-t-admin"
+        s, j = call("/api/attack/ctid-trust", {"settings"}, "POST", {"trust": True}, user=f"{RUN}-admin")
+        ok("an admin trusts CTID; audited", s == 200 and j["ctid_trust"]["on"] and j["ctid_trust"]["by"] == f"{RUN}-admin"
            and audited and audited[-1][0] == "attack_ctid_trust", audited[-1:])
         att2 = AA.build(A.ATTACK, auto, {})
         ok("trusted: the CVE's techniques go out as reviewed, marked trusted", [t["id"] for t in att2["techniques"]] == ["T1133"] and not att2["pending"]

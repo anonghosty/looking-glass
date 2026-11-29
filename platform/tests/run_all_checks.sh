@@ -97,6 +97,11 @@ run() {
   elif [ $rc = 77 ]; then echo "skipped"; skip=$((skip + 1)); echo "$out" | grep -m1 SKIPPED | sed 's/^/    /'
   else echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "$out" | tail -15 | sed 's/^/    /'; fi
 }
+# The checks leave no trace in this installation's own records (2026-11-29): the audit log, Trace a leak's record,
+# the setup code and the pipeline's purge record are noted here, before the first row, and compared in the last row
+LG_TRACE_STATE="$(mktemp)"; trap 'rm -f "$LG_TRACE_STATE"' EXIT
+$PY tests/check_left_no_trace.py start "$LG_TRACE_STATE" >/dev/null 2>&1 \
+  || echo "Could not note this installation's records before the checks (tests/check_left_no_trace.py start); its last row will fail."
 run "libraries (versions + behaviour)" $PY tests/check_libraries.py
 run "requirements.txt names exactly what the code imports (platform, pipeline, docs site)" $PY tests/check_requirements_complete.py
 run "Two suites: the installation's checks, the maintainer's apart; no part skipped in silence" $PY tests/check_suite_split.py
@@ -142,6 +147,12 @@ run "grades and shares (offline)"     $PY tests/check_calc_offline.py
 run "app routes: analysis, reports, look-ups, refusals (offline)" $PY tests/check_cov_app.py
 run "auth building blocks: codes, stores, audit gap (offline)" $PY tests/check_cov_auth_units.py
 run "auth routes: gate, sign-in steps, admin actions (offline)" $PY tests/check_cov_auth_routes.py
+run "sign-up gives the same reply for every name (offline)" $PY tests/check_signup_names.py
+run "sign-up closed: people refused, the installation's self-test not (offline)" $PY tests/check_signup_closed.py
+run "The checks' names (lg-test-*) are reserved: sign-up refuses them, the audit page marks them (temporary data)" $PY tests/check_reserved_prefix.py
+run "Trace a leak leaves out the checks' own copy records, never a real account's (temporary seals)" $PY tests/check_trace_skips_checks.py
+run "The no-trace guard's own cases: what a check wrote fails, the service's own entries pass (temporary data)" $PY tests/check_left_no_trace_cases.py
+run "The checks make accounts, sessions and audit entries only with reserved test names (source)" $PY tests/check_test_names.py
 run "no API answer carries a secret, every role (in-process)" $PY tests/check_api_no_secrets.py
 run "every route refuses the roles it should, the reviewed permission map (in-process)" $PY tests/check_role_refusals.py
 run "Caddy in front of a public installation: its configuration, source and wiring (offline)" $PY tests/check_caddy_front.py
@@ -158,7 +169,6 @@ run "analyst codes: making, reading, channel rules (offline)" $PY tests/check_co
 run "Executive portal routes: refusals, errors (offline)" $PY tests/check_cov_mgmt.py
 run "look-ups: CVE, KEV, EPSS, Malpedia, networks, places (faked answers)" $PY tests/check_cov_lookups.py
 run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/check_cov_audit.py
-run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
 run "findings over time: rules, retries, loop (offline)" $PY tests/check_cov_finding_watch.py
 run "report map: downloads, feed builder, command line (faked answers)" $PY tests/check_cov_report_map.py
@@ -377,6 +387,8 @@ run "services for researchers (no hosts)" $PY tests/check_services_kb.py
 run "Intel gathered privacy (no hosts)" $PY tests/check_intel_privacy.py
 run "services patterns (no hosts)"     $PY tests/check_svc_patterns.py
 [ -n "${LG_NO_OUTSIDE:-}" ] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"
+# the last row: nothing the checks did in-process landed in this installation's own records (see the start above)
+run "the checks left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
 [ "$maint" -gt 0 ] && echo && echo "$maint maintainer checks are not part of an installation's checks (LG_SUITE=all runs them)."
 [ "$elsewhere" -gt 0 ] && echo && echo "$elsewhere rows run on the test system instead (LG_ROWS_ELSEWHERE): the release checklist runs them there."
 [ "$at_end" = 1 ] && echo && echo "The docs screenshot check runs at the screenshot stage, on the final build (LG_SCREENSHOTS_AT_END=1)."

@@ -6,6 +6,7 @@ latest report again, who sees which addresses, and closing a finding whose time 
 Run: .venv/bin/python tests/check_finding_watch.py"""
 import json
 import os
+import secrets
 import sys
 import tempfile
 import time
@@ -14,8 +15,13 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from flask import Flask, g  # noqa: E402
 
+import auth  # noqa: E402
 import finding_watch  # noqa: E402
 import findings as FM  # noqa: E402
+
+# this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+GRACE, RACHEL, NOBODY, EVE = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-advisor", f"{RUN}-external"
 
 checks, fails = 0, []
 
@@ -49,7 +55,7 @@ class Store:
 
 class People:
     def name(self, u, default=""):
-        return {"grace": "Grace", "rachel": "Rachel"}.get(u, default)
+        return {GRACE: "Grace", RACHEL: "Rachel"}.get(u, default)
 
 
 tmp = tempfile.mkdtemp()
@@ -58,33 +64,33 @@ now = time.time()
 old = (datetime.now(UTC) - timedelta(days=45)).date().isoformat()
 items = {
     "1": {"id": "1", "section": "issues", "name": "x", "title": "an analyst's selection", "text": "", "codes": ["LG-A-00000001"],
-          "user": "grace", "role": "analyst", "at": now, "status": "researcher", "participants": ["grace", "rachel"],
-          "history": [{"status": "researcher", "user": "grace", "role": "analyst", "at": now}]},
+          "user": GRACE, "role": "analyst", "at": now, "status": "researcher", "participants": [GRACE, RACHEL],
+          "history": [{"status": "researcher", "user": GRACE, "role": "analyst", "at": now}]},
     "2": {"id": "2", "section": "issues", "name": "y", "title": "an old one", "text": "", "codes": ["LG-A-00000002"],
-          "user": "grace", "role": "analyst", "at": now - 50 * 86400, "status": "researcher", "participants": ["grace"],
+          "user": GRACE, "role": "analyst", "at": now - 50 * 86400, "status": "researcher", "participants": [GRACE],
           "reported": {"first": old, "last": old},
-          "history": [{"status": "researcher", "user": "grace", "role": "analyst", "at": now - 50 * 86400}]},
+          "history": [{"status": "researcher", "user": GRACE, "role": "analyst", "at": now - 50 * 86400}]},
     "3": {"id": "3", "section": "issues", "name": "z", "title": "from a name", "text": "", "codes": [],
-          "user": "rachel", "role": "researcher", "at": now, "status": "new", "participants": ["rachel"],
-          "history": [{"status": "new", "user": "rachel", "role": "researcher", "at": now}]},
+          "user": RACHEL, "role": "researcher", "at": now, "status": "new", "participants": [RACHEL],
+          "history": [{"status": "new", "user": RACHEL, "role": "researcher", "at": now}]},
     # made before channels (no participants): visible to every team role (Security Reviewer, 2026-11-14)
     "8": {"id": "8", "section": "issues", "name": "s", "title": "from before channels", "text": "", "codes": ["LG-A-00000001"],
-          "user": "grace", "role": "analyst", "at": now, "status": "researcher",
-          "history": [{"status": "researcher", "user": "grace", "role": "analyst", "at": now}]},
+          "user": GRACE, "role": "analyst", "at": now, "status": "researcher",
+          "history": [{"status": "researcher", "user": GRACE, "role": "analyst", "at": now}]},
     # the reviewer's cases (external review, 2026-11-14): all reported 45 days ago
     "4": {"id": "4", "section": "issues", "name": "w", "title": "with the advisor", "text": "", "codes": [],
-          "user": "grace", "role": "analyst", "at": now - 50 * 86400, "status": "advisor", "participants": ["grace"],
-          "reported": {"first": old, "last": old}, "history": [{"status": "advisor", "user": "grace", "role": "analyst", "at": now - 50 * 86400}]},
+          "user": GRACE, "role": "analyst", "at": now - 50 * 86400, "status": "advisor", "participants": [GRACE],
+          "reported": {"first": old, "last": old}, "history": [{"status": "advisor", "user": GRACE, "role": "analyst", "at": now - 50 * 86400}]},
     "5": {"id": "5", "section": "issues", "name": "v", "title": "an advisory not sent", "text": "", "codes": [],
-          "user": "grace", "role": "analyst", "at": now - 50 * 86400, "status": "analyst", "participants": ["grace"],
-          "reported": {"first": old, "last": old}, "history": [{"status": "analyst", "user": "grace", "role": "analyst", "at": now - 50 * 86400}]},
+          "user": GRACE, "role": "analyst", "at": now - 50 * 86400, "status": "analyst", "participants": [GRACE],
+          "reported": {"first": old, "last": old}, "history": [{"status": "analyst", "user": GRACE, "role": "analyst", "at": now - 50 * 86400}]},
     "6": {"id": "6", "section": "issues", "name": "u", "title": "still being reported", "text": "", "codes": [],
-          "user": "grace", "role": "analyst", "at": now - 50 * 86400, "status": "analyst", "participants": ["grace"],
+          "user": GRACE, "role": "analyst", "at": now - 50 * 86400, "status": "analyst", "participants": [GRACE],
           "reported": {"first": old, "last": old, "seen": datetime.now(UTC).date().isoformat()},
-          "history": [{"status": "analyst", "user": "grace", "role": "analyst", "at": now - 50 * 86400}]},
+          "history": [{"status": "analyst", "user": GRACE, "role": "analyst", "at": now - 50 * 86400}]},
     "7": {"id": "7", "section": "issues", "name": "t", "title": "a review opened today of old records", "text": "", "codes": [],
-          "user": "grace", "role": "analyst", "at": now, "status": "management", "participants": ["grace"],
-          "reported": {"first": old, "last": old}, "history": [{"status": "management", "user": "grace", "role": "analyst", "at": now}]},
+          "user": GRACE, "role": "analyst", "at": now, "status": "management", "participants": [GRACE],
+          "reported": {"first": old, "last": old}, "history": [{"status": "management", "user": GRACE, "role": "analyst", "at": now}]},
 }
 with open(path, "w", encoding="utf-8") as fh:
     json.dump({"seq": 8, "items": items}, fh)
@@ -127,7 +133,7 @@ ok("an analyst code: its day is the reported day", r.get("reported_last") == "20
 ok("…2 of its 3 devices are in the same report again on the latest day (a device in another report does not count)",
    r.get("devices") == 3 and r.get("again") == 2 and r.get("again_ips") == ["192.0.2.1", "192.0.2.2"], str(r))
 ok("a finding from a name has no records: nothing to compare", W.compute(F.get("3")) == {"state": "none"})
-F.data["items"]["9"] = dict(F.get("3"), id="9", codes=["LG-A-00000003"], status="analyst", participants=["grace"])
+F.data["items"]["9"] = dict(F.get("3"), id="9", codes=["LG-A-00000003"], status="analyst", participants=[GRACE])
 r9 = W.compute(F.get("9"))
 ok("reported on the replay day itself: not 'seen again', even with a later day in memory (sweep 2026-11-14)",
    r9.get("latest") == "2026-11-13" and r9.get("again") is None, str(r9))
@@ -144,7 +150,7 @@ def call(path, role, user):
 
 # the worker fills the cache in the background: wait for it
 for _ in range(50):
-    st, d = call("/api/findings/watch", "researcher", "rachel")
+    st, d = call("/api/findings/watch", "researcher", RACHEL)
     if d["findings"].get("1", {}).get("state") == "ready":
         break
     time.sleep(.1)
@@ -153,17 +159,17 @@ ok("the list gives counts and days, never an address", st == 200 and d["findings
    and "again_ips" not in json.dumps(d) and "192.0.2" not in json.dumps(d), json.dumps(d)[:300])
 ok("…only the findings in the user's channel (and, as for every team role, those from before channels)", set(d["findings"]) == {"1", "3", "8"}, str(sorted(d["findings"])))
 ok("…and the reported day is kept with the finding", (F.get("1").get("reported") or {}).get("last") == "2026-11-09")
-st, d = call("/api/findings/1/again", "researcher", "rachel")
+st, d = call("/api/findings/1/again", "researcher", RACHEL)
 ok("a researcher is refused the addresses", st == 403)
-st, d = call("/api/findings/1/again", "analyst", "grace")
+st, d = call("/api/findings/1/again", "analyst", GRACE)
 ok("an analyst in the channel gets them", st == 200 and d.get("again_ips") == ["192.0.2.1", "192.0.2.2"], str(d))
-st, d = call("/api/findings/3/again", "advisor", "nobody")
+st, d = call("/api/findings/3/again", "advisor", NOBODY)
 ok("…an advisor outside the channel does not", st == 404)
-st, d = call("/api/findings/8/again", "advisor", "nobody")
+st, d = call("/api/findings/8/again", "advisor", NOBODY)
 ok("…nor an advisor on a finding from before channels that management has not approved (Security Reviewer)", st == 404, str(st))
-st, d = call("/api/findings/8/again", "analyst", "grace")
+st, d = call("/api/findings/8/again", "analyst", GRACE)
 ok("…while an analyst still gets that finding's addresses", st == 200, str(st))
-st, d = call("/api/findings/watch", "external", "eve")
+st, d = call("/api/findings/watch", "external", EVE)
 ok("an account outside the findings team (external) is refused the list (r90)", st == 403 and "findings" not in d, str(st))
 
 print("Time to act")
@@ -186,8 +192,8 @@ ok("…'Time to act expired' in its history, by Looking Glass", h.get("kind") ==
    and F.shown(x2)["history"][-1]["by"] == "Looking Glass", str(h))
 ok("…the others stay open", F.get("1")["status"] == "researcher" and F.get("3")["status"] == "new")
 ok("the page shows no 'act by' where it cannot expire (with the advisor, an advisory waiting)",
-   call("/api/findings/watch", "admin", "grace")[1]["findings"].get("4", {}).get("act_until") == ""
-   and call("/api/findings/watch", "admin", "grace")[1]["findings"].get("5", {}).get("act_until") == "")
+   call("/api/findings/watch", "admin", GRACE)[1]["findings"].get("4", {}).get("act_until") == ""
+   and call("/api/findings/watch", "admin", GRACE)[1]["findings"].get("5", {}).get("act_until") == "")
 ok("…and it is not closed twice", W.expire_due() == [])
 os.environ["FINDING_ACT_DAYS"] = "0"
 ok("FINDING_ACT_DAYS=0: nothing ever expires", W.act_until(F.get("1")) == "" and W.expire_due() == [])

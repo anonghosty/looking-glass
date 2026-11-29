@@ -45,6 +45,10 @@ sys.path.insert(0, ROOT)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
+ANALYST, PERSON = f"{RUN}-analyst", f"{RUN}-manager"
 
 checks, fails = 0, []
 
@@ -416,7 +420,7 @@ INT.install(iapp, {"db": FakeDB({"compromised_website": Coll(web)}),
 
 def icall(path, body):
     with iapp.test_request_context(path, method="POST", json=body):
-        g.user = {"user": "lg-check", "role": "analyst", "perms": {"view", "unmasked", "export"}}
+        g.user = {"user": ANALYST, "role": "analyst", "perms": {"view", "unmasked", "export"}}
         ep = iapp.url_map.bind("localhost").match(path, method="POST")
         r = iapp.view_functions[ep[0]](**ep[1])
         r = r[0] if isinstance(r, tuple) else r
@@ -427,7 +431,7 @@ j = json.loads(icall("/api/intelligence/report", {"name": "compromised_website",
 ok("the constituency's rows are read (5 of its 7), not the scoped part of the first 5 rows (none)", j["total"] == 5, j["total"])
 ok("…and the page is told: capped, 7 in all", j.get("cap") == {"capped": True, "total": 7, "read": 5, "limit": 5}, j.get("cap"))
 with iapp.test_request_context("/api/intelligence"):
-    g.user = {"user": "lg-check", "role": "analyst", "perms": {"view", "unmasked", "export"}}
+    g.user = {"user": ANALYST, "role": "analyst", "perms": {"view", "unmasked", "export"}}
     summ = iapp.view_functions["api_intelligence"]().get_json()
 card = summ["groups"][0]["reports"][0]
 ok("the day's count: every row in the constituency (7), never the scoped part of the first ROW_CAP", card["today"] == 7, card["today"])
@@ -473,7 +477,7 @@ uapp = Flask("cut-unusual")
 
 @uapp.before_request
 def _who():
-    g.user = {"user": "lgpt-person"}
+    g.user = {"user": PERSON}
 
 
 unusual.install(uapp, {"base_dir": ub, "has_perm": lambda p: p == "management", "csrf_ok": lambda: True,

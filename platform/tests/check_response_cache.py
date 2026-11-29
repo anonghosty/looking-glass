@@ -4,11 +4,17 @@
 """The cache for heavy read-only answers (response_cache.py): kept for a while, computed once when many ask at once,
 started afresh after any change, kept apart per role and permissions (masking can never leak across), never an error
 kept, switch-off works; and the app wraps the five heavy endpoints. No database. Run: .venv/bin/python tests/check_response_cache.py"""
-import os, sys, threading, time
+import os, secrets, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-response-cache")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g, jsonify, request  # noqa: E402
 import response_cache as RC  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 
 checks, fails = 0, []
 
@@ -29,7 +35,7 @@ LIVE = {"progress": 1}
 @app.before_request
 def _who():
     role = request.headers.get("X-Role", "admin")
-    g.user = {"user": "u-" + role, "role": role, "perms": ("view",) if role == "researcher" else ("view", "unmasked"),
+    g.user = {"user": f"{RUN}-{role}", "role": role, "perms": ("view",) if role == "researcher" else ("view", "unmasked"),
               "peace": request.headers.get("X-Peace") == "1"}
 
 
@@ -138,7 +144,7 @@ import auth  # noqa: E402
 users, sessions = A.AUTH["users"], A.AUTH["sessions"]
 real_get = users.get
 for role in ("admin", "researcher"):
-    U = auth.TEST_PREFIX + "cache-" + role
+    U = RUN + "-cache-" + role
     users.get = lambda n, U=U, role=role: ({"status": "active", "role": role, "changed": 0} if n == U else real_get(n))
     tok = sessions.create(U, "127.0.0.1", "lg-check-cache")
     cl = A.app.test_client(); cl.set_cookie("lg_session", tok)

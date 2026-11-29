@@ -186,6 +186,7 @@ INVENTORY = {
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::_installed_tag": (1, "runs: git describe --tags --exact-match HEAD, read only"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
+    "signup_conflicts.py::record": (2, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account)"),
     "system_alerts.py::Alerts.clear": (2, "data: data/system_alerts_seen.json"),
     "system_alerts.py::note_start": (2, "data: data/restarts.jsonl"),
     "system_alerts.py::note_passkey_change": (3, "data: data/passkey_events.json (stepup.py passes the passkey store's own folder, data/)"),

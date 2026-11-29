@@ -18,6 +18,9 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-moved-modules")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ.setdefault("LG_QUIET", "1")
 MOVED = ["analytics_api", "report_downloads", "infection_kb", "lookup_jobs", "card_notes", "name_definitions", "intel_match_api"]

@@ -33,6 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = os.path.dirname(HERE)
 sys.path.insert(0, PLATFORM)
 sys.path.insert(0, HERE)
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-count-keys")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -45,6 +47,10 @@ import netypes  # noqa: E402
 import quarterly as QY  # noqa: E402
 import services as SV  # noqa: E402
 from flask import Flask, g  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up analyst's name: lg-test-<random>, once per run
+ANALYST = f"{RUN}-analyst"
 
 checks, fails = 0, []
 
@@ -134,7 +140,7 @@ try:
             "svc_store": Store(), "combo_filter": lambda *a: [], "read_names": lambda: {}, "knowledge_base": lambda: {},
             "cve_intel": types.SimpleNamespace(kev=lambda: set(), card=lambda i, fetch=False: {}), "issues_kb": lambda: {},
             "infections_of": None, "geocode": lambda *a: None, "data_dir": DATA, "scope_text": lambda: "made-up",
-            "country": lambda: "KE", "issues_resolve": lambda *a: {}, "mp_resolve": lambda *a: None, "user": lambda: {"user": "made-up"},
+            "country": lambda: "KE", "issues_resolve": lambda *a: {}, "mp_resolve": lambda *a: None, "user": lambda: {"user": ANALYST},
             "sources_text": lambda: "", "build_pdf": lambda s: b""}
     mapp = Flask("count-keys-mgmt")
     mapp.secret_key = "made-up"
@@ -238,7 +244,7 @@ try:
 
     def view(name, **args):
         with A.app.test_request_context("/x", query_string=args):
-            g.user = {"user": "made-up-analyst", "perms": {"view", "unmasked", "export"}}
+            g.user = {"user": ANALYST, "perms": {"view", "unmasked", "export"}}
             r = A.app.view_functions[name]()
             return r if isinstance(r, tuple) else r.get_json()
     try:
@@ -320,7 +326,7 @@ try:
             for reg_, city in (("MURANG'A", "Town A"), ("Murang'a", "Town B"))]
     entry = {"code": "LG-C-00000001", "section": "infections", "name": "examplebot", "kind": "r", "report": "Sinkhole HTTP",
              "items": [], "label": "x"}
-    job = {"id": "review1", "user": "made.up", "log": []}
+    job = {"id": "review1", "user": ANALYST, "log": []}
     package(job, entry, cev2, [("2026-11-19", len(cev2))], [T0], cev2, None)
     sm = job.get("summary") or {}
     rd = (sm.get("region_details") or {}).get(WANT["region"]) or {}

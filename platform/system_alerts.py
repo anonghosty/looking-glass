@@ -38,6 +38,7 @@ import time
 
 import people
 import pipeline_link
+import signup_conflicts
 import filesig  # noqa: E402
 
 RESTART_SHOW_S = 24 * 3600
@@ -75,6 +76,14 @@ def _who(name, u):
 
 def _when(t):
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t)) if t else ""
+
+
+def day_start(now):
+    """The time of an alert that says how things stand (a reminder, a state), not that something happened: 00:00 UTC
+    of the day. Dated "now", it stayed above every newer alert and its time in the bell kept moving (the user,
+    2026-11-29). caddy_watch, quarterly and person_code do the same in their own bell items."""
+    now = float(now or time.time())
+    return now - now % 86400
 
 
 def _iso_ts(s):
@@ -251,6 +260,8 @@ class Alerts:
         out += self._sender_check(now)
         out += self._decoding_asks()
         out += self._signups()
+        out += self._reserved_accounts()
+        out += self._signup_conflicts(now)
         out += self._public_signins(now)
         out += self._no_caddy_internal(now)
         out += self._mail_tls_off(now)
@@ -273,7 +284,7 @@ class Alerts:
                         "title": ("The HTTPS certificate has EXPIRED" if days < 0 else f"The HTTPS certificate expires in {days} day(s)"),
                         "text": (f"the certificate for {cert['domain'] or 'this site'} {'expired' if days < 0 else 'expires'} on {when}. "
                                  "Install the renewed one with manage/install_cert.sh (docs/OPERATIONS.md)."),
-                        "at": now, "link": "/settings#monitor"})
+                        "at": day_start(now), "link": "/settings#monitor"})
         return out
 
     def _sender_check(self, now):
@@ -297,12 +308,12 @@ class Alerts:
                      "text": ("the latest report e-mails could not be checked: this server's DNS does not answer the look-up of "
                               "Shadowserver's signing key. " + ("With blocking on, those reports wait at every run and are not loaded. "
                                                                  if mode == "enforce" else "Reports are loaded, but none is verified. ")
-                              + "Settings → Workers says more."), "at": now, "link": "/settings#workers"}]
+                              + "Settings → Workers says more."), "at": day_start(now), "link": "/settings#workers"}]
         if mode == "log" and week.get("ready"):
             return [{"key": "sender-ready", "problem": False, "title": "Blocking can be switched on",
                      "text": f"every report e-mail passed the sender check on each of the last {week['days']} days. Settings → "
                              "Workers can switch blocking on, so unsigned or changed reports are held back.",
-                     "at": now, "link": "/settings#workers"}]
+                     "at": day_start(now), "link": "/settings#workers"}]
         return []
 
     def _decoding_asks(self):
@@ -340,6 +351,44 @@ class Alerts:
                  else f"{len(waiting)} people are waiting for your approval")
         return [{"key": f"signup:{round(newest)}", "problem": True, "title": title,
                  "text": (f"waiting for your approval: {who}. On the Admin page, approve each with a role, or refuse."),
+                 "at": newest, "link": "/admin"}]
+
+    def _reserved_accounts(self):
+        """Accounts under the checks' names (lg-test-*: sign-up refuses them since 2026-11-29, but one registered before
+        could exist). Their actions count as the checks' own and are hidden by default in the audit log, so the
+        administrators are told, every account by name, until it is renamed or removed (review 2026-11-29)."""
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        names = sorted(n for n, u in users.items() if str(n).lower().startswith("lg-test-")
+                       and isinstance(u, dict) and u.get("status") in ("active", "pending"))
+        if not names:
+            return []
+        import hashlib
+        return [{"key": "reserved-accounts:" + hashlib.sha256("|".join(names).encode()).hexdigest()[:12], "problem": True,
+                 "title": f"{len(names)} account(s) use a name kept for Looking Glass's checks",
+                 "text": (f"{', '.join(names)}: names starting with lg-test- are kept for the checks, and the audit log "
+                          "hides their entries with the checks' own unless Include self-test events is ticked. If this "
+                          "is a person, remove the account on the Admin page and give them a sign-up link under "
+                          "another name."),
+                 "at": day_start(time.time()), "link": "/admin"}]
+
+    def _signup_conflicts(self, now):
+        """Sign-ups that used a name or e-mail address that already has an account (security review, 2026-11-28): the
+        page gave them the same steps and last page as any sign-up and made no account (signup_conflicts.py), so only
+        the administrators learn of them. One alert for the last 7 days; its key changes with each new one."""
+        rows = signup_conflicts.recent(self.data, now=now)
+        if not rows:
+            return []
+        newest = float(rows[-1].get("at") or 0)
+        who = "; ".join(f"{(r.get('full_name') or 'no name given')} ({r.get('email') or 'no e-mail given'}, "
+                        f"{'a name' if r.get('reason') == 'name' else 'an e-mail address'} already in use)"
+                        for r in rows[-3:]) + (f"; and {len(rows) - 3} more" if len(rows) > 3 else "")
+        many = f"{len(rows)} or more" if len(rows) >= signup_conflicts.KEEP else str(len(rows))   # the file keeps the last KEEP (200)
+        title = ("A sign-up used a name or e-mail address that already has an account" if len(rows) == 1
+                 else f"{many} sign-ups used names or e-mail addresses that already have accounts")
+        return [{"key": f"signup-conflict:{round(newest)}", "problem": True, "title": title,
+                 "text": (f"No account was made, and the page did not tell them why: {who}. A real person: give them a "
+                          "sign-up link (Admin page, Add a person). Many in a short time: someone may be testing which "
+                          "names or e-mail addresses have accounts."),
                  "at": newest, "link": "/admin"}]
 
     def _public_signins(self, now):
@@ -390,7 +439,7 @@ class Alerts:
                         "title": f"Connector paused: {t.get('name') or tid} ({kind})",
                         "text": f"{why} Nothing is sent to it until the cause is fixed on the platform and the target is turned "
                                 "on again (Settings, Connectors).",
-                        "at": (t.get("last") or {}).get("at") or now, "link": "/settings#connectors"})
+                        "at": (t.get("last") or {}).get("at") or day_start(now), "link": "/settings#connectors"})
         return out
 
     CADDYFILE = "/etc/caddy/Caddyfile"
@@ -428,7 +477,7 @@ class Alerts:
                           "certificate, and puts everything back if a step fails (Settings, Task monitor; docs: "
                           "Installation, Caddy in front of a running installation). Nothing stops working meanwhile; this "
                           "reminder comes every day until then."),
-                 "at": now, "link": "/settings#monitor"}]
+                 "at": day_start(now), "link": "/settings#monitor"}]
 
     def mail_tls_off(self):
         """True when the pipeline reads an IMAP mailbox with the mail server's certificate NOT checked
@@ -455,7 +504,7 @@ class Alerts:
                           "hand over forged reports. Switch it on again as soon as the mail server has a valid certificate: "
                           "Settings → Workers → Check the mail server's certificate (it applies on the next run). This "
                           "reminder comes every day until then."),
-                 "at": now, "link": "/settings#workers"}]
+                 "at": day_start(now), "link": "/settings#workers"}]
 
     FEED_READ_LATE_S = 2 * 86400          # the installation reads the feed once a day after 06:30 GMT
     FEED_BUILDER_LATE_S = 3 * 3600        # the builder runs every hour
@@ -476,7 +525,7 @@ class Alerts:
                                  + (f" and failed: {str(st['feed_error'])[:160]}" if st.get("feed_error") else "")
                                  + ". The last good copy is kept meanwhile, so new Shadowserver reports may be shown without their "
                                  "mappings. Check that this server reaches GitHub (raw.githubusercontent.com); Settings → Task "
-                                 "monitor says more."), "at": now, "link": "/settings#monitor"})
+                                 "monitor says more."), "at": day_start(now), "link": "/settings#monitor"})
         bdir = (self.env.get("FEED_BUILDER_DIR") or "").strip() or os.path.expanduser("~/looking-glass-feed-builder")
         logs = sorted(glob.glob(os.path.join(bdir, "logs", "feed-*.log")))
         if os.path.isdir(bdir) and logs:
@@ -496,7 +545,7 @@ class Alerts:
                             "text": (f"the feed builder on this computer ({bdir}) runs every hour; its last run was {when}. "
                                      "Every installation reads the feed it publishes, so new or changed Shadowserver reports reach "
                                      "none of them until it runs again. Check its cron line (crontab -l) and that run_feed.sh "
-                                     "can still be run (it lost its run permission once)."), "at": now, "link": "/settings#monitor"})
+                                     "can still be run (it lost its run permission once)."), "at": day_start(now), "link": "/settings#monitor"})
         return out
 
     def _small_traces(self, now):
@@ -573,7 +622,7 @@ class Alerts:
             except Exception:                            # noqa: BLE001  never break the bell over this
                 found = []
             cached = self._drift_cache = (now, found)
-        return [{"key": d["key"], "problem": True, "title": d["title"], "text": d["text"], "at": cached[0], "link": "/settings"}
+        return [{"key": d["key"], "problem": True, "title": d["title"], "text": d["text"], "at": day_start(cached[0]), "link": "/settings"}
                 for d in cached[1]]
 
     def _certificate(self):
@@ -619,7 +668,7 @@ class Alerts:
     def for_user(self, user, now=None, has_perm=None):
         """This person's alerts not cleared yet, as bell items (notifications.js). has_perm(p): only the alerts meant for
         a permission they hold (an alert's "perms"; administrators' 'settings' when it names none); its "links" pick
-        where it leads for them. Their own personal alerts come first."""
+        where it leads for them. Ordered: those waiting for them first, then the rest; newest first in each."""
         mine = set(self._seen().get(user) or [])
         out = []
         for a in self.personal(user, now) + self.current(now):
@@ -637,6 +686,9 @@ class Alerts:
                         "status": "system", "status_label": "Needs a look" if a["problem"] else "For your information",
                         "by": "Looking Glass", "text": a["text"], "updates": 1, "at": float(a["at"] or 0),
                         "when": _when(a["at"]), "waiting": a["problem"], "link": link})
+        # what waits for them first, then what is only for their information; newest first in each (2026-11-29: a
+        # new sign-up alert was fifth, below the day before's)
+        out.sort(key=lambda i: (not i["waiting"], -i["at"]))
         return out
 
     def clear(self, user, ids):

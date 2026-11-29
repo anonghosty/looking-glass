@@ -99,7 +99,9 @@ READ_ONLY = [
     ("SIGNIN_CHECK", "Access and security", "How sign-in is checked", "",
      "passkey or code. Empty: Settings → General → Sign-in check decides (by default passkey when public, code otherwise). "
      "Set here, it wins over Settings."),
-    ("REGISTRATION", "Access and security", "Create an account on the sign-in page", "1", "0: only administrators add people."),
+    ("REGISTRATION", "Access and security", "Create an account on the sign-in page", "1",
+     "0 (recommended, the installer's default since 2026-11-28): only people an administrator invites with a sign-up link. "
+     "1: anyone who can reach the page can ask; requests wait for approval."),
     ("SESSION_IDLE_MINUTES", "Access and security", "Session ends after minutes without use", "60", ""),
     ("SESSION_MAX_HOURS", "Access and security", "Session ends after hours in any case", "12", ""),
     ("TRUST_PROXY", "Access and security", "A reverse proxy on this computer does HTTPS", "0", "1 with Caddy or nginx in front."),

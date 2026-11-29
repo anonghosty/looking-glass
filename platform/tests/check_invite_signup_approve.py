@@ -17,6 +17,7 @@ import base64
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -24,6 +25,9 @@ import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-invite-signup-approve")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -72,15 +76,20 @@ def acct(role, status="active"):
             "profile": {"full_name": f"Made-up {role.title()}", "email": f"made-up-{role}-{status}@csirt-made-up.org"}}
 
 
+# the made-up accounts carry the checks' reserved names (lg-test-<random number>, made once per run, never the same twice)
+ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+WAITING = ADMIN
+while WAITING == ADMIN:
+    WAITING = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
 with open(os.path.join(tmp, "users.json"), "w") as fh:
-    json.dump({"users": {"inv-admin": acct("admin"), "inv-waiting": acct("external", "pending")}}, fh)
+    json.dump({"users": {ADMIN: acct("admin"), WAITING: acct("external", "pending")}}, fh)
 users.path, users.mtime = os.path.join(tmp, "users.json"), None
 UA = "lg-check-invite-approve"
 HD = {"User-Agent": UA}
 
 
 def admin_client():
-    tok = sessions.create("inv-admin", "127.0.0.1", UA)
+    tok = sessions.create(ADMIN, "127.0.0.1", UA)
     c = A.app.test_client()
     c.set_cookie("lg_session", tok)
     return c, sessions.s[auth._h(tok)]["csrf"]
@@ -115,7 +124,7 @@ try:
     nu = users.get("ama.invited") or {}
     ok("finished: the account is active at once", r.status_code == 200 and nu.get("status") == "active", (r.status_code, nu.get("status")))
     ok("…with the link's role (analyst), not the lowest role", nu.get("role") == "analyst", nu.get("role"))
-    ok("…approved by the administrator who made the link", nu.get("approved_by") == "inv-admin" and nu.get("approved_at"), nu.get("approved_by"))
+    ok("…approved by the administrator who made the link", nu.get("approved_by") == ADMIN and nu.get("approved_at"), nu.get("approved_by"))
     ok("…the link is marked used, by this account", any(v.get("used_by") == "ama.invited" for v in inv_store._load().values()))
     ok("…written down: registered and invite_used", {"registered", "invite_used"} <= {e for e, *_ in logged})
     c2 = A.app.test_client()
@@ -126,19 +135,19 @@ try:
     ok("…and when posted with (403), no account made", r.status_code == 403 and users.get("second.use") is None, r.status_code)
 
     print("2. Approve keeps the role picked")
-    r = post_json(adm, "/api/admin/users/inv-waiting", {"action": "approve", "role": "researcher"}, csrf)
-    u = users.get("inv-waiting") or {}
+    r = post_json(adm, f"/api/admin/users/{WAITING}", {"action": "approve", "role": "researcher"}, csrf)
+    u = users.get(WAITING) or {}
     ok("approved with the researcher role: active, researcher, approved by the administrator", r.status_code == 200
-       and u.get("status") == "active" and u.get("role") == "researcher" and u.get("approved_by") == "inv-admin", (r.status_code, u.get("role")))
+       and u.get("status") == "active" and u.get("role") == "researcher" and u.get("approved_by") == ADMIN, (r.status_code, u.get("role")))
     users.mtime = None
     users._load()
-    ok("…after the users file is read again: still researcher", (users.data["users"].get("inv-waiting") or {}).get("role") == "researcher")
+    ok("…after the users file is read again: still researcher", (users.data["users"].get(WAITING) or {}).get("role") == "researcher")
     fresh = auth.Users(users.path)
-    ok("…and for a fresh reader of the file", (fresh.get("inv-waiting") or {}).get("role") == "researcher"
-       and (fresh.get("inv-waiting") or {}).get("status") == "active")
-    r = post_json(adm, "/api/admin/users/inv-waiting", {"action": "approve", "role": "admin"}, csrf)
+    ok("…and for a fresh reader of the file", (fresh.get(WAITING) or {}).get("role") == "researcher"
+       and (fresh.get(WAITING) or {}).get("status") == "active")
+    r = post_json(adm, f"/api/admin/users/{WAITING}", {"action": "approve", "role": "admin"}, csrf)
     ok("approving it again (now active) is refused and leaves the role", r.status_code == 400
-       and (users.get("inv-waiting") or {}).get("role") == "researcher")
+       and (users.get(WAITING) or {}).get("role") == "researcher")
 
     print("3. The sign-up link route asked for more than it allows")
     INV.INVITES_OPEN_MAX = 2                    # the limit itself is tested in tests/check_invite_limit.py

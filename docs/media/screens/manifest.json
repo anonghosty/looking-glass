@@ -1130,18 +1130,18 @@
    "page": "/intel/"
   },
   "95-guided-installer.png": {
-   "confirmed": "2026-11-28",
+   "confirmed": "2026-11-29",
    "files_sha256": {
-    "install.sh": "0d5e2dbf708f30b4690f71391bd0beb7e404cd1e2bba4237759929aac611d2d3",
+    "install.sh": "c35f49b2bc53af0e51a2b861caa22f0ee25e7dcee26a41011557fd70668fa530",
     "installer_anim.py": "1aef1adf87355a9e4b75b48c170248a3ebb62f0a2bb874cd180e2d240b00ba74"
    },
    "image_sha256": "f6cc15ac55f05742bd24610c0dbd68d34393dbf60038297f5442fc2073ee2f3c",
    "page": "(not a page)"
   },
   "96-guided-installer-progress.png": {
-   "confirmed": "2026-11-28",
+   "confirmed": "2026-11-29",
    "files_sha256": {
-    "install.sh": "0d5e2dbf708f30b4690f71391bd0beb7e404cd1e2bba4237759929aac611d2d3",
+    "install.sh": "c35f49b2bc53af0e51a2b861caa22f0ee25e7dcee26a41011557fd70668fa530",
     "installer_anim.py": "1aef1adf87355a9e4b75b48c170248a3ebb62f0a2bb874cd180e2d240b00ba74"
    },
    "image_sha256": "dcebd3033cb0e1cc20e5f1020142daf63fe6446ddf810eb966a282e2f19a5fe7",

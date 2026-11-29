@@ -10,13 +10,18 @@ them open /overview and nothing more than before.
 Usage: tests/check_overview.py"""
 import os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-overview")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import app as A  # noqa: E402
 import auth  # noqa: E402
 import finding_rules  # noqa: E402
+import secrets  # noqa: E402
 from flask import g, render_template  # noqa: E402
 
 fails, checks = [], 0
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
 HELD = os.environ.get("LG_HELD_DIR", "")
 if HELD:                                      # the templates that ship next (<name>.new), the rest from templates/
     from jinja2 import ChoiceLoader, FunctionLoader
@@ -40,14 +45,14 @@ WANT = {"researcher": {"/definitions", "/findings"}, "management": {"/management
 
 def render(template, role, **kw):
     with A.app.test_request_context("/overview"):
-        g.user = {"user": f"lg-ov-{role}", "role": role, "perms": ROLES[role], "csrf": "t", "automation": True}
-        ctx = {"lg_perms": ROLES[role], "lg_user": f"lg-ov-{role}", "lg_role": role, "lg_csrf": "t"}
+        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": ROLES[role], "csrf": "t", "automation": True}
+        ctx = {"lg_perms": ROLES[role], "lg_user": f"{RUN}-{role}", "lg_role": role, "lg_csrf": "t"}
         return render_template(template, **ctx, **kw)
 
 
 def view(role):
     with A.app.test_request_context("/overview"):
-        g.user = {"user": f"lg-ov-{role}", "role": role, "perms": ROLES[role], "csrf": "t", "automation": True}
+        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": ROLES[role], "csrf": "t", "automation": True}
         r = A.app.view_functions["overview_page"]()
         return (r.status_code, r.headers.get("Location", "")) if hasattr(r, "status_code") else (200, "")
 

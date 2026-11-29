@@ -21,6 +21,7 @@ import json
 import os
 import random
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -35,6 +36,10 @@ from flask import Flask, g  # noqa: E402
 import beacon_decode as B  # noqa: E402
 import beacon_unknown as U  # noqa: E402
 from beacon_samples import encode, line, made_up, rkey  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
+ANALYST, RESEARCHER, ADMIN = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-admin"
 
 checks, fails = 0, []
 
@@ -119,7 +124,7 @@ tmp = tempfile.mkdtemp()
 audit = []
 ctx = {"store": type("S", (), {"days": {0: Day(evs)}})(), "labels": lambda: {"event4_sinkhole_http": "Sinkhole HTTP"}, "base_dir": tmp,
        "sees_hosts": lambda: "unmasked" in g.user["perms"], "csrf_ok": lambda: g.user.get("tok") == "T",
-       "audit": type("A", (), {"add": lambda self, *a, **k: audit.append((a, k))})(), "people_name": lambda u: {"ana": "Ana Analyst", "adam": "Adam Admin"}.get(u, u),
+       "audit": type("A", (), {"add": lambda self, *a, **k: audit.append((a, k))})(), "people_name": lambda u: {ANALYST: "Ana Analyst", ADMIN: "Adam Admin"}.get(u, u),
        "can_approve": lambda: "settings" in g.user["perms"]}
 app = Flask(__name__)
 un = U.install(app, ctx)
@@ -156,8 +161,8 @@ def call(user, perms, method, path, body=None, tok_="T"):
 
 ANA, RES = {"unmasked", "export", "view"}, {"definitions"}
 print("4. The API")
-ok("refused to a researcher", call("rita", RES, "GET", "/api/beacon/unknown")[0] == 403)
-code, r = call("ana", ANA, "GET", "/api/beacon/unknown")
+ok("refused to a researcher", call(RESEARCHER, RES, "GET", "/api/beacon/unknown")[0] == 403)
+code, r = call(ANALYST, ANA, "GET", "/api/beacon/unknown")
 lst = r.get_json()
 ok("an analyst gets the families (the sustat one among them)", code == 200 and lst["open"] == 3, str(lst["open"]))
 
@@ -172,7 +177,7 @@ def page_rule(user, perms):
 
 
 ok("the Findings page uses the API's own rule (one function): drawn for an analyst, never for a researcher",
-   page_rule("ana", ANA) is True and page_rule("rita", RES) is False)
+   page_rule(ANALYST, ANA) is True and page_rule(RESEARCHER, RES) is False)
 _held = os.environ.get("LG_HELD_DIR", "")
 _tpl = os.path.join(_held, "findings.html.new") if _held and os.path.isfile(os.path.join(_held, "findings.html.new")) \
     else os.path.join(os.path.dirname(HERE), "templates", "findings.html")
@@ -181,7 +186,7 @@ _blk = re.search(r"\{% if lg_beacon_unknown is defined and lg_beacon_unknown\(\)
 ok("...the section is drawn only inside that rule, so no other role's browser asks the API and logs a refusal "
    f"({os.path.basename(_tpl)})", bool(_blk) and _src.count('id="beaconUnknown"') == 1 and 'id="beaconUnknown"' in _blk.group(0))
 if _blk:
-    for who, perms, want in (("ana", ANA, True), ("rita", RES, False)):
+    for who, perms, want in ((ANALYST, ANA, True), (RESEARCHER, RES, False)):
         with app.test_request_context("/findings"):
             g.user = {"user": who, "perms": perms, "tok": "T"}
             out = app.jinja_env.from_string(_blk.group(0)).render()
@@ -192,23 +197,23 @@ fid = dga[0]["id"]
 # an administrator approves a family before its decoding request can be downloaded (the user, 2026-11-16)
 ADM = ANA | {"settings"}
 post = lambda u, p, st, why="", seen="": call(u, p, "POST", f"/api/beacon/unknown/{fid}/state", {"state": st, "why": why, "seen": seen})[0]  # noqa: E731
-ok("nothing can be downloaded before an administrator approves", call("ana", ANA, "GET", f"/api/beacon/unknown/{fid}/request")[0] == 409)
+ok("nothing can be downloaded before an administrator approves", call(ANALYST, ANA, "GET", f"/api/beacon/unknown/{fid}/request")[0] == 409)
 pre = next(f for f in lst["families"] if f["id"] == fid)["requests"]
 ok("the page shows the exact request lines first (masked, with their infection names)",
    pre and all(set(x) == {"infection", "request"} for x in pre) and "192.0.2." not in json.dumps(pre), json.dumps(pre)[:200])
-ok("asking to send needs a reason", post("ana", ANA, "asked") == 400)
-ok("an analyst asks, with a reason", post("ana", ANA, "asked", "new DGA family on 7 devices") == 200)
-ok("... an analyst cannot approve it", post("ana", ANA, "approved") == 403)
-ok("... nor can it be marked as sent before approval", post("ana", ANA, "sent") == 409)
-ok("an administrator does not approve without saying why", post("adam", ADM, "rejected") == 400)
-ok("... does not approve, with a reason", post("adam", ADM, "rejected", "TLP:AMBER source, ask the provider first") == 200)
-f_ = next(f for f in call("ana", ANA, "GET", "/api/beacon/unknown")[1].get_json()["families"] if f["id"] == fid)
+ok("asking to send needs a reason", post(ANALYST, ANA, "asked") == 400)
+ok("an analyst asks, with a reason", post(ANALYST, ANA, "asked", "new DGA family on 7 devices") == 200)
+ok("... an analyst cannot approve it", post(ANALYST, ANA, "approved") == 403)
+ok("... nor can it be marked as sent before approval", post(ANALYST, ANA, "sent") == 409)
+ok("an administrator does not approve without saying why", post(ADMIN, ADM, "rejected") == 400)
+ok("... does not approve, with a reason", post(ADMIN, ADM, "rejected", "TLP:AMBER source, ask the provider first") == 200)
+f_ = next(f for f in call(ANALYST, ANA, "GET", "/api/beacon/unknown")[1].get_json()["families"] if f["id"] == fid)
 ok("... the analyst sees who did not approve it and why, and who asked",
    f_["state"] == "rejected" and f_["state_by"] == "Adam Admin" and f_["state_why"].startswith("TLP:AMBER") and f_["asked_by"] == "Ana Analyst", str(f_)[:300])
-ok("asked again", post("ana", ANA, "asked", "the provider agreed") == 200)
-lst_adm = call("adam", ADM, "GET", "/api/beacon/unknown")[1].get_json()
+ok("asked again", post(ANALYST, ANA, "asked", "the provider agreed") == 200)
+lst_adm = call(ADMIN, ADM, "GET", "/api/beacon/unknown")[1].get_json()
 ok("the administrator is told it waits for them", lst_adm["can_approve"] is True and lst_adm["waiting"] == 1
-   and call("ana", ANA, "GET", "/api/beacon/unknown")[1].get_json()["can_approve"] is False)
+   and call(ANALYST, ANA, "GET", "/api/beacon/unknown")[1].get_json()["can_approve"] is False)
 import system_alerts  # noqa: E402
 asks = [a for a in system_alerts.Alerts(tmp).current() if a["key"].startswith("decode-ask:")]
 ok("the administrators' bell says a decoding request waits for approval, with the reason, and leads to it",
@@ -217,8 +222,8 @@ ok("the administrators' bell says a decoding request waits for approval, with th
 seen_now = next(f for f in lst_adm["families"] if f["id"] == fid)["requests_hash"]
 # security review of 2df65c3: an approval is for exactly the lines the administrator saw
 ok("an approval for lines other than those now on file is refused (the page must be reloaded)",
-   post("adam", ADM, "approved", seen="0" * 32) == 409)
-ok("approved by the administrator, for the lines on their screen", post("adam", ADM, "approved", seen=seen_now) == 200)
+   post(ADMIN, ADM, "approved", seen="0" * 32) == 409)
+ok("approved by the administrator, for the lines on their screen", post(ADMIN, ADM, "approved", seen=seen_now) == 200)
 approved_lines = json.loads(open(os.path.join(tmp, "data", "beacon_unknown.json")).read())["families"][fid]["approved_requests"]
 ok("... those lines are kept with the approval", approved_lines and U.lines_hash(approved_lines) == seen_now)
 fam_cache = un.cache.get("data")
@@ -227,7 +232,7 @@ if fam_cache:                                # later days bring other lines for 
         if f_["id"] == fid:
             f_["_requests"] = [{"infection": "dga.test", "request": "GET /other?q=CHANGED-LATER HTTP/1.1"}]
 ok("... and the bell no longer asks", not [a for a in system_alerts.Alerts(tmp).current() if a["key"].startswith("decode-ask:")])
-code, r = call("ana", ANA, "GET", f"/api/beacon/unknown/{fid}/request")
+code, r = call(ANALYST, ANA, "GET", f"/api/beacon/unknown/{fid}/request")
 req = json.loads(r.get_data(as_text=True))
 text = json.dumps(req)
 ok("the download is exactly the lines approved, not lines gathered later", req["requests"] == approved_lines
@@ -301,22 +306,22 @@ ok("... folding twice changes nothing (lines approved earlier are folded again o
    and U.shape_line(f"GET /u/MINISTRY-PC01/bot.php?h=<value>&d={B64} HTTP/1.1") == f"GET /u/<seg>/bot.php?h=<value>&d={B64} HTTP/1.1")
 import response_cache  # noqa: E402
 ok("decoding a record's request no longer empties the shared answers (it changes nothing)", not response_cache.changes_cached("/api/beacon/decode"))
-ok("state change refused without the page's token", call("ana", ANA, "POST", f"/api/beacon/unknown/{fid}/state", {"state": "sent"}, tok_="")[0] == 403)
-ok("marked as sent", call("ana", ANA, "POST", f"/api/beacon/unknown/{fid}/state", {"state": "sent"})[0] == 200)
-ok("put away as not a beacon", call("ana", ANA, "POST", f"/api/beacon/unknown/{cst[0]['id']}/state", {"state": "dismissed", "why": "a campaign token"})[0] == 200)
-lst = call("ana", ANA, "GET", "/api/beacon/unknown")[1].get_json()
+ok("state change refused without the page's token", call(ANALYST, ANA, "POST", f"/api/beacon/unknown/{fid}/state", {"state": "sent"}, tok_="")[0] == 403)
+ok("marked as sent", call(ANALYST, ANA, "POST", f"/api/beacon/unknown/{fid}/state", {"state": "sent"})[0] == 200)
+ok("put away as not a beacon", call(ANALYST, ANA, "POST", f"/api/beacon/unknown/{cst[0]['id']}/state", {"state": "dismissed", "why": "a campaign token"})[0] == 200)
+lst = call(ANALYST, ANA, "GET", "/api/beacon/unknown")[1].get_json()
 st = {f["param"]: (f["state"], f["state_by"]) for f in lst["families"]}
 ok("kept, with the readable name of who did it", st == {"q": ("sent", "Ana Analyst"), "d": ("dismissed", "Ana Analyst"), "p": ("open", "")}
    and lst["open"] == 1, str(st))
 ok("... and who approved it", next(f for f in lst["families"] if f["id"] == fid)["approved_by"] == "Adam Admin")
 # security review of f9a4d0d: a second "sent" at the same moment is refused under the lock, and the lines stay
-ok("a second 'sent' is refused, checked again under the lock", post("ana", ANA, "sent") == 409
-   and un.set_state(fid, "sent", "", "ana", allowed_from=("approved",)) is False)
+ok("a second 'sent' is refused, checked again under the lock", post(ANALYST, ANA, "sent") == 409
+   and un.set_state(fid, "sent", "", ANALYST, allowed_from=("approved",)) is False)
 kept = json.loads(open(os.path.join(tmp, "data", "beacon_unknown.json")).read())["families"][fid]
 ok("... and the approved lines are still kept with it", kept["state"] == "sent" and kept.get("approved_requests") == approved_lines)
-ok("a sent family is not reopened", post("ana", ANA, "open") == 409)
-ok("a family put away is reopened", call("ana", ANA, "POST", f"/api/beacon/unknown/{cst[0]['id']}/state", {"state": "open"})[0] == 200
-   and call("ana", ANA, "GET", "/api/beacon/unknown")[1].get_json()["open"] == 2)
+ok("a sent family is not reopened", post(ANALYST, ANA, "open") == 409)
+ok("a family put away is reopened", call(ANALYST, ANA, "POST", f"/api/beacon/unknown/{cst[0]['id']}/state", {"state": "open"})[0] == 200
+   and call(ANALYST, ANA, "GET", "/api/beacon/unknown")[1].get_json()["open"] == 2)
 ok("every change is in the audit log (asked, not approved, asked, approved, sent, put away, reopened)",
    sum(1 for a, k in audit if a and a[0] == "beacon_family_state") == 7, str(sum(1 for a, k in audit if a and a[0] == "beacon_family_state")))
 ok("the state file is the owner's only (0600)", oct(os.stat(os.path.join(tmp, "data", "beacon_unknown.json")).st_mode & 0o777) == "0o600")

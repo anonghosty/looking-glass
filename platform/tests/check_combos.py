@@ -20,11 +20,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import needs_db  # noqa: E402
 needs_db.require()   # no reachable MongoDB (a fresh clone, CI): skipped, not crashed
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-combos")   # before app is imported: every write lands in a temporary copy
 import app as A  # noqa: E402
 import combos as C  # noqa: E402
 import intel as I  # noqa: E402
 import notes as N  # noqa: E402
 from flask import g  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
+ME, OTHER = RUN + "-analyst", RUN + "-other"               # the analyst running the searches; another analyst
 
 fails, checks = [], 0
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -43,7 +51,7 @@ RESEARCHER = {"definitions", "networks"}
 
 def call(path, perms, method="GET", body=None, role="analyst", raw=False):
     with A.app.test_request_context(path, method=method, json=body):
-        g.user = {"user": "lg-check", "role": role, "perms": set(perms), "csrf": None, "automation": True}
+        g.user = {"user": ME, "role": role, "perms": set(perms), "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
         r = A.app.view_functions[ep[0]](**ep[1])
         code = r[1] if isinstance(r, tuple) else r.status_code
@@ -210,7 +218,7 @@ try:
     ok("a report for one network provider holds only its devices, as many as listed for it", code_n == 200 and nets_in == {na.get("label")}
        and len(dn) - 1 == na.get("devices"), f"{na.get('label')}: {len(dn) - 1} devices · files {', '.join(n.split('_')[-1] for n in zfn.namelist())}")
     with A.app.test_request_context(f"/api/combos/search/{d['id']}"):
-        g.user = {"user": "someone-else", "role": "analyst", "perms": ANALYST, "csrf": None, "automation": True}
+        g.user = {"user": OTHER, "role": "analyst", "perms": ANALYST, "csrf": None, "automation": True}
         r = A.app.view_functions["api_combos_status"](d["id"])
         other = r[1] if isinstance(r, tuple) else r.status_code
     ok("another analyst cannot read or download someone else's search", other == 404, f"HTTP {other}")
@@ -262,7 +270,7 @@ try:
     ok("an analyst cannot make codes (researchers' work)", code == 403, f"HTTP {code}")
     notes = N.Notes(os.path.join(tmp, "notes.json"), A.people); notes.codes = book
     A.NOTES = notes
-    n = notes.add("infections", best[1], "Test: this set keeps coming back.", "lg-check", "researcher", [c0["code"]])
+    n = notes.add("infections", best[1], "Test: this set keeps coming back.", ME, "researcher", [c0["code"]])
     ok("a note carries its codes, with what each means", n["codes"] and n["codes"][0]["code"] == c0["code"] and best[1] in n["codes"][0]["text"], n["codes"][0]["text"][:80])
     card, _ = A.mp_resolve(best[1])
     ok("the name's card (map, services, Executive, PDF) carries the note's codes", any(c["code"] == c0["code"] for x in card.get("notes") or [] for c in x.get("codes") or []))

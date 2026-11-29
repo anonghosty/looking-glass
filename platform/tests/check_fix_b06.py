@@ -10,6 +10,7 @@ LG_FIX_B06_SRC: the code folder to test (default: this tree)."""
 import collections
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -18,7 +19,10 @@ import time
 ROOT = os.environ.get("LG_FIX_B06_SRC") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("LG_PERSON_CODE_DIR", tempfile.mkdtemp())
+import auth  # noqa: E402
 import person_code  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
 
 checks, fails = 0, []
 
@@ -31,7 +35,8 @@ def ok(label, cond, info=""):
         fails.append(label)
 
 
-SIGNIN = "ada.admin"
+SIGNIN = RUN + "-admin"
+ME, OTHER = RUN + "-analyst", RUN + "-other"               # 6-7: the bell's reader and the comment's author
 CODE = person_code.code(SIGNIN)
 
 print("6-1 name_sources: the last refresh")
@@ -206,7 +211,7 @@ app6 = Flask("b06q")
 quarterly.install(app6, {"base_dir": base6, "db": None, "has_perm": lambda p: True, "csrf_ok": lambda: True, "audit": None,
                          "people_name": lambda u: "", "serving": False})
 with app6.test_request_context():
-    flask.g.user = {"user": "someone", "role": "admin"}
+    flask.g.user = {"user": RUN + "-someone", "role": "admin"}
     try:
         r6 = app6.view_functions["api_quarterly_admin"]()
         p6 = (r6[0] if isinstance(r6, tuple) else r6).get_json().get("purge") or {}
@@ -225,8 +230,8 @@ LONG = " ".join(f"word{k}" for k in range(120))
 
 class _F:
     lock = threading.Lock()
-    data = {"items": {"1": {"id": "1", "participants": ["me"], "status": "open", "title": "A finding",
-                            "history": [{"user": "other", "at": time.time(), "kind": "reply", "comment": LONG}]}}}
+    data = {"items": {"1": {"id": "1", "participants": [ME], "status": "open", "title": "A finding",
+                            "history": [{"user": OTHER, "at": time.time(), "kind": "reply", "comment": LONG}]}}}
 
     def _load(self):
         pass
@@ -236,7 +241,7 @@ app7 = Flask("b06n")
 notifications.install(app7, {"base_dir": tempfile.mkdtemp(), "findings": _F(), "has_perm": lambda p: False,
                              "csrf_ok": lambda: True, "people_name": lambda u: "Other Person", "labels": lambda s: s})
 with app7.test_request_context():
-    flask.g.user = {"user": "me"}
+    flask.g.user = {"user": ME}
     items7 = app7.view_functions["api_notifications"]().get_json()["items"]
 t7 = items7[0]["text"] if items7 else ""
 ok("the bell carries the whole comment", LONG in t7, t7[-60:])

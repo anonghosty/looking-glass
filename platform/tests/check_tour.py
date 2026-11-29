@@ -143,6 +143,10 @@ ok("registered in features.py (not app.py)", "import tour_prefs" in fsrc and "to
 print("4. /api/tour")
 from flask import Flask, g  # noqa: E402
 import tour_prefs as TP  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
+GRACE, DANIEL = f"{RUN}-grace", f"{RUN}-daniel"
 tmp = tempfile.mkdtemp()
 app = Flask(__name__)
 who = {"user": None, "csrf": True, "automation": False}
@@ -156,7 +160,7 @@ def _u():
 prefs = TP.install(app, {"base_dir": tmp, "csrf_ok": lambda: who["csrf"]})
 c = app.test_client()
 ok("signed out: refused", c.get("/api/tour").status_code == 401 and c.post("/api/tour", json={"page": "/"}).status_code == 401)
-who["user"] = "grace"
+who["user"] = GRACE
 ok("a new person: nothing seen", c.get("/api/tour").get_json() == {"pages": [], "never": False})
 who["csrf"] = False
 ok("a change without the page's CSRF token: refused", c.post("/api/tour", json={"page": "/overview"}).status_code == 403)
@@ -171,7 +175,7 @@ ok("the map's Overview and a portal with an id part are page keys", c.post("/api
    and c.post("/api/tour", json={"page": "/advisory/"}).status_code == 200)
 ok("Don't show again: remembered", c.post("/api/tour", json={"never": True}).get_json()["never"] is True)
 ok("…only true counts", c.post("/api/tour", json={"never": "false"}).status_code == 200 and c.get("/api/tour").get_json()["never"] is True)
-who["user"] = "daniel"
+who["user"] = DANIEL
 ok("another person has their own", c.get("/api/tour").get_json() == {"pages": [], "never": False})
 for i in range(TP.MAX_PAGES + 10):
     c.post("/api/tour", json={"page": f"/p{i}"})
@@ -180,8 +184,8 @@ who["automation"] = True
 ok("an automation account has no tour memory", c.get("/api/tour").status_code == 401)
 path = os.path.join(tmp, "data", "tour_seen.json")
 d = json.load(open(path))
-ok("the file holds only page keys and the never flag, per person", set(d) == {"grace", "daniel"}
-   and all(set(v) == {"pages", "never"} for v in d.values()), d.get("grace"))
+ok("the file holds only page keys and the never flag, per person", set(d) == {GRACE, DANIEL}
+   and all(set(v) == {"pages", "never"} for v in d.values()), d.get(GRACE))
 ok("…owner-only (0600)", (os.stat(path).st_mode & 0o777) == 0o600)
 # 2026-11-25: researchers, management, advisors and auditors got 403 on /api/tour (their portals' path lists did not
 # name it), so the tutorial could not remember their pages. It is each person's own memory: open to every role.

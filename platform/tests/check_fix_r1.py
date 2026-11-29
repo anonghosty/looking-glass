@@ -33,6 +33,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -49,8 +50,13 @@ if SRC_DIR != REPO:
 os.environ.setdefault("LG_QUIET", "1")
 from flask import Flask, g  # noqa: E402
 
+import auth  # noqa: E402
+
 checks, fails = 0, []
 TMP = tempfile.mkdtemp(prefix="lg-fixr1-")
+# this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+ANN, RACHEL, MGR = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-manager"
 
 
 def ok(label, cond, info=""):
@@ -111,14 +117,14 @@ def s_acodes():
         asked_of = None
 
         def of_code(self, c):
-            return ({"id": "7", "participants": ["rachel"], "title": "a finding", "text": "", "status": "analyst", "user": "rachel"}
+            return ({"id": "7", "participants": [RACHEL], "title": "a finding", "text": "", "status": "analyst", "user": RACHEL}
                     if c == SRC else None)
 
         def sees(self, f, user, admin, strict=False):
             return admin or user in (f.get("participants") or [])
 
         def recipient(self, kind, to):
-            return "rachel", ""
+            return RACHEL, ""
 
         def create_analyst(self, *a, **k):
             return {"id": "9"}
@@ -156,8 +162,8 @@ def s_acodes():
 
     print("r1-1 A services selection's banner filters in the analyst code's label")
     q = "product=Apache on mail.ministry.example&vendor=router 198.51.100.7&version=2.4.58&issue=CVE-2023-48795"
-    st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-                 {"platform": "services", "query": q, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel"})
+    st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+                 {"platform": "services", "query": q, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL})
     lab = d.get("label", "")
     stored = (book.get(d.get("code", "")) or {}).get("label", "")
     ok("the code is made", st == 200 and d.get("code", "").startswith("LG-A-"), f"{st} {d}")
@@ -172,7 +178,7 @@ def s_acodes():
     book.put(MC, {"kind": "a", "platform": "comms", "day": DAYS[-1], "days": DAYS, "label": "the devices of a search",
                   "sel": {"from_code": SRC, "days": DAYS}})           # no data/acodes/<code>.json for it
     loads.clear()
-    st, v = call(app, f"/api/intel/acode/{MC}", "rachel", "researcher", ["definitions"])
+    st, v = call(app, f"/api/intel/acode/{MC}", RACHEL, "researcher", ["definitions"])
     ok("the page still opens, with no records", st == 200 and v.get("records") == 0, f"{st} {v}")
     ok("…and no day was loaded for nothing (was: every day of the code)", loads == [], str(loads))
     MC2 = "LG-A-00000C04"                                   # the same code with its kept records: its days are read
@@ -181,19 +187,19 @@ def s_acodes():
     with open(os.path.join(api.paths["ids"], f"{MC2}.json"), "w") as fh:
         json.dump([f"r-{d}" for d in DAYS], fh)
     loads.clear()
-    st, v = call(app, f"/api/intel/acode/{MC2}", "rachel", "researcher", ["definitions"])
+    st, v = call(app, f"/api/intel/acode/{MC2}", RACHEL, "researcher", ["definitions"])
     ok("…a code with its kept records still reads its days (records and the across loop)",
        st == 200 and v.get("records") == 4 and len(loads) == 8, f"{st} {v.get('records')} {loads}")
 
     print("rr-1 A request path and a user agent in the label (masked viewers only get opaque references for them)")
     req = "GET /gate.php?id=4F2A9C&pc=FINANCE-PC07"
-    st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-                 {"platform": "comms", "kind": "request", "value": req, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel"})
+    st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+                 {"platform": "comms", "kind": "request", "value": req, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL})
     lab = d.get("label", "")
     ok("a single-kind request selection: no bot id, no machine name (was: printed raw)",
        st == 200 and "4F2A9C" not in lab and "FINANCE-PC07" not in lab and "1 request (held back)" in lab, f"{st} {lab!r}")
-    st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-                 {"platform": "comms", "kind": "filters", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel",
+    st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+                 {"platform": "comms", "kind": "filters", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL,
                   "value": "http_agent=Mozilla/5.0 (FINANCE-PC07)&http_host=c2.example.net&infection=examplebot"})
     lab = d.get("label", "")
     ok("…a user agent inside a filters query: held back (was: printed raw)",
@@ -218,21 +224,21 @@ def s_acodes():
 
     def clean(s):
         return isinstance(s, str) and s and not any(x in s for x in made_up)
-    st, v = call(app, f"/api/intel/acode/{OLD}", "rachel", "researcher", ["definitions"])
+    st, v = call(app, f"/api/intel/acode/{OLD}", RACHEL, "researcher", ["definitions"])
     ok("the code's page (was: the stored label as it is)", st == 200 and clean(v.get("label")) and "Product: Apache" in v["label"],
        f"{st} {v.get('label')!r}")
-    st, v = call(app, f"/api/intel/acode/{REQ}", "rachel", "researcher", ["definitions"])
+    st, v = call(app, f"/api/intel/acode/{REQ}", RACHEL, "researcher", ["definitions"])
     ok("…a stored request label too", st == 200 and clean(v.get("label")) and "1 request (held back)" in v["label"], f"{st} {v.get('label')!r}")
-    st, v = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"])
+    st, v = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"])
     listed = {c["code"]: c["label"] for c in v.get("codes") or []}
     ok("…the analysts' list", st == 200 and clean(listed.get(OLD)) and clean(listed.get(REQ)), str(listed.get(OLD)))
     with app.test_request_context("/"):
-        g.user = {"user": "rachel", "role": "researcher", "perms": {"definitions"}}
+        g.user = {"user": RACHEL, "role": "researcher", "perms": {"definitions"}}
         chain = api.chain(CHILD)
     ok("…the chain of a code made from it", chain and chain[0].get("code") == OLD and clean(chain[0].get("label")), str(chain)[:300])
     ok("…what other pages describe it as (api.describe)", clean(api.describe(book.get(OLD))), api.describe(book.get(OLD)))
     ok("…and the stored label is not rewritten", book.data[OLD]["label"] == raw)
-    ok("…a code made from a search keeps its stored label", call(app, f"/api/intel/acode/{CHILD}", "rachel", "researcher", ["definitions"])[1].get("label") == "a CVE on its devices")
+    ok("…a code made from a search keeps its stored label", call(app, f"/api/intel/acode/{CHILD}", RACHEL, "researcher", ["definitions"])[1].get("label") == "a CVE on its devices")
 
 
 # ====================================================================== the code book and findings serve the label (rr-7)
@@ -269,7 +275,7 @@ def s_combos_findings():
         return isinstance(s, str) and bool(s) and not any(x in s for x in made_up)
 
     print("rr-7 The code book serves an analyst code's stored label with acodes' rule (combos.py)")
-    st, d = call(app, f"/api/combo-codes/{OLD}", "rachel", "researcher", ["definitions"])
+    st, d = call(app, f"/api/combo-codes/{OLD}", RACHEL, "researcher", ["definitions"])
     ok("the code look-up's label (was: the stored label as it is)", st == 200 and clean(d.get("label")) and "Product: Apache" in d["label"],
        f"{st} {d.get('label')!r}")
     ok("…and its text", st == 200 and clean(d.get("text")), f"{d.get('text')!r}")
@@ -278,13 +284,13 @@ def s_combos_findings():
     ok("…and the stored label is not rewritten", (book.get(OLD) or {}).get("label") == raw)
 
     print("rr-7 A finding made from an analyst code before the fix (findings.py)")
-    a = F.create_analyst(OLD, "issues", raw, "A request", "t", "ann", "analyst", to="rachel")
-    rv = F.create_review(OLD, "issues", f"Analyst selection on 2026-11-01 (services): {raw}"[:200], "A review", "t", "ann", "analyst",
-                         "mgr", {"source": OLD, "codes": []})
+    a = F.create_analyst(OLD, "issues", raw, "A request", "t", ANN, "analyst", to=RACHEL)
+    rv = F.create_review(OLD, "issues", f"Analyst selection on 2026-11-01 (services): {raw}"[:200], "A review", "t", ANN, "analyst",
+                         MGR, {"source": OLD, "codes": []})
     lost = F.create_analyst("LG-A-00000E09", "issues", "Request path: GET /gate.php?id=4F2A9C&pc=FINANCE-PC07 on 198.51.100.7",
-                            "Its code is gone", "t", "ann", "analyst", to="rachel")
+                            "Its code is gone", "t", ANN, "analyst", to=RACHEL)
     mine = F.create({"id": "n1", "text": "a researcher's note", "codes": ["LG-C-00000001"]}, "infections", "examplebot", "Mine",
-                    "rachel", "researcher", "mgr")
+                    RACHEL, "researcher", MGR)
     shown = F.shown(F.get(a["id"]), book.describe)
     ok("its name and display name: worked out from the code (was: the stored label)",
        clean(shown.get("name")) and clean(shown.get("display_name")) and "Product: Apache" in shown["name"], f"{shown.get('name')!r}")

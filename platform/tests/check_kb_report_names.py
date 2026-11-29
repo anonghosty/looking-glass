@@ -6,8 +6,11 @@ Malpedia about scan_mikrotik_service, scan_http and scan_http_vulnerable as if t
 recorded and stayed on the Definitions to-do list ("Malpedia doesn't know"). Now such a name is never recorded, and
 never listed even if an old record holds it; a real name still is. In-process, a throwaway record file; no database.
 Run: .venv/bin/python tests/check_kb_report_names.py"""
-import json, os, shutil, sys, tempfile
+import json, os, secrets, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-kb-report-names")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
 import auth  # noqa: E402
@@ -29,7 +32,7 @@ A._MISSES_PATH = os.path.join(tmp, "malpedia_names.json")
 old = {n: {"first": "2026-11-10T21:16:46+00:00", "count": 5, "family": "", "checked": "2026-11-10T21:16:46+00:00"}
        for n in ("scan_mikrotik_service", "scan_http", "scan_http_vulnerable", "greedyrat-test")}
 json.dump(old, open(A._MISSES_PATH, "w"))
-USER, UA = auth.TEST_PREFIX + "kbnames-admin", "lg-check-kbnames"
+USER, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-kbnames-admin", "lg-check-kbnames"   # lg-test-<random>, once per run
 users, sessions = A.AUTH["users"], A.AUTH["sessions"]
 real_get = users.get
 users.get = lambda n: ({"status": "active", "role": "admin", "changed": 0} if n == USER else real_get(n))

@@ -4,8 +4,10 @@
 """Values of the wrong kind are refused, never a 500 (review 2026-11-13): a role sent as a list or a number, a time
 window like 1..2+3, a limit that is not a number. In-process, a throwaway admin session; no database needed.
 Run: .venv/bin/python tests/check_wrong_types.py"""
-import os, sys
+import os, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-wrong-types")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
 import auth  # noqa: E402
@@ -31,7 +33,7 @@ for v in ("1..2+3", "1+2..3", "+", "abc", "1e9+1", ".+.", ""):
         ok(f"parse_time({v!r})", False, f"{type(e).__name__}: {e}")
 ok("a good window still works: 1080+60", S.parse_time("1080+60") == (64800.0, 68400.0), str(S.parse_time("1080+60")))
 
-USER, UA = auth.TEST_PREFIX + "types-admin", "lg-check-types"
+USER, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-types-admin", "lg-check-types"   # lg-test-<random>, once per run
 users, sessions = A.AUTH["users"], A.AUTH["sessions"]
 real_get = users.get
 users.get = lambda n: ({"status": "active", "role": "admin", "changed": 0} if n == USER else real_get(n))
@@ -45,7 +47,7 @@ try:
         st = c.get(f"/api/svc/events?{q}", headers=H).status_code
         ok(f"/api/svc/events?{q}: not a 500", st != 500 and st < 500 or st == 503, str(st))
     print("A role of the wrong kind, on an account that does not even need to exist")
-    target = next(iter(n for n in users.all() if not n.startswith(auth.TEST_PREFIX)), "nobody")
+    target = next(iter(n for n in users.all() if not n.startswith((auth.TEST_PREFIX, auth.CHECK_PREFIX))), "nobody")
     for role in (["admin"], 5, {"r": 1}, None):
         st = c.post(f"/api/admin/users/{target}", json={"action": "role", "role": role}, headers=H).status_code
         ok(f"role={role!r}: refused (400), never a 500", st in (400, 404), str(st))

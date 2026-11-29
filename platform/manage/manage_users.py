@@ -22,6 +22,9 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, Users, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
+from auth import CHECK_PREFIX, TEST_PREFIX  # noqa: E402
+
+CHECK_NAMES = (TEST_PREFIX, CHECK_PREFIX)      # names kept for the checks and the security retest
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "users.json")
 users = Users(PATH)
@@ -82,6 +85,10 @@ def need(name, exists=True):
         sys.exit(f"No account {name}.")
     if not exists and any(n.lower() == name.lower() for n in users.all()):
         sys.exit(f"Account {name} already exists.")
+    if not exists and name.lower().startswith(CHECK_NAMES):
+        # the checks' and the security retest's names: their entries count as the checks' own, so a person's account
+        # under such a name would be hidden with them (2026-11-29)
+        sys.exit(f"Names starting with {' or '.join(CHECK_NAMES)} are kept for Looking Glass's own checks. Choose another.")
 
 
 def reserved(name):

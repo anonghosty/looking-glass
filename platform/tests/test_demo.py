@@ -5,16 +5,47 @@ both platforms, whether masking comes from the Demo button (demo=1) or from a ro
 
 The detector is proven first: the same check on the normal (unmasked) answers must find the real values, otherwise
 the test could never fail. Exit 0 = passed, 1 = a leak (or a broken detector), 77 = no data loaded yet.
-Usage: .venv/bin/python tests/test_demo.py      (the app in-process; no server needed, nothing is written)"""
+Usage: .venv/bin/python tests/test_demo.py      (the app in-process; no server needed, nothing is written)
+
+Nothing of the installation is written: the audit log (each answer logs "data_viewed"), the sessions, the sign-in
+counters, Trace a leak's copy record and the person-code key point at a temporary folder before the first request, and
+the slow-request log is off (2026-11-29: a run wrote 12 "data_viewed" entries into the real audit log)."""
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-demo")   # every write lands in a temporary copy of the platform
 os.environ["TRUST_PROXY"] = "0"     # the app is called in-process, not through a reverse proxy (proxy_guard.py)
+TMP = tempfile.mkdtemp(prefix="lg-test-demo-")
+atexit.register(shutil.rmtree, TMP, True)
+os.environ["SLOW_REQUEST_S"] = "0"                    # data/slow_requests.jsonl off (slow_log.py)
+os.environ.setdefault("LG_PERSON_CODE_DIR", TMP)      # the person-code key (person_code.py), when run on its own
 import app as tm  # noqa: E402
+import audit_chain  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
 from flask import g  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up accounts: lg-test-<random>-<role>, once per run
+ANALYST = f"{RUN}-analyst"
+
+_AU = tm.AUTH
+_audit = _AU["audit"]
+_audit.path = os.path.join(TMP, "audit.log")
+_audit.chain = audit_chain.Chain(_audit.path)
+_audit.gap_path, _audit.failing = os.path.join(TMP, "audit_write_failed.json"), None
+_AU["sessions"].path = os.path.join(TMP, "sessions.json")
+_AU["sessions"].s.clear()
+_AU["throttle"].path = os.path.join(TMP, "login_counters.json")
+_sealer = (getattr(tm, "FEATURES", {}) or {}).get("insider", {}).get("sealer")
+if _sealer:
+    _sealer.path = os.path.join(TMP, "copy_seals.jsonl")
 
 fails, checks = [], 0
 
@@ -70,7 +101,7 @@ def get(path):
 def as_role(path, perms):
     """The answer for an account with these permissions (as the login would set it), without a session."""
     with tm.app.test_request_context(path):
-        g.user = {"user": "lg-selftest-role", "role": "custom", "perms": set(perms), "csrf": None}
+        g.user = {"user": f"{RUN}-custom", "role": "custom", "perms": set(perms), "csrf": None}
         ep = tm.app.url_map.bind("localhost").match(path.split("?")[0])
         r = tm.app.view_functions[ep[0]](**ep[1])
         r = r[0] if isinstance(r, tuple) else r
@@ -169,12 +200,12 @@ if getattr(tm.app.jinja_env, "cache", None) is not None:
 with tm.app.test_request_context("/"):
     pages = {}
     for role, perms in (("analyst", {"view", "unmasked", "export", "malpedia"}), ("external", {"view"})):
-        g.user = {"user": f"lg-selftest-{role}", "role": role, "perms": perms, "csrf": None}
+        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": perms, "csrf": None}
         r = tm.app.view_functions[tm.app.url_map.bind("localhost").match("/")[0]]()
         pages[role] = (r if isinstance(r, str) else r.get_data(as_text=True))
 import person_code  # noqa: E402
 ok("the map page names its account by its code, never its sign-in name (pins are stored per account; person_code.py)",
-   f'data-user="{person_code.code("lg-selftest-analyst")}"' in pages["analyst"] and 'data-user="lg-selftest-analyst"' not in pages["analyst"])
+   f'data-user="{person_code.code(ANALYST)}"' in pages["analyst"] and f'data-user="{ANALYST}"' not in pages["analyst"])
 ok("a masked account's page is marked masked (it stores no pins)", 'data-masked="1"' in pages["external"] and 'data-masked="1"' not in pages["analyst"])
 js = PH.page_src("app.js")
 auth_js = PH.page_src("auth-card.js")
@@ -182,10 +213,10 @@ LS_JS = r"""
 const LS = {}; Object.defineProperties(LS, { getItem: { value: (k) => (k in LS ? LS[k] : null) },
   setItem: { value: (k, v) => { LS[k] = String(v); } }, removeItem: { value: (k) => { delete LS[k]; } } });
 globalThis.localStorage = LS;
-const SEEDED = { "tm.pins": "[{\"id\":\"old-shared\"}]", "tm.pins:lg-selftest-analyst": "[{\"id\":\"by-sign-in-name\"}]",
+const SEEDED = { "tm.pins": "[{\"id\":\"old-shared\"}]", "tm.pins:@SIGNIN@": "[{\"id\":\"by-sign-in-name\"}]",
   "tm.pins:p-mine": "[{\"id\":\"e1\"},{\"id\":\"e2\"}]", "tm.pins:p-other": "[{\"id\":\"e9\"}]", "tm.theme": "\"dark\"" };
 const seed = () => { for (const k of Object.keys(LS)) delete LS[k]; Object.assign(LS, SEEDED); };
-"""
+""".replace("@SIGNIN@", ANALYST)   # a key an older release named by the analyst's sign-in name
 pins = re.search(r"^  const store = \{.*?^  \} catch \{[^\n]*\n", js, re.M | re.S)
 signout = re.search(r'^  if \(location\.pathname\.startsWith\("/login"\)\) \{.*?^  \}\n', auth_js, re.M | re.S)
 R = None
@@ -214,7 +245,7 @@ else:
        and "tm.pins:p-mine" not in (M.get("keys") or ["tm.pins:p-mine"]), str(M))
     ok("the login page (log out, expired session) removes every stored pin, and nothing else",
        R.get("login") == ["tm.theme"], str(R.get("login")))
-    ok("...and no other page removes them", R.get("elsewhere") == sorted(["tm.pins", "tm.pins:lg-selftest-analyst", "tm.pins:p-mine", "tm.pins:p-other", "tm.theme"]),
+    ok("...and no other page removes them", R.get("elsewhere") == sorted(["tm.pins", f"tm.pins:{ANALYST}", "tm.pins:p-mine", "tm.pins:p-other", "tm.theme"]),
        str(R.get("elsewhere")))
 
 print(f"\n{checks - len(fails)} of {checks} masking checks passed" + (f"; FAILED: {fails}" if fails else ""))

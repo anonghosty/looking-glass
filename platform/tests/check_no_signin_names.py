@@ -10,16 +10,34 @@ page, and the audit portal for the auditor (the audit trail and the access revie
 purpose: audit evidence, the owner 2026-11-27). Pages are the
 held copies in LG_HELD_DIR when there are any (the release that ships next), then templates/.
 
-Nothing is written: the account, session, counter and role stores are temporary files, the audit log is a list, and
+Nothing is written: the account, session, counter and role stores are temporary files (lg-test-<random number>
+accounts), the audit log is a list, the pipeline beside it is a temporary copy of its code (no data, no records), and
 while the routes run every file write outside the temporary folder, every database write, every new process and every
 connection to another computer is refused. Routes that need the reports database answer from none where there is none.
 Run: .venv/bin/python tests/check_no_signin_names.py"""
-import base64, builtins, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import base64, builtins, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-no-signin-names")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 HERE = os.path.dirname(os.path.abspath(__file__))
+# the pipeline beside the platform, as the pages see it: a temporary folder with a copy of its code only (never its data,
+# .env or records: quarterly_purge_status.json, pipeline_status.json, the mail state), so nothing here can read or write
+# the real pipeline's records (2026-11-29: a per-row snapshot saw its purge record change during this row)
+import pipeline_link  # noqa: E402
+from pathlib import Path  # noqa: E402
+_real_pipe = pipeline_link.find_dir(os.path.dirname(HERE))
+PIPE = Path(tempfile.mkdtemp(prefix="lg-no-signin-names-pipeline-"))
+if _real_pipe:
+    for _n in os.listdir(_real_pipe):
+        if _n.endswith(".py") and os.path.isfile(os.path.join(_real_pipe, _n)):
+            shutil.copyfile(os.path.join(_real_pipe, _n), PIPE / _n)
+(PIPE / ".env").write_text("", encoding="utf-8")       # no DATA_DIR: its data folder is the temporary folder
+os.environ["PIPELINE_DIR"] = str(PIPE)
+pipeline_link.find_dir = lambda base_dir: PIPE.resolve() if (PIPE / "shadowserver_pipeline.py").exists() else None
 import app as A  # noqa: E402
 import auth  # noqa: E402
 import person_code  # noqa: E402
@@ -180,6 +198,10 @@ else:
 person_code.configure(kdir)
 
 print("2. The pages and answers, per role")
+_seen_pipe = pipeline_link.find_dir(os.path.dirname(HERE))
+ok("the pipeline the pages see is a temporary copy of its code, its data folder temporary too (its real records are "
+   "never read or written)", (_seen_pipe is None and not _real_pipe) or (_seen_pipe == PIPE.resolve()
+   and pipeline_link.data_dir(_seen_pipe) == PIPE.resolve()), (_seen_pipe, _real_pipe))
 tmp = tempfile.mkdtemp(prefix="lg-no-signin-names-")
 AU = A.AUTH
 users, sessions, throttle, audit, roles = AU["users"], AU["sessions"], AU["throttle"], AU["audit"], AU["roles"]
@@ -189,7 +211,8 @@ AU["setup"].path = os.path.join(tmp, "setup_code")
 sessions.s.clear(); throttle.fail.clear()
 ROLES = sorted((set(auth.DEFAULT_ROLES) | set(auth.FIXED_ROLES)) - {"admin"})
 H = generate_password_hash("Steady-Harbour-Lantern-63!")
-TAG = "lgsnq"                                  # every sign-in name below holds it; no other text does
+# every sign-in name below holds it; no other text does: lg-test-<random number>- (auth.CHECK_PREFIX, reserved), per run
+TAG = f"{auth.CHECK_PREFIX}{secrets.randbelow(10**9)}-"
 ACC = {}
 for i, role in enumerate(ROLES):
     for j in ("a", "b"):                       # the viewer and a colleague in the same role
@@ -261,7 +284,7 @@ except ImportError:
 
 OWN = ("/account", "/api/account", "/api/me")  # the person's own account (page, and "who am I" for scripts)
 AUDIT = ("/audit", "/api/audit", "/api/admin/sessions")   # the audit trail names accounts by sign-in name, for the auditor
-NAME_RX = re.compile(TAG + r"\d+[ab]")
+NAME_RX = re.compile(re.escape(TAG) + r"\d+[ab]")
 rules = sorted(A.app.url_map.iter_rules(), key=lambda r: r.rule)
 paths = sorted({re.sub(r"<(?:[^:>]+:)?[^>]+>", "1", r.rule) for r in rules if "GET" in (r.methods or ())
                 and not r.rule.startswith("/static/") and not r.rule.startswith(("/logout",))})

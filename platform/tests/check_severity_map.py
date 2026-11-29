@@ -68,8 +68,11 @@ ok("not rated first, then by criticality", [r["source"] for r in rows][:2] == ["
 
 print("3. Who")
 from flask import Flask, g  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+GRACE = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-researcher"   # the made-up researcher: lg-test-<random>, once per run
 app = Flask("sev-check")
-who = {"user": "grace", "perms": {"definitions", "networks"}, "csrf": True}
+who = {"user": GRACE, "perms": {"definitions", "networks"}, "csrf": True}
 audit = []
 
 
@@ -84,12 +87,11 @@ def _u():
 
 
 api = SM.install(app, {"base_dir": tmp, "has_perm": lambda p: p in who["perms"], "csrf_ok": lambda: who["csrf"],
-                       "audit": Audit(), "people_name": lambda u: {"grace": "Grace Mensah"}.get(u, "")})
+                       "audit": Audit(), "people_name": lambda u: {GRACE: "Grace Mensah"}.get(u, "")})
 api["ratings"].path = os.path.join(tmp, "name_ratings.json")
 c = app.test_client()
 r = c.get("/api/kb/severity-map")
 ok("a researcher reads the map", r.status_code == 200 and r.get_json()["counts"]["not_rated"] == 2, str(r.get_json())[:200])
-import auth  # noqa: E402
 ok("'definitions' belongs to researchers (and administrators) only", auth.EXCLUSIVE_PERMS.get("definitions") == "researcher"
    and not any("definitions" in ps for role, ps in auth.DEFAULT_ROLES.items() if role not in ("researcher", "admin")))
 for role, perms in (("analyst", {"view", "unmasked", "export", "malpedia"}), ("management", {"management"}),
@@ -114,7 +116,7 @@ row = next((x for x in (r.get_json() or {}).get("rows", []) if x["name"].lower()
 ok("a not-rated name: rated, with who (full name) and when", r.status_code == 200 and row.get("level") == "high"
    and row.get("source") == "researcher" and row.get("rated_by") == "Grace Mensah" and row.get("rated_at"), str(row))
 ok("…kept under the name as the reports write it, once", list(json.load(open(api["ratings"].path))) == ["quietbot"])
-ok("…audited: who, which name, from what to what", audit and audit[-1][0] == "severity_rated" and audit[-1][1]["user"] == "grace"
+ok("…audited: who, which name, from what to what", audit and audit[-1][0] == "severity_rated" and audit[-1][1]["user"] == GRACE
    and audit[-1][1]["target"] == "quietbot" and audit[-1][1]["detail"] == "not rated to high", str(audit[-1:]))
 n_audit = len(audit)
 c.post("/api/kb/severity-map/rate", json={"name": "quietbot", "level": "high"})

@@ -4,8 +4,11 @@
 """The Audit portal and its permission: a role with only 'audit' opens /audit, reads the audit log and the signed-in
 sessions, but cannot end a session ('users' does that) nor open Admin's user list. Settings waits behind its loading line.
 Run: .venv/bin/python tests/check_audit_portal.py"""
-import os, sys
+import os, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-audit-portal")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ["TRUST_PROXY"] = "0"     # the app is called in-process, not through a reverse proxy (proxy_guard.py)
 import app as A
@@ -21,7 +24,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-USER, UA = auth.TEST_PREFIX + "auditor", "lg-check-audit"
+USER, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-auditor", "lg-check-audit"   # lg-test-<random>, once per run
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
 users.get = lambda name: ({"status": "active", "role": "lg-auditor", "changed": 0} if name == USER else real_get(name))

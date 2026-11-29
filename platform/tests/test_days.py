@@ -10,6 +10,8 @@ import sys
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-days")   # every write lands in a temporary copy of the platform
 import needs_db  # noqa: E402
 needs_db.require()   # no reachable MongoDB (a fresh clone, CI): skipped, not crashed
 import app as tm  # noqa: E402

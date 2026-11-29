@@ -14,10 +14,11 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 <p align="center"><a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices"></a></p>
 
 > [!NOTE]
-> **prod stable is out.** [v2026.11.28](https://github.com/anonghosty/looking-glass/releases/tag/v2026.11.28) is the
-> first production release, tested in full: use it for your constituency, and follow
-> [Updating](docs/INSTALLATION.md#updating) for each new release. Releases called **prod experimental** carry new
-> features still being tried out, and say so on their release page.
+> **prod stable is out.** The first production release, tested in full: use it for your constituency. Install it with
+> `git clone`, as [Installing](docs/INSTALLATION.md) shows: a clone gets every patch, the matching libraries bundle and
+> new features through [Updating](docs/INSTALLATION.md#updating). The prod stable release is still on the Releases
+> page, but the clone is the preferred way. Releases called **prod experimental** carry new features still being tried
+> out, and say so on their release page.
 
 > [!IMPORTANT]
 > **For reviewers: what this is, in one minute.** Looking Glass turns a national CSIRT's free daily

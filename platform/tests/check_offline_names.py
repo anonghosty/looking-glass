@@ -24,6 +24,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-offline-names")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 FIX = os.path.join(HERE, "fixtures", "offline_names")
 

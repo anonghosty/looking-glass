@@ -22,6 +22,7 @@ Run: .venv/bin/python tests/check_fix_b08.py"""
 import collections
 import json
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -42,7 +43,11 @@ import shares  # noqa: E402
 
 checks, fails = 0, []
 TMP = tempfile.mkdtemp(prefix="lg-b08-")
-SIGNIN = "kofi.mensah"                                   # a made-up sign-in name that must never be shown
+# the made-up sign-in names that must never be shown: lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once
+# per run; the suffix keeps them distinct and neither a part of the other
+RUN = "lg-test-" + str(secrets.randbelow(10**9))
+SIGNIN, NAMED = RUN + "-k", RUN + "-a"
+ANALYST, RESEARCHER = RUN + "-analyst", RUN + "-researcher"    # the acting users of the requests below
 
 
 def ok(label, cond, info=""):
@@ -72,7 +77,7 @@ class _Audit:
 
 def _app(name, user=None):
     app = Flask(name)
-    who = user or {"user": "r1", "perms": {"definitions", "settings", "unmasked"}}
+    who = user or {"user": RESEARCHER, "perms": {"definitions", "settings", "unmasked"}}
 
     @app.before_request
     def _u():
@@ -215,14 +220,14 @@ class _Boom(dict):
 
 app = Flask("b08-small")
 with app.test_request_context("/api/x"):
-    g.user = _Boom({"user": "r"})                           # signed in, but its permissions cannot be read
+    g.user = _Boom({"user": RESEARCHER})                         # signed in, but its permissions cannot be read
     r = guard("viewer_sees_hosts in a failing request", small_codes.viewer_sees_hosts)
     ok("deciding fails inside a request: False (the codes are held)", r is False, r)
     ok("...so a pattern of 2 hosts gets no lasting code", small_codes.code_for("LG-C-TEST", 2) is None)
 with app.test_request_context("/api/x"):
-    g.user = {"user": "a", "perms": ["unmasked"]}
+    g.user = {"user": ANALYST, "perms": ["unmasked"]}
     ok("an analyst (unmasked) still sees hosts", small_codes.viewer_sees_hosts() is True)
-    g.user = {"user": "r", "perms": ["definitions"]}
+    g.user = {"user": RESEARCHER, "perms": ["definitions"]}
     ok("a researcher does not", small_codes.viewer_sees_hosts() is False)
 
 # --------------------------------------------------------------------------------------------- 8-5
@@ -248,9 +253,9 @@ for p in (local, rules_local):
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(DAMAGED)
 pat = svc_patterns.Patterns(pbase)
-for what, fn in (("save", lambda: pat.save("scan_c", [{"field": "banner", "kind": "template"}], "r1")),
+for what, fn in (("save", lambda: pat.save("scan_c", [{"field": "banner", "kind": "template"}], RESEARCHER)),
                  ("reset", lambda: pat.reset("scan_c")),
-                 ("add_rule", lambda: pat.add_rule("RouterOS", "MikroTik RouterOS", True, "r1"))):
+                 ("add_rule", lambda: pat.add_rule("RouterOS", "MikroTik RouterOS", True, RESEARCHER))):
     raised = False
     try:
         fn()
@@ -262,7 +267,7 @@ for what, fn in (("save", lambda: pat.save("scan_c", [{"field": "banner", "kind"
     with open(path, encoding="utf-8") as fh:
         ok(f"{what}: refused with a reason, the damaged file left exactly as it was", raised and fh.read() == DAMAGED)
 os.remove(local)
-ok("a missing file is still created by a save", bool(pat.save("scan_c", [{"field": "banner", "kind": "template"}], "r1"))
+ok("a missing file is still created by a save", bool(pat.save("scan_c", [{"field": "banner", "kind": "template"}], RESEARCHER))
    and os.path.exists(local))
 
 print("8-8. a JSON body that is not an object is never an error 500")
@@ -282,7 +287,7 @@ services_kb.install(kapp, {"report_map": rmap, "svc_store": types.SimpleNamespac
                            "cve_card": lambda n: {}, "issues_kb": lambda: {}, "collections": lambda: [],
                            "patterns": svc_patterns.Patterns(pbase), "services_intel": None,
                            "change_allowed": lambda: True, "fresh": lambda: True, "audit": _Audit(),
-                           "user": lambda: {"user": "r1"}})
+                           "user": lambda: {"user": RESEARCHER}})
 kc = kapp.test_client()
 st = status(kc.post("/api/kb/service/fields", json=[1, 2]))
 ok("services_kb pattern fields: a list as the body is a 4xx", 400 <= st < 500, st)
@@ -440,7 +445,7 @@ import time as _t  # noqa: E402
 now = _t.time()
 users = {SIGNIN: {"status": "pending", "created": now - 60, "profile": {"full_name": ""},
                   "last_login": {"at": now - 100, "ip": "8.8.8.8"}},
-         "ama.owusu": {"status": "pending", "created": now - 30, "profile": {"full_name": "Ama Owusu"}}}
+         NAMED: {"status": "pending", "created": now - 30, "profile": {"full_name": "Ama Owusu"}}}
 with open(os.path.join(abase, "data", "users.json"), "w", encoding="utf-8") as fh:
     json.dump({"users": users}, fh)
 try:
@@ -455,7 +460,7 @@ got = (guard("signups", al._signups) or []) + (guard("public sign-ins", lambda: 
     + (guard("small traces", lambda: al._small_traces(now)) or [])
 blob = json.dumps(got)
 ok("three alerts made (sign-ups, sign-ins from the internet, small traces)", len(got) == 3, [a.get("key") for a in got])
-ok("no sign-in name in their titles, texts or keys", SIGNIN not in blob and "ama.owusu" not in blob, blob[:400])
+ok("no sign-in name in their titles, texts or keys", SIGNIN not in blob and NAMED not in blob, blob[:400])
 ok("...the person code instead where there is no full name", person_code.code(SIGNIN) in blob)
 ok("...the full name where there is one", "Ama Owusu" in blob)
 tr = [a for a in got if a["key"].startswith("small-traces:")]

@@ -24,7 +24,10 @@ from flask import Flask, g  # noqa: E402
 import combos  # noqa: E402
 import intel as I  # noqa: E402
 import services_intel as SI  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up analyst's name: lg-test-<random>, once per run
 checks, fails = 0, []
 
 
@@ -124,7 +127,7 @@ book = combos.install(app, ctx)
 
 @app.before_request
 def _user():
-    g.user = {"user": "analyst-test"}
+    g.user = {"user": f"{RUN}-analyst"}
 
 
 parts = [(REP, []), (SI.SINK, ["Infection: m0yv"])]

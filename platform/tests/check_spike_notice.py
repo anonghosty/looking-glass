@@ -14,6 +14,7 @@ Run: .venv/bin/python tests/check_spike_notice.py"""
 import collections
 import json
 import os
+import secrets
 import sys
 import threading
 import time
@@ -22,7 +23,10 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flask import Flask, g  # noqa: E402
 
+import auth  # noqa: E402
 import spike_notice as SN  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
 
 checks, fails = 0, []
 
@@ -208,7 +212,7 @@ inst["spikes"].get(wait=True)
 
 def ask(role):
     with app.test_request_context("/api/overview/spikes"):
-        g.user = {"user": role, "role": role, "perms": PERMS[role]}
+        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": PERMS[role]}
         r = app.view_functions["api_overview_spikes"]()
         code = r[1] if isinstance(r, tuple) else 200
         return code, (r[0] if isinstance(r, tuple) else r).get_json()
@@ -218,7 +222,6 @@ got = {r: ask(r)[0] for r in PERMS}
 ok("analysts, researchers, management and admins get it; advisors and auditors do not",
    got == {"analyst": 200, "researcher": 200, "management": 200, "admin": 200, "advisor": 403, "auditor": 403}, str(got))
 ok("the answer is the same counts as the comparison", ask("researcher")[1]["comms"]["today"] == a3["comms"]["today"])
-import auth  # noqa: E402
 ok("researchers' and management's pages may reach it (auth.py's lists)",
    any("/api/overview/spikes".startswith(p) for p in auth.DEFINITIONS_PATHS)
    and any("/api/overview/spikes".startswith(p) for p in auth.MANAGEMENT_PATHS))

@@ -23,17 +23,22 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-stepup")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 os.environ.pop("LG_STEPUP_TESTS_OFF", None)            # this check tests the gate itself
 os.environ["ACCESS_MODE"] = "local"
 os.environ.pop("VIEWER_NETWORKS", None)
+os.environ["SLOW_REQUEST_S"] = "0"     # the slow-request log (data/slow_requests.jsonl) off: a check's requests stay out of it
 
 import cbor2  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
@@ -76,15 +81,21 @@ AUDIT = []
 audit.add = lambda ev, **k: AUDIT.append((ev, k))
 sessions.path, throttle.path = os.path.join(tmp, "sessions.json"), os.path.join(tmp, "login_counters.json")
 AU["setup"].path = os.path.join(tmp, "setup_code")
+# Trace a leak's record of copies and downloads (insider.py): this check's downloads are sealed in the temporary folder,
+# never in data/copy_seals.jsonl (a check's copy would show up when someone traces a leak)
+A.FEATURES["insider"]["sealer"].path = os.path.join(tmp, "copy_seals.jsonl")
 sessions.s.clear()
 throttle.fail.clear()
 ST = A.FEATURES["stepup"]
 store = ST["store"]
 store.path = os.path.join(tmp, "passkeys.json")
+# made-up accounts, lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once per run
+ADMIN, ANALYST, EXT, OTHER = ("lg-test-" + str(secrets.randbelow(10**9)) for _ in range(4))
+assert len({ADMIN, ANALYST, EXT, OTHER}) == 4
 PW = "Steady-Harbour-Lantern-63!"
 H = generate_password_hash(PW)
-SECRET = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in ("lgsu-admin", "lgsu-analyst", "lgsu-ext", "lgsu-other")}
-ROLE = {"lgsu-admin": "admin", "lgsu-analyst": "analyst", "lgsu-ext": "external", "lgsu-other": "analyst"}
+SECRET = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in (ADMIN, ANALYST, EXT, OTHER)}
+ROLE = {ADMIN: "admin", ANALYST: "analyst", EXT: "external", OTHER: "analyst"}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
     json.dump({"users": {n: {"hash": H, "role": ROLE[n], "status": "active", "totp": SECRET[n], "changed": 0, "created": 1,
                              "pw_set_at": int(time.time()), "profile": {"full_name": n}} for n in SECRET}}, fh)
@@ -167,17 +178,17 @@ ok("every time: accounts, roles, sign-up links, connectors, passkeys, the sign-i
 
 # ---------------- 2. internal installation: authenticator codes
 print("== internal installation (ACCESS_MODE=local): authenticator codes")
-an, an_csrf, an_key = client("lgsu-analyst")
+an, an_csrf, an_key = client(ANALYST)
 r = call(an, an_csrf, "GET", "/api/svc/hosts.csv")
 a, j = asked(r)
 ok("a complete list without a check: refused, asking for a code", a and j.get("stepup") == "code" and not j.get("every_time"), (r.status_code, j))
 ok("…in plain words, naming the action", "download a complete or unmasked list" in (j.get("error") or ""), j.get("error"))
 ok("…and audited", any(e == "stepup_asked" for e, _ in AUDIT))
-r = call(an, "", "POST", "/api/stepup/code", {"code": code("lgsu-analyst")})
+r = call(an, "", "POST", "/api/stepup/code", {"code": code(ANALYST)})
 ok("a code without the form token: refused", r.status_code == 403, r.status_code)
 r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": "000000"})
 ok("a wrong code: refused and audited", r.status_code == 401 and any(e == "stepup_failed" for e, _ in AUDIT), r.status_code)
-good = code("lgsu-analyst")
+good = code(ANALYST)
 r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": good, "method": "GET", "path": "/api/svc/hosts.csv"})
 ok("the right code: accepted (10 minutes)", r.status_code == 200 and (r.get_json() or {}).get("window") == stepup.WINDOW, r.get_json())
 r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": good})
@@ -193,11 +204,11 @@ ok("the status: a code, no window left", st.get("how") == "code" and st.get("win
 
 # ---------------- 3. every time
 print("== the most dangerous actions ask every time")
-ad, ad_csrf, ad_key = client("lgsu-admin")
+ad, ad_csrf, ad_key = client(ADMIN)
 r = call(ad, ad_csrf, "POST", "/api/admin/roles", {})
 a, j = asked(r)
 ok("changing roles: asked, every time", a and j.get("every_time") is True and j.get("kind") == "accounts", j)
-g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code("lgsu-admin"), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
+g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
 ok("the check gives a one-time grant for that request", bool(g.get("grant")), g)
 r = call(ad, ad_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g.get("grant", "")})
 ok("…the request with the grant passes the check", not asked(r)[0], (r.status_code, r.get_json(silent=True)))
@@ -205,7 +216,7 @@ r = call(ad, ad_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g.get("gra
 ok("…the same grant again: asked again (used once)", asked(r)[0], r.status_code)
 r = call(ad, ad_csrf, "POST", "/api/admin/roles", {})
 ok("…the 10-minute window does not cover an every-time action", asked(r)[0], r.status_code)
-g2 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code("lgsu-admin"), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
+g2 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
 r = call(ad, ad_csrf, "POST", "/api/admin/invites", {}, {"X-LG-Stepup": g2.get("grant", "")})
 ok("a grant for one path does not open another", asked(r)[0], r.status_code)
 r = call(an, an_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g2.get("grant", "")})
@@ -256,7 +267,7 @@ class Authenticator:
 
 assert serialization  # the module is used for the key type above only
 # a person with no passkey, signing in on a public installation: held on the passkey page
-ps, ps_csrf, ps_key = client("lgsu-other")
+ps, ps_csrf, ps_key = client(OTHER)
 with sessions.lock:
     sessions.s[ps_key]["needs_passkeys"] = True
 r = ps.get("/overview", headers={"User-Agent": UA})
@@ -271,14 +282,14 @@ for i, k in enumerate(keys):
     o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
     r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": k.create(o), "name": f"Device {i + 1}"})
     ok(f"registering passkey {i + 1} (no fresh check while enrolling)", r.status_code == 200, (r.status_code, r.get_json(silent=True)))
-ok("two passkeys kept: only their public keys", store.count("lgsu-other") == 2 and all("pk" in c and len(c["pk"]) > 40 for c in store.of("lgsu-other")))
+ok("two passkeys kept: only their public keys", store.count(OTHER) == 2 and all("pk" in c and len(c["pk"]) > 40 for c in store.of(OTHER)))
 r = ps.get("/overview", headers={"User-Agent": UA})
 ok("…the account is open now (the Overview, not the passkey page)", r.status_code in (200, 302, 303) and "/account" not in r.headers.get("Location", ""),
    (r.status_code, r.headers.get("Location")))
 r = call(ps, ps_csrf, "GET", "/api/svc/hosts.csv")
 a, j = asked(r)
 ok("a high-value request asks for the passkey", a and j.get("stepup") == "passkey", j)
-r = call(ps, ps_csrf, "POST", "/api/stepup/code", {"code": code("lgsu-other")})
+r = call(ps, ps_csrf, "POST", "/api/stepup/code", {"code": code(OTHER)})
 ok("…an authenticator code is refused on a public installation", r.status_code == 400, r.status_code)
 o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {}
 r = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[0].get(o, origin="https://look-alike.example"),
@@ -304,29 +315,29 @@ o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {
 g = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[1].get(o), "method": "POST",
                                                        "path": f"/api/passkeys/{lst[0]['id']}/remove"}).get_json() or {}
 r = call(ps, ps_csrf, "POST", f"/api/passkeys/{lst[0]['id']}/remove", {}, {"X-LG-Stepup": g.get("grant", "")})
-ok("…and never leaves fewer than 2 on a public installation", r.status_code == 400 and store.count("lgsu-other") == 2, (r.status_code, r.get_json(silent=True)))
+ok("…and never leaves fewer than 2 on a public installation", r.status_code == 400 and store.count(OTHER) == 2, (r.status_code, r.get_json(silent=True)))
 # adding one more after enrolment: every time (a session left signed in cannot add someone else's passkey; review 2026-11-25)
 k3 = Authenticator()
 o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
 r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": k3.create(o), "name": "Device 3"})
 a, j = asked(r)
-ok("adding a passkey after enrolment asks every time, and adds nothing until confirmed", a and j.get("every_time") and store.count("lgsu-other") == 2, (r.status_code, j))
+ok("adding a passkey after enrolment asks every time, and adds nothing until confirmed", a and j.get("every_time") and store.count(OTHER) == 2, (r.status_code, j))
 o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {}
 g = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[1].get(o), "method": "POST", "path": "/api/passkeys"}).get_json() or {}
 o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
 r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": k3.create(o), "name": "Device 3"}, {"X-LG-Stepup": g.get("grant", "")})
-ok("…confirmed with one of the person's own passkeys: added", r.status_code == 200 and store.count("lgsu-other") == 3, (r.status_code, r.get_json(silent=True)))
+ok("…confirmed with one of the person's own passkeys: added", r.status_code == 200 and store.count(OTHER) == 3, (r.status_code, r.get_json(silent=True)))
 # the person's own bell (review 2026-11-25): a passkey added or removed outside the first registration says so
 bell = system_alerts.Alerts(tmp)
 bell.data, bell.seen_path = tmp, os.path.join(tmp, "system_alerts_seen.json")
 ev = (json.load(open(os.path.join(tmp, system_alerts.PASSKEY_EVENTS))) or {}).get("events") or []
-ok("the record is beside the passkey store (a test never writes the real data folder)", ev and all(e["user"] == "lgsu-other" for e in ev), ev)
+ok("the record is beside the passkey store (a test never writes the real data folder)", ev and all(e["user"] == OTHER for e in ev), ev)
 ok("…the first two, registered right after signing in, rang nothing; the third did", [e["what"] for e in ev] == ["added"], ev)
-mine = [n for n in bell.for_user("lgsu-other", has_perm=lambda p: False) if n["id"].startswith("sys:passkey-added")]
+mine = [n for n in bell.for_user(OTHER, has_perm=lambda p: False) if n["id"].startswith("sys:passkey-added")]
 ok("their bell: \"A passkey was added to your account\", naming it, leading to Your account, whatever their role",
    len(mine) == 1 and "Device 3" in mine[0]["text"] and mine[0]["link"] == "/account" and mine[0]["waiting"], mine)
 ok("…nobody else's bell, administrators included, and not in the shared list the monitor shows",
-   not [n for n in bell.for_user("lgsu-admin", has_perm=lambda p: True) if n["id"].startswith("sys:passkey-")]
+   not [n for n in bell.for_user(ADMIN, has_perm=lambda p: True) if n["id"].startswith("sys:passkey-")]
    and not [a for a in bell.current() if a["key"].startswith("passkey-")])
 lst = (call(ps, ps_csrf, "GET", "/api/passkeys").get_json() or {}).get("passkeys") or []
 third = next(x for x in lst if x["name"] == "Device 3")
@@ -334,55 +345,55 @@ o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {
 g = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[0].get(o), "method": "POST",
                                                        "path": f"/api/passkeys/{third['id']}/remove"}).get_json() or {}
 r = call(ps, ps_csrf, "POST", f"/api/passkeys/{third['id']}/remove", {}, {"X-LG-Stepup": g.get("grant", "")})
-gone = [n for n in bell.for_user("lgsu-other") if n["id"].startswith("sys:passkey-removed")]
+gone = [n for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-removed")]
 ok("removing one (confirmed): \"A passkey was removed from your account\"", r.status_code == 200 and len(gone) == 1
    and "Device 3" in gone[0]["text"], (r.status_code, gone))
-bell.clear("lgsu-other", [n["id"] for n in bell.for_user("lgsu-other") if n["id"].startswith("sys:passkey-")])
-ok("…cleared from the bell like any other notification", not [n for n in bell.for_user("lgsu-other") if n["id"].startswith("sys:passkey-")])
+bell.clear(OTHER, [n["id"] for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-")])
+ok("…cleared from the bell like any other notification", not [n for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-")])
 # signing in with a passkey
 print("== signing in on a public installation: password, then passkey")
 c = A.app.test_client()
-r = c.post("/login", data={"username": "lgsu-other", "password": PW}, headers={"User-Agent": UA})
+r = c.post("/login", data={"username": OTHER, "password": PW}, headers={"User-Agent": UA})
 ok("name and password: the passkey step (no authenticator code)", r.status_code == 200 and b'data-v="passkey"' in r.data and b'data-v="mfa"' not in r.data, r.status_code)
 o = c.post("/login/passkey-options", headers={"User-Agent": UA}).get_json() or {}
 ok("…the step's challenge", bool(o.get("challenge")) and o.get("rpId") == RP, o)
 r = c.post("/login", data={"step": "passkey", "credential": json.dumps(keys[1].get(o))}, headers={"User-Agent": UA})
 ok("…the passkey signs the person in", r.status_code in (302, 303) and "/welcome" in r.headers.get("Location", ""), (r.status_code, r.headers.get("Location")))
 c2 = A.app.test_client()
-c2.post("/login", data={"username": "lgsu-other", "password": PW}, headers={"User-Agent": UA})
+c2.post("/login", data={"username": OTHER, "password": PW}, headers={"User-Agent": UA})
 o = c2.post("/login/passkey-options", headers={"User-Agent": UA}).get_json() or {}
 evil = Authenticator()
 cred = evil.get(o)
 r = c2.post("/login", data={"step": "passkey", "credential": json.dumps(cred)}, headers={"User-Agent": UA})
 ok("…a passkey that is not this person's: refused", r.status_code == 401, r.status_code)
 c3 = A.app.test_client()
-r = c3.post("/login", data={"username": "lgsu-admin", "password": PW}, headers={"User-Agent": UA})
+r = c3.post("/login", data={"username": ADMIN, "password": PW}, headers={"User-Agent": UA})
 ok("a person without passkeys signs in with the authenticator code (then registers them)", b'data-v="mfa"' in r.data, r.status_code)
 
 # ---------------- 5. the administrator's reset
 print("== an administrator's passkey reset")
 os.environ["ACCESS_MODE"] = "local"
 os.environ.pop("SIGNIN_CHECK", None)
-r = call(ad, ad_csrf, "POST", "/api/admin/users/lgsu-other/passkeys/reset", {})
+r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})
 a, j = asked(r)
 ok("resetting someone's passkeys asks every time", a and j.get("every_time"), j)
-g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code("lgsu-admin"), "method": "POST",
-                                                   "path": "/api/admin/users/lgsu-other/passkeys/reset"}).get_json() or {}
-n_sessions = sum(1 for v in sessions.s.values() if v["user"] == "lgsu-other")
-r = call(ad, ad_csrf, "POST", "/api/admin/users/lgsu-other/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
+                                                   "path": f"/api/admin/users/{OTHER}/passkeys/reset"}).get_json() or {}
+n_sessions = sum(1 for v in sessions.s.values() if v["user"] == OTHER)
+r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
 ok("…done: every passkey removed, the person's sessions ended, audited",
-   r.status_code == 200 and store.count("lgsu-other") == 0 and n_sessions > 0
-   and not any(v["user"] == "lgsu-other" for v in sessions.s.values()) and any(e == "passkeys_reset" for e, _ in AUDIT), (r.status_code, r.get_json(silent=True)))
-g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code("lgsu-admin"), "method": "POST",
-                                                   "path": "/api/admin/users/lgsu-admin/passkeys/reset"}).get_json() or {}
-r = call(ad, ad_csrf, "POST", "/api/admin/users/lgsu-admin/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+   r.status_code == 200 and store.count(OTHER) == 0 and n_sessions > 0
+   and not any(v["user"] == OTHER for v in sessions.s.values()) and any(e == "passkeys_reset" for e, _ in AUDIT), (r.status_code, r.get_json(silent=True)))
+g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
+                                                   "path": f"/api/admin/users/{ADMIN}/passkeys/reset"}).get_json() or {}
+r = call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
 ok("…never on oneself", r.status_code == 400, r.status_code)
-r = call(an, an_csrf, "POST", "/api/admin/users/lgsu-other/passkeys/reset", {})
+r = call(an, an_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})
 ok("…and only by an administrator", r.status_code == 403, r.status_code)
 
 # ---------------- 6. external accounts
 print("== external accounts reach their own passkeys and nothing more")
-ex, ex_csrf, _ = client("lgsu-ext")
+ex, ex_csrf, _ = client(EXT)
 ok("the passkey page", ex.get("/account", headers={"User-Agent": UA}).status_code == 200)
 ok("their passkeys", call(ex, ex_csrf, "GET", "/api/passkeys").status_code == 200)
 ok("…but still not the Findings", ex.get("/api/findings", headers={"User-Agent": UA}).status_code == 403)
@@ -392,13 +403,13 @@ print("== the bell: sign-ins from the internet on an internal installation")
 bd = tempfile.mkdtemp(prefix="lg-stepup-bell-")
 os.makedirs(os.path.join(bd, "data"))
 with open(os.path.join(bd, "data", "users.json"), "w") as fh:
-    json.dump({"users": {"pat": {"last_login": {"at": time.time() - 3600, "ip": "8.8.8.8"}},
-                         "sam": {"last_login": {"at": time.time() - 3600, "ip": "192.168.1.20"}}}}, fh)
+    json.dump({"users": {ANALYST: {"last_login": {"at": time.time() - 3600, "ip": "8.8.8.8"}},
+                         OTHER: {"last_login": {"at": time.time() - 3600, "ip": "192.168.1.20"}}}}, fh)
 al = system_alerts.Alerts(bd, env={"ACCESS_MODE": "private"})._public_signins(time.time())
 ok("a private installation, a sign-in from a public address: an alert naming it", len(al) == 1 and "8.8.8.8" in al[0]["text"], al)
 ok("…a public installation: no alert", system_alerts.Alerts(bd, env={"ACCESS_MODE": "public"})._public_signins(time.time()) == [])
 with open(os.path.join(bd, "data", "users.json"), "w") as fh:
-    json.dump({"users": {"sam": {"last_login": {"at": time.time() - 3600, "ip": "10.1.2.3"}}}}, fh)
+    json.dump({"users": {OTHER: {"last_login": {"at": time.time() - 3600, "ip": "10.1.2.3"}}}}, fh)
 ok("…only private addresses: no alert", system_alerts.Alerts(bd, env={"ACCESS_MODE": "private"})._public_signins(time.time()) == [])
 
 # ---------------- 8. the passkey rules on their own

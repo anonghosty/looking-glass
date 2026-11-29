@@ -28,21 +28,25 @@ database cannot be read", which is counted, not failed), every write outside the
 and network connection is refused (a 500 that comes from such a refusal is counted as "stopped at a refused write",
 not failed), and the modification times of every file in data/ are compared before and after.
 Run: LG_STEPUP_TESTS_OFF=1 .venv/bin/python tests/check_every_route.py"""
-import glob, json, os, re, sys, tempfile, time, traceback
+import glob, json, os, re, secrets, sys, tempfile, time, traceback
 from urllib.parse import quote, urlencode
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
+sys.path.insert(0, os.path.join(BASE, "tests"))
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-every-route")   # before app is imported: every write lands in a temporary copy
 os.environ["MONGO_PORT"] = "1"                       # never a database, live or not
 os.environ["MONGO_HOST"] = "127.0.0.1"
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
+# the step-up gate (tested in tests/check_stepup.py) would answer high-value POSTs with 403 {"stepup": ...} before the
+# route reads its body: off here, also when run on its own, so the bad bodies reach the routes
+os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 import app as A  # noqa: E402
 import auth  # noqa: E402
 from flask import got_request_exception  # noqa: E402
 
-sys.path.insert(0, os.path.join(BASE, "tests"))
-import lg_inproc  # noqa: E402
 import lg_no_db_fast  # noqa: E402
 
 lg_no_db_fast.apply(BASE)
@@ -50,7 +54,16 @@ T0 = time.time()
 UA = "lg-check-every-route"
 tmp = tempfile.mkdtemp(prefix="lg-every-route-")
 ROLES = lg_inproc.builtin_roles(auth)
-CL = lg_inproc.accounts(A, auth, tmp, "lger", UA, ROLES)
+CL = lg_inproc.accounts(A, auth, tmp, "lg-test-" + str(secrets.randbelow(10**9)), UA, ROLES)   # auth.CHECK_PREFIX
+# Trace a leak's record of copies: every file a signed-in account downloads is sealed into it (insider.py); the walk
+# downloads files, so the record is a temporary file too (never data/copy_seals.jsonl)
+SEALER = ((getattr(A, "FEATURES", {}) or {}).get("insider") or {}).get("sealer")
+if SEALER is not None:
+    SEALER.path = os.path.join(tmp, "copy_seals.jsonl")
+assert SEALER is None or os.path.realpath(SEALER.path).startswith(os.path.realpath(tmp) + os.sep), SEALER.path
+import person_code  # noqa: E402
+person_code.configure(tmp)       # the person-code key too: made here, before the guards (a fresh key folder would else
+person_code._key()               # be written mid-walk and refused, and pages needing a person code would stop there)
 
 # ------------------------------------------------------------------ the names the code reads (inputs, not assertions)
 SRC = ""
@@ -126,9 +139,10 @@ A.app.handle_http_exception = _http_exc
 def site(exc):
     """The file:line in the platform's own code that raised (the deepest such frame)."""
     frames = traceback.extract_tb(exc.__traceback__)
-    own = [f for f in frames if f.filename.startswith(BASE) and "/.venv" not in f.filename and "/tests/" not in f.filename]
+    # the app runs from the copy (PLAT): its frames carry the copy's paths (links to this folder's code)
+    own = [f for f in frames if f.filename.startswith((PLAT, BASE)) and "/.venv" not in f.filename and "/tests/" not in f.filename]
     f = (own or frames or [None])[-1]
-    where = f"{os.path.relpath(f.filename, BASE)}:{f.lineno}" if f else "?"
+    where = f"{os.path.relpath(f.filename, PLAT if f.filename.startswith(PLAT) else BASE)}:{f.lineno}" if f else "?"
     return f"{type(exc).__name__} at {where}: {str(exc)[:120]}"
 
 
@@ -142,7 +156,7 @@ def from_guard(exc, tag="check_every_route"):
 
 # ------------------------------------------------------------------ data/ before
 def snapshot():
-    return lg_inproc.data_snapshot(BASE)
+    return lg_inproc.data_snapshot(PLAT)      # the copy's data/: a write the guards miss lands there, and is found
 
 
 before = snapshot()
@@ -272,9 +286,9 @@ for ri, r in enumerate(rules):
 after = snapshot()
 changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 ours = sorted({w[6:] for w in G.refused if w.startswith("write ")})          # what this run tried (and was refused)
-servers = lg_inproc.live_servers(BASE)               # the platform's own server, run from this folder, writes data/ too
+servers = lg_inproc.live_servers(PLAT)               # no server runs from the copy: every change there is this run's
 for k in changed:
-    tried = any(os.path.realpath(o) == os.path.realpath(os.path.join(BASE, k)) for o in ours)
+    tried = any(os.path.realpath(o) == os.path.realpath(os.path.join(PLAT, k)) for o in ours)
     if servers and not tried:
         print(f"note: {k} changed during the run; this run tried no write there (and every write outside the temporary "
               f"folder is refused), and the platform's own server (pid {', '.join(servers)}) runs from this folder: its "
@@ -296,7 +310,7 @@ print(f"\n{len(rules)} routes, {stats['pairs']} route/method/role pairs, {inputs
       f"{stats['write stop']} stopped at a refused write; "
       f"{len(set(G.refused))} distinct refused steps)")
 print(f"stopped at a refused write (checked up to that step only), {len(STOPPED)} route(s): {', '.join(sorted(STOPPED))}")
-print("refused steps: " + "; ".join(sorted({os.path.relpath(w[6:], BASE) if w.startswith("write /") else w for w in G.refused})))
+print("refused steps: " + "; ".join(sorted({os.path.relpath(w[6:], PLAT) if w.startswith("write /") else w for w in G.refused})))
 print("slowest: " + "; ".join(f"{d:.2f}s {w}" for d, w in slow[:5]))
 print(f"{len(fails)} failures ({len(seen_fail)} distinct) in {time.time() - T0:.0f}s" + ("" if fails else "; every route checks passed"))
 sys.stdout.flush(); sys.stderr.flush()

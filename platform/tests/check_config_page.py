@@ -13,6 +13,7 @@ Run: .venv/bin/python tests/check_config_page.py"""
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import tempfile
@@ -20,7 +21,10 @@ import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+import auth  # noqa: E402
 import config_page as C  # noqa: E402
+
+ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-admin"   # this run's made-up administrator, once per run
 
 checks, fails = 0, []
 
@@ -88,7 +92,7 @@ print("3. Where a value comes from")
 with open(os.path.join(tmp, ".env"), "w") as f:
     f.write("FINDING_ACT_DAYS=20\nHEAVY_WAIT_S=15  # a comment\nMONGO_PASSWORD=s3cret-value\nMAPBOX_TOKEN=pk.made-up\n"
             "MFA_REQUIRED=1\nREPLAY_OFFSET_HOURS=24\n")
-C._save(tmp, {"FINDING_ACT_DAYS": "45", "BEACON_KEEP_MAX": "400000"}, "admin1")
+C._save(tmp, {"FINDING_ACT_DAYS": "45", "BEACON_KEEP_MAX": "400000"}, ADMIN)
 ok("the kept file is readable by the service only (600)", stat.S_IMODE(os.stat(os.path.join(tmp, "data", C.FILE)).st_mode) == 0o600)
 env = {"REPLAY_OFFSET_HOURS": "6"}                            # given to the service itself (systemd)
 applied = C.apply(tmp, env)
@@ -108,7 +112,7 @@ ok("a shown setting gives the exact .env line to change", by["MFA_REQUIRED"]["en
 print("4. The API")
 from flask import Flask, g  # noqa: E402
 app = Flask("cfg-check")
-who = {"user": "admin1", "perms": {"settings"}, "csrf": True, "fresh": True}
+who = {"user": ADMIN, "perms": {"settings"}, "csrf": True, "fresh": True}
 audit = []
 
 

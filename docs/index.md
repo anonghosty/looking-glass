@@ -6,10 +6,11 @@ hide:
 ---
 
 !!! note "prod stable is out"
-    [v2026.11.28](https://github.com/anonghosty/looking-glass/releases/tag/v2026.11.28) is the first production
-    release, tested in full: use it for your constituency, and follow [Updating](INSTALLATION.md#updating) for each
-    new release. Releases called **prod experimental** carry new features still being tried out, and say so on their
-    release page.
+    The first production release, tested in full: use it for your constituency. Install it with `git clone`, as
+    [Installing](INSTALLATION.md) shows: a clone gets every patch, the matching libraries bundle and new features
+    through [Updating](INSTALLATION.md#updating). The prod stable release is still on the Releases page, but the clone
+    is the preferred way. Releases called **prod experimental** carry new features still being tried out, and say so
+    on their release page.
 
 <div class="lg-hero" markdown>
 
@@ -153,8 +154,10 @@ sources for each fact are in the film's description on YouTube.
 An orb-weaver does not watch for prey. It waits at the hub and feels the vibrations in its threads, and can tell what
 has been caught from the way they tremble. Looking Glass works the same way: each report is a thread, the same address
 joins them, and the team moves on the tug. Even the husks it leaves in the web stay behind as a record of every catch,
-the way the audit log keeps a record of every action. This short film by the Butterfly Pavilion shows a real
-orb-weaver at work.
+the way the Looking Glass audit system keeps a record of every action: each entry is chained to the one before it, a
+signed checkpoint of the chain is made every day, and an auditor checks it with their own verifier against the copies
+kept off the server, so an entry taken out or changed shows ([How the audit log proves itself](AUDIT_LOG_PROOF.md)).
+This short film by the Butterfly Pavilion shows a real orb-weaver at work.
 
 <!-- film: orb-weaver -->
 

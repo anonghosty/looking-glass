@@ -8,6 +8,9 @@ sent as text so it stops at the JSON check, after the permission check.
 Run: .venv/bin/python tests/check_settings_access.py"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-settings-access")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -28,7 +31,9 @@ def ok(label, cond, info=""):
 TOK = {"X-Settings-Token": "an-old-token"}
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
-ANALYST, ADMIN, UA = auth.TEST_PREFIX + "settings-analyst", auth.TEST_PREFIX + "settings-admin", "lg-check-settings"
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # this run's made-up people: lg-test-<random>-<role>
+ANALYST, ADMIN, UA = RUN + "-settings-analyst", RUN + "-settings-admin", "lg-check-settings"
 FAKE = {ANALYST: "lg-no-settings", ADMIN: "lg-settings"}
 users.get = lambda name: ({"status": "active", "role": FAKE[name], "changed": 0} if name in FAKE else real_get(name))
 roles.perms = lambda role: ({"view", "unmasked"} if role == "lg-no-settings" else {"view", "settings"} if role == "lg-settings"

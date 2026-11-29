@@ -9,9 +9,12 @@ made-up days: no database, nothing real touched.
 - naming one that is not identified yet saves it (and starts the registry file on a fresh install); one not in the
   reports is refused
 Run: .venv/bin/python tests/check_networks_list.py"""
-import json, os, shutil, sys, tempfile
+import json, os, secrets, shutil, sys, tempfile
 from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-networks-list")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -29,7 +32,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info and not cond else ""), flush=True)
 
 
-USER, UA = auth.TEST_PREFIX + "nets-admin", "lg-check-networks"
+USER, UA = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-nets-admin", "lg-check-networks"   # lg-test-<random>, once per run
 users, sessions, audit = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["audit"]
 real = (users.get, audit.add, A.asn_registry.path, A.asn_registry.mtime, A.asn_registry.asns, dict(A.store.days), dict(A.svc["store"].days))
 users.get = lambda name: ({"status": "active", "role": "admin", "changed": 0} if name == USER else real[0](name))

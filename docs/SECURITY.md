@@ -32,10 +32,16 @@ this, a proxy that forgot the header would make every visitor look like 127.0.0.
 
 New accounts are **pending** until an administrator approves them and chooses their role; only a pending account can
 be approved, so approving never changes an active account's role (Role does that, and keeps the last administrator).
-Registration accepts at most 5 new accounts per address per hour and 100 pending accounts in total; the e-mail domain
-of a sign-up is looked up in DNS at most 30 times per address per hour, failed attempts included. Registration can be
-switched off with
-`REGISTRATION=0` (accounts are then created by administrators only, or with `manage/manage_users.py`).
+Registration accepts at most 5 new accounts per address per hour and 100 sign-ups waiting from the last 7 days
+(accounts waiting for approval and sign-ups that ended without an account, both counted over the same 7 days, so the
+limit says nothing about which names are taken); the e-mail domain
+of a sign-up is looked up in DNS at most 30 times per address per hour, failed attempts included. Registration never
+tells which names or e-mail addresses have accounts: a taken one (any letter case, also a deleted account's name) gets
+the same steps and the same last page as a free one, no account is made, and the administrators are told (the bell,
+the audit log, `data/signup_conflicts.json`). An account waiting for approval answers a sign-in like a wrong password,
+so signing in with the password just chosen tells nothing either. Registration can be switched off with
+`REGISTRATION=0` (accounts are then created by administrators only, with sign-up links, or with
+`manage/manage_users.py`); the guided installer's default answer is now No.
 
 ### Password rules
 Enforced on the server for every password (create account, password reset, `manage/manage_users.py`), and shown

@@ -8,6 +8,9 @@ to a researcher) keeps every code, so the researcher can still answer with them.
 Uses the services data in memory; prints no host.  Run: .venv/bin/python tests/check_small_codes.py"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-small-codes")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -16,6 +19,20 @@ needs_db.require()
 import app as A  # noqa: E402
 import small_codes  # noqa: E402
 from flask import g  # noqa: E402
+import atexit, shutil, tempfile  # noqa: E401,E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+
+# the installation's code book (data/combo_codes.json) and place cache (data/geocache.json) are never written: the book
+# is read as it is, then every code this check hands out is kept in a temporary folder, removed at the end
+_TMP = tempfile.mkdtemp(prefix="lg-check-small-codes-")
+atexit.register(shutil.rmtree, _TMP, True)
+with A.COMBOS.lock:
+    A.COMBOS._load()
+    A.COMBOS.path = os.path.join(_TMP, "combo_codes.json")
+A.geocoder.cache_path = os.path.join(_TMP, "geocache.json")
 
 checks, fails = 0, []
 
@@ -33,7 +50,7 @@ RESEARCHER, ANALYST = {"definitions", "networks"}, {"view", "unmasked", "export"
 
 def as_viewer(perms, fn, query=""):
     with A.app.test_request_context("/api/intel" + query):
-        g.user = {"user": "lg-check", "role": "x", "perms": set(perms), "csrf": None, "automation": True}
+        g.user = {"user": f"{RUN}-x", "role": "x", "perms": set(perms), "csrf": None, "automation": True}
         return fn()
 
 

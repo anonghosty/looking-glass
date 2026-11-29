@@ -5,6 +5,29 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
 [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update an installation, follow
 [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-11-29
+### Security
+- **Informational: sign-up no longer says a user name is taken.** While sign-up on the sign-in page was open, it
+  answered "That user name is taken" for an existing account's name (and said so for a profile e-mail address already
+  in use). It now gives the same reply for every name and makes no account for a taken one; administrators see it in
+  the bell and the audit log. An account waiting for approval answers a sign-in like a wrong password. No access was
+  possible through it: signing in still needs the password and the authenticator code or passkey. New installations
+  default to sign-up links only (`REGISTRATION=0`); existing ones keep their setting (to change it, set
+  `REGISTRATION=0` in `.env` and restart; Settings → Configuration shows the line).
+
+### Fixed
+- **Harmless: entries the checks wrote into an installation's own audit log are marked as theirs.** When the suite
+  ran on an installation (the installer runs it), some checks added entries of their own to its audit log: made-up
+  names such as "daniel" and "grace", example addresses (192.0.2.x) and the client name "x". They changed nothing.
+  They now count as self-test entries, hidden with the others until **Include self-test events** is ticked; the
+  audit chain is untouched and still verifies. The checks now write only to temporary folders, a new last check
+  fails if any of them leaves a trace in the installation's records, and names starting with `lg-test-` are kept
+  for the checks (sign-up refuses them).
+- **The bell lists its alerts newest first.** Alerts waiting for you come first, then those for your information,
+  the newest first in each. A new alert was shown below older ones (your own passkey alerts always came first).
+  Daily reminders and other alerts that say how things stand show 00:00 UTC of the day instead of the time the bell
+  was opened, so a new alert comes above them.
+
 ## 2026-11-28 (2)
 ### Security
 - **Informational, very low risk: the sign-in and password reset pages no longer tell which names are accounts.**

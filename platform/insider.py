@@ -70,6 +70,11 @@ COPY_PER_MINUTE = 30            # copies recorded per person a minute
 BODY_LIMITS = {"/api/copy/record": 12_000_000, "/api/audit/trace": TRACE_MAX_BYTES + 1_000_000}
 COMMON_SHARE = 0.2              # a line held by more than this share of the PEOPLE with seals does not count as a match
 PRUNE_EVERY = 86400             # seals past the retention removed once a day
+# the checks' own names in seals (lg-selftest-*, lg-test-*, and the made-up names earlier checks used: lgsu-admin,
+# lgsu-analyst, lgsu-ext, lgsu-other, lgrr-<number>, lgsnq<n><letter>); a trace leaves them out unless an account
+# has the name
+CHECK_SEALS_UNTIL = 1795939200      # 2026-11-29 08:00 UTC: the checks write only temporary seals from then on
+CHECK_SEAL_NAME = re.compile(r"^(lg-selftest-|lg-test-)|^lgsu-(admin|analyst|ext|other)$|^lgrr-\d+$|^lgsnq\d+[a-z]$")
 KINDS = {"event": "an event's details", "record": "a record's details", "addresses": "addresses", "code": "a code",
          "indicators": "indicator values", "note": "a note", "text": "text", "recovery": "recovery codes",
          "invite": "a sign-up link"}
@@ -205,6 +210,33 @@ class Sealer:
             os.replace(tmp, self.path)
             return len(lines) - len(keep)
 
+    def checks_own(self):
+        """The names in the seals that belong to the installation's own checks, not to people (2026-11-29: earlier
+        checks added copy records of their own, harmless, but as several made-up people they could make a real leak's
+        lines look common). A trace leaves their seals out, for the matches and for the count of people. Never a name
+        that is one of the installation's accounts (users.json beside the seals). The seals stay until the retention."""
+        try:
+            with open(os.path.join(os.path.dirname(self.path), "users.json"), encoding="utf-8") as fh:
+                d = json.load(fh) or {}
+            accounts = {str(n).lower() for n in (d.get("users") or {})} | {str(n).lower() for n in (d.get("deleted_names") or [])}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return set()                                 # the accounts cannot be read: nothing is left out
+        names, real = set(), set()
+        for s in self.all():
+            u = s.get("user") or ""
+            try:
+                old = float(s.get("t") or 0) < CHECK_SEALS_UNTIL
+            except (TypeError, ValueError):
+                old = False
+            # only seals written before the checks stopped writing here: a later seal is never left out, whatever the
+            # name (review 2026-11-29: a departed person's copies must stay traceable); and a name that also has a later
+            # seal, or is or was an account, is a person
+            if not old or u.lower() in accounts or not CHECK_SEAL_NAME.match(u):
+                real.add(u)
+            else:
+                names.add(u)
+        return names - real
+
     def trace(self, text=None, data=None, counts=None):
         """Every seal the text or file matches: ([{seal, exact, matched, of, given}], lines left out as common, whether the
         lines and addresses were compared one by one), the closest first. `counts` (a dict), when given, is filled with
@@ -231,8 +263,11 @@ class Sealer:
             q_lines, q_addrs = set(), set()                  # too much to compare line by line: the exact text or file only
         q_items = q_lines | q_addrs
         people, item_people = set(), {}
+        skip = self.checks_own()
         for s in self.all():                                 # pass 1: who holds each line given (people, not seals)
             u = s.get("user") or ""
+            if u in skip:
+                continue
             people.add(u)
             if q_items:
                 for i in s.get("items") or []:
@@ -246,6 +281,8 @@ class Sealer:
         need_a = max(1, math.ceil(TRACE_MIN_SHARE * len(g_addrs)))
         out = []
         for s in self.all():                                 # pass 2: the matches
+            if (s.get("user") or "") in skip:
+                continue
             exact = s.get("whole") in q_whole or bool(set(s.get("wholes") or []) & q_whole) \
                 or s.get("sha256") in q_sha or any(x.get("sha256") in q_sha for x in s.get("files") or [])
             its = s.get("items") or []

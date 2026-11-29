@@ -18,6 +18,7 @@ Run: .venv/bin/python tests/check_fix_r4.py"""
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -27,7 +28,13 @@ import types
 from pathlib import Path
 
 ROOT = os.environ.get("LG_R4_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.environ.get("LG_R4_ROOT") and os.path.realpath(ROOT) == os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+    sys.exit("LG_R4_ROOT names this installation itself: it is for another copy (unset it to test this one on a copy)")
 sys.path.insert(0, ROOT)
+if not os.environ.get("LG_R4_ROOT"):             # another copy named: that copy's own data, as before
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+    import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+    PLAT = lg_inproc.platform_copy("lg-test-fix-r4")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -175,7 +182,7 @@ class Audit:
 
 PW = "Amber-Lighthouse-Seventy-4!"
 HASH = generate_password_hash(PW)
-ME = "r4-signin"
+ME = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-signin"     # the made-up signed-in admin (lg-test-<random>)
 
 
 def small_app():
@@ -344,9 +351,18 @@ ok("an authenticator code in another script's digits: not accepted, no error", v
 print("r4-1 / r4-6 / r4-7: the platform's own routes")
 import app as A  # noqa: E402
 AU = A.AUTH
-users, sessions, throttle, audit = AU["users"], AU["sessions"], AU["throttle"], AU["audit"]
+users, sessions, throttle, audit, setup, roles = AU["users"], AU["sessions"], AU["throttle"], AU["audit"], AU["setup"], AU["roles"]
+# the made-up accounts of the platform's own routes: reserved test names (lg-test-<number>-<role>), made once per run,
+# in the temporary account store below; none a part of another
+_RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+ADMIN, KNOWN, AUDITOR = _RUN + "-admin", _RUN + "-known", _RUN + "-auditor"
 saved = dict(users=(users.path, users.mtime, users.data), sessions=(sessions.path, dict(sessions.s)),
-             throttle=(throttle.path, dict(throttle.fail)), add=audit.add)
+             throttle=(throttle.path, dict(throttle.fail)), add=audit.add, setup=setup.path,
+             roles=(roles.path, dict(roles.roles)))
+# the first-run setup code and the roles file go to the temporary folder too: a sign-in page shown (each /login post
+# below) syncs the setup code (auth.page -> setup.sync, first_run.py) and would discard the real one, never data/
+setup.path = os.path.join(TMP, "setup_code")
+roles.path = os.path.join(TMP, "roles.json")
 tokens = []
 try:
     H = generate_password_hash(PW)
@@ -354,8 +370,8 @@ try:
     acc = lambda role, full: {"hash": H, "role": role, "status": "active", "totp": TOTP, "changed": 0, "created": 1,  # noqa: E731
                               "pw_set_at": int(time.time()), "profile": {"full_name": full}}
     with open(os.path.join(TMP, "users.json"), "w") as f:
-        json.dump({"users": {"r4-admin": acc("admin", "R4 Admin"), "r4-known": acc("analyst", "R4 Known"),
-                             "r4-auditor": acc(auth.AUDITOR_ROLE, "R4 Auditor")}}, f)
+        json.dump({"users": {ADMIN: acc("admin", "R4 Admin"), KNOWN: acc("analyst", "R4 Known"),
+                             AUDITOR: acc(auth.AUDITOR_ROLE, "R4 Auditor")}}, f)
     users.path, users.mtime = os.path.join(TMP, "users.json"), None
     sessions.path, throttle.path = os.path.join(TMP, "sessions.json"), os.path.join(TMP, "login_counters.json")
     sessions.s.clear(); throttle.fail.clear()
@@ -369,7 +385,7 @@ try:
         cl = A.app.test_client(); cl.set_cookie("lg_session", tok)
         return cl, dict(HD, **{"X-CSRF-Token": csrf}), tok
 
-    ca, HA, tok_a = client("r4-admin")
+    ca, HA, tok_a = client(ADMIN)
     codes = [A.app.test_client().post("/login", data={"username": SECRET, "password": "x"}, headers=HD).status_code for _ in range(6)]
     ok("signing in with a password in the name box: 5 refusals, then locked", codes == [401] * 5 + [429], str(codes))
     text = open(throttle.path, encoding="utf-8").read() if os.path.exists(throttle.path) else ""
@@ -394,15 +410,15 @@ try:
     ok("an admin typing the value to unlock it: lifted, and the audit entry still never holds it",
        r.status_code == 200 and not throttle.locked(IP, SECRET) and un and all(SECRET.lower() not in json.dumps(x).lower() for x in un), str(un))
     throttle.fail.clear()
-    codes = [A.app.test_client().post("/login", data={"username": "r4-known", "password": "wrong"}, headers=HD).status_code for _ in range(6)]
+    codes = [A.app.test_client().post("/login", data={"username": KNOWN, "password": "wrong"}, headers=HD).status_code for _ in range(6)]
     r = ca.get("/api/admin/lockouts", headers=HA)
     ok("a real account: locked after 5 wrong passwords and listed by its name, as before", codes[-1] == 429
-       and any(x["name"] == "r4-known" for x in (r.json or {}).get("locked", [])), f"{codes} {r.get_data(as_text=True)[:200]}")
+       and any(x["name"] == KNOWN for x in (r.json or {}).get("locked", [])), f"{codes} {r.get_data(as_text=True)[:200]}")
     logged.clear()
-    r = ca.post("/api/admin/lockouts/unlock", json={"ip": IP, "name": "r4-known"}, headers=HA)
+    r = ca.post("/api/admin/lockouts/unlock", json={"ip": IP, "name": KNOWN}, headers=HA)
     un = [x for x in logged if x[0] == "login_unlocked"]
-    ok("…unlocked by its name, the audit entry names the account", r.status_code == 200 and not throttle.locked(IP, "r4-known")
-       and un and un[-1][2] == "r4-known" and f"account r4-known from {IP}" in un[-1][3], str(un))
+    ok("…unlocked by its name, the audit entry names the account", r.status_code == 200 and not throttle.locked(IP, KNOWN)
+       and un and un[-1][2] == KNOWN and f"account {KNOWN} from {IP}" in un[-1][3], str(un))
     throttle.fail.clear()
 
     print("r4-4 on the platform: the global guard, for every JSON type")
@@ -414,7 +430,7 @@ try:
 
     @_la.before_request
     def _la_who():
-        g.user = {"user": "r4-admin"}
+        g.user = {"user": ADMIN}
     lockouts.install(_la, {"throttle": auth.Throttle(), "audit": Audit(), "has_perm": lambda p: True, "csrf_ok": lambda: True,
                            "fresh": lambda: True})
     r = _la.test_client().post("/api/admin/lockouts/unlock", data="[1]", content_type="application/json")
@@ -425,9 +441,9 @@ try:
     ok("an unknown name (a password in the name box): not in the page", r.status_code in (401, 429)
        and SECRET not in r.get_data(as_text=True), str(r.status_code))
     throttle.fail.clear()
-    r = A.app.test_client().post("/login", data={"username": "r4-known", "password": "wrong"}, headers=HD)
+    r = A.app.test_client().post("/login", data={"username": KNOWN, "password": "wrong"}, headers=HD)
     ok("…an account's name is not filled in again either: the same empty box as for any name (2026-11-28)",
-       r.status_code == 401 and 'value="r4-known"' not in r.get_data(as_text=True), str(r.status_code))
+       r.status_code == 401 and f'value="{KNOWN}"' not in r.get_data(as_text=True), str(r.status_code))
     throttle.fail.clear()
 
     print("r4-3c: a damaged people-codes key, signed in")
@@ -438,14 +454,14 @@ try:
         ok("a page still opens for a signed-in person (200)", r is not None and r.status_code == 200, err or (r and str(r.status_code)))
         r, err = safely(lambda: ca.get("/api/findings/people?kind=analyst", headers=HA))
         ok("whom a finding can go to: answered, not 500, no sign-in name", r is not None and r.status_code < 500
-           and "r4-known" not in r.get_data(as_text=True), err or (r and f"{r.status_code} {r.get_data(as_text=True)[:200]}"))
+           and KNOWN not in r.get_data(as_text=True), err or (r and f"{r.status_code} {r.get_data(as_text=True)[:200]}"))
     finally:
         person_code.configure(keep_dir2)
 
     print("r4-6 on the platform")
     r = ca.post("/api/admin/lockouts/unlock", json={"ip": IP}, headers=dict(HD, **{"X-CSRF-Token": "é"}))
     ok("a CSRF token 'é': refused (403), not 500", r.status_code == 403, str(r.status_code))
-    cl, _h, tok_l = client("r4-known")
+    cl, _h, tok_l = client(KNOWN)
     r = cl.post("/logout", data={"csrf_token": "é"}, headers=HD)
     ok("sign-out with a token 'é': refused, the session kept, not 500", r.status_code in (301, 302, 303)
        and r.headers.get("Location", "").rstrip("/") in ("", "http://localhost") and sessions.s.get(auth._h(tok_l)) is not None,
@@ -454,18 +470,20 @@ try:
     ok("an automation key 'é': not let in, not 500", r.status_code in (302, 401, 403), str(r.status_code))
 
     print("r4-7: live sessions")
-    cu, HU, _t = client("r4-auditor")
+    cu, HU, _t = client(AUDITOR)
     r = cu.get("/api/admin/sessions", headers=HU)
     ss = (r.json or {}).get("sessions") or []
     body = r.get_data(as_text=True)
     ok("an account with only 'audit': the sessions without the sign-in name", r.status_code == 200 and ss
-       and all("user" not in s for s in ss) and not any(n in body for n in ("r4-admin", "r4-known", "r4-auditor")), body[:300])
+       and all("user" not in s for s in ss) and not any(n in body for n in (ADMIN, KNOWN, AUDITOR, _RUN)), body[:300])
     ok("…still with what the Audit portal shows (user_label, person_code)", ss and all(s.get("user_label") and s.get("person_code") for s in ss))
     r = ca.get("/api/admin/sessions", headers=HA)
     ok("an administrator ('users'): the sign-in name is there for the Admin page", r.status_code == 200
-       and any(s.get("user") == "r4-admin" for s in (r.json or {}).get("sessions") or []))
+       and any(s.get("user") == ADMIN for s in (r.json or {}).get("sessions") or []))
 finally:
     audit.add = saved["add"]
+    setup.path = saved["setup"]
+    roles.path, roles.roles = saved["roles"]
     for t in tokens:
         try:
             sessions.end(t)

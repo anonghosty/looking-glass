@@ -33,7 +33,12 @@ if not os.environ.get("LG_PERSON_CODE_DIR"):
     os.environ["LG_PERSON_CODE_DIR"] = tempfile.mkdtemp(prefix="lg-b03-pc-")
 
 from flask import Flask, g  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+ADMIN = f"{RUN}-admin"
+OTHER = f"{RUN}-analyst"     # a second person, with no full name
 checks, fails = 0, []
 
 
@@ -67,14 +72,14 @@ def connectors_app():
 
     @app.before_request
     def _who():
-        g.user = {"user": "ada.admin", "role": "admin"}
+        g.user = {"user": ADMIN, "role": "admin"}
 
     class Audit:
         def add(self, *a, **k):
             pass
     api = C.install(app, {"base_dir": base, "audit": Audit(), "has_perm": lambda p: True, "csrf_ok": lambda: True,
                           "fresh": lambda: True, "settings": None,
-                          "people_name": lambda u: {"ada.admin": "Ada Admin"}.get(u, "")})
+                          "people_name": lambda u: {ADMIN: "Ada Admin"}.get(u, "")})
     api["paths"]["log"] = os.path.join(base, "data", "connectors_log.jsonl")
     return C, app, api
 
@@ -83,7 +88,7 @@ def s_3_1():
     C, app, api = connectors_app()
     addr = "https://opencti.lab.test/taxii2/root/collections/c1/objects/"
     api["targets"].save("abcd1234", {"name": "Lab OpenCTI", "kind": "opencti", "address": addr, "tlp": "amber", "on": False,
-                                     "scope": {}, "created": 1, "created_by": "ada.admin"})
+                                     "scope": {}, "created": 1, "created_by": ADMIN})
     api["vault"].put("abcd1234", "the-saved-key")
     probed = []
     real = C.probe
@@ -112,14 +117,14 @@ def s_3_1():
 
 def s_3_5():
     C, app, api = connectors_app()
-    for tid, who in (("aaaa0001", "ada.admin"), ("aaaa0002", "bob.smith")):
+    for tid, who in (("aaaa0001", ADMIN), ("aaaa0002", OTHER)):
         api["targets"].save(tid, {"name": tid, "kind": "misp", "address": "https://misp.lab.test", "tlp": "amber", "on": False,
                                   "scope": {}, "created": int(tid[-1]), "created_by": who})
     j = app.test_client().get("/api/connectors").get_json() or {}
     by = {t["id"]: t["created_by"] for t in j.get("targets", [])}
     ok("3-5 created_by: the full name when there is one", by.get("aaaa0001") == "Ada Admin", by)
-    ok("3-5 ...else the person code: never the sign-in name", by.get("aaaa0002") and by["aaaa0002"] != "bob.smith"
-       and "bob.smith" not in json.dumps(j), by)
+    ok("3-5 ...else the person code: never the sign-in name", by.get("aaaa0002") and by["aaaa0002"] != OTHER
+       and OTHER not in json.dumps(j), by)
 
 
 def s_3_12():
@@ -282,9 +287,9 @@ def s_3_7():
     os.makedirs(os.path.join(base, "tools"))
     with open(os.path.join(base, "tools", "kept.py"), "w") as f:
         f.write("# kept as ours\n")
-    state = {"decided": {"platform/tools/kept.py": {"sha256": "a" * 64, "by": "ada.admin"},
-                         "platform/tools/moved.py": {"sha256": "b" * 64, "by": "ada.admin"},
-                         "database/x.py": {"sha256": "c" * 64, "by": "ada.admin"}}}
+    state = {"decided": {"platform/tools/kept.py": {"sha256": "a" * 64, "by": ADMIN},
+                         "platform/tools/moved.py": {"sha256": "b" * 64, "by": ADMIN},
+                         "database/x.py": {"sha256": "c" * 64, "by": ADMIN}}}
     with open(os.path.join(base, "data", CI.STATE), "w") as f:
         json.dump(state, f)
     AUD = []

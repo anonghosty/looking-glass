@@ -396,8 +396,12 @@ def masked(ip):
 
 
 def strong():
-    """A password that meets the rules (12+, upper, lower, digit, symbol)."""
-    return "Rt" + secrets.token_hex(6) + "!9q"
+    """A password that meets the rules (12+, upper, lower, digit, symbol). Drawn again when the random middle has one
+    character 4 times in a row or a common run of digits, which the policy refuses (about 1 run in 500, review 2026-11-28)."""
+    while True:
+        mid = secrets.token_hex(6)
+        if not re.search(r"(.)\1\1\1", mid) and not any(s in mid for s in ("1234", "2345", "3456", "4567", "5678", "6789", "0123")):
+            return "Rt" + mid + "!9q"
 
 try:
     apw, asec, acodes = make_user(ADMIN, "admin")
@@ -587,19 +591,32 @@ try:
     reg, _ = client()
     reg.addheaders.append(("X-LG-Automation", open(os.path.join(ROOT, "data", "automation.key")).read().strip()))
     plain, _ = client()
-    s, _, _ = req(plain, "/register", {"username": "lg-selftest-intruder", "full_name": "Some One", "organisation": "Some Org",
-                                       "email": "x@example.org", "country": "GH", "password": strong(), "password2": strong()})
-    ok("the reserved test name prefix cannot be registered by people", s == 400, str(s))
+    # each refusal below sends ONE password twice and checks its own message (review 2026-11-28: with two different
+    # passwords a 400 could come from the mismatch, and the check would pass even with its own rule broken)
+    _pw1 = strong()
+    s, _, b_ = req(plain, "/register", {"username": "lg-selftest-intruder", "full_name": "Some One", "organisation": "Some Org",
+                                        "email": "x@example.org", "country": "GH", "password": _pw1, "password2": _pw1})
+    # sign-up open: refused by the name rule (400); sign-up closed (the installer's default): refused as closed (403)
+    ok("the reserved test name prefix cannot be registered by people",
+       (s == 400 and "User name:" in b_) or (s == 403 and "Registration is closed" in b_), str(s))
     PROFILE = {"full_name": "Self Test", "organisation": "Looking Glass retest", "email": f"retest-{secrets.token_hex(3)}@example.org", "country": "GH"}
     s, _, _ = req(reg, "/register", dict(PROFILE, username="lg-selftest-new", password="short", password2="short")); ok("weak password refused", s == 400, str(s))
     for bad, why in (("abcdefghijklmnop", "no upper case, number or symbol"), ("Abcdefghijklm1", "no symbol"), ("Welcome2026!!xyz", "common word"),
                      ("Aaaaa1!bcdefghij", "4 repeated characters"), ("Self-Test-2026!x", "contains the person's name")):
         s, _, b_ = req(reg, "/register", dict(PROFILE, username="lg-selftest-new", password=bad, password2=bad))
         ok(f"weak password refused ({why})", s == 400, str(s))
-    s, _, _ = req(reg, "/register", dict(PROFILE, username=ADMIN, password=strong(), password2=strong())); ok("existing name refused", s == 409, str(s))
-    s, _, _ = req(reg, "/register", dict(PROFILE, email="not-an-email", username="lg-selftest-new", password=strong(), password2=strong())); ok("invalid email refused", s == 400, str(s))
-    s, _, _ = req(reg, "/register", dict(PROFILE, country="ZZ", username="lg-selftest-new", password=strong(), password2=strong())); ok("unknown country refused", s == 400, str(s))
-    s, _, b_ = req(reg, "/register", dict(PROFILE, full_name="<script>x</script>", username="lg-selftest-new", password=strong(), password2=strong())); ok("markup in the full name refused", s == 400, str(s))
+    # an existing name is not refused with a 409 (2026-11-28: it said the name was taken):
+    # the same next step as a free name; no account is made at the end (tests/check_signup_names.py)
+    _pw_taken = strong()                       # one password, typed twice (two calls gave two different ones)
+    s, _, b_ = req(reg, "/register", dict(PROFILE, username=ADMIN, password=_pw_taken, password2=_pw_taken))
+    ok("an existing name: the same next step as a free name (no 409, nothing says it is taken)",
+       s == 200 and "secret=" in b_ and "taken" not in b_ and "already exists" not in b_, str(s))
+    s, _, b_ = req(reg, "/register", dict(PROFILE, email="not-an-email", username="lg-selftest-new", password=_pw1, password2=_pw1))
+    ok("invalid email refused", s == 400 and "valid email address" in b_, str(s))
+    s, _, b_ = req(reg, "/register", dict(PROFILE, country="ZZ", username="lg-selftest-new", password=_pw1, password2=_pw1))
+    ok("unknown country refused", s == 400 and "Choose your country" in b_, str(s))
+    s, _, b_ = req(reg, "/register", dict(PROFILE, full_name="<script>x</script>", username="lg-selftest-new", password=_pw1, password2=_pw1))
+    ok("markup in the full name refused", s == 400 and "Enter your full name" in b_, str(s))
     npw = strong()
     s, h, page_ = req(reg, "/register", dict(PROFILE, username="lg-selftest-new", password=npw, password2=npw))
     m = _re.search(r"secret=([A-Z2-7]+)", page_)
@@ -610,11 +627,22 @@ try:
     s, _, done = req(reg, "/register", {"step": "enrol", "code": totp_at(nsec, _enrol_step)})
     LAST["lg-selftest-new"] = _enrol_step      # that code is used: the sign-in below waits for the next one
     ok("enrolment confirmed: recovery codes shown once, account pending", s == 200 and done.count('<li>') >= 8 and "waiting for approval" in done, str(s))
-    _, (s, _), _ = login("lg-selftest-new", npw, nsec); ok("pending account cannot log in", s in (403, 200) and s != 302, str(s))
+    # 401 as a wrong password (2026-11-28): "waiting for approval" after the password just chosen told that a name was
+    # free (sign-up makes no account for a taken one, with the same replies)
+    _, (s, _), _ = login("lg-selftest-new", npw, nsec); ok("pending account cannot log in (the same 401 as a wrong password)", s == 401, str(s))
     u_new = users.get("lg-selftest-new") or {}
     ok("registration recorded address, location and browser", (u_new.get("registered") or {}).get("ip") == "127.0.0.1" and (u_new.get("registered") or {}).get("ua") == UA)
     ok("registration stored full name, organisation, email and country", (u_new.get("profile") or {}) == PROFILE, str(u_new.get("profile")))
-    s, _, _ = req(reg, "/register", dict(PROFILE, username="lg-selftest-dup", password=npw, password2=npw)); ok("the same email cannot register twice", s == 409, str(s))
+    # the same e-mail address again: the same next step as a new one, and no account at the end (2026-11-28: the 409
+    # told anyone which e-mail addresses have accounts)
+    s, _, b_ = req(reg, "/register", dict(PROFILE, username="lg-selftest-dup", password=npw, password2=npw))
+    m_dup = _re.search(r"secret=([A-Z2-7]+)", b_)
+    ok("the same e-mail address again: the same next step as a new one (no 409, nothing says it is taken)",
+       s == 200 and bool(m_dup) and "taken" not in b_ and "already exists" not in b_, str(s))
+    if m_dup:
+        s, _, done_dup = req(reg, "/register", {"step": "enrol", "code": totp_at(m_dup.group(1), int(time.time() // 30))})
+        ok("…its last page is the usual one, and no account is made",
+           s == 200 and "waiting for approval" in done_dup and not users.get("lg-selftest-dup"), str(s))
     aop2, (s, _), _ = login(ADMIN, apw, asec); at = csrf(aop2)
     s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "approve", "role": "external"}), {"Content-Type": "application/json"}, "POST")
     ok("admin action without CSRF token refused", s == 403, str(s))

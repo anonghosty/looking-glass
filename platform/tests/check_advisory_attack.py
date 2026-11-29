@@ -25,13 +25,21 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-advisory-attack")   # before any platform module: every write lands in a copy
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 FIX = os.path.join(HERE, "fixtures", "attack_map")
 
 import advisory_attack as AA  # noqa: E402
 import attack_map as AM  # noqa: E402
 import offline_names as ON  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+ADV_USER = f"{RUN}-advisor"
+RES_USER = f"{RUN}-researcher"
 fails, checks = [], 0
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -72,7 +80,7 @@ try:
           "event4_sinkhole_http": {"type": "infected-system", "section": "Infections", "title": "Sinkhole HTTP Events", "group": ""}}
     am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {})
     am.sync()
-    am.review("scan_rdp", ["T1133"], False, "", "lg-t-res")              # reviewed; the sinkhole one stays suggested
+    am.review("scan_rdp", ["T1133"], False, "", RES_USER)              # reviewed; the sinkhole one stays suggested
     ok("How to defend, exposed service: M1035 Limit Access to Resource Over Network first",
        [m["id"] for m in am.tech("T1133", role="exposure")["defend"]] == ["M1035", "M1042"])
     ok("How to defend, C2: network filtering / prevention first", [m["id"] for m in am.tech("T1071.001", role="used")["defend"]] == ["M1031", "M1037"])
@@ -132,7 +140,7 @@ try:
     from flask import g
     F = A.FINDINGS
     x1 = {"id": "1", "kind": "finding", "status": "advisor", "title": "Fixture finding", "review": {"decision": "researcher"},
-          "history": [], "codes": [], "assignee": "lg-t-adv"}
+          "history": [], "codes": [], "assignee": ADV_USER}
     keep = {"get": F.get, "sees": F.sees, "advisory_sent": getattr(F, "advisory_sent", None)}
     F.get = lambda fid: x1 if str(fid) == "1" else None
     F.sees = lambda *a, **k: True
@@ -150,7 +158,7 @@ try:
 
     def call(path, perms=("advisory",), method="GET", body=None, token="good", raw=False):
         with A.app.test_request_context(path, method=method, json=body, headers={"X-CSRF-Token": token}):
-            g.user = {"user": "lg-t-adv", "role": "advisor", "perms": set(perms), "csrf": "good", "created": 9e9}
+            g.user = {"user": ADV_USER, "role": "advisor", "perms": set(perms), "csrf": "good", "created": 9e9}
             ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
             r = A.app.view_functions[ep[0]](**ep[1])
             code = r[1] if isinstance(r, tuple) else r.status_code
@@ -207,7 +215,7 @@ try:
         a2 = store.of("1", NET); a2["reports"][-1]["attack"]["techniques"][0]["status"] = "reviewed"; store.save(a2)
         st, j = call("/api/advisory/1/send", method="POST", body={"network": NET, "recipients": ["Team A"]})
         ok("sent", st == 200, j.get("error", ""))
-        am.review("event4_sinkhole_http", ["T1071.004"], False, "", "lg-t-res")     # mappings change after sending...
+        am.review("event4_sinkhole_http", ["T1071.004"], False, "", RES_USER)     # mappings change after sending...
         st, j = call("/api/advisory/1/net?network=" + urllib.parse.quote(NET))
         ok("a sent advisory shows what went out, not today's mappings", [x["id"] for x in j["advisory"]["attack"]["techniques"]] == ["T1133"]
            and j["advisory"]["attack"]["version"] == "2.0", j["advisory"].get("attack"))

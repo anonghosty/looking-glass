@@ -7,6 +7,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-sources")   # every write lands in a temporary copy of the platform
 os.environ["TRUST_PROXY"] = "0"     # the app is called in-process, not through a reverse proxy (proxy_guard.py)
 import needs_db  # noqa: E402
 needs_db.require()   # no reachable MongoDB (a fresh clone, CI): skipped, not crashed

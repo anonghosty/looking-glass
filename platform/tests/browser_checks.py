@@ -436,6 +436,10 @@ def external_audit(pg):
         except ImportError:
             return probs + ["external_access.py not found: the refused routes were not checked"]
         try:
+            if "app" not in sys.modules:                   # importing app writes data/: in a temporary copy of the
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # platform (tests/lg_inproc.py)
+                import lg_inproc
+                lg_inproc.platform_copy("lg-test-browser")
             import app as _app                             # the routes of this copy (the running install's own)
             rules = sorted({_re.sub(r"<(?:[^:>]+:)?[^>]+>", "1", r.rule) for r in _app.app.url_map.iter_rules()})
         except Exception:                                  # noqa: BLE001 (this copy cannot start the app here)

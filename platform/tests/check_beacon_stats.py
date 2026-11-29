@@ -17,11 +17,18 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-beacon-stats")   # before any platform module: every write lands in a copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import beacon_decode as B  # noqa: E402
 import beacon_stats as BS  # noqa: E402
 from beacon_samples import encode, line, made_up, rkey  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
+ANALYST, RESEARCHER = RUN + "-analyst", RUN + "-researcher"
 
 checks, fails = 0, []
 
@@ -127,7 +134,7 @@ if A is not None:
     both = {"beacon": {la}, "infection": {"android.badbox2"}}
     ok("...and works with the other filters", [e for e in events if A.matches(e, both)] == andr)
     with A.app.test_request_context("/"):
-        g.user = {"user": "lg-check-beacon", "role": "analyst", "perms": {"view", "unmasked"}, "csrf": None, "automation": True}
+        g.user = {"user": ANALYST, "role": "analyst", "perms": {"view", "unmasked"}, "csrf": None, "automation": True}
         pub = A.public(dict(win[0], src_ref="r1", src_asn="", dst_asn=""))
     ok("the per-record label never reaches the browser", "_bc" not in pub and "_t" not in pub)
 
@@ -135,7 +142,7 @@ if A is not None:
 
     def call(path, masked):
         with A.app.test_request_context(path):
-            g.user = {"user": "lg-check-beacon", "role": "researcher" if masked else "analyst",
+            g.user = {"user": RESEARCHER if masked else ANALYST, "role": "researcher" if masked else "analyst",
                       "perms": {"view"} | (set() if masked else {"unmasked"}), "csrf": None, "automation": True}
             ep = A.app.url_map.bind("localhost").match(path.split("?")[0])
             r = A.app.view_functions[ep[0]](**ep[1])

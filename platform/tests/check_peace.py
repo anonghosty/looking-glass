@@ -11,8 +11,11 @@ refused, the start page goes to the Overview, its Overview shows Settings, Admin
 notification comes in; only an admin has the switch, the change needs the page's token and is in the audit log; off
 again, everything is back.
 Usage: tests/check_peace.py"""
-import os, re, sys, tempfile
+import os, re, secrets, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-peace")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"     # the app is called in-process, not through a reverse proxy (proxy_guard.py)
 import app as A  # noqa: E402
@@ -28,7 +31,8 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-USER, UA = auth.TEST_PREFIX + "peace-admin", "lg-check-peace"
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+USER, UA = f"{RUN}-peace-admin", "lg-check-peace"
 users, sessions = A.AUTH["users"], A.AUTH["sessions"]
 real_get = users.get
 users.get = lambda name: ({"status": "active", "role": "admin", "changed": 0} if name == USER else real_get(name))
@@ -109,7 +113,7 @@ try:
     print("Only admins")
     with A.app.test_request_context("/api/peace", method="POST", json={"on": True}):
         from flask import g
-        g.user = {"user": "lg-check-analyst", "role": "analyst", "perms": set(auth.DEFAULT_ROLES["analyst"]), "csrf": None, "automation": True}
+        g.user = {"user": f"{RUN}-analyst", "role": "analyst", "perms": set(auth.DEFAULT_ROLES["analyst"]), "csrf": None, "automation": True}
         r = A.app.view_functions["api_peace_set"]()
         st = r[1] if isinstance(r, tuple) else r.status_code
     ok("an analyst has no switch", st == 403)

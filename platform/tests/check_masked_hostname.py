@@ -8,6 +8,9 @@ Uses a real host name from the services day in memory; prints none of them.
 Run: .venv/bin/python tests/check_masked_hostname.py"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # tests/ (lg_inproc), however the check is run
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-masked-hostname")   # before app is imported: every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -40,7 +43,9 @@ ip = single[0]["ip"]
 
 users, roles = A.AUTH["users"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
-EXT, ANA, UA = auth.TEST_PREFIX + "masked-viewer", auth.TEST_PREFIX + "unmasked-viewer", "lg-check-hostname"
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # this run's made-up people: lg-test-<random>-<role>
+EXT, ANA, UA = RUN + "-masked-viewer", RUN + "-unmasked-viewer", "lg-check-hostname"
 ROLE = {EXT: "lg-masked", ANA: "lg-unmasked"}
 users.get = lambda n: {"status": "active", "role": ROLE[n], "changed": 0} if n in ROLE else real_get(n)
 roles.perms = lambda r: {"view"} if r == "lg-masked" else {"view", "unmasked"} if r == "lg-unmasked" else real_perms(r)

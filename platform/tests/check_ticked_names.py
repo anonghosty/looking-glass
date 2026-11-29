@@ -12,18 +12,23 @@ Usage: tests/check_ticked_names.py"""
 import csv, io, json, os, re, sys, tempfile, time, zipfile
 from urllib.parse import quote
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-ticked-names")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import needs_db  # noqa: E402
 needs_db.require()
 import app as A  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 from flask import g  # noqa: E402
 
 fails, checks = [], 0
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 CVE_RX = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 ANALYST, MGMT, ADVISOR = {"view", "unmasked", "export", "malpedia"}, {"management"}, {"advisory"}
-MG = dict(role="management", user="lg-check-management")
-ADV = dict(role="advisor", user="lg-check-advisor")
+MG = dict(role="management", user=f"{RUN}-management")
+ADV = dict(role="advisor", user=f"{RUN}-advisor")
 
 
 def ok(label, cond, info=""):
@@ -33,7 +38,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-def call(path, perms, method="GET", body=None, role="analyst", user="lg-check-analyst", raw=False):
+def call(path, perms, method="GET", body=None, role="analyst", user=f"{RUN}-analyst", raw=False):
     with A.app.test_request_context(path, method=method, json=body):
         g.user = {"user": user, "role": role, "perms": set(perms), "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
@@ -48,7 +53,7 @@ book, F = A.COMBOS, A.FINDINGS
 saved = (book.path, book.data, book.loaded, F.path, F.mtime, F.data, F.people_of)
 book.path, book.data, book.loaded = os.path.join(tmp, "codes.json"), {}, True
 F.path, F.mtime, F.data = os.path.join(tmp, "findings.json"), None, {"seq": 0, "items": {}}
-F.people_of = lambda kind: [{"user": f"lg-check-{kind}", "name": f"Check {kind}", "role": kind}]
+F.people_of = lambda kind: [{"user": f"{RUN}-{kind}", "name": f"Check {kind}", "role": kind}]
 real_store = book.review_paths["store"]; book.review_paths["store"] = os.path.join(tmp, "review_searches")
 real_exports = book.export_paths["dir"]; book.export_paths["dir"] = os.path.join(tmp, "combo_exports")
 real_adv, real_org = A.ADVISORIES.dir, A.ORG.path
@@ -59,7 +64,7 @@ A.ATTACK.offline = None
 audit.add = lambda *a, **k: audited.append((a[0] if a else "", k.get("detail") or (a[2] if len(a) > 2 else "")))
 
 
-def search(code, user="lg-check-analyst"):
+def search(code, user=f"{RUN}-analyst"):
     st, j = call("/api/combos/search", ANALYST, "POST", {"code": code}, user=user)
     jid = j.get("id")
     for _ in range(600):
@@ -101,7 +106,7 @@ try:
        all(x.get("devices") and len(x["devices"]) == x["hosts"] and IP_RX.match(x["devices"][0]["ip"]) for x in inf + iss)
        and not any("ips" in x for x in inf + iss), f"{[(x['name'], x['hosts'], len(x.get('devices') or [])) for x in (inf + iss)[:4]]}")
     t_inf, t_iss = [x["name"] for x in inf[:1]], [x["name"] for x in iss[:2]]
-    body = {"codes": [], "infections": t_inf, "issues": t_iss, "title": "Ticked names", "to": "lg-check-management"}
+    body = {"codes": [], "infections": t_inf, "issues": t_iss, "title": "Ticked names", "to": f"{RUN}-management"}
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", dict(body, issues=t_iss + ["CVE-1999-0001-not-here"]))
     ok("a name these devices do not carry is refused", st == 400 and "Not on these devices" in d.get("error", ""), d.get("error", ""))
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", dict(body, infections=[], issues=[]))
@@ -133,7 +138,7 @@ try:
         got = (mg.get("kpis") or {}).get("records", (mg.get("kpis") or {}).get("events"))
         ok("…and the Executive portal, filtered by it, counts exactly the drill-down's records that day", st == 200 and got == n0,
            f"{got} in the portal · {n0} drilled on {day0}" if st == 200 else mg.get("error", ""))
-        st, mg2 = call(f"/api/mgmt/{plat}?code={dcode}&day={day0}", MGMT, role="management", user="lg-other-manager")
+        st, mg2 = call(f"/api/mgmt/{plat}?code={dcode}&day={day0}", MGMT, role="management", user=f"{RUN}-other-manager")
         got2 = (mg2.get("kpis") or {}).get("records", (mg2.get("kpis") or {}).get("events"))
         ok("…a manager outside the finding's channel gets nothing from that code", not got2, str(got2))
     # a review sent before the drill-down had figures of its own: opening its review page works them out, once
@@ -150,7 +155,7 @@ try:
     ok("…its new code joins its finding (its channel)", (F.get("1").get("review") or {}).get("drill_code") in (F.get("1").get("codes") or []))
     ok("…with no address anywhere, and no devices list", not IP_RX.search(json.dumps(fl))
        and not any(k in (f.get("review") or {}) for k in ("sent", "sent_infections", "sent_issues")))
-    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": "Add the CVEs to the report.", "to": "lg-check-advisor"}, **MG)
+    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": "Add the CVEs to the report.", "to": f"{RUN}-advisor"}, **MG)
     ok("approving the analyst's views works with names alone (recorded as the drilled-down decision)", st == 200 and d["finding"]["review"]["decision"] == "analyst", d.get("error", ""))
 
     print("The advisor's report carries the names and their devices")
@@ -203,16 +208,16 @@ try:
                with_inf and with_inf <= inf_ips and with_inf == {d["ip"] for d in devs3} & inf_ips, f"{len(with_inf)} devices on {net_i}")
 
     print("The analyst's view only: the report is about the devices behind what was ticked, alone")
-    A2 = "lg-check-analyst2"
+    A2 = f"{RUN}-analyst2"
     jid2, s2 = search(code, user=A2)
     pv2 = s2.get("preview") or {}
     small = sorted((pv2.get("issues") or []) + (pv2.get("infections") or []), key=lambda x: x["hosts"])
     pick = small[0]
     kind = "issues" if pick in (pv2.get("issues") or []) else "infections"
-    st, d = call(f"/api/combos/search/{jid2}/review", ANALYST, "POST", {"codes": [], kind: [pick["name"]], "title": "Only these", "to": "lg-check-management"}, user=A2)
+    st, d = call(f"/api/combos/search/{jid2}/review", ANALYST, "POST", {"codes": [], kind: [pick["name"]], "title": "Only these", "to": f"{RUN}-management"}, user=A2)
     fid2 = (d.get("finding") or "#").lstrip("#")
     ok("a second analyst sends one name", st == 200 and fid2, d.get("error", ""))
-    st, d = call(f"/api/findings/{fid2}/review-decision", MGMT, "POST", {"choice": "analyst", "text": "Only the critical ones.", "to": "lg-check-advisor"}, **MG)
+    st, d = call(f"/api/findings/{fid2}/review-decision", MGMT, "POST", {"choice": "analyst", "text": "Only the critical ones.", "to": f"{RUN}-advisor"}, **MG)
     ok("management chooses the analyst's view only", st == 200 and d["finding"]["review"]["decision"] == "analyst", d.get("error", ""))
     st, z = call(f"/review/{fid2}/report", ADVISOR, raw=True, **ADV)
     ok("the advisor gets its report", st == 200, str(z)[:150] if st != 200 else "")
@@ -232,7 +237,7 @@ try:
     st, fl = call("/api/findings", MGMT, **MG)
     ok("…management still sees no address", not IP_RX.search(json.dumps(fl)))
     print("The researcher's view after a drill-down: also only the drilled-down devices (decided from now on)")
-    A3 = "lg-check-analyst3"
+    A3 = f"{RUN}-analyst3"
     jid3, s3 = search(code, user=A3)
     pv3 = s3.get("preview") or {}
     # an issue or an infection, as the second analyst above: what the devices carry depends on the data (the GitHub
@@ -240,9 +245,9 @@ try:
     small3 = sorted((pv3.get("issues") or []) + (pv3.get("infections") or []), key=lambda x: x["hosts"])
     pick3 = small3[0]
     kind3 = "issues" if pick3 in (pv3.get("issues") or []) else "infections"
-    st, d = call(f"/api/combos/search/{jid3}/review", ANALYST, "POST", {"codes": [], kind3: [pick3["name"]], "title": "Drilled", "to": "lg-check-management"}, user=A3)
+    st, d = call(f"/api/combos/search/{jid3}/review", ANALYST, "POST", {"codes": [], kind3: [pick3["name"]], "title": "Drilled", "to": f"{RUN}-management"}, user=A3)
     fid3 = (d.get("finding") or "#").lstrip("#")
-    st, d = call(f"/api/findings/{fid3}/review-decision", MGMT, "POST", {"choice": "researcher", "text": "The researcher's view.", "to": "lg-check-advisor"}, **MG)
+    st, d = call(f"/api/findings/{fid3}/review-decision", MGMT, "POST", {"choice": "researcher", "text": "The researcher's view.", "to": f"{RUN}-advisor"}, **MG)
     ok("management chooses the researcher's view: marked as drilled down", st == 200 and d["finding"]["review"]["decision"] == "researcher"
        and d["finding"]["review"].get("drilled"), d.get("error", ""))
     st, z = call(f"/review/{fid3}/report", ADVISOR, raw=True, **ADV)
@@ -258,7 +263,7 @@ try:
         ok("…its report covers exactly the drilled-down devices, with nothing added", False, f"HTTP {st}")
 
     print("A researcher's code searched within the analyst's selection: only its devices")
-    st, d = call(f"/api/combos/search/{jid3}/acode", ANALYST, "POST", {"title": "Selection", "to": "lg-check-management"}, user=A3)
+    st, d = call(f"/api/combos/search/{jid3}/acode", ANALYST, "POST", {"title": "Selection", "to": f"{RUN}-management"}, user=A3)
     acode = d.get("code") or ""
     ok("the analyst makes an analyst code of a search's devices", st == 200 and acode.startswith("LG-A-"), d.get("error", ""))
     sel = {e.get("ip") for e in A.ACODES.records(A.COMBOS.get(acode))} if acode else set()
@@ -275,7 +280,7 @@ try:
     hosts = {e.get("ip") for e in (job or {}).get("inputs", [None, []])[1]}
     ok("…the search runs within it and finds only the selection's devices", st == 200 and j.get("within") == acode and hosts and hosts <= sel,
        f"{len(hosts)} found · {len(sel)} in the selection")
-    st, j2 = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user="lg-someone-else")
+    st, j2 = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user=f"{RUN}-someone-else")
     ok("…another analyst cannot search within a selection outside their channels", st == 404, j2.get("error", ""))
     st, j3 = call("/api/combos/search", ANALYST, "POST", {"code": acode, "within": acode}, user=A3)
     ok("…and an analyst code is never searched within another", st == 400)

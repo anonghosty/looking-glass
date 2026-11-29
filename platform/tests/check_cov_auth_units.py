@@ -12,12 +12,16 @@
   kept across a restart without old or broken rows) and the audit log (a write that fails is counted, then the gap is
   the first entry once it works; search, names and self-test entries)
 No database, no server, nothing of the installation touched. Run: .venv/bin/python tests/check_cov_auth_units.py"""
-import json, os, shutil, sys, tempfile, time
+import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("LG_QUIET", "1")
 import auth  # noqa: E402
 
 checks, fails = 0, []
+# the made-up accounts of the session and audit stores: reserved test names (lg-test-<number>-<letter>), made once per
+# run; the letter keeps each distinct and none a part of another (the audit search below looks for one by its name)
+_RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+GRACE, KWAME, AMA = _RUN + "-g", _RUN + "-k", _RUN + "-a"
 
 
 def ok(label, cond, info=""):
@@ -192,17 +196,17 @@ try:
     print("Accounts file")
     up = os.path.join(tmp, "users.json")
     U = auth.Users(up)
-    ok("no file yet: no accounts", U.all() == {} and U.get("grace") is None)
+    ok("no file yet: no accounts", U.all() == {} and U.get(GRACE) is None)
     with open(up, "w") as fh:
         fh.write("{not json")
     ok("a broken file: still no accounts, no error", U.all() == {})
-    U.set_password("grace", "Steady-Harbour-63!", role="analyst", status="pending")
-    g_ = U.get("grace")
+    U.set_password(GRACE, "Steady-Harbour-63!", role="analyst", status="pending")
+    g_ = U.get(GRACE)
     ok("set_password: a hash, the role and status given, the time the password was set",
        g_ and g_["role"] == "analyst" and g_["status"] == "pending" and g_.get("pw_set_at") and auth.check_password_hash(g_["hash"], "Steady-Harbour-63!"))
     ok("…the file is private (0600)", oct(os.stat(up).st_mode & 0o777) == "0o600")
-    U.set_password("kwame", "Another-Harbour-63!")
-    ok("…without a role: the lowest role, active", U.get("kwame")["role"] == auth.LOWEST_ROLE and U.get("kwame")["status"] == "active")
+    U.set_password(KWAME, "Another-Harbour-63!")
+    ok("…without a role: the lowest role, active", U.get(KWAME)["role"] == auth.LOWEST_ROLE and U.get(KWAME)["status"] == "active")
 
     print("Roles")
     rp = os.path.join(tmp, "roles.json")
@@ -224,37 +228,37 @@ try:
     print("Sessions")
     sp = os.path.join(tmp, "sessions.json")
     S = auth.Sessions(sp, idle=60, maximum=3600)
-    tok = S.create("grace", "192.0.2.5", "UA-1")
+    tok = S.create(GRACE, "192.0.2.5", "UA-1")
     s, why = S.check(tok, "192.0.2.5", "UA-1")
-    ok("a new session checks out, with its CSRF token", s and s["user"] == "grace" and s.get("csrf") and why is None)
+    ok("a new session checks out, with its CSRF token", s and s["user"] == GRACE and s.get("csrf") and why is None)
     ok("no token, or an unknown one: no session, no reason", S.check("", "x", "y") == (None, None) and S.check("nope", "x", "y") == (None, None))
     s, why = S.check(tok, "192.0.2.6", "UA-1")
     ok("used from another address: ended, with the reason", s is None and why[0] == "used from another address")
     ok("…and gone afterwards", S.check(tok, "192.0.2.5", "UA-1") == (None, None))
-    tok = S.create("grace", "192.0.2.5", "UA-1")
+    tok = S.create(GRACE, "192.0.2.5", "UA-1")
     ok("used from another browser: ended", S.check(tok, "192.0.2.5", "UA-2")[1][0] == "used from another browser")
-    tok = S.create("grace", "192.0.2.5", "UA-1")
+    tok = S.create(GRACE, "192.0.2.5", "UA-1")
     S.s[auth._h(tok)]["seen"] -= 120
     ok("idle longer than allowed: ended", S.check(tok, "192.0.2.5", "UA-1")[1][0] == "idle timeout")
-    tok = S.create("grace", "192.0.2.5", "UA-1")
+    tok = S.create(GRACE, "192.0.2.5", "UA-1")
     S.s[auth._h(tok)]["created"] -= 7200
     ok("older than the maximum: ended", S.check(tok, "192.0.2.5", "UA-1")[1][0] == "maximum age")
-    tok = S.create("grace", "192.0.2.5", "UA-1", persist=True)
+    tok = S.create(GRACE, "192.0.2.5", "UA-1", persist=True)
     S.s[auth._h(tok)]["seen"] -= 120
     ok("stay signed in: 5 days, not the idle setting", S.check(tok, "192.0.2.5", "UA-1")[0] is not None
        and S.limits({"persist": True}) == (auth.Sessions.PERSIST_MAX, auth.Sessions.PERSIST_MAX))
     new = S.rotate(auth._h(tok))
     ok("a new id: the old one stops working, the new one works",
-       new and S.check(tok, "192.0.2.5", "UA-1") == (None, None) and S.check(new, "192.0.2.5", "UA-1")[0]["user"] == "grace")
+       new and S.check(tok, "192.0.2.5", "UA-1") == (None, None) and S.check(new, "192.0.2.5", "UA-1")[0]["user"] == GRACE)
     ok("rotating an unknown session: nothing", S.rotate("no-such-key") is None)
     lst = S.list()
     ok("the list: short id, place, expiry; no token", len(lst) == 1 and len(lst[0]["id"]) == 16 and lst[0]["location"] == "Local network"
        and lst[0]["persist"] and lst[0]["expires"] > time.time())
-    ok("ending by the short id", S.end_id(lst[0]["id"])["user"] == "grace" and S.list() == [])
+    ok("ending by the short id", S.end_id(lst[0]["id"])["user"] == GRACE and S.list() == [])
     ok("ending an unknown short id: nothing", S.end_id("0123456789abcdef") is None)
-    t1, t2 = S.create("kwame", "192.0.2.5", "UA"), S.create("kwame", "192.0.2.5", "UA")
-    ok("ending every session of a person: their count", S.end_user("kwame") == 2 and S.end(token=t1) is None)
-    t3 = S.create("ama", "192.0.2.5", "UA")
+    t1, t2 = S.create(KWAME, "192.0.2.5", "UA"), S.create(KWAME, "192.0.2.5", "UA")
+    ok("ending every session of a person: their count", S.end_user(KWAME) == 2 and S.end(token=t1) is None)
+    t3 = S.create(AMA, "192.0.2.5", "UA")
     S.s[auth._h(t3)]["seen"] -= 3600
     S.prune()
     ok("pruning drops the expired sessions", S.list() == [])
@@ -316,7 +320,7 @@ try:
         json.dump({"since": 1000.0, "last": 1100.0, "count": 2, "error": "OSError: disk full"}, fh)
     Au = auth.Audit(ap)
     ok("a gap left before a restart is read back, the restart counted", Au.failing and Au.failing["count"] == 2 and Au.failing["restarts"] == 1)
-    Au.add("login", user="grace", ip="192.0.2.5", ua="UA")
+    Au.add("login", user=GRACE, ip="192.0.2.5", ua="UA")
     rows = Au.records()
     ok("the first entry after it is the gap itself, then the entry", [r["event"] for r in rows] == ["audit_write_failed", "login"]
        and "2 audit entries could not be written" in rows[0]["detail"] and "restarted 1 time" in rows[0]["detail"], str(rows[:1]))
@@ -326,26 +330,32 @@ try:
     def broken(rec):
         raise OSError(28, "No space left on device")
     Au.chain.append = broken
-    Au.add("logout", user="grace", ip="192.0.2.5", ua="UA")
-    Au.add("logout", user="grace", ip="192.0.2.5", ua="UA")
+    Au.add("logout", user=GRACE, ip="192.0.2.5", ua="UA")
+    Au.add("logout", user=GRACE, ip="192.0.2.5", ua="UA")
     ok("a write that fails: counted in memory and in the gap file", Au.failing["count"] == 2
        and json.load(open(os.path.join(tmp, "audit_write_failed.json")))["count"] == 2)
     Au.chain.append = real_append
     Au.add("login", user=auth.TEST_PREFIX + "x", ip="127.0.0.1", ua="UA")
-    Au.add("view", user="kwame", target="grace", ip="127.0.0.1", ua="LookingGlass-retest/1")
-    Au.add("view", user="ama", ip="203.0.113.5", ua="LookingGlass-retest/1")
+    Au.add("view", user=KWAME, target=GRACE, ip="127.0.0.1", ua="LookingGlass-retest/1")
+    # the retest's client from another address, by no person (every made-up name is a reserved test name, which is a
+    # self-test by itself): only the client name and the address decide here
+    Au.add("view", user="", ip="203.0.113.5", ua="LookingGlass-retest/1")
     rows = Au.records()
     ok("once it works: one gap entry for the 2 lost, then the new entries", [r["event"] for r in rows][2:4] == ["audit_write_failed", "login"]
        and "2 audit entries" in rows[2]["detail"] and "restarted" not in rows[2]["detail"])
     total, shown, hidden = Au.read(selftests=False)
-    ok("self-test entries (the reserved prefix, or the retest's client from this computer) hidden on request",
-       hidden == 2 and all(not (r.get("user") or "").startswith(auth.TEST_PREFIX) for r in shown), f"{hidden} {total}")
-    ok("…the retest's client name from another address is NOT a self-test", any(r["user"] == "ama" for r in shown))
-    total, shown, _ = Au.read(q="KWAME", label=lambda n: {"kwame": "Kwame Asante (kwame)"}.get(n, n))
-    ok("search ignores case; names are labelled 'Full Name (username)'", total == 1 and shown[0].get("user_label") == "Kwame Asante (kwame)"
+    # hidden: the lg-test-* login, the lg-selftest-* login and the lg-test-* view; the retest's client from this computer
+    # by no person is a self-test too (asked of is_selftest directly, as no entry above has it without a reserved name)
+    ok("self-test entries (the reserved prefixes, or the retest's client from this computer) hidden on request",
+       hidden == 3 and all(not (r.get("user") or "").startswith((auth.TEST_PREFIX, auth.CHECK_PREFIX)) for r in shown)
+       and auth.Audit.is_selftest({"event": "view", "user": "", "ip": "127.0.0.1", "ua": "LookingGlass-retest/1"}), f"{hidden} {total}")
+    ok("…the retest's client name from another address is NOT a self-test",
+       any(r["ip"] == "203.0.113.5" and r["ua"].startswith("LookingGlass-retest") for r in shown))
+    total, shown, _ = Au.read(q=KWAME.upper(), label=lambda n: {KWAME: f"Kwame Asante ({KWAME})"}.get(n, n))
+    ok("search ignores case; names are labelled 'Full Name (username)'", total == 1 and shown[0].get("user_label") == f"Kwame Asante ({KWAME})"
        and shown[0].get("selftest") is True, str(shown))
     total, shown, _ = Au.read(limit=1, offset=1)
-    ok("limit and offset: one row, the second newest", len(shown) == 1 and shown[0]["user"] == "kwame")
+    ok("limit and offset: one row, the second newest", len(shown) == 1 and shown[0]["user"] == KWAME)
     with open(ap, "a") as fh:
         fh.write("not json\n")
     ok("a line that is not JSON is skipped when reading", len(Au.records()) == len(rows))

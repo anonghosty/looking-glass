@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,8 @@ import tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tests"))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-masked-detail-intel-signout")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -66,13 +69,21 @@ import auth  # noqa: E402
 import madeup_days as M  # noqa: E402
 
 tmp = tempfile.mkdtemp(prefix="lg-check-masked-")
+# the made-up patterns (examplebot, c2-made-up.example) get codes when Intel gathered answers: an empty code book in
+# the temporary folder holds them, never the installation's data/combo_codes.json (and its place cache stays as it is)
+book = A.COMBOS                    # left on the temporary folder to the end (a code saved later never reaches data/)
+with book.lock:
+    book.path, book.data, book.loaded = os.path.join(tmp, "combo_codes.json"), {}, True
+A.geocoder.cache_path = os.path.join(tmp, "geocache.json")
 AU = A.AUTH
 users, roles, sessions, audit = AU["users"], AU["roles"], AU["sessions"], AU["audit"]
 saved = dict(get=users.get, perms=roles.perms, spath=sessions.path, s=dict(sessions.s), add=audit.add)
 sessions.path = os.path.join(tmp, "sessions.json")
 sessions.s.clear()
 audit.add = lambda *a, **k: None
-EXT, UA = auth.TEST_PREFIX + "masked-ext", "lg-check-masked"
+RUN = str(secrets.randbelow(10**9))          # made-up accounts: lg-test-<random number>, reserved (sign-up refuses them)
+EXT, UA = auth.CHECK_PREFIX + RUN, "lg-check-masked"
+RESEARCH = auth.CHECK_PREFIX + RUN + "-r"
 ROLE = {EXT: "lg-masked-ext"}
 users.get = lambda n: {"status": "active", "role": ROLE[n], "changed": 0} if n in ROLE else saved["get"](n)
 roles.perms = lambda r: {"view"} if r == "lg-masked-ext" else saved["perms"](r)
@@ -149,7 +160,7 @@ try:
 
     def call(path):
         with A.app.test_request_context(path, headers=H):
-            g.user = {"user": auth.TEST_PREFIX + "masked-research", "role": "researcher", "perms": rperms, "csrf": None}
+            g.user = {"user": RESEARCH, "role": "researcher", "perms": rperms, "csrf": None}
             ep = A.app.url_map.bind("localhost").match(path.split("?")[0])
             resp = A.app.view_functions[ep[0]](**ep[1])
             code = resp[1] if isinstance(resp, tuple) else resp.status_code

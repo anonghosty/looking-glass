@@ -46,8 +46,9 @@ run these steps in the Ubuntu window. On Ubuntu, run them in a terminal, as the 
      loaded (only AS numbers are sent, to PeeringDB and RIPEstat). Without them, demo mode shows every network as
      "Unlisted network" (the demo masking check then checks exactly that, instead of a network's alias); do it later
      with `platform/manage/asn_registry.py 7` or Settings → Identify networks.
-   - **Sign-up on the sign-in page:** *No* means only people an administrator invites (Admin → Users → Add a
-     person); the first administrator always signs up with the setup code either way.
+   - **Sign-up on the sign-in page:** *No* (the default, recommended) means only people an administrator invites
+     (Admin → Users → Add a person); *Yes* lets anyone who can reach the page ask for an account, which waits for
+     approval. The first administrator always signs up with the setup code either way.
    - **Passwords and keys you type** (the mailbox, MongoDB, tokens) cannot contain a single quote (`'`) or a line
      break, and no answer written to `.env` can contain `${`: the platform and the pipeline would read such a value
      differently. The installer says why as soon as you type one, before anything is installed, and asks again. If an

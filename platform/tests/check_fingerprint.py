@@ -23,6 +23,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-fingerprint")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ.setdefault("LG_QUIET", "1")
 
@@ -77,7 +80,7 @@ ok("signed out, the platform's other files do not exist (404)", not not_public, 
 pub = [p for p in sorted(auth.PUBLIC_STATIC) if seen[p][1] != 200]
 ok("…the sign-in pages' own files are served", not pub, pub)
 ok("path traversal still refused", seen["/static/../.env"][1] in (400, 404))
-key = open(os.path.join(HERE, "data", "automation.key")).read().strip() if os.path.exists(os.path.join(HERE, "data", "automation.key")) else ""
+key = open(os.path.join(PLAT, "data", "automation.key")).read().strip() if os.path.exists(os.path.join(PLAT, "data", "automation.key")) else ""
 if key:
     r = c.get("/static/js/app.js", environ_base=ENV, headers={"X-LG-Automation": key})
     tag = r.headers.get("ETag", "")

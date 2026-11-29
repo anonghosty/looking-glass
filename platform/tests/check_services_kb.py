@@ -23,6 +23,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-services-kb")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import logging  # noqa: E402
 logging.disable(logging.WARNING)
@@ -30,6 +33,10 @@ import app as A  # noqa: E402
 from flask import g  # noqa: E402
 import notes as N  # noqa: E402
 from report_map import sibling  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 
 fails, checks = [], 0
 
@@ -44,7 +51,7 @@ def ok(label, cond, info=""):
 
 def call(path, perms):
     with A.app.test_request_context(path):
-        g.user = {"user": "lg-selftest-services", "role": "x", "perms": set(perms), "csrf": None}
+        g.user = {"user": f"{RUN}-services", "role": "x", "perms": set(perms), "csrf": None}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0])
         r = A.app.view_functions[ep[0]](**ep[1])
         code = r[1] if isinstance(r, tuple) else r.status_code
@@ -146,8 +153,8 @@ ok("an unknown report gives 404", call("/api/kb/service?name=scan_nothing_here",
 print("5. Notes on a services report")
 with tempfile.TemporaryDirectory() as tmp:
     nb = N.Notes(os.path.join(tmp, "notes.json"), A.people)
-    nb.add("services", "scan_rdp", "Most RDP hosts here answer with the default certificate name.", "lg-selftest", "researcher")
-    nb.add("issues", "scan_rdp", "a note in another section", "lg-selftest", "researcher")
+    nb.add("services", "scan_rdp", "Most RDP hosts here answer with the default certificate name.", f"{RUN}-researcher", "researcher")
+    nb.add("issues", "scan_rdp", "a note in another section", f"{RUN}-researcher", "researcher")
     ok("a note is kept under the services report", [n["text"] for n in nb.list("services", "scan_rdp")] == ["Most RDP hosts here answer with the default certificate name."])
     ok("…apart from the other sections", len(nb.list("issues", "scan_rdp")) == 1 and not nb.list("infections", "scan_rdp"))
     ok("an unknown section falls back to infections (never a new section)", N._section("whatever") == "infections" and N._section("services") == "services")

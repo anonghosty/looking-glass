@@ -13,10 +13,27 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-management")   # every write lands in a temporary copy (also the working folder)
 import needs_db  # noqa: E402
 needs_db.require()
 import app as A  # noqa: E402
+import audit_chain  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+import tempfile  # noqa: E402
 from flask import g  # noqa: E402
+
+# the installation's data/ is never written: the executive report's "report_pdf" entries go to a temporary audit log,
+# copy seals (if any) to a temporary record, the place cache and the Malpedia misses list to the temporary folder
+_TMP = tempfile.mkdtemp(prefix="lg-mgmt-")
+_audit = A.AUTH["audit"]
+_audit.path = os.path.join(_TMP, "audit.log"); _audit.chain = audit_chain.Chain(_audit.path)
+_sealer = (getattr(A, "FEATURES", {}) or {}).get("insider", {}).get("sealer")
+if _sealer:
+    _sealer.path = os.path.join(_TMP, "copy_seals.jsonl")
+A.geocoder.cache_path, A._MISSES_PATH = os.path.join(_TMP, "geocache.json"), os.path.join(_TMP, "malpedia_names.json")
 
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 IPV6 = re.compile(r"\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b", re.I)
@@ -31,7 +48,8 @@ def ok(label, cond, info=""):
 
 A.store.get(A.replay_now()); A.svc["store"].get(A.replay_now())
 known_ips = {e["src_ip"] for e in A.store.get(A.replay_now()).events if e["src_ip"]} | {e["ip"] for e in A.svc["store"].get(A.replay_now()).events}
-MGMT = {"user": "lg-selftest-mgmt", "role": "management", "perms": {"management"}, "csrf": None}
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
+MGMT = {"user": f"{RUN}-management", "role": "management", "perms": {"management"}, "csrf": None}
 # the opaque references of the day's hosts, as the platforms give them (a sample is enough: each is unique to a host)
 known_refs = {A.host_refs.ref(ip) for ip in list(known_ips)[:500]}
 HOST_KEYS = {"ref", "refs", "src_ref", "ip_ref", "src_ip", "dst_ip", "ip", "ips", "hostname", "src_hostname"}
@@ -124,7 +142,7 @@ for label, args in (("services", {"platform": "services"}), ("communications, fi
     leaked = [x for x in set(IPV4.findall(text)) | set(IPV6.findall(text)) if x in known_ips]
     ok(f"executive report ({label}): no IP address in the CSVs", not leaked, ", ".join(leaked[:3]))
 for role, perms in (("analyst", {"view", "unmasked", "export", "malpedia"}), ("researcher", {"definitions", "networks"}), ("external", {"view"})):
-    r, code = call("/api/mgmt/comms", {}, {"user": "x", "role": role, "perms": perms, "csrf": None})
+    r, code = call("/api/mgmt/comms", {}, {"user": f"{RUN}-{role}", "role": role, "perms": perms, "csrf": None})
     ok(f"{role}: management portal refused", code == 403, str(code))
 # role rules, on a temporary copy of the roles file (the real one is never written)
 import shutil, tempfile  # noqa: E401,E402
@@ -139,5 +157,6 @@ roles.save({**roles.roles, "analyst": list(roles.roles.get("analyst", [])) + ["m
 ok("the management permission cannot be given to another role", "management" not in roles.roles.get("analyst", []) and "management" not in roles.roles.get("custom-x", []))
 ok("the management role keeps exactly the portal (no platforms, no unmasked lists)", roles.roles.get("management") == ["management"], str(roles.roles.get("management")))
 shutil.rmtree(tmpdir)
+shutil.rmtree(_TMP, ignore_errors=True)
 print(f"\n{'ALL PASSED' if not bad else f'{bad} FAILED'}")
 sys.exit(1 if bad else 0)

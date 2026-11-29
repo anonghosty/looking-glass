@@ -19,7 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("LG_QUIET", "1")
 from flask import Flask, g  # noqa: E402
 import management as M  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
 
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up manager's name: lg-test-<random>, once per run
 checks, fails = 0, []
 
 
@@ -70,7 +73,7 @@ try:
 
     @app.before_request
     def _me():
-        g.user = {"user": "cov-mgr"}
+        g.user = {"user": f"{RUN}-management"}
     ctx = {"AUTH": {"has_perm": lambda p: p in PERMS["p"], "audit": types.SimpleNamespace(add=lambda *a, **k: logged.append(a))},
            "public_demo": lambda: False, "data_dir": tmp, "mp_resolve": mp_resolve, "store": store, "svc_store": store,
            "issues_resolve": lambda names: {"CVE-2023-48795": {"name": "CVE-2023-48795", "kind": "cve", "found": True}},

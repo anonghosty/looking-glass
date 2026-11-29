@@ -10,8 +10,11 @@ temporary audit log (the real data/audit.log is never written by this check):
   archives on rotation, retention that removes old archives without breaking the chain, the old .1 copy adopted;
 * evidence: CSV (formula-safe) and the PDF report, each export logged.
 Run: .venv/bin/python tests/check_auditor_portal.py"""
-import gzip, io, json, os, re, shutil, sys, tempfile, time
+import gzip, io, json, os, re, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-auditor-portal")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -33,12 +36,24 @@ tmp = tempfile.mkdtemp(prefix="lg-auditor-")
 audit, roles, users, sessions = A.AUTH["audit"], A.AUTH["roles"], A.AUTH["users"], A.AUTH["sessions"]
 real_chain, real_path = audit.chain, audit.path
 audit.path = os.path.join(tmp, "audit.log"); audit.chain = audit_chain.Chain(audit.path)
+# the write-gap record too (auth.Audit: gap_path, failing): a gap read from the installation's own
+# data/audit_write_failed.json would be written into the temporary log and that real file removed (_clear_gap)
+real_gap = (audit.gap_path, audit.failing)
+audit.gap_path, audit.failing = os.path.join(tmp, "audit_write_failed.json"), None
 real_roles_path, real_roles = roles.path, dict(roles.roles)
 roles.path = os.path.join(tmp, "roles.json")
 real_get, real_perms = users.get, roles.perms
 AUD, UA = auth.TEST_PREFIX + "auditor", "lg-check-auditor"
 users.get = lambda n: {"status": "active", "role": "auditor", "changed": 0, "totp": "x"} if n == AUD else real_get(n)
 tokens = []
+# the sessions this check opens go to its temporary folder (2026-11-29: it wrote the installation's data/sessions.json)
+real_sessions = (sessions.path, dict(sessions.s))
+sessions.path = os.path.join(tmp, "sessions.json")
+sessions.s.clear()                                       # the installation's sessions are never saved with the check's
+# made-up people whose entries need not count as the platform's own (lg-test-<random number>, auth.CHECK_PREFIX:
+# the portal treats them as self-test entries), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+TYPIST, LATER, EDITOR = RUN + "-typist", RUN + "-later", RUN + "-editor"
 
 
 def client(user):
@@ -107,16 +122,19 @@ try:
 
     print("The log, by tab")
     now = time.time()
-    for e, u, tgt, ip in (("login", "grace", "", "41.66.1.2"), ("login_failed", "grace", "", "203.0.113.5"), ("login_failed", "x", "", "203.0.113.5"),
-                          ("login_locked", "x", "", "203.0.113.5"), ("user_role", "rachel", "daniel", "10.0.0.2"), ("settings_changed", "rachel", "", "10.0.0.2"),
-                          ("report_pdf", "daniel", "comms:hosts", "10.0.0.3"), ("finding_created", "daniel", "#1", "10.0.0.3"),
-                          ("kicked", "rachel", "daniel", "10.0.0.2"), ("login", AUD, "", "127.0.0.1"),
-                          ("detail_formula", "daniel", "", "10.0.0.3")):
+    # the people whose entries count as the platform's own (tabs, key figures, per address, the control checks): never
+    # lg-test-* (the portal treats those as self-test entries and hides them), so made-up names that are no real
+    # person's; written only into this check's temporary audit log (tmp) of its platform copy
+    for e, u, tgt, ip in (("login", "made-up-person", "", "41.66.1.2"), ("login_failed", "made-up-person", "", "203.0.113.5"), ("login_failed", "x", "", "203.0.113.5"),
+                          ("login_locked", "x", "", "203.0.113.5"), ("user_role", "made-up-admin", "made-up-analyst", "10.0.0.2"), ("settings_changed", "made-up-admin", "", "10.0.0.2"),
+                          ("report_pdf", "made-up-analyst", "comms:hosts", "10.0.0.3"), ("finding_created", "made-up-analyst", "#1", "10.0.0.3"),
+                          ("kicked", "made-up-admin", "made-up-analyst", "10.0.0.2"), ("login", AUD, "", "127.0.0.1"),
+                          ("detail_formula", "made-up-analyst", "", "10.0.0.3")):
         audit.add(e, user=u, target=tgt, detail="=1+1" if e == "detail_formula" else "x", ip=ip, ua="Mozilla/5.0 (Windows NT 10.0) Chrome/130")
     audit.add("login", user="lg-selftest-viewer", detail="self-test", ip="127.0.0.1", ua="LookingGlass-retest/1.0")
     # the self-test's client name sent from outside: anyone can send it, so the row stays visible (review 2026-11-13)
-    audit.add("login_failed", user="grace", detail="x", ip="203.0.113.9", ua="LookingGlass-retest/1.0")
-    ok("a self-test client name from outside is not a self-test", not audit.is_selftest({"user": "grace", "ip": "203.0.113.9", "ua": "LookingGlass-retest/1.0"})
+    audit.add("login_failed", user="", detail="x", ip="203.0.113.9", ua="LookingGlass-retest/1.0")     # no name typed
+    ok("a self-test client name from outside is not a self-test", not audit.is_selftest({"user": "", "ip": "203.0.113.9", "ua": "LookingGlass-retest/1.0"})
        and audit.is_selftest({"user": "x", "ip": "127.0.0.1", "ua": "LookingGlass-retest/1.0"})
        and audit.is_selftest({"user": "x", "ip": "::ffff:127.0.0.1", "ua": "LookingGlass-retest/1.0"}))
     day = time.strftime("%Y-%m-%d", time.gmtime())
@@ -243,7 +261,7 @@ try:
        and C["LG-06"]["view"] == {"tab": "auth", "alerts": True})
     ok("the overview says when the system started and how long it runs", o.get("started") and o.get("running_days") is not None)
     for i in range(3):                                   # three typing mistakes from another address: normal
-        audit.add("login_failed", user="grace", ip="10.0.0.40", ua="x")
+        audit.add("login_failed", user=TYPIST, ip="10.0.0.40", ua="x")
     ok("LG-10: the log is unbroken", "chain whole" in C["LG-10"]["evidence"] and o["integrity"]["ok"])
 
     print("Details read as sentences (the CSV keeps them as logged too)")
@@ -301,9 +319,9 @@ try:
 
     print("Retention: archives, not deletion")
     before = len(open(audit.path).read().splitlines())
-    auth_before = c.get(f"/api/audit/events?tab=auth&{P}", headers=H).json["total"]
+    all_before = c.get(f"/api/audit/events?tab=all&selftests=1&{P}", headers=H).json["total"]     # LATER is a test name
     audit.chain.rotate_bytes = 1                         # the next write rotates
-    audit.add("login", user="grace", ip="10.0.0.9", ua="x")
+    audit.add("login", user=LATER, ip="10.0.0.9", ua="x")
     arch = audit.chain.archives()
     ok("the full file went to the archive, compressed (owner only)", len(arch) == 1 and arch[0].endswith(".log.gz")
        and oct(os.stat(arch[0]).st_mode & 0o777) == "0o600" and gzip.open(arch[0], "rt").read().count("\n") == before)
@@ -311,7 +329,8 @@ try:
     v = audit.chain.verify()
     ok("the chain goes on across the archive (the new file starts with the rotation entry)",
        v["ok"] and v["entries"] == before + 2 and v["archives"] == 1, json.dumps({k: v[k] for k in ("ok", "entries", "archives")}))
-    ok("the portal still reads the archived entries (the archived ones + 1 new)", c.get(f"/api/audit/events?tab=auth&{P}", headers=H).json["total"] == auth_before + 1)
+    ok("the portal still reads the archived entries (the archived ones + the rotation entry + 1 new)",
+       c.get(f"/api/audit/events?tab=all&selftests=1&{P}", headers=H).json["total"] == all_before + 2)
     audit.chain.retention_days = 0                       # everything archived is past the retention
     audit.chain.record_retention_setting()               # as the restart that applies a new setting records it
     audit.chain.prune(now=time.time() + 10)
@@ -319,7 +338,7 @@ try:
     v = audit.chain.verify()
     ok("…and the chain still checks out from the removed archive's last link", v["ok"] and v["removed_archives"] == 1, json.dumps(v.get("break")))
     ok("…the removal is waiting to be recorded in the chain with the next entry", v["removals_pending"] == 1 and v["removals_recorded"] == 0)
-    audit.add("login", user="grace", ip="10.0.0.9", ua="x")
+    audit.add("login", user=LATER, ip="10.0.0.9", ua="x")
     lines_now = [json.loads(x) for x in open(audit.path).read().splitlines()]
     rm = [x for x in lines_now if x["event"] == "audit_archive_removed"]
     note = audit.chain.removed()[-1]
@@ -328,7 +347,7 @@ try:
        and rm[0]["removed"]["entries"] == before and lines_now[-1]["event"] == "login", json.dumps(rm[:1])[:200])
     v = audit.chain.verify()
     ok("…and the check counts it as recorded", v["ok"] and v["removals_recorded"] == 1 and v["removals_pending"] == 0, json.dumps(v.get("break")))
-    audit.add("login", user="grace", ip="10.0.0.9", ua="x")
+    audit.add("login", user=LATER, ip="10.0.0.9", ua="x")
     ok("…once only", sum(1 for x in open(audit.path).read().splitlines() if '"audit_archive_removed"' in x) == 1)
     rj, rc = os.path.join(audit.chain.dir, "removed.jsonl"), os.path.join(audit.chain.dir, "removed.recorded")
     saved_rj, saved_rc = open(rj).read(), open(rc).read()
@@ -348,7 +367,7 @@ try:
         f.write(json.dumps({"t": 1.0, "event": "login", "user": "old"}) + "\n")
     ch = audit_chain.Chain(os.path.join(old_dir, "audit.log"))
     ok("an older version's audit.log.1 is adopted as the first archive", len(ch.archives()) == 1 and not os.path.exists(os.path.join(old_dir, "audit.log.1")))
-    ch.append({"t": 2.0, "event": "login", "user": "new"})
+    ch.append({"t": 2.0, "event": "login", "user": RUN + "-new"})
     v = ch.verify()
     ok("…entries from before the chain are counted, the chain starts after them", v["ok"] and v["before_chain"] == 1 and v["chained"] == 1)
 
@@ -358,7 +377,7 @@ try:
         for i in range(5):
             f.write(json.dumps({"t": 10.0 + i, "event": "login", "user": f"old{i}"}) + "\n")
     sc = audit_chain.Chain(os.path.join(sd, "audit.log"))
-    sc.append({"t": 20.0, "event": "login", "user": "first-chained"})
+    sc.append({"t": 20.0, "event": "login", "user": RUN + "-first-chained"})
     s = sc.seal()
     ok("the older entries are sealed once: count, SHA-256, time span", s and s["entries"] == 5 and len(s["sha256"]) == 64 and s["first"] == 10.0)
     ok("…not twice", sc.seal() is None)
@@ -381,7 +400,7 @@ try:
     audit_chain.time.gmtime = lambda t=None: real_gmtime(held if t is None else t)
     try:
         for i in range(8):
-            ac.append({"t": time.time(), "event": "login", "user": f"u{i}"})
+            ac.append({"t": time.time(), "event": "login", "user": f"{RUN}-u{i}"})
     finally:
         audit_chain.time.gmtime = real_gmtime
     names = [os.path.basename(p) for p in ac.archives()]
@@ -391,7 +410,7 @@ try:
        v["ok"] and v["entries"] == 17 and len(names) == 8 and len(set(names)) == 8, f"{v['entries']} entries · " + ", ".join(names[:3]))
     last_user = lambda p: json.loads([x for x in gzip.open(p, "rt").read().splitlines() if x][-1])["user"]
     ok("…the extra archives get a counter and stay in order",
-       any("_02.log.gz" in n for n in names) and [last_user(p) for p in ac.archives()[1:]] == [f"u{i}" for i in range(7)])
+       any("_02.log.gz" in n for n in names) and [last_user(p) for p in ac.archives()[1:]] == [f"{RUN}-u{i}" for i in range(7)])
     ok("the retention setting is recorded in the chain", v["retention_history"] and v["retention_history"][-1]["days"] == 400)
     ac.rotate_bytes = 5_000_000
     first = ac.archives()[0]                             # an archive seconds old, far inside the 400-day retention
@@ -406,7 +425,7 @@ try:
     v = ac.verify()
     ok("an archive deleted inside its retention, with a hand-written note: the chain is NOT reported whole",
        not v["ok"] and "before their retention ended" in v["break"]["what"] and v["removals"][0]["early"], json.dumps(v.get("break")))
-    ac.append({"t": time.time(), "event": "login", "user": "next"})
+    ac.append({"t": time.time(), "event": "login", "user": RUN + "-next"})
     rec = [json.loads(x) for x in open(ac.path).read().splitlines() if "audit_archive_" in x]
     ok("…and Looking Glass records it as an alert, not as a normal removal",
        len(rec) == 1 and rec[0]["event"] == "audit_archive_deleted_early" and "BEFORE its retention ended" in rec[0]["detail"]
@@ -452,11 +471,11 @@ try:
     gd = os.path.join(tmp, "genuine"); os.makedirs(gd)
     gc = audit_chain.Chain(os.path.join(gd, "audit.log")); gc.rotate_bytes = 1
     for i in range(3):                                   # in time order, as real use writes them
-        gc.append({"t": time.time() - 500 * 86400 + i, "event": "login", "user": f"old{i}"})
+        gc.append({"t": time.time() - 500 * 86400 + i, "event": "login", "user": f"{RUN}-old{i}"})
     gc.rotate_bytes = 5_000_000
     gc.record_retention_setting()                        # a later start-up records the 400-day setting
     gc.prune()
-    gc.append({"t": time.time(), "event": "login", "user": "today"})
+    gc.append({"t": time.time(), "event": "login", "user": RUN + "-today"})
     gv, goff = gc.verify(), alone(gd)
     ok("a genuine clean-up (500-day-old entries, 400-day setting) passes, in the portal and the standalone verifier",
        gv["ok"] and goff["ok"] and gv["removals"] and not any(x["early"] for x in gv["removals"]),
@@ -472,7 +491,7 @@ try:
     fd = os.path.join(tmp, "attack2"); os.makedirs(fd)
     fc = audit_chain.Chain(os.path.join(fd, "audit.log")); fc.rotate_bytes = 1
     for i in range(4):
-        fc.append({"t": time.time(), "event": "login", "user": f"f{i}"})
+        fc.append({"t": time.time(), "event": "login", "user": f"{RUN}-f{i}"})
     fc.rotate_bytes = 5_000_000
     first = fc.archives()[0]
     lines0 = [x for x in gzip.open(first, "rt").read().splitlines() if x]
@@ -569,7 +588,7 @@ try:
         for i in range(3):
             f.write(json.dumps({"t": 10.0 + i, "event": "login", "user": f"pre{i}"}) + "\n")
     sc2 = audit_chain.Chain(os.path.join(sd2, "audit.log"))
-    sc2.append({"t": 20.0, "event": "login", "user": "first-chained"})
+    sc2.append({"t": 20.0, "event": "login", "user": RUN + "-first-chained"})
     s2 = sc2.seal()
     sc2.append({"t": 21.0, "event": "audit_sealed", "user": "Looking Glass",
                 "detail": f"{s2['entries']} entries written before the chain sealed · SHA-256 {s2['sha256']}"})
@@ -601,7 +620,7 @@ try:
     ok("…the standalone verifier too", not alone(md)["ok"])
 
     print("Evidence exports")
-    audit.add("definition_saved", user="daniel", detail="=1+1", ip="10.0.0.3", ua="x")   # a value a spreadsheet would run
+    audit.add("definition_saved", user=EDITOR, detail="=1+1", ip="10.0.0.3", ua="x")   # a value a spreadsheet would run
     r = c.get(f"/api/audit/export.csv?tab=all&{P}", headers=H)
     body = r.get_data(as_text=True)
     ok("CSV for the period", r.status_code == 200 and body.lstrip("﻿").startswith("time_utc,tab,event,by") and "attachment" in r.headers.get("Content-Disposition", ""))
@@ -775,8 +794,10 @@ finally:
     users.get, roles.perms = real_get, real_perms
     roles.path, roles.roles = real_roles_path, real_roles
     audit.chain, audit.path = real_chain, real_path
+    audit.gap_path, audit.failing = real_gap
     for t in tokens:
         sessions.end(token=t)
+    sessions.path = real_sessions[0]; sessions.s.clear(); sessions.s.update(real_sessions[1])
     shutil.rmtree(tmp, ignore_errors=True)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

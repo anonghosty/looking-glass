@@ -22,6 +22,7 @@ LG_FIX_SRC=<folder> runs the checks against another copy of the platform's modul
 fail there). Run: .venv/bin/python tests/check_fix_b01.py"""
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -32,7 +33,12 @@ sys.path.insert(0, os.path.abspath(SRC_DIR))
 os.environ.setdefault("LG_QUIET", "1")
 from flask import Flask, g  # noqa: E402
 
+import auth  # noqa: E402
+
 checks, fails = 0, []
+# this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+ANN, RACHEL, ADA, MGR = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-advisor", f"{RUN}-manager"
 
 
 def ok(label, cond, info=""):
@@ -125,14 +131,14 @@ class Findings:
     asked_of = None
 
     def of_code(self, c):
-        return ({"id": "7", "participants": ["rachel"], "title": "a finding", "text": "", "status": "analyst", "user": "rachel"}
+        return ({"id": "7", "participants": [RACHEL], "title": "a finding", "text": "", "status": "analyst", "user": RACHEL}
                 if c == SRC else None)
 
     def sees(self, f, user, admin, strict=False):
         return admin or user in (f.get("participants") or [])
 
     def recipient(self, kind, to):
-        return "rachel", ""
+        return RACHEL, ""
 
     def create_analyst(self, *a, **k):
         return {"id": "9"}
@@ -180,7 +186,7 @@ book.put(MC, {"kind": "a", "platform": "comms", "day": DAYS[-1], "days": DAYS, "
 with open(os.path.join(api.paths["ids"], f"{MC}.json"), "w") as fh:
     json.dump(sorted(e["id"] for d in DAYS for e in EVS[d]), fh)
 Day.peak = Day.alive = 0
-st, v = call(app, f"/api/intel/acode/{MC}", "rachel", "researcher", ["definitions"])
+st, v = call(app, f"/api/intel/acode/{MC}", RACHEL, "researcher", ["definitions"])
 ok("the page opens with every record of its four days", st == 200 and v.get("records") == 12, f"{st} {v.get('records')} {v.get('exception', '')}")
 ok("…at most one day held at any moment (was: all of them)", Day.peak <= 1, f"{Day.peak} days held at once")
 ok("…and the days were read for the records and the across loop", st == 200 and (v.get("names") or [{}])[0].get("devices") == 12, str(v.get("names"))[:200])
@@ -188,27 +194,27 @@ ok("…and the days were read for the records and the across loop", st == 200 an
 print("1-2 The selection's label holds a destination's address and name back")
 for kind_val, secret in (("dst_ip=198.51.100.7&infection=examplebot", "198.51.100.7"), ("dst_hostname=shop.example.gh", "shop.example.gh"),
                          ("dst_ref=h-1234abcd", "h-1234abcd")):
-    st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-                 {"platform": "comms", "kind": "filters", "value": kind_val, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel"})
+    st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+                 {"platform": "comms", "kind": "filters", "value": kind_val, "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL})
     lab = d.get("label", "")
     stored = (book.get(d.get("code", "")) or {}).get("label", "")
     ok(f"{secret}: not in the label researchers read, nor in the code book", st == 200 and secret not in lab and secret not in stored
        and "1 destination (address held back)" in lab, f"{st} {lab!r}")
 
 print("1-8 An unknown selection kind: refused with a reason, not a server error")
-st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-             {"platform": "comms", "kind": "nonsense", "value": "x", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel"})
+st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+             {"platform": "comms", "kind": "nonsense", "value": "x", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL})
 ok("400 with words (was: a 500)", st == 400 and "not known" in d.get("error", ""), f"{st} {d}")
-st, d = call(app, "/api/analyst-codes", "ann", "analyst", ["unmasked", "export"], "POST",
-             {"platform": "comms", "kind": "infection", "value": "examplebot", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": "rachel"})
+st, d = call(app, "/api/analyst-codes", ANN, "analyst", ["unmasked", "export"], "POST",
+             {"platform": "comms", "kind": "infection", "value": "examplebot", "at": f"{DAYS[0]}T10:00:00Z", "title": "t", "to": RACHEL})
 ok("…a known kind still makes its code", st == 200 and d.get("code", "").startswith("LG-A-"), f"{st} {d}")
 
 print("1-9 A CVE ticked on an analyst code's page: the 12-hour session rule")
 FRESH[0] = False
-st, d = call(app, f"/api/intel/acode/{SRC}/issue", "rachel", "researcher", ["definitions"], "POST", {"name": "CVE-2023-48795"})
+st, d = call(app, f"/api/intel/acode/{SRC}/issue", RACHEL, "researcher", ["definitions"], "POST", {"name": "CVE-2023-48795"})
 ok("a session older than 12 hours: refused, sign in again", st == 403 and "Sign in again" in d.get("error", ""), f"{st} {d}")
 FRESH[0] = True
-st, d = call(app, f"/api/intel/acode/{SRC}/issue", "rachel", "researcher", ["definitions"], "POST", {"name": "CVE-2023-48795"})
+st, d = call(app, f"/api/intel/acode/{SRC}/issue", RACHEL, "researcher", ["definitions"], "POST", {"name": "CVE-2023-48795"})
 ok("…a fresh session goes on as before (no services devices here: 409)", st == 409, f"{st} {d}")
 
 # ====================================================================== advisories (1-3, 1-4)
@@ -239,18 +245,18 @@ class AdvFindings:
 
 
 def finding(fid, closing_kind):
-    return {"id": fid, "kind": "", "status": "closed", "title": "A finding", "network": "", "codes": [], "participants": ["ada"],
+    return {"id": fid, "kind": "", "status": "closed", "title": "A finding", "network": "", "codes": [], "participants": [ADA],
             "review": {"decision": "both"},
-            "history": [{"status": "advisor", "kind": "status", "user": "mgr", "at": T0},
-                        {"status": "closed", "kind": closing_kind, "user": "ada" if closing_kind == "advisory_sent" else "mgr", "at": T0 + 60}]}
+            "history": [{"status": "advisor", "kind": "status", "user": MGR, "at": T0},
+                        {"status": "closed", "kind": closing_kind, "user": ADA if closing_kind == "advisory_sent" else MGR, "at": T0 + 60}]}
 
 
 def sent_advisory(ref, fid):
     return {"finding": fid, "network": "", "ref": ref, "rev": 1, "subject": "S", "description": "d", "actions": "a",
-            "recipients": ["Org A"], "tlp": "TLP:AMBER", "status": "sent", "created": T0, "updated": T0, "by": "ada",
-            "sends": [{"to": ["Org A"], "at": T0, "by": "ada", "report": {"n": 1, "name": "r.zip", "size": 3}}],
-            "reports": [{"n": 1, "name": "r.zip", "at": T0, "by": "ada", "size": 3}],
-            "history": [{"at": T0, "user": "ada", "what": "created"}]}
+            "recipients": ["Org A"], "tlp": "TLP:AMBER", "status": "sent", "created": T0, "updated": T0, "by": ADA,
+            "sends": [{"to": ["Org A"], "at": T0, "by": ADA, "report": {"n": 1, "name": "r.zip", "size": 3}}],
+            "reports": [{"n": 1, "name": "r.zip", "at": T0, "by": ADA, "size": 3}],
+            "history": [{"at": T0, "user": ADA, "what": "created"}]}
 
 
 def adv_ctx(base, F, book_):
@@ -272,15 +278,15 @@ for ref, fid in (("ADV-2026-001", "5"), ("ADV-2026-002", "6")):
         json.dump(sent_advisory(ref, fid), fh)
 aapp = Flask("advisory_b01")
 advisory.install(aapp, adv_ctx(atmp, AF, type("B", (), {})()))
-st, d = call(aapp, "/api/advisory/5/send", "ada", "advisor", ["advisory"], "POST", {"network": "", "recipients": "Team B"})
+st, d = call(aapp, "/api/advisory/5/send", ADA, "advisor", ["advisory"], "POST", {"network": "", "recipients": "Team B"})
 with open(os.path.join(atmp, "data", "advisories", "ADV-2026-001.json")) as fh:
     a1 = json.load(fh)
 ok("sent on to Team B (was: 409, the finding closed)", st == 200 and len(a1.get("sends") or []) == 2 and a1["sends"][-1]["to"] == ["Team B"],
    f"{st} {d}")
 ok("…with the same file, and the finding stays closed", st == 200 and a1["sends"][-1]["report"]["n"] == 1 and AF.items["5"]["status"] == "closed")
-st, d = call(aapp, "/api/advisory/6/send", "ada", "advisor", ["advisory"], "POST", {"network": "", "recipients": "Team B"})
+st, d = call(aapp, "/api/advisory/6/send", ADA, "advisor", ["advisory"], "POST", {"network": "", "recipients": "Team B"})
 ok("a finding closed by management: still refused", st == 409 and "closed" in d.get("error", ""), f"{st} {d}")
-st, d = call(aapp, "/api/advisory/5/net", "ada", "advisor", ["advisory"], "POST", {"network": "", "subject": "changed"})
+st, d = call(aapp, "/api/advisory/5/net", ADA, "advisor", ["advisory"], "POST", {"network": "", "subject": "changed"})
 ok("…and the closed finding's advisory is still not changed", st == 409, f"{st} {d}")
 
 print("1-4 The kept-search cache of the advisories stays small")

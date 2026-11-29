@@ -13,6 +13,7 @@ findings, days and devices (documentation addresses only).
 - the addresses: only for roles that see them; an advisor only after management approved; nobody signed in: 403
 No database needed. Run: .venv/bin/python tests/check_cov_finding_watch.py"""
 import os
+import secrets
 import sys
 import time
 from datetime import datetime, timezone
@@ -22,7 +23,10 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g  # noqa: E402
 
+import auth  # noqa: E402
 import finding_watch as FW  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
 
 checks, fails = 0, []
 
@@ -274,7 +278,7 @@ def _who():
 
 WHO = {"user": ""}
 ok("nobody signed in: 403", c.get("/api/findings/watch").status_code == 403)
-WHO["user"] = "made-up-external"
+WHO["user"] = f"{RUN}-external"
 ok("an account outside the team: 403", c.get("/api/findings/watch").status_code == 403)
 PERMS.update({"definitions"})
 j = c.get("/api/findings/watch").get_json()

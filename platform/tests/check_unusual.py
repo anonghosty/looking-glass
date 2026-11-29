@@ -12,14 +12,18 @@ DB-free. Run from the platform's folder: .venv/bin/python tests/check_unusual.py
 """
 import json
 import os
+import secrets
 import sys
 import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+import auth  # noqa: E402
 import unusual  # noqa: E402
 import unusual_detect as pd  # noqa: E402
+
+PERSON = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-person"   # this run's made-up viewer (PERMS set its role)
 
 checks, fails = 0, []
 
@@ -173,7 +177,7 @@ app = Flask(__name__)
 
 @app.before_request
 def _who():
-    g.user = {"user": "lgpt-person"}
+    g.user = {"user": PERSON}
 
 
 unusual.install(app, {"base_dir": base, "has_perm": lambda p: p in PERMS["p"], "csrf_ok": lambda: CSRF["ok"],

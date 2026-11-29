@@ -58,6 +58,11 @@ from services_intel import ISSUE, SINK        # a services code's part "the host
 CODE_RX = re.compile(r"^LG-[CX]-[0-9A-F]{8}$")          # the researchers' codes (this module)
 ANY_RX = re.compile(r"^LG-[CXAB]-[0-9A-F]{8}$")         # and the analysts' (acodes.py) and decoded beacons (beacon_findings.py)
 SEARCH_ID = re.compile(r"[0-9a-f]{16}")                 # a Combinations page search (a review's report is review<N>)
+# codes an earlier check recorded for its own made-up family ("examplebot", c2-made-up.example) when the suite ran on
+# an installation (2026-11-29): harmless, but not a real pattern. A look-up answers them like an unknown code, only
+# when the stored entry is that made-up family (a real pattern with the same code elsewhere still resolves); they are
+# not deleted from anyone's file.
+CHECKS_OWN_CODES = frozenset({"LG-C-A4C4B945", "LG-C-CC1E2859", "LG-X-C8983F58", "LG-X-37CB63D7"})
 MAX_DAYS = 31                 # one history search reads at most this many days
 KEEP_CODES = 20000            # codes kept in data/combo_codes.json (the least recently shown go first)
 JOB_TTL = 3600                # a finished search can be downloaded for an hour
@@ -182,6 +187,8 @@ class CodeBook:
         with self.lock:
             self._load()
             e = self.data.get(code)
+            if e and code in CHECKS_OWN_CODES and "examplebot" in json.dumps(e).lower():
+                return None                     # a check's own made-up entry: answered like an unknown code
             return dict(e, code=code) if e else None
 
     def put(self, code, entry):

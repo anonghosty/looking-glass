@@ -38,6 +38,11 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import executive_pdf as EXP  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up manager's name: lg-test-<random>, once per run
+MANAGER = f"{RUN}-management"
 
 sys.path.insert(0, HERE)
 import test_tools  # noqa: E402
@@ -247,14 +252,14 @@ try:
 
     @app.before_request
     def _me():
-        g.user = {"user": "mgr"}
+        g.user = {"user": MANAGER}
     reg_ = types.SimpleNamespace(company=lambda asn, d: f"Example Net {asn}", all=lambda: {"64500": {"type": "isp"}})
     ctx = {"AUTH": {"has_perm": lambda p: p == "management", "audit": types.SimpleNamespace(add=lambda *a, **k: None)},
            "public_demo": lambda: False, "data_dir": tmp, "store": Store(), "svc_store": Store(), "asn_registry": reg_,
            "type_labels": lambda: {"isp": "Telco / ISP", "unknown": "Unknown"}, "registry": types.SimpleNamespace(get=lambda: []),
            "read_names": lambda: {}, "knowledge_base": lambda: {}, "replay_now": lambda: DAY, "mp_resolve": lambda n: [{"name": n}],
            "issues_resolve": lambda names: {}, "scope_text": lambda: "Made-up constituency", "country": lambda: "ZZ",
-           "user": lambda: {"user": "mgr"}, "sources_text": [], "build_pdf": lambda spec: b"%PDF-fallback"}
+           "user": lambda: {"user": MANAGER}, "sources_text": [], "build_pdf": lambda spec: b"%PDF-fallback"}
     M.register(app, ctx)
     c = app.test_client()
     r = c.get("/api/mgmt/comms")

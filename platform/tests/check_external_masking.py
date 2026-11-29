@@ -22,6 +22,9 @@ import sys
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-external-masking")   # before the platform is imported: every write lands in a copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
@@ -176,7 +179,7 @@ def platform_fixture(A):
             ref += " ".join(str(s.get("label", "")) for s in (r.get() or []))
         except Exception:                                   # noqa: BLE001 (no reports database here, as on GitHub)
             pass
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "service_reports.json")
+    p = os.path.join(PLAT, "data", "service_reports.json")
     ref += open(p, encoding="utf-8").read() if os.path.exists(p) else ""
     names = [n for n in names if not re.search(r"(?<![\w])" + re.escape(n) + r"(?![\w])", ref, re.I)]
     # the replay position, after the slow parts (the replay clock runs on): the made-up records end just before it
@@ -258,6 +261,9 @@ def platform_fixture(A):
 
 import external_access as X  # noqa: E402
 import auth  # noqa: E402
+import secrets  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 
 print("1. Who is external")
 ok("the built-in external role is exactly 'view' and counts as external", auth.FIXED_ROLES["external"] == ["view"]
@@ -277,7 +283,7 @@ import app as A  # noqa: E402
 
 users, roles, sessions = A.AUTH["users"], A.AUTH["roles"], A.AUTH["sessions"]
 real_get, real_perms = users.get, roles.perms
-EXT, ANA, UA = auth.TEST_PREFIX + "external-audit", auth.TEST_PREFIX + "analyst-audit", "lg-check-external"
+EXT, ANA, UA = f"{RUN}-external-audit", f"{RUN}-analyst-audit", "lg-check-external"
 ROLE = {EXT: "lg-ext-audit", ANA: "lg-ana-audit"}
 PERMS = {"lg-ext-audit": {"view"}, "lg-ana-audit": {"view", "unmasked", "export", "malpedia"}}
 users.get = lambda n: {"status": "active", "role": ROLE[n], "changed": 0} if n in ROLE else real_get(n)
@@ -358,7 +364,7 @@ try:
     def icall(path, perms, role, body=None, method=None):
         method = method or ("POST" if body is not None else "GET")
         with fapp.test_request_context(path, method=method, json=body):
-            g.user = {"user": "lg-check", "role": role, "perms": set(perms)}
+            g.user = {"user": f"{RUN}-{role}", "role": role, "perms": set(perms)}
             ep = fapp.url_map.bind("localhost").match(path.split("?")[0], method=method)
             r = fapp.view_functions[ep[0]](**ep[1])
             code = r[1] if isinstance(r, tuple) else (200 if isinstance(r, str) else r.status_code)

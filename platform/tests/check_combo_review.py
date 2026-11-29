@@ -15,7 +15,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import needs_db  # noqa: E402
 needs_db.require()
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-combo-review")   # before app is imported: every write lands in a temporary copy
 import app as A  # noqa: E402
+import auth  # noqa: E402
+import secrets  # noqa: E402
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 from flask import g  # noqa: E402
 
 fails, checks = [], 0
@@ -30,7 +35,7 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-def call(path, perms, method="GET", body=None, role="analyst", user="lg-check-analyst", raw=False):
+def call(path, perms, method="GET", body=None, role="analyst", user=f"{RUN}-analyst", raw=False):
     with A.app.test_request_context(path, method=method, json=body):
         g.user = {"user": user, "role": role, "perms": set(perms), "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
@@ -45,14 +50,20 @@ book, F = A.COMBOS, A.FINDINGS
 saved = (book.path, book.data, book.loaded, F.path, F.mtime, F.data, F.people_of)
 book.path, book.data, book.loaded = os.path.join(tmp, "codes.json"), {}, True
 F.path, F.mtime, F.data = os.path.join(tmp, "findings.json"), None, {"seq": 0, "items": {}}
-F.people_of = lambda kind: [{"user": f"lg-check-{kind}", "name": f"Check {kind}", "role": kind}]
+F.people_of = lambda kind: [{"user": f"{RUN}-{kind}", "name": f"Check {kind}", "role": kind}]
 real_store = book.review_paths["store"]; book.review_paths["store"] = os.path.join(tmp, "review_searches")
 # downloads too: the check's review<N> files never touch the installation's data/combo_exports (real reviews use the
 # same names), so there is nothing to delete there afterwards
 real_exports = book.export_paths["dir"]; book.export_paths["dir"] = os.path.join(tmp, "combo_exports")
 real_adv, real_org = A.ADVISORIES.dir, A.ORG.path
 A.ADVISORIES.dir, A.ORG.path = os.path.join(tmp, "advisories"), os.path.join(tmp, "organisation.json")
-audit = A.AUTH["audit"]; real_add = audit.add; audited = []
+# the analyst codes this check makes keep their records in data/acodes/<code>.json (acodes.py, paths["ids"]): in the
+# temporary folder, so no analyst code of the check exists on the installation afterwards; the place cache and the
+# Malpedia misses list (data/geocache.json, data/malpedia_names.json) are written to the temporary folder too
+real_ids = A.ACODES.paths["ids"]; A.ACODES.paths["ids"] = os.path.join(tmp, "acodes")
+real_geo, real_misses = A.geocoder.cache_path, A._MISSES_PATH
+A.geocoder.cache_path, A._MISSES_PATH = os.path.join(tmp, "geocache.json"), os.path.join(tmp, "malpedia_names.json")
+audit =A.AUTH["audit"]; real_add = audit.add; audited = []
 # this check is about report views, cases and advisories, not ATT&CK: without the ATT&CK copy an advisory carries no
 # ATT&CK section, so its suggested mappings do not hold up generating (that gate: tests/check_advisory_attack.py)
 A.ATTACK.offline = None
@@ -60,7 +71,7 @@ audit.add = lambda *a, **k: audited.append(a[0] if a else "")
 jids = []
 
 
-def search(code, user="lg-check-analyst"):
+def search(code, user=f"{RUN}-analyst"):
     st, j = call("/api/combos/search", ANALYST, "POST", {"code": code}, user=user)
     jid = j.get("id"); jids.append(jid)
     for _ in range(600):
@@ -98,17 +109,17 @@ try:
     ok("…and cannot be got round by adding the analysis", st == 409)
     pats = s["preview"]["cross"]
     tick = [pats[0]["code"]] + ([pats[1]["code"]] if len(pats) > 1 else [])
-    st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": [], "title": "t", "to": "lg-check-management"})
+    st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": [], "title": "t", "to": f"{RUN}-management"})
     ok("sending nothing ticked is refused", st == 400)
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": tick, "title": "t"})
     ok("sending without the manager it goes to is refused", st == 400)
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": tick, "title": "Same hosts, two reports", "text": "Worth the advisory?",
-                                                                      "to": "lg-check-management"})
+                                                                      "to": f"{RUN}-management"})
     ok("the analyst sends the ticked patterns to the manager named", st == 200 and d.get("finding") == "#1", d.get("error", ""))
     st, d = call(f"/api/combos/search/{jid}/download", ANALYST)
     ok("the download stays locked while management decides", st == 409 and "Waiting" in d.get("error", ""), d.get("error", ""))
     print("The manager sees both views and decides")
-    st, fl = call("/api/findings", MGMT, role="management", user="lg-check-management")
+    st, fl = call("/api/findings", MGMT, role="management", user=f"{RUN}-management")
     f = (fl.get("findings") or [{}])[0]
     rv = f.get("review") or {}
     ok("the manager sees the researcher's view with its figures", rv.get("researcher", {}).get("devices") == s["summary"]["devices"]
@@ -118,13 +129,13 @@ try:
     # the researcher's finding and the note it was made from are one statement: shown once (2026-11-17: the review page
     # showed the same words as "Their finding" and again as a note). Notes made up in memory only, never written.
     said = "Routers detected and an infection on some devices"
-    made = F.create({"id": "n-made-up-1", "text": said, "codes": [code]}, "issues", rep0, "Their finding", "lg-check-researcher", "researcher")
+    made = F.create({"id": "n-made-up-1", "text": said, "codes": [code]}, "issues", rep0, "Their finding", f"{RUN}-researcher", "researcher")
     real_list = A.NOTES.list
     A.NOTES.list = lambda section, name: [
-        {"id": "n-made-up-1", "user": "lg-check-researcher", "by": "Researcher", "role": "Researcher", "text": said + " ", "codes": [{"code": code}]},
-        {"id": "n-made-up-2", "user": "lg-check-researcher", "by": "Researcher", "role": "Researcher", "text": "Another observation", "codes": []}]
+        {"id": "n-made-up-1", "user": f"{RUN}-researcher", "by": "Researcher", "role": "Researcher", "text": said + " ", "codes": [{"code": code}]},
+        {"id": "n-made-up-2", "user": f"{RUN}-researcher", "by": "Researcher", "role": "Researcher", "text": "Another observation", "codes": []}]
     try:
-        st, pg = call("/api/review/1", MGMT, role="management", user="lg-check-management")
+        st, pg = call("/api/review/1", MGMT, role="management", user=f"{RUN}-management")
     finally:
         A.NOTES.list = real_list
         with F.lock:                                  # gone again: the checks below count the findings people see
@@ -137,24 +148,24 @@ try:
        (rs_.get("finding") or {}).get("text") == said and [n["text"] for n in rs_.get("notes") or []] == ["Another observation"],
        str([n.get("text") for n in rs_.get("notes") or []]))
     ok("…with no address anywhere", not IP_RX.search(json.dumps(fl)))
-    st, fl2 = call("/api/findings", MGMT, role="management", user="lg-other-manager")
+    st, fl2 = call("/api/findings", MGMT, role="management", user=f"{RUN}-other-manager")
     ok("another manager does not see it", st == 200 and not fl2["findings"])
-    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": ""}, role="management", user="lg-check-management")
+    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": ""}, role="management", user=f"{RUN}-management")
     ok("a decision needs the comment", st == 400)
     st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": "Add them: one advisory for both reports."},
-                 role="management", user="lg-check-management")
+                 role="management", user=f"{RUN}-management")
     ok("a decision needs the advisor it goes to", st == 400)
     st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "both", "text": "Add them: one advisory for both reports.",
-                                                                    "to": "lg-check-advisor"}, role="management", user="lg-check-management")
+                                                                    "to": f"{RUN}-advisor"}, role="management", user=f"{RUN}-management")
     ok("the manager approves the analyst's views; it goes to the advisor named, as the drilled-down decision", st == 200 and d["finding"]["status"] == "advisor"
-       and F.get("1").get("assignee") == "lg-check-advisor" and d["finding"]["review"]["decision"] == "analyst" and d["finding"]["review"].get("drilled"), d.get("error", ""))
-    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "researcher", "text": "x", "to": "lg-check-advisor"},
-                 role="management", user="lg-check-management")
+       and F.get("1").get("assignee") == f"{RUN}-advisor" and d["finding"]["review"]["decision"] == "analyst" and d["finding"]["review"].get("drilled"), d.get("error", ""))
+    st, d = call("/api/findings/1/review-decision", MGMT, "POST", {"choice": "researcher", "text": "x", "to": f"{RUN}-advisor"},
+                 role="management", user=f"{RUN}-management")
     ok("…once", st == 400)
     st, d = call(f"/api/combos/search/{jid}/download", ANALYST)
     ok("the analyst's download stays closed: the advisor generates the report", st == 409 and "advisory" in d.get("error", ""), d.get("error", ""))
     print("The report the advisor generates carries what was sent")
-    st, z = call("/review/1/report", ADVISOR, role="advisor", user="lg-check-advisor", raw=True)
+    st, z = call("/review/1/report", ADVISOR, role="advisor", user=f"{RUN}-advisor", raw=True)
     ok("the advisor gets the report", st == 200, str(z)[:120] if st != 200 else "")
     if st == 200:
         names = zipfile.ZipFile(io.BytesIO(z)).namelist()
@@ -176,10 +187,10 @@ try:
     sent = (s3.get("review") or {}).get("sent") or []
     ok("the analyst's page shows what was sent, not a new look-up", sorted(x["code"] for x in sent) == sorted(tick)
        and all(len(x["devices"]) == x["hosts"] for x in sent))
-    st, fl3 = call("/api/findings", MGMT, role="management", user="lg-check-management")
+    st, fl3 = call("/api/findings", MGMT, role="management", user=f"{RUN}-management")
     ok("management never gets the sent devices", "sent" not in (fl3["findings"][0].get("review") or {}) and not IP_RX.search(json.dumps(fl3)))
-    jid2, s2 = search(code, user="lg-other-analyst")
-    st, d = call(f"/api/combos/search/{jid2}/download", ANALYST, user="lg-other-analyst")
+    jid2, s2 = search(code, user=f"{RUN}-other-analyst")
+    st, d = call(f"/api/combos/search/{jid2}/download", ANALYST, user=f"{RUN}-other-analyst")
     ok("an analyst outside the finding's channel is still locked", st == 409)
     print("The report from the review, without a new search")
     real_pkg = book.package; calls = []
@@ -192,7 +203,7 @@ try:
         raise AssertionError("no new search")              # matching again would fail here
     SI.Matcher.match = CB.Matcher.match = no_search
     try:
-        st, zz = call("/review/1/report", ADVISOR, role="advisor", user="lg-check-advisor", raw=True)
+        st, zz = call("/review/1/report", ADVISOR, role="advisor", user=f"{RUN}-advisor", raw=True)
     finally:
         SI.Matcher.match, CB.Matcher.match = real_m1, real_m2; book.package = real_pkg
     ok("the review's report is made from the kept records (no new search): only the drilled-down devices' records", st == 200 and calls and 0 < calls[0] < s["summary"]["records"],
@@ -202,27 +213,27 @@ try:
         oc2 = next((n for n in zn if n.endswith("_other_categories.csv")), None)
         rows2 = list(csv.reader(io.StringIO(zipfile.ZipFile(io.BytesIO(zz)).read(oc2).decode("utf-8-sig")))) if oc2 else []
         ok("…carrying exactly what was sent", sorted(r[5] for r in rows2[1:] if r[0] == "across reports") == sorted(tick))
-    st, pdf = call("/review/1/report?as=pdf", ADVISOR, role="advisor", user="lg-check-advisor", raw=True)
+    st, pdf = call("/review/1/report?as=pdf", ADVISOR, role="advisor", user=f"{RUN}-advisor", raw=True)
     ok("…and its PDF to preview in the browser", st == 200 and pdf[:4] == b"%PDF")
     # one call = one audit entry (r89: book.package logged it as well, so each report was two entries), and no copy is
     # left in the search downloads folder (that copy could never be downloaded: it is not a search)
     n0 = audited.count("combo_export")
-    st, _ = call("/review/1/report", ADVISOR, role="advisor", user="lg-check-advisor", raw=True)
+    st, _ = call("/review/1/report", ADVISOR, role="advisor", user=f"{RUN}-advisor", raw=True)
     ok("the review's report: exactly one audit entry per download", st == 200 and audited.count("combo_export") - n0 == 1,
        f"{audited.count('combo_export') - n0} entries")
     kept = book.export_paths["dir"]
     ok("…and nothing of it kept with the searches' downloads", not any(n.startswith("review") for n in (os.listdir(kept) if os.path.isdir(kept) else [])))
     st, _ = call("/review/1/report", ANALYST)
     ok("the analyst no longer generates it", st == 403)
-    st, _ = call("/review/1/report", MGMT, role="management", user="lg-check-management")
+    st, _ = call("/review/1/report", MGMT, role="management", user=f"{RUN}-management")
     ok("management cannot download the addresses", st == 403)
-    st, _ = call("/api/review/1", MGMT, role="management", user="lg-check-management")
+    st, _ = call("/api/review/1", MGMT, role="management", user=f"{RUN}-management")
     ok("the manager opens the review page's data", st == 200)
     st, _ = call("/api/review/1", ANALYST)
     ok("the analyst does not (the review is management's)", st == 403)
 
     print("The advisor writes one advisory per organisation (network)")
-    ADV = dict(role="advisor", user="lg-check-advisor")
+    ADV = dict(role="advisor", user=f"{RUN}-advisor")
     st, a = call("/api/advisory/1", ADVISOR, **ADV)
     nets = a.get("networks") or []
     ok("the advisor opens the decided finding: its organisations (networks) to pick from", st == 200 and nets and all(n["network"] and n["devices"] for n in nets),
@@ -262,9 +273,9 @@ try:
        and fb.endswith(time.strftime("%Y%m%d", time.gmtime())), fb)
     st, _ = call("/api/advisory/1/net?network=Not-a-network", ADVISOR, **ADV)
     ok("a network not in the finding is refused", st == 404)
-    st, _ = call("/api/advisory/1", ADVISOR, role="advisor", user="lg-other-advisor")
+    st, _ = call("/api/advisory/1", ADVISOR, role="advisor", user=f"{RUN}-other-advisor")
     ok("an advisor outside the channel does not see it", st == 404)
-    st, _ = call("/api/advisory/1", MGMT, role="management", user="lg-check-management")
+    st, _ = call("/api/advisory/1", MGMT, role="management", user=f"{RUN}-management")
     ok("management does not write advisories", st == 403)
     st, d = call("/api/advisory/1/net", ADVISOR, "POST", {"network": NET, "subject": ""}, **ADV)
     ok("an advisory needs a subject", st == 400)
@@ -452,7 +463,7 @@ try:
     call("/api/advisory/1/generate", ADVISOR, "POST", {"network": NET}, **ADV)
     st, d = call("/api/advisory/1/drafted", ADVISOR, "POST", {"network": NET}, **ADV)
     ok("…generated again, it can be marked drafted", st == 200 and d["advisory"]["status"] == "drafted", f"{st} {d.get('error', '')}")
-    st, fl = call("/api/findings", ADVISOR, role="advisor", user="lg-check-advisor")
+    st, fl = call("/api/findings", ADVISOR, role="advisor", user=f"{RUN}-advisor")
     f1 = next((f_ for f_ in fl.get("findings") or [] if f_["id"] == "1"), {})
     ok("the Findings page shows it drafted, with its organisation and TLP, to mark as sent there",
        [(a_["ref"], a_["network"], a_["status"], a_["tlp"]) for a_ in f1.get("advisories") or []] == [(ref, NET, "drafted", "TLP:RED")]
@@ -494,7 +505,7 @@ try:
        and db["kpis"]["recipients"] == 2 and db["kpis"]["reports"] == 1 and db["kpis"]["drafted"] == 0
        and db["kpis"]["closed_findings"] == (1 if len(nets) == 1 else 0)
        and db["advisories"][0]["network"] == NET and db["impacts"], json.dumps(db.get("kpis")))
-    st, db2 = call("/api/advisory/dashboard", ADVISOR, role="advisor", user="lg-other-advisor")
+    st, db2 = call("/api/advisory/dashboard", ADVISOR, role="advisor", user=f"{RUN}-other-advisor")
     ok("…another advisor's portal does not", st == 200 and db2["kpis"]["sent"] == 0 and not db2["advisories"])
     if len(nets) > 1:
         # the other organisations: all but the last recorded as sent straight in the store (a report for each of them
@@ -513,7 +524,7 @@ try:
            and F.get("1")["status"] == "closed", f"before {before}, send {st} {d.get('error', '')}, after {F.get('1')['status']}")
     print("The organisation in Settings")
     png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-    ADM = dict(role="admin", user="lg-check-admin")
+    ADM = dict(role="admin", user=f"{RUN}-admin")
     st, d = call("/api/organisation", {"settings"}, "POST", {"name": "Example CSIRT", "logo": "data:image/png;base64,AAAA"}, **ADM)
     ok("a logo that is not an image is refused", st == 400)
     st, d = call("/api/organisation", ADVISOR, "POST", {"name": "X"}, **ADV)
@@ -534,7 +545,9 @@ try:
     d_, m_ = seen[-1] if seen else ({}, {})
     ok("it goes to an organisation: signed by the CSIRT (the person is in the audit log), without the team's notes",
        m_.get("generated_by") == "Example CSIRT" and d_.get("notes") == [] and not any("researcher note" in str(p_) for p_ in d_.get("findings") or [])
-       and not any(c_.get("note") or c_.get("by") for _, c_ in d_.get("explained") or []), m_.get("generated_by", ""))
+       # a definition Looking Glass wrote itself is not a team note (2026-11-29: real data now holds such definitions)
+       and not any(c_.get("note") or (c_.get("by") or "Looking Glass") != "Looking Glass" for _, c_ in d_.get("explained") or []),
+       m_.get("generated_by", ""))
     # 2026-11-14: an advisory listed infections and CVEs in its device table that its Technical Details never defined
     named_ = {(str(n_), "infections") for dv_ in (m_.get("advisory") or {}).get("devices") or [] for n_ in dv_.get("infections") or []} | \
              {(str(c_), "issues") for dv_ in (m_.get("advisory") or {}).get("devices") or [] for c_ in dv_.get("cves") or []}
@@ -551,21 +564,21 @@ try:
             g.user = {"user": user_, "role": "analyst", "perms": ANALYST}
             j_ = book.own_job(jid_)
             j_["preview"], j_["needs_review"], j_["review"] = {"cross": []}, False, None
-    jid3, _ = search(code, user="lg-plain-analyst")
-    plain(jid3, "lg-plain-analyst")
-    PA = dict(user="lg-plain-analyst")
+    jid3, _ = search(code, user=f"{RUN}-plain-analyst")
+    plain(jid3, f"{RUN}-plain-analyst")
+    PA = dict(user=f"{RUN}-plain-analyst")
     st, z3 = call(f"/api/combos/search/{jid3}/download", ANALYST, raw=True, **PA)
     ok("before it is sent, the analyst's download is open", st == 200)
     st, d = call(f"/api/combos/search/{jid3}/review", ANALYST, "POST", {"codes": [], "title": "Exposed routers", "text": "Needs an advisory.",
-                                                                       "to": "lg-check-management"}, **PA)
+                                                                       "to": f"{RUN}-management"}, **PA)
     fid3 = (d.get("finding") or "#0")[1:]
     ok("the analyst sends it to the manager named, without patterns", st == 200 and d.get("codes") == [], d.get("error", ""))
-    st, d = call(f"/api/combos/search/{jid3}/review", ANALYST, "POST", {"codes": [], "title": "again", "to": "lg-check-management"}, **PA)
+    st, d = call(f"/api/combos/search/{jid3}/review", ANALYST, "POST", {"codes": [], "title": "again", "to": f"{RUN}-management"}, **PA)
     ok("…once", st == 409)
     st, d = call(f"/api/combos/search/{jid3}/download", ANALYST, **PA)
     ok("…and the download closes while management decides", st == 409 and "Waiting" in d.get("error", ""), d.get("error", ""))
-    st, d = call(f"/api/findings/{fid3}/review-decision", MGMT, "POST", {"choice": "both", "text": "Write it up.", "to": "lg-check-advisor"},
-                 role="management", user="lg-check-management")
+    st, d = call(f"/api/findings/{fid3}/review-decision", MGMT, "POST", {"choice": "both", "text": "Write it up.", "to": f"{RUN}-advisor"},
+                 role="management", user=f"{RUN}-management")
     ok("management approves it to the advisor named (the researcher's view: there is no analyst's view to add)", st == 200
        and d["finding"]["status"] == "advisor" and d["finding"]["review"]["decision"] == "researcher", d.get("error", ""))
     st, d = call(f"/api/combos/search/{jid3}/download", ANALYST, **PA)
@@ -575,13 +588,13 @@ try:
     n3 = (a.get("networks") or [{}])[0].get("network", "")
     st, pdf = call(f"/advisory/{fid3}/preview?network={quote(n3)}", ADVISOR, raw=True, **ADV)
     ok("…and generates its report from the kept search", st == 200 and pdf[:4] == b"%PDF", str(pdf)[:120] if st != 200 else "")
-    jid4, _ = search(code, user="lg-plain2-analyst")
-    plain(jid4, "lg-plain2-analyst")
-    P2 = dict(user="lg-plain2-analyst")
-    st, d = call(f"/api/combos/search/{jid4}/review", ANALYST, "POST", {"codes": [], "title": "Maybe", "to": "lg-check-management"}, **P2)
+    jid4, _ = search(code, user=f"{RUN}-plain2-analyst")
+    plain(jid4, f"{RUN}-plain2-analyst")
+    P2 = dict(user=f"{RUN}-plain2-analyst")
+    st, d = call(f"/api/combos/search/{jid4}/review", ANALYST, "POST", {"codes": [], "title": "Maybe", "to": f"{RUN}-management"}, **P2)
     fid4 = (d.get("finding") or "#0")[1:]
     st, d = call(f"/api/findings/{fid4}/review-decision", MGMT, "POST", {"choice": "reject", "text": "Not for an advisory."},
-                 role="management", user="lg-check-management")
+                 role="management", user=f"{RUN}-management")
     ok("management rejects one with the reason: it is closed", st == 200 and d["finding"]["status"] == "closed", d.get("error", ""))
     st, _ = call(f"/api/combos/search/{jid4}/download", ANALYST, raw=True, **P2)
     ok("…and the analyst's download opens again", st == 200)
@@ -589,8 +602,8 @@ try:
     ok("…with no advisory to write", st in (404, 409))
 
     print("Several organisations: a case with one sub-finding each")
-    jid5, s5 = search(code, user="lg-case-analyst")
-    CA = dict(user="lg-case-analyst")
+    jid5, s5 = search(code, user=f"{RUN}-case-analyst")
+    CA = dict(user=f"{RUN}-case-analyst")
     nets5 = s5.get("networks") or []
     ok("the analyst sees the organisations (networks) of the search to pick from", len(nets5) >= 2 and all(n["network"] and n["devices"] for n in nets5),
        f"{len(nets5)} networks")
@@ -602,10 +615,10 @@ try:
     st, _ = call(f"/api/combos/search/{jid5}/summary?network=Not-a-network", ANALYST, **CA)
     ok("…and says so for a network that is not in it", st == 404)
     tick5 = [s5["preview"]["cross"][0]["code"]]
-    st, d = call(f"/api/combos/search/{jid5}/review", ANALYST, "POST", {"codes": tick5, "networks": ["Not a network"], "title": "x", "to": "lg-check-management"}, **CA)
+    st, d = call(f"/api/combos/search/{jid5}/review", ANALYST, "POST", {"codes": tick5, "networks": ["Not a network"], "title": "x", "to": f"{RUN}-management"}, **CA)
     ok("a network not in the search is refused", st == 400)
     st, d = call(f"/api/combos/search/{jid5}/review", ANALYST, "POST", {"codes": tick5, "networks": pick, "title": "Two operators", "text": "One advisory each.",
-                                                                       "to": "lg-check-management"}, **CA)
+                                                                       "to": f"{RUN}-management"}, **CA)
     ok("submitting several networks opens a case with one sub-finding each", st == 200 and d.get("case") and [s_["network"] for s_ in d.get("subs") or []] == pick,
        d.get("error", ""))
     cid = (d.get("finding") or "#0")[1:]
@@ -617,18 +630,18 @@ try:
     p0 = {x["ip"] for x in sub0.get("review", {}).get("sent", []) for x in x.get("devices") or []}
     ok("…each carrying only its organisation's devices", sub0.get("review", {}).get("researcher", {}).get("devices") == nets5[0]["devices"]
        and all(any(dv["ip"] == ip and dv.get("network") == pick[0] for x in sub0["review"]["sent"] for dv in x["devices"]) for ip in p0))
-    st, fl = call("/api/findings", MGMT, role="management", user="lg-check-management")
+    st, fl = call("/api/findings", MGMT, role="management", user=f"{RUN}-management")
     ok("management sees the case and its sub-findings", st == 200 and {cid, *sids} <= {f_["id"] for f_ in fl["findings"]})
-    st, d = call(f"/api/findings/{cid}/decision", MGMT, "POST", {"decision": "accept", "text": "x", "to": "lg-check-analyst"}, role="management", user="lg-check-management")
+    st, d = call(f"/api/findings/{cid}/decision", MGMT, "POST", {"decision": "accept", "text": "x", "to": f"{RUN}-analyst"}, role="management", user=f"{RUN}-management")
     ok("the case itself is not decided: each sub-finding is", st == 400)
-    st, d = call(f"/api/findings/{sids[0]}/review-decision", MGMT, "POST", {"choice": "both", "text": "Go.", "to": "lg-check-advisor"},
-                 role="management", user="lg-check-management")
+    st, d = call(f"/api/findings/{sids[0]}/review-decision", MGMT, "POST", {"choice": "both", "text": "Go.", "to": f"{RUN}-advisor"},
+                 role="management", user=f"{RUN}-management")
     ok("management approves one organisation's sub-finding to the advisor", st == 200 and d["finding"]["status"] == "advisor", d.get("error", ""))
     ok("…the case still waits for the other", F.get(cid)["status"] == "management")
     st, d = call(f"/api/combos/search/{jid5}/download", ANALYST, **CA)
     ok("…and the analyst's download waits for it too", st == 409 and f"#{sids[1]}" in d.get("error", ""), d.get("error", ""))
     st, d = call(f"/api/findings/{sids[1]}/review-decision", MGMT, "POST", {"choice": "reject", "text": "Not this one."},
-                 role="management", user="lg-check-management")
+                 role="management", user=f"{RUN}-management")
     ok("management rejects the other: the case follows (with the advisor)", st == 200 and F.get(cid)["status"] == "advisor", F.get(cid)["status"])
     st, d = call(f"/api/advisory/{cid}", ADVISOR, **ADV)
     ok("the advisor writes no advisory on the case itself", st == 409 and d.get("case"))
@@ -650,9 +663,9 @@ try:
        and "the case is closed" in F.get(cid)["history"][-1]["comment"], F.get(cid)["history"][-1]["comment"])
     st, db = call("/api/advisory/dashboard", ADVISOR, **ADV)
     ok("the advisor's portal counts the closed case", st == 200 and db["kpis"]["closed_cases"] >= 1, json.dumps(db.get("kpis")))
-    jid6, s6 = search(code, user="lg-one-analyst")
+    jid6, s6 = search(code, user=f"{RUN}-one-analyst")
     st, d = call(f"/api/combos/search/{jid6}/review", ANALYST, "POST", {"codes": [s6["preview"]["cross"][0]["code"]], "networks": [s6["networks"][0]["network"]],
-                                                                       "title": "One operator", "to": "lg-check-management"}, user="lg-one-analyst")
+                                                                       "title": "One operator", "to": f"{RUN}-management"}, user=f"{RUN}-one-analyst")
     one = F.get((d.get("finding") or "#0")[1:]) or {}
     ok("one network: a finding for that organisation, no case", st == 200 and not d.get("case") and one.get("network") == s6["networks"][0]["network"]
        and not one.get("parent"), d.get("error", ""))
@@ -663,8 +676,8 @@ try:
        str(one.get("network_asns")))
     case_kids = [F.get(k) for k in sids]
     ok("…so does every sub-finding of a case", all(k_.get("network_asns") for k_ in case_kids))
-    st, d = call(f"/api/findings/{oid}/review-decision", MGMT, "POST", {"choice": "both", "text": "Go.", "to": "lg-check-advisor"},
-                 role="management", user="lg-check-management")
+    st, d = call(f"/api/findings/{oid}/review-decision", MGMT, "POST", {"choice": "both", "text": "Go.", "to": f"{RUN}-advisor"},
+                 role="management", user=f"{RUN}-management")
     total_devices = sum(n["devices"] for n in s6["networks"])
     # what the analyst drilled down to: the ticked pattern's devices, on this organisation
     want_org = len({dv["ip"] for dv in s6["preview"]["cross"][0]["devices"] if (dv.get("network") or "Unknown") == org0["network"]})
@@ -751,7 +764,7 @@ try:
        st == 200 and d["advisory"]["status"] == "draft", d.get("error") or d["advisory"]["status"])
     st, d = call(f"/api/advisory/{oid}/send", ADVISOR, "POST", {"network": net1, "recipients": net1}, **ADV)
     ok("…so it cannot be sent before it is marked drafted again", st != 200, str(st))
-    F.set_status(oid, "closed", "withdrawn by management", "lg-check-management", "management", is_manager=True)
+    F.set_status(oid, "closed", "withdrawn by management", f"{RUN}-management", "management", is_manager=True)
     st, d = call(f"/api/advisory/{oid}/net", ADVISOR, "POST", body, **ADV)
     ok("management closed the finding: its advisory can no longer be saved", st == 409 and "closed" in d.get("error", ""), d.get("error", ""))
     st, d = call(f"/api/advisory/{oid}/send", ADVISOR, "POST", {"network": net1, "recipients": net1}, **ADV)
@@ -760,25 +773,27 @@ try:
     ok("…but it still opens, to read and download", st == 200, str(st))
 
     print("A review moves only by its own Decide; closed undecided, it is withdrawn")
-    jid7, s7 = search(code, user="lg-wd-analyst")
+    jid7, s7 = search(code, user=f"{RUN}-wd-analyst")
     st, d = call(f"/api/combos/search/{jid7}/review", ANALYST, "POST", {"codes": [s7["preview"]["cross"][0]["code"]], "title": "To withdraw",
-                                                                       "to": "lg-check-management"}, user="lg-wd-analyst")
+                                                                       "to": f"{RUN}-management"}, user=f"{RUN}-wd-analyst")
     wid = (d.get("finding") or "#0")[1:]
-    st, d = call(f"/api/combos/search/{jid7}/download", ANALYST, user="lg-wd-analyst")
+    st, d = call(f"/api/combos/search/{jid7}/download", ANALYST, user=f"{RUN}-wd-analyst")
     ok("(sent: the analyst's download waits for management)", st == 409, str(st))
-    _, err = F.decide(wid, True, "ok", "lg-check-management", "management", to="lg-check-analyst")
+    _, err = F.decide(wid, True, "ok", f"{RUN}-management", "management", to=f"{RUN}-analyst")
     ok("the general Accept is refused on a review (it would leave it without a decision)", err and "Decide" in err, err)
-    _, err = F.set_status(wid, "advisor", "move it", "lg-check-management", "management", is_manager=True)
+    _, err = F.set_status(wid, "advisor", "move it", f"{RUN}-management", "management", is_manager=True)
     ok("…so is moving it by hand while undecided", err and "Decide" in err, err)
-    _, err = F.set_status(wid, "closed", "not needed", "lg-check-management", "management", is_manager=True)
+    _, err = F.set_status(wid, "closed", "not needed", f"{RUN}-management", "management", is_manager=True)
     ok("closing it by hand withdraws it, recorded as such", not err and F.get(wid)["review"]["decision"] == "withdrawn", err)
-    st, d = call(f"/api/combos/search/{jid7}/download", ANALYST, user="lg-wd-analyst", raw=True)
+    st, d = call(f"/api/combos/search/{jid7}/download", ANALYST, user=f"{RUN}-wd-analyst", raw=True)
     ok("…and the analyst's download is theirs again (no longer waiting for a decision that never comes)", st == 200, str(st))
 finally:
     audit.add = real_add
     book.review_paths["store"] = real_store
     book.export_paths["dir"] = real_exports
     A.ADVISORIES.dir, A.ORG.path = real_adv, real_org
+    A.ACODES.paths["ids"] = real_ids
+    A.geocoder.cache_path, A._MISSES_PATH = real_geo, real_misses
     book.path, book.data, book.loaded, F.path, F.mtime, F.data, F.people_of = saved
     import shutil; shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} review checks passed" + (f"; FAILED: {fails}" if fails else ""))

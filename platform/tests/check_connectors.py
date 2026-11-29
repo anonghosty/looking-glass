@@ -20,12 +20,16 @@ Run: .venv/bin/python tests/check_connectors.py"""
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
+import lg_inproc  # noqa: E402
+PLAT = lg_inproc.platform_copy("lg-test-connectors")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -68,11 +72,14 @@ CN["paths"]["log"] = os.path.join(tmp, "connectors_log.jsonl")          # never 
 ST = A.FEATURES["stepup"]
 ST["store"].path = os.path.join(tmp, "passkeys.json")
 import base64  # noqa: E402
-SEC = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in ("lgcn-admin", "lgcn-analyst", "lgcn-auditor")}
+# the made-up accounts: lg-test-<random number>-<role> (auth.CHECK_PREFIX, reserved), made once per run
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
+ADM, ANL, AUR = RUN + "-admin", RUN + "-analyst", RUN + "-auditor"
+SEC = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in (ADM, ANL, AUR)}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
-    json.dump({"users": {n: {"hash": generate_password_hash("x" * 20), "role": n.split("-")[1], "status": "active",
+    json.dump({"users": {n: {"hash": generate_password_hash("x" * 20), "role": n.rsplit("-", 1)[1], "status": "active",
                              "totp": SEC[n], "changed": 0, "created": 1, "pw_set_at": int(time.time()),
-                             "profile": {"full_name": f"Made-up {n.split('-')[1].title()}"}} for n in SEC}}, fh)
+                             "profile": {"full_name": f"Made-up {n.rsplit('-', 1)[1].title()}"}} for n in SEC}}, fh)
 users.path, users.mtime = os.path.join(tmp, "users.json"), None
 UA = "lg-check-connectors"
 STEP = {n: int(time.time() // 30) - 1 for n in SEC}
@@ -99,11 +106,11 @@ def client(n):
     return c, sessions.s[auth._h(tok)]["csrf"]
 
 
-ad, ad_csrf = client("lgcn-admin")
-an, an_csrf = client("lgcn-analyst")
+ad, ad_csrf = client(ADM)
+an, an_csrf = client(ANL)
 
 
-def call(c, csrf, m, p, body=None, grant=False, who="lgcn-admin"):
+def call(c, csrf, m, p, body=None, grant=False, who=ADM):
     h = {"User-Agent": UA, "X-CSRF-Token": csrf}
     r = c.open(p, method=m, json=body if m != "GET" else None, headers=h)
     j = r.get_json(silent=True) or {}
@@ -323,9 +330,9 @@ ok("the check asks OpenCTI's own API on the same host", fn.calls and fn.calls[0]
 ok("the worker does not collect combination codes", "combo_codes" not in open(os.path.join(ROOT, "connectors_worker.py"), encoding="utf-8").read())
 
 print("== the Audit portal: Data sent out, and the paused target in the bell")
-au, au_csrf = client("lgcn-auditor")
+au, au_csrf = client(AUR)
 targets.save("aud1", {"name": "Lab MISP", "kind": "misp", "address": "https://misp.example.org", "tlp": "amber", "on": True,
-                      "scope": {"networks": {"64514": "whole"}}, "created": 1795500000, "created_by": "lgcn-admin",
+                      "scope": {"networks": {"64514": "whole"}}, "created": 1795500000, "created_by": ADM,
                       "paused": "The checks before sending did not pass: the key was refused."})
 vault.put("aud1", "a-made-up-misp-key")
 with open(CN["paths"]["log"], "a", encoding="utf-8") as f:

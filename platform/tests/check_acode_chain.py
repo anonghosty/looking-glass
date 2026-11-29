@@ -5,10 +5,14 @@
 each with its finding's note; a code in a finding the reader is not part of is named but not shown; a loop or a long
 chain stops; no address anywhere. Stand-in code book and findings; nothing real touched.
 Run: .venv/bin/python tests/check_acode_chain.py"""
-import json, os, re, sys
+import json, os, re, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flask import Flask, g  # noqa: E402
 import acodes  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>, once per run
+ANA, RES, BOSS = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-admin"
 
 checks, fails = 0, []
 
@@ -50,15 +54,15 @@ book = Book({
     "LG-A-LOOP0002": {"kind": "a", "platform": "comms", "day": "2026-11-10", "sel": {"from_code": "LG-A-LOOP0001"}},
 })
 findings = Findings({
-    "LG-A-AAAA0002": {"id": 2, "title": "First look", "text": "Kindly look at the patterns that are normally seen", "user": "ana", "at": 1794600000},
-    "LG-A-AAAA0003": {"id": 3, "title": "Second look", "text": "Now only the badbox ones", "user": "ana", "at": 1794610000},
-}, sees={2: {"res"}, 3: set()})
+    "LG-A-AAAA0002": {"id": 2, "title": "First look", "text": "Kindly look at the patterns that are normally seen", "user": ANA, "at": 1794600000},
+    "LG-A-AAAA0003": {"id": 3, "title": "Second look", "text": "Now only the badbox ones", "user": ANA, "at": 1794610000},
+}, sees={2: {RES}, 3: set()})
 app = Flask("t")
-who = {"user": "res", "role": "researcher"}
+who = {"user": RES, "role": "researcher"}
 import tempfile  # noqa: E402
 api = acodes.install(app, {"book": book, "findings": findings, "base_dir": tempfile.mkdtemp(prefix="lg-chain-"),
                            "has_perm": lambda p: p == "settings" and (getattr(g, "user", None) or {}).get("role") == "admin",
-                           "people_name": lambda u: {"ana": "Ama Analyst"}.get(u, u)})
+                           "people_name": lambda u: {ANA: "Ama Analyst"}.get(u, u)})
 with app.test_request_context("/"):
     g.user = who
     ch = api.chain("LG-A-AAAA0004")
@@ -76,7 +80,7 @@ with app.test_request_context("/"):
     book.data.update(long)
     n = len(api.chain("LG-A-L0000000"))
     ok("a very long chain stops at its limit (12)", n == 12, str(n))
-    g.user = {"user": "boss", "role": "admin"}
+    g.user = {"user": BOSS, "role": "admin"}
     findings._sees = {}
     ok("an admin sees every step", not any(x.get("hidden") for x in api.chain("LG-A-AAAA0004")))
     raw = json.dumps(ch)

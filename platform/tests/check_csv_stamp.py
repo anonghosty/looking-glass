@@ -22,9 +22,13 @@ from flask import Flask, Response, g, jsonify  # noqa: E402
 
 import insider as I  # noqa: E402
 import person_code  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+SIGNIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-analyst"   # the made-up person's sign-in name: lg-test-<random>, once per run
 
 person_code.configure(tempfile.mkdtemp(prefix="lg-csv-stamp-pc-"))   # the person codes' key: temporary, never data/
-PC = person_code.code("ada")
+PC = person_code.code(SIGNIN)
 WHO = f"Ada Lovelace ({PC})"
 
 checks, fails = 0, []
@@ -52,7 +56,7 @@ ok("every row as wide as the header (an even CSV, as imports need)", len({len(x)
 ok("every other cell as it was (commas, quotes and a line break in a cell too)",
    [x[:-2] for x in r] == rows_of(src), [x[:-2] for x in r])
 ok("the line endings kept (\\r\\n)", out.count("\r\n") >= 3 and "\n" not in out.replace("\r\n", ""), repr(out[:60]))
-ok("the person's code, never the sign-in name", "(ada)" not in out and ",ada," not in out and PC in out)
+ok("the person's code, never the sign-in name", f"({SIGNIN})" not in out and f",{SIGNIN}," not in out and PC in out)
 bom = I.stamp_csv("﻿a,b\n1,2\n".encode(), "x", "t").decode()
 ok("a byte-order mark stays first", bom.startswith("﻿a,b,Downloaded by,Downloaded at\n1,2,x,t"), repr(bom))
 ok("a file stamped already is left as it is", I.stamp_csv(out.encode(), "z", "t").decode() == out)
@@ -96,7 +100,7 @@ class _Audit:
         pass
 
 
-WHO_ON = {"user": "ada"}
+WHO_ON = {"user": SIGNIN}
 
 
 @app.before_request
@@ -127,7 +131,7 @@ def _l():
 
 
 I.install(app, {"base_dir": tmp, "has_perm": lambda p: True, "csrf_ok": lambda: True, "audit": _Audit(),
-                "people_name": lambda u: {"ada": "Ada Lovelace"}.get(u, "")})
+                "people_name": lambda u: {SIGNIN: "Ada Lovelace"}.get(u, "")})
 c = app.test_client()
 body = c.get("/file.csv").get_data(as_text=True)
 br = rows_of(body)
@@ -143,7 +147,7 @@ lst = c.get("/list?download=1").get_json()
 st = lst.get("download_stamp") or {}
 ok("a list saved as a CSV in the browser carries the column names and cells (download_stamp)",
    st.get("columns") == ["Downloaded by", "Downloaded at"] and (st.get("cells") or [""])[0] == WHO, lst)
-ok("...never the sign-in name", "(ada)" not in json.dumps(st) and '"ada"' not in json.dumps(st), st)
+ok("...never the sign-in name", f"({SIGNIN})" not in json.dumps(st) and f'"{SIGNIN}"' not in json.dumps(st), st)
 ok("...and the list itself is unchanged", lst.get("rows") == [{"ip": "198.51.100.7"}])
 ok("a list shown on the page (no download) carries no stamp", "download_stamp" not in c.get("/list").get_json())
 seals = [json.loads(x) for x in open(os.path.join(tmp, "data", "copy_seals.jsonl")) if x.strip()]

@@ -15,6 +15,10 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from flask import Flask, g  # noqa: E402
 import intelligence as I  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 
 fails, checks = [], 0
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -126,7 +130,7 @@ def call(path, perms, raw=False, role=None, get=False):
         method, url = "POST", u.path
     with app.test_request_context(url, method=method, json=body):
         role = role or next((ROLE[p] for p in perms if p in ROLE), "analyst")
-        g.user = {"user": "lg-check", "role": role, "perms": set(perms)}
+        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": set(perms)}
         try:
             ep = app.url_map.bind("localhost").match(url.split("?")[0], method=method)
         except Exception:                                     # noqa: BLE001  (405: the route does not take this method)

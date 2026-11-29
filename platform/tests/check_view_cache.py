@@ -13,11 +13,17 @@ Run: .venv/bin/python tests/check_view_cache.py"""
 import bisect, json, os, sys, time
 from urllib.parse import quote, urlencode
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+PLAT = lg_inproc.platform_copy("lg-test-view-cache")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import app as A  # noqa: E402
 from flask import g  # noqa: E402
 from werkzeug.datastructures import MultiDict  # noqa: E402
+import secrets  # noqa: E402
+import auth  # noqa: E402
+
+ADMIN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9)) + "-admin"   # this run's made-up administrator, once per run
 
 checks, fails = 0, []
 
@@ -32,7 +38,7 @@ def ok(label, cond, info=""):
 def call(path, demo=False):
     with A.app.test_request_context(path):
         perms = {"view", "export"} | (set() if demo else {"unmasked"})
-        g.user = {"user": "lg-check-cache", "role": "admin", "perms": perms, "csrf": None, "automation": True}
+        g.user = {"user": ADMIN, "role": "admin", "perms": perms, "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0])
         t = time.perf_counter()
         r = A.app.view_functions[ep[0]](**ep[1])
