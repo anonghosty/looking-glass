@@ -14,7 +14,7 @@ compare trends, masked.
 
 | Role | Their question | What they do in Looking Glass | What they never see |
 |---|---|---|---|
-| **Researcher/TI** | What is this threat, and what pattern is it? | Studies the threats in the reports: Definitions, Intel gathered, exact combinations, notes with codes; opens a finding when something needs action. | Who is affected: no IP address, host name or organisation's devices. |
+| **Researcher/TI** | What is this threat, and what pattern is it? | Studies the threats in the reports: Definitions, Intel gathered, exact combinations, notes with codes; opens a finding when something needs action. | Who is affected: no IP address, host name or organisation's devices. They do see network names and AS numbers, which they keep correct. |
 | **Analyst** | Which devices are affected, and where? | Turns a pattern into real devices: the Combinations search, analyst codes, drill-downs, CSV and PDF reports; sends the evidence to management. | Nothing is hidden: the role that sees addresses. |
 | **Management** | Does this matter, and do we act? | The Executive portal (trends, a 7-day baseline, figures only); approves or rejects findings, decides what the advisory carries and names the advisor. | Addresses: counts and trends only. |
 | **Advisor** | What do we tell the organisation? | Writes the advisory (subject, description, recommended actions), generates the PDF and CSV for each organisation, marks it sent. | Only the devices of the findings handed to them. |
@@ -127,8 +127,8 @@ and Looking Glass gives each of them only what their job needs.
 
 ## Why the roles are split
 
-- **Privacy**: the person who studies threats never sees who is affected, so constituents' identities stay with the
-  few who need them.
+- **Privacy**: the person who studies threats never sees which hosts are affected (no IP address or host name; network
+  names and AS numbers, yes), so constituents' identities stay with the few who need them.
 - **Separation of duties**: the person who sees the devices does not decide alone; management decides, and an
   advisor speaks for the CSIRT.
 - **Accountability**: every step is recorded, so an auditor can check it afterwards.

@@ -211,6 +211,8 @@ Malpedia, Settings and the admin APIs answer 403 without the permission.
 **What researchers see (a deliberate rule, decided 2026-11-12 after the external review).** Researchers study threats,
 so they get the threat data itself; what they never get is who the constituents are.
 - **Never a constituent's IP address.** Addresses are masked everywhere researchers look, also inside report values.
+- **Network names and AS numbers, as they are.** Researchers keep the network registry correct (AS number, name,
+  country, how many records), so they see it unmasked. A network is not a host: no address or host name comes with it.
 - **Report data as reported:** service banners and the product, vendor and version taken from them (with a host's own
   name, address or e-mail inside them masked, since 2026-11-13); bot URLs, user
   agents, DNS look-ups and SNI values in Intel gathered; patterns, including those only one or a few hosts carry. IP
