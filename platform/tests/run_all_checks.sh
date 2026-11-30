@@ -240,6 +240,7 @@ run "Bought certificate: checks, install, bell" $PY tests/check_install_cert.py
 run "the installer's animated logo" $PY tests/check_installer_anim.py
 run "Libraries: only files that match the lock (every install path, every source)" $PY tests/check_installer_supply.py
 run "update: old code files moved aside, nothing else touched" $PY tests/check_stale_files.py
+run "release: no systemd unit an installation writes for itself is shipped" $PY tests/check_no_generated_units.py
 run "the service reads its code, writes only data/ (unit + every write site)" $PY tests/check_code_readonly.py
 run "code files against the release's fingerprints (verify command, daily check)" $PY tests/check_code_integrity.py
 run "offline names: MISP Galaxy + ATT&CK, nothing sent" $PY tests/check_offline_names.py

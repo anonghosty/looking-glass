@@ -708,6 +708,19 @@ delete the report until it has been looked at.
 >
 >   Run `deploy/caddy_front.sh sync` (after renewing the certificate) or `setup` again before you update, and the
 >   limit is written out again: add it once more.
+> - **`git pull` stops with "untracked working tree files would be overwritten by merge:
+>   platform/deploy/looking-glass-unusual.timer":** the release of 2026-11-28 shipped that file, which
+>   `deploy/unusual_timer.sh install` also writes for your installation. Nothing is broken: the timer runs from its
+>   copy in `/etc/systemd/system`. In the platform folder, as Looking Glass's user, move the file aside and pull:
+>
+>   ```bash
+>   mv deploy/looking-glass-unusual.timer deploy/looking-glass-unusual.timer.before-pull
+>   git pull
+>   ```
+>
+>   Leave the file git brings in as it is (do not run `deploy/unusual_timer.sh install` over it until the next
+>   update: a changed copy would stop that pull). The next update no longer ships the file and git removes it; the
+>   timer keeps running all the while. The `.before-pull` copy can then be deleted.
 > - **`sudo deploy/caddy_front.sh adopt` answers with nothing at all:** your platform's `.env` has no `LG_SERVICE` line
 >   (installations made before the installer wrote it), and adopt took a helper job for the web service. Add the line,
 >   as Looking Glass's user in the platform folder, then run adopt again:

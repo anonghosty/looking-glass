@@ -50,6 +50,11 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
   quarantine (an earlier purge stopped halfway, or its files could not be saved): *cannot be released: none of its files is in quarantine*.
 
 ### Fixed
+- **`git pull` no longer stops on `platform/deploy/looking-glass-unusual.timer`.** The release of 2026-11-28 shipped
+  the timer that `deploy/unusual_timer.sh install` writes for an installation, so on an installation that had
+  installed the timer, `git pull` stopped with "untracked working tree files would be overwritten". Releases no longer
+  ship units an installation writes for itself, and a check refuses any that does. If a pull stopped there, see
+  [Updating](docs/INSTALLATION.md#updating).
 - **One e-mail with an unusual Message-ID no longer stops the mailbox reading.** An e-mail whose Message-ID header
   held 8-bit characters (spam, for example) stopped the IMAP listing, so no report was fetched while that e-mail stayed
   within the days read. It is now listed like any other.

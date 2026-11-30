@@ -24,6 +24,8 @@ data/*
 !data/attack_rules.json
 # rendered by deploy/install.sh for this computer
 deploy/*.service
+deploy/*.timer
+deploy/*.path
 # outputs of the tools/ diagnostics
 tools/discovery.json
 tools/services_fields.json

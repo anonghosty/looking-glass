@@ -62,7 +62,6 @@ deploy/install_cert.py
 deploy/looking-glass-connectors.service.template
 deploy/looking-glass-connectors.timer.template
 deploy/looking-glass-unusual.service.template
-deploy/looking-glass-unusual.timer
 deploy/looking-glass-unusual.timer.template
 deploy/looking-glass-update.path.template
 deploy/looking-glass-update.service.template
@@ -990,6 +989,7 @@ tests/check_mgmt_lists.py
 tests/check_moved_modules.py
 tests/check_nav_once.py
 tests/check_networks_list.py
+tests/check_no_generated_units.py
 tests/check_no_signin_names.py
 tests/check_notes.py
 tests/check_nothing_missing_api.py
