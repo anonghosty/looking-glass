@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 50
+# files: 51
 .env.example
 .gitignore
 README.md
@@ -37,6 +37,7 @@ tests/test_link_downloads.py
 tests/test_load_stamps.py
 tests/test_mail_auth.py
 tests/test_mail_auth_pipeline.py
+tests/test_mail_quarantine.py
 tests/test_mail_sources.py
 tests/test_no_ip_reports.py
 tests/test_quarterly_purge.py
