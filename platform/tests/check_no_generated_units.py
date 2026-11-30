@@ -9,7 +9,8 @@ would be overwritten"). Reads the release's own list of files (.release_files) a
 2. no listed file X whose X.template is listed too (any file generated from a template beside it);
    in the maintainer's tree, which has no .release_files: tools/make_release.py leaves those units out and
    refuses a file shipped beside its own .template;
-3. .gitignore ignores deploy/*.service, deploy/*.timer and deploy/*.path, so a clone's git status stays clean.
+3. .gitignore ignores deploy/*.service, deploy/*.timer and deploy/*.path, so a clone's git status stays clean;
+4. in a git checkout: no tracked file is also covered by the ignore rules.
 Run: .venv/bin/python tests/check_no_generated_units.py"""
 import fnmatch, os, sys
 
@@ -48,6 +49,18 @@ elif os.path.isfile(maker):
 else:
     ok("this folder is an installation (.release_files) or the maintainer's tree (tools/make_release.py)", False,
        "neither: deploy/stale_files.py --write-list writes .release_files on every release")
+# in a git checkout (GitHub's CI, an installation made with git clone): no tracked file the ignore rules cover. Such a
+# file is one installations make for themselves AND one git ships, so `git pull` stops on it (2026-11-30)
+try:
+    import subprocess
+    top = subprocess.run(["git", "-C", BASE, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=30)
+    if top.returncode == 0:
+        both = subprocess.run(["git", "-C", top.stdout.strip(), "ls-files", "-ci", "--exclude-standard"],
+                              capture_output=True, text=True, timeout=60)
+        ok("no tracked file is also covered by the ignore rules (git pull would stop on it)",
+           both.returncode == 0 and not both.stdout.strip(), both.stdout.strip().splitlines()[:10] or both.stderr[-200:])
+except (OSError, subprocess.SubprocessError):
+    pass                                       # no git here: an installation from a release folder
 gi = os.path.join(BASE, ".gitignore")
 lines = {ln.strip() for ln in open(gi, encoding="utf-8")} if os.path.isfile(gi) else set()
 ok(".gitignore keeps an installation's own units out of git", all(p in lines for p in UNITS), sorted(set(UNITS) - lines))
