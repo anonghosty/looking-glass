@@ -80,8 +80,8 @@ try:
     ok("a name that is not this computer's: 400 (DNS rebinding)", c.get("/x", headers={"Host": "attacker.example"}).status_code == 400)
     ok("localhost with a port, and [::1]:port: served", c.get("/x", headers={"Host": "localhost:5000"}).status_code == 200
        and c.get("/x", headers={"Host": "[::1]:5000"}).status_code == 200)
-    c = make(ALLOWED_HOSTS="lg.csirt-made-up.org")
-    ok("a name in ALLOWED_HOSTS: served", c.get("/x", headers={"Host": "lg.csirt-made-up.org"}).status_code == 200)
+    c = make(ALLOWED_HOSTS="lg.csirt-made-up.example")
+    ok("a name in ALLOWED_HOSTS: served", c.get("/x", headers={"Host": "lg.csirt-made-up.example"}).status_code == 200)
     c = make(ALLOWED_HOSTS="*")
     ok("ALLOWED_HOSTS=*: any name", c.get("/x", headers={"Host": "anything.example"}).status_code == 200)
 

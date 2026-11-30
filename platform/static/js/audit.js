@@ -397,8 +397,12 @@
     finally { window.LGLoader?.ready(); }
   });
   $("evPdf").addEventListener("click", () => download(`/api/audit/report.pdf?${per()}`, "the evidence report"));
-  $("evCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=all&${per()}`, "the events"));
-  $("logCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=${logTab}&${per()}`, "this tab's events"));
+  // the evidence export keeps every entry, self-test ones marked; a tab's export holds what the tab shows, so it follows
+  // the "Include self-test events" tick (review 2026-11-29: it ignored it)
+  $("evCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=all&selftests=1&${per()}`, "the events"));
+  // this tab's events as the tab shows them: its self-test and "alerts only" ticks and its search (review 2026-11-30)
+  $("logCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=${logTab}&selftests=${$("logTests").checked ? 1 : 0}`
+    + `&alerts=${$("logAlerts").checked ? 1 : 0}&q=${encodeURIComponent($("logSearch").value.trim())}&${per()}`, "this tab's events"));
   const evPeriod = () => { $("evPeriod").textContent = `For ${$("auFrom").value} to ${$("auTo").value} (UTC, both days included), as chosen above.`; };
 
   // ---------------- tabs

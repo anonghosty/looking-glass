@@ -344,6 +344,29 @@
       }
       c.append(ul);
     }
+    // mail not signed by Shadowserver at all (the user, 2026-11-29): not in the days above, shown apart with each
+    // sending domain (Audit portal → Sender check has each one, with its attachments' SHA-256, as a PDF and a CSV)
+    const no = d.not_ours;
+    if (no && no.count) {
+      // how many were quarantined (the server's count; the rest were recorded before the sender check quarantined them)
+      const nq = Number.isInteger(no.quarantined) ? Math.min(no.quarantined, no.count) : no.count;
+      c.append(el("h4", null, nq === no.count ? `Not from Shadowserver: ${fmt(no.count)} (quarantined; no report taken from them)`
+        : `Not from Shadowserver: ${fmt(no.count)} (${fmt(nq)} quarantined, no report taken from them; ${fmt(no.count - nq)} recorded before the sender check quarantined such mail (kept like any other e-mail then))`));
+      const ul = el("ul", "wk-why");
+      for (const x of no.domains || []) {
+        const li = el("li");
+        li.append(el("b", null, `${fmt(x.count)} × ${x.from_domain || "?"}`),
+          el("span", "muted", x.signer && x.signer !== x.from_domain ? ` (signed by ${x.signer})` : ""));
+        ul.append(li);
+      }
+      // the quarantine's keep time as the pipeline reads it (mail_auth.keep_days, sent by the server), else 10
+      const keep = Number.isInteger(d.keep_days) && d.keep_days > 0 ? d.keep_days : 10;
+      c.append(ul, el("p", "muted", `Not counted above: they are not Shadowserver reports. Their attachments are recorded by name, size and SHA-256 (Audit portal → Sender check: Quarantined e-mail, PDF or CSV); the files are purged after ${keep} ${keep === 1 ? "day" : "days"}, the record stays.`
+        + (no.weak ? ` ${fmt(no.weak)} used a weak algorithm or key (rsa-sha1, or a key under 1024 bits).` : "")));
+    }
+    // reports from the expected domain that a gateway or forwarder signed again (the user, 2026-11-29: kept and
+    // flagged): the server's own words (/api/pipeline/sender-week resigned_text), as text
+    if (d.resigned_text) c.append(el("p", "muted", `${String(d.resigned_text)}.`));
   }
 
   // ---------------- held-back reports
@@ -355,7 +378,10 @@
     if (!d.held.length) { c.append(el("p", "muted", d.mode === "enforce" ? "None held back." : `None held back (${d.mode === "off" ? "the sender check is off" : "blocking is off: reports that do not pass are recorded, not held back"}).`)); return; }
     // the user (2026-11-15): list them by their Shadowserver file names, ask before processing, one by one or all
     c.append(el("p", "muted", "Each held-back e-mail with its report files, by Shadowserver's names. Tick the ones to process, or all of them: they are loaded like any other at the pipeline's next run. Process only reports you know are genuine."));
-    const open = d.held.filter((h) => !h.release_asked);
+    // attachments named like the quarantine's own files, or none of its files left (cannot_release names why): never
+    // released, so never offered (the server refuses it too)
+    const unsafe = (h) => Boolean(h.cannot_release) || (Array.isArray(h.unsafe) && h.unsafe.length > 0);
+    const open = d.held.filter((h) => !h.release_asked && !unsafe(h));
     const bar = el("div", "wk-held-bar");
     const all = el("input"); all.type = "checkbox"; all.id = "wkHeldAll"; all.setAttribute("aria-label", "Select every held-back report");
     const allL = el("label", "check-row"); allL.append(all, el("span", null, "Select all"));
@@ -376,7 +402,8 @@
     for (const h of d.held) {
       const tr = el("tr");
       const pick = el("td");
-      if (h.release_asked) pick.append(el("span", "muted", "Asked: next run"));
+      if (unsafe(h)) pick.append(el("span", "muted", String(h.cannot_release || "cannot be released: its attachments use a name the quarantine reserves")));
+      else if (h.release_asked) pick.append(el("span", "muted", "Asked: next run"));
       else {
         const b = el("input"); b.type = "checkbox"; b.value = h.id; b.setAttribute("aria-label", `Choose ${names(h)}`);
         b.addEventListener("change", sync); boxes.push(b); pick.append(b);

@@ -92,7 +92,8 @@ log.db.commit()
 log.close()
 qdir = MA.quarantine_dir(PIPE, "kf")
 MA.write_meta(qdir, "kf", dict(base, result="fail", reason="body changed"), "Forged report", ["f.zip"], set())
-(qdir / "f.zip").write_bytes(b"PK")
+(qdir / "files").mkdir(exist_ok=True)                  # where the pipeline keeps them (meta "layout": "files")
+(qdir / "files" / "f.zip").write_bytes(b"PK")
 
 users, sessions, roles = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["roles"]
 real_get, real_perms = users.get, roles.perms
@@ -437,6 +438,10 @@ try:
     MA.write_meta(q2, "k2", dict(base, result="fail", reason="body changed"), "Report: scan_http",
                   ["2026-11-15-scan_http-example-geo.csv", "2026-11-15-event4_sinkhole_http-example-geo.csv.zip"], set())
     MA.write_meta(q3, "k3", dict(base, result="none", reason="no DKIM signature"), "Odd", ["invoice.pdf.exe"], set())
+    for q_, n_ in ((q2, "2026-11-15-scan_http-example-geo.csv"), (q2, "2026-11-15-event4_sinkhole_http-example-geo.csv.zip"),
+                   (q3, "invoice.pdf.exe")):                 # their files, in files/ as the pipeline keeps them
+        (q_ / "files").mkdir(exist_ok=True)
+        (q_ / "files" / n_).write_bytes(b"PK")
     h = c.get("/api/pipeline/held", headers=H).json["held"]
     by = {x["id"]: x for x in h}
     n2 = by.get(q2.name, {}).get("names", [])
@@ -463,6 +468,49 @@ try:
     ok("…once confirmed, the next run releases both, and the result names the files",
        (q2 / MA.RELEASE_FILE).exists() and (q3 / MA.RELEASE_FILE).exists() and last.get("status") == "applied"
        and "2026-11-15-scan_http-example-geo.csv" in " ".join(last.get("changes") or [str(last)]), str(last)[:300])
+
+    print("Held-back reports whose attachments use a name the quarantine reserves (Ponytail 2026-11-30)")
+    q4 = MA.quarantine_dir(PIPE, "k4")
+    MA.write_meta(q4, "k4", dict(base, result="none", reason="no DKIM signature"), "Odd too", ["RELEASE", "x.csv"], set())
+    h4 = {x["id"]: x for x in c.get("/api/pipeline/held", headers=H).json["held"]}.get(q4.name, {})
+    ok("listed as one that cannot be released, naming why",
+       h4.get("unsafe") == ["RELEASE"] and h4.get("cannot_release") == "cannot be released: its attachments use a name the quarantine reserves",
+       str(h4)[:300])
+    ok("…the others are not flagged", all(not x.get("unsafe") and not x.get("cannot_release")
+                                          for x in c.get("/api/pipeline/held", headers=H).json["held"] if x["id"] != q4.name))
+    c.post("/api/pipeline/unlock", json={"password": PW}, headers=H)
+    n_rel = sum(1 for e, *rest in logged if e == "sender_release")
+    pend0 = len(WS.pending(PLAT))
+    # FAILS on the old code: the release was requested (200) and left to the pipeline to refuse
+    r = c.post("/api/pipeline/release", json={"id": q4.name}, headers=H)
+    ok("…a release request for it is refused (400, with the reason), nothing requested or logged",
+       r.status_code == 400 and "cannot be released: its attachments use a name the quarantine reserves" in (r.json or {}).get("error", "")
+       and len(WS.pending(PLAT)) == pend0 and sum(1 for e, *rest in logged if e == "sender_release") == n_rel,
+       f"{r.status_code} {r.json}")
+    c.post("/api/pipeline/lock", json={}, headers=H)
+    shutil.rmtree(q4, ignore_errors=True)
+
+    print("Held-back reports none of whose files is in quarantine (Ponytail 2026-11-30, U1)")
+    q5 = MA.quarantine_dir(PIPE, "k5")
+    MA.write_meta(q5, "k5", dict(base, result="none", reason="no DKIM signature"), "Emptied", ["2026-11-30-scan_x-ex.csv"], set())
+    h5 = {x["id"]: x for x in c.get("/api/pipeline/held", headers=H).json["held"]}
+    # FAILS on the old code: offered for release like any other
+    ok("listed as one that cannot be released, naming why",
+       h5.get(q5.name, {}).get("cannot_release") == "cannot be released: none of its files is in quarantine",
+       str(h5.get(q5.name))[:300])
+    ok("…the others are not flagged", all(not x.get("cannot_release") for i, x in h5.items() if i != q5.name),
+       str([x.get("cannot_release") for x in h5.values()]))
+    c.post("/api/pipeline/unlock", json={"password": PW}, headers=H)
+    n_rel = sum(1 for e, *rest in logged if e == "sender_release")
+    pend0 = len(WS.pending(PLAT))
+    # FAILS on the old code: requested (200), then shown "release asked"
+    r = c.post("/api/pipeline/release", json={"ids": [q5.name, q3.name]}, headers=H)
+    ok("…a release request naming it is refused (400, with the reason), nothing requested or logged",
+       r.status_code == 400 and "cannot be released: none of its files is in quarantine" in (r.json or {}).get("error", "")
+       and len(WS.pending(PLAT)) == pend0 and sum(1 for e, *rest in logged if e == "sender_release") == n_rel,
+       f"{r.status_code} {r.json}")
+    c.post("/api/pipeline/lock", json={}, headers=H)
+    shutil.rmtree(q5, ignore_errors=True)
 
     print("Audit portal → Sender check")
     a, HA = client(AUDITOR)

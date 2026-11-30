@@ -49,7 +49,11 @@ ALLOW_ROUTES = {}
 # page scripts with a createObjectURL that is not a download
 ALLOW_OBJECT_URL = {"logo-tool.js": "a preview of the image the administrator picks, nothing is saved"}
 
-ATTACH = re.compile(r"""attachment|as_attachment\s*=\s*True|download_name\s*=""")
+# a file answer: the Content-Disposition "attachment;", send_file(as_attachment=True) or download_name= (2026-11-29: the
+# bare word "attachment" also caught JSON routes that only name e-mail attachments as data, /api/audit/sender; every
+# route the broad pattern found that answers with a file is still found: 14 of 14). A bare header value "attachment"
+# (no file name: "Content-Disposition": "attachment") is found too, the JSON word "attachments" is not (review D8)
+ATTACH = re.compile(r"""attachment\s*(;|["'])|as_attachment\s*=\s*True|download_name\s*=""")
 AUDIT = re.compile(r"""audit(?:"\]|'\])?\.add\(""")
 EVENT = re.compile(r"""audit(?:"\]|'\])?\.add\(\s*["']([a-z_]+)["']""")
 
@@ -67,6 +71,13 @@ def called_names(fn):
     return {n.func.id if isinstance(n.func, ast.Name) else n.func.attr
             for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))}
 
+
+print("The file-answer pattern itself")
+for text, want in (('{"Content-Disposition": "attachment"}', True), ("headers={'Content-Disposition': 'attachment'}", True),
+                   ('"attachment; filename=\\"x.csv\\""', True), ("send_file(p, as_attachment=True)", True),
+                   ("send_file(p, download_name=name)", True), ('{"attachments": [1, 2]}', False),
+                   ("n_attachments = len(attachments)", False), ('"e-mail attachments are listed"', False)):
+    ok(f"{'found' if want else 'not found'}: {text}", bool(ATTACH.search(text)) == want)
 
 print("The server: every route that answers with a file writes an audit entry")
 routes, attach_bad, quoting_bad = [], [], []
@@ -101,6 +112,7 @@ for name in sorted(os.listdir(PLAT)):
         if by_data_access:
             events.append("data_exported")
         routes.append({"module": name, "func": f.name, "paths": paths, "audited": audited or bool(by_data_access), "events": events})
+print(f"  {len(routes)} routes answer with a file: " + ", ".join(r["paths"][0] for r in routes))
 ok("the attachment routes were found (at least the ones known in r89)", len(routes) >= 12, str(len(routes)))
 missing = [f"{r['module']}:{r['func']} {r['paths'][0]}" for r in routes if not r["audited"] and r["paths"][0] not in ALLOW_ROUTES]
 ok("every one writes an audit entry on its way (or is logged by data_access.py as an export)", not missing, "; ".join(missing))

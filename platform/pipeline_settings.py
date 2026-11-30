@@ -51,6 +51,26 @@ RESULTS_SENT = 50              # the pipeline's newest done requests sent to the
 API_URL = os.environ.get("SHADOWSERVER_API_URL", "https://transform.shadowserver.org/api2/")
 API_KEYS = ("SHADOWSERVER_API_KEY", "SHADOWSERVER_API_SECRET")
 NOT_HERE = "The database pipeline is not on this computer: its settings are in its own .env."
+UNSAFE = "cannot be released: its attachments use a name the quarantine reserves"
+GONE = "cannot be released: none of its files is in quarantine"
+
+
+def gone_of(m):
+    """mail_auth.held's "gone": none of the files its meta names is in quarantine (an earlier purge stopped halfway, or
+    they could not be saved); the pipeline
+    refuses its release (review U1). False for a pipeline that does not say."""
+    return isinstance(m, dict) and m.get("gone") is True
+
+
+def unsafe_of(ma, m):
+    """The attachment names that keep a held-back report from being released (mail_auth.held's "unsafe", else the
+    pipeline's mail_auth.unsafe_names on its files); [] for a pipeline that has neither."""
+    v = m.get("unsafe") if isinstance(m, dict) else None
+    if isinstance(v, list):
+        return [str(x) for x in v]
+    if hasattr(ma, "unsafe_names"):
+        return [str(x) for x in ma.unsafe_names(m.get("files") or [])]
+    return []
 
 
 def _api(method, key, secret, url=None, timeout=15):
@@ -353,9 +373,16 @@ def install(app, ctx):
             labels = {}
             app.logger.warning("Held-back reports listed without readable report names: %s", type(exc).__name__)
         out = []
+        import sender_audit
+        # the hint told who signed it and the signer expected (MAIL_AUTH_DOMAIN as the pipeline reads it), review
+        # 2026-11-29: without them, mail signed by another domain only could be told "tell Shadowserver"
+        expect = sender_audit.expected_domain(pipeline_link.read_env(d / ".env"), ws)
         for q, m in ma.held(pipeline_link.data_dir(d)):
-            out.append({"id": q.name, "at": m.get("at"), "result": m.get("result"), "reason": m.get("reason"),
-                        "hint": ma.hint(m.get("result"), m.get("reason")) if hasattr(ma, "hint") else "",
+            bad = unsafe_of(ma, m)
+            out.append({"unsafe": bad[:50], "cannot_release": UNSAFE if bad else GONE if gone_of(m) else "",
+                        "id": q.name, "at": m.get("at"),
+                        "result": m.get("result"), "reason": m.get("reason"),
+                        "hint": sender_audit.hint_of(ma, m, expect),
                         "from_domain": m.get("from_domain"), "signer": m.get("signer"), "subject": m.get("subject"),
                         "files": len(m.get("files") or []), "links": len(m.get("links") or []),
                         # the report files by their Shadowserver names (the user, 2026-11-15), flagged when not one
@@ -369,12 +396,26 @@ def install(app, ctx):
         bad = guard()
         if bad:
             return bad
-        d, _ = pipe()
+        d, ws = pipe()
         ma = pipeline_link.mail_auth(d)
         if not (ma and hasattr(ma, "readiness")):
             return jsonify(found=False)
-        week = ma.readiness(pipeline_link.data_dir(d) / ".mail_state.sqlite")
-        return jsonify(found=bool(week), mode=ma.mode(pipeline_link.read_env(d / ".env")), **(week or {}))
+        import sender_audit
+        penv = pipeline_link.read_env(d / ".env")
+        expect = sender_audit.expected_domain(penv, ws)   # the signer the pipeline expects (MAIL_AUTH_DOMAIN), review 2026-11-29
+        week = dict(sender_audit.week_of(ma, pipeline_link.data_dir(d) / ".mail_state.sqlite", expect) or {})
+        mode = ma.mode(penv)
+        if isinstance(week.get("not_ours"), dict):
+            # how many of them were quarantined (readiness "quarantined"; a pipeline without it: all of them); the
+            # rest were recorded before the sender check quarantined such mail, kept like any other e-mail then (Ponytail 2026-11-30)
+            no = dict(week["not_ours"])
+            no.setdefault("quarantined", no.get("count", 0))
+            week["not_ours"] = no
+        # reports another domain signed again: the same words as the bell and the Audit portal (sender_audit.resigned_text)
+        return jsonify(found=bool(week), mode=mode, **week,
+                       # the quarantine's keep time as the pipeline reads it (the page never parses the field itself)
+                       keep_days=ma.keep_days(penv) if hasattr(ma, "keep_days") else 10,
+                       resigned_text=sender_audit.resigned_text(week, expect, mode) if week else "")
 
     @app.route("/api/pipeline/release", methods=["POST"])
     def api_pipeline_release():
@@ -391,6 +432,12 @@ def install(app, ctx):
         if not (ws and ids and len(ids) <= 500 and all(re.fullmatch(r"[0-9a-f]{20}", i) and i in held_now for i in ids)):
             return jsonify(error="No such held-back report." if len(ids) < 2 else
                            "One of the chosen reports is no longer held back: reload the list and choose again."), 404
+        # attachments named like the quarantine's own files: never released (the pipeline refuses them too)
+        if any(unsafe_of(ma, held_now[i]) for i in ids):
+            return jsonify(error=("This report " if len(ids) < 2 else "One of the chosen reports ") + UNSAFE + "."), 400
+        # none of its files in quarantine: the pipeline refuses it too (review U1: it was asked and shown "release asked")
+        if any(gone_of(held_now[i]) for i in ids):
+            return jsonify(error=("This report " if len(ids) < 2 else "One of the chosen reports ") + GONE + "."), 400
         why = weak(ws, {"kind": "release"}, {})
         if hasattr(ws, "release_ids"):           # one request for all of them: one confirmation on the server
             rids = [ws.make_request(ddir(), "release", {"qids": ids, "qid": ids[0]}, me()[0])]

@@ -5,6 +5,86 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
 [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update an installation, follow
 [Updating](docs/INSTALLATION.md#updating).
 
+## Unreleased
+### Added
+- **Admin → Users → Sign-ups that made no account.** The sign-ups of the last 7 days that used a sign-in name or an
+  e-mail address that already has an account, newest first: the time, the full name, e-mail address and sign-in name
+  typed, and why no account was made. Administrators only; the bell's alert about such a sign-up leads here.
+- **Settings → Workers → Reports not loaded.** Every report file the pipeline keeps but does not load, grouped by kind
+  and report type, with every file name in full, where it is kept and its size, and a CSV of the list. Shadowserver's
+  domain (TLD) reports are listed as such: they are kept, and a later update loads them. File names only; no file is
+  opened.
+- **A bell alert for report types that arrive but no page uses yet**, naming each type, its files of the last 7 days
+  and why. Their rows are loaded and kept as before.
+- **Audit portal → Sender check: Quarantined e-mail (PDF and CSV).** Every quarantined e-mail of the period with the
+  sending domain, the signer and its key, the result, what happened, and each attachment's name, size and SHA-256. A
+  weak algorithm or key (rsa-sha1, or an RSA key under 1024 bits) is stated where it applies.
+- **Settings → Workers: the quarantine's keep time can be set** (*Days the quarantine keeps files*,
+  `QUARANTINE_KEEP_DAYS`); a shorter time is confirmed on the server. Informational: the default stays 10 days.
+
+### Security
+- **Informational: mail not signed by Shadowserver is quarantined whatever the blocking setting.** With the sender
+  check on, an e-mail signed only by another domain (spam, for example) is quarantined, nothing from it is loaded and
+  its links are never fetched; its attachments are recorded by name, size and SHA-256. Before, with record only, such mail
+  was flagged in the run log and the Audit portal, and only a file named like a Shadowserver report is ever loaded;
+  with blocking on it was held back already. The Sender check now counts it apart
+  (Not from Shadowserver), so its figures are Shadowserver's mail only.
+- **Informational: the quarantine keeps every e-mail's files 10 days, then purges them** (also reports held back by
+  blocking); the record of each e-mail stays and the mail server still holds the message. A held-back report not
+  released in that time can no longer be released from Settings → Workers.
+- **Harmless: a held-back e-mail can no longer be released by a file it carries.** With blocking on, a held-back
+  e-mail's attachments are now kept in a `files/` subfolder, and one carrying an attachment named `RELEASE` or
+  `meta.json` is never released: before, such an attachment could stand in for an administrator's release. Blocking
+  is off by default (record only), where nothing is held back, so installations on the default were never affected.
+- **Informational: a report re-signed on the way is not taken for spam.** A report sent From shadowserver.org
+  whose only valid signature is a mail gateway's or forwarder's is treated like any report that did not pass (loaded
+  with blocking off, held back with blocking on), and the bell names the domain that signed it again. Mail not even sent From shadowserver.org stays quarantined.
+- **Harmless: unsigned or falsely signed mail is now quarantined too, no report is taken from it.** An e-mail neither
+  validly signed by shadowserver.org nor sent From it is quarantined even when it carries no signature, or a forged
+  shadowserver.org signature beside another domain's valid one. With blocking on it was held back already, and mail
+  From Shadowserver is unaffected.
+- **Informational: a report whose attachments use a name the quarantine reserves now says it cannot be released.**
+  Such a report could never be released, yet it was reported released; Settings → Workers now says *cannot be
+  released: its attachments use a name the quarantine reserves* and offers no release, and the release request and
+  `mail_auth.py release <id>` refuse it with that reason. The same for a report none of whose files is left in
+  quarantine (an earlier purge stopped halfway, or its files could not be saved): *cannot be released: none of its files is in quarantine*.
+
+### Fixed
+- **One e-mail with an unusual Message-ID no longer stops the mailbox reading.** An e-mail whose Message-ID header
+  held 8-bit characters (spam, for example) stopped the IMAP listing, so no report was fetched while that e-mail stayed
+  within the days read. It is now listed like any other.
+- **A forwarded e-mail attached to a mail is saved like any other attachment.** It counted as a failed save, so that
+  mail was never marked done and was fetched again at every run.
+- **Re-signed reports: the words say what happened.** The bell, Settings → Workers and the Audit portal said such
+  reports were loaded; with blocking on they are held back until an administrator releases them, and the words now
+  say which.
+- **Not from Shadowserver** now gives how many were quarantined and, when older records exist, how many were recorded
+  only, before the sender check quarantined such mail.
+- **Settings → Workers states the quarantine's keep time as the pipeline reads it** (`QUARANTINE_KEEP_DAYS`, sent by
+  the server), not as the page's own field says.
+- **A release confirmed after the keep time is no longer purged in the same run**: the run takes the release first.
+- **The quarantine purge:** a folder whose files cannot be removed is no longer marked purged; the log names it and
+  the next run tries again.
+- **Audit portal: a tab's CSV holds exactly what the tab shows** (the self-test tick, *Alerts only* and the search
+  text), and its audit entry records them. The evidence export still holds every event.
+- **Settings → Workers → Reports not loaded reads file names only when a group is opened:** the list arrives without file names and a group's files
+  are read when it is opened (names, where kept and sizes only); the CSV still lists every file, and coming back to
+  the tab a minute or more later reads the list again.
+- **Admin → Users → Sign-ups that made no account keeps every entry with several worker processes** (a file lock
+  around each write).
+- **Audit portal: Include self-test events works on every tab.** Self-test entries now keep their own event's tab (a
+  self-test sign-in under Authentication, for example); the tick on another tab could show nothing before. System and
+  self-test still lists them all. Harmless: the entries were in the audit chain and on the System tab all along.
+- **The bell names domain (TLD) report files for what they are.** It said they "do not have a report file name, so
+  they were not loaded" and led to a page that did not show them; it now counts them as reports not loaded yet and
+  leads to Settings → Workers → Reports not loaded.
+- **Pipeline: domain (TLD) report files are named as such in the run's warning and log.** Informational, harmless:
+  wording only; the files are kept as before.
+- **The bell names people by their full name, else their person code**, and sorts all its alerts (waiting for you
+  first, then the newest) before it shortens the list.
+- **The checks:** a partial run no longer passes the guard that proves the checks leave no trace, the checks' own
+  accounts never count as people, and their copies of the platform carry no pipeline and no live data.
+
 ## 2026-11-29
 ### Security
 - **Informational: sign-up no longer says a user name is taken.** While sign-up on the sign-in page was open, it

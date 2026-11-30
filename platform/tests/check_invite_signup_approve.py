@@ -73,7 +73,7 @@ def sec():
 
 def acct(role, status="active"):
     return {"hash": H_, "role": role, "status": status, "totp": sec(), "changed": 0, "created": 1, "pw_set_at": int(time.time()),
-            "profile": {"full_name": f"Made-up {role.title()}", "email": f"made-up-{role}-{status}@csirt-made-up.org"}}
+            "profile": {"full_name": f"Made-up {role.title()}", "email": f"made-up-{role}-{status}@csirt-made-up.example"}}
 
 
 # the made-up accounts carry the checks' reserved names (lg-test-<random number>, made once per run, never the same twice)
@@ -112,7 +112,7 @@ try:
     link = (r.json or {}).get("link", "")
     token = link.split("invite=", 1)[-1] if "invite=" in link else ""
     ok("the administrator makes a link for the analyst role", r.status_code == 200 and token, (r.status_code, r.json))
-    form = {"username": "ama.invited", "full_name": "Ama Owusu", "organisation": "Made-up CSIRT", "email": "ama@csirt-made-up.org",
+    form = {"username": "ama.invited", "full_name": "Ama Owusu", "organisation": "Made-up CSIRT", "email": "ama@csirt-made-up.example",
             "country": "GH", "password": "Bright-Ocean-Window-58!", "password2": "Bright-Ocean-Window-58!", "invite": token}
     c = A.app.test_client()
     ok("the link opens the sign-up form", c.get(f"/register?invite={token}", headers=HD).status_code == 200)
@@ -131,7 +131,7 @@ try:
     r = c2.get(f"/register?invite={token}", headers=HD)
     ok("the same link a second time: refused when opened (403, ask for a new one)",
        r.status_code == 403 and "no longer works" in r.get_data(as_text=True), r.status_code)
-    r = c2.post("/register", data=dict(form, username="second.use", email="second@csirt-made-up.org"), headers=HD)
+    r = c2.post("/register", data=dict(form, username="second.use", email="second@csirt-made-up.example"), headers=HD)
     ok("…and when posted with (403), no account made", r.status_code == 403 and users.get("second.use") is None, r.status_code)
 
     print("2. Approve keeps the role picked")

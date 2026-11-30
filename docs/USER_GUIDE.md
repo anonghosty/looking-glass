@@ -83,7 +83,8 @@ country's situation at a glance on a wall screen.
   app. Every administrator is told in the bell (*"… asks for an account"*); one approves them in **Admin → Users** with
   a role, or refuses. Until then, signing in answers as for a wrong password. The page never says that a name or
   e-mail address is already taken: such a sign-up ends like any other, but no account is made, and the bell says so
-  (*"A sign-up used a name or e-mail address that already has an account"*). If it was a real person, invite them.
+  (*"A sign-up used a name or e-mail address that already has an account"*), leading to **Admin → Users → Sign-ups
+  that made no account**, which lists each one of the last 7 days. If it was a real person, invite them.
 - Or an administrator invites them: **Admin → Users → Add a person** makes a one-time sign-up link (their role, 72
   hours). They set their own password and authenticator, and the account works at once with that role, even when
   sign-up on the sign-in page is closed.
@@ -1218,7 +1219,22 @@ mail server renews it, and the next run reads the waiting reports); **The last r
 when a run loaded its reports but met something to look at (for example CSV files whose name is not a report file
 name, or a file sent again under the same name and loaded again); once cleared, it stays cleared while the runs say the
 same thing, and comes back when what they say changes; and, every day while it lasts, that the mail server's certificate is not
-checked (Settings → Workers → **Check the mail server's certificate**).
+checked (Settings → Workers → **Check the mail server's certificate**). Among the others:
+
+- **A sign-up used a name or e-mail address that already has an account**: no account was made; the alert leads to
+  **Admin → Users → Sign-ups that made no account** ([Administration](#8-administration)).
+- **Report types arrive that Looking Glass does not use yet**: a report type that reached the pipeline in the last 7
+  days and is loaded into the database, but that no page reads (for example a report without IP addresses that is not
+  an Intelligence report, or one left out by `EXCLUDE_COLLECTIONS` or `MONGO_COLLECTIONS` in the platform's `.env`).
+  It names each type, its files and why. Nothing is lost: the rows are kept. The alert comes back only when another
+  type joins the list. The Audit portal's Sender check lists the report types that are new to the installation.
+- **Domain (TLD) reports that Looking Glass does not load yet**: Shadowserver's reports about the domain names under
+  your country's top-level domain arrive beside the country reports. The pipeline keeps them, and a later update loads
+  them; nothing needs to be done meanwhile. The alert counts them and leads to **Settings → Workers → Reports not
+  loaded**, which lists every one ([Workers](#workers-the-database-pipeline)). CSV files that do not have a report file
+  name are counted in the same alert, as before.
+
+Wherever an alert names a person, it uses their full name, else their person code; never a sign-in name.
 
 ## Quarterly reports
 
@@ -1393,7 +1409,8 @@ never shown or changed here**: they stay in the pipeline's `.env`, set by the in
 **Changes that make the pipeline less strict also need the server**: turning the sender check down (Block → Record
 only → Off), changing the expected signer, turning the mail server's certificate check off, going back from the
 Shadowserver API to e-mail, loosening an unzip limit (larger unpacked size, ratio or file count, or less disk space
-kept free), saving a new Shadowserver API key and releasing a held-back report. The tab marks them **waits for
+kept free), keeping the quarantine's files for fewer days, saving a new Shadowserver API key and releasing a
+held-back report. The tab marks them **waits for
 confirmation on the server** and shows the command, which someone with server access runs on the pipeline's account,
 in the pipeline's folder:
 
@@ -1419,6 +1436,20 @@ folders and performance need no confirmation.
   blocking on, a run on which the check itself cannot work reads no e-mail (they wait in the mailbox for the next
   run), says why on the bell and the Task monitor, still loads the report files already on the server, and uses the
   Shadowserver report API that run if it is set up.
+  An e-mail **neither validly signed by the expected signer nor sent From its domain** (for example spam signed by
+  another domain, unsigned mail, or a forged signature of `shadowserver.org` beside another domain's valid one) is not a
+  Shadowserver report: it is quarantined whatever the blocking setting, no report is taken from it and its links are
+  never fetched. Its attachments are recorded by name, size and SHA-256 (Audit portal → Sender check). A weak
+  signature (rsa-sha1, or an RSA key under 1024 bits) is said so. A report sent From `shadowserver.org` whose only
+  valid signature is another domain's (a gateway or forwarder signed it again) is treated like any report that did not
+  pass: loaded with blocking off, held back until an administrator releases it with blocking on; the bell and this
+  page say which.
+  *Days the quarantine keeps files* (`QUARANTINE_KEEP_DAYS`, 10 unless set otherwise) applies to **every** quarantined
+  e-mail: mail not from Shadowserver, and reports held back by blocking. After that many days the files are purged and
+  the record of what each e-mail was stays. A held-back report not released by then leaves the list below and can no
+  longer be released here; the mail server still holds the message. A release confirmed on the server is never purged
+  before the run takes it, even when the report is older than the keep time. A shorter time waits for confirmation on
+  the server; a longer one does not. The page states the keep time as the pipeline reads it.
 - **Sender check, last 7 days:** per day, how many report e-mails passed, did not pass or could not be checked, and
   each kind of failure with what it usually means (for example *the body was changed after it was signed*: a gateway
   or forwarding rule on the way, so deliver Shadowserver's mail unmodified). When every e-mail passed on each of the 7
@@ -1447,7 +1478,25 @@ folders and performance need no confirmation.
   reports (or **Select all**), then **Process selected** (after your password); Looking Glass lists your choice and
   asks before going on. They go to the pipeline as one request, so one confirmation on the server lets them all
   through at its next run. Process only reports you know are genuine. Processed reports stay on record, each in the
-  audit log.
+  audit log. A report not processed within the quarantine's keep time leaves this list (its files are purged; its
+  record stays). A report whose attachments use a name the quarantine reserves (`RELEASE`, `meta.json` and the like)
+  says *cannot be released: its attachments use a name the quarantine reserves* and has no tick; a request for it is
+  refused with that reason. The same holds for a report none of whose files is in quarantine (an earlier purge stopped
+  halfway, or its files could not be saved): *cannot be released: none of its files is in quarantine*.
+- **Reports not loaded:** every report file the pipeline keeps but does not load, grouped by kind and report type,
+  with how many files, the first and last day, and, opened, every file name in full with where it is kept and its
+  size (a group's files are read when you open it; the list is read again when you come back to the Workers tab a
+  minute or more later). Two kinds:
+  - **Domain (TLD) reports**, named *.xx domain (TLD) report* after your country's top-level domain: Shadowserver's
+    reports about the domain names under it, sent beside the country reports (their file names hold the country
+    code followed by `_tld`). Looking Glass does not load them yet; they stay in the pipeline's folders and a later update loads
+    them. Nothing needs to be done with them meanwhile.
+  - **Not a report file name:** any other CSV file the pipeline's file-name rule does not take. Rename it to a report
+    file name, or remove it from the pipeline's folders once checked.
+
+  **Download the list (CSV)** gives one row per file; the download is in the audit log under your name, like every
+  download. The list reads file names and sizes only, never a file's content, and never changes the pipeline's
+  folders. The bell's alert about these files leads here.
 
 **How the last run went: Settings → Task monitor, Report pipeline.** The card says when the last run finished and
 whether it went well or had problems. **Rows read** accounts for every row the run read, and the parts add up to it:
@@ -1456,7 +1505,8 @@ another row, not stored because the timestamp could not be read, and not written
 how many stored rows have no timestamp, which no page shows. **What went wrong** lists each problem that made the run
 fail, for example a report refused, quarantined or not downloaded, or a report file set aside because it stopped
 the loader even on its own; **To check** lists what loaded but needs a look, for example the CSV files whose name is
-not a report file name (each named, until it is renamed or removed), rows that could not be read as CSV (the rest of
+not a report file name (each named, until it is renamed or removed; the domain (TLD) reports among them are named for
+what they are, and Workers → **Reports not loaded** lists every one), rows that could not be read as CSV (the rest of
 their file was loaded) or a file sent again under the same name with other content and loaded again. Each is in the pipeline's own words, the same as
 on the bell ([Notifications](#notifications-the-bell)) and in its log.
 
@@ -1516,6 +1566,13 @@ not updated from here. Updating by hand still works: [INSTALLATION.md](INSTALLAT
   channel. They set their own password and authenticator; nothing secret passes through you. The link works once, for
   72 hours (`INVITE_HOURS`), even when sign-up on the sign-in page is closed; open links are listed with **Revoke**.
   Making, using and revoking a link are in the audit log, never the link itself.
+- **Users → Sign-ups that made no account:** the sign-ups of the last 7 days that used a sign-in name or an e-mail
+  address that already has an account, newest first: the time (UTC), the full name and e-mail address typed, the
+  sign-in name typed, and why no account was made (*The sign-in name already has an account* or *The e-mail address
+  already has an account*). The visitor saw the same pages as for any other sign-up, so the sign-in page never tells
+  anyone which names are taken. If one of them is a real person, give them a sign-up link (**Add a person**). Many in
+  a short time can mean someone is trying out names. The bell's alert about such a sign-up leads here. Like the users
+  table, this list is for administrators only (permission *users*).
 - **Roles & permissions:** the permissions of each role, and custom roles.
 - **Peace of mind** (just for you): steps you out of the day-to-day work. The two platforms, Findings, Definitions,
   Combinations and the Executive and Advisory portals close for you, and no findings notification comes in. You keep
@@ -1570,8 +1627,12 @@ dates, in UTC) applies to every tab.
 
   ![Control checks: NIST controls, CIS's safeguards as published, and Looking Glass's own reading beside each](media/screens/57-audit-cis.png)
 - **One tab per kind of event:** Authentication, Accounts and access, Sessions, Configuration changes, Data access
-  and exports, Workflow, and System and self-test (which keeps the installation check's events apart). Each has its
-  count, a search, *Alerts only*, *Include self-test events* and **Export CSV**. Self-test events are the checks'
+  and exports, Workflow, and System and self-test (which lists every self-test event, whatever its kind). Each has its
+  count, a search, *Alerts only*, *Include self-test events* and **Export CSV**, which holds exactly what the tab
+  shows (the self-test tick, *Alerts only* and the search text, all recorded in its audit entry; **every event (CSV)**
+  below holds everything). A self-test event stays on its own
+  event's tab too (a self-test sign-in under Authentication, for example), hidden there until *Include self-test
+  events* is ticked, so the tick works on every tab. Self-test events are the checks'
   own: the security retest's `lg-selftest-` accounts, the checks' `lg-test-` accounts (names kept for them: sign-up
   refuses them), and the harmless entries earlier checks wrote when the suite ran on the installation before 29
   November 2026 (made-up names such as "daniel" and "grace" with an example address 192.0.2.x and the client name "x",
@@ -1603,7 +1664,24 @@ dates, in UTC) applies to every tab.
 - **Sender check:** the pipeline's DKIM results for the period: the mode (record only or blocking), reports checked
   and the share validly signed by the expected domain, those that did not pass (signature fails, not signed, another
   signer, cannot be checked), held back or released; results per day; the signing keys seen (domain, selector,
-  algorithm, key size); every report that did not pass and what happened to it; settings changes and releases.
+  algorithm, key size); every report that did not pass and what happened to it, with a weak algorithm or key
+  (rsa-sha1, or an RSA key under 1024 bits) stated where it applies; settings changes and releases. These figures are
+  Shadowserver's mail only. **Not from Shadowserver** counts apart the e-mails neither validly signed by the expected domain
+  (nor a subdomain of it) nor sent From it, such as spam signed by another domain, unsigned mail or a forged signature,
+  with each sending domain and signer: while the sender check runs they are quarantined whatever the blocking setting,
+  and no report is taken from them. The count says how many were quarantined, and, when older records exist, how many
+  were *recorded before the sender check quarantined such mail (kept like any other e-mail then)*. A
+  report sent From the expected domain whose only valid signature is another domain's (a mail gateway or forwarder
+  changed it on the way and signed it again) is not counted there: it is treated like any report that did not pass
+  (loaded with blocking off, held back until an administrator releases it with blocking on), and the bell, Settings →
+  Workers and this page name the domains that re-signed it and say which. **Quarantined e-mail (PDF)** (the newest
+  2,000 of the period) and
+  **Quarantined e-mail (CSV)** list every quarantined e-mail of the period (not from Shadowserver, or held back by
+  blocking): when it arrived, the sending domain, the signer and its key, the result and why, the subject, what
+  happened, a weak algorithm where it applies, and each attachment's name, size and SHA-256 (the CSV has one row per
+  attachment). The quarantine keeps the files for its keep time (10 days unless set otherwise in Settings → Workers);
+  then they are purged, the e-mail's record stays and the PDF says when. Each download is in the audit log under your
+  name and sealed like every download.
   **New report types** (by e-mail or API) are listed with the day each first arrived and *new report, no definition
   yet* until the report definitions, kept current from Shadowserver's schema, carry it; it is loaded like any other
   meanwhile. Beside the evidence, what the standards ask: RFC 6376 (DKIM), RFC 8301 (algorithms and key sizes), RFC

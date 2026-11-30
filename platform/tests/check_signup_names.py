@@ -183,7 +183,7 @@ try:
     al.data = tmp
     alerts = al._signup_conflicts(time.time()) if hasattr(al, "_signup_conflicts") else []
     ok("the bell: one alert, saying no account was made", len(alerts) == 1 and "No account was made" in alerts[0]["text"]
-       and alerts[0]["link"] == "/admin", alerts)
+       and alerts[0]["link"] == "/admin#signup-conflicts", alerts)
     alerts = alerts or [{"text": "", "title": ""}]
     ok("…naming the full name and e-mail typed, never a sign-in name",
        "Someone New" in alerts[0]["text"] and "analyst@example.org" in alerts[0]["text"]

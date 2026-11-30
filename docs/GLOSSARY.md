@@ -7,12 +7,12 @@ the platform: the **Glossary** tab on the overview page and the **Glossary** but
 
 - [The basics](#the-basics) (8 terms)
 - [Who and where](#who-and-where) (16 terms)
-- [Threats](#threats) (27 terms)
+- [Threats](#threats) (28 terms)
 - [Numbers and measures](#numbers-and-measures) (14 terms)
 - [Using the platform](#using-the-platform) (15 terms)
 - [Accounts, roles and permissions](#accounts-roles-and-permissions) (51 terms)
 - [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) (14 terms)
-- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (39 terms)
+- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (46 terms)
 - [Related tools](#related-tools)
 - [A–Z index](#az-index)
 
@@ -142,6 +142,9 @@ On the Definitions page (researchers and administrators): every infection and is
 
 **Sign-up link**  
 A one-time link an administrator makes on the Admin page (Users, Add a person) to add someone with a chosen role. The person opens it and sets their own password and authenticator; the account works at once. It works once, for 72 hours, and can be revoked. Making, using and revoking one are in the audit log, never the link itself.
+
+**Sign-up that made no account**  
+A sign-up on the sign-in page that used a sign-in name or an e-mail address that already has an account. The visitor sees the same pages as for any other sign-up, so nobody can find out which names are taken, but no account is made. The administrators are told in the bell, and Admin → Users → Sign-ups that made no account lists those of the last 7 days: the time, the full name, e-mail address and sign-in name typed, and why. If one is a real person, give them a sign-up link.
 
 **Internal network (any computer on it)**  
 An access choice: besides this computer, any computer with a private (internal) address may reach the sign-in page, never one on the internet. For a CSIRT's operations network. In .env: VIEWER_NETWORKS=internal.
@@ -587,16 +590,37 @@ How the pipeline gets the reports: from the mailbox they are e-mailed to, or str
 For reports that arrive by e-mail: the pipeline checks each message's DKIM signature with the sender's public key from DNS, to tell genuine Shadowserver reports from forged ones. Record only keeps every result for the Audit portal; Block also holds back a report that is not validly signed by the expected signer (shadowserver.org).
 
 **Held-back report (quarantine)**  
-A report e-mail the sender check stopped: kept apart and not loaded. An administrator who knows it is genuine releases it in Settings → Workers, and it is loaded at the pipeline's next run. Released reports stay on record.
+A report e-mail the sender check stopped: kept apart and not loaded. An administrator who knows it is genuine releases it in Settings → Workers, and it is loaded at the pipeline's next run. Released reports stay on record. One not released within the quarantine keep time (10 days unless set otherwise) has its files purged and can no longer be released; its record stays.
 
 **Workers (Settings)**  
-The Settings tab for the pipeline's own settings: how reports are fetched, the sender check, mailbox folder and certificate check, loading performance, unzip limits, the Shadowserver API key and held-back reports. It is locked behind the administrator's own password; a change is a request the pipeline checks again and applies at its next run. Passwords are never shown or changed there.
+The Settings tab for the pipeline's own settings: how reports are fetched, the sender check, mailbox folder and certificate check, loading performance, unzip limits, the Shadowserver API key, held-back reports and the reports not loaded. It is locked behind the administrator's own password; a change is a request the pipeline checks again and applies at its next run. Passwords are never shown or changed there.
 
 **Confirmation on the server**  
-A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the certificate check off, the API given up for e-mail, a looser unzip limit, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. So a fault in, or break-in to, the web app cannot switch the pipeline's protections off by itself.
+A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the certificate check off, the API given up for e-mail, a looser unzip limit, a shorter quarantine keep time, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. So a fault in, or break-in to, the web app cannot switch the pipeline's protections off by itself.
 
 **New report type**  
 A Shadowserver report arriving for the first time. The pipeline notices it however it arrives and logs it, and the Audit portal's sender check lists it with whether Looking Glass's report definitions know it yet.
+
+**Report type not used yet**  
+A Shadowserver report type that arrives and is loaded into the database, but that no page of Looking Glass reads yet: for example a report with no IP address that is not an Intelligence report, or one left out in the platform's .env (EXCLUDE_COLLECTIONS, MONGO_COLLECTIONS). The administrators' bell names each such type with its files of the last 7 days and why; nothing is lost, the rows are kept.
+
+**TLD report**  
+A Shadowserver report about the domain names under your country's top-level domain (for example scan results for every .xx domain), sent beside the country reports. Its file name holds the country code followed by _tld. Looking Glass does not load TLD reports yet: the pipeline keeps them in its folders, Settings → Workers → Reports not loaded lists them, and a later update loads them.
+
+**Reports not loaded**  
+The Settings → Workers list of every report file the pipeline keeps but does not load: TLD reports, and CSV files that do not have a report file name. Grouped by kind and report type, with the first and last day, each file name in full, where it is kept and its size; the list can be downloaded as a CSV (recorded in the audit log). It reads file names only, never their content. The bell links here.
+
+**Re-signed report**  
+A report e-mail sent From shadowserver.org whose only valid DKIM signature is another domain's: a mail gateway or forwarder changed it on the way and signed it again, so Shadowserver's own signature no longer checks out. It is treated like any report that did not pass (loaded with blocking off, held back with blocking on), and the administrators' bell names the domain that signed it again.
+
+**Not from Shadowserver**  
+An e-mail in the report mailbox neither validly signed by shadowserver.org (nor a subdomain) nor sent From it, such as spam signed by another domain or not signed at all (shadowserver.org is the expected signer). It is not a report: while the sender check runs it is quarantined whatever the blocking setting, no report is taken from it and its links are never fetched. A report From shadowserver.org that a mail gateway signed again is not one of these (see Re-signed report). Its attachments are recorded by name, size and SHA-256. The Audit portal's Sender check counts these apart and lists them as Quarantined e-mail (PDF or CSV).
+
+**Weak algorithm (DKIM)**  
+A DKIM signature made with rsa-sha1, which RFC 8301 forbids, or with an RSA key under 1024 bits. The sender check does not accept rsa-sha1, and the Audit portal's Sender check and its Quarantined e-mail PDF and CSV say so for each e-mail where it applies.
+
+**Quarantine keep time**  
+How many days the pipeline's quarantine keeps a quarantined e-mail's files: 10 unless set otherwise, from 1 to 3650 (QUARANTINE_KEEP_DAYS; Settings → Workers → Sender check, Days the quarantine keeps files). It applies to every quarantined e-mail: mail not from Shadowserver, and reports held back by blocking. Then the files are purged and the record of what each e-mail was stays; a held-back report not released by then can no longer be released (the mail server still holds the message). A longer time applies at the pipeline's next run; a shorter one deletes files sooner, so it is confirmed on the server first.
 
 [↑ Back to contents](#contents)
 
@@ -742,6 +766,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [New report type](#security-audit-and-the-pipeline) · 
 [NIST SP 800-53](#security-audit-and-the-pipeline) · 
 [No source knows this name](#accounts-roles-and-permissions) · 
+[Not from Shadowserver](#security-audit-and-the-pipeline) · 
 [Note (researcher)](#accounts-roles-and-permissions) · 
 [Observed / Known for this malware / Possible](#accounts-roles-and-permissions) · 
 [OpenCTI and MISP](#security-audit-and-the-pipeline) · 
@@ -758,8 +783,10 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Population report](#publicly-accessible--vulnerable-services) · 
 [Proof package](#security-audit-and-the-pipeline) · 
 [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) · 
+[Quarantine keep time](#security-audit-and-the-pipeline) · 
 [Quarterly purge](#threats) · 
 [Quarterly report](#threats) · 
+[Re-signed report](#security-audit-and-the-pipeline) · 
 [Record](#publicly-accessible--vulnerable-services) · 
 [Records (network list)](#who-and-where) · 
 [Regions heatmap](#publicly-accessible--vulnerable-services) · 
@@ -773,7 +800,9 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Report out of date (advisory)](#accounts-roles-and-permissions) · 
 [Report per network provider](#accounts-roles-and-permissions) · 
 [Report source (e-mail or Shadowserver API)](#security-audit-and-the-pipeline) · 
+[Report type not used yet](#security-audit-and-the-pipeline) · 
 [Reports](#numbers-and-measures) · 
+[Reports not loaded](#security-audit-and-the-pipeline) · 
 [Request path](#who-and-where) · 
 [Researcher/TI (role)](#accounts-roles-and-permissions) · 
 [Researcher/TI rating](#threats) · 
@@ -795,6 +824,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Share of all events](#numbers-and-measures) · 
 [Sign-in check](#security-audit-and-the-pipeline) · 
 [Sign-up link](#threats) · 
+[Sign-up that made no account](#threats) · 
 [Sinkhole](#threats) · 
 [Source host](#who-and-where) · 
 [Spam link host](#accounts-roles-and-permissions) · 
@@ -805,6 +835,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Target port](#who-and-where) · 
 [Threat actor](#accounts-roles-and-permissions) · 
 [Time zone (display)](#security-audit-and-the-pipeline) · 
+[TLD report](#security-audit-and-the-pipeline) · 
 [TLP (Traffic Light Protocol)](#accounts-roles-and-permissions) · 
 [Trace a leak](#threats) · 
 [Unusual activity](#using-the-platform) · 
@@ -812,4 +843,5 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Update helper](#security-audit-and-the-pipeline) · 
 [User agent](#who-and-where) · 
 [Watched thread](#using-the-platform) · 
+[Weak algorithm (DKIM)](#security-audit-and-the-pipeline) · 
 [Workers (Settings)](#security-audit-and-the-pipeline)

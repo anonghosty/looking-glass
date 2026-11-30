@@ -49,8 +49,13 @@ ANALYST = {"view", "unmasked", "export", "malpedia"}
 RESEARCHER = {"definitions", "networks"}
 
 
+REQ_IP, REQ_UA = "192.0.2.10", "check-combos/1.0 (the requester's browser)"   # 192.0.2.0/24: documentation range
+
+
 def call(path, perms, method="GET", body=None, role="analyst", raw=False):
-    with A.app.test_request_context(path, method=method, json=body):
+    # a requester's address and browser, as a real request has (test_request_context gives neither): the search's
+    # audit entry, written from the job's thread, must carry exactly these
+    with A.app.test_request_context(path, method=method, json=body, environ_base={"REMOTE_ADDR": REQ_IP, "HTTP_USER_AGENT": REQ_UA}):
         g.user = {"user": ME, "role": role, "perms": set(perms), "csrf": None, "automation": True}
         ep = A.app.url_map.bind("localhost").match(path.split("?")[0], method=method)
         r = A.app.view_functions[ep[0]](**ep[1])
@@ -278,6 +283,12 @@ try:
     ok("a note with an unknown code is refused", code == 400, d.get("error", ""))
     ok("every search, every download and every code made is in the audit log",
        {a[0] for a, _ in audited} >= {"combo_search", "combo_export", "combo_code"}, ", ".join(sorted({a[0] for a, _ in audited})))
+    # the search runs in a job thread: its entry still carries who asked (the requester's address and browser, taken
+    # when the job is queued; Ponytail 2026-11-29: from the thread they were "" and "")
+    searches = [k for a, k in audited if a[0] == "combo_search"]
+    ok("each search's audit entry carries the requester's address and browser (not the job thread's empty ones)",
+       bool(searches) and all(k.get("ip") == REQ_IP and k.get("ua") == REQ_UA for k in searches),
+       str([(k.get("ip"), (k.get("ua") or "")[:30]) for k in searches][:3]))
     # one download = one entry (r89): the per-network report, the one in memory and the copy on disk each log once
     n_before = sum(1 for a, _ in audited if a[0] == "combo_export")
     j_ids = [k for k, v in book.jobs.items() if v.get("result") and v.get("inputs")]

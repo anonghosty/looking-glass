@@ -119,6 +119,11 @@ def install(app, core):
                                                "hook": _auth.INVITE,
                                                "people_name": people_name if "users" in A else None})
 
+    # Admin -> Users -> Sign-ups that made no account (signup_conflicts_admin.py, the user 2026-11-29)
+    if all(k in A for k in ("has_perm", "users")):
+        import signup_conflicts_admin
+        out["signup_conflicts"] = signup_conflicts_admin.install(app, {"has_perm": A["has_perm"], "users": A["users"]})
+
     # what someone not signed in can learn about the server: as little as possible (neutral.py, anti-fingerprinting):
     # plain status lines and error pages, neutral file tags, a short policy before sign-in, /healthz for this computer
     # only, the sign-in pages' logo as an administrator chooses it (the organisation's by default)
@@ -230,6 +235,13 @@ def install(app, core):
                 "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
                 "fresh": A["fresh"], "audit": A["audit"], "store": out["stepup"]["store"],
                 "min_passkeys": _auth2.PASSKEYS.get("min_public") or 2})
+
+    # Settings → Workers → Reports not loaded (reports_not_loaded.py, the user's live test 2026-11-29): the report files
+    # the pipeline keeps but does not load (the .<cc> domain (TLD) reports), by name only; administrators
+    if all(k in A for k in ("has_perm", "audit")):
+        import reports_not_loaded
+        out["reports_not_loaded"] = reports_not_loaded.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)),
+                                                                     "has_perm": A["has_perm"], "audit": A["audit"]})
 
     # the people codes' key (person_code.py): a key made again where one had been goes to the audit log (and the bell)
     if "audit" in A:

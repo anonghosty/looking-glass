@@ -184,6 +184,27 @@ class ImapAndStateTest(unittest.TestCase):
         self.assertEqual(items, [("imap:7:101", b"1"), ("imap:7:102", b"2")])
         self.assertEqual(set(src.legacy.values()), {"imap:<same@shadowserver.org>"})
 
+    def test_imap_8bit_message_id_never_stops_the_listing(self):
+        """One mail with an 8-bit Message-ID (spam, a forgery) in the window: the listing goes on and lists it with the
+        others (review N1, 2026-11-30: email gives a Header object there, and .strip() on it stopped every fetch while
+        the mail stayed in the window). FAILS on the old code (AttributeError)."""
+        bad = b"Message-ID: <\xff@spam.example>\r\nSubject: x\r\n\r\n"
+        good = b"Message-ID: <ok@reports.example>\r\nSubject: y\r\n\r\n"
+
+        class FakeImap:
+            def search(self, *a):
+                return "OK", [b"1 2"]
+
+            def fetch(self, ids, what):
+                return "OK", [(b"1 (UID 201 BODY[HEADER.FIELDS (MESSAGE-ID DATE SUBJECT FROM)] {50}", bad), b")",
+                              (b"2 (UID 202 BODY[HEADER.FIELDS (MESSAGE-ID DATE SUBJECT FROM)] {50}", good), b")"]
+        src = ms.ImapSource({"IMAP_SERVER": "mail.example.org", "IMAP_USER": "u", "IMAP_PASSWORD": "p"})
+        src.imap, src.uidvalidity = FakeImap(), "9"
+        items = src.list(1)
+        self.assertEqual(items, [("imap:9:201", b"1"), ("imap:9:202", b"2")])
+        self.assertEqual(src.legacy["imap:9:202"], "imap:<ok@reports.example>")       # an ASCII id: as before
+        self.assertTrue(src.legacy["imap:9:201"].startswith("imap:") and src.legacy["imap:9:201"][5:].isalnum())
+
     def test_folder_names_quoted(self):
         """imaplib sends arguments as they are: a folder name with a space must be quoted or the server refuses it."""
         self.assertEqual(ms.imap_quote("Shadow Reports"), '"Shadow Reports"')
@@ -260,10 +281,31 @@ class AttachmentTest(unittest.TestCase):
             sp._handle_message(only_link, Path(d), Counter(), links, "1/1", [])
             self.assertEqual(links, {"https://dl.shadowserver.org/tok?k"})
 
+    def test_forwarded_email_attachment_is_saved(self):
+        """A forwarded e-mail attached to a mail (message/rfc822, a.eml) is saved like any other attachment, so the mail
+        is marked done (Ponytail 2026-11-30: it counted as a failed save and the mail was fetched again every run).
+        FAILS on the old code (failed == 1)."""
+        import email
+        import shadowserver_pipeline as sp
+        from collections import Counter
+        raw = ("From: reports@shadowserver.org\r\nSubject: t\r\nMIME-Version: 1.0\r\n"
+               "Content-Type: multipart/mixed; boundary=XX\r\n\r\n--XX\r\nContent-Type: text/plain\r\n\r\nhello\r\n"
+               "--XX\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"a.eml\"\r\n\r\n"
+               "From: someone@sender-one.example\r\nSubject: inner\r\n\r\ninner body\r\n--XX--\r\n")
+        with tempfile.TemporaryDirectory() as d:
+            stats, names = Counter(), []
+            failed = sp._handle_message(email.message_from_string(raw), Path(d), stats, set(), "1/1", names)
+            self.assertEqual(failed, 0)
+            self.assertEqual(names, ["a.eml"])
+            saved = (Path(d) / "a.eml").read_bytes()
+            self.assertIn(b"Subject: inner", saved)
+            self.assertIn(b"inner body", saved)
+            self.assertEqual(stats["attachments_failed"], 0)
+
     def test_long_encoded_name_in_full(self):
         import shadowserver_pipeline as sp
         from collections import Counter
-        name = "2026-11-07-scan_ntp-13474-gh_tld-rhost.csv.zip"
+        name = "2026-11-07-scan_ntp-4242-ex_tld-rhost.csv.zip"
         enc = " ".join("=?UTF-8?B?" + base64.b64encode(p.encode()).decode() + "?=" for p in (name[:20], name[20:]))
         with tempfile.TemporaryDirectory() as d:
             names = []

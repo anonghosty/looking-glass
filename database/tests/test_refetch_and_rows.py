@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as t:
     st.close()
 
     print("A CSV read again after a bad byte: every row counted once")
-    csv_path = Path(t, "2026-11-13-scan_x-gh.csv")
+    csv_path = Path(t, "2026-11-13-scan_x-ex.csv")
     rows = [f"2026-11-13 10:{i // 60:02d}:{i % 60:02d},192.0.2.{i % 250},{'x' * 40},{i}" for i in range(600)]
     data = ("timestamp,ip,pad,n\n" + "\n".join(rows[:500]) + "\n").encode() + b"\xff\xfe broken\n" + ("\n".join(rows[500:]) + "\n").encode()
     csv_path.write_bytes(data)

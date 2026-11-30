@@ -4,7 +4,8 @@
 """worker_settings.weakens() judges a Settings → Workers change by what each value MEANS to the pipeline. Its eff_*
 functions copy the rules of the modules that use the values (the platform loads worker_settings.py on its own, so it
 cannot import them). This check keeps the copies honest: for many spellings, each eff_* must agree with mail_auth.mode,
-mail_sources._truthy, report_api.source, zip_limits.Limits.from_env and the MAIL_AUTH_DOMAIN default.
+mail_sources._truthy, report_api.source, zip_limits.Limits.from_env, mail_auth.keep_days and the MAIL_AUTH_DOMAIN
+default. QUARANTINE_KEEP_DAYS (2026-11-29): a Settings → Workers field; a shorter keep time waits for confirmation.
 Run: .venv/bin/python tests/test_worker_settings_effective.py"""
 import os
 import sys
@@ -46,6 +47,30 @@ for name, (attr, unit) in lim_attr.items():
     ok(f"{name}: eff_zip agrees with zip_limits.Limits.from_env", not bad, str(bad))
 ok("MAIL_AUTH_DOMAIN: unset or empty means shadowserver.org, as the pipeline uses it",
    WS.eff_domain(None) == WS.eff_domain("") == "shadowserver.org" and WS.eff_domain(" Shadowserver.ORG ") == "shadowserver.org")
+KEEP_SP = SPELLINGS + [" 7 ", "3650", "3651", "1", "10", "+5", "007"]
+bad = [v for v in KEEP_SP if WS.eff_keep(v) != mail_auth.keep_days({} if v is None else {"QUARANTINE_KEEP_DAYS": v})]
+ok("QUARANTINE_KEEP_DAYS: eff_keep agrees with mail_auth.keep_days", not bad, str(bad))
+spec = WS.SPEC.get("QUARANTINE_KEEP_DAYS")
+ok("QUARANTINE_KEEP_DAYS is a Settings → Workers field: default and range as mail_auth reads it",
+   bool(spec) and spec[3] == "int" and int(spec[4]) == mail_auth.KEEP_DAYS and (spec[5], spec[6]) == (1, 3650), str(spec)[:80])
+ok("…0, 3651 and words are refused when requested", all(WS.validate({"QUARANTINE_KEEP_DAYS": v}, "imap")[1] for v in ("0", "3651", "ten", "-1")))
+KW = lambda v, cur: WS.weakens({"kind": "settings", "values": {"QUARANTINE_KEEP_DAYS": v}}, cur)
+ok("…a shorter keep time waits for confirmation on the server (files purged sooner)",
+   bool(KW("3", {})) and bool(KW("9", {"QUARANTINE_KEEP_DAYS": "10"})) and bool(KW("30", {"QUARANTINE_KEEP_DAYS": "60"})))
+ok("…a longer or the same keep time is applied at the next run",
+   not KW("30", {}) and not KW("10", {}) and not KW("10", {"QUARANTINE_KEEP_DAYS": "x"}) and not KW("60", {"QUARANTINE_KEEP_DAYS": "30"}))
+ok("…an unreadable value in .env counts as its default 10: 5 is shorter", bool(KW("5", {"QUARANTINE_KEEP_DAYS": "0"})))
+# the pipeline loads .env with os.environ.setdefault: a value in the environment wins (review 2026-11-29)
+_saved = os.environ.pop("QUARANTINE_KEEP_DAYS", None)
+os.environ["QUARANTINE_KEEP_DAYS"] = "60"
+try:
+    ok("…judged against the environment's value when set: 60 there, 10 in .env, 30 asked is shorter",
+       bool(KW("30", {"QUARANTINE_KEEP_DAYS": "10"})) and not KW("60", {"QUARANTINE_KEEP_DAYS": "10"}))
+finally:
+    os.environ.pop("QUARANTINE_KEEP_DAYS", None)
+    if _saved is not None:
+        os.environ["QUARANTINE_KEEP_DAYS"] = _saved
+ok("…and without it, only .env counts again", not KW("30", {"QUARANTINE_KEEP_DAYS": "10"}))
 
 # confirm_request.sh on forged request files (review 2026-11-13: "values" as a list crashed it): every odd shape is
 # listed as malformed or refused, never a crash, and never confirmed
@@ -90,5 +115,63 @@ ok("…what is shown or kept names the ids only", WS.public({"kind": "release", 
 ok("…releasing several still waits for confirmation on the server", bool(WS.weakens({"kind": "release", "qids": [A_, B_]}, {})))
 ok(f"confirm_request.sh on {len(shapes)} forged request shapes: no crash", not crashed, str(crashed[:2]))
 ok("…and none of them is confirmed", not confirmed, str(confirmed[:2]))
+
+print("A release of a folder the pipeline can never release is refused with the reason (review 2026-11-30, A2)")
+import hashlib, logging  # noqa: E401,E402
+with tempfile.TemporaryDirectory(prefix="lg-test-4242-release-") as t2:
+    base2, pd2 = pathlib.Path(t2) / "pipe", pathlib.Path(t2) / "data"
+    base2.mkdir()
+    (base2 / ".env").write_text("MAIL_AUTH=enforce\n")
+
+    def held_folder(key, names):
+        q = mail_auth.quarantine_dir(base2, key)
+        (q / "files").mkdir(parents=True)
+        for n in names:
+            (q / "files" / n).write_text("timestamp,ip\n")
+        (q / "meta.json").write_text(json.dumps({"key": key, "at": "2026-11-30T00:00:00+00:00", "files": names, "links": [],
+                                                 "result": "none", "layout": "files"}))
+        return q
+
+    qa, qb = held_folder("ka", ["RELEASE", "2026-11-30-scan_x-4242-ex-geo.csv"]), held_folder("kb", ["2026-11-30-scan_y-ex.csv"])
+
+    def confirmed_request(qids):
+        rid = WS.make_request(pd2, "release", {"qids": qids}, "lg-test-4242-admin")
+        raw = (WS.req_dir(pd2) / f"{rid}.json").read_bytes()
+        (base2 / WS.CONFIRM_DIR).mkdir(exist_ok=True)
+        (base2 / WS.CONFIRM_DIR / f"{rid}.json").write_text(json.dumps(
+            {"sha256": hashlib.sha256(raw).hexdigest(), "by": "lg-test-4242-admin", "at": "2026-11-30T00:00:00+00:00"}))
+        return rid
+
+    # review U1: a folder none of whose files is left (a purge that failed halfway) is refused like an unsafe one
+    qc, qd = held_folder("kc", ["2026-11-30-scan_z-ex.csv"]), held_folder("kd", ["2026-11-30-scan_w-ex.csv"])
+    (qc / "files" / "2026-11-30-scan_z-ex.csv").unlink()
+    r1 = confirmed_request([qa.name])
+    r2 = confirmed_request([qa.name, qb.name])
+    r3 = confirmed_request([qc.name])
+    r4 = confirmed_request([qc.name, qd.name])
+    lg = logging.getLogger("lg-test-4242-ws")
+    lg.addHandler(logging.NullHandler())
+    lg.propagate = False
+    n_applied = WS.apply_requests(pd2, base2 / ".env", base2, lg)
+    res = {r: json.loads((WS.req_dir(pd2) / "done" / f"{r}.json").read_text()) for r in (r1, r2, r3, r4)
+           if (WS.req_dir(pd2) / "done" / f"{r}.json").exists()}
+    a1, a2, a3, a4 = res.get(r1, {}), res.get(r2, {}), res.get(r3, {}), res.get(r4, {})
+    # FAILS on the old code: RELEASE was written and the result said "1 held-back report(s) released"
+    ok("a folder with none of its files left: refused, \"not released: none of its files is in quarantine\", no RELEASE",
+       a3.get("status") == "refused" and "not released: none of its files is in quarantine" in (a3.get("reason") or "")
+       and not (qc / "RELEASE").exists(), str(a3)[:300])
+    ok("…with another one: the other is released, this one said not released",
+       a4.get("status") == "applied" and (qd / "RELEASE").exists() and not (qc / "RELEASE").exists()
+       and any(c.startswith("1 held-back report(s) released: 2026-11-30-scan_w-ex.csv") for c in a4.get("changed") or [])
+       and any("1 not released: none of its files is in quarantine" in c for c in a4.get("changed") or [])
+       and not any("no longer held back" in c for c in a4.get("changed") or []), str(a4.get("changed")))
+    ok("only that folder asked: refused, with the plain reason, nothing asked of it", a1.get("status") == "refused"
+       and "its attachments use a name the quarantine reserves" in (a1.get("reason") or "") and not (qa / "RELEASE").exists(), str(a1)[:300])
+    ok("…with another one: the other is released, this one said not released, never \"2 released\"",
+       a2.get("status") == "applied" and (qb / "RELEASE").exists() and not (qa / "RELEASE").exists()
+       and any(c.startswith("1 held-back report(s) released") for c in a2.get("changed") or [])
+       and any("1 not released: its attachments use a name the quarantine reserves" in c for c in a2.get("changed") or []),
+       str(a2.get("changed")))
+    ok("…two requests applied (the two with a releasable folder)", n_applied == 2, str(n_applied))
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

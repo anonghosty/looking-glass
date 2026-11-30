@@ -22,8 +22,25 @@ import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "tests"))           # lg_inproc.py: the live data/ snapshot (review D3)
 os.environ.setdefault("LG_QUIET", "1")
+import lg_inproc  # noqa: E402
+DATA_BEFORE = lg_inproc.data_snapshot()                   # every file of the live data/, before anything runs
 import invites as I  # noqa: E402
+import person_code  # noqa: E402
+
+# person codes (people.person_label in section 4) need a key: a temporary one, never data/person_code.* of this folder
+PC_TMP = tempfile.mkdtemp(prefix="lg-test-accounts-pc-")
+person_code.configure(PC_TMP)
+LIVE_PC = [os.path.join(HERE, "data", n) for n in ("person_code.key", "person_code.made")]
+
+
+def _pc_state():
+    """Existence and modification time of the live person-code files (never their contents)."""
+    return [(os.path.exists(p), os.path.getmtime(p) if os.path.exists(p) else None) for p in LIVE_PC]
+
+
+PC_BEFORE = _pc_state()
 
 checks, fails = 0, []
 # the made-up accounts: lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once per run; the suffix keeps each
@@ -181,6 +198,18 @@ ok("…someone approved: the notice stays the same (no new one for an approval)"
 users[SECOND]["status"] = "active"
 json.dump({"users": users}, open(os.path.join(b2, "data", "users.json"), "w"))
 ok("nobody waiting: no notice", al._signups() == [])
+
+print("5. Nothing live touched")
+ok("the person-code key in use is the check's temporary one, never data/ of this folder",
+   os.path.realpath(person_code._state["dir"]) == os.path.realpath(PC_TMP)
+   and os.path.exists(os.path.join(PC_TMP, person_code.KEY_FILE)))
+ok("…the live data/person_code.key and person_code.made: neither made nor changed (existence and time only)",
+   _pc_state() == PC_BEFORE)
+changed, notes = lg_inproc.data_changes(DATA_BEFORE, lg_inproc.data_snapshot())
+for n in notes:
+    print(n)
+ok("the whole live data/ folder is untouched (lg_inproc.data_changes: no file made, changed or removed)", not changed,
+   changed[:10])
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

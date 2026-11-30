@@ -10,6 +10,7 @@ check_mgmt_lists.py             # Executive page lists
 check_page_cut_lists.py         # admin pages' cut lists
 check_page_cuts_maps.py         # map and services pages' cuts
 check_page_cuts_portals.py      # portal pages' cuts
+check_fix_q_scroll.py           # the bell's links scroll once the cards above are drawn; Workers keep time
 check_page_count_notes.py       # the counts kept apart, on the pages
 check_attack_mergeout_parity.py # advisory page = PDF, ATT&CK boxes
 check_copy_fail_closed.py       # copy buttons fail closed

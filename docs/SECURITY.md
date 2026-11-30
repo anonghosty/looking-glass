@@ -38,7 +38,9 @@ limit says nothing about which names are taken); the e-mail domain
 of a sign-up is looked up in DNS at most 30 times per address per hour, failed attempts included. Registration never
 tells which names or e-mail addresses have accounts: a taken one (any letter case, also a deleted account's name) gets
 the same steps and the same last page as a free one, no account is made, and the administrators are told (the bell,
-the audit log, `data/signup_conflicts.json`). An account waiting for approval answers a sign-in like a wrong password,
+the audit log, `data/signup_conflicts.json`). Only administrators (permission `users`) see the list of these
+sign-ups, in Admin → Users, with the sign-in name typed: the Admin users table is where sign-in names are shown, and
+the sign-in page itself still tells nothing. An account waiting for approval answers a sign-in like a wrong password,
 so signing in with the password just chosen tells nothing either. Registration can be switched off with
 `REGISTRATION=0` (accounts are then created by administrators only, with sign-up links, or with
 `manage/manage_users.py`); the guided installer's default answer is now No.
@@ -243,6 +245,11 @@ software names (for example "nginx 1.18", "Cisco IOS 15.2"), and a device that p
   the last link of every archive removed by the retention is noted, so the check still covers what is left. Read in the
   Audit portal (`audit_portal.py`): tabs per kind of event, dashboard, 15 control checks (evidence, no pass or fail),
   access review, Verify, and evidence exports (CSV, PDF report with the head), each check and export itself audited.
+  Self-test entries stay in the chain and keep their own event's tab, hidden until *Include self-test events* is
+  ticked; the System and self-test tab lists all of them. The Sender check's Quarantined e-mail PDF and CSV
+  (permission `audit`) are evidence exports like the others: each one is an audit entry and sealed like every
+  download. Settings → Workers → Reports not loaded (permission `settings`) reads file names and sizes only, never a
+  file's content, and writes nothing to the pipeline's folders; its CSV is logged and sealed the same way.
   The chain proves integrity against later editing of the file; someone with full control of the server could still
   rewrite the whole chain. Against that, the auditor takes the **proof package** (`audit_proof.py`): the log's files
   as stored, their SHA-256s and an independent verifier (`audit_verifier.py`, standard library only) to run on their
@@ -276,7 +283,8 @@ locked out): `add NAME [--admin]`, `passwd`, `mfa`, `role`, `remove`, `list`. Ac
 The web app never writes the pipeline's files: a change is a request in its own `data/pipeline_requests/`, which the
 pipeline checks again and applies at its next run. Requests may only make the pipeline **stricter** on their own. One
 that weakens it (the sender check lowered or another expected signer, the mail server's certificate check off, the
-API given up for the mailbox, an unzip limit loosened, a new Shadowserver API key, a held-back report released) is held
+API given up for the mailbox, an unzip limit loosened, the quarantine kept for fewer days, a new Shadowserver API key,
+a held-back report released) is held
 until someone confirms it on the server, on the pipeline's
 account (`./confirm_request.sh <id>` in the pipeline's folder). The confirmation lives in the pipeline's folder, which
 the hardened web service cannot write, and is bound to the request's SHA-256, so a request changed afterwards is
@@ -359,7 +367,20 @@ to the internet), passkeys are required on top of it (above).
 - **Report intake:** unpacking limits against oversized or malicious archives (a zip encrypted with a password is
   refused and quarantined), report names checked before they become collections, one run at a time
   (`.pipeline.lock`), and an optional DKIM check of every report e-mail, with blocking and quarantine. With blocking on
-  and the check unable to run, no e-mail is read that run. A row that cannot be read as CSV is counted and the rest of
+  and the check unable to run, no e-mail is read that run. With the check on (record only or blocking), an e-mail
+  neither validly signed by the expected signer nor sent From its domain (unsigned mail, or a forged signature of the
+  expected domain beside another domain's valid one, among it) is not treated as a report: it is quarantined, nothing
+  from it is loaded, its links are never fetched, and its attachments are recorded by name, size and SHA-256, with a
+  weak algorithm or key (rsa-sha1, an RSA key under 1024 bits) stated. A report From the expected domain that a mail
+  gateway or forwarder signed again is treated like any report that did not pass (loaded with record only, held back
+  with blocking on), and the bell names who re-signed it and which of the two happened.
+  A quarantined e-mail's attachments are kept in its folder's `files/` subfolder, and only an administrator's release
+  (Settings → Workers, confirmed on the server) releases a held-back e-mail: one carrying a file named `RELEASE`,
+  `meta.json` or another name the quarantine reserves is never released, and the page, the release request and
+  `mail_auth.py release <id>` say why. The quarantine keeps every e-mail's files for `QUARANTINE_KEEP_DAYS` days (10 by
+  default), then purges them at the start of every run and keeps the record (a folder that cannot be removed is not
+  marked purged and is tried again; a confirmed release is taken first); shortening that time is a weakening
+  request and waits for the confirmation on the server. A row that cannot be read as CSV is counted and the rest of
   its file loads; a file that stops the loader even on its own is moved to `quarantine/loader/` with its reason. A run that leaves a
   report, a file or rows out fails (exit code 1), and the administrators' bell and Settings → Task monitor say what was
   not loaded, so no report goes missing without a word.

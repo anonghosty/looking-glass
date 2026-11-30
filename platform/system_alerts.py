@@ -9,12 +9,16 @@ like them so the bell shows them as they are:
   - the pipeline's last run failed, or no run finished for PIPELINE_STALE_HOURS (default 26), or its disk is low
     (the pipeline's pipeline_status.json, retention.py in the pipeline's folder; read only), with the pipeline's own
     words for each error; and its warnings (CSV files not loaded because their name is not a report file name, rows
-    without a timestamp, files loaded again because they changed...), one alert that comes back when they change
+    without a timestamp, files loaded again because they changed...), one alert that comes back when they change;
+    report files not loaded lead to Settings → Workers → Reports not loaded (reports_not_loaded.py)
   - the weekly MISP Galaxy / ATT&CK refresh failed (data/names_refresh.json)
   - the HTTPS certificate (data/tls) expires within 30 days: again at 14 and at 3 days, and once it has expired
   - the audit log cannot be written (a full disk...), and for 7 days after, that entries were lost (auth.Audit)
-  - the sender check has stopped checking (DNS does not answer for the key), or, once, that blocking can be switched on
+  - the sender check has stopped checking (DNS does not answer for the key), or, once, that blocking can be switched on;
+    and report e-mails from shadowserver.org that another domain signed again (last 7 days), for administrators who
+    may open the Audit portal (an alert's "perms_all": every permission its link needs)
   - people who signed up and wait for approval (one alert for all; it comes back when someone new signs up)
+  - report types that arrive (last 7 days) but no page reads (unused_reports.py: one alert, back when a type is added)
   - this computer's addresses no longer match the HTTPS certificate or MongoDB's listening address (network changes)
   - one person ran many small Trace a leak searches within 24 hours (insider.py: testing guesses one address at a time)
   - the quarterly report (quarterly.py): ready, for management, advisors and administrators alike (the one alert that is
@@ -220,10 +224,20 @@ class Alerts:
                 import hashlib
                 wkey = hashlib.sha256("\n".join(sorted(f"{w.get('key')}={w.get('count')}" for w in st["warnings"]
                                                        if isinstance(w, dict))).encode()).hexdigest()[:16]
+                # report files not loaded (csv_not_matched): the alert leads to Settings → Workers → Reports not loaded,
+                # which lists them, and names the .<cc> domain (TLD) reports for what they are (reports_not_loaded.py,
+                # the user's live test 2026-11-29: the old link showed none of them); any error: the pipeline's words
+                unmatched = any(isinstance(w, dict) and w.get("key") == "csv_not_matched" for w in st["warnings"])
+                if unmatched:
+                    words = self._not_loaded_text(now)
+                    if words:
+                        warns = [words if isinstance(w, dict) and w.get("key") == "csv_not_matched" else str(w.get("text") or "")[:900]
+                                 for w in st["warnings"] if isinstance(w, dict)]
                 out.append({"key": f"pipeline-warnings:{wkey}", "problem": True,
                             "title": "The last report run has something to check",
                             "text": f"the pipeline's run of {_when(t)}: " + "; ".join(w for w in warns if w)
-                            + ". Its log says more (Settings → Workers).", "at": t, "link": "/settings#workers"})
+                            + ". Its log says more (Settings → Workers).", "at": t,
+                            "link": "/settings#not-loaded" if unmatched else "/settings#workers"})
             if t and now - t > stale_h * 3600:
                 out.append({"key": f"pipeline-stale:{t}", "problem": True, "title": "No report run lately",
                             "text": f"the pipeline last finished a run at {_when(t)}, more than {stale_h:g} hours ago. Check its schedule.",
@@ -260,8 +274,9 @@ class Alerts:
         out += self._sender_check(now)
         out += self._decoding_asks()
         out += self._signups()
-        out += self._reserved_accounts()
+        out += self._reserved_accounts(now)
         out += self._signup_conflicts(now)
+        out += self._unused_reports(now)
         out += self._public_signins(now)
         out += self._no_caddy_internal(now)
         out += self._mail_tls_off(now)
@@ -295,12 +310,38 @@ class Alerts:
             ma = pipeline_link.mail_auth(pdir) if pdir else None
             if not (ma and hasattr(ma, "readiness")):
                 return []
-            mode = ma.mode(pipeline_link.read_env(pdir / ".env"))
+            penv = pipeline_link.read_env(pdir / ".env")
+            mode = ma.mode(penv)
             if mode == "off":
                 return []
-            week = ma.readiness(pipeline_link.data_dir(pdir) / ".mail_state.sqlite") or {}
+            import sender_audit
+            expect = sender_audit.expected_domain(penv)          # MAIL_AUTH_DOMAIN as the pipeline reads it
+            week = sender_audit.week_of(ma, pipeline_link.data_dir(pdir) / ".mail_state.sqlite", expect)
         except Exception:  # noqa: BLE001  (an unreadable mail state never breaks the bell)
             return []
+        return self._resigned(week, expect, mode, now) + self._sender_state(week, mode, now)
+
+    def _resigned(self, week, expect, mode, now):
+        """Reports from shadowserver.org that another domain signed again, in the last 7 days (readiness "resigned"; the
+        user's decision 2026-11-29): one alert naming the signers, for administrators who may open the Audit portal's
+        Sender check it links to. Its key follows the count, the signers and the mode (the words say held back with
+        blocking on, else loaded: a cleared alert comes back when blocking is switched). Never breaks the bell."""
+        try:
+            import hashlib
+            import sender_audit
+            n, signers = sender_audit.resigned(week)
+            text = sender_audit.resigned_text(week, expect, mode)      # held back with blocking on, else loaded
+        except Exception:  # noqa: BLE001  never break the bell over this
+            return []
+        if not (n and text):
+            return []
+        key = hashlib.sha256((f"{mode}|{n}|" + "|".join(f"{s}={k}" for s, k in signers)).encode()).hexdigest()[:12]
+        return [{"key": f"sender-resigned:{key}", "problem": True,
+                 "title": "Report e-mails signed by another domain",
+                 "text": f"in the last 7 days, {text}. The Audit portal's Sender check lists the reports that did not pass.",
+                 "at": day_start(now), "link": "/audit#sender", "perms": ("settings",), "perms_all": ("settings", "audit")}]
+
+    def _sender_state(self, week, mode, now):
         if week.get("not_checking"):
             day = next((d["day"] for d in reversed(week["per_day"]) if d["total"]), week.get("to", ""))
             return [{"key": f"sender-not-checking:{day}:{mode}", "problem": True,
@@ -353,23 +394,25 @@ class Alerts:
                  "text": (f"waiting for your approval: {who}. On the Admin page, approve each with a role, or refuse."),
                  "at": newest, "link": "/admin"}]
 
-    def _reserved_accounts(self):
+    def _reserved_accounts(self, now):
         """Accounts under the checks' names (lg-test-*: sign-up refuses them since 2026-11-29, but one registered before
         could exist). Their actions count as the checks' own and are hidden by default in the audit log, so the
-        administrators are told, every account by name, until it is renamed or removed (review 2026-11-29)."""
+        administrators are told, every account by full name or person code (never the sign-in name; the names' hash
+        only in the key), until it is renamed or removed (review 2026-11-29). The same case-sensitive prefix as
+        auth.Audit.is_selftest (auth.CHECK_PREFIX): exactly the accounts whose entries that hides."""
         users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
-        names = sorted(n for n, u in users.items() if str(n).lower().startswith("lg-test-")
+        names = sorted(n for n, u in users.items() if str(n).startswith("lg-test-")
                        and isinstance(u, dict) and u.get("status") in ("active", "pending"))
         if not names:
             return []
         import hashlib
         return [{"key": "reserved-accounts:" + hashlib.sha256("|".join(names).encode()).hexdigest()[:12], "problem": True,
                  "title": f"{len(names)} account(s) use a name kept for Looking Glass's checks",
-                 "text": (f"{', '.join(names)}: names starting with lg-test- are kept for the checks, and the audit log "
-                          "hides their entries with the checks' own unless Include self-test events is ticked. If this "
-                          "is a person, remove the account on the Admin page and give them a sign-up link under "
-                          "another name."),
-                 "at": day_start(time.time()), "link": "/admin"}]
+                 "text": (f"{', '.join(_who(n, users[n]) for n in names)}: sign-in names starting with lg-test- are kept "
+                          "for the checks, and the audit log hides their entries with the checks' own unless Include "
+                          "self-test events is ticked. If this is a person, remove the account on the Admin page and "
+                          "give them a sign-up link under another name."),
+                 "at": day_start(now), "link": "/admin"}]
 
     def _signup_conflicts(self, now):
         """Sign-ups that used a name or e-mail address that already has an account (security review, 2026-11-28): the
@@ -389,7 +432,31 @@ class Alerts:
                  "text": (f"No account was made, and the page did not tell them why: {who}. A real person: give them a "
                           "sign-up link (Admin page, Add a person). Many in a short time: someone may be testing which "
                           "names or e-mail addresses have accounts."),
-                 "at": newest, "link": "/admin"}]
+                 # its link, Admin → Sign-ups that made no account, needs 'users' (review 2026-11-29: it defaulted to
+                 # 'settings', so a role with settings but not users got a link it could not open)
+                 "at": newest, "link": "/admin#signup-conflicts", "perms": ("users",)}]
+
+    def _unused_reports(self, now):
+        """Report types that arrive (the pipeline's sorted folders, last 7 days) but no page reads (unused_reports.py;
+        the user's live test 2026-11-29). Worked out at most every 5 minutes (the bell asks often); never breaks it."""
+        cached = getattr(self, "_unused_cache", None)
+        if not cached or abs(now - cached[0]) > 300:
+            try:
+                import unused_reports
+                found = unused_reports.bell(self.base_dir, now, self.env, day_start)
+            except Exception:                            # noqa: BLE001  never break the bell over this
+                found = []
+            cached = self._unused_cache = (now, found)
+        return cached[1]
+
+    def _not_loaded_text(self, now):
+        """The bell's words for the report files the pipeline did not load (reports_not_loaded.bell_text, which keeps
+        its count for 5 minutes), or None: the pipeline's own words then stand. Never breaks the bell."""
+        try:
+            import reports_not_loaded
+            return reports_not_loaded.bell_text(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return None
 
     def _public_signins(self, now):
         """An internal installation (ACCESS_MODE local or private) that sees sign-ins from public internet addresses in
@@ -667,7 +734,8 @@ class Alerts:
 
     def for_user(self, user, now=None, has_perm=None):
         """This person's alerts not cleared yet, as bell items (notifications.js). has_perm(p): only the alerts meant for
-        a permission they hold (an alert's "perms"; administrators' 'settings' when it names none); its "links" pick
+        a permission they hold (an alert's "perms"; administrators' 'settings' when it names none), and holding every one
+        of its "perms_all" when it names them (its link needs them, review 2026-11-29); its "links" pick
         where it leads for them. Ordered: those waiting for them first, then the rest; newest first in each."""
         mine = set(self._seen().get(user) or [])
         out = []
@@ -679,6 +747,8 @@ class Alerts:
                 perms = ()                   # personal: for this person whatever their role
             elif has_perm is not None and not any(has_perm(p) for p in perms):
                 continue
+            elif has_perm is not None and not all(has_perm(p) for p in a.get("perms_all") or ()):
+                continue                     # an alert whose link needs more than one permission ("perms_all": all of them)
             link = a["link"]
             if has_perm is not None and a.get("links"):
                 link = next((a["links"][p] for p in perms if p in a["links"] and has_perm(p)), link)

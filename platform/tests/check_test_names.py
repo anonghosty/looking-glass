@@ -76,6 +76,9 @@ ALLOWED = {
 NAMES_UNDER_TEST = {
     "check_trace_skips_checks.py": "Trace a leak's skip is the subject: people's names next to the old check names "
                                    "(lgsu-*, lgrr-*, lgsnq*) and the reserved prefixes, in a temporary Sealer and users.json",
+    "check_left_no_trace_cases.py": "the guard's own cases: the temporary installation's real person must NOT be a reserved "
+                                    "name (lg-test-* never counts as a person since 2026-11-29), so it is case-real-*, in "
+                                    "a temporary users.json",
 }
 # the code's own names (people.SYSTEM and the audit chain's "Looking Glass"): never a made-up account
 CODE_NAMES = {"looking glass", "looking-glass", "automation", "token", "schedule", "system", "lg-selftest"}

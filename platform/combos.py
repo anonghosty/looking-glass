@@ -1302,7 +1302,10 @@ def install(app, ctx):
         detail = f"{entry['name']} · {span} · {len(devs)} devices, {len(rows)} records"
         search = bool(SEARCH_ID.fullmatch(str(job.get("id") or "")))   # a search of the Combinations page (not a review's report)
         if search and not job.get("result"):      # the search itself, once (the file is logged when it is downloaded)
-            ctx["audit"].add("combo_search", user=job["user"], target=entry["code"], detail=detail)
+            # from the job's thread there is no request: the address and browser of the request that queued it
+            # (review 2026-11-29: the entry had them empty); None outside a search, then the current request's
+            ctx["audit"].add("combo_search", user=job["user"], target=entry["code"], detail=detail,
+                             ip=job.get("_ip"), ua=job.get("_ua"))
         job["summary"] = summ
         if not search:                            # a review's or an advisory's report: made for its caller, nothing kept
             return {"name": f"{base}.zip", "bytes": z.getvalue(), "audit": detail}
@@ -1416,7 +1419,9 @@ def install(app, ctx):
                 return jsonify(error="You already have a combination search running; wait for it to finish."), 429
             jid = secrets.token_hex(8)
             job = jobs[jid] = {"id": jid, "user": me, "code": code, "state": "running", "done": 0, "total": len(days) if days else 1,
-                               "log": [], "at": time.time(), "result": None, "error": "", "summary": None}
+                               "log": [], "at": time.time(), "result": None, "error": "", "summary": None,
+                               # who asked, for the audit entry written from the job's thread (never sent to the page)
+                               "_ip": request.remote_addr or "", "_ua": request.headers.get("User-Agent", "")}
             if wset is not None:
                 job.update(within=within, _within_hosts=wset)
         def in_app():

@@ -12,7 +12,7 @@ installation, by the security retest). In-process, on throwaway accounts: no ser
 - each portal opens for its own role only: Executive (management), Advisories (advisor), Definitions (researcher),
   Audit (auditor), Admin (admin)
 Run: .venv/bin/python tests/check_auth_offline.py"""
-import base64, hashlib, hmac, json, os, secrets, shutil, struct, sys, tempfile, time
+import base64, hashlib, hmac, json, os, re, secrets, shutil, struct, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
@@ -187,11 +187,59 @@ try:
     # a taken name or e-mail address is not refused with a 409 any more (security review, 2026-11-28): the same steps as
     # a free one, and no account at the end (tests/check_signup_names.py tests the whole way)
     taken_step = lambda r: r.status_code == 200 and "secret=" in r.get_data(as_text=True) and "taken" not in r.get_data(as_text=True)
-    r = reg.post("/register", data=form, base_url="https://localhost", headers=UA)
-    ok("'CHK-Management' cannot register beside 'chk-management' (the same reply as a free name, no account)",
-       taken_step(r) and users.get("CHK-Management") is None, str(r.status_code))
-    r = reg.post("/register", data=dict(form, username="chk-other", email="Management@Example.org"), base_url="https://localhost", headers=UA)
-    ok("…nor an e-mail address that differs only in case", taken_step(r) and users.get("chk-other") is None, str(r.status_code))
+
+    def signup_to_end(form_):
+        """The first step and the authenticator step, finished (2026-11-29 review: the first step alone passed whatever
+        the last step did): (the first step's reply is a free name's, the last step's reply, accounts before, after)."""
+        before = json.loads(json.dumps(users.all() or {}))
+        r = reg.post("/register", data=form_, base_url="https://localhost", headers=UA)
+        m = re.search(r"secret=([A-Z2-7]+)", r.get_data(as_text=True))
+        first = taken_step(r) and bool(m)
+        if m:
+            while not (1 <= time.time() % 30 <= 27):         # away from the 30-second step's edges
+                time.sleep(0.5)
+            r = reg.post("/register", data={"step": "enrol", "code": code(m.group(1))}, base_url="https://localhost", headers=UA)
+        return first, r, before, json.loads(json.dumps(users.all() or {}))
+
+    def no_new_account(first, r, before, after, name):
+        """The same steps as a free name, the usual last page, and no account made under the name in any letter case;
+        the accounts already there unchanged."""
+        return (first and r.status_code == 200 and "waiting for approval" in r.get_data(as_text=True)
+                and set(after) == set(before) and all(after[k] == before[k] for k in before)
+                and sum(1 for n in after if n.lower() == name.lower()) == sum(1 for n in before if n.lower() == name.lower()))
+
+    got = signup_to_end(form)
+    ok("'CHK-Management' cannot register beside 'chk-management' (the same steps as a free name to the end, no account)",
+       no_new_account(*got, "CHK-Management"), str(got[1].status_code))
+    # the positive control (review D5): a FREE made-up name through the same steps gets a pending account, and its last
+    # page is the taken name's, apart from the name and the codes (tokens, nonces)
+    FREE = "chk-free-" + str(secrets.randbelow(10**9))
+    FREE_MAIL = FREE + "@example.org"
+
+    def last_page(r, *names):
+        t = r.get_data(as_text=True)
+        for n in names:
+            t = re.sub(re.escape(n), "NAME", t, flags=re.I)
+        t = re.sub(r"\b[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}\b", "RECOVERY", t)   # the recovery codes shown once
+        return re.sub(r"[A-Za-z0-9+/=_-]{16,}", "CODE", t)
+
+    free = signup_to_end(dict(form, username=FREE, email=FREE_MAIL))
+    made = free[3].get(FREE) or {}
+    ok("…a free made-up name through the same steps DOES get an account, waiting for approval (positive control)",
+       free[0] and free[1].status_code == 200 and FREE not in free[2] and made.get("status") == "pending",
+       f"{free[1].status_code} {made.get('status')}")
+    pa, pb = last_page(got[1], "CHK-Management", form["email"]), last_page(free[1], FREE, FREE_MAIL)
+    at = next((k for k in range(min(len(pa), len(pb))) if pa[k] != pb[k]), min(len(pa), len(pb)))
+    ok("…and the taken name's last page is the free name's, apart from the name and the codes", pa == pb,
+       f"first difference: {pa[max(0, at - 60):at + 60]!r} vs {pb[max(0, at - 60):at + 60]!r}")
+    with users.lock:                                       # cleaned up: the check's temporary users.json only
+        users._load()
+        users.data["users"].pop(FREE, None)
+        users.save()
+    ok("…the free name's account is removed again (temporary store)", users.get(FREE) is None and users.path.startswith(tmp))
+    got = signup_to_end(dict(form, username="chk-other", email="Management@Example.org"))
+    ok("…nor an e-mail address that differs only in case (to the end, no account)", no_new_account(*got, "chk-other"),
+       str(got[1].status_code))
 
     print("/forgot does the same work for an active account and an unknown name (review 2026-11-13)")
     real_check, hashes = auth.check_password_hash, []
@@ -217,11 +265,12 @@ try:
     ok("an administrator deletes chk-external", r.status_code == 200 and not users.get("chk-external"), f"{r.status_code} {r.get_data(as_text=True)[:120]}")
     ok("…its name is kept as reserved", "chk-external" in (json.load(open(users.path)).get("deleted_names") or []))
     sessions.end(token=tok)
-    r = reg.post("/register", data=dict(form, username="chk-external", email="new-person@example.org"), base_url="https://localhost", headers=UA)
-    ok("…so nobody can register it again (the same reply as a free name, no account)",
-       taken_step(r) and users.get("chk-external") is None, str(r.status_code))
-    r = reg.post("/register", data=dict(form, username="CHK-External", email="new-person@example.org"), base_url="https://localhost", headers=UA)
-    ok("…in any letter case", taken_step(r) and users.get("CHK-External") is None, str(r.status_code))
+    throttle.clear_address("127.0.0.1")
+    got = signup_to_end(dict(form, username="chk-external", email="new-person@example.org"))
+    ok("…so nobody can register it again (the same steps as a free name to the end, no account)",
+       no_new_account(*got, "chk-external") and "chk-external" in (users.data.get("deleted_names") or []), str(got[1].status_code))
+    got = signup_to_end(dict(form, username="CHK-External", email="new-person@example.org"))
+    ok("…in any letter case (to the end, no account)", no_new_account(*got, "CHK-External"), str(got[1].status_code))
 
     print("Each portal opens for its own role only")
     PAGES = {"/management": {"management", "admin"}, "/advisory": {"advisor", "admin"}, "/definitions": {"researcher", "admin"},

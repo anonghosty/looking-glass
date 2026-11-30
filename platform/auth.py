@@ -1606,7 +1606,7 @@ def install(app, base_dir, logger):
                     if not name.lower().startswith(TEST_PREFIX):     # the self-tests' own sign-ups stay out of the bell
                         # beside users.json (the checks point that at a throwaway folder: never the installation's data)
                         signup_conflicts.record(os.path.dirname(users.path), conflict, prof.get("full_name", ""),
-                                                prof.get("email", ""))
+                                                prof.get("email", ""), username=name)
                     audit.add("register_conflict", user=name if conflict == "name" else "",
                               detail=("a sign-up used this account's name" if conflict == "name"
                                       else "a sign-up used an e-mail address that already has an account") + ": no account made")

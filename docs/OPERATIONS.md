@@ -94,6 +94,25 @@ name is not a report file name, rows whose timestamp could not be read, rows wit
 their file, rows without a timestamp (stored, but no page shows them), and files sent again under a name already
 loaded. **A CSV file whose name is not a report file name is never loaded**, and every run names it again (in the log
 as `[NOT MATCHED]`, on the card and on the bell) until you rename it to a report file name or remove it once checked.
+Shadowserver's **domain (TLD) reports** (names holding the country code followed by `_tld`) are among these files but
+are genuine reports: leave them in place. Looking Glass does not load them yet and a later update loads them; the
+run's warning and log name each as "a domain (TLD) report, not loaded yet", not as a file to rename, the bell names
+them for what they are, and **Settings → Workers → Reports not loaded** lists every report file kept and not
+loaded, with where it is kept and its size (a CSV of the list too).
+
+**The sender check's quarantine** (`quarantine/mail_auth/`) holds two kinds of e-mail: reports held back by blocking
+(`MAIL_AUTH=enforce`) until an administrator releases them, and e-mails neither validly signed by `MAIL_AUTH_DOMAIN`
+nor sent From it (unsigned mail too), which are quarantined whatever the blocking setting and never loaded. Every run
+purges the files of each quarantined e-mail older than `QUARANTINE_KEEP_DAYS` days (10 unless set otherwise) and keeps
+its record (`quarantine/mail_auth/purged/` and the mail state); the log says how many. A folder whose files cannot be
+removed is not marked purged: the log names it and the next run tries again. A release confirmed on the server is
+never purged before the run takes it. A held-back report purged this way can no longer be released; the mail server
+still holds the message. A held-back report whose attachments use a name the quarantine reserves (`RELEASE`,
+`meta.json` and the like) is never released: Settings → Workers offers no release for it, and the release request
+and `mail_auth.py release <id>` refuse it with that reason; so is one none of whose files is in quarantine (an earlier
+purge stopped halfway, or its files could not be saved), and the next purge finishes it. A release that was asked but
+never taken, or could not be taken, within the keep time is dropped with a log line saying which, and its files are
+purged.
 **A file that changed under a name already loaded** (a report sent again with other content) is loaded again: the rows
 already stored are refused as copies and the new ones are added. A file only touched or copied again, with the same
 content, is not loaded again.

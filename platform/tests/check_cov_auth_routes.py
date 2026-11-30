@@ -71,7 +71,7 @@ sec = lambda: base64.b32encode(os.urandom(20)).decode().rstrip("=")
 
 def acct(role, status="active", totp=True, **kw):
     return dict({"hash": H, "role": role, "status": status, "totp": sec() if totp else None, "changed": 0, "created": 1,
-                 "pw_set_at": int(time.time()), "profile": {"full_name": f"Cov {role.title()}", "email": f"cov-{role}-{status}@csirt-made-up.org"}}, **kw)
+                 "pw_set_at": int(time.time()), "profile": {"full_name": f"Cov {role.title()}", "email": f"cov-{role}-{status}@csirt-made-up.example"}}, **kw)
 
 
 # the made-up accounts: lg-test-<random number>-<what> (auth.CHECK_PREFIX, reserved), made once per run; the suffix
@@ -262,7 +262,7 @@ try:
     ok("a sign-up link that does not work: 403, ask for a new one", r.status_code == 403 and "no longer works" in r.get_data(as_text=True))
     r = c.post("/register", data={"invite": "not-a-real-link", "username": "cov-new"}, headers=HD)
     ok("…posting with it: 403 too", r.status_code == 403)
-    form = {"username": "cov-new", "full_name": "Ama Owusu", "organisation": "Made-up CSIRT", "email": "ama@csirt-made-up.org",
+    form = {"username": "cov-new", "full_name": "Ama Owusu", "organisation": "Made-up CSIRT", "email": "ama@csirt-made-up.example",
             "country": "GH", "password": "Bright-Ocean-Window-58!", "password2": "Bright-Ocean-Window-58!"}
     r = c.post("/register", data=form, headers=HD, environ_base=FAR)
     ok("from another computer over plain HTTP: 403", r.status_code == 403)
@@ -282,7 +282,7 @@ try:
         users._load(); users.data["users"].pop("cov-new"); users.save()
     # no 409 any more (security review, 2026-11-28): the same next step as a free name (check_signup_names.py)
     ok("a name taken in another letter case: the authenticator step, as for a free name", r.status_code == 200 and secret_of(r))
-    r = c.post("/register", data=dict(form, email="COV-ADMIN-ACTIVE@csirt-made-up.org"), headers=HD)
+    r = c.post("/register", data=dict(form, email="COV-ADMIN-ACTIVE@csirt-made-up.example"), headers=HD)
     ok("an e-mail address already used (any case): the same", r.status_code == 200 and secret_of(r), str(r.status_code))
     r = c.post("/register", data=dict(form, password2="Different-Ocean-58!"), headers=HD)
     ok("two different passwords: 400", r.status_code == 400)
@@ -297,7 +297,7 @@ try:
        and (users.get("cov-new") or {}).get("role") == "external", r.status_code)
     with users.lock:
         users._load(); users.data["users"].pop("cov-new"); users.save()
-    r = c.post("/register", data=dict(form, username="cov-new2", email="ama2@csirt-made-up.org"), headers=HD)
+    r = c.post("/register", data=dict(form, username="cov-new2", email="ama2@csirt-made-up.example"), headers=HD)
     s_ = secret_of(r)
     time.sleep(31 - time.time() % 30)
     r = c.post("/register", data={"step": "enrol", "code": fresh_code(s_)}, headers=HD)
@@ -311,14 +311,14 @@ try:
     throttle.clear_address("127.0.0.1")
     for _ in range(auth.REGISTER_DNS_PER_HOUR):
         throttle.count(("register-dns", "127.0.0.1"), 3600, add=True)
-    r = c.post("/register", data=dict(form, username="cov-new3", email="ama3@csirt-made-up.org"), headers=HD)
+    r = c.post("/register", data=dict(form, username="cov-new3", email="ama3@csirt-made-up.example"), headers=HD)
     ok("thirty e-mail domain look-ups from one address in an hour: 429", r.status_code == 429 and "hour" in r.get_data(as_text=True))
     throttle.clear_address("127.0.0.1")
     # mass assignment: fields the form never asks for, added to the request by hand at both steps, change nothing; the
     # role comes only from the setup code, a sign-up link or the lowest role
     SMUGGLED = {"role": "admin", "isAdmin": "true", "is_admin": "1", "admin": "1", "status": "active", "perms": "users",
                 "approved_by": ADMIN, "invite": "", "setup": "1", "totp": "AAAA", "recovery": "x", "profile": "x"}
-    r = c.post("/register", data=dict(form, username="cov-smuggle", email="ama4@csirt-made-up.org", **SMUGGLED), headers=HD)
+    r = c.post("/register", data=dict(form, username="cov-smuggle", email="ama4@csirt-made-up.example", **SMUGGLED), headers=HD)
     s_ = secret_of(r)
     time.sleep(31 - time.time() % 30)
     r = c.post("/register", data=dict(SMUGGLED, step="enrol", code=fresh_code(s_)), headers=HD)
@@ -331,7 +331,7 @@ try:
        set(nu.get("profile", {})) == {"full_name", "organisation", "email", "country"} and nu["profile"]["full_name"] == "Ama Owusu",
        str(nu.get("profile")))
     ok("…and its authenticator is the one it enrolled, not a value sent with the request", nu.get("totp") == s_)
-    r = c.post("/register", json=dict(form, username="cov-smuggle2", email="ama5@csirt-made-up.org", **SMUGGLED), headers=HD)
+    r = c.post("/register", json=dict(form, username="cov-smuggle2", email="ama5@csirt-made-up.example", **SMUGGLED), headers=HD)
     ok("the same as a JSON body: no account is made from it", "cov-smuggle2" not in (users.all() or {}), str(r.status_code))
     with users.lock:
         users._load(); users.data["users"].pop("cov-smuggle", None); users.save()
@@ -447,9 +447,56 @@ try:
     ok("an unknown action: 400", act(VIEWER, {"action": "promote"}).status_code == 400)
     ok("deleting", act(VIEWER, {"action": "delete"}).status_code == 200 and users.get(VIEWER) is None)
     ok("…the name stays reserved", VIEWER in users.data.get("deleted_names", []))
-    r = A.app.test_client().post("/register", data=dict(form, username="Cov-Viewer", email="z@csirt-made-up.org"), headers=HD)
-    ok("…signing up with it later: the same next step as a free name, and no account made",
-       r.status_code == 200 and secret_of(r) and users.get("Cov-Viewer") is None)
+    # a deleted name sign-up would take (it refuses lg-test-*, so VIEWER itself never gets past the first step): made
+    # up, put in the temporary users.json's deleted names, asked in another letter case and taken to the last step
+    GONE = "cov-gone-" + str(secrets.randbelow(10**9))
+    with users.lock:
+        users._load(); users.data.setdefault("deleted_names", []).append(GONE); users.save()
+    throttle.clear_address("127.0.0.1")
+    cG = A.app.test_client()
+    r = cG.post("/register", data=dict(form, username=GONE.upper(), email="z@csirt-made-up.example"), headers=HD)
+    s_ = secret_of(r)
+    first_ok = r.status_code == 200 and bool(s_)
+    time.sleep(31 - time.time() % 30)
+    r = cG.post("/register", data={"step": "enrol", "code": fresh_code(s_)}, headers=HD) if s_ else r
+    alln = {n.lower() for n in (users.all() or {})}
+    ok("…signing up later with a deleted name (another letter case): the same steps as a free name, and at the end no "
+       "account under either spelling; the name stays reserved (was: a free name, Cov-Viewer, tested)",
+       first_ok and r.status_code == 200 and "waiting for approval" in r.get_data(as_text=True)
+       and users.get(GONE) is None and users.get(GONE.upper()) is None and GONE not in alln
+       and GONE in (users.data.get("deleted_names") or []), f"{first_ok} {r.status_code} {GONE in alln}")
+    gone_page = r
+    with users.lock:
+        users._load(); users.data["deleted_names"].remove(GONE); users.save()
+    throttle.clear_address("127.0.0.1")
+    # the positive control (review D5): a FREE made-up name through the same steps DOES get a pending account, and the
+    # deleted name's last page is the free name's apart from the name and the codes (tokens, nonces)
+    FREE = "cov-free-" + str(secrets.randbelow(10**9))
+
+    def last_page(resp, *names):
+        t = resp.get_data(as_text=True)
+        for n in names:
+            t = re.sub(re.escape(n), "NAME", t, flags=re.I)
+        t = re.sub(r"\b[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}\b", "RECOVERY", t)   # the recovery codes shown once
+        return re.sub(r"[A-Za-z0-9+/=_-]{16,}", "CODE", t)
+
+    cF = A.app.test_client()
+    r = cF.post("/register", data=dict(form, username=FREE, email="y@csirt-made-up.example"), headers=HD)
+    s_ = secret_of(r)
+    free_first = r.status_code == 200 and bool(s_)
+    time.sleep(31 - time.time() % 30)
+    r = cF.post("/register", data={"step": "enrol", "code": fresh_code(s_)}, headers=HD) if s_ else r
+    nf = users.get(FREE) or {}
+    ok("…a free made-up name through the same steps DOES get an account, waiting for approval (positive control)",
+       free_first and r.status_code == 200 and nf.get("status") == "pending", f"{free_first} {r.status_code} {nf.get('status')}")
+    pa, pb = last_page(gone_page, GONE, "z@csirt-made-up.example"), last_page(r, FREE, "y@csirt-made-up.example")
+    at = next((k for k in range(min(len(pa), len(pb))) if pa[k] != pb[k]), min(len(pa), len(pb)))
+    ok("…and the deleted name's last page is the free name's, apart from the name and the codes", pa == pb,
+       f"first difference: {pa[max(0, at - 60):at + 60]!r} vs {pb[max(0, at - 60):at + 60]!r}")
+    with users.lock:                                       # cleaned up: the check's temporary users.json only
+        users._load(); users.data["users"].pop(FREE, None); users.save()
+    ok("…the free name's account is removed again", users.get(FREE) is None)
+    throttle.clear_address("127.0.0.1")
     cOld, csrfOld, tokOld = client(ADMIN, persist=True)
     sessions.s[auth._h(tokOld)]["created"] -= 13 * 3600
     sessions.s[auth._h(tokOld)]["rotated"] = time.time()

@@ -26,7 +26,8 @@ back unescaped. A crash names the file:line that raised (caught in-process throu
 Nothing is written and no database is used: MONGO_PORT=1 (database calls fail at once and answer 503 "the report
 database cannot be read", which is counted, not failed), every write outside the temporary folder, new process, signal
 and network connection is refused (a 500 that comes from such a refusal is counted as "stopped at a refused write",
-not failed), and the modification times of every file in data/ are compared before and after.
+not failed), and the modification times of every file in data/ are compared before and after: the copy's data/ (any
+change fails) and the live data/ (any change fails, but one made while the platform's own server runs from it is a note).
 Run: LG_STEPUP_TESTS_OFF=1 .venv/bin/python tests/check_every_route.py"""
 import glob, json, os, re, secrets, sys, tempfile, time, traceback
 from urllib.parse import quote, urlencode
@@ -34,6 +35,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 sys.path.insert(0, os.path.join(BASE, "tests"))
 import lg_inproc  # noqa: E402
+LIVE_BEFORE = lg_inproc.data_snapshot()               # the live data/ (times and sizes only): proven untouched at the end
 PLAT = lg_inproc.platform_copy("lg-test-every-route")   # before app is imported: every write lands in a temporary copy
 os.environ["MONGO_PORT"] = "1"                       # never a database, live or not
 os.environ["MONGO_HOST"] = "127.0.0.1"
@@ -295,6 +297,16 @@ for k in changed:
               "write, not this check's", flush=True)
     else:
         fail("-", "data/", "-", k, "-", "a file in data/ changed during the run" + ("" if k in after else " (removed)"))
+# the live data/ too: while the platform's own server runs from it, a change of a file that server writes on its own
+# (lg_inproc.SERVER_WRITES) is its write (a note); any other change fails
+live_after = lg_inproc.data_snapshot()
+live_changed, live_notes = lg_inproc.data_changes(LIVE_BEFORE, live_after)
+for n in live_notes:
+    print("live " + n, flush=True)
+for k in live_changed:
+    fail("-", "live data/", "-", k, "-", "a file in the live data/ changed during the run" + ("" if k in live_after else " (removed)"))
+print(f"live data/: {len(live_after)} files compared before and after; {len(live_changed)} changed by this run, "
+      f"{len(live_notes)} note(s)", flush=True)
 
 # ------------------------------------------------------------------ summary
 slow.sort(reverse=True)

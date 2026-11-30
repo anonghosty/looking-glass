@@ -191,7 +191,12 @@ class ImapSource:
                     continue
                 seq = item[0].split()[0]
                 hdr = email.message_from_bytes(item[1])
-                mid = (hdr.get("Message-ID") or "").strip()
+                # str(): an 8-bit Message-ID comes back as an email.header.Header, and .strip() on it stopped the whole
+                # listing, so no report was fetched while that one mail stayed in the window (review N1, 30 Nov). Such an
+                # id was never stored (it crashed), so its old-form key is the hash, as for a mail with no Message-ID
+                mid = str(hdr.get("Message-ID") or "").strip()
+                if not mid.isascii():
+                    mid = ""
                 old = "imap:" + (mid or hashlib.sha1(item[1], usedforsecurity=False).hexdigest())
                 uid = _uid_in(data, i)
                 key = f"imap:{getattr(self, 'uidvalidity', '0')}:{uid.decode()}" if uid else old

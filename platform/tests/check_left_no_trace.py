@@ -9,12 +9,21 @@ Between the two, the installation's records may gain only:
   - entries from requests to the running service by the checks' own client ("automation", LookingGlass-checks) and
     by the security retest (LookingGlass-retest, lg-selftest-*): logged by design, marked, hidden by the self-test tick;
   - what real people do meanwhile (their own accounts, a real browser).
-It FAILS on anything a check wrote in-process: an audit entry (also in an archive the log rotated into meanwhile,
+It FAILS on what a check wrote in-process: an audit entry (also in an archive the log rotated into meanwhile,
 data/audit_archive/audit-*.log.gz) or a Trace a leak copy record with a check's client name (lg-check-*, Werkzeug,
 "x"), a documentation address (192.0.2.x, 198.51.100.x, 203.0.113.x, 2001:db8::; even with the service's client
-name), or a name that is not one of this installation's accounts nor a departed one (users.json "deleted_names").
-Only a sign-in or sign-up event (login_*, register*, enrol*) from a real browser may carry a name that is no account
-(a person's mistyped name); the code's own names and the retest's lg-selftest-* may too. It also FAILS on a new
+name), a reserved name (the retest's lg-selftest-*, the checks' lg-test-*) without the service's client name, or a
+name that is not one of this installation's accounts nor a departed one (users.json "deleted_names"; an lg-test-*
+name there never counts as a person's). Only a sign-in or sign-up event (login_*, register*, enrol*) from a real
+browser may carry a name that is no account (a person's mistyped name). Entries under the code's own system names
+(automation, Looking Glass, schedule, a script's name, ...) with no client name are not judged: a check could write
+one in-process unseen. It also FAILS on an lg-test-* account (case-sensitive, as auth.Audit.is_selftest) new in
+data/users.json "users" since the start (one there before is the bell's reserved-accounts alert), and on any other
+account new since the start whose name is a sign-up check's (chk-*, cov-*) or whose profile e-mail is made up
+(@example.org, @example.com, @example.net, *.example, *.invalid, *.test); on a new combination
+code in data/combo_codes.json whose entry holds a made-up marker ("examplebot", a .example host, a documentation
+address; a new real code may stay); on a new finding in data/findings.json, or a new step in a finding's history,
+naming a check's made-up account (lg-test-*, made-up-*, chk-*, cov-*) or holding such a marker (the server's own expiry steps by Looking Glass may stay); and on a new
 session (data/sessions.json) or sign-in counter (data/login_counters.json) that is not an account's, or that the
 retest did not make through the service (a sign-up, setup-code or reset counter by its address alone: only a
 documentation address fails); and on any change to the first administrator's setup code or the
@@ -29,6 +38,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import sys
 import time
 
@@ -115,13 +125,130 @@ def read_json(path):
         return None
 
 
-def accounts():
-    """This installation's accounts and departed names (users.json "users" + "deleted_names"), lower-cased."""
+def users_json():
     d = read_json(os.path.join(DATA, "users.json"))
-    d = d if isinstance(d, dict) else {}
+    return d if isinstance(d, dict) else {}
+
+
+def reserved(name):
+    """A name kept for the retest or the checks: the same case-sensitive prefixes as auth.Audit.is_selftest and the
+    bell's reserved-accounts alert (an older account "LG-Test-7" is a person's, review 2026-11-29)."""
+    return str(name or "").startswith((SELFTEST_PREFIX, CHECK_PREFIX))
+
+
+def accounts():
+    """This installation's accounts and departed names (users.json "users" + "deleted_names"), lower-cased; the
+    reserved names (the checks' lg-test-*, the retest's lg-selftest-*) are never a real person's, so they are left out:
+    the retest's own sessions and counters pass only through the service (reserved + its client name; review D2)."""
+    d = users_json()
     users = d.get("users") if isinstance(d.get("users"), dict) else {}
     gone = d.get("deleted_names") if isinstance(d.get("deleted_names"), list) else []
-    return {str(n).lower() for n in list(users) + gone}
+    return {str(n).lower() for n in list(users) + gone if not reserved(n)}
+
+
+# the sign-up checks' other made-up names and e-mails (check_auth_offline.py: chk-*, check_cov_auth_routes.py: cov-*;
+# the names reserved for examples and tests, RFC 2606/6761: @example.org/.com/.net, *.example, *.invalid, *.test),
+# judged only on an account NEW since the start (review D1)
+MADE_UP_NAME_PREFIXES = ("chk-", "cov-")
+MADE_UP_MAIL_ENDS = ("@example.org", "@example.com", "@example.net", ".example", ".invalid", ".test")
+# the made-up names a check gives the people in a finding (lg-test-*; made-up-* as check_auditor_portal.py and
+# check_cov_services_kb.py use; the sign-up checks' chk-/cov-): a new finding or history step naming one FAILS
+FINDING_NAME_PREFIXES = (CHECK_PREFIX, "made-up-") + MADE_UP_NAME_PREFIXES
+
+
+def all_accounts():
+    """{name: profile e-mail, lower-cased} of users.json "users"."""
+    users = users_json().get("users")
+    out = {}
+    for n, u in (users if isinstance(users, dict) else {}).items():
+        prof = u.get("profile") if isinstance(u, dict) and isinstance(u.get("profile"), dict) else {}
+        out[str(n)] = str(prof.get("email") or "").strip().lower()
+    return out
+
+
+def made_up_account(name, email):
+    """Why a NEW account looks like a sign-up check's, with what may be printed, or "": a chk-/cov- name (printed),
+    a made-up e-mail (only its made-up ending printed, never the name unless it is a made-up one too)."""
+    if str(name).startswith(MADE_UP_NAME_PREFIXES):
+        return f"a check's made-up account is still there ({name})"
+    end = next((e for e in MADE_UP_MAIL_ENDS if email.endswith(e)), "")
+    if end:
+        return f"a new account with a made-up e-mail (...{end}) is still there"
+    return ""
+
+
+def check_accounts():
+    """The lg-test-* accounts in users.json "users" (case-sensitive, as auth.Audit.is_selftest). One there at the start
+    is not the checks' (the bell's reserved-accounts alert tells the administrators); one new at the end is."""
+    users = users_json().get("users")
+    return sorted(str(n) for n in (users if isinstance(users, dict) else {}) if str(n).startswith(CHECK_PREFIX))
+
+
+def combo_codes():
+    """data/combo_codes.json: {code: entry} (combos.CodeBook), or {}."""
+    d = read_json(os.path.join(DATA, "combo_codes.json"))
+    return {str(k): v for k, v in d.items()} if isinstance(d, dict) else {}
+
+
+EXAMPLE_HOST = re.compile(r"[a-z0-9-]\.example(?![a-z0-9-])")   # not "mail.example-isp.test" (only begins so)
+ADDR_TOKEN = re.compile(r"[0-9a-f:.]*[:.][0-9a-f:.]*")
+
+
+def made_up_marker(entry):
+    """Why a combination code's entry looks like a check's made-up family, or "": combos.py's CHECKS_OWN_CODES test
+    ("examplebot"), a .example host, or a documentation address."""
+    text = json.dumps(entry).lower()
+    if "examplebot" in text:
+        return "the made-up family examplebot"
+    if EXAMPLE_HOST.search(text):
+        return "a .example host"
+    for tok in ADDR_TOKEN.findall(text):
+        for cand in (tok, tok.strip(".:"), tok.strip(".:").split(":")[0]):  # also "host:192.0.2.4:80", "192.0.2.4."
+            if doc_address(cand):
+                return f"a documentation address ({cand})"
+    return ""
+
+
+def findings():
+    """{finding id: finding} of data/findings.json (findings.Findings: {"seq", "items": {id: item}}), or {}."""
+    d = read_json(os.path.join(DATA, "findings.json"))
+    items = d.get("items") if isinstance(d, dict) else None
+    return {str(k): v for k, v in items.items() if isinstance(v, dict)} if isinstance(items, dict) else {}
+
+
+def history(item):
+    hist = item.get("history")
+    return [x for x in hist if isinstance(x, dict)] if isinstance(hist, list) else []
+
+
+def why_finding_step(names, rec):
+    """Why a new finding or a new step of a finding's history looks like a check's, or "": a name in it (who, to whom)
+    is a check's made-up name (FINDING_NAME_PREFIXES; printed: it is made up), or its text holds a made-up marker."""
+    for n in names:
+        if str(n or "").startswith(FINDING_NAME_PREFIXES):
+            return f"a check's made-up name ({n})"
+    return made_up_marker(rec)
+
+
+def judge_findings(old, now):
+    """Bad lines for findings new since the start, or new steps in an old one's history. `old`: {hash of the id:
+    number of history steps at the start}. Only the finding's number (a counter) and made-up values are printed."""
+    bad = []
+    for fid, item in now.items():
+        hist = history(item)
+        seen = old.get(h(fid))
+        if seen is None:
+            parts = item.get("participants") if isinstance(item.get("participants"), list) else []
+            names = [item.get("user"), item.get("assignee")] + parts + [x.get(k) for x in hist for k in ("user", "to")]
+            why = why_finding_step(names, item)
+            if why:
+                bad.append(f"findings: a new finding {fid} holds {why}")
+            continue
+        for step in hist[int(seen):]:
+            why = why_finding_step([step.get("user"), step.get("to")], step)
+            if why:
+                bad.append(f"findings: a new step in the history of finding {fid} holds {why}")
+    return bad
 
 
 def sessions():
@@ -178,8 +305,11 @@ def why_check_made(e, real):
         return ""                                      # the checks' and the retest's requests to the running service
     if "Mozilla/" in ua and str(e.get("event") or "").startswith(SIGNIN_EVENTS):
         return ""                                      # a real browser: a mistyped name at sign-in, a sign-up's conflict
-    if (user and user not in SYSTEM_USERS and " " not in user and not user.startswith(SELFTEST_PREFIX)
-            and user.lower() not in real):
+    if reserved(user):
+        # the retest's and the checks' names are logged by the service from their requests, with its client name
+        # (as why_session requires): without it, an entry a check wrote in-process
+        return f"a reserved name without the service's client name ({user})"
+    if (user and user not in SYSTEM_USERS and " " not in user and user.lower() not in real):
         return f"a name that is not one of this installation's accounts ({user})"
     return ""
 
@@ -194,7 +324,7 @@ def why_session(s, real):
         return f"a documentation address ({ip})"
     if user.lower() in real:
         return ""
-    if user.lower().startswith((SELFTEST_PREFIX, CHECK_PREFIX)) and ua.startswith(SERVICE_UA):
+    if reserved(user) and ua.startswith(SERVICE_UA):
         return ""
     return f"a name that is not one of this installation's accounts ({user or '-'})"
 
@@ -225,7 +355,7 @@ def why_counter(ip, name, real, rows, newest=None, t0=None):
             return ""
         return ("a typed name that is no account, with no sign-in or reset failure from that address logged by a "
                 "browser or the service")
-    if n.lower().startswith((SELFTEST_PREFIX, CHECK_PREFIX)) and any(
+    if reserved(n) and any(
             str(e.get("user") or "").lower() == n.lower() and str(e.get("ua") or "").startswith(SERVICE_UA) for e in rows):
         return ""
     return f"a name that is not one of this installation's accounts ({n})"
@@ -260,8 +390,20 @@ def new_records(path, skip=None, since=None):
     return out
 
 
-def judge(audit_rows, seal_rows, changed, new_sessions=(), new_counters=(), t0=None):
+def judge(audit_rows, seal_rows, changed, new_sessions=(), new_counters=(), t0=None, new_codes=(), left_accounts=(),
+          new_accounts=(), finding_lines=()):
     real, bad = accounts(), []
+    for n in left_accounts:                            # only the made-up lg-test-* names are printed, never a person's
+        bad.append(f"users.json: a check's made-up account is still there ({n})")
+    for n, email in new_accounts:                      # chk-/cov- names, made-up e-mails (only made-up values printed)
+        why = made_up_account(n, email)
+        if why:
+            bad.append(f"users.json: {why}")
+    bad += list(finding_lines)
+    for code, e in new_codes:
+        why = made_up_marker(e)
+        if why:
+            bad.append(f"combination codes: a new code {code} holds {why}")
     for where, rows in (("audit log", audit_rows), ("Trace a leak record", seal_rows)):
         for e in rows:
             why = why_check_made(e, real)
@@ -288,12 +430,17 @@ def main(argv):
         files = UNCHANGED + [p for p in [purge] if p]
         state = {"t": time.time(), "audit": lines(AUDIT), "seals": lines(SEALS),
                  "files": {p: fingerprint(p, purge) for p in files},
-                 "archives": archive_files(), "sessions": sorted(sessions()), "counters": sorted(counters())}
+                 "archives": archive_files(), "sessions": sorted(sessions()), "counters": sorted(counters()),
+                 "codes": sorted(h(c) for c in combo_codes()),
+                 "check_accounts": sorted(h(n) for n in check_accounts()),   # hashed: never a name in the state
+                 "accounts": sorted(h(n) for n in all_accounts()),
+                 "findings": {h(fid): len(history(x)) for fid, x in findings().items()}}
         fd = os.open(argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f)
         print(f"start: {state['audit']} audit entries, {len(state['archives'])} archives, {state['seals']} copy records, "
-              f"{len(state['sessions'])} sessions, {len(state['counters'])} counters, {len(files)} files fingerprinted")
+              f"{len(state['sessions'])} sessions, {len(state['counters'])} counters, {len(state['codes'])} combination codes, "
+              f"{len(state['accounts'])} accounts, {len(state['findings'])} findings, {len(files)} files fingerprinted")
         return 0
     if len(argv) == 3 and argv[1] == "end":
         try:
@@ -301,6 +448,8 @@ def main(argv):
                 st = json.load(f)
             int(st["audit"]), int(st["seals"]), dict(st["files"])
             old_arch, old_sess, old_cnt = set(st["archives"]), set(st["sessions"]), set(st["counters"])
+            old_codes, old_acc = set(st["codes"]), set(st.get("check_accounts") or [])
+            old_all, old_find = set(st["accounts"]), dict(st["findings"])
         except (OSError, ValueError, TypeError, KeyError):
             print(f"  FAIL no record of the start in {argv[2]} (run 'start' before the first row)")
             return 1
@@ -316,7 +465,13 @@ def main(argv):
         rows += new_records(AUDIT, 0 if new_arch else st["audit"], t0)
         sess = [s for k, s in sessions().items() if k not in old_sess]
         cnt = [v for k, v in counters().items() if k not in old_cnt]
-        bad = judge(rows, new_records(SEALS, st["seals"], t0), changed, sess, cnt, t0)
+        codes = [(c, e) for c, e in combo_codes().items() if h(c) not in old_codes]
+        # only an lg-test-* account NEW since the start is a check's left behind (one there before is the bell's alert)
+        left = [n for n in check_accounts() if h(n) not in old_acc]
+        # any other account NEW since the start with a sign-up check's made-up name or e-mail (review D1)
+        newer = [(n, e) for n, e in all_accounts().items() if h(n) not in old_all and not n.startswith(CHECK_PREFIX)]
+        bad = judge(rows, new_records(SEALS, st["seals"], t0), changed, sess, cnt, t0, codes, left, newer,
+                    judge_findings(old_find, findings()))
     elif len(argv) == 3 and argv[1] == "since":
         t0 = float(argv[2])
         rows = []

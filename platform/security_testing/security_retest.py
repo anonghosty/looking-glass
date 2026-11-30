@@ -166,6 +166,10 @@ if os.environ.get("LG_RETEST_NO_RESTART") != "1":
     _clear_login_counters()
 fails = 0
 UA = "LookingGlass-retest/1.0"
+# the "other browser" of the stolen-cookie tests: a client name that differs from UA (so the session's browser check
+# still sees another browser) but is still marked as the retest's own, so its session_misuse entries count as the
+# self-test's and the no-trace guard does not take them for a check's in-process writes (2026-11-29)
+THIEF_UA = "LookingGlass-retest/1.0 (another browser)"
 
 
 SKIPS = []
@@ -486,7 +490,7 @@ try:
         tctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN          # (a bought certificate's chain: see above)
         th.append(urllib.request.HTTPSHandler(context=tctx))
     thief = urllib.request.build_opener(*th)
-    thief.addheaders = [("User-Agent", "Mozilla/5.0 (attacker)")]
+    thief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(thief, "/api/clock"); ok("stolen cookie from another browser -> refused (401)", s == 401, str(s))
     s, _, _ = req(op2, "/api/clock"); ok("…and the session is ended for the owner too", s == 401, str(s))
     op3, (s, _), _ = login(ADMIN, apw, asec)
@@ -518,7 +522,7 @@ try:
         pctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem")); pctx.check_hostname = False
         pctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN          # (a bought certificate's chain: see above)
         ph2.append(urllib.request.HTTPSHandler(context=pctx))
-    pthief = urllib.request.build_opener(*ph2); pthief.addheaders = [("User-Agent", "Mozilla/5.0 (attacker)")]
+    pthief = urllib.request.build_opener(*ph2); pthief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(pthief, "/api/clock"); ok("a stolen 5-day cookie from another browser is refused, and the session ends", s == 401 and req(pop, "/api/clock")[0] == 401, str(s))
     # rotation of long sessions (unit check of the session store; on the server it happens every 12 hours)
     from auth import Sessions as _S

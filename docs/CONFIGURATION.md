@@ -138,6 +138,18 @@ unchecked is loaded: the messages stay in the mailbox for the next run, the bell
 reason, the report files already on disk are still loaded, and the Shadowserver report API is used for that run when
 it is set up.
 
+Whatever `MAIL_AUTH` says (`off` aside), an e-mail that does not pass and is neither validly signed by
+`MAIL_AUTH_DOMAIN` nor sent From it (or a subdomain of it) is not a report: unsigned mail and mail with a forged
+signature of that domain beside another domain's valid one among it. It is quarantined in the pipeline's
+`quarantine/mail_auth/`, no report is taken from it, its links are never fetched, and its attachments are recorded by
+name, size and SHA-256 (Audit portal → Sender check). An e-mail sent From `MAIL_AUTH_DOMAIN` whose only valid
+signature is another domain's (a gateway signed it again) is not one of these: it is a report that did not pass,
+loaded with `log` and held back with `enforce` until an administrator releases it.
+
+| Setting (pipeline `.env`) | Default | Meaning |
+|---|---|---|
+| `QUARANTINE_KEEP_DAYS` | `10` | days the quarantine keeps a quarantined e-mail's files (1 to 3650; anything else counts as 10). It applies to every quarantined e-mail: mail neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it, and reports held back by `enforce`. Then the files are purged at the next run and the record of what each e-mail was stays. A held-back report not released by then can no longer be released; the mail server still holds the message. A release confirmed on the server is never purged before the run takes it, even when older than this. Settings → Workers → *Days the quarantine keeps files* (Sender check): a longer time applies at the pipeline's next run; a shorter one deletes files sooner, so it waits for confirmation on the server (`./confirm_request.sh <request id>` on the pipeline's account; the page shows the command). In the pipeline's `.env.example` as `QUARANTINE_KEEP_DAYS=10` |
+
 How far back each run looks is `EMAIL_DAYS` in the pipeline's `.env` (Settings → Workers → *Days back per run*):
 **7** days when it is not set. Messages and reports already handled are never loaded twice.
 
@@ -164,7 +176,9 @@ the same name ending in `.csv`. The report name itself is used as it is written,
 is moved to quarantine and counted. When your reports are named differently, set `REPORT_SUFFIX` in the pipeline's
 `.env`: a regular expression for the part after the report name, used exactly as you write it (it is not made
 case-insensitive for you). A CSV whose name still does not match is not loaded, and every run lists it
-([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
+([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)). Shadowserver's domain (TLD) reports, whose names hold the
+country code followed by `_tld` (for example `YYYY-MM-DD-<report>-<number>-<cc>_tld.csv`), are not loaded yet either:
+the pipeline keeps them, Settings → Workers → **Reports not loaded** lists every one, and a later update loads them.
 
 ## Quarterly report and purge
 

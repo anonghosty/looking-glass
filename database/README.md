@@ -313,6 +313,7 @@ All settings live in `.env` in the project folder. Its permissions are `600`, so
 | `REPORT_API_LIST_LIMIT` | how many reports one day's list may return; the API is asked one day at a time, and a day that reaches the limit is warned about in the run log, so no report is missed in silence (100 to 100000) | `5000` |
 | `PLATFORM_DIR` | where the platform is, when not beside the pipeline (`../platform` or `../threatmap`): each run applies the changes requested in its Settings → Workers (`worker_settings.py`) | – |
 | `MAIL_AUTH_DOMAIN` | the domain that must have signed a genuine report | `shadowserver.org` |
+| `QUARANTINE_KEEP_DAYS` | days every e-mail in the sender check's quarantine (not signed by `MAIL_AUTH_DOMAIN`, and reports held back by blocking) keeps its files, 1 to 3650 (any other value means 10); then the files are purged and only the record stays. A held-back report not released by then can no longer be released (the mail server still holds the message). Settings → Workers → *Days the quarantine keeps files*: a longer time applies at the next run, a shorter one waits for `./confirm_request.sh` | `10` (also when unset) |
 | `EMAIL_DAYS` | default for `--days`: how many days back every run (also the scheduled ones) looks | `7` (also when unset; asked by the installer) |
 | `MONGO_HOST` / `MONGO_PORT` | MongoDB address | `127.0.0.1` / `27017` |
 | `MONGO_USER` / `MONGO_PASSWORD` | MongoDB login (created by `deploy` as a root user) | – |
@@ -539,7 +540,7 @@ Everything together stays under about 5 GB.
 | Passwords in the scripts | Passwords in `.env` (mode 600) |
 | An unreachable mail server **stopped everything** | Error logged; files on disk are still sorted and loaded |
 
-**Same limitation as before:** files that don't match the report pattern stay in `attachments_backup/` and are not loaded. Example: `...-gh_tld-rhost.csv`. Ask if you want such reports included.
+**Same limitation as before:** files that don't match the report pattern stay in `attachments_backup/` and are not loaded. Example: `...-ex_tld-rhost.csv`. Ask if you want such reports included.
 
 ---
 
@@ -663,6 +664,19 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
   (`temperror`) is simply tried again at the next run. An administrator releases a genuine one in Settings → Workers
   (after their password), or here: `python3 mail_auth.py held` lists them, `python3 mail_auth.py release <id>` releases
   one; the next run then loads it like any other. Released folders stay under `quarantine/mail_auth/released/` as the record.
+- **Mail neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it** (spam signed by another domain, unsigned
+  mail, or mail whose `MAIL_AUTH_DOMAIN` signature does not check out) is not a
+  report: while the sender check runs (`log` or `enforce`; with `off` no check runs) it is quarantined in
+  `quarantine/mail_auth/` whatever the blocking setting, no report is taken from it, its links are only noted (never
+  fetched), and its attachments are recorded by name, size and SHA-256. Mail From `MAIL_AUTH_DOMAIN` whose only valid
+  signature is another domain's (a mail gateway or forwarder changed it and signed it again) is an ordinary `other`
+  result: loaded with blocking off, held back with blocking on, and recorded as re-signed; the administrators' bell
+  names the domains that re-signed it. Every e-mail's algorithm and key size are recorded; a weak one (rsa-sha1, or an
+  RSA key under 1024 bits) is said so. A quarantined e-mail's attachments are kept in its folder's `files/` subfolder,
+  and a held-back e-mail with an attachment named `RELEASE`, `meta.json` or `meta.json.tmp` is never released.
+- **The quarantine's keep time** (`QUARANTINE_KEEP_DAYS`, default 10): every run purges the files of each quarantined
+  e-mail older than that, both kinds, and keeps its record (`quarantine/mail_auth/purged/` and the mail state). The
+  purge runs at the start of every run, whichever report source is used and whether or not the mailbox can be read.
   When blocking is on and the check itself cannot run (its record cannot be opened, for example), no e-mail is read
   that run, so nothing unchecked is loaded: the messages stay in the mailbox for the next run, the reason is on the
   platform's bell and Task monitor, the files already on disk are still loaded, and the report API is used for that

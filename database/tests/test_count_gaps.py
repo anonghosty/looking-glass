@@ -6,7 +6,7 @@
     a link or an attachment not saved, the API unusable with no other way, an API download failed, a full API list,
     a file quarantined for its report name) is an error of the run, not "ok"; the status file says each in words
   - CSV files whose name is not a report file name are counted and listed; ".CSV", "-Kenya-geo" and "_as64500_2.csv"
-    are report files and are sorted
+    are report files and are sorted; domain (TLD) reports (_tld-rhost.csv) are said apart: kept for a later update
   - every row read lands in exactly one count: read = inserted + already in the database + repeated in the file + same
     row hash + bad timestamp + failed; rows without a timestamp are counted
   - a byte-order mark no longer hides the timestamp column; U+2028, NEL and \\x1c-\\x1e no longer cut a row in two
@@ -267,6 +267,42 @@ class FileNames(unittest.TestCase):
         errs, warns = sp.run_problems(stats)
         self.assertTrue(any(e["key"] == "reports_quarantined" for e in errs))
         self.assertTrue(any(w["key"] == "csv_not_matched" for w in warns))
+
+    def test_domain_reports_said_apart(self):
+        # 2026-11-29: a domain (TLD) report (<day>-<report>-<id>-<cc>_tld-rhost.csv) was warned about as names
+        # to rename or remove; they are kept for a later update and said so, apart from names that need a person
+        csv_text = HEAD + '"2026-11-20 01:02:03","192.0.2.1",23,64500\n'
+        tld = ["2026-10-28-device_id-4242-ex_tld-rhost.csv", "2026-10-28-compromised_website-4242-ex_TLD.csv"]
+        for fn in tld + ["2026-11-20-scan_x-kenya.csv"]:
+            (self.s.attachments_dir / fn).write_text(csv_text)
+        stats = Counter()
+        with self.assertLogs(sp.log, "WARNING") as cm:
+            sp.unzip_and_sort(self.s, stats)
+        self.assertEqual((stats["csv_not_matched"], stats["csv_not_matched_tld"]), (3, 2), str(stats))
+        lines = [r.getMessage() for r in cm.records if "[NOT MATCHED]" in r.getMessage()]
+        self.assertEqual(sum("a domain (TLD) report, not loaded yet" in x for x in lines), 2, lines)
+        self.assertEqual(sum("not a report file name" in x and "scan_x-kenya.csv" in x for x in lines), 1, lines)
+        self.assertFalse(any("TLD" in x and "Rename it" in x for x in lines), "a domain report is never sent to be renamed")
+        w = next(x for x in sp.run_problems(stats)[1] if x["key"] == "csv_not_matched")["text"]
+        self.assertTrue(w.startswith("3 CSV file(s) were kept but not loaded: 2 are domain (TLD) reports "
+                                     "(<day>-<report>-<id>-<cc>_tld-rhost.csv), which Looking Glass does not load yet; "
+                                     "they stay in attachments_backup/ and unzipped_backup/ for a later update; 1 do not "
+                                     "have a report file name: rename them, or remove them once checked. Settings → "
+                                     "Workers → Reports not loaded lists every one: "), w)
+        self.assertNotIn("do not have a report file name, so they were not loaded", w, "the old words are gone")
+        # only domain reports: no word about renaming; an older status (no TLD count) counts them from the names
+        only = Counter(csv_not_matched=2)
+        only["not_matched_names"] = ["attachments_backup/" + x for x in tld]
+        w = next(x for x in sp.run_problems(only)[1] if x["key"] == "csv_not_matched")["text"]
+        self.assertIn("2 CSV file(s) were kept but not loaded: 2 are domain (TLD) reports", w)
+        self.assertNotIn("rename", w.lower(), w)
+        # none of them a domain report: the rename advice, as before
+        none = Counter(csv_not_matched=1, csv_not_matched_tld=0)
+        none["not_matched_names"] = ["attachments_backup/2026-11-20-scan_x-kenya.csv"]
+        w = next(x for x in sp.run_problems(none)[1] if x["key"] == "csv_not_matched")["text"]
+        self.assertTrue(w.startswith("1 CSV file(s) were kept but not loaded: 1 do not have a report file name: rename "
+                                     "them, or remove them once checked. Settings"), w)
+        self.assertNotIn("TLD", w)
 
 
 # ------------------------------------------------------------------ a report sent again under the same name

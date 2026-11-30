@@ -149,13 +149,14 @@ Each row below names a threat and the control that stops it.
 | Threat | Control |
 |---|---|
 | Send a forged "Shadowserver" report | DKIM checked on the message as downloaded, with the From header bound to the signer's domain; a message the parser would read differently from the check is `permerror`; `MAIL_AUTH=enforce` holds back anything that does not pass |
+| Mail the mailbox something signed by a domain of their own (spam, or a file made to look like a report) | With the check on (record only or blocking), an e-mail neither validly signed by the expected signer nor sent From its domain (unsigned, or a forged signature beside another domain's valid one, too) is quarantined whatever the blocking setting: nothing from it is loaded, its links are never fetched, its attachments are recorded by name, size and SHA-256 and a weak algorithm or key is stated. The Audit portal counts it apart (Not from Shadowserver) and lists it in the Quarantined e-mail PDF and CSV. The quarantine keeps its files `QUARANTINE_KEEP_DAYS` days (10), then purges them and keeps the record |
 | Add a header above a genuine signed report (a Content-Type of their own, read first by the parser) | More From, Content-Type, Content-Transfer-Encoding or MIME-Version headers than the signature covers: not a pass |
 | A zip bomb, or names that climb out of the folder | Limits counted on the real bytes (unpacked size, ratio, files, free disk); a bomb is quarantined with its reason; a zip encrypted with a password is refused and quarantined |
 | A report made to stop the loading for good (a huge field, a broken line, a file that exhausts the loader's memory) | A row that cannot be read as CSV is counted and the rest of the file loads; a file that stops its loader process even when loaded alone on 2 runs is moved to `quarantine/loader/` with its reason (a file error, tried again, the first time), and the other files load; one run at a time (`.pipeline.lock`, taken by the pipeline itself) |
 | Wipe every report at once through code run inside the pipeline | The pipeline's database account cannot drop or rename collections or indexes (its own role, not `readWrite`); installations made earlier get the role with `create_pipeline_db_user.py --update-rights` |
 | Links to somewhere other than Shadowserver, or huge downloads | Only `https://dl.shadowserver.org/` links are followed (`LINK_RE` in `shadowserver_pipeline.py`); a download is capped at the unzip size limit |
 | A report type made to skew the day's figures | One-off special reports are loaded apart, never replayed or counted in the totals and trends |
-| A report left out without a word (a file name the pipeline does not know, a refused or quarantined zip or report) | The run fails (exit code 1) when a report, file or rows were not loaded, and the administrators' bell and Settings → Task monitor say what; a CSV whose name is not a report file name is named again at every run until it is renamed or removed; every row read is accounted for |
+| A report left out without a word (a file name the pipeline does not know, a refused or quarantined zip or report) | The run fails (exit code 1) when a report, file or rows were not loaded, and the administrators' bell and Settings → Task monitor say what; a CSV whose name is not a report file name is named again at every run until it is renamed or removed; domain (TLD) reports, kept and not loaded yet, are named as such and listed file by file in Settings → Workers → Reports not loaded (administrators only, file names only, its CSV logged and sealed); a report type that arrives but no page reads is named on the bell; every row read is accounted for |
 
 ### A3. A signed-in user stepping outside their role
 
@@ -166,6 +167,8 @@ Each row below names a threat and the control that stops it.
 | Open a finding or advisory they are not part of | Findings are channels: only participants and admins |
 | Change Settings, roles or accounts | Permissions checked on the server; exclusive and fixed roles; the last administrator kept; on a 5-day session, changes need a fresh sign-in after 12 hours |
 | Look at or download host data quietly | Every export, and every view of host-level data with every filter of it, is an audit entry, with hosts by reference |
+| Read who tried to sign up with a taken name, or the quarantine's evidence, without the role | The list of sign-ups that made no account needs the `users` permission (administrators), Reports not loaded the `settings` permission, the Quarantined e-mail PDF and CSV the `audit` permission; all are checked on the server, every download is an audit entry and sealed |
+| Hide their own activity among the self-test entries | Self-test entries are recognised by the checks' own reserved names and fixed markers only; they stay in the chain and on their own event's tab, shown with *Include self-test events* on every tab and all together on System and self-test |
 | Tie up the server's CPU with one request (a long run of colons for the address finder) | The finder reads candidates of at most 45 characters; logged values are cut before it reads them |
 | Slow everyone down with many heavy requests (one process answers everyone) | At most 3 heavy requests of one person at a time and 240 a minute (`HEAVY_PER_USER`, `HEAVY_PER_MINUTE`); more get 429 with Retry-After |
 | Get another role's answer out of a cache | The response cache's key holds the role, the permissions (masking), Peace of mind and the full address; answers that differ per person are never cached. The day-results cache is keyed on the loaded day, the filters and the masked mode |
@@ -181,7 +184,8 @@ Each row below names a threat and the control that stops it.
 
 | Threat | Control |
 |---|---|
-| Switch off the sender check or the unzip limits, or swap the API key | Requests that loosen the pipeline wait for a confirmation on the pipeline's account, bound to the request's SHA-256. The request folder is untrusted (no symlinks, plain small files, fixed result fields), and control characters are removed before display |
+| Switch off the sender check or the unzip limits, swap the API key, or empty the quarantine early | Requests that loosen the pipeline (a shorter quarantine keep time among them) wait for a confirmation on the pipeline's account, bound to the request's SHA-256. The request folder is untrusted (no symlinks, plain small files, fixed result fields), and control characters are removed before display |
+| A held-back e-mail releases itself (an attachment named like the release request) | A quarantined e-mail's attachments are kept in a `files/` subfolder, apart from the folder's own `RELEASE` and `meta.json`; a folder whose e-mail carried a file with one of those names is never released, and the page and the release request say why. Only an administrator's release, confirmed on the server, releases a held-back e-mail |
 | Write to the database | The platform's account is read-only; `deploy/create_readonly_db_user.py` checks that it can't write |
 | Read the database administrator's password | It is kept in `/etc/looking-glass/mongo-admin.env`, which only root can read |
 | Write outside `data/` | systemd sandbox (rated by `systemd-analyze security`); `/run/user` and D-Bus are hidden from it, so it can't confirm its own requests |
@@ -211,7 +215,8 @@ These risks are known and accepted, or left to the operator. They are listed her
 - **One Linux user runs both programs.** A shell as that user, outside the web app's sandbox, can change the
   pipeline's settings and confirm its own requests. Keep that account as guarded as an administrator's.
 - **The sender check only records by default** (`MAIL_AUTH=log`). Until an installation switches to `enforce`, a
-  forged e-mail would be loaded and only flagged in the run log and the Audit portal. For production, switch to
+  forged e-mail that claims Shadowserver without a valid signature would be loaded and only flagged in the run log and
+  the Audit portal (mail signed only by another domain is quarantined even then). For production, switch to
   `enforce` once the Sender check shows every genuine report passing, or use the report API, which avoids the mailbox
   altogether ([CONFIGURATION.md](CONFIGURATION.md)).
 - **Advisories carry no digital signature.** The PDF names the CSIRT, but an organisation can't check cryptographically

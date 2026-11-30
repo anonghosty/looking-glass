@@ -94,6 +94,44 @@ try:
     ok("no address in any notification", not IP_RX.search(every))
     ok("every link is this site's own path", all(n["link"].startswith("/") and not n["link"].startswith("//")
                                                  for u in (RES, MGR, ANA) for n in notes(u)["items"]))
+    print("System alerts and findings in one list (review 2026-11-29: each half was sorted, not the whole)")
+    import notifications as NOTIF_MOD
+
+    class FakeSystem:                       # stands in for system_alerts.Alerts in the bell's closure
+        def __init__(self, items):
+            self.items = items
+
+        def for_user(self, user, now=None, has_perm=None):
+            return list(self.items)
+
+        def clear(self, user, ids):
+            return 0
+    sys_cell = None
+    for c in A.app.view_functions["api_notifications"].__closure__ or []:
+        if getattr(c.cell_contents, "__name__", "") == "system_for":
+            sys_cell = next((cc for cc in c.cell_contents.__closure__ or [] if hasattr(cc.cell_contents, "for_user")), None)
+    ok("(the test reaches the bell's system alerts)", sys_cell is not None)
+    if sys_cell is not None:
+        f2_at = max(float(h.get("at") or 0) for h in F.data["items"][f2["id"]]["history"])
+
+        def sysn(k, waiting, at):
+            return {"id": f"sys:{k}", "number": "System", "case": False, "network": "", "title": k, "status": "system",
+                    "status_label": "x", "by": "Looking Glass", "text": k, "updates": 1, "at": at, "when": "", "waiting": waiting,
+                    "link": "/admin"}
+        fake = ([sysn("waiting-newer", True, f2_at + 1000), sysn("waiting-older", True, f2_at - 1000)]
+                + [sysn(f"info-{i}", False, f2_at + 2000 + i) for i in range(NOTIF_MOD.MAX_ITEMS + 5)])
+        real_sys, sys_cell.cell_contents = sys_cell.cell_contents, FakeSystem(fake)
+        try:
+            d = notes(MGR, ("management",))
+        finally:
+            sys_cell.cell_contents = real_sys
+        got = d["items"]
+        ids = [n["id"] for n in got]
+        order = [(not n["waiting"], -n["at"]) for n in got]
+        ok("every waiting item first, newest first, across system alerts and findings", order == sorted(order)
+           and ids[:1] == ["sys:waiting-newer"] and ids.index(f2["id"]) < ids.index("sys:waiting-older"), str(ids[:6]))
+        ok(f"…with more than {NOTIF_MOD.MAX_ITEMS} items, the finding waiting for them is not cut off",
+           len(got) == NOTIF_MOD.MAX_ITEMS and d["count"] > NOTIF_MOD.MAX_ITEMS and f2["id"] in ids, f"{len(got)} of {d['count']}")
     st, _ = call("/api/notifications", "", ())
     ok("signed out: refused", st == 401)
 finally:

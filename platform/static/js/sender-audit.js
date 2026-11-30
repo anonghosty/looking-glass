@@ -42,7 +42,10 @@
         const tt = sv("title", {}); tt.textContent = `${d.day}: ${fmt(d[r])} ${LABEL[r].toLowerCase()}`; rect.append(tt);
         svg.append(rect); y -= h;
       }
-      if (i % Math.max(1, Math.ceil(n / 8)) === 0 || i === n - 1) {      // at most about 9 dates, never overlapping
+      // at most about 9 dates, never overlapping: a regular date too close to the last one is left out (2026-11-29:
+      // "11-28" and "11-29" ran together at the right end)
+      const step = Math.max(1, Math.ceil(n / 8));
+      if ((i % step === 0 && n - 1 - i >= step / 2) || i === n - 1) {
         const t = sv("text", { x: x + bw / 2, y: H + 14, "text-anchor": "middle", "font-size": 9, fill: "currentColor", opacity: 0.6 });
         t.textContent = d.day.slice(5); svg.append(t);
       }
@@ -72,7 +75,7 @@
     const k = d.kpis, mode = { enforce: "Blocking", log: "Record only", off: "Off" }[d.mode] || d.mode;
     const top = el("div", "au-kpis");
     top.append(kpi("Mode now", mode, d.mode === "enforce" ? "reports that do not pass are held back" : d.mode === "log" ? "results recorded, nothing held back" : "not checked"),
-      kpi("Reports checked", fmt(k.checked), `${d.period.from} to ${d.period.to}`),
+      kpi("Reports checked", fmt(k.checked), `${d.period.from} to ${d.period.to}, Shadowserver's mail only`),
       // LGShare (loader.js): never "100.0%" while some checks failed, never "0.0%" when some passed (2026-11-26)
       kpi("Valid, expected signer", k.pass_rate == null ? "–" : window.LGShare.pct(k.pass_rate, 1), `${fmt(k.pass)} signed by ${d.domain}`, k.checked && k.pass < k.checked ? "warn" : "good"),
       kpi("Did not pass", fmt(k.checked - k.pass - k.temperror), `${fmt(k.fail)} fail · ${fmt(k.none)} unsigned · ${fmt(k.other)} other signer · ${fmt(k.permerror)} cannot be checked`, (k.fail || k.none || k.other) ? "warn" : ""),
@@ -81,7 +84,35 @@
       kpi("Fetched through the API", fmt(d.api.files), d.source === "api" ? "the pipeline fetches by API now: requests signed with the API secret, files from Shadowserver over HTTPS (no e-mail, so no DKIM)" : "the pipeline fetches by e-mail now"));
     box.append(top);
 
+    // mail not signed by Shadowserver at all (the user, 2026-11-29): not in the figures above, shown apart, with each
+    // sending domain; every quarantined e-mail as a PDF or a CSV (logged and sealed by the server like every download)
+    const no = d.not_ours || { count: 0, domains: [] };
+    // how many were quarantined (the server's count); the rest were recorded before the sender check quarantined them
+    const nq = Number.isInteger(no.quarantined) ? Math.min(no.quarantined, no.count) : no.count;
+    box.append(el("h3", "au-sub-h", nq === no.count ? `Not from Shadowserver: ${fmt(no.count)} (quarantined; no report taken from them)`
+      : `Not from Shadowserver: ${fmt(no.count)} (${fmt(nq)} quarantined, no report taken from them; ${fmt(no.count - nq)} recorded before the sender check quarantined such mail (kept like any other e-mail then))`));
+    box.append(el("p", "st-hint", `E-mails neither validly signed by ${d.domain} (nor a subdomain) nor sent From it are not Shadowserver reports (a report From ${d.domain} that a mail gateway signed again is not counted here: it is handled like any report that did not pass). They are quarantined whatever the blocking setting and are not counted in the figures above. Their attachments are recorded by name, size and SHA-256; the quarantine keeps the files ${fmt(no.keep_days || 10)} day${(no.keep_days || 10) === 1 ? "" : "s"} (Settings → Workers), then purges them, and the record stays.`
+      + (no.weak ? ` ${fmt(no.weak)} of them used a weak algorithm or key (rsa-sha1, or a key under 1024 bits).` : "")));
+    if (no.domains.length) box.append(table(["Sending domain (From)", "Signer (DKIM)", "E-mails"],
+      no.domains.map((x) => [x.from_domain || "?", x.signer || "?", fmt(x.count)])));
+    const qbar = el("div", "sn-q-bar");
+    const qmsg = el("p", "muted"); qmsg.setAttribute("role", "status");
+    for (const [kind, label] of [["pdf", "Quarantined e-mail (PDF)"], ["csv", "Quarantined e-mail (CSV)"]]) {
+      const b = el("button", "lg-btn", label); b.type = "button";
+      b.addEventListener("click", async () => {
+        qmsg.textContent = "";
+        // through the platform's one download helper (LGLoader.download, r89), never a plain link
+        const res = await window.LGLoader.download(`/api/audit/sender/quarantine.${kind}?${per}`,
+          { button: b, busy: "Preparing the file…", name: `sender_quarantine.${kind}` });
+        qmsg.textContent = res.ok ? `Downloaded ${res.name}.` : (res.message || "The file could not be prepared.");
+      });
+      qbar.append(b);
+    }
+    box.append(qbar, el("small", "muted", `${fmt(d.quarantined || 0)} quarantined e-mail(s) in the period, with each attachment's SHA-256 and a weak algorithm where it applies.`), qmsg);
+
     box.append(el("h3", "au-sub-h", "Results per day"), chart(d.per_day));
+    // reports from Shadowserver that another domain signed again, last 7 days (the bell says the same; text only)
+    if (d.resigned && d.resigned.count && d.resigned.text) box.append(el("p", "st-hint", `In the last 7 days, ${d.resigned.text}.`));
 
     box.append(el("h3", "au-sub-h", "Signing keys seen"),
       d.keys.length ? table(["Signing domain", "Selector", "Algorithm", "Key size", "Reports"], d.keys.map((x) => [x.signer, x.selector, x.alg, x.bits ? `${x.bits} bits` : "–", fmt(x.reports)]))
@@ -111,7 +142,7 @@
     const oddN = d.totals?.odd ?? Math.max(d.odd.length, (k.checked || 0) - (k.pass || 0));
     box.append(el("h3", "au-sub-h", `Reports that did not pass (${fmt(oddN)}${oddN > d.odd.length ? `: the newest ${fmt(d.odd.length)} are listed` : ""})`),
       d.odd.length ? table(["Checked (UTC)", "Result", "What it means", "What happened", "From", "Signer", "Why", "Subject", "Files"],
-        d.odd.map((x) => [x.at.replace("T", " ").slice(0, 16), x.result, x.meaning, x.action_label, x.from_domain || "?", x.signer || "–", x.reason, x.subject, x.files]))
+        d.odd.map((x) => [x.at.replace("T", " ").slice(0, 16), x.result, x.meaning, x.action_label, x.from_domain || "?", x.signer || "–", x.reason + (x.weak ? ` (${x.weak})` : ""), x.subject, x.files]))
         : el("p", "muted", "Every report in the period passed."));
 
     // the server sends the newest 100 changes; their full count when it gives one, else "the newest 100" at the cap

@@ -75,6 +75,18 @@
         <div class="table-wrap"><table class="hosts adm-table" id="invTable"><thead><tr>
           <th>For</th><th>Role</th><th>Made by</th><th>Made</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
+      {# Sign-ups that made no account: a name or e-mail address already in use (signup_conflicts_admin.py,
+         signup-conflicts-admin.js; the user 2026-11-29). The bell links here: /admin#signup-conflicts #}
+      <div class="adm-invite" id="signup-conflicts" hidden>
+        <h3>Sign-ups that made no account</h3>
+        <p class="st-hint">Sign-ups of the last 7 days that used a sign-in name or an e-mail address that already has an
+          account. The visitor saw the same pages as any other sign-up, and no account was made. If one of them is a real
+          person, give them a sign-up link (Add a person, above). Many of them in a short time can mean someone is testing
+          names.</p>
+        <div class="st-loading" id="scLoading">Opening the sign-ups that made no account…</div>
+        <div class="table-wrap" id="scWrap" hidden><table class="hosts adm-table" id="scTable"><thead><tr>
+          <th>Time (UTC)</th><th>Full name</th><th>E-mail address</th><th>Sign-in name typed</th><th>Why no account</th></tr></thead><tbody></tbody></table></div>
+      </div>
     </section>
 
     <section class="st-card adm-pane" id="pane-roles" hidden>
@@ -100,5 +112,6 @@
   <script src="{{ url_for('static', filename='js/peace.js') }}"></script>
   <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/invites-admin.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/signup-conflicts-admin.js') }}"></script>
 </body>
 </html>

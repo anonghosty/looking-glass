@@ -112,7 +112,7 @@ for r in ROLES:
         secret(x, "a recovery code hash")
     ACC[f"{RUN}-{r}"] = {"hash": h, "role": r, "status": "active", "totp": totp, "totp_last": 0, "recovery": rec, "changed": 0,
                         "created": 1, "pw_set_at": int(time.time()), "approved_by": f"{RUN}-admin", "approved_at": 1,
-                        "profile": {"full_name": f"Sec {r.title()}", "organisation": "Made-up CSIRT", "email": f"sec-{r}@csirt-made-up.org", "country": "GH"}}
+                        "profile": {"full_name": f"Sec {r.title()}", "organisation": "Made-up CSIRT", "email": f"sec-{r}@csirt-made-up.example", "country": "GH"}}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
     json.dump({"users": ACC}, fh)
 users.path, users.mtime = os.path.join(tmp, "users.json"), None

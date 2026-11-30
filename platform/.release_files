@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1137
+# files: 1150
 .env.example
 .gitignore
 README.md
@@ -157,6 +157,7 @@ report_day.py
 report_downloads.py
 report_files.py
 report_map.py
+reports_not_loaded.py
 reports_pdf.py
 reqjson.py
 request_limits.py
@@ -171,6 +172,7 @@ security.py
 security_testing/security_retest.py
 seen_index.py
 sender_audit.py
+sender_quarantine_pdf.py
 services.py
 services_api.py
 services_intel.py
@@ -181,6 +183,7 @@ shares.py
 signin_check.py
 signin_welcome.py
 signup_conflicts.py
+signup_conflicts_admin.py
 slow_log.py
 small_codes.py
 sources.py
@@ -781,11 +784,13 @@ static/js/platform-update.js
 static/js/portal-intel.js
 static/js/quarterly.js
 static/js/regions.js
+static/js/reports-not-loaded.js
 static/js/review.js
 static/js/sender-audit.js
 static/js/services.js
 static/js/settings.js
 static/js/severity-map.js
+static/js/signup-conflicts-admin.js
 static/js/spike-notice.js
 static/js/task-monitor.js
 static/js/tour.js
@@ -878,6 +883,7 @@ tests/check_cov_acodes.py
 tests/check_cov_admin_tools.py
 tests/check_cov_app.py
 tests/check_cov_audit.py
+tests/check_cov_audit_portal.py
 tests/check_cov_auth_routes.py
 tests/check_cov_auth_units.py
 tests/check_cov_combos.py
@@ -937,6 +943,7 @@ tests/check_fix_b13.py
 tests/check_fix_b14.py
 tests/check_fix_b15.py
 tests/check_fix_lead.py
+tests/check_fix_q_scroll.py
 tests/check_fix_r1.py
 tests/check_fix_r3.py
 tests/check_fix_r4.py
@@ -966,6 +973,7 @@ tests/check_job_overlap.py
 tests/check_kb_report_names.py
 tests/check_left_no_trace.py
 tests/check_left_no_trace_cases.py
+tests/check_lg_inproc.py
 tests/check_libraries.py
 tests/check_loader_everywhere.py
 tests/check_loader_retry.py
@@ -1013,6 +1021,7 @@ tests/check_region_matches.py
 tests/check_report_day.py
 tests/check_report_map.py
 tests/check_reports.py
+tests/check_reports_not_loaded.py
 tests/check_request_limits.py
 tests/check_requirements_complete.py
 tests/check_reserved_prefix.py
@@ -1025,6 +1034,7 @@ tests/check_scope_normalise.py
 tests/check_scope_reload.py
 tests/check_screenshots.py
 tests/check_select_enhancer.py
+tests/check_sender_quarantine.py
 tests/check_services_consistency.py
 tests/check_services_kb.py
 tests/check_services_withchosen.py
@@ -1036,6 +1046,7 @@ tests/check_signed_out.py
 tests/check_signin_check.py
 tests/check_signin_motion.py
 tests/check_signup_closed.py
+tests/check_signup_conflicts_admin.py
 tests/check_signup_names.py
 tests/check_single_worker.py
 tests/check_slow_log.py
@@ -1054,6 +1065,7 @@ tests/check_ticked_names.py
 tests/check_time_offsets.py
 tests/check_timezones.py
 tests/check_tour.py
+tests/check_trace_guard_full_run.py
 tests/check_trace_skips_checks.py
 tests/check_uninstall.py
 tests/check_unusual.py
@@ -1132,6 +1144,7 @@ tools/resource_check.py
 tools/screens_manifest.py
 tools/show_srcdst.py
 tour_prefs.py
+unused_reports.py
 unusual.py
 unusual_detect.py
 unusual_worker.py

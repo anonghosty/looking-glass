@@ -364,3 +364,10 @@ body.settings-page .hud { position: sticky; top: 0; }
 /* ...and the row's buttons stack when the row has no room for them side by side, never pushed past the table's edge */
 .dz-table td.dz-act { white-space: normal; }
 .dz-table td.dz-act .lg-btn { display: inline-flex; margin: 3px 0 3px 6px; }
+/* Settings → Workers → Reports not loaded (reports-not-loaded.js, 2026-11-29): every file name whole, wrapped, never cut */
+.nl-card .nl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 12px; }
+.nl-group { margin: 6px 0; }
+.nl-group > summary { cursor: pointer; overflow-wrap: anywhere; }
+.nl-files { list-style: none; margin: 6px 0 10px; padding-left: 18px; }
+.nl-files li { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+.nl-files .nl-name, .nl-files .nl-meta { overflow-wrap: anywhere; white-space: normal; }

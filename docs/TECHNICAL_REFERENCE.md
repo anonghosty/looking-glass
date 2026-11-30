@@ -882,7 +882,40 @@ The audit log and its evidence, module by module:
   official mapping (CC BY-NC-ND 4.0 content, not under AGPL).
 - `audit_report.py`: the evidence report (PDF). `audit_proof.py`: the proof package (log files, `audit_log.csv`,
   manifest) and the continuity check. `audit_verifier.py`: the standalone verifier shipped in the package.
-- `sender_audit.py`: the Audit portal's Sender check page (DKIM results, keys, new report types).
+- `sender_audit.py`: the Audit portal's Sender check page (DKIM results, keys, new report types). Shadowserver's mail
+  is counted apart from mail neither validly signed by the expected signer nor sent From its domain, unsigned or
+  falsely signed mail among it ("Not from Shadowserver": how many were quarantined, and how many older records were
+  recorded before the sender check quarantined such mail, kept like any other e-mail then). Settings → Workers reads the same week from
+  `GET /api/pipeline/sender-week` (`pipeline_settings.py`), with the quarantine's keep time as the pipeline reads
+  `QUARANTINE_KEEP_DAYS` (`keep_days`) and the words for re-signed reports, loaded or held back as the blocking setting
+  says (`resigned_text`, the bell's and the Audit portal's words too). A tab's CSV (`GET /api/audit/export.csv?tab=`,
+  `audit_portal.py`) holds exactly the rows the tab shows (`selftests`, `alerts`, `q`), and its audit entry records
+  them. Every quarantined
+  e-mail of the period is downloaded as `GET /api/audit/sender/quarantine.pdf` (`sender_quarantine_pdf.py`, built like
+  the evidence report) or `GET /api/audit/sender/quarantine.csv` (one row per attachment, spreadsheet-safe cells):
+  permission `audit`, an `audit_export` entry each, sealed like every download. Self-test entries keep their own
+  event's tab (`audit_portal.py`), and the System and self-test tab lists all of them.
+
+Admin and pipeline lists added for administrators:
+- `signup_conflicts_admin.py`: `GET /api/admin/signup-conflicts` (permission `users`, read only), the sign-ups of the
+  last 7 days that made no account because the sign-in name or e-mail address already had one (recorded by
+  `signup_conflicts.py`, with the sign-in name typed; a malformed record is skipped; each write holds a file lock
+  beside the list, so with several worker processes no entry is lost). Admin → Users → Sign-ups that
+  made no account; the bell's alert links to `/admin#signup-conflicts`.
+- `reports_not_loaded.py`: `GET /api/admin/reports-not-loaded` and `GET /api/admin/reports-not-loaded.csv`
+  (permission `settings`): every report file the pipeline keeps in `attachments_backup/` and `unzipped_backup/` but
+  does not load, by file name only (no file is opened, nothing is written). The list comes without file names;
+  `GET /api/admin/reports-not-loaded/files?kind=&cc=&report=` (same permission) gives one group's files when the page
+  opens it (names, where kept and sizes only, never contents), and the CSV still lists every file. Reopening the
+  Workers tab a minute or more later reads the list again. A name holding the country code followed
+  by `_tld` is a domain (TLD) report; any other is "Not a report file name". A file whose name the pipeline's rule
+  takes, or already sorted under the same name, is not listed. The CSV is in the audit log
+  (`reports_not_loaded_export`) and sealed like every download. It also gives the bell its words for the pipeline's
+  `csv_not_matched` warning. Settings → Workers → Reports not loaded (`/settings#not-loaded`).
+- `unused_reports.py`: the bell alert for report types that arrived in the last 7 days (the pipeline's
+  `sorting_backup/` folders, names and counts only) and that no page reads, by the same rules as the readers (Special
+  reports, the Intelligence section, reports about a host; `EXCLUDE_COLLECTIONS` and `MONGO_COLLECTIONS`). A type
+  whose fields are not known yet is left to the Sender check's list of new report types. Any error: no alert.
 
 The pipeline from Settings → Workers: `pipeline_settings.py` (the page's API: unlock with the administrator's password,
 requests, the API key check, held-back reports) and `pipeline_link.py` (finds the pipeline beside the platform). The

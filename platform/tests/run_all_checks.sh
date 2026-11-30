@@ -149,10 +149,13 @@ run "auth building blocks: codes, stores, audit gap (offline)" $PY tests/check_c
 run "auth routes: gate, sign-in steps, admin actions (offline)" $PY tests/check_cov_auth_routes.py
 run "sign-up gives the same reply for every name (offline)" $PY tests/check_signup_names.py
 run "sign-up closed: people refused, the installation's self-test not (offline)" $PY tests/check_signup_closed.py
+run "Sign-ups that made no account: admin list, typed name, bad rows skipped" $PY tests/check_signup_conflicts_admin.py
 run "The checks' names (lg-test-*) are reserved: sign-up refuses them, the audit page marks them (temporary data)" $PY tests/check_reserved_prefix.py
 run "Trace a leak leaves out the checks' own copy records, never a real account's (temporary seals)" $PY tests/check_trace_skips_checks.py
 run "The no-trace guard's own cases: what a check wrote fails, the service's own entries pass (temporary data)" $PY tests/check_left_no_trace_cases.py
+run "The no-trace guard's last row passes only on a full run, never on a run of some rows (the row filter, a stand-in guard)" $PY tests/check_trace_guard_full_run.py
 run "The checks make accounts, sessions and audit entries only with reserved test names (source)" $PY tests/check_test_names.py
+run "The platform copy itself: no pipeline, whole JSON stores, live data/ proof" $PY tests/check_lg_inproc.py
 run "no API answer carries a secret, every role (in-process)" $PY tests/check_api_no_secrets.py
 run "every route refuses the roles it should, the reviewed permission map (in-process)" $PY tests/check_role_refusals.py
 run "Caddy in front of a public installation: its configuration, source and wiring (offline)" $PY tests/check_caddy_front.py
@@ -169,6 +172,7 @@ run "analyst codes: making, reading, channel rules (offline)" $PY tests/check_co
 run "Executive portal routes: refusals, errors (offline)" $PY tests/check_cov_mgmt.py
 run "look-ups: CVE, KEV, EPSS, Malpedia, networks, places (faked answers)" $PY tests/check_cov_lookups.py
 run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/check_cov_audit.py
+run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
 run "findings over time: rules, retries, loop (offline)" $PY tests/check_cov_finding_watch.py
 run "report map: downloads, feed builder, command line (faked answers)" $PY tests/check_cov_report_map.py
@@ -191,6 +195,8 @@ if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_dns_https.py" ]; then run "pipelin
 else run "pipeline: sender check key over HTTPS" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mail_auth_pipeline.py" ]; then run "pipeline: sender check blocks and releases" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth_pipeline.py"
 else run "pipeline: sender check blocks and releases" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mail_quarantine.py" ]; then run "pipeline: mail not signed by Shadowserver quarantined, hashes, weak algorithm, 10-day purge" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_quarantine.py"
+else run "pipeline: mail not signed by Shadowserver quarantined, hashes, weak algorithm, 10-day purge" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_sender_readiness.py" ]; then run "pipeline: sender check week, hints, ready to block" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_sender_readiness.py"
 else run "pipeline: sender check week, hints, ready to block" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_link_downloads.py" ]; then run "pipeline: link size cap, Block fails closed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_link_downloads.py"
@@ -204,6 +210,10 @@ else run "pipeline: reports by Shadowserver API or e-mail" bash -c 'echo "SKIPPE
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_types.py" ]; then run "pipeline: new report types noticed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_types.py"
 else run "pipeline: new report types noticed" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 run "settings Workers + audit Sender check" $PY tests/check_pipeline_settings.py
+# the pipeline's mail_auth.py from the folder tested above (LG_DB_DIR: the held pipeline in a release run); an
+# absolute path: the check reads it after moving into a temporary copy (tests/check_trace_guard_full_run.py)
+run "Sender check: mail not signed by Shadowserver apart; Quarantined e-mail PDF and CSV (audit permission, logged, sealed)" env ${DBDIR:+LG_TEST_PIPELINE_SRC="$(cd "$DBDIR" && pwd)"} $PY tests/check_sender_quarantine.py
+run "Settings → Workers → Reports not loaded: the list, administrators only, CSV logged and sealed, the bell's link" $PY tests/check_reports_not_loaded.py
 run "password expiry at sign-in (password policy)" $PY tests/check_password_policy.py
 run "privacy + roles unit tests"      $PY tests/test_privacy_roles.py
 run "masked viewers: report fields allowlist" $PY tests/check_masked_fields.py
@@ -329,6 +339,7 @@ run "Executive PDF and ZIP: real totals, Top N of M, the trend table goes on, AT
 run "Executive page lists: Top N of M, Explain all = the rows shown, more cities (node)" $PY tests/check_mgmt_lists.py
 run "Quarterly, combination, intel, audit, beacon and unusual files hold every row; PDFs say N of M" $PY tests/check_cut_lists_data.py
 run "Admin pages say when a list is cut (audit, definitions, services reports, sender, connectors, workers) (node)" $PY tests/check_page_cut_lists.py
+run "The bell's links scroll once the cards above are drawn; the sign-up list says why it failed; the Workers keep time (node)" $PY tests/check_fix_q_scroll.py
 run "Admin answers send the full count beside every cut list" $PY tests/check_cut_totals_server.py
 run "Map and services pages: Top N of M, rings and bars of the real total, Other parts (node)" $PY tests/check_page_cuts_maps.py
 run "Intel, Abused or Compromised, combinations, findings and advisory pages: Top N of M, shares (node)" $PY tests/check_page_cuts_portals.py
@@ -387,8 +398,19 @@ run "services for researchers (no hosts)" $PY tests/check_services_kb.py
 run "Intel gathered privacy (no hosts)" $PY tests/check_intel_privacy.py
 run "services patterns (no hosts)"     $PY tests/check_svc_patterns.py
 [ -n "${LG_NO_OUTSIDE:-}" ] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"
-# the last row: nothing the checks did in-process landed in this installation's own records (see the start above)
-run "the checks left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
+# the last row: nothing the checks did in-process landed in this installation's own records (see the start above).
+# A run of only some rows (LG_ROWS_ONLY: the test system's part of a release run, a resumed run) noted the records at
+# its own start, before its own first row: its own row compares with that note, so this run's rows are guarded too.
+# That note came after any earlier run's rows, so the list asking for the guard's row to stand for an earlier full run
+# (a resumed run) proves nothing about those: that row fails (tests/check_trace_guard_full_run.py)
+if [ -n "$ONLY" ]; then
+  ONLY_LIST=$ONLY; ONLY=""          # this run's own guard row runs whatever the list names
+  run "the rows of this run (LG_ROWS_ONLY) left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
+  ONLY=$ONLY_LIST
+  run "the checks left no trace in this installation's records" bash -c 'echo "FAIL rerun the whole suite: the no-trace guard needs a full run (LG_ROWS_ONLY ran only some rows, so its start note came after the earlier rows)"; exit 1' tests/check_left_no_trace.py
+else
+  run "the checks left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
+fi
 [ "$maint" -gt 0 ] && echo && echo "$maint maintainer checks are not part of an installation's checks (LG_SUITE=all runs them)."
 [ "$elsewhere" -gt 0 ] && echo && echo "$elsewhere rows run on the test system instead (LG_ROWS_ELSEWHERE): the release checklist runs them there."
 [ "$at_end" = 1 ] && echo && echo "The docs screenshot check runs at the screenshot stage, on the final build (LG_SCREENSHOTS_AT_END=1)."

@@ -7,11 +7,26 @@ breaks the bell. Throwaway folders only; no database. Run: .venv/bin/python test
 import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+# the pipeline whose mail_auth.py / mail_sources.py are used: LG_TEST_PIPELINE_SRC (absolute, before the platform copy
+# changes the working folder), else the one beside the platform. Not found: SKIPPED (exit 77), a failure in a release
+# run (LG_NO_SKIP=1) or LG_SUITE=all (Ponytail 2026-11-30: it printed "skipped" and passed)
+SRC = os.path.abspath(os.environ["LG_TEST_PIPELINE_SRC"]) if os.environ.get("LG_TEST_PIPELINE_SRC") else ""
+STRICT = os.environ.get("LG_NO_SKIP") == "1" or os.environ.get("LG_SUITE") == "all"
 PLAT = lg_inproc.platform_copy("lg-test-system-alerts")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1"); os.environ.setdefault("THREATMAP_SCHEDULE", "0"); os.environ["TRUST_PROXY"] = "0"
 import system_alerts as SA  # noqa: E402
 
-checks, fails = 0, []
+checks, fails, skipped = 0, [], []
+
+
+def not_here(what, why=""):
+    """A part that needs the pipeline's own file, which is not here: a failure in a release run, else noted (exit 77)."""
+    why = why or "not found" + (f" in LG_TEST_PIPELINE_SRC ({SRC})" if SRC else " beside the platform")
+    if STRICT:
+        ok(what, False, why)
+    else:
+        skipped.append(what)
+        print(f"  NOT RUN {what}: {why} (counted: named on the last line, exit code 77, when nothing else failed; else the failure decides)")
 
 
 def ok(label, cond, info=""):
@@ -27,7 +42,10 @@ plat, pipe = os.path.join(root, "platform"), os.path.join(root, "database")
 os.makedirs(os.path.join(plat, "data")); os.makedirs(os.path.join(pipe, "reports"))
 open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
 open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
-keep_env = os.environ.pop("PIPELINE_DIR", None)
+# the stand-in pipeline, named outright (review 2026-11-29: popping PIPELINE_DIR left find_dir to look beside the
+# platform copy, where nothing guarantees it is this one)
+keep_env = os.environ.get("PIPELINE_DIR")
+os.environ["PIPELINE_DIR"] = pipe
 try:
     now = time.time()
     A = SA.Alerts(plat, env={})
@@ -76,7 +94,7 @@ try:
        with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=gmail_api\n") == [] and with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=microsoft_graph\n") == [])
     # the platform's reading is the pipeline's own (mail_sources._truthy), where the pipeline is beside the platform
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    pdir_ = next((d for d in (os.path.join(os.path.dirname(here), "database"), os.path.expanduser("~/shadowserver"))
+    pdir_ = next((d for d in ([SRC] if SRC else [os.path.join(os.path.dirname(here), "database"), os.path.expanduser("~/shadowserver")])
                   if os.path.isfile(os.path.join(d, "mail_sources.py"))), None)
     if pdir_:
         import importlib.util
@@ -86,7 +104,7 @@ try:
             spec_.loader.exec_module(ms_)
         except Exception as ex:  # noqa: BLE001
             ms_ = None
-            print(f"  (the pipeline's mail_sources.py could not be loaded here: {ex})")
+            not_here("the pipeline's mail_sources.py, to compare its own reading of IMAP_VERIFY_TLS", f"it could not be loaded here: {ex!r}")
         if ms_ is not None:
             vals_ = ("true", "1", "yes", "on", "TRUE", " true ", "false", "0", "no", "off", "False", "", "maybe")
             mism = []
@@ -97,7 +115,7 @@ try:
             ok("…'off' means exactly what it means to the pipeline (mail_sources._truthy), for every spelling", not mism, str(mism))
             open(penv_path, "w").write(base_env)
     else:
-        print("  (the pipeline is not beside this platform: its own reading of IMAP_VERIFY_TLS not compared)")
+        not_here("the pipeline's mail_sources.py, to compare its own reading of IMAP_VERIFY_TLS")
     import task_monitor  # noqa: E402
     with_pipe_env("IMAP_VERIFY_TLS=false\n")
     tm_off = task_monitor.snapshot({"alerts": A, "base_dir": plat}) if hasattr(task_monitor, "snapshot") else None
@@ -162,11 +180,22 @@ try:
     ra_users = os.path.join(plat, "data", "users.json")
     ra_old = open(ra_users, encoding="utf-8").read() if os.path.exists(ra_users) else None
     json.dump({"users": {"lg-test-joe": {"status": "active"}, "someone": {"status": "active"},
+                         "lg-test-42": {"status": "pending", "profile": {"full_name": "Jane Doe"}},
+                         "LG-Test-7": {"status": "active"},              # not hidden by auth.Audit.is_selftest (case)
                          "lg-test-gone": {"status": "revoked"}}}, open(ra_users, "w"))
-    found = [a for a in ra.current(now) if a["key"].startswith("reserved-accounts:")]
-    ok("an account under the checks' names (registered before they were kept) is named in the administrators' bell",
-       len(found) == 1 and "lg-test-joe" in found[0]["text"] and "someone" not in found[0]["text"]
-       and "lg-test-gone" not in found[0]["text"] and found[0]["problem"], str(found)[:200])
+    old_day = now - 40 * 86400 + 5 * 3600                                 # a 'now' far from the clock: the caller's is used
+    found = [a for a in ra.current(old_day) if a["key"].startswith("reserved-accounts:")]
+    ok("an account under the checks' names (registered before they were kept) is in the administrators' bell, "
+       "by full name else person code, never the sign-in name (review 2026-11-29)",
+       len(found) == 1 and "Jane Doe" in found[0]["text"] and "lg-test-42" not in found[0]["text"]
+       and SA._who("lg-test-joe", {}) in found[0]["text"] and "lg-test-joe" not in found[0]["text"]
+       and "someone" not in found[0]["text"] and "lg-test-gone" not in found[0]["text"] and found[0]["problem"]
+       and found[0]["title"].startswith("2 account(s)"), str(found)[:300])
+    ok("…the same case-sensitive prefix as the audit log's self-test rule: LG-Test-7 is not one of them",
+       found and SA._who("LG-Test-7", {}) not in found[0]["text"] and "LG-Test-7" not in found[0]["text"], str(found)[:300])
+    ok("…dated 00:00 UTC of the 'now' it is asked for, not of the clock",
+       found and found[0]["at"] == SA.day_start(old_day), str(found)[:300])
+    ok("…sign-in names only inside the key's hash", found and not any(n in found[0]["key"] for n in ("lg-test-42", "lg-test-joe")))
     json.dump({"users": {"someone": {"status": "active"}}}, open(ra_users, "w"))
     ok("…and no alert when there is none", not [a for a in ra.current(now) if a["key"].startswith("reserved-accounts:")])
     if ra_old is None:
@@ -190,10 +219,11 @@ try:
 
     print("The sender check (2026-11-15): stopped checking, or ready to block")
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    real_ma = next((os.path.join(os.path.dirname(here), n, "mail_auth.py") for n in ("database", "shadowserver")
-                    if os.path.exists(os.path.join(os.path.dirname(here), n, "mail_auth.py"))), None)
+    real_ma = next((p for p in ([os.path.join(SRC, "mail_auth.py")] if SRC else
+                                [os.path.join(os.path.dirname(here), n, "mail_auth.py") for n in ("database", "shadowserver")])
+                    if os.path.exists(p)), None)
     if not real_ma:
-        print("  (the pipeline's mail_auth.py is not beside the platform: these checks are skipped)")
+        not_here("the pipeline's mail_auth.py, for the sender check's alerts")
     else:
         import datetime as _dt, sqlite3 as _sq
         shutil.copy(real_ma, os.path.join(pipe, "mail_auth.py"))
@@ -230,6 +260,175 @@ try:
         except Exception as e:  # noqa: BLE001
             ok("a broken mail state: no crash", False, repr(e))
         open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+
+    print("Re-signed reports (mail_auth.readiness \"resigned\", the user's decision 2026-11-29) and the expected signer")
+    import pathlib
+    import pipeline_link
+    stub = os.path.join(pipe, "mail_auth.py")
+    open(stub, "w").write(
+        "SEEN = []\n"
+        "RES = {'count': 3, 'signers': [{'signer': 'lists.example.org', 'count': 2}, {'signer': 'fwd.example', 'count': 1}]}\n"
+        "def mode(env=None):\n    return 'log'\n"
+        "def readiness(db_path, days=7, now=None, expect='shadowserver.org'):\n"
+        "    SEEN.append(expect)\n"
+        "    if RES == 'raise':\n        raise OSError('unreadable')\n"
+        "    return {'days': 7, 'per_day': [], 'not_checking': False, 'ready': False, 'resigned': RES}\n")
+    os.utime(stub, (now + 5, now + 5))                       # a new file time: pipeline_link loads this one
+    stub_mod = pipeline_link.mail_auth(pathlib.Path(pipe).resolve())
+
+    def resigned_alerts(at=None, perms=None):
+        al = SA.Alerts(plat, env={})
+        if perms is None:
+            return [x for x in al.current(at or now) if x["key"].startswith("sender-resigned:")]
+        return [i for i in al.for_user("ann", at or now, has_perm=lambda p: p in perms) if i["id"].startswith("sys:sender-resigned:")]
+    rz = resigned_alerts()
+    # FAILS on the old code: no such alert
+    ok("re-signed reports in the last 7 days: one alert naming each signer, in the user's words",
+       len(rz) == 1 and rz[0]["text"] == ("in the last 7 days, 3 report e-mail(s) from shadowserver.org were signed by lists.example.org (2) "
+                                          "and fwd.example (1) instead (their own signature did not check out): kept and loaded like "
+                                          "any report that did not pass. The Audit portal's Sender check lists the reports that did not pass."),
+       str(rz)[:400])
+    # B1: with blocking on the bell says they are held back, never "loaded". FAILS on the old code (always "loaded")
+    stub_mod.mode = lambda env=None: "enforce"
+    try:
+        rz_e = resigned_alerts()
+    finally:
+        stub_mod.mode = lambda env=None: "log"
+    ok("…with blocking on (MAIL_AUTH=enforce): such reports are held back now, never \"loaded\"",
+       len(rz_e) == 1 and rz_e[0]["text"] == ("in the last 7 days, 3 report e-mail(s) from shadowserver.org were signed by lists.example.org (2) "
+                                              "and fwd.example (1) instead (their own signature did not check out): with blocking on, "
+                                              "such reports are held back until an administrator releases them, like any report that did "
+                                              "not pass. The Audit portal's Sender check lists the reports that did not pass."), str(rz_e)[:400])
+    # Y1: the same week and signers, record only then blocking on: the words change meaning, so the key changes and a
+    # cleared alert comes back. FAILS on the old code: the key hashed only the count and the signers
+    ok("…a new key when blocking is switched (same week, log then enforce)",
+       rz and rz_e and rz[0]["key"] != rz_e[0]["key"], f"{rz[0]['key'] if rz else ''} {rz_e[0]['key'] if rz_e else ''}")
+    ok("…leading to the Audit portal's Sender check, dated 00:00 UTC", rz and rz[0]["link"] == "/audit#sender"
+       and rz[0]["at"] == SA.day_start(now), str(rz)[:300])
+    ok("…for administrators who may open it (settings and audit), not settings alone, not the auditor",
+       resigned_alerts(perms={"settings", "audit"}) and not resigned_alerts(perms={"settings"}) and not resigned_alerts(perms={"audit"}))
+    k1 = rz[0]["key"] if rz else ""
+    ok("…the same key while the same is said", [x["key"] for x in resigned_alerts()] == [k1])
+    stub_mod.RES = {"count": 4, "signers": [{"signer": "lists.example.org", "count": 3}, {"signer": "fwd.example", "count": 1}]}
+    ok("…a new key when the count or the signers change (a cleared alert comes back)",
+       [x["key"] for x in resigned_alerts()] not in ([k1], []), str(resigned_alerts())[:200])
+    stub_mod.RES = {"count": 1, "signers": [{"signer": "lists.example.org", "count": 1}]}
+    one = resigned_alerts()
+    ok("…one signer named without its count", one and "signed by lists.example.org instead" in one[0]["text"], str(one)[:300])
+    bad_ok = True
+    for bad in (None, "x", [], {"count": "y"}, {"count": 0, "signers": [{"signer": "a.example", "count": 1}]}, {"signers": "zz"}, "raise"):
+        stub_mod.RES = bad
+        try:
+            if resigned_alerts():
+                bad_ok = False
+        except Exception:                                     # noqa: BLE001
+            bad_ok = False
+    ok("none, anything malformed, or a mail state that cannot be read: no alert, and the bell still answers", bad_ok)
+    stub_mod.RES = {"count": 2, "signers": [{"signer": "fwd.example", "count": 2}]}
+    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\nMAIL_AUTH_DOMAIN= Example.ORG \n")
+    stub_mod.SEEN.clear()
+    ex = resigned_alerts()
+    # FAILS on the old code: readiness was called without the expected signer (the default shadowserver.org)
+    ok("MAIL_AUTH_DOMAIN in the pipeline's .env is the signer readiness is asked about (trimmed, lower case)",
+       stub_mod.SEEN and stub_mod.SEEN[-1] == "example.org" and ex and "from example.org were signed by fwd.example" in ex[0]["text"],
+       f"{stub_mod.SEEN} {str(ex)[:200]}")
+    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+    open(stub, "w").write("def mode(env=None):\n    return 'log'\n"
+                          "def readiness(db_path, days=7, now=None):\n"
+                          "    return {'per_day': [], 'resigned': {'count': 1, 'signers': [{'signer': 'old.example', 'count': 1}]}}\n")
+    os.utime(stub, (now + 10, now + 10))
+    old_p = resigned_alerts()
+    ok("…a pipeline whose readiness takes no expected signer: asked as before", old_p and "old.example" in old_p[0]["text"], str(old_p)[:200])
+    os.remove(stub)
+
+    print("Report types that arrive but no page reads (unused_reports.py; the user's live test 2026-11-29)")
+    import unused_reports as UR
+    sb = os.path.join(pipe, "reports", "sorting_backup")
+    rmap = os.path.join(plat, "data", "report_map.json")
+
+    def arrive(rtype, days_back=0, n=1):
+        os.makedirs(os.path.join(sb, rtype), exist_ok=True)
+        day = time.strftime("%Y-%m-%d", time.gmtime(now - days_back * 86400))
+        for i in range(n):
+            open(os.path.join(sb, rtype, f"{day}-{rtype}-{i}{secrets.token_hex(3)}-geo.csv"), "w").write("x\n")
+
+    def unused_alerts(env=None, at=None):
+        return [a for a in SA.Alerts(plat, env=env or {}).current(at or now) if a["key"].startswith("unused-reports:")]
+    json.dump({"reports": {
+        "scan_http": {"title": "Accessible HTTP Service", "has_ip": True, "section": "Services", "platform": "Publicly accessible services"},
+        "event4_sinkhole": {"title": "Sinkhole Events", "has_ip": True, "section": "Infections", "platform": "Network communications"},
+        "compromised_account": {"title": "Compromised Account", "has_ip": False, "section": "Intelligence", "platform": "none yet (no IP address)"},
+        "acct_thing": {"title": "Leaked Thing Report", "has_ip": False, "section": "Services", "platform": "none yet (no IP address)"},
+        "victim_list": {"title": "Victim List Report", "has_ip": False, "section": "Services", "platform": "none yet (no IP address)"},
+        "fieldless": {"title": "Fieldless Report", "has_ip": False, "section": "Services", "platform": "none yet (no IP address)"}},
+        "facts": {"acct_thing": {"fields": ["email", "timestamp"]}, "victim_list": {"fields": ["entity_name"]}, "fieldless": {"fields": []}}},
+        open(rmap, "w"))
+    for t in ("scan_http", "event4_sinkhole", "compromised_account", "special_badbox", "fieldless"):
+        arrive(t, 1, 2)
+    ok("only types that a page reads (or whose fields are not known yet): no alert", unused_alerts() == [], str(unused_alerts()))
+    arrive("acct_thing", 0, 2); arrive("acct_thing", 3); arrive("acct_thing", 10)          # 3 in the last 7 days
+    arrive("outdated_dnssec_key", 2)                                                         # EXCLUDE_COLLECTIONS' default
+    u = unused_alerts()
+    ok("types arriving but unused: ONE alert, by readable title (the map's, else the type name), with the files of 7 days",
+       len(u) == 1 and u[0]["title"] == "2 report type(s) arrive that Looking Glass does not use yet"
+       and "Leaked Thing Report (3 files;" in u[0]["text"] and "outdated_dnssec_key (1 file;" in u[0]["text"]
+       and "acct_thing" not in u[0]["text"], str(u)[:400])
+    ok("…the used ones are not named (platform, Intelligence, Special Report, fields not known)",
+       u and not any(t in u[0]["text"] for t in ("Accessible HTTP", "Sinkhole Events", "Compromised Account", "badbox", "Fieldless")), str(u)[:400])
+    # B4: it says what the linked page shows (the types first seen after the starting point), never "new here"
+    ok("…saying what its link shows", u and u[0]["text"].endswith(
+        "The Audit portal's Sender check lists each report type that first arrived after the pipeline began recording "
+        "report types, and whether the report definitions know it."), str(u)[-300:])
+    ok("…for administrators, dated 00:00 UTC, linking to the Audit portal's Sender check",
+       u and u[0]["at"] == SA.day_start(now) and u[0]["link"] == "/audit#sender", str(u)[:300])
+    # its link needs 'audit' (review 2026-11-29: it defaulted to 'settings' alone); FAILS on the old code
+    shown = lambda perms_: [i for i in SA.Alerts(plat, env={}).for_user("ann", now, has_perm=lambda p: p in perms_)  # noqa: E731
+                            if i["id"].startswith("sys:unused-reports:")]
+    ok("…only for those who may open its link: settings and audit yes; settings alone, audit alone (the auditor) no",
+       shown({"settings", "audit"}) and not shown({"settings"}) and not shown({"audit"}),
+       str([bool(shown(p_)) for p_ in ({"settings", "audit"}, {"settings"}, {"audit"})]))
+    ok("EXCLUDE_COLLECTIONS from the environment is used (empty: nothing left out)",
+       [a for a in unused_alerts({"EXCLUDE_COLLECTIONS": ""}) if "outdated_dnssec_key" in a["text"]] == [])
+    mc = unused_alerts({"MONGO_COLLECTIONS": "scan_http"})
+    ok("MONGO_COLLECTIONS set: a communications report not listed is not used", mc and "Sinkhole Events (2 files; not in MONGO_COLLECTIONS" in mc[0]["text"], str(mc)[:300])
+    key1 = u[0]["key"] if u else ""
+    arrive("acct_thing", 0)
+    ok("…more files of the same types: the same key (a cleared alert stays cleared)", [a["key"] for a in unused_alerts()] == [key1])
+    ca = SA.Alerts(plat, env={})
+    ca.clear("ann", ["sys:" + key1])
+    ok("…cleared, it is hidden", not any(i["id"] == "sys:" + key1 for i in ca.for_user("ann", now)))
+    arrive("victim_list", 1)
+    u2 = unused_alerts()
+    ok("a new unused type: a new key, so the cleared alert comes back, naming it",
+       u2 and u2[0]["key"] != key1 and "Victim List Report (1 file;" in u2[0]["text"] and u2[0]["title"].startswith("3 ")
+       and any(i["id"] == "sys:" + u2[0]["key"] for i in SA.Alerts(plat, env={}).for_user("ann", now)), str(u2)[:300])
+    open(rmap, "w").write("{not json")
+    try:
+        u3 = unused_alerts()
+        ok("a broken report map: no exception; types it cannot judge are not named", all("Leaked Thing" not in a["text"] for a in u3), str(u3)[:300])
+    except Exception as e:  # noqa: BLE001
+        ok("a broken report map: no exception; types it cannot judge are not named", False, repr(e))
+    real_arrivals = UR.arrivals
+    UR.arrivals = lambda *a, **k: 1 / 0
+    try:
+        ok("a source that fails: no alert and no exception", unused_alerts() == [])
+    except Exception as e:  # noqa: BLE001
+        ok("a source that fails: no alert and no exception", False, repr(e))
+    finally:
+        UR.arrivals = real_arrivals
+    shutil.rmtree(sb, ignore_errors=True); os.remove(rmap)
+    ok("no sorted folders: no alert", unused_alerts() == [])
+    print("The sign-up conflict alert leads to its own section of the Admin page")
+    import signup_conflicts as _sc
+    _sc.record(os.path.join(plat, "data"), "name", "Jane Doe", "jane@example.test", now=now - 60)
+    sc = [a for a in SA.Alerts(plat, env={}).current(now) if a["key"].startswith("signup-conflict:")]
+    ok("the conflict alert links to /admin#signup-conflicts", len(sc) == 1 and sc[0]["link"] == "/admin#signup-conflicts", str(sc)[:300])
+    # that section needs 'users' (review 2026-11-29: the alert defaulted to 'settings'); FAILS on the old code
+    shown_sc = lambda perms_: [i for i in SA.Alerts(plat, env={}).for_user("ann", now, has_perm=lambda p: p in perms_)  # noqa: E731
+                               if i["id"].startswith("sys:signup-conflict:")]
+    ok("…shown to who holds 'users' (administrators), not to a role with 'settings' only",
+       shown_sc({"users"}) and not shown_sc({"settings"}), str([bool(shown_sc({"users"})), bool(shown_sc({"settings"}))]))
+    os.remove(os.path.join(plat, "data", "signup_conflicts.json"))
 
     print("In the bell: admins only")
     import app as APP
@@ -275,6 +474,11 @@ try:
 finally:
     if keep_env is not None:
         os.environ["PIPELINE_DIR"] = keep_env
+    else:
+        os.environ.pop("PIPELINE_DIR", None)
     shutil.rmtree(root, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if not fails and skipped:   # an honest skip (77), never a pass that left a part untried
+    print(f"SKIPPED: {'; '.join(skipped)} (set LG_TEST_PIPELINE_SRC to the pipeline's folder)")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

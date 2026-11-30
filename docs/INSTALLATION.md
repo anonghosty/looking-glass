@@ -761,6 +761,21 @@ shipped can be moved. To keep former Looking Glass files where they are as well,
 it lists what would move and leaves everything in place. If the release's list is missing or looks wrong, nothing is
 moved and the update says why.
 
+> **The sender check's quarantine, domain (TLD) reports and two admin lists (from this update).** Nothing to do when
+> updating:
+>
+> - **Mail neither validly signed by Shadowserver nor sent From it is quarantined** (unsigned mail too) whatever the
+>   blocking setting (with the sender check on), and
+>   the quarantine now keeps every e-mail's files for `QUARANTINE_KEEP_DAYS` days, then purges them and keeps the
+>   record. An installation whose pipeline `.env` has no such line keeps the files 10 days; Settings → Workers →
+>   *Days the quarantine keeps files* changes it. A held-back report older than that at the first run after the
+>   update has its files purged and can no longer be released; the mail server still holds the message. Release any
+>   report you still want before updating.
+> - **Domain (TLD) reports** are now named as such on the bell, in the run's warning and log, and listed in Settings →
+>   Workers → **Reports not loaded**. They are kept as before and loaded in a later update; do not rename them.
+> - **Admin → Users → Sign-ups that made no account** and the Audit portal's **Quarantined e-mail (PDF, CSV)** are new;
+>   they need no setting.
+
 > **Sectors, report runs and Caddy (from the release after 2026-11-26).** Three things to know after updating:
 >
 > - **Sectors now come from the network types.** Every page, PDF and CSV counts a record's sector by the type of its

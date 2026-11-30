@@ -113,6 +113,9 @@ def sorted_name(fn: str) -> str:
 
 
 NOT_MATCHED_LISTED = 100        # names kept in pipeline_status.json (the count is always the full one; the log has all)
+# A domain (TLD) report: <day>-<report>-<id>-<cc>_tld-rhost.csv (2026-11-29). Not a report file name the loader takes
+# yet: kept, counted apart from the other names not matched, and loaded in a later update.
+TLD_NAME = re.compile(r"_tld(?:-[a-z0-9_]+)?\.csv$", re.I)
 
 
 SERVICE_RE = compile_service_re()   # compiled again by load_env_file, so REPORT_SUFFIX in .env applies
@@ -357,6 +360,13 @@ def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: st
             continue
         try:
             payload = part.get_payload(decode=True)
+            if payload is None and part.get_content_maintype() == "message":
+                # a forwarded e-mail (message/rfc822): its content is the inner message, which decode=True never gives;
+                # counted as a failed save, the mail was never marked done and was fetched again every run (Ponytail
+                # 2026-11-30). Saved as the inner message's bytes, like any other attachment
+                inner = part.get_payload()
+                if isinstance(inner, list) and inner:
+                    payload = inner[0].as_bytes()
             if payload is None:
                 raise ValueError("empty payload")
             atomic_write(path, payload)
@@ -483,25 +493,67 @@ def _sender_verdict(auth, raw):
         return None
 
 
-def _sender_record(auth, key, res, msg, names, stats, action) -> None:
+def _sender_record(auth, key, res, msg, names, stats, action, attachments=None, qname="", not_ours=False) -> None:
     if not (auth and res):
         return
     try:
         stats[f"sender_{res['result']}"] += 1
         if action != "kept":
             stats[f"sender_{action}"] += 1
-        auth[1].add(key, res, _header_text(msg.get("Subject")) or "", names, action)
+        if not_ours:
+            stats["sender_not_ours"] += 1
+        auth[1].add(key, res, _header_text(msg.get("Subject")) or "", names, action, attachments, qname)
+        expect = getattr(auth[0], "expect", "shadowserver.org")
         if res["result"] != "pass":
-            what = {"kept": "kept: blocking is off, the check only records",
-                    "quarantined": "HELD BACK in quarantine/mail_auth/ until an administrator releases it",
-                    "retry": "not processed this run: tried again next run"}.get(action, action)
+            what = ("QUARANTINED: neither validly signed by %s nor sent From it, so no report is taken from it and its "
+                    "links are never fetched" % expect if not_ours else
+                    {"kept": "kept: blocking is off, the check only records",
+                     "quarantined": "HELD BACK in quarantine/mail_auth/ until an administrator releases it",
+                     "retry": "not processed this run: tried again next run"}.get(action, action))
             log.warning("    [SENDER %s] from %s: %s (%s)", res["result"].upper(), res["from_domain"] or "?",
                         res["reason"] or "no reason given", what)
-            tip = mail_auth.hint(res["result"], res["reason"])
+            tip = mail_auth.hint(res["result"], res["reason"], res.get("signer", ""), expect, signers=res.get("signers") or [],
+                                 from_domain=res.get("from_domain") or "")
             if tip:
                 log.warning("    [SENDER] what it usually means: %s", tip)
+        if res.get("resigned"):
+            stats["sender_resigned"] += 1
+            log.warning("    [SENDER] re-signed: From %s, but signed only by %s (a gateway or forwarder signed it again)",
+                        res["from_domain"] or "?", res["resigned"])
+        if res.get("weak"):
+            log.warning("    [SENDER] %s (signer %s)", res["weak"], res.get("signer") or "?")
     except Exception as exc:  # noqa: BLE001
         log.warning("    [SENDER] could not be recorded: %s", exc)
+
+
+def purge_mail_quarantine(s: Settings) -> None:
+    """The quarantine keeps a message's files for QUARANTINE_KEEP_DAYS (10) days, then purges them; the record stays
+    (meta.json under quarantine/mail_auth/purged/, the row in the mail state, marked purged). The mail server still holds
+    the mail. Run once per run by fetch_reports, before the report source is chosen (review 2026-11-29: inside
+    pull_emails it never ran with REPORT_SOURCE=api or when the mailbox failed first), and marked through a mail state
+    opened here, whatever MAIL_AUTH says (with the check off, or its log not opened, purges were never marked).
+    Never stops a run."""
+    days = mail_auth.keep_days()
+    errors: list = []
+    try:
+        purged = mail_auth.purge_quarantine(s.base_dir, days, errors=errors)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Sender check: the quarantine could not be purged this run: %s", exc)
+        return
+    for qname, why in errors:
+        log.warning("Sender check: quarantined message %s could not be purged this run (%s); tried again next run", qname, why)
+    if not purged:
+        return
+    try:
+        rec = mail_auth.Log(s.base_dir / ".mail_state.sqlite")
+        try:
+            rec.mark_purged([k for k, _ in purged if k], dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        finally:
+            rec.close()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Sender check: %d purged message(s) could not be marked purged in the mail state: %s", len(purged), exc)
+    log.info("Sender check: the files of %d quarantined message(s) older than %d day(s) purged (%d file(s)); "
+             "their record is kept", len(purged), days, sum(n for _, n in purged))
 
 
 def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
@@ -539,7 +591,8 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
             log.warning("Sender check unavailable this run: %s", exc)
     # messages an administrator released since the last run: their attachments join the others, their links are fetched
     try:
-        for rkey, rlinks, rfiles, who in mail_auth.take_releases(s.base_dir, s.attachments_dir):
+        refused: list = []
+        for rkey, rlinks, rfiles, who in mail_auth.take_releases(s.base_dir, s.attachments_dir, refused):
             per_message[rkey] = rlinks
             links |= rlinks
             saved_files += [(f, rkey) for f in rfiles]
@@ -547,6 +600,10 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                 auth[1].set_action(rkey, "released")
             log.warning("Sender check: a held-back message was RELEASED by %s (%d file(s), %d link(s))", who or "?",
                         len(rfiles), len(rlinks))
+        for qname, bad in refused:
+            log.warning("Sender check: held-back message %s NOT released: its attachments include a name the quarantine "
+                        "itself uses (%s); it stays held until it is purged", qname,
+                        ", ".join(repr(b)[:80] for b in bad[:5]))
     except Exception as exc:  # noqa: BLE001
         log.warning("Sender check: releases could not be processed this run: %s", exc)
     try:
@@ -569,19 +626,39 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
             mine: set[str] = set()
             names: list[str] = []
             res = _sender_verdict(auth, raw)
+            if res and mail_auth.not_from_expected(res, getattr(auth[0], "expect", "shadowserver.org")):
+                # neither validly signed by Shadowserver nor sent From it (the user, 2026-11-29: spam signed by other
+                # domains; 2026-11-30: unsigned mail and a forged Shadowserver signature too): quarantined
+                # whatever the blocking setting, no report taken from it, its links only noted (never fetched); its
+                # attachments kept in quarantine/mail_auth/<id>/files/ (never beside meta.json or a RELEASE, review
+                # 2026-11-29) and recorded by name, size and SHA-256
+                qdir = mail_auth.quarantine_dir(s.base_dir, key)
+                store = mail_auth.files_dir(qdir)
+                store.mkdir(parents=True, exist_ok=True)
+                if _handle_message(msg, store, Counter(), mine, f"{n}/{total} (quarantined: not from Shadowserver)", names):
+                    unfinished.add(key)              # an attachment could not be saved: fetched again next run
+                facts = mail_auth.attachment_facts(store, names)
+                mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, mine, facts, not_ours=True)
+                _sender_record(auth, key, res, msg, names, stats, "quarantined", facts, qdir.name, not_ours=True)
+                per_message[key] = set()
+                continue
             if blocking and res and res["result"] == "temperror":
                 unfinished.add(key)                  # DNS did not answer: decided on the next run, nothing saved now
                 _sender_record(auth, key, res, msg, [], stats, "retry")
                 continue
             if blocking and res and res["result"] in mail_auth.BLOCK:
                 # held back: its attachments go to quarantine/mail_auth/<id>/, its links are only noted, nothing is
-                # loaded; an administrator can release it (Audit portal, or python3 mail_auth.py release <id>)
+                # loaded; an administrator can release it (Audit portal, or python3 mail_auth.py release <id>). The
+                # attachments go to the folder's files/ subfolder: an attachment named RELEASE or meta.json is never
+                # read as the folder's own (review 2026-11-29: such a mail released itself)
                 qdir = mail_auth.quarantine_dir(s.base_dir, key)
-                qdir.mkdir(parents=True, exist_ok=True)
-                if _handle_message(msg, qdir, Counter(), mine, f"{n}/{total} (held back)", names):
+                store = mail_auth.files_dir(qdir)
+                store.mkdir(parents=True, exist_ok=True)
+                if _handle_message(msg, store, Counter(), mine, f"{n}/{total} (held back)", names):
                     unfinished.add(key)              # a held-back attachment could not be saved: fetched again next run
-                mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, mine)
-                _sender_record(auth, key, res, msg, names, stats, "quarantined")
+                facts = mail_auth.attachment_facts(store, names)
+                mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, mine, facts)
+                _sender_record(auth, key, res, msg, names, stats, "quarantined", facts, qdir.name)
                 per_message[key] = set()             # handled: kept in quarantine, not fetched again
                 continue
             if _handle_message(msg, s.attachments_dir, stats, mine, f"{n}/{total}", names):
@@ -632,7 +709,8 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
         if checked:
             log.info("Sender check (%s): %d message(s): %s%s", "blocking" if blocking else "log only, nothing held back",
                      checked, ", ".join(f"{stats[f'sender_{r}']} {r}" for r in mail_auth.RESULTS if stats[f"sender_{r}"]),
-                     "".join(f" | {stats[f'sender_{a}']} {a}" for a in ("quarantined", "retry") if stats[f"sender_{a}"]))
+                     "".join(f" | {stats[f'sender_{a}']} {a}" for a in ("quarantined", "retry") if stats[f"sender_{a}"])
+                     + (f" ({stats['sender_not_ours']} not from Shadowserver)" if stats["sender_not_ours"] else ""))
     log.info("E-mail: %d new message(s) | attachments: %d saved, %d already there, %d failed | links: %d downloaded, "
              "%d already there, %d failed, %d skipped (done earlier) (%.1fs)",
              stats["emails"], stats["attachments_saved"], stats["attachments_skipped"], stats["attachments_failed"],
@@ -818,10 +896,14 @@ def unzip_and_sort(s: Settings, stats: Counter) -> None:
                 stats["csv_moved"] += 1
                 detail("[%s] %s -> %s", "OVERWRITE" if existed else "MOVE", fn, rname)
     stats["csv_not_matched"] += len(not_matched)
+    stats["csv_not_matched_tld"] += sum(1 for name in not_matched if TLD_NAME.search(name))
     stats["not_matched_names"] = sorted(not_matched)
     for name in sorted(not_matched):
-        log.warning("[NOT MATCHED] %s: not a report file name (YYYY-MM-DD-<report>-...-geo.csv, or REPORT_SUFFIX): "
-                    "not loaded. Rename it, or remove it once checked", name)
+        if TLD_NAME.search(name):
+            log.warning("[NOT MATCHED] %s: a domain (TLD) report, not loaded yet. Kept for a later update", name)
+        else:
+            log.warning("[NOT MATCHED] %s: not a report file name (YYYY-MM-DD-<report>-...-geo.csv, or REPORT_SUFFIX): "
+                        "not loaded. Rename it, or remove it once checked", name)
 
     log.info("Unzip: %d extracted (%d report CSVs sorted), %d already done, %d bad deleted, %d quarantined (limits), "
              "%d failed | %d loose CSV moved | %d quarantined (report name) | %d CSV not matched (%.1fs)",
@@ -1742,7 +1824,9 @@ def _print_results(results) -> int:
 def fetch_reports(s: Settings, stats: Counter, refetch: bool = False) -> None:
     """Get the reports the way REPORT_SOURCE says (report_api.py): "email" reads the mailbox, "api" asks Shadowserver's
     report API. When the chosen way cannot be used this run and the other one is set up, the run uses the other one
-    and says why; the next run tries the chosen way again. Runs on the pipeline's own schedule either way."""
+    and says why; the next run tries the chosen way again. Runs on the pipeline's own schedule either way. The mail
+    quarantine's purge runs first, whichever way is chosen and whether or not it works (purge_mail_quarantine)."""
+    purge_mail_quarantine(s)
     env = os.environ
     chosen = report_api.source(env)
     have_api, have_mail = bool(report_api.creds(env)), report_api.mail_configured(env)
@@ -2028,10 +2112,21 @@ def run_problems(stats) -> tuple[list, list]:
 
     nm = n("csv_not_matched")
     if nm:
-        names = _names(stats.get("not_matched_names") or [], nm, "files")
-        add(warnings, "csv_not_matched", nm,
-            f"{nm:,} CSV file(s) do not have a report file name, so they were not loaded: {names}. Rename them, or "
-            "remove them once checked")
+        listed = stats.get("not_matched_names") or []
+        names = _names(listed, nm, "files")
+        # the domain (TLD) reports apart from names that need a person (2026-11-29): the count from the run, else from
+        # the names kept (an older status file)
+        tld = min(nm, n("csv_not_matched_tld") if "csv_not_matched_tld" in stats
+                  else sum(1 for x in listed if TLD_NAME.search(str(x))))
+        other = nm - tld
+        text = f"{nm:,} CSV file(s) were kept but not loaded"
+        if tld:
+            text += (f": {tld:,} are domain (TLD) reports (<day>-<report>-<id>-<cc>_tld-rhost.csv), which Looking Glass "
+                     "does not load yet; they stay in attachments_backup/ and unzipped_backup/ for a later update")
+        if other:
+            text += (f"; {other:,}" if tld else f": {other:,}") + (" do not have a report file name: rename them, or "
+                                                                   "remove them once checked")
+        add(warnings, "csv_not_matched", nm, text + f". Settings → Workers → Reports not loaded lists every one: {names}")
     if n("api_unusable") and n("fallback_used"):
         add(warnings, "api_fallback", n("api_unusable"),
             "the Shadowserver API could not be used, so this run read the mailbox instead")

@@ -125,7 +125,7 @@ try:
     # the people whose entries count as the platform's own (tabs, key figures, per address, the control checks): never
     # lg-test-* (the portal treats those as self-test entries and hides them), so made-up names that are no real
     # person's; written only into this check's temporary audit log (tmp) of its platform copy
-    for e, u, tgt, ip in (("login", "made-up-person", "", "41.66.1.2"), ("login_failed", "made-up-person", "", "203.0.113.5"), ("login_failed", "x", "", "203.0.113.5"),
+    for e, u, tgt, ip in (("login", "made-up-person", "", "203.0.113.2"), ("login_failed", "made-up-person", "", "203.0.113.5"), ("login_failed", "x", "", "203.0.113.5"),
                           ("login_locked", "x", "", "203.0.113.5"), ("user_role", "made-up-admin", "made-up-analyst", "10.0.0.2"), ("settings_changed", "made-up-admin", "", "10.0.0.2"),
                           ("report_pdf", "made-up-analyst", "comms:hosts", "10.0.0.3"), ("finding_created", "made-up-analyst", "#1", "10.0.0.3"),
                           ("kicked", "made-up-admin", "made-up-analyst", "10.0.0.2"), ("login", AUD, "", "127.0.0.1"),
@@ -143,6 +143,39 @@ try:
     ok("Authentication: sign-ins, failures and the lockout", sorted(r["event"] for r in d["rows"]) == ["login", "login_failed", "login_failed", "login_failed", "login_locked"],
        ", ".join(sorted(r["event"] for r in d["rows"])))
     ok("…the self-test's sign-in is left out", all(not r["selftest"] for r in d["rows"]))
+    # the tick on a tab other than System (the user, 2026-11-29: "when i click include self tests there is nothing"):
+    # the self-test's sign-in is an Authentication event, so the tick shows it there; the count follows the tick
+    dst = c.get(f"/api/audit/events?tab=auth&selftests=1&{P}", headers=H).json
+    st_rows = [r for r in dst["rows"] if r["selftest"]]
+    ok("…with 'Include self-test events' ticked, Authentication shows the self-test's sign-in too (and every entry it "
+       "showed before)", any(r["user"] == "lg-selftest-viewer" and r["event"] == "login" for r in st_rows)
+       and len(dst["rows"]) == len(d["rows"]) + len(st_rows), f"{len(dst['rows'])} rows ticked, {len(d['rows'])} not")
+    ok("…and its count per tab includes them only when ticked",
+       dst["counts"].get("auth") == d["counts"].get("auth", 0) + len(st_rows), f"{dst['counts'].get('auth')} vs {d['counts'].get('auth')}")
+    # the tab's CSV holds what the tab shows: it follows the tick (review 2026-11-29: it listed self-test entries without
+    # it; FAILS on the old code, which ignored selftests=)
+    import csv as _csv
+
+    def csv_rows(q):                                     # each CSV requested once: [{column: value}]
+        return list(_csv.DictReader(io.StringIO(c.get(f"/api/audit/export.csv?{q}&{P}", headers=H).data.decode("utf-8-sig"))))
+    csv_plain, csv_ticked = csv_rows("tab=auth&selftests=0"), csv_rows("tab=auth&selftests=1")
+    ok("…the CSV of the Authentication tab without the tick leaves it out, as the tab does",
+       len(csv_plain) == len(d["rows"]) and not any(x.get("self_test") == "yes" for x in csv_plain),
+       f"{len(csv_plain)} rows, the tab {len(d['rows'])}")
+    ok("…with the tick it lists it, marked self-test, as the tab does",
+       len(csv_ticked) == len(dst["rows"]) and sum(1 for x in csv_ticked if x.get("self_test") == "yes") == len(st_rows),
+       f"{len(csv_ticked)} rows, the tab {len(dst['rows'])}")
+    # ...and its "alerts only" tick and search box, as the tab's list (review 2026-11-30; FAILS on the old code, which
+    # ignored alerts= and q= and sent the whole tab)
+
+    def same(q, label):
+        lst = c.get(f"/api/audit/events?{q}&limit=1000&{P}", headers=H).json["rows"]
+        got = csv_rows(q)
+        ok(label, len(lst) < len(dst["rows"]) and len(got) == len(lst)
+           and sorted((x["event_code"], x["address"]) for x in got) == sorted((r["event"], r["ip"]) for r in lst),
+           f"{len(got)} CSV rows, the tab {len(lst)}, the whole tab {len(dst['rows'])}")
+    same("tab=auth&selftests=1&alerts=1", "…with 'alerts only' ticked, the CSV holds only the tab's alerts")
+    same("tab=auth&selftests=1&alerts=0&q=203.0.113.5", "…with a search, the CSV holds only the entries the search finds")
     ok("…readable, with failures marked", any(r["label"] == "Failed sign-in" and r["alert"] for r in d["rows"]))
     tabs = {t: [r["event"] for r in c.get(f"/api/audit/events?tab={t}&{P}", headers=H).json["rows"]] for t in ("accounts", "config", "data", "workflow", "sessions", "system")}
     ok("Accounts and access: the role change", tabs["accounts"] == ["user_role"], str(tabs["accounts"]))
@@ -621,7 +654,8 @@ try:
 
     print("Evidence exports")
     audit.add("definition_saved", user=EDITOR, detail="=1+1", ip="10.0.0.3", ua="x")   # a value a spreadsheet would run
-    r = c.get(f"/api/audit/export.csv?tab=all&{P}", headers=H)
+    # as the page's evidence export asks: every entry, self-test ones marked (the made-up accounts' names are the checks')
+    r = c.get(f"/api/audit/export.csv?tab=all&selftests=1&{P}", headers=H)
     body = r.get_data(as_text=True)
     ok("CSV for the period", r.status_code == 200 and body.lstrip("﻿").startswith("time_utc,tab,event,by") and "attachment" in r.headers.get("Content-Disposition", ""))
     ok("…formula-safe", "'=1+1" in body and ",=1+1" not in body)
@@ -666,7 +700,6 @@ try:
     ok("…its download is logged with the package's SHA-256 and the head it holds", last["event"] == "audit_export" and last["target"] == "proof"
        and hashlib.sha256(r.data).hexdigest() in last["detail"] and man["head"] in last["detail"], last.get("detail", ""))
     ok("…the head is sent with it (hash@entry) for the auditor to keep", r.headers.get("X-Audit-Head") == f"{man['head']}@{man['head_entry']}")
-    import csv as _csv
     raw = z.read("audit_log.csv")
     crow = list(_csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
     hdr, body = crow[0], crow[1:]

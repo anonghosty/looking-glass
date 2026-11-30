@@ -212,10 +212,13 @@
   }
 
   // ---------------- start
-  const first = (location.hash || "").slice(1);
+  // #signup-conflicts (the bell's link, 2026-11-29): the Users tab, the hash kept so signup-conflicts-admin.js scrolls there
+  const asked = (location.hash || "").slice(1);
+  const first = asked === "signup-conflicts" ? "users" : asked;
   if (first === "audit" || first === "sessions") { location.replace(first === "sessions" ? "/audit#sessions" : "/audit"); return; }   // moved to the audit page
   const avail = tabs.map((b) => b.dataset.tab);
   show(avail.includes(first) ? first : avail[0]);
+  if (asked === "signup-conflicts" && first === "users" && avail.includes("users")) { try { history.replaceState(null, "", "#signup-conflicts"); } catch { /* */ } }
   if ($("locksBadge")) loadLocks(true);                   // the badge shows locks from any tab
   // the 30-second refresh never redraws the users table under the admin (audit 2026-11-27, 9-6: a role box, a button or
   // the table's place was replaced while they used it): not while the keyboard focus or the pointer is in the table, a

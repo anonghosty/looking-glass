@@ -85,8 +85,9 @@ Evidence an auditor can check without trusting Looking Glass, and reports that a
 - **The audit log as CSV in the proof package**, numbered as in the chain; the verifier reports a changed CSV.
   ([How the audit log proves itself](AUDIT_LOG_PROOF.md))
 - **Sender check (DKIM).** Each report e-mail's signature is checked against Shadowserver's key in DNS: record only, or
-  hold back what fails until an administrator releases it. The mail server's certificate is checked by default
-  (`IMAP_VERIFY_TLS=true`).
+  hold back what fails until an administrator releases it. Mail signed by another domain is quarantined either way,
+  with each attachment's SHA-256 for the auditor (PDF or CSV); the quarantine keeps the files 10 days by default. The
+  mail server's certificate is checked by default (`IMAP_VERIFY_TLS=true`).
 - **Reports straight from Shadowserver's API**, as an alternative to the mailbox. If the chosen way fails on a run, the
   other is used and the log says why.
 - **Settings → Workers:** the pipeline's settings from the web app, behind the administrator's own password. Changes
@@ -160,7 +161,7 @@ an analyst pulls exactly those devices and sends them to management for the advi
 - **Researchers' notes**: dated and signed, kept apart from the definitions, printed in the PDF reports.
 - **Seen in, as report cards**, and **Last seen in *report* on *date*** for names not in today's reports.
 - **Adding people**: sign-up on the sign-in page or a one-time link from Admin; the person sets their own password and
-  authenticator.
+  authenticator. A sign-up with a taken name or e-mail address makes no account and is listed for the administrators.
 - **A guided installer that lets you go back**, explains its choices and waits for Ubuntu's updates instead of failing.
 - **Nothing to recognise from the outside.** Signed out, the pages name no product, framework or library version.
   ([Installation, Updating](INSTALLATION.md#updating))

@@ -14,3 +14,5 @@
 .sn-asks::before { content: "Asks: "; font-weight: 600; }
 .sn-shows { margin: 0; font-size: 13px; }
 .sn-shows::before { content: "Evidence: "; font-weight: 600; }
+/* the quarantined e-mail's two downloads (2026-11-29): side by side, wrapping on a narrow screen */
+.sn-q-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }

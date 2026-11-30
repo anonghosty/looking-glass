@@ -24,7 +24,8 @@ in the pipeline's folder, which the hardened web service cannot write. A request
 longer matches and is not applied. Unconfirmed requests are refused after CONFIRM_DAYS days. Weakening means: the
 sender check lowered (Block -> Record only -> Off), a different expected signer, the mail server's certificate check
 turned off, the API given up for the mailbox (api -> email), an unzip limit loosened (more unpacked size, ratio or
-files, less disk space kept free), a new Shadowserver API key, and releasing a held-back report. Tightening, folders
+files, less disk space kept free), the quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are
+purged sooner), a new Shadowserver API key, and releasing a held-back report. Tightening, folders
 and performance are applied at the next run as before. A malformed request is never shown as a change nor
 confirmable, and every field printed from a request (screen or log) has its control codes removed (clean()), so a
 forged file cannot redraw the confirmation screen.
@@ -68,9 +69,18 @@ FIELDS = [
      "way and says why in its log.", None),
     ("MAIL_AUTH", "sender", "Sender check", "choice", "log", ("log", "enforce", "off"), None,
      "Check each report e-mail's DKIM signature. Record only: every result is kept and shown in the Audit portal, "
-     "nothing is held back. Block: a report that does not pass is held back (quarantine) until an administrator releases it.", None),
+     "no report is held back. Block: a report that does not pass is held back (quarantine) until an administrator releases it. "
+     "With either, mail neither validly signed by the expected signer nor sent From its domain is quarantined, as not "
+     "a report. Off: "
+     "no check runs, nothing is quarantined.", None),
     ("MAIL_AUTH_DOMAIN", "sender", "Expected signer", "domain", "shadowserver.org", None, None,
      "The domain that must have signed a genuine report.", None),
+    ("QUARANTINE_KEEP_DAYS", "sender", "Days the quarantine keeps files", "int", "10", 1, 3650,
+     "Every quarantined e-mail (held back by the sender check, or, while the sender check runs, neither validly signed "
+     "by the expected signer nor sent From its domain) keeps its files "
+     "this many days, then they are purged; the record of what it was stays. A held-back report not released by then "
+     "can no longer be released here (the mail server still holds the message). A shorter time is confirmed on the "
+     "server (confirm_request.sh).", None),
     ("EMAIL_DAYS", "email", "Days back per run", "int", "7", 1, 60,
      "How many days back every run looks (e-mail or API); reports already fetched are skipped.", None),
     ("IMAP_FOLDER", "email", "Mailbox folder", "folder", "inbox", None, None, "The folder holding the reports.", "imap"),
@@ -203,6 +213,18 @@ def eff_zip(name, v):
         return kind(default)
 
 
+KEEP_DAYS_DEFAULT, KEEP_DAYS_RANGE = 10, (1, 3650)
+
+
+def eff_keep(v):
+    """QUARANTINE_KEEP_DAYS as mail_auth.keep_days reads it: a whole number from 1 to 3650, anything else 10."""
+    try:
+        n = int(str(v if v is not None else "").strip())
+    except ValueError:
+        return KEEP_DAYS_DEFAULT
+    return n if KEEP_DAYS_RANGE[0] <= n <= KEEP_DAYS_RANGE[1] else KEEP_DAYS_DEFAULT
+
+
 def weakens(req, env):
     """Why this request would make the pipeline less strict (empty: it may be applied without confirmation).
     env: the pipeline's current .env values. Compared by what each value MEANS to the pipeline, not as text."""
@@ -231,6 +253,16 @@ def weakens(req, env):
             a, b = eff_zip(k, env.get(k)), eff_zip(k, new(k))
             if b > a if k in ZIP_HIGHER_IS_LOOSER else b < a:
                 out.append(f"an unzip limit loosened: {k} {a:g} → {b:g}")
+    # a shorter keep time purges quarantined mail (the evidence, and held-back reports not yet released) sooner: a
+    # forged request could otherwise wipe the quarantine at the next run (2026-11-29)
+    # The pipeline reads its .env with os.environ.setdefault (load_env_file), so a value set in the environment wins
+    # over the file's (review 2026-11-29): judged against both, a shorter time than either waits for confirmation
+    if "QUARANTINE_KEEP_DAYS" in vals:
+        a, b = eff_keep(env.get("QUARANTINE_KEEP_DAYS")), eff_keep(new("QUARANTINE_KEEP_DAYS"))
+        if os.environ.get("QUARANTINE_KEEP_DAYS") is not None:
+            a = max(a, eff_keep(os.environ.get("QUARANTINE_KEEP_DAYS")))
+        if b < a:
+            out.append(f"the quarantine kept for less time: {a} → {b} days")
     return out
 
 
@@ -544,12 +576,26 @@ def _apply_all(dfd, done_fd, names, env_file, base_dir, log):
                 found = [i for i in (ids or []) if i in held_now]
                 if not found:
                     raise ValueError("no such held-back report")
+                # a folder take_releases always refuses is never asked for (review 2026-11-30: reported "released")
+                unsafe = [i for i in found if held_now[i][1].get("unsafe")]
+                # none of its files in quarantine (an earlier purge stopped halfway, or they could not be saved):
+                # refused there too (review U1)
+                gone_why = mail_auth.GONE_WHY
+                gone = [i for i in found if i not in unsafe and held_now[i][1].get("gone") is True]
+                found = [i for i in found if i not in unsafe and i not in gone]
+                if not found:
+                    raise ValueError("not released: " + "; ".join(([mail_auth.UNSAFE_WHY] if unsafe else [])
+                                                                   + ([gone_why] if gone else [])))
                 for i in found:
                     mail_auth.request_release(held_now[i][0], clean(req.get("by") or "?", 120))
                 released_files = [f for i in found for f in (held_now[i][1].get("files") or [])]
                 changed = [f"{len(found)} held-back report(s) released: " + clean(", ".join(released_files) or ", ".join(found), 600)]
-                if len(found) < len(ids):
-                    changed.append(f"{len(ids) - len(found)} no longer held back (released or removed meanwhile)")
+                if unsafe:
+                    changed.append(f"{len(unsafe)} not released: {mail_auth.UNSAFE_WHY}")
+                if gone:
+                    changed.append(f"{len(gone)} not released: {gone_why}")
+                if len(found) + len(unsafe) + len(gone) < len(ids):
+                    changed.append(f"{len(ids) - len(found) - len(unsafe) - len(gone)} no longer held back (released or removed meanwhile)")
             else:
                 raise ValueError(f"unknown request {kind!r}")
             status = "applied"

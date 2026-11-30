@@ -9,16 +9,28 @@ module reads both, read-only, for the period chosen in the portal: figures, resu
 released, tried again), the settings and releases from the audit log, and what the current standards ask next to what
 the evidence shows. Like the control checks, it gives evidence only, no verdict: the auditor decides.
 
+Mail not signed by the expected domain at all (not Shadowserver's: spam signed by other domains, the user 2026-11-29)
+is counted apart: the figures, days, keys, standards and the list of reports that did not pass are Shadowserver's mail
+only; the rest is "Not from Shadowserver" with each sending domain. Every quarantined e-mail, with its attachments'
+SHA-256 and a weak algorithm or key where it applies, can be downloaded as a PDF or a CSV (sender_quarantine_pdf.py),
+each download logged (audit_export) and sealed like the platform's other downloads (insider.py); the PDF lists the
+newest 2,000 (sender_quarantine_pdf.PDF_MAX) and says so, the CSV every one. Reports that shadowserver.org sent but
+another domain signed again (mail_auth.readiness "resigned", last 7 days) are named here and in the bell
+(resigned_text, one wording for both).
+
 Standards cited (current as of 2026-11): RFC 6376 (DKIM signatures), RFC 8301 (DKIM cryptographic algorithm and key
 usage update), RFC 8463 (Ed25519 for DKIM), RFC 7489 (DMARC, identifier alignment), NIST SP 800-177 Rev. 1
 (Trustworthy Email), NIST SP 800-53 Rev. 5 SI-7 (software, firmware and information integrity).
 """
+import io
+import json
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from flask import jsonify, request
+from flask import Response, g, jsonify, request
 
+import csvsafe
 import pipeline_link
 import shares
 
@@ -55,11 +67,163 @@ def _period():
     return fr, to
 
 
-def standards(rows, mode_now):
-    """[{ref, title, asks, shows}]: each standard's requirement next to this installation's evidence (no verdict)."""
+def _expected(domain, expect):
+    d, e = (domain or "").strip().lower().rstrip("."), (expect or "").strip().lower().rstrip(".")
+    return bool(d and e) and (d == e or d.endswith("." + e))
+
+
+def signers_of(v, ma=None):
+    """The signing domains as recorded: the pipeline's own reader (mail_auth.signers_of) when it has it, else the same
+    here: a list, the JSON list stored since 2026-11-29, or the older comma-separated text."""
+    if ma is not None and hasattr(ma, "signers_of"):
+        return list(ma.signers_of(v))
+    if isinstance(v, (list, tuple)):
+        items = [str(s).strip() for s in v if str(s or "").strip()]
+        if not (items and items[0].startswith("[")):
+            return items
+        v = ",".join(items)
+    s = str(v or "").strip()
+    if s.startswith("["):
+        try:
+            got = json.loads(s)
+            if isinstance(got, list):
+                return [str(x).strip() for x in got if str(x or "").strip()]
+        except ValueError:
+            pass
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
+def foreign(r, expect, ma=None):
+    """Not from the expected domain: the pipeline's own rule (mail_auth.not_from_expected) when its mail_auth.py has
+    it, else the same rule here (the user, 2026-11-30): not a pass, not From the expected domain (nor a subdomain), and
+    no VALID signature by it (a pass, or an "other" whose signer is it): unsigned and forged mail included. Never mail
+    From the expected domain (a report another domain signed again: an ordinary result, counted as re-signed). A row
+    with no from_domain at all (None: hand-made, or an old record) is judged by its signers only, as before: named
+    signers, none of them the expected domain."""
+    res = {"result": r.get("result"), "signer": r.get("signer") or "", "signers": signers_of(r.get("signers"), ma),
+           "from_domain": r.get("from_domain")}
+    if ma is not None and hasattr(ma, "not_from_expected"):
+        return bool(ma.not_from_expected(res, expect))
+    if res["result"] == "pass" or _expected(res["from_domain"], expect):
+        return False
+    if res["from_domain"] is None:
+        names = [s for s in (res["signers"] or [res["signer"]]) if s]
+        return bool(names) and not any(_expected(s, expect) for s in names)
+    return not (res["result"] == "other" and _expected(res["signer"], expect))
+
+
+def weak_text(r, ma=None):
+    """A weak algorithm or key, in words, for one record: the pipeline's record, else worked out from its algorithm,
+    key size and reason (records written before 2026-11-29 have no weak column)."""
+    if r.get("weak"):
+        return r["weak"]
+    w = ma.weak(r.get("alg"), r.get("bits")) if ma is not None and hasattr(ma, "weak") else ""
+    if w:
+        return w
+    a = (r.get("alg") or "").lower()
+    if a == "rsa-sha1" or "rsa-sha1" in (r.get("reason") or "").lower():
+        return "weak algorithm: rsa-sha1"
+    if a.startswith("rsa") and 0 < int(r.get("bits") or 0) < 1024:
+        return f"weak key: {int(r['bits'])} bits (under 1024)"
+    return ""
+
+
+def expected_domain(env, ws=None):
+    """The signer expected, as the pipeline reads MAIL_AUTH_DOMAIN: its worker_settings.eff_domain when given (ws),
+    else the same rule here (unset or empty means shadowserver.org; trimmed, lower case)."""
+    v = (env or {}).get("MAIL_AUTH_DOMAIN")
+    if ws is not None and hasattr(ws, "eff_domain"):
+        try:
+            return str(ws.eff_domain(v) or "").strip() or "shadowserver.org"
+        except Exception:                                # noqa: BLE001  the pipeline's rule failed: the same rule here
+            pass
+    return str(v or "shadowserver.org").strip().lower() or "shadowserver.org"
+
+
+def _takes(fn, name):
+    import inspect
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def week_of(ma, db, expect):
+    """mail_auth.readiness over the last 7 days for this expected signer; a pipeline from before 2026-11-29 has no
+    `expect` (it always meant shadowserver.org). {} without a mail state. The one call for the bell, Settings → Workers
+    and this page."""
+    return (ma.readiness(db, expect=expect) if _takes(ma.readiness, "expect") else ma.readiness(db)) or {}
+
+
+def hint_of(ma, m, expect):
+    """mail_auth.hint for one record (result, reason, signer, signers), told the expected signer and the signer that
+    counts: the expected one when any signature names it, else the first named (so mail signed by another domain only
+    gets the "not Shadowserver" hint, never "tell Shadowserver"). A pipeline whose hint takes only (result, reason):
+    called as before."""
+    if not hasattr(ma, "hint"):
+        return ""
+    if not _takes(ma.hint, "expect"):
+        return ma.hint(m.get("result"), m.get("reason"))
+    if _takes(ma.hint, "signers"):            # the pipeline decides on every signer and the From domain itself
+        return ma.hint(m.get("result"), m.get("reason"), m.get("signer") or "", expect=expect,
+                       signers=signers_of(m.get("signers"), ma), from_domain=m.get("from_domain"))
+    names = [s for s in (signers_of(m.get("signers"), ma) or [m.get("signer") or ""]) if s]
+    signer = next((s for s in names if _expected(s, expect)), names[0] if names else "")
+    return ma.hint(m.get("result"), m.get("reason"), signer=signer, expect=expect)
+
+
+def _and(words):
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def resigned(week):
+    """The reports signed again by another domain in readiness' last 7 days (mail_auth.readiness "resigned":
+    {count, signers: [{signer, count}]}), read defensively: a pipeline without it, or anything malformed, is none.
+    (count, [(signer, count)])."""
+    rs = week.get("resigned") if isinstance(week, dict) else None
+    if not isinstance(rs, dict):
+        return 0, []
+
+    def num(v):
+        try:
+            n = int(v)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return n if n > 0 else 0
+    out = []
+    for s in rs.get("signers") if isinstance(rs.get("signers"), list) else []:
+        name = str(s.get("signer") or "").strip()[:253] if isinstance(s, dict) else ""
+        if name:
+            out.append((name, num(s.get("count"))))
+    return num(rs.get("count")), out
+
+
+def resigned_text(week, expect, mode):
+    """The words for them, the same in the bell and on the Sender check page; "" when there is none. mode: the sender
+    check's MAIL_AUTH as the pipeline reads it (mail_auth.mode): with blocking on ("enforce") a re-signed report (result
+    "other", in mail_auth.BLOCK) is held back, else it is loaded (Ponytail 2026-11-30: the words said "loaded" always).
+    With blocking on the words say what happens now, not to all N: some may have come before blocking was switched on."""
+    n, signers = resigned(week)
+    if not n:
+        return ""
+    by = _and([f"{s} ({k:,})" if k and len(signers) > 1 else s for s, k in signers]) if signers else "another domain"
+    what = ("with blocking on, such reports are held back until an administrator releases them, like any report that "
+            "did not pass" if mode == "enforce"
+            else "kept and loaded like any report that did not pass")
+    return (f"{n:,} report e-mail(s) from {expect} were signed by {by} instead (their own signature did not check out): "
+            + what)
+
+
+def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=None):
+    """[{ref, title, asks, shows}]: each standard's requirement next to this installation's evidence (no verdict).
+    rows: Shadowserver's mail only; foreign_n: mail not from the expected signer at all (counted apart), foreign_q of
+    them quarantined (None: all of them; the rest were recorded before such mail was quarantined, and kept like any other
+    e-mail then)."""
+    foreign_q = foreign_n if foreign_q is None else foreign_q
     n = len(rows)
-    algs = Counter(r["alg"] for r in rows if r["alg"])
-    bits = Counter(r["bits"] for r in rows if r["bits"])
+    valid = [r for r in rows if r["result"] in ("pass", "other")]     # the valid signatures (failed ones have an alg too)
+    algs = Counter(r["alg"] for r in valid if r["alg"])
+    bits = Counter(r["bits"] for r in valid if r["bits"])
     signed = [r for r in rows if r["result"] in ("pass", "other")]
     aligned = sum(1 for r in signed if r["signer"] and r["from_domain"] and
                   (r["from_domain"] == r["signer"] or r["from_domain"].endswith("." + r["signer"])))
@@ -95,9 +259,91 @@ def standards(rows, mode_now):
                    "off": "Now: the sender check is switched off."}.get(mode_now, "Now: unknown")},
         {"ref": "NIST SP 800-53 Rev. 5 SI-7", "title": "Information integrity",
          "asks": "Detect unauthorised changes to information, and take defined actions when one is found.",
-         "shows": (f"{len(fails):,} reports in the period did not pass; what happened to them: "
-                   + ", ".join(f"{a} {c:,}" for a, c in handled.most_common())) if fails else "Every report in the period passed."},
+         "shows": ((f"{len(fails):,} reports in the period did not pass; what happened to them: "
+                    + ", ".join(f"{a} {c:,}" for a, c in handled.most_common())) if fails else "Every report in the period passed.")
+                  + ((f" {foreign_n:,} e-mails neither validly signed by {expect} (nor a subdomain) nor sent From it are "
+                      f"counted apart: {foreign_q:,} quarantined, no report taken from them"
+                      + (f"; {foreign_n - foreign_q:,} recorded before the sender check quarantined such mail (kept like "
+                         "any other e-mail then)" if foreign_n > foreign_q else "") + ".")
+                     if foreign_n else "")},
     ]
+
+
+COLS = ("at", "from_domain", "signer", "result", "reason", "subject", "files", "action", "alg", "bits", "selector",
+        "signers", "weak", "attachments", "quarantine", "purged")
+
+
+def read_rows(db, lo, hi):
+    """The mail state's results from lo to hi (read only), every column of COLS ("" when an older pipeline lacks it)."""
+    if not db.exists():
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(mail_auth)")}
+        if not cols:
+            return []
+        sel = ", ".join(c if c in cols else f"'' AS {c}" for c in COLS)
+        rows = [dict(r) for r in con.execute(f"SELECT {sel} FROM mail_auth WHERE at >= ? AND at < ? ORDER BY at", (lo, hi))]  # nosec B608  # column names from the fixed list above, values bound
+    finally:
+        con.close()
+    for r in rows:
+        r["bits"] = int(r["bits"] or 0)
+        r["action"] = r["action"] or "kept"
+    return rows
+
+
+def attachments_of(r):
+    """[{name, size, sha256}] of a quarantined e-mail (the pipeline's record), [] when none was recorded."""
+    try:
+        v = json.loads(r.get("attachments") or "[]")
+    except ValueError:
+        return []
+    return [a for a in v if isinstance(a, dict)][:500] if isinstance(v, list) else []
+
+
+def quarantined_rows(rows, expect, ma=None, flags=None):
+    """Every quarantined e-mail of the period, newest first: not signed by Shadowserver at all (also those recorded
+    before 2026-11-29, when such mail was only recorded), or held back by blocking. Plain fields, ready for the PDF
+    and the CSV. flags: foreign() of each row when the caller has it already (one pass over the rows)."""
+    out = []
+    for i, r in enumerate(rows):
+        f = flags[i] if flags is not None else foreign(r, expect, ma)
+        if not (f or r["action"] in ("quarantined", "released")):
+            continue
+        what = ("quarantined: not from Shadowserver, no report taken from it" if f and r["action"] == "quarantined" else
+                # older mail of this kind was kept like any other e-mail then, not "recorded only" (Ponytail 2026-11-30)
+                "recorded before not-Shadowserver mail was quarantined (kept like any other e-mail then): it had no attachments"
+                if f and not r.get("files") else
+                "recorded before not-Shadowserver mail was quarantined (kept like any other e-mail then)" if f
+                else ACTIONS.get(r["action"], r["action"]))
+        out.append({"at": (r["at"] or "").replace("T", " ")[:19] + " UTC", "from_domain": r["from_domain"] or "",
+                    "signer": r["signer"] or "", "selector": r["selector"] or "",
+                    # a record written before 2026-11-29 names an rsa-sha1 signature only in its reason
+                    "alg": r["alg"] or ("rsa-sha1" if "rsa-sha1" in (r["reason"] or "").lower() else ""), "bits": r["bits"],
+                    "result": r["result"] or "", "meaning": MEANING.get(r["result"], ""), "reason": r["reason"] or "",
+                    "subject": r["subject"] or "", "what": what, "weak": weak_text(r, ma), "not_ours": f,
+                    "files": r.get("files") or "", "attachments": attachments_of(r),
+                    "purged": ((r.get("purged") or "").replace("T", " ")[:19] + " UTC") if r.get("purged") else ""})
+    return out[::-1]
+
+
+CSV_HEAD = ["received_utc", "sending_domain", "signer", "selector", "algorithm", "key_bits", "weak", "result", "meaning",
+            "reason", "subject", "what_happened", "files_purged_utc", "attachment", "attachment_bytes", "attachment_sha256"]
+
+
+def quarantine_csv(qrows) -> bytes:
+    """One line per attachment (a mail without attachments: one line with them empty); every cell formula-safe
+    (csvsafe); UTF-8 with BOM for spreadsheets."""
+    buf = io.StringIO()
+    w = csvsafe.writer(buf)
+    w.writerow(CSV_HEAD)
+    for q in qrows:
+        base = [q["at"], q["from_domain"], q["signer"], q["selector"], q["alg"], q["bits"] or "", q["weak"], q["result"],
+                q["meaning"], q["reason"], q["subject"], q["what"], q["purged"]]
+        for a in q["attachments"] or [{}]:
+            w.writerow(base + [a.get("name", ""), "" if a.get("size") is None else a.get("size"), a.get("sha256", "")])
+    return buf.getvalue().encode("utf-8-sig")
 
 
 def install(app, ctx):
@@ -116,17 +362,18 @@ def install(app, ctx):
         ma = pipeline_link.mail_auth(d)
         mode_now = ma.mode(env) if ma else "off"
         lo, hi = fr.isoformat(), (to + timedelta(days=1)).isoformat()
-        rows, api_rows, type_rows = [], [], []
+        api_rows, type_rows = [], []
         db = pipeline_link.data_dir(d) / ".mail_state.sqlite"
+        expect = expected_domain(env)              # MAIL_AUTH_DOMAIN as the pipeline reads it, the one value used below
+        every = read_rows(db, lo, hi)
+        # Shadowserver's mail only in the figures; the rest apart (the user, 2026-11-29); each row judged once
+        flags = [foreign(r, expect, ma) for r in every]
+        rows = [r for r, f in zip(every, flags) if not f]
+        theirs = [r for r, f in zip(every, flags) if f]
         if db.exists():
             con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
             con.row_factory = sqlite3.Row
             try:
-                cols = {r[1] for r in con.execute("PRAGMA table_info(mail_auth)")}
-                if cols:
-                    sel = ", ".join(c if c in cols else f"'' AS {c}" for c in
-                                    ("at", "from_domain", "signer", "result", "reason", "subject", "files", "action", "alg", "bits", "selector"))
-                    rows = [dict(r) for r in con.execute(f"SELECT {sel} FROM mail_auth WHERE at >= ? AND at < ? ORDER BY at", (lo, hi))]  # nosec B608  # column names from the fixed list above, values bound
                 # reports fetched through Shadowserver's report API (report_api.py): no e-mail, so no DKIM; the
                 # requests are signed with the API secret (HMAC2) and the files come from Shadowserver over HTTPS
                 if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_files'").fetchone():
@@ -137,9 +384,6 @@ def install(app, ctx):
                     type_rows = [dict(r) for r in con.execute("SELECT name, first_seen, baseline FROM report_types ORDER BY first_seen DESC")]
             finally:
                 con.close()
-        for r in rows:
-            r["bits"] = int(r["bits"] or 0)
-            r["action"] = r["action"] or "kept"
         c = Counter(r["result"] for r in rows)
         acts = Counter(r["action"] for r in rows)
         per_day = defaultdict(Counter)
@@ -155,8 +399,26 @@ def install(app, ctx):
         keys = Counter((r["signer"], r["selector"], r["alg"], r["bits"]) for r in rows if r["result"] in ("pass", "other"))
         held = ma.held(pipeline_link.data_dir(d)) if ma else []
         odd = [{k: r[k] for k in ("at", "result", "action", "from_domain", "signer", "reason", "subject", "files")}
-               | {"meaning": MEANING.get(r["result"], ""), "action_label": ACTIONS.get(r["action"], r["action"])}
+               | {"meaning": MEANING.get(r["result"], ""), "action_label": ACTIONS.get(r["action"], r["action"]),
+                  "weak": weak_text(r, ma)}
                for r in rows if r["result"] != "pass"]
+        doms = Counter((r["from_domain"] or "", r["signer"] or "") for r in theirs)
+        not_ours = {"count": len(theirs), "quarantined": sum(1 for r in theirs if r["action"] == "quarantined"),
+                    # the installation's own keep time (QUARANTINE_KEEP_DAYS), as the PDF says it: never a fixed number
+                    "keep_days": ma.keep_days(env) if ma is not None and hasattr(ma, "keep_days") else 10,
+                    "weak": sum(1 for r in theirs if weak_text(r, ma)),
+                    "attachments": sum(len(attachments_of(r)) for r in theirs),
+                    "domains": [{"from_domain": f, "signer": s, "count": k} for (f, s), k in
+                                sorted(doms.items(), key=lambda x: (-x[1], x[0]))]}
+        n_quarantined = len(quarantined_rows(every, expect, ma, flags))
+        # reports signed again by another domain in the last 7 days (the bell says the same: system_alerts)
+        try:
+            week = week_of(ma, db, expect) if ma is not None and hasattr(ma, "readiness") else {}
+        except Exception:                                # noqa: BLE001  an unreadable mail state: none shown
+            week = {}
+        rs_n, rs_signers = resigned(week)
+        resigned_out = {"count": rs_n, "signers": [{"signer": s, "count": k} for s, k in rs_signers],
+                        "text": resigned_text(week, expect, mode_now)}
         odd_total = len(odd)                     # the page lists the newest 300 and says "300 of N"
         odd = odd[-300:][::-1]
         t0 = datetime(fr.year, fr.month, fr.day, tzinfo=timezone.utc).timestamp()
@@ -186,14 +448,69 @@ def install(app, ctx):
         return jsonify(found=True, period={"from": fr.isoformat(), "to": to.isoformat()}, mode=mode_now, source=source_now,
                        types=types,
                        api={"files": len(api_rows), "bytes": sum(int(r["bytes"] or 0) for r in api_rows)},
-                       domain=env.get("MAIL_AUTH_DOMAIN") or "shadowserver.org",
+                       domain=expect,
                        kpis={"checked": n, **{r: c[r] for r in RESULTS}, "pass_rate": (c["pass"] / n) if n else None,
                              "held_back": acts["quarantined"], "released": acts["released"], "retried": acts["retry"],
                              "held_now": len(held)},
                        meaning=MEANING, per_day=days,
                        keys=[{"signer": s, "selector": sel, "alg": a, "bits": b, "reports": k} for (s, sel, a, b), k in keys.most_common()],
-                       odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now),
+                       odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now, len(theirs), expect, not_ours["quarantined"]),
+                       not_ours=not_ours, quarantined=n_quarantined, resigned=resigned_out,
                        # the newest 300 reports that did not pass and the newest 100 changes, with how many there are
                        totals={"odd": odd_total, "changes": len(changes)})
+
+    def quarantine_period():
+        """(period from, to, quarantined rows, None) or (.., .., .., refusal) for the two downloads."""
+        if not hp("audit"):
+            return None, None, None, (jsonify(error="The Audit portal is for the auditor role and administrators (permission 'audit')."), 403)
+        fr, to = _period()
+        d = pipeline_link.find_dir(ctx["base_dir"])
+        if not d:
+            return fr, to, None, (jsonify(error="The database pipeline is not on this computer, so its quarantine cannot be read here."), 404)
+        env = pipeline_link.read_env(d / ".env")
+        ma = pipeline_link.mail_auth(d)
+        every = read_rows(pipeline_link.data_dir(d) / ".mail_state.sqlite", fr.isoformat(), (to + timedelta(days=1)).isoformat())
+        g.lg_keep_days = ma.keep_days(env) if ma is not None and hasattr(ma, "keep_days") else 10
+        g.lg_expect = expect = expected_domain(env)      # as on the page (api_audit_sender), the PDF names it
+        return fr, to, quarantined_rows(every, expect, ma), None
+
+    def who():
+        u = (getattr(g, "user", None) or {}).get("user", "")
+        return u, _shown(u) or "an administrator"
+
+    # the quarantined e-mail of the period as a PDF and a CSV (the user, 2026-11-29): each download in the audit log
+    # (audit_export, counted with the portal's other exports) and sealed by insider.py like every other download; the
+    # CSV is stamped with who and when there too
+    @app.route("/api/audit/sender/quarantine.pdf")
+    def api_audit_sender_quarantine_pdf():
+        fr, to, q, bad = quarantine_period()
+        if bad:
+            return bad
+        import sender_quarantine_pdf
+        u, by = who()
+        pdf = sender_quarantine_pdf.build({"from": fr.isoformat(), "to": to.isoformat(), "rows": q, "by": by,
+                                           "keep_days": getattr(g, "lg_keep_days", 10),
+                                           "domain": getattr(g, "lg_expect", "shadowserver.org"),
+                                           "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")})
+        cap = sender_quarantine_pdf.PDF_MAX
+        audit.add("audit_export", user=u, target="sender quarantine pdf",
+                  detail=f"{fr.isoformat()} to {to.isoformat()} · quarantined e-mail · {len(q)} e-mail(s)"
+                         + (f", the newest {cap:,} listed" if len(q) > cap else ""))
+        return Response(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="sender_quarantine_{fr.isoformat()}_{to.isoformat()}.pdf"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.route("/api/audit/sender/quarantine.csv")
+    def api_audit_sender_quarantine_csv():
+        fr, to, q, bad = quarantine_period()
+        if bad:
+            return bad
+        u, _ = who()
+        data = quarantine_csv(q)
+        audit.add("audit_export", user=u, target="sender quarantine csv",
+                  detail=f"{fr.isoformat()} to {to.isoformat()} · quarantined e-mail · {len(q)} e-mail(s)")
+        return Response(data, mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="sender_quarantine_{fr.isoformat()}_{to.isoformat()}.csv"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     return {}

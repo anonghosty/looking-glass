@@ -9,7 +9,8 @@ and check_api_no_secrets.py):
   refused and counted. A route that reaches such a step stops there with PermissionError (tagged with the check's name);
 - platform_copy(): before app is imported, a temporary linked copy of the platform with its own copy of data/, so
   even a write the guards do not see lands in the copy; data_snapshot() / data_changes() prove the live data/ is
-  untouched (a change while the platform's own server runs from that folder is the server's, and is a note).
+  untouched (while the platform's own server runs from that folder, a change of a file it writes on its own,
+  SERVER_WRITES, is a note; any other change fails).
 Nothing here touches live data: the caller makes the temporary folder and throws it away."""
 import base64
 import builtins
@@ -27,12 +28,13 @@ from werkzeug.security import generate_password_hash
 
 PASSWORD = "Steady-Harbour-Lantern-63!"
 LIVE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # the platform folder these checks belong to
-TAIL_OVER = 8 * 1024 * 1024       # data files bigger than this (copy_seals.jsonl) are copied as their last lines only
+TAIL_OVER = 8 * 1024 * 1024       # line-oriented logs bigger than this (copy_seals.jsonl) are copied as their last lines only
 TAIL_BYTES = 256 * 1024
+TAIL_KINDS = (".jsonl", ".log")    # only these are cut: any other file (a whole JSON store) is copied whole, or it breaks
 
 
 def _copy_data_file(src, dst):
-    if os.path.getsize(src) <= TAIL_OVER:
+    if not src.endswith(TAIL_KINDS) or os.path.getsize(src) <= TAIL_OVER:
         return shutil.copy2(src, dst)
     with open(src, "rb") as fi, open(dst, "wb") as fo:          # an append-only log: its newest whole lines
         fi.seek(-TAIL_BYTES, os.SEEK_END)
@@ -42,12 +44,38 @@ def _copy_data_file(src, dst):
     return dst
 
 
+def _refuse_outside_links(data):
+    """copytree(symlinks=True) copies a link as a link: one in data/ whose target is outside data/ (or an absolute one,
+    which names the live file even when it lies inside) would let the copy read and write live data. Refused, with
+    the entry named (review E8); a relative link to a file inside data/ stays a link inside the copy."""
+    base = os.path.realpath(data)
+    for root, dirs, files in os.walk(data):
+        for n in dirs + files:
+            p = os.path.join(root, n)
+            if not os.path.islink(p):
+                continue
+            t = os.readlink(p)
+            where = os.path.realpath(os.path.join(os.path.dirname(p), t))
+            if os.path.isabs(t) or not (where == base or where.startswith(base + os.sep)):
+                raise RuntimeError(f"lg_inproc.platform_copy: data/{os.path.relpath(p, data)} is a link to {t}, "
+                                   "outside data/ (or absolute): a copy would reach the live file through it; "
+                                   "make it a real file or a relative link inside data/")
+
+
 def platform_copy(prefix):
     """Call BEFORE importing app: a temporary copy of the platform whose code entries are links to this folder's and
-    whose data/ is a real copy (big append-only logs as their newest lines), and logs/ and backups/ empty. sys.path and
-    the working folder are set to it, so app.py (BASE_DIR = abspath(__file__)) and every module read and write the
-    copy's data/, never the live one. A watcher removes the copy when this process ends (also after os._exit).
-    Returns the copy's folder."""
+    whose data/ is a real copy (big *.jsonl / *.log logs as their newest whole lines; every other file whole), and logs/
+    and backups/ empty. sys.path and the working folder are set to it, so app.py (BASE_DIR = abspath(__file__)) and
+    every module read and write the copy's data/, never the live one. A watcher removes the copy when this process ends
+    (also after os._exit).
+    No pipeline is beside the copy, and PIPELINE_DIR is set EMPTY, so the copy never reads or writes the real
+    pipeline's data: empty, not removed, because the copy's .env is a link to the live one and app.py's load_dotenv
+    would set a PIPELINE_DIR written there again, while it never overrides a variable that exists. A check that needs
+    a pipeline builds its own stand-in and points PIPELINE_DIR at it (as tests/check_system_alerts.py does). Returns
+    the copy's folder."""
+    os.environ["PIPELINE_DIR"] = ""
+    if os.path.isdir(os.path.join(LIVE, "data")):
+        _refuse_outside_links(os.path.join(LIVE, "data"))   # before the temporary folder: nothing to clean up
     root = tempfile.mkdtemp(prefix=prefix + "-platform-")
     plat = os.path.join(root, "platform")
     os.makedirs(plat)
@@ -97,15 +125,55 @@ def live_servers(folder=None):
     return out
 
 
+# What the platform's running server writes in data/ on its own (a request's bookkeeping, its background threads), so
+# a change there while it runs is its write. The one list (review 2026-11-29: every change used to be a note, so the
+# proof could never fail beside a running server). A path ending in "/" is a folder; a listed file's own temporary
+# sibling (name + ".tmp...", a rotated ".1") counts with it. Anything else that changes FAILS.
+SERVER_WRITES = (
+    "data/sessions.json", "data/login_counters.json",       # auth.py: every request, sign-in counters, session-prune
+    "data/audit.log", "data/audit_archive/", "data/audit_write_failed.json",   # auth.Audit, audit_chain rotation
+    "data/audit_checkpoints/",                              # audit_checkpoint.loop
+    "data/copy_seals.jsonl",                                # insider.py: copy records, copy-seals-prune
+    "data/geocache.json",                                   # geo.py: a sign-in's place, looked up once
+    "data/restarts.jsonl", "data/slow_requests.jsonl",      # system_alerts at start, slow_log per slow request
+    "data/schedule.json",                                   # app.schedule_loop: the replay schedule's tick
+    "data/seen_names.json",                                 # seen_index.SeenIndex (and its backfill)
+    "data/asns.json", "data/cve_cache.json",                # asn-identify thread, cve-lookups thread
+    "data/mgmt_baseline.json",                              # management.prewarm
+    "data/code_integrity.json",                             # code_integrity's code-check loop
+    "data/report_map.json", "data/report_map_snapshot.json", "data/shadowserver_reports.json",
+    "data/.report_map.lock",                                # report_map.ReportMap.loop
+    "data/name_levels.done", "data/.malpedia_check.lock",   # name_levels_catchup, lookup_jobs' malpedia autocheck
+    "data/.cve_check.lock",                                 # infection_kb._cve_loop (job_schedule.py: cve); 30 Nov: two
+                                                            # checks saw it appear beside the running server
+    "data/quarterly/state.json",                            # quarterly.loop: its own check state
+    # finding_watch's finding-expiry loop (time to act expired); a check's finding or history step in it (an lg-test-*
+    # name, a made-up marker) still fails: check_left_no_trace.py judges every new one (review E1)
+    "data/findings.json",
+    # the installation's own timers beside the server (deploy/unusual_timer.sh, deploy/connectors_timer.sh)
+    "data/unusual/days/", "data/unusual/suggestions.json",  # unusual_worker.py
+    "data/connectors_state.json", "data/connectors_log.jsonl", "data/connectors_sent/",   # connectors_worker.py
+)
+
+
+def server_written(rel):
+    """Is this data/ path (relative to the platform folder) one the running server writes on its own (SERVER_WRITES)?"""
+    rel = str(rel).replace(os.sep, "/")
+    return any(rel.startswith(p) if p.endswith("/") else (rel == p or rel.startswith(p + "."))
+               for p in SERVER_WRITES)
+
+
 def data_changes(before, after, folder=None):
     """(changed files, notes): files of the live data/ that changed between two snapshots. When the platform's own
-    server runs from that folder, a change is its write (this process could not write there) and goes to notes."""
+    server runs from that folder, a change of a file it writes on its own (SERVER_WRITES) is its write and goes to
+    notes; any other change still counts (a check's write, or one this proof cannot tell from it)."""
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     servers = live_servers(folder)
     if not servers:
         return changed, []
-    return [], [f"note: {k} changed during the run while the platform's own server (pid {', '.join(servers)}) runs "
-                "from that folder: its write, not this check's" for k in changed]
+    return ([k for k in changed if not server_written(k)],
+            [f"note: {k} changed during the run while the platform's own server (pid {', '.join(servers)}) runs "
+             "from that folder: a file it writes on its own, its write, not this check's" for k in changed if server_written(k)])
 
 
 def builtin_roles(auth):

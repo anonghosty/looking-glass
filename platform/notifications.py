@@ -141,7 +141,9 @@ def install(app, ctx):
             return jsonify(error="Sign in."), 401
         if (getattr(g, "user", None) or {}).get("peace"):       # Peace of mind: no findings notification comes in
             return jsonify(count=0, waiting=0, items=[], peace=True)
-        items = system_for(user) + items_for(user)
+        # waiting first, newest first across both kinds, before the cut: a finding waiting for them is never cut off
+        # below older system alerts (review 2026-11-29)
+        items = sorted(system_for(user) + items_for(user), key=lambda n: (not n["waiting"], -n["at"]))
         return jsonify(count=len(items), waiting=sum(1 for n in items if n["waiting"]), items=items[:MAX_ITEMS])
 
     @app.route("/api/notifications/clear", methods=["POST"])

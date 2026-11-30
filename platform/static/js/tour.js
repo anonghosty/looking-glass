@@ -106,6 +106,7 @@
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
       [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, data sent out, integrity and evidence, Trace a leak."],
+      ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
       ["#pane-sent", "Data sent out", "What went to the CSIRT's own OpenCTI and MISP in the period: each target as set up, then every send, retry, revocation and failure. Never raw rows, findings, notes, names or keys."],
       ["#ovBody", "Overview", "The figures and the control checks, mapped to NIST and CIS."],
       ["#pane-trace", "Trace a leak", "Paste text or choose a file found outside: it is matched against the recorded copies and downloads."],
@@ -115,6 +116,7 @@
       [".adm-tabs", "Tabs", "Users, roles and permissions, and locked sign-ins."],
       ["#usersTable", "Users", "The accounts and their roles; approve people who signed up; Reset passkeys when someone lost their devices."],
       ["#invBox", "Add a person", "A one-time sign-up link with a role, for a limited time."],
+      ["#signup-conflicts", "Sign-ups that made no account", "Sign-ups of the last 7 days that used a sign-in name or e-mail address that already has an account: the time, what was typed and why no account was made. If one is a real person, give them a sign-up link."],
     ],
     "/unusual": [
       ["#ptToday", "Unusual on the latest report day", "Each network and report, or two reports together, well above its own normal: in words, with its chart. Show the devices, open it on the map, then Confirm or Dismiss."],
@@ -131,6 +133,7 @@
       ["[data-st-tab=\"connectors\"]", "Connectors", "Send Looking Glass's own analysis to your CSIRT's OpenCTI or MISP. Add a target follows the platform's own setup steps, then Test: a target is saved only after its test passed, and saved off. Tick what it receives, then turn it on. Every change asks you to confirm it."],
       ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update makes a backup, checks the maintainer's signature, installs the release with its libraries, restarts and checks that Looking Glass answers; if a step fails, the release you have now is put back. Every step shows as it happens. It asks you to confirm it's you every time."],
       ["[data-st-tab=\"quarterly\"]", "Quarterly and the purge", "The quarterly purge is off until you turn it on here, at the top: it shows what it would delete and when, and asks for your password; turn it off the same way. Below: where the quarter stands, Make it again, and every quarter with its purge figures (CSV) and accuracy checks. The management and advisor reports are downloaded by those roles only, on their portals."],
+      ["#not-loaded", "Reports not loaded", "On the Workers tab: every report file the pipeline keeps but does not load, such as your country's domain (TLD) reports, which a later update loads, and CSV files without a report file name. Every file name in full; Download the list (CSV) is recorded."],
       ["#cardCountry", "Country", "The country and time zone; region names in the reports are matched to the map here."],
       ["#cardScope", "Constituency", "The whole country, or only chosen networks and address ranges, with a live count: networks, address blocks, other ranges. Every part of Looking Glass follows it."],
       ["#cardOrg", "Organisation", "The name and logo every advisory carries."],

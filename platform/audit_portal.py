@@ -87,6 +87,8 @@ LABEL["copied"], TAB_OF["copied"] = "Copied", "copies"
 LABEL["leak_traced"], TAB_OF["leak_traced"] = "Leak traced", "copies"
 # the quarterly report (quarterly.py, r85): its downloads, each time it is made, and the pipeline's purge
 LABEL["quarterly_download"], TAB_OF["quarterly_download"] = "Quarterly report downloaded", "data"
+# Settings → Workers → Reports not loaded (reports_not_loaded.py, 2026-11-29): the list of file names, as a CSV
+LABEL["reports_not_loaded_export"], TAB_OF["reports_not_loaded_export"] = "Reports not loaded list downloaded", "data"
 LABEL["quarterly_made"], TAB_OF["quarterly_made"] = "Quarterly report made", "system"
 LABEL["quarterly_purge"], TAB_OF["quarterly_purge"] = "Quarterly purge", "system"
 # the purge's switch in Settings → Quarterly (r88): off until an administrator turns it on with their password
@@ -330,17 +332,40 @@ def install(app, ctx):
             return names[v]
         e = r.get("event", "")
         st = audit.is_selftest(r) or r.get("user") == "automation"
+        # a self-test entry keeps its own event's tab (2026-11-29, the user: "when i click include self tests there is
+        # nothing": all of them sat on System and self-test, so the tick on any other tab could add nothing); the
+        # System and self-test tab lists every self-test entry as well (in_tab)
         out = {"t": r.get("t"), "when": _when(r.get("t")), "event": e, "label": LABEL.get(e, e.replace("_", " ").capitalize()),
-               "tab": "system" if st else TAB_OF.get(e, "system"), "user": r.get("user", ""), "target": r.get("target", ""),
+               "tab": TAB_OF.get(e, "system"), "user": r.get("user", ""), "target": r.get("target", ""),
                "user_label": label(r.get("user", "")), "target_label": label(r.get("target", "")),
                "ip": r.get("ip", ""), "location": r.get("location", ""), "ua": r.get("ua", ""), "detail": pretty(e, r.get("detail", "")),
                "detail_logged": r.get("detail", ""),
                "selftest": st, "alert": bool(ALERT.search(e)), "privileged": e in PRIVILEGED, "chained": "prev" in r}
         return out
 
+    def in_tab(r, tab):
+        """An entry is on its event's tab; System and self-test also lists every self-test entry."""
+        return tab == "all" or r["tab"] == tab or (tab == "system" and r["selftest"])
+
     def rows_in(t0, t1):
         names = {}
         return [shaped(r, names) for r in audit.records() if t0 <= (r.get("t") or 0) < t1]
+
+    def tab_rows(rows):
+        """The rows a tab shows, from the request's tab, selftests, alerts and q (one filter for the tab's list and its
+        CSV; review 2026-11-30: the CSV ignored "alerts only" and the search box). Self-test entries only with
+        "Include self-test events" ticked, except on System and self-test, which lists them."""
+        tab = request.args.get("tab") or "all"
+        q = (request.args.get("q") or "").strip().lower()[:100]
+        if tab != "all":
+            rows = [r for r in rows if in_tab(r, tab)]
+        if tab != "system" and request.args.get("selftests") != "1":
+            rows = [r for r in rows if not r["selftest"]]
+        if request.args.get("alerts") == "1":
+            rows = [r for r in rows if r["alert"]]
+        if q:
+            rows = [r for r in rows if q in json.dumps(r, ensure_ascii=False).lower()]
+        return rows
 
     # ------------------------------------------------------------------ the page
     @app.route("/audit")
@@ -355,21 +380,14 @@ def install(app, ctx):
         if not allowed():
             return deny()
         t0, t1, fr, to = period()
-        tab = request.args.get("tab") or "all"
-        q = (request.args.get("q") or "").strip().lower()[:100]
         show_st = request.args.get("selftests") == "1"
         rows = rows_in(t0, t1)
-        # the System and self-test tab counts the self-test's events (they are what it shows); the others leave them out
-        counts = collections.Counter(r["tab"] for r in rows if show_st or not r["selftest"] or r["tab"] == "system")
-        if tab != "all":
-            rows = [r for r in rows if r["tab"] == tab]
-        if tab != "system" and not show_st:
-            rows = [r for r in rows if not r["selftest"]]
-        if request.args.get("alerts") == "1":
-            rows = [r for r in rows if r["alert"]]
-        if q:
-            rows = [r for r in rows if q in json.dumps(r, ensure_ascii=False).lower()]
-        rows.reverse()                                     # newest first
+        # the System and self-test tab counts every self-test entry (they are what it shows); the other tabs count them
+        # only with the tick
+        counts = collections.Counter(r["tab"] for r in rows if (show_st or not r["selftest"]) and r["tab"] != "system")
+        counts["system"] = sum(1 for r in rows if in_tab(r, "system"))
+        rows = tab_rows(rows)
+        rows.reverse()                                    # newest first
         try:
             limit = max(1, min(int(request.args.get("limit", 200)), 1000)); offset = max(0, int(request.args.get("offset", 0)))
         except ValueError:
@@ -662,10 +680,15 @@ def install(app, ctx):
         tab = request.args.get("tab") or "all"
         if tab != "all" and tab not in dict(TABS):        # a known tab only: it goes into the file name (review 2026-11-13)
             return jsonify(error="Unknown tab."), 400
-        rows = rows_in(t0, t1)
-        if tab != "all":
-            rows = [r for r in rows if r["tab"] == tab]
-        logged_export("csv", fr, to, f" · {tab} · {len(rows)} entries")
+        # the same rows as the tab shows, with its self-test tick, "alerts only" tick and search (tab_rows, shared with
+        # api_audit_events; reviews 2026-11-29 and 2026-11-30)
+        rows = tab_rows(rows_in(t0, t1))
+        show_st = request.args.get("selftests") == "1"
+        alerts_only = request.args.get("alerts") == "1"
+        q = (request.args.get("q") or "").strip()[:100]
+        logged_export("csv", fr, to, f" · {tab}{' · with self-test events' if show_st else ''}"
+                      f"{' · alerts only' if alerts_only else ''}{' · search ' + json.dumps(q, ensure_ascii=False) if q else ''}"
+                      f" · {len(rows)} entries")
         data = csv_bytes(rows)
         return Response(data, mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="audit_{tab}_{fr}_{to}.csv"',
                                                              "Cache-Control": "no-store"})

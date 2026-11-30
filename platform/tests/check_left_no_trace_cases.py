@@ -6,7 +6,7 @@ installation's records FAILS, the running service's own entries and real people'
 
 Each case runs the guard's "start", adds one record (or changes one file), then runs "end", all in a temporary data
 folder: the guard's DATA, AUDIT, SEALS, SESSIONS, COUNTERS, UNCHANGED and the pipeline's purge record point there
-before anything runs. Never reads or writes this installation's data. No database, no network.
+before anything runs, and the users.json, findings.json and combo_codes.json the guard reads are that folder's. Never reads or writes this installation's data. No database, no network.
 Run: .venv/bin/python tests/check_left_no_trace_cases.py"""
 import contextlib
 import gzip
@@ -44,8 +44,10 @@ PURGE = os.path.join(TMP, "pipeline", "quarterly_purge_status.json")
 G.pipeline_purge_record = lambda: PURGE
 STATE = os.path.join(TMP, "state.json")
 ARCH = os.path.join(DATA, "audit_archive")
-REAL = "lg-test-" + str(secrets.randbelow(10 ** 9))       # this temporary installation's one account
-GONE = "lg-test-" + str(secrets.randbelow(10 ** 9)) + "-left"   # a departed account (users.json deleted_names)
+REAL = "case-real-" + str(secrets.randbelow(10 ** 9))     # this temporary installation's one account (no reserved name)
+GONE = "case-gone-" + str(secrets.randbelow(10 ** 9)) + "-left"   # a departed account (users.json deleted_names)
+LGT = "lg-test-" + str(secrets.randbelow(10 ** 9)) + "-viewer"    # a check's made-up account
+CODES = {}                                                # this temporary installation's combo_codes.json
 NOBODY = "lg-test-" + str(secrets.randbelow(10 ** 9)) + "-gone"
 SELF = "lg-selftest-viewer"
 BROWSER = "Mozilla/5.0 (Windows NT 10.0)"
@@ -85,6 +87,48 @@ def counter(ip, name, audit_line="", when=None):
         write(G.AUDIT, audit_line)
 
 
+def users(*extra):
+    """This temporary installation's users.json: REAL, plus `extra` accounts; GONE departed."""
+    write(os.path.join(DATA, "users.json"), json.dumps({"users": {n: {"role": "admin", "status": "active"} for n in (REAL,) + extra},
+                                                         "deleted_names": [GONE.lower()]}), "w")
+
+
+def users_mail(**mails):
+    """users.json with REAL and accounts {name: profile e-mail}; GONE departed."""
+    acc = {REAL: {"role": "admin", "status": "active"}}
+    acc.update({n: {"role": "viewer", "status": "pending", "profile": {"full_name": "Case Person", "email": m}}
+                for n, m in mails.items()})
+    write(os.path.join(DATA, "users.json"), json.dumps({"users": acc, "deleted_names": [GONE.lower()]}), "w")
+
+
+FIND = {"seq": 0, "items": {}}                            # this temporary installation's findings.json
+
+
+def finding(user, text="A note on port 23", to=""):
+    """A new finding in findings.json, as findings.Findings.create keeps it; returns its id."""
+    FIND["seq"] += 1
+    fid, now = str(FIND["seq"]), time.time()
+    FIND["items"][fid] = {"id": fid, "section": "infections", "name": "Mirai", "title": "Mirai", "text": text, "codes": [],
+                          "user": user, "role": "analyst", "at": now, "status": "new",
+                          "history": [{"status": "new", "user": user, "role": "analyst", "at": now, "comment": "", "to": to}]}
+    write(os.path.join(DATA, "findings.json"), json.dumps(FIND), "w")
+    return fid
+
+
+def step(fid, user, comment="", kind="reply", role="analyst"):
+    """A new step in a finding's history (a reply, or finding_watch's expiry by Looking Glass)."""
+    FIND["items"][fid]["history"].append({"status": "new", "kind": kind, "user": user, "role": role, "at": time.time(),
+                                          "comment": comment, "to": ""})
+    write(os.path.join(DATA, "findings.json"), json.dumps(FIND), "w")
+
+
+def code(c, name, items, report="scan_http"):
+    """A new combination code in combo_codes.json, as combos.CodeBook.record keeps it."""
+    CODES[c] = {"kind": "r", "section": "infections", "name": name, "report": report, "items": items, "key": "k-" + c,
+                "first": "2026-11-29", "last": "2026-11-29"}
+    write(os.path.join(DATA, "combo_codes.json"), json.dumps(CODES), "w")
+
+
 ROT = [0]
 
 
@@ -100,20 +144,29 @@ def rotate(then=""):
         write(G.AUDIT, then)
 
 
-def case(change):
-    """The guard's exit code for start, change(), end; its output kept quiet."""
+def case_out(change):
+    """(the guard's exit code, what its end printed) for start, change(), end."""
     with contextlib.redirect_stdout(io.StringIO()):
         G.main(["guard", "start", STATE])
         change()
-        return G.main(["guard", "end", STATE])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = G.main(["guard", "end", STATE])
+    return rc, out.getvalue()
+
+
+def case(change):
+    """The guard's exit code for start, change(), end; its output kept quiet."""
+    return case_out(change)[0]
 
 
 try:
     ok("every place the guard reads or writes is inside the temporary folder",
        all(inside(p) for p in [G.DATA, G.AUDIT, G.SEALS, G.SESSIONS, G.COUNTERS, PURGE, STATE] + G.UNCHANGED),
        [G.DATA, G.AUDIT, G.SEALS])
-    write(os.path.join(DATA, "users.json"), json.dumps({"users": {REAL: {"role": "admin", "status": "active"}},
-                                                         "deleted_names": [GONE.lower()]}), "w")
+    users()
+    code("LG-C-0000AAAA", "Mirai", ["port:23"])            # there before the start
+    code("LG-C-0000BBBB", "examplebot", ["c2-made-up.example"])   # an earlier check's, there before the start: not judged
     write(G.UNCHANGED[0], "setup-code-for-the-cases\n", "w")
     write(PURGE, json.dumps({"last": "2026-10-01"}), "w")
     write(G.AUDIT, entry(event="audit_checkpoint", user="Looking Glass", ua="", ip=""))
@@ -200,13 +253,134 @@ try:
     ok("a new counter for an lg-selftest- name the service never logged", case(lambda: counter("127.0.0.1", SELF + "x")) == 1)
     ok("a new sign-up counter (register, address) from a documentation address",
        case(lambda: counter("register", "198.51.100.4")) == 1)
+    # (f) a reserved name without the service's client name (S10, review 2026-11-29)
+    ok("an lg-selftest- entry with no client name (written in-process)",
+       case(lambda: write(G.AUDIT, entry(user="lg-selftest-x", ua="", ip=""))) == 1)
+    ok("an lg-selftest- report entry, no client name, from this computer",
+       case(lambda: write(G.AUDIT, entry(event="report_pdf", user="lg-selftest-mgmt", ua="", ip="127.0.0.1"))) == 1)
+    ok("an lg-test- entry with a client name that is not the service's",
+       case(lambda: write(G.AUDIT, entry(user=LGT, ua="python-requests/2", ip="10.0.0.9"))) == 1)
+    # (g) an lg-test- account in users.json (S8)
+    users(LGT)
+    ok("an lg-test- name in users.json is not counted as a real account",
+       LGT.lower() not in G.accounts() and REAL.lower() in G.accounts(), sorted(G.accounts()))
+    users()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        G.main(["guard", "start", STATE])
+        users(LGT)
+        left = G.main(["guard", "end", STATE])
+    ok("an lg-test- account in users.json FAILS, naming it and no other account",
+       left == 1 and LGT in out.getvalue() and REAL not in out.getvalue(), (left, out.getvalue()[-300:]))
+    # LGT is in users.json from here, before each start: only the entry rule can fail the next case (review T4)
+    rc, said = case_out(lambda: write(G.AUDIT, entry(user=LGT, ua="", ip="10.0.0.9")))
+    ok("an lg-test- account's entry (in users.json before the start), no client name, FAILS by the entry rule",
+       rc == 1 and f"audit log: login by {LGT}: a reserved name" in said and "users.json" not in said, (rc, said[-300:]))
+    ok("an lg-test- account there before the start and still there is not the checks' (the bell's alert; was: FAIL)",
+       case(lambda: None) == 0)
+    NEWER = "lg-test-" + str(secrets.randbelow(10 ** 9)) + "-admin"
+    rc, said = case_out(lambda: users(LGT, NEWER))
+    ok("a new lg-test- account beside an old one FAILS, naming only the new one",
+       rc == 1 and NEWER in said and LGT not in said and REAL not in said, (rc, said[-300:]))
+    # an older account whose name starts with lg-test- in other letters: a person's, as for auth.Audit.is_selftest and
+    # the bell (both case-sensitive); the guard used to fail it for good and judge its entries as a check's (review T1)
+    OLDCASE = "LG-Test-" + str(secrets.randbelow(10 ** 9))
+    users(OLDCASE)
+    ok("an older account 'LG-Test-...' counts as a real account (case-sensitive like is_selftest)",
+       OLDCASE.lower() in G.accounts() and G.check_accounts() == [], (sorted(G.accounts()), G.check_accounts()))
+    rc, said = case_out(lambda: write(G.AUDIT, entry(user=OLDCASE, ua="", ip="10.0.0.9")))
+    ok("…its entry with no client name passes and the guard names nobody (was: FAIL, a reserved name, left account)",
+       rc == 0 and OLDCASE not in said and OLDCASE.lower() not in said, (rc, said[-300:]))
+    ok("…its session in a real browser passes", case(lambda: session(OLDCASE, BROWSER, "10.0.0.9")) == 0)
+    ok("…while a check's own lg-test- entry beside it still FAILS",
+       case(lambda: write(G.AUDIT, entry(user=OLDCASE.lower() + "-x", ua="", ip="10.0.0.9"))) == 1)
+    users()
+    # (h) a new combination code holding a made-up marker (S9)
+    ok("a new code of the made-up family examplebot", case(lambda: code("LG-C-0000CCCC", "ExampleBot", ["port:80"])) == 1)
+    ok("a new code naming a .example host", case(lambda: code("LG-C-0000DDDD", "Mirai", ["c2-made-up.example"])) == 1)
+    ok("a new code holding a documentation address (198.51.100.x)",
+       case(lambda: code("LG-X-0000EEEE", "Mirai", ["host:198.51.100.23:8080"])) == 1)
+    ok("a new code holding a documentation address (2001:db8::)", case(lambda: code("LG-X-0000FFFF", "Mirai", ["2001:db8::7"])) == 1)
+    # (i) the sign-up checks' other made-up accounts left in users.json (review D1; was: passed, only lg-test-* judged)
+    CHK = "chk-" + str(secrets.randbelow(10 ** 9)) + "-management"
+    COV = "cov-gone-" + str(secrets.randbelow(10 ** 9))
+    PERSON = "case-person-" + str(secrets.randbelow(10 ** 9))     # a made-up name that looks like a person's
+    for label, mails, shown in (("a new chk- account (check_auth_offline's sign-up)", {CHK: "a@isp.test"}, CHK),
+                                ("a new cov- account (check_cov_auth_routes' sign-up)", {COV: "b@isp.test"}, COV),
+                                ("a new account with an @example.org e-mail", {PERSON: "c@example.org"}, "@example.org"),
+                                ("a new account with a .example e-mail", {PERSON: "d@csirt.example"}, ".example"),
+                                # the other names reserved for examples and tests (RFC 2606/6761; review Z2, was: passed)
+                                ("a new account with an @example.com e-mail", {PERSON: "g@example.com"}, "@example.com"),
+                                ("a new account with an @example.net e-mail", {PERSON: "h@example.net"}, "@example.net"),
+                                ("a new account with a .invalid e-mail", {PERSON: "i@csirt.invalid"}, ".invalid"),
+                                ("a new account with a .test e-mail", {PERSON: "j@csirt.test"}, ".test")):
+        users()
+        rc, said = case_out(lambda m=mails: users_mail(**m))
+        ok(f"{label} FAILS, naming only the made-up value",
+           rc == 1 and shown in said and REAL not in said and PERSON not in said and "@isp.test" not in said, (rc, said[-300:]))
+    users_mail(**{CHK: "a@isp.test"})
+    ok("a chk- account there before the start is not judged (not the checks' of this run)", case(lambda: None) == 0)
+    users()
+    # (j) findings a check left in data/findings.json (review E1; was: a note beside a running server, never judged)
+    OLDF = finding(REAL)                                   # there before the start
+    ok("a new finding by an lg-test- account FAILS", case(lambda: finding(LGT)) == 1)
+    ok("a new finding sent to an lg-test- account FAILS", case(lambda: finding(REAL, to=LGT)) == 1)
+    rc, said = case_out(lambda: finding(REAL, "seen from 192.0.2.44"))
+    ok("a new finding by a real account holding a documentation address FAILS, naming no person",
+       rc == 1 and "documentation address (192.0.2.44)" in said and REAL not in said, (rc, said[-300:]))
+    ok("a new finding naming a .example host FAILS", case(lambda: finding(REAL, "calls c2-made-up.example")) == 1)
+    ok("a new step by an lg-test- account in an older finding's history FAILS", case(lambda: step(OLDF, LGT)) == 1)
+    ok("a new step holding the made-up family examplebot FAILS", case(lambda: step(OLDF, REAL, "examplebot again")) == 1)
+    # the other made-up names the checks give a finding's people (review Z3; was: passed, only lg-test-* judged)
+    ok("a new finding by a made-up- name FAILS", case(lambda: finding("made-up-analyst")) == 1)
+    ok("a new finding sent to a made-up- name FAILS", case(lambda: finding(REAL, to="made-up-researcher")) == 1)
+    ok("a new step by a made-up- name in an older finding's history FAILS", case(lambda: step(OLDF, "made-up-admin")) == 1)
+    ok("a new finding by a sign-up check's cov- name FAILS", case(lambda: finding("cov-" + str(secrets.randbelow(10 ** 9)))) == 1)
+
+    def with_people(**k):
+        fid = finding(REAL)
+        FIND["items"][fid].update(k)
+        write(os.path.join(DATA, "findings.json"), json.dumps(FIND), "w")
+    ok("a new finding assigned to a made-up- name FAILS", case(lambda: with_people(assignee="made-up-analyst")) == 1)
+    ok("a new finding with a chk- participant FAILS", case(lambda: with_people(participants=[REAL, "chk-1-analyst"])) == 1)
+    # (k) the retest's lg-selftest- account in users.json is no real person (review D2; was: its session and counter
+    # passed as an account's without the service's client name)
+    users(SELF)
+    ok("an lg-selftest- name in users.json is not counted as a real account",
+       SELF.lower() not in G.accounts() and REAL.lower() in G.accounts(), sorted(G.accounts()))
+    ok("a new session of the retest's account (in users.json), no client name, FAILS", case(lambda: session(SELF, "")) == 1)
+    ok("a new session of the retest's account (in users.json), a browser-like client, FAILS",
+       case(lambda: session(SELF, BROWSER, "10.0.0.9")) == 1)
+    ok("a new counter for the retest's account (in users.json) the service never logged FAILS",
+       case(lambda: counter("127.0.0.2", SELF)) == 1)
+    ok("…its session through the service (LookingGlass-retest) still passes",
+       case(lambda: session(SELF, "LookingGlass-retest/1.0")) == 0)
+    ok("…its counter, the service logged it, still passes",
+       case(lambda: counter("127.0.0.3", SELF, entry(event="login_failed", user=SELF, ua="LookingGlass-retest/1.0"))) == 0)
+    users()
 
     print("The running service's own entries and real people's: each passes")
     ok("an automation entry (LookingGlass-checks)", case(lambda: write(G.AUDIT, entry(user="automation"))) == 0)
     ok("the security retest (LookingGlass-retest, lg-selftest-*)",
        case(lambda: write(G.AUDIT, entry(user=SELF, ua="LookingGlass-retest/1.0"))) == 0)
-    ok("the retest's background report (lg-selftest-*, no client name)",
-       case(lambda: write(G.AUDIT, entry(event="report_pdf", user="lg-selftest-mgmt", ua="", ip=""))) == 0)
+    ok("an lg-selftest- entry with the retest's client name (LookingGlass-retest/1)",
+       case(lambda: write(G.AUDIT, entry(user="lg-selftest-x", ua="LookingGlass-retest/1"))) == 0)
+    ok("an lg-test- entry through the service (LookingGlass-checks)",
+       case(lambda: write(G.AUDIT, entry(user=LGT, ua="LookingGlass-checks"))) == 0)
+    ok("a new real combination code (no made-up marker)",
+       case(lambda: code("LG-C-00001111", "Mirai", ["port:23", "port:2323"], "scan_telnet")) == 0)
+    ok("a code with a made-up marker that was there before the start is not judged", case(lambda: None) == 0)
+    ok("a new code naming a host that only begins with 'example-' (mail.example-isp.test) may stay (was: FAIL)",
+       case(lambda: code("LG-C-0000GGGG", "Mirai", ["mail.example-isp.test"])) == 0)
+    # an address under a special-use name no one can register and no made-up ending (RFC 8375 home.arpa)
+    ok("a new account of a person meanwhile (a name and an e-mail that are not made up)",
+       case(lambda: users_mail(**{"case-new-" + str(secrets.randbelow(10 ** 9)): "f@person.home.arpa"})) == 0)
+    users()
+    ok("a new finding by a real account (a person meanwhile)", case(lambda: finding(REAL, "port 23 open")) == 0)
+    ok("finding_watch's expiry step by Looking Glass in an older finding (the server's own)",
+       case(lambda: step(OLDF, "Looking Glass", "Time to act expired", "expired", "system")) == 0)
+    ok("…while a .example host at the end of a name still FAILS (c2.example:80)",
+       case(lambda: code("LG-C-0000HHHH", "Mirai", ["c2.example:80"])) == 1)
     ok("a real account's entry, in a real browser",
        case(lambda: write(G.AUDIT, entry(user=REAL, ua="Mozilla/5.0 (X11; Linux x86_64)", ip="10.0.0.9"))) == 0)
     ok("a real account's entry, no client name, from 10.0.0.9 (the account rule alone)",

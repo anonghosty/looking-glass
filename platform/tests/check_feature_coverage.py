@@ -111,11 +111,42 @@ FEATURES = {
         "docs": [("docs/USER_GUIDE.md", "## Unusual activity (analysts)"), ("docs/USER_GUIDE.md", "### Unusual this week"),
                  ("docs/CONFIGURATION.md", "## Unusual activity"), ("docs/TECHNICAL_REFERENCE.md", "unusual_worker.py")],
     },
+    # 2026-11-29 update: Admin -> Users -> Sign-ups that made no account
+    "signup_conflicts_admin": {
+        "tour": [("/admin", "#signup-conflicts")],
+        "glossary": ["signup_conflict"],
+        "docs": [("docs/USER_GUIDE.md", "Users → Sign-ups that made no account"),
+                 ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_admin.py")],
+    },
+    # 2026-11-29 update: Settings -> Workers -> Reports not loaded (the domain (TLD) reports kept, not loaded yet)
+    "reports_not_loaded": {
+        "tour": [("/settings", "#not-loaded")],
+        "glossary": ["reports_not_loaded", "tld_report"],
+        "docs": [("docs/USER_GUIDE.md", "**Reports not loaded:**"), ("docs/OPERATIONS.md", "Reports not loaded"),
+                 ("docs/CONFIGURATION.md", "Reports not loaded"), ("docs/TECHNICAL_REFERENCE.md", "reports_not_loaded.py")],
+    },
     "library_supply": {
         "no_ui": "an alert in the administrators' existing bell and an entry in the audit log; no page or control of its own",
         "docs": [("docs/INSTALLATION.md", "When a library file does not match"),
                  ("docs/OPERATIONS.md", "Updating the libraries on purpose"),
                  ("docs/TECHNICAL_REFERENCE.md", "library_supply.py")],
+    },
+    # 2026-11-29 update, not installed through features.py (system_alerts calls it), held to the rule all the same
+    # (review D9): the bell alert for report types that arrive but no page reads
+    "unused_reports": {
+        "no_ui": "an alert in the administrators' existing bell; no page or control of its own",
+        "glossary": ["report_type_unused"],
+        "docs": [("docs/USER_GUIDE.md", "**Report types arrive that Looking Glass does not use yet**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "unused_reports.py"),
+                 ("docs/GLOSSARY.md", "**Report type not used yet**")],
+    },
+    # 2026-11-29 update: Audit portal -> Sender check -> Quarantined e-mail (PDF, CSV) (sender_quarantine_pdf.py)
+    "sender_quarantine_pdf": {
+        "tour": [("/audit", "#pane-sender .sn-q-bar")],
+        "glossary": ["held_back", "not_from_shadowserver"],
+        "docs": [("docs/USER_GUIDE.md", "**Quarantined e-mail (PDF)**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "sender_quarantine_pdf.py"),
+                 ("docs/SECURITY.md", "Quarantined e-mail PDF and CSV")],
     },
 }
 # installed in features.py before this rule began (2026-11-20). Closed: never add to it.

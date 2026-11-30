@@ -176,6 +176,14 @@
       <div class="wk-card" id="wkApi"></div>
       <div class="wk-card" id="wkWeek"></div>
       <div class="wk-card" id="wkHeld"></div>
+      {# the report files the pipeline keeps but does not load, by name (reports_not_loaded.py, reports-not-loaded.js; 2026-11-29) #}
+      <div class="wk-card nl-card" id="not-loaded">
+        <h3>Reports not loaded</h3>
+        <p class="st-hint">Report files the pipeline received and keeps, but does not load into Looking Glass: the reports about
+          your country's domain names (TLD reports), which a later update loads, and any other CSV file whose name is not a
+          report file name. Only the file names are read here, never their contents. Downloading the list is in the audit log.</p>
+        <div id="nlBody"><div class="st-loading">Reading the pipeline's folders…</div></div>
+      </div>
     </section>
 
     {# Quarterly: every kept quarter's reports, the accuracy checks, the purge's status, Make it again (quarterly.py, quarterly.js; r85) #}
@@ -300,6 +308,8 @@
   <script src="{{ url_for('static', filename='js/logo-tool.js') }}"></script>
   <script src="{{ url_for('static', filename='js/organisation.js') }}"></script>
   {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/quarterly.js') }}"></script>
+  {# before pipeline-settings.js: it reads #not-loaded before that script sets the address to the tab it shows #}
+  <script src="{{ url_for('static', filename='js/reports-not-loaded.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pipeline-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='js/password-policy.js') }}"></script>
   <script src="{{ url_for('static', filename='js/code-integrity.js') }}"></script>
