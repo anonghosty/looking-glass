@@ -386,7 +386,9 @@ try:
     v = os.path.join(plat, ".venvs", "venv-1")
     os.makedirs(os.path.join(v, "bin"))
     os.makedirs(os.path.join(v, "lib", "python3", "site-packages"))
-    os.symlink(sys.executable, os.path.join(v, "bin", "python"))
+    # the interpreter a real installation links to: the system one (GitHub's runner Python lies under a folder every
+    # account may write, /opt/hostedtoolcache, which the start rightly refuses)
+    os.symlink("/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable, os.path.join(v, "bin", "python"))
     os.symlink("lib", os.path.join(v, "lib64"))
     # (a link inside the libraries that leads into data/ refuses the start: tests/check_venv_links.py)
     unlink(os.path.join(plat, ".venv"))

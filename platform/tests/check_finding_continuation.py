@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Test of the continuation link on a COPY (never live's data): the live shape and the architect's negative cases."""
-import json, os, sys, tempfile, types
+import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import findings as F
 
