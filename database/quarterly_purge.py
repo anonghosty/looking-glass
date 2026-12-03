@@ -15,6 +15,9 @@ never writes here, and this module never trusts the permit on its own:
     then keeps data/quarterly/purge_confirmed.json with "enabled": true; this module reads it read-only, like the
     permit, and refuses unless it says exactly that: missing, unreadable, malformed or "enabled" anything but true is
     refused ("the purge is not turned on in Settings → Quarterly").
+  * And a person confirms each quarter's purge on the SERVER, on the pipeline's own account (2026-11-30):
+    ./confirm_purge.sh <quarter> writes <DATA_DIR>/confirmed_purges/<quarter>.json with the SHA-256 of the permit as
+    shown. Without it, or when the permit changed since, the purge waits ("waits for confirmation on the server").
   * Nothing happens before the purge day, nor twice for one quarter (this pipeline's own record, below), nor when the
     permit is missing, is not VALID, was made after the purge day, or names a cutoff within 31 days of today.
   * Only report collections are touched: a name the pipeline itself loads reports into (report_names.valid: never
@@ -44,6 +47,7 @@ therefore only start the purge the rules already allow, on the day they allow it
 import contextlib
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -54,7 +58,8 @@ import report_names
 import worker_settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUN_LOCK = os.path.join(HERE, ".pipeline.lock")   # this folder's run lock (run.sh: flock -n for the whole run)
+# this folder's run lock (run.sh: flock -n for the whole run), in shared/ so the platform's units can see a run is busy
+RUN_LOCK = os.path.join(HERE, "shared", ".pipeline.lock")
 PLATFORM_LOCK = ".lock"           # in the platform's data/quarterly/: held while Looking Glass makes a quarterly report
 WAIT_REPORT = "Looking Glass is making a quarterly report now: the purge waits for the next run"
 KEEP_DAYS = 31                    # the last 31 days are always kept
@@ -64,7 +69,8 @@ CONFIRM_FILE = "purge_confirmed.json"   # in the platform's data/quarterly/: the
 NOT_ON = "the purge is not turned on in Settings → Quarterly"
 NO_PERMIT = "no purge permit from Looking Glass for this quarter (its report was not made, or was NOT VALID)"
 DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
-NOT_REPORTS = ("files_", "discovered_fields_", "lg_", "system.")
+# the pipeline's own collections: one list, report_names.RESERVED (files_, discovered_fields_, lg_), and MongoDB's own
+NOT_REPORTS = tuple(report_names.RESERVED) + ("system.",)
 
 
 # ------------------------------------------------------------------ the dates (the platform's quarterly.py has the
@@ -203,27 +209,89 @@ def is_purged(filename, before):
 
 
 # ------------------------------------------------------------------ the permit (read from the platform's data folder)
-def read_permit(platform_data_dir, quarter):
-    """The permit as written by the platform, or None. Read like Settings → Workers' requests: never through a
-    symbolic link, a plain file only, 64 KB at most (worker_settings.open_dir / read_request)."""
+def read_permit_raw(platform_data_dir, quarter):
+    """(bytes, permit dict or None) as written by the platform. Read like Settings → Workers' requests: never through
+    a symbolic link, a plain file only, 64 KB at most (worker_settings.open_dir / read_request)."""
     if not platform_data_dir or not re.fullmatch(r"\d{4}Q[1-4]", quarter):
-        return None
+        return b"", None
     try:
         top = worker_settings.open_dir(os.path.join(str(platform_data_dir), "quarterly"))
     except OSError:
-        return None
+        return b"", None
     try:
         try:
             qfd = worker_settings.open_dir(quarter, dir_fd=top)
         except OSError:
-            return None
+            return b"", None
         try:
-            _raw, permit = worker_settings.read_request(qfd, "purge_permit.json")
+            raw, permit = worker_settings.read_request(qfd, "purge_permit.json")
         finally:
             os.close(qfd)
     finally:
         os.close(top)
-    return permit or None
+    return raw, (permit or None)
+
+
+def read_permit(platform_data_dir, quarter):
+    """The permit as written by the platform, or None."""
+    return read_permit_raw(platform_data_dir, quarter)[1]
+
+
+# ------------------------------------------------------------------ the confirmation on the server (confirm_purge.sh)
+# The switch and the permit live in the platform's data folder, which the web service can write. So a purge also
+# waits for a person on the SERVER, on the pipeline's own account (2026-11-30): ./confirm_purge.sh <quarter> shows the
+# quarter, its purge day and cutoff and the permit, and writes <DATA_DIR>/confirmed_purges/<quarter>.json holding the
+# SHA-256 of the permit exactly as shown, in the pipeline's folder, which the web service cannot write. A permit
+# changed after its confirmation no longer matches, and the purge waits again.
+SERVER_CONFIRM_DIR = "confirmed_purges"
+
+
+def confirm_command(quarter):
+    return f"./confirm_purge.sh {quarter}"
+
+
+def server_confirmation(base_dir, quarter):
+    """The confirmation written on the server for this quarter, or None (never read through a symlink)."""
+    if not re.fullmatch(r"\d{4}Q[1-4]", str(quarter or "")):
+        return None
+    try:
+        cfd = worker_settings.open_dir(os.path.join(str(base_dir), SERVER_CONFIRM_DIR))
+    except OSError:
+        return None
+    try:
+        return worker_settings.read_request(cfd, f"{quarter}.json")[1] or None
+    finally:
+        os.close(cfd)
+
+
+def write_server_confirmation(base_dir, yq, permit_raw, by):
+    """Write the confirmation of quarter yq ((year, q)) for this permit (its bytes) in <base_dir>/confirmed_purges/,
+    owner-only, atomically. Only the server's own command (cli) calls it."""
+    import tempfile
+    name, d = quarter_name(*yq), dates(*yq)
+    cd = os.path.join(str(base_dir), SERVER_CONFIRM_DIR)
+    os.makedirs(cd, mode=0o700, exist_ok=True)
+    body = {"quarter": name, "cutoff": d["cutoff"].isoformat(), "purge_day": d["purge_day"].isoformat(),
+            "permit_sha256": hashlib.sha256(permit_raw or b"").hexdigest(), "by": str(by)[:120],
+            "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    fd, tmp = tempfile.mkstemp(dir=cd, prefix=".c.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(body, fh)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, os.path.join(cd, f"{name}.json"))
+    return body
+
+
+def check_server_confirmation(conf, quarter, d, permit_raw):
+    """"" when someone confirmed this quarter's purge on the server, for this very permit; else why not."""
+    if not conf:
+        return (f"{quarter}'s purge waits for confirmation on the server: on the pipeline's account run "
+                f"{confirm_command(quarter)}")
+    if conf.get("quarter") != quarter or conf.get("cutoff") != d["cutoff"].isoformat():
+        return f"the confirmation on the server is not for {quarter} with cutoff {d['cutoff']}: run {confirm_command(quarter)}"
+    if conf.get("permit_sha256") != hashlib.sha256(permit_raw or b"").hexdigest():
+        return f"the purge permit changed after it was confirmed on the server: run {confirm_command(quarter)} again"
+    return ""
 
 
 def read_confirmation(platform_data_dir):
@@ -323,8 +391,13 @@ def run(db, platform_data_dir, base_dir, log, today=None, now=None, run_lock=Non
             "purge_day": d["purge_day"].isoformat(), "cutoff": d["cutoff"].isoformat(), "keep_days": KEEP_DAYS}
     if quarter in done:
         return dict(base, outcome="already done", why=f"{quarter} was purged on {done[quarter].get('at', '')[:10]}")
+    permit_raw, permit = read_permit_raw(platform_data_dir, quarter)
     why = (check_confirmation(read_confirmation(platform_data_dir))
-           or check_permit(read_permit(platform_data_dir, quarter), quarter, d, today))
+           or check_permit(permit, quarter, d, today))
+    waits_on_server = False
+    if not why:
+        why = check_server_confirmation(server_confirmation(base_dir, quarter), quarter, d, permit_raw)
+        waits_on_server = bool(why)
     if why:
         # the wording only (what is deleted, and when, is decided above): the latest quarter whose purge day has passed
         # may have had nothing to purge at all (no report row dated before its cutoff: the reports start later), and
@@ -338,6 +411,8 @@ def run(db, platform_data_dir, base_dir, log, today=None, now=None, run_lock=Non
             why = f"{NO_PERMIT}; its rows are kept. Next: {next_purge_text(due)}"
         res = dict(base, outcome=outcome, why=why, next_quarter=quarter_name(*nxt),
                    next_purge_day=dates(*nxt)["purge_day"].isoformat())
+        if waits_on_server:                  # the platform may show the command; the outcome stays "refused"
+            res.update(waits_for_server=True, confirm=confirm_command(quarter))
         last = st.get("last") or {}
         if (last.get("quarter"), last.get("outcome"), last.get("why")) != (quarter, outcome, why):
             log.info("[PURGE] %s: not purged: %s", quarter, why)
@@ -408,3 +483,69 @@ def run_safely(make_db, platform_data_dir, base_dir, log, today=None):
         except OSError:
             pass
         return {}
+
+
+def cli(argv=None, today=None):
+    """./confirm_purge.sh               the quarter whose purge is due (or comes next) and whether it waits
+       ./confirm_purge.sh <quarter>     show it and confirm it (asks; --yes to skip the question)
+    A quarter can be confirmed once its permit is there and VALID, also before its purge day; nothing is deleted
+    here, the purge runs at the pipeline's next run on or after the purge day."""
+    import argparse
+    import getpass
+    ap =argparse.ArgumentParser(description="Confirm, on the server, the quarterly purge of the report rows before a "
+                                             "quarter's cutoff (Settings → Quarterly turns it on; this confirms it here).")
+    ap.add_argument("quarter", nargs="?")
+    ap.add_argument("--yes", action="store_true", help="confirm without asking")
+    a = ap.parse_args(argv)
+    env = worker_settings.read_env(os.path.join(HERE, ".env"))
+    base = os.path.realpath(os.path.expanduser(env.get("DATA_DIR") or HERE))
+    pdata = worker_settings.find_platform_data(HERE, env)
+    today = today or dt.datetime.now(dt.timezone.utc).date()
+    due = due_quarter(today)
+    choices = [q for q in ([due, next_quarter(*due)] if due else []) if q]
+    if not a.quarter:
+        for q in choices:
+            name, d = quarter_name(*q), dates(*q)
+            raw, permit = read_permit_raw(pdata, name)
+            why = check_permit(permit, name, d, max(today, d["purge_day"]))
+            conf = server_confirmation(base, name)
+            state = ("confirmed on the server" if conf and not check_server_confirmation(conf, name, d, raw)
+                     else f"cannot be confirmed: {why}" if why else f"waits: {confirm_command(name)}")
+            print(f"{name}  purge day {d['purge_day']}, rows dated before {d['cutoff']}: {state}")
+        print("Settings → Quarterly: " + ("the purge is on" if not check_confirmation(read_confirmation(pdata)) else NOT_ON))
+        return 0
+    try:
+        y, q = parse_quarter(a.quarter)
+    except ValueError as exc:
+        print(f"{worker_settings.clean(a.quarter, 20)!r}: {exc}")
+        return 1
+    if (y, q) not in choices:
+        print(f"{quarter_name(y, q)} is not the quarter due for a purge now (" + ", ".join(quarter_name(*c) for c in choices) + ")")
+        return 1
+    name, d = quarter_name(y, q), dates(y, q)
+    raw, permit = read_permit_raw(pdata, name)
+    why = check_permit(permit, name, d, max(today, d["purge_day"]))
+    if why:
+        print(f"{name} cannot be confirmed: {why}")
+        return 1
+    print(f"Quarterly purge {name}\n  purge day  {say_day(d['purge_day'])} (the pipeline's first run on or after it)\n"
+          f"  deletes    every report row dated before {say_day(d['cutoff'])} (the last {KEEP_DAYS} days are kept)\n"
+          f"  permit     made {worker_settings.clean(permit.get('generated_at'), 40)} by Looking Glass, report VALID\n"
+          f"  sha256     {hashlib.sha256(raw).hexdigest()}")
+    if not a.yes:
+        try:
+            if input("Confirm this purge? Type yes: ").strip().lower() != "yes":
+                print("Not confirmed.")
+                return 1
+        except EOFError:
+            print("Not confirmed.")
+            return 1
+    write_server_confirmation(base, (y, q), raw, getpass.getuser())
+    print(f"Confirmed. The purge of {name} runs at the pipeline's first run on or after {d['purge_day']}, while it is "
+          "on in Settings → Quarterly.")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cli())

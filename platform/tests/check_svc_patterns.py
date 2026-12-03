@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Patterns for the services reports (svc_patterns.py, services_intel.py, the services_kb.py pattern APIs).
 
 1. svc_patterns: products and versions read from responses (MikroTik, Cisco SSH, OpenSSH, brackets); templates mask
@@ -48,13 +48,14 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-BASE = PLAT                                    # the shipped pattern files are read from the copy's data/
+BASE = PLAT                                    # the shipped pattern files are read from the copy's reference/
 print("1. svc_patterns")
 tmp = tempfile.mkdtemp(prefix="lg_patterns_")
 try:
     os.makedirs(os.path.join(tmp, "data"))
+    os.makedirs(os.path.join(tmp, "reference"))
     for f in ("pattern_fields.json", "product_rules.json"):
-        shutil.copy(os.path.join(BASE, "data", f), os.path.join(tmp, "data", f))
+        shutil.copy(os.path.join(BASE, "reference", f), os.path.join(tmp, "reference", f))
     P = SP.Patterns(tmp)
     cases = [("220 FTP server (MikroTik 7.24.4) ready", "MikroTik RouterOS 7.24.4"), ("SSH-2.0-Cisco-1.25", "Cisco SSH 1.25"),
              ("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20", "OpenSSH 9.6p1"), ("RouterOS RB5009UG+S+ 7.24.2 (stable)", "MikroTik RouterOS 7.24.2"),

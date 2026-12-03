@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Slow requests are logged by route pattern only (slow_log.py), and the name index is rebuilt once when many requests
@@ -57,7 +57,7 @@ try:
     c = app.test_client()
     c.get("/fast")
     ok("a fast request leaves no line", not os.path.exists(path) or not open(path).read().strip())
-    c.get("/api/host/41.66.1.2?q=203.0.113.7&name=secret")
+    c.get("/api/host/192.0.2.2?q=203.0.113.7&name=secret")
     c.get("/api/fails")
     lines = [json.loads(x) for x in open(path)] if os.path.exists(path) else []
     raw = open(path).read() if os.path.exists(path) else ""
@@ -65,18 +65,18 @@ try:
     r = lines[0] if lines else {}
     ok("…with the route pattern, not the address", r.get("route") == "/api/host/<ip>", r.get("route"))
     ok("…no address, query text, value or name anywhere in the file",
-       not any(s in raw for s in ("41.66.1.2", "203.0.113.7", "secret", ANALYST)), raw[:200])
+       not any(s in raw for s in ("192.0.2.2", "203.0.113.7", "secret", ANALYST)), raw[:200])
     ok("…the role, method, time and requests running", r.get("role") == "analyst" and r.get("method") == "GET"
        and r.get("s", 0) >= 0.2 and r.get("running", 0) >= 1, str(r))
     ok("…and the answer's status", r.get("status") == 200 and (lines[1] if len(lines) > 1 else {}).get("status") == 503)
     ok("the file is private (mode 600)", oct(os.stat(path).st_mode & 0o777) == "0o600", oct(os.stat(path).st_mode & 0o777))
     print("Switched off and kept small")
     os.environ["SLOW_REQUEST_S"] = "0"
-    c.get("/api/host/1.2.3.4")
+    c.get("/api/host/192.0.2.34")
     ok("SLOW_REQUEST_S=0 records nothing", len(open(path).readlines()) == 2)
     os.environ["SLOW_REQUEST_S"] = "0.2"
     keep = slow_log.MAX_BYTES; slow_log.MAX_BYTES = 50
-    c.get("/api/host/1.2.3.4")
+    c.get("/api/host/192.0.2.34")
     slow_log.MAX_BYTES = keep
     ok("at its size limit the log moves to .1 and starts again", os.path.exists(path + ".1") and len(open(path).readlines()) == 1)
     s = slow_log.summary(path, 7)

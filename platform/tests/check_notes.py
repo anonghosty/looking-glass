@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Researchers' notes (notes.py) end to end, on a throwaway notes file (the real data/notes.json is never touched):
 a researcher adds a note, every card of that name carries it ("Notes shared by Researcher/TI: <full name>"), the PDF
 report prints it, only its author or an admin removes it, other roles cannot add or read.

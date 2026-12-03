@@ -37,6 +37,7 @@ def install(app, heavy_paths, who):
     sems = {}
     recent = collections.defaultdict(collections.deque)
     state = {"waited": 0, "refused_busy": 0, "refused_rate": 0, "per_user": per_user, "per_minute": per_minute}
+    app.extensions["lg_heavy_books"] = {"sems": sems, "recent": recent}     # the per-person books (the checks read them)
     heavy = tuple(heavy_paths)
 
     def refuse(msg, retry):
@@ -67,22 +68,35 @@ def install(app, heavy_paths, who):
                         recent.pop(k, None)
         if not per_user:
             return None
+        # one semaphore per person while any request of theirs holds it or waits for it: [semaphore, users]; let go
+        # when the last one is done, so only the people with a heavy request at work are kept
         with lock:
-            sem = sems.get(key)
-            if sem is None:
-                sem = sems[key] = threading.BoundedSemaphore(per_user)
+            slot = sems.get(key)
+            if slot is None:
+                slot = sems[key] = [threading.BoundedSemaphore(per_user), 0]
+            slot[1] += 1
+        sem = slot[0]
         if not sem.acquire(blocking=False):
             state["waited"] += 1
             if not sem.acquire(timeout=wait_s):
                 state["refused_busy"] += 1
+                _let_go(key, slot)
                 return refuse("Your other requests are still being worked on: wait for them, then try again.", 5)
-        g._heavy_sem = sem
+        g._heavy_sem = (key, slot)
         return None
+
+    def _let_go(key, slot):
+        with lock:
+            slot[1] -= 1
+            if slot[1] <= 0 and sems.get(key) is slot:
+                del sems[key]
 
     @app.teardown_request
     def _heavy_out(_exc=None):
-        sem = g.pop("_heavy_sem", None)
-        if sem is not None:
-            sem.release()
+        held = g.pop("_heavy_sem", None)
+        if held is not None:
+            key, slot = held
+            slot[0].release()
+            _let_go(key, slot)
 
     return state

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The sign-in pages, the gate in front of every request and the admin's account tools, in-process on made-up accounts
@@ -34,8 +34,9 @@ os.environ["VIEWER_NETWORKS"] = "192.0.2.0/24"
 os.environ.pop("ALLOW_INSECURE_REMOTE_LOGIN", None)
 # These checks test what each administrator route does with its input, not the step-up gate in front of it.
 # The gate (asking again with a passkey before high-value actions) is tested on its own in tests/check_stepup.py.
-os.environ["LG_STEPUP_TESTS_OFF"] = "1"
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
@@ -151,8 +152,8 @@ try:
     cAd, csrfAd, _ = client(ADMIN)
     r = cAd.get("/api/findings", headers=HD)
     ok("a work API: refused (403) with the reason", r.status_code == 403 and "Peace of mind" in r.json["error"])
-    ok("a work page: to the Overview", cAd.get("/findings", headers=HD).headers.get("Location", "").endswith("/?intro=1"))
-    ok("the map start page: to the Overview, never the map", cAd.get("/", headers=HD).headers.get("Location", "").endswith("/?intro=1"))
+    ok("a work page: to the Overview", __import__("urllib.parse").parse.urlsplit(cAd.get("/findings", headers=HD).headers.get("Location", "")).path == "/")
+    ok("the map: to the Overview, never the map", __import__("urllib.parse").parse.urlsplit(cAd.get("/network-communications", headers=HD).headers.get("Location", "")).path == "/")
     r = cAd.get("/api/svc/clock?all=1", headers=HD)
     ok("a complete list (?all=1) on a page it keeps: refused", r.status_code == 403 and "no exports" in r.json["error"])
     r = cAd.get("/api/me", headers=HD)
@@ -168,13 +169,15 @@ try:
     ok("management: the platforms send it to its portal", cM.get("/services", headers=HD).headers.get("Location", "").endswith("/management"))
     ok("…another page: 403", cM.get("/api/kb/names", headers=HD).status_code == 403)
     cV, _, _ = client(ADVISOR)
-    ok("advisor: the start page sends it to its portal", cV.get("/", headers=HD).headers.get("Location", "").endswith("/advisory"))
+    ok("advisor: the start page is its Overview (2026-12-02), the map sends it to its portal",
+       cV.get("/", headers=HD).status_code == 200 and cV.get("/network-communications", headers=HD).headers.get("Location", "").endswith("/advisory"))
     ok("…the platforms' data: 403", cV.get("/api/svc/stats", headers=HD).status_code == 403)
     cU, csrfU, _ = client(AUDITOR)
     ok("auditor: the platforms send it to the Audit portal", cU.get("/definitions", headers=HD).headers.get("Location", "").endswith("/audit"))
     ok("…another API: 403", cU.get("/api/kb/names", headers=HD).status_code == 403)
     cR, _, _ = client(RESEARCH)
-    ok("researcher: the start page sends it to Definitions", cR.get("/", headers=HD).headers.get("Location", "").endswith("/definitions"))
+    ok("researcher: the start page is its Overview (2026-12-02), the map sends it to Definitions",
+       cR.get("/", headers=HD).status_code == 200 and cR.get("/network-communications", headers=HD).headers.get("Location", "").endswith("/definitions"))
     ok("…the platforms' data: 403", cR.get("/api/svc/stats", headers=HD).status_code == 403)
     cW, _, _ = client(VIEWER)
     r = cW.get("/api/svc/hosts.csv", headers=HD)
@@ -414,7 +417,18 @@ try:
     ok("…sessions of accounts no longer active are ended on the way", not any(v["user"] == REVOKED for v in sessions.s.values()))
     act = lambda name, body, c=cAd, csrf=csrfAd: post_json(c, f"/api/admin/users/{name}", body, csrf)
     ok("a change without the CSRF token: 403", cAd.post(f"/api/admin/users/{ANALYST}", json={"action": "kick"}, headers=HD).status_code == 403)
-    ok("a change sent as a form: 403", cAd.post(f"/api/admin/users/{ANALYST}", data={"action": "kick"}, headers=dict(HD, **{"X-CSRF-Token": csrfAd})).status_code == 403)
+    # with the CSRF header, a form body is refused as the wrong kind of body before the route runs (415)
+    ok("a change sent as a form: 415", cAd.post(f"/api/admin/users/{ANALYST}", data={"action": "kick"}, headers=dict(HD, **{"X-CSRF-Token": csrfAd})).status_code == 415)
+    # a cross-site caller: a form body with no CSRF token, or a wrong one: refused, nothing runs (the analyst's sessions
+    # stay), and the answer names no account
+    _before = sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST)
+    for _label, _hdr in (("no CSRF token", HD), ("a wrong CSRF token", dict(HD, **{"X-CSRF-Token": "not-the-token"}))):
+        _r = cAd.post(f"/api/admin/users/{ANALYST}", data={"action": "kick"}, headers=_hdr)
+        _body = _r.get_data(as_text=True)
+        ok(f"a form change with {_label}: refused (403 or 415), nothing done, the answer names no account",
+           _r.status_code in (403, 415) and sorted(k for k, v in sessions.s.items() if v["user"] == ANALYST) == _before
+           and ANALYST not in _body and not any(e in ("user_kick", "kicked") for e, *_ in logged[-3:]),
+           (_r.status_code, _body[:200]))
     ok("a JSON list instead of an object: 400", act(ANALYST, ["kick"]).status_code == 400)
     ok("no such account: 404", act("cov-nobody", {"action": "kick"}).status_code == 404)
     ok("revoking your own account: 400", act(ADMIN, {"action": "revoke"}).status_code == 400)
@@ -530,7 +544,13 @@ try:
     ok("removing a role still in use: 400, named", "analyst" in rp({"roles": {"external": ["view"]}}).json.get("error", ""))
     cur = {k: v for k, v in roles.roles.items() if k != "admin"}
     r = rp({"roles": dict(cur, **{"cov-reader": ["view", "users", "bogus"]})})
-    ok("adding a role: saved without unknown or exclusive permissions", r.status_code == 200 and r.json["roles"]["cov-reader"] == ["view"])
+    # an exclusive permission ('users': administrators only) on a custom role is refused by the server, never dropped
+    # quietly (auth.EXCLUSIVE_PERMS; tests/check_settings_admin_only.py)
+    ok("adding a role with an exclusive permission ('users'): refused (400), naming it, nothing saved",
+       r.status_code == 400 and "users" in str((r.json or {}).get("error")) and "cov-reader" not in roles.roles,
+       (r.status_code, r.json))
+    r = rp({"roles": dict(cur, **{"cov-reader": ["view", "bogus"]})})
+    ok("adding a role: saved without unknown permissions", r.status_code == 200 and r.json["roles"]["cov-reader"] == ["view"])
     ok("…written down", any(e == "roles_changed" for e, *_ in logged))
 finally:
     users.path, users.mtime, users.data = saved["users"]

@@ -37,6 +37,10 @@
 #   deploy/caddy_front.sh status                    where it points, installed / newest version, automatic updates
 #   deploy/caddy_front.sh remove                    Looking Glass's Caddyfile and certificate copy (the package stays)
 set -Eeuo pipefail
+_pc="$(dirname "$(readlink -f "$0")")/pycache.sh"   # no compiled Python beside the code (deploy/pycache.sh)
+# shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
+if [ -f "$_pc" ]; then . "$_pc"
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 # never a silent stop (2026-11-26: adopt answered with nothing on a server): any step that fails says where and what
 # (said once, by the script itself: not again by each $( ) inside it)
 on_err() {
@@ -47,6 +51,7 @@ trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
 KEY_FP="65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
 KEY_URL="https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
 UPSTREAM_CONNS=6     # Caddy's connections to Looking Glass at once: below its 8 threads (see render)
+BODY_MAX=27MB        # just above the largest request body Looking Glass takes (26 000 000 bytes, insider.py BODY_LIMITS)
 REPO="https://dl.cloudsmith.io/public/caddy/stable/deb/debian"
 KEYRING="/usr/share/keyrings/caddy-stable-archive-keyring.gpg"
 LIST="/etc/apt/sources.list.d/caddy-stable.list"
@@ -160,12 +165,35 @@ while [ $# -gt 0 ]; do
 done
 die() { echo "caddy_front: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run it with sudo"; }
+# A file of the installation's data/ (the service's user may change it): read as that user, never as root, and never
+# through a link (the file itself, opened with O_NOFOLLOW; a folder on the way that is a link is refused too). Its
+# content goes to stdout. Refused (exit 1, said) when it is a link or not a plain file.
+read_data() {
+  local f="$1" o
+  case "$f" in "$project"/data/*) ;; *) cat -- "$f"; return ;; esac
+  local rel="${f#"$project"/}" part="$project"
+  local IFS=/
+  for seg in $rel; do part="$part/$seg"; [ -L "$part" ] && { echo "caddy_front: $part is a link: refused (data/ is read as it is, never through a link)" >&2; return 1; }; done
+  [ -f "$f" ] || { echo "caddy_front: $f is not a plain file" >&2; return 1; }
+  o="$(stat -c %U "$project")"
+  local py='import os,sys
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+import stat as S
+if not S.S_ISREG(os.fstat(fd).st_mode): sys.exit("not a plain file")
+with os.fdopen(fd,"rb") as fh: sys.stdout.buffer.write(fh.read(1<<20))'
+  if [ "$(id -u)" = 0 ] && [ -n "$o" ] && [ "$o" != root ]; then
+    runuser -u "$o" -- python3 -c "$py" "$f"
+  else
+    python3 -c "$py" "$f"
+  fi
+}
 # an internal installation's certificate: the first name it is for (a DNS name, else an IP address); Caddy offers it to
 # visitors that send no name (an address typed in) and checks Looking Glass behind it under that name
 cert_name() {
-  local f="${1:-$project/data/tls/cert.pem}" san
+  local f="${1:-$project/data/tls/cert.pem}" san pem
   [ -f "$f" ] || return 1
-  san="$(openssl x509 -in "$f" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')"
+  pem="$(read_data "$f")" || return 1
+  san="$(printf '%s\n' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')"
   # the name people use first (deploy/make_tls_cert.sh lists localhost and 127.0.0.1 first: only when nothing else)
   # (sed -n 1p reads to the end: head would close the pipe early, and under pipefail that can fail the whole function)
   { printf '%s\n' "$san" | sed -n 's/^DNS://p' | grep -vx 'localhost' || true
@@ -215,6 +243,11 @@ $MARK$tag
 
 $site {
 	tls $CERTS/cert.pem $CERTS/key.pem
+	# no request larger than Looking Glass itself takes: its largest is 26 MB (Trace, insider.py BODY_LIMITS), so a
+	# bigger body is refused here, before it reaches Looking Glass
+	request_body {
+		max_size $BODY_MAX
+	}
 	# no fingerprint: nothing in an answer names Caddy (anti-fingerprinting, like Looking Glass's own answers)
 	header {
 		-Server
@@ -228,7 +261,7 @@ $site {
 			# fewer connections to Looking Glass than its threads (gunicorn: 1 process, 8 threads), as a browser
 			# allowed itself before Caddy (6): more requests wait in Caddy, not on Looking Glass. Unbounded, a burst
 			# of a page's requests over HTTP/2 opened ~25 connections, and the ones not used at once each held a
-			# thread, so new connections went unanswered for minutes (2026-11-26, NCA CERT and lg-demo)
+			# thread, so new connections went unanswered for minutes (2026-11-26, two installations)
 			max_conns_per_host $UPSTREAM_CONNS
 			keepalive_idle_conns_per_host $UPSTREAM_CONNS
 		}
@@ -240,6 +273,10 @@ $site {
 			-Via
 			-Alt-Svc
 		}
+		# Looking Glass not answering (stopped, refused at its start, restarting): one generic line. The reason is in
+		# the journal and the administrators' bell, never on this public page (no file, path, version or unit name)
+		@down expression "{err.status_code} in [502, 503, 504]"
+		respond @down "Looking Glass is not running; the administrator has been told." 503
 		respond "{err.status_code} {err.status_text}" {err.status_code}
 	}
 }
@@ -250,8 +287,13 @@ copy_certs() {
   [ -f "$project/data/tls/cert.pem" ] && [ -f "$project/data/tls/key.pem" ] || die "no certificate in $project/data/tls (install it first: deploy/install_cert.py)"
   getent group caddy >/dev/null || die "the caddy group is missing (is Caddy installed?)"
   install -d -m 750 -o root -g caddy "$CERTS"
-  install -m 640 -o root -g caddy "$project/data/tls/cert.pem" "$CERTS/cert.pem"
-  install -m 640 -o root -g caddy "$project/data/tls/key.pem" "$CERTS/key.pem"
+  # read as the installation's user without following a link (read_data), then written by root from a private copy
+  local t f; t="$(mktemp -d)"; chmod 700 "$t"
+  for f in cert.pem key.pem; do
+    read_data "$project/data/tls/$f" > "$t/$f" || { rm -rf "$t"; die "data/tls/$f could not be read as a plain file (a link?): nothing copied"; }
+    install -m 640 -o root -g caddy "$t/$f" "$CERTS/$f"
+  done
+  rm -rf "$t"
   [ -n "$cab" ] && [ "$cab" != "$CERTS/ca-bundle.pem" ] && install -m 640 -o root -g caddy "$cab" "$CERTS/ca-bundle.pem"
   return 0
 }
@@ -495,12 +537,13 @@ adopt() {
   # the certificate: an internal installation makes its own when it has none; a public one needs its domain's
   if [ "$mode" = public ]; then
     [ -f "$project/data/tls/cert.pem" ] || die "a public installation needs a certificate for its domain first: manage/install_cert.sh (docs/INSTALLATION.md, B4a)"
-    iss="$(openssl x509 -in "$project/data/tls/cert.pem" -noout -issuer 2>/dev/null | sed 's/^issuer= *//')"
-    subj="$(openssl x509 -in "$project/data/tls/cert.pem" -noout -subject 2>/dev/null | sed 's/^subject= *//')"
+    local pem; pem="$(read_data "$project/data/tls/cert.pem")" || die "the certificate $project/data/tls/cert.pem could not be read as a plain file"
+    iss="$(printf '%s\n' "$pem" | openssl x509 -noout -issuer 2>/dev/null | sed 's/^issuer= *//')"
+    subj="$(printf '%s\n' "$pem" | openssl x509 -noout -subject 2>/dev/null | sed 's/^subject= *//')"
     if [ -n "$iss" ] && [ "$iss" = "$subj" ]; then
       die "a public installation needs a certificate for its domain, not a self-signed one: manage/install_cert.sh (docs/INSTALLATION.md, B4a)"
     fi
-    domain="$(openssl x509 -in "$project/data/tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed -n 's/^ *DNS://p' | head -1 | tr 'A-Z' 'a-z')"
+    domain="$(printf '%s\n' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed -n 's/^ *DNS://p' | head -1 | tr 'A-Z' 'a-z')"
     [ -n "$domain" ] || die "no domain name in the certificate $project/data/tls/cert.pem"
     internal=0
   else
@@ -561,7 +604,9 @@ EOF
   fi
   echo "== Looking Glass to 127.0.0.1:$bport (behind Caddy)"
   local tmp; tmp="$(mktemp)"
-  python3 "$project/deploy/service_unit.py" render --user "$owner" --project "$project" --bind "127.0.0.1:$bport" --out "$tmp" \
+  # rendered as the installation's user (service_unit.py refuses root, 2026-12-01); its text written to the file here
+  # (root's own temporary file), then installed by root below as before (staging 3: adopt stopped at this step)
+  as_owner python3 -X "$LG_PYX" "$project/deploy/service_unit.py" render --user "$owner" --project "$project" --bind "127.0.0.1:$bport" > "$tmp" \
     || { rm -f "$tmp"; rollback "the service file could not be written"; }
   # every step from here on is put back if it fails (review 2026-11-26: these three stopped with nothing put back)
   install -m 644 "$tmp" "$unit" || { rm -f "$tmp"; rollback "the service file could not be installed"; }
@@ -574,7 +619,7 @@ EOF
   [ "$up" = 1 ] || rollback "Looking Glass did not answer on 127.0.0.1:$bport (journalctl -u $svc)"
   echo "Looking Glass answers on 127.0.0.1:$bport"
   echo "== Caddy in front on port $pport"
-  # the checks only (tests on lg-test): a failure at the Caddy step on purpose, to prove everything is put back.
+  # the checks only (tests on a test system): a failure at the Caddy step on purpose, to prove everything is put back.
   # sudo clears the environment, so it is set only by someone who may run this as root anyway.
   [ "${LG_ADOPT_FAIL_STEP:-}" = caddy ] && rollback "a failure at the Caddy step on purpose (LG_ADOPT_FAIL_STEP, the checks)"
   # set up Caddy in its own process, then wait for it: bash ignores set -e (and the ERR trap) inside anything whose

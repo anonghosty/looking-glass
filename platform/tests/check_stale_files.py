@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Old code files on update (deploy/stale_files.py): code files a former release shipped and the new one no longer does
@@ -10,13 +10,14 @@ and a former top-level .py are moved, listed files stay, an unknown file in ever
 and is named, data/, .env*, .venv/.venvs, logs/, backups/, non-code folders and files this computer makes in the code
 folders stay even when unlisted, symbolic links are never followed or moved; a missing, empty, cut-short or unsafe list
 (.., absolute paths), and a tampered history list, move nothing; no history list (an older release) moves nothing and
-names every unlisted file; LG_KEEP_STALE=1 and --dry-run move nothing; the maintainer's working copy is left alone; the
+names every unlisted file; LG_KEEP_STALE=1 and --dry-run move nothing (the maintainer's working copy: tests/check_working_copy_checked.py); the
 output names each file. The release builder's history (from the published repository's git history) is checked on a
 small made-up repository. Also: the updater and the release builder use it, and both check lists run this check.
 No database, no network. Run: .venv/bin/python tests/check_stale_files.py
 """
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -69,12 +70,12 @@ STALE = ["old_module.py", "static/js/signin-look.js"]          # former Looking 
 HISTORY_ONLY = STALE + ["static/js/gone-long-ago.js", "tools/retired_tool.py"]   # shipped once; the last two not here
 # on neither list: someone's own files, one in every platform code folder; never moved, always named
 UNKNOWN = ["my_top.py", "static/js/mine.js", "static/css/mine.css", "templates/mine.html", "tests/check_mine.py",
-           "tools/mine.py", "deploy/mine.sh", "security_testing/mine.py"]
+           "tools/mine.py", "deploy/mine.sh", "security_testing/mine.py", "manage/my_own.sh", "static/img/mine.svg"]
 # unlisted, but never touched: outside the code folders, or made by this computer inside them
 PROTECTED = ["data/users.json", "data/tls/key.pem", ".env", ".env.before-install-1", ".venv/lib/site.py",
              ".venvs/venv-1/lib/mod.py", "logs/app.log", "backups/old/thing.py", "static/data/adm1/xx.json",
-             "manage/my_own.sh", "notes.txt", "deploy/looking-glass.service", "tools/discovery.json",
-             "tools/__pycache__/helper.cpython-312.pyc", "static/js/debug.log", "tools/.ruff_cache/cache.json",
+             "notes.txt", "deploy/looking-glass.service", "tools/discovery.json",
+             "static/js/debug.log", "tools/.ruff_cache/cache.json",   # compiled Python: tests/check_compiled_python.py
              "tests/data/sample.json", "deploy/server.pem", "templates/.env.local"]
 
 W = tempfile.mkdtemp(prefix="lg-stale-check-")
@@ -141,7 +142,7 @@ try:
     ok("the output names each moved file and where they went", all(f"  {s}" in r.stdout for s in STALE) and dest in r.stdout, r.stdout)
     ok("moved.log there lists them, and only them", sorted(ln.strip() for ln in open(os.path.join(dest, "moved.log")) if not ln.startswith("#")) == sorted(STALE))
     ok("a file on neither list in EVERY platform code folder (top-level .py, static/js, static/css, templates, tests, "
-       "tools, deploy, security_testing): never moved, its content unchanged, each named as left in place",
+       "tools, deploy, security_testing, manage, static/img): never moved, its content unchanged, each named as left in place",
        all(open(os.path.join(pf, *u.split("/"))).read() == f"content of {u}\n" for u in UNKNOWN)
        and all(f"Not part of Looking Glass, left in place: {u}" in r.stdout for u in UNKNOWN)
        and not any(os.path.lexists(os.path.join(dest, *u.split("/"))) for u in UNKNOWN), r.stdout)
@@ -200,8 +201,8 @@ try:
     refused_case("a list cut short (count does not match): refused", "\n".join(listed.splitlines()[:-3]) + "\n")
     refused_case("a listed file missing (the release not fully in place): refused",
                  setup=lambda root: os.remove(os.path.join(root, "auth.py")))
-    refused_case("the maintainer's working copy (tools/release_root): left alone", expect=0, word="maintainer",
-                 setup=lambda root: os.makedirs(os.path.join(root, "tools", "release_root")))
+    # the maintainer's working copy (tools/release_root) is checked like any installation, its own paths never
+    # listed or moved: tests/check_working_copy_checked.py
 
     def refuses(lines):
         d = os.path.join(W, "direct")
@@ -296,6 +297,57 @@ try:
            h0 == set() and "only" in src0 and hprev == {"old.py"} and "previous" in srcp, (h0, src0, hprev, srcp))
 finally:
     shutil.rmtree(W, ignore_errors=True)
+
+
+print("\nWhat the pipeline and the platform make at run time at the top of their folder is named (TOP_NAMED)")
+# 2026-12-02, on a test installation: the code check's first run said "unknown database/quarantine/mail_auth/<id>/"
+# (mail_auth.py holds mail back there): NOT CLEAN, and on live a post-deploy check could roll the update back
+Q = tempfile.mkdtemp(prefix="lg-stale-quarantine-")
+try:
+    put(Q, "shadowserver_pipeline.py", "x = 1\n")
+    put(Q, "quarantine/mail_auth/71e1e32408943a2b5f6d/meta.json", "{}\n")
+    put(Q, "quarantine/mail_auth/71e1e32408943a2b5f6d/message.eml", "From: someone@example.org\n")
+    put(Q, "quarantine/mail_auth/released/0a0a0a0a0a0a0a0a0a0a/meta.json", "{}\n")
+    put(Q, "quarantine/mail_auth/purged/0b0b0b0b0b0b0b0b0b0b/meta.json", "{}\n")
+    put(Q, "retention_removed.jsonl", "{}\n")
+    put(Q, ".pipeline_state.sqlite", "")
+    put(Q, ".pipeline_state.sqlite-wal", "")
+    put(Q, ".pipeline_state.sqlite-shm", "")
+    got = SF.unlisted_entries(Q, "database", {"shadowserver_pipeline.py"}, wc=False)
+    ok("database/quarantine/mail_auth/<id>/ (a held-back mail), its released/ and purged/, retention_removed.jsonl and "
+       "the state's -wal/-shm: the code check's first run is clean (nothing unknown)", got == [],
+       [(x["rel"], x["why"]) for x in got][:8])
+finally:
+    shutil.rmtree(Q, ignore_errors=True)
+
+# the folder itself only: NAME / "x", Path(NAME) / "x", os.path.join(NAME, "x"); never some_call(NAME) / "x" (that is
+# below the top, e.g. mail_auth.quarantine_root(base) / "purged")
+_B = r"(?:base_dir|base|BASE_DIR|BASE|HERE|ROOT|PROJECT_DIR|project_dir|project|PLATFORM|PLAT)"
+TOPRX = re.compile(rf"""(?:(?:\bPath\(\s*{_B}\s*\)|(?<![\w(.]){_B})\s*/\s*
+                       |os\.path\.join\(\s*{_B}\s*,\s*)
+                       ["']([A-Za-z_.][A-Za-z0-9_.-]*)["']""", re.X)
+TOP = os.path.dirname(HERE)
+made, unnamed = [], []
+for part in ("platform", "database"):
+    pdir = os.path.join(TOP, part)
+    if not os.path.isdir(pdir):
+        continue
+    for sub in ("", "deploy", "manage", "tools", "security_testing", "bin"):
+        for f in sorted(glob.glob(os.path.join(pdir, sub, "*.py"))):
+            for i, ln in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
+                for name in TOPRX.findall(ln):
+                    if name == "..":
+                        continue
+                    made.append(name)
+                    known = (any(name in SF.TOP_NAMED[p] for p in SF.TOP_NAMED) or SF.kept(name)
+                             or os.path.exists(os.path.join(os.path.dirname(f), name))        # a shipped file beside it
+                             or any(os.path.exists(os.path.join(TOP, p, name)) for p in ("platform", "database")))
+                    if not known:
+                        unnamed.append(f"{os.path.relpath(f, TOP)}:{i}: {name}")
+ok("every folder and file the code makes at the top of the platform's or the pipeline's folder (base / \"x\", "
+   "os.path.join(base, \"x\")) is named in TOP_NAMED, kept, or shipped (so the code check never calls it unknown)",
+   not unnamed and len(made) >= 20, unnamed[:12] or len(made))
+print(f"   ({len(set(made))} names the code makes or reads at the top: {', '.join(sorted(set(made)))})")
 
 
 def first(*cands):

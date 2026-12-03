@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Whole-codebase audit 2026-11-27, batch 02 (attack_map, audit_chain, audit_checkpoint, audit_portal, audit_proof,
@@ -45,7 +45,6 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 os.environ.setdefault("ACCESS_MODE", "private")
-os.environ["LG_STEPUP_TESTS_OFF"] = "1"
 
 checks, fails = 0, []
 
@@ -284,6 +283,8 @@ ok("…with a handful of account look-ups, not two per entry", Users.calls <= 5,
 # ------------------------------------------------------------------ 2-2 and 2-1: the platform itself
 print("2-2: names that are no account are never written down")
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 from werkzeug.security import generate_password_hash  # noqa: E402
 AU = A.AUTH
 users, sessions, throttle, audit, setup = AU["users"], AU["sessions"], AU["throttle"], AU["audit"], AU["setup"]

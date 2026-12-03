@@ -34,6 +34,8 @@ from flask import g, jsonify, request
 
 import beacon_decode
 import finding_rules
+import reqjson
+import findings          # storable(): what can be written to findings.json and the code book
 
 MIN_HOSTS = 5
 MAX_RECORDS = 500                      # records listed for an analyst (the counts cover all of them)
@@ -179,8 +181,16 @@ class BeaconFindings:
         """Every record of the days in memory behind a selection (the analyst selection is made of exactly these)."""
         return [e for d in self.ctx["store"].days.values() for e in d.events if matches(e, sel)]
 
-    def scan(self, sel, want_records):
-        """(records, hosts, reports, days, [record views]) for a selection over the days in memory."""
+    def scan(self, sel, want_records, budget=None):
+        """(records, hosts, reports, days, [record views]) for a selection over the days in memory. Decoding is charged
+        to `budget` (beacon_decode.Budget), else to the one the caller passed in (beacon_decode.using), else to a new
+        index budget: once it is spent, the records not decoded before are not counted in this scan (budget.skipped
+        says how many request lines)."""
+        budget = budget or beacon_decode.passed_budget() or beacon_decode.Budget.for_index("beacon finding")
+        with beacon_decode.using(budget):
+            return self._scan(sel, want_records)
+
+    def _scan(self, sel, want_records):
         labels = self.ctx["labels"]()
         n, hosts, reps, days, rows = 0, set(), set(), set(), []
         for d in self.ctx["store"].days.values():
@@ -204,7 +214,9 @@ class BeaconFindings:
         """full: the viewer sees hosts (the selection is never held back for them); records: list the records too
         (only ever for such a viewer)."""
         records = full if records is None else (records and full)
-        n, hosts, reps, days, rows = self.scan(sel, records)
+        budget = beacon_decode.Budget.for_index("beacon finding")
+        with beacon_decode.using(budget):
+            n, hosts, reps, days, rows = self.scan(sel, records)
         devices = len(hosts)
         held = not full and max(devices, (at_create or {}).get("devices", 0)) < MIN_HOSTS
         shown = {p: sel[p] for p in PARTS if p in sel and not held}
@@ -215,6 +227,11 @@ class BeaconFindings:
                "day_count": len(days),
                "said": describe(sel, held)[0].upper() + describe(sel, held)[1:],
                "contradicts": bool(sel.get("os_family") and beacon_decode.contradicts(sel["name"], sel["os_family"]) and not held)}
+        if budget.skipped:
+            # the scan's decoding time ran out: the counts leave those request lines out until a later look
+            out["decoding_skipped"] = budget.skipped
+            out["skipped_note"] = (f"Decoding skipped (busy) for {budget.skipped:,} request line"
+                                   f"{'s' if budget.skipped != 1 else ''}: the counts leave them out; open it again later.")
         if records:
             out["records_list"] = rows
             out["more"] = max(0, n - len(rows))
@@ -296,7 +313,11 @@ def install(app, ctx):
             hit = _VISIBLE.get(code)
             if hit and hit[0] == mark and now - hit[1] < VISIBLE_SECONDS:
                 return hit[2]
-        seen = len(bf.scan(sel, False)[1]) >= MIN_HOSTS
+        budget = beacon_decode.Budget.for_index("beacon code")
+        with beacon_decode.using(budget):
+            seen = len(bf.scan(sel, False)[1]) >= MIN_HOSTS
+        if budget.skipped:
+            return seen                            # counted without every record: not kept, counted again next time
         with _VLOCK:
             if len(_VISIBLE) >= 5000:
                 _VISIBLE.clear()
@@ -315,6 +336,8 @@ def install(app, ctx):
         sel = selection(request.args)
         if not sel["name"] or not book:
             return jsonify(error="Name the infection the beacons are filed under."), 400
+        if not findings.storable(list(sel.values())):          # written to the code book (beacon_code)
+            return jsonify(error=findings.UNSTORABLE), 400
         n, hosts, _, _, _ = bf.scan(sel, False)
         if not ctx["sees_hosts"]() and len(hosts) < MIN_HOSTS:
             # the same answer as no record at all (security review of 5b232a7): a guess learns nothing
@@ -335,16 +358,20 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         sel = selection(b)
         if not sel["name"]:
             return jsonify(error="Name the infection the beacons are filed under."), 400
+        # the title, comment and selection are written to findings.json and the code book: text that cannot be
+        # written as UTF-8 (a lone surrogate) is refused here, before anything is made
+        if not findings.storable(list(sel.values()), b.get("title"), b.get("comment"), b.get("to")):
+            return jsonify(error=findings.UNSTORABLE), 400
         kind = b.get("kind") if b.get("kind") in ("analyst", "management") else None
         if not kind:
             return jsonify(error="Send it to an analyst or to a manager."), 400
         to, err = f.recipient(kind, b.get("to"))
         if not to:
-            return jsonify(error=err), 400
+            return jsonify(error=err), getattr(f, "refusal_code", lambda e: 400)(err)
         full = ctx["sees_hosts"]()
         n, hosts, reps, days, _ = bf.scan(sel, False)
         if not full and len(hosts) < MIN_HOSTS:
@@ -363,10 +390,16 @@ def install(app, ctx):
                            f"serious look: what the devices are, and whether the records are filed under the right name.")
         user, role = me()
         book = ctx.get("book")                         # its beacon code, as for a note's (what the Findings page shows)
-        bcode = beacon_code(book, sel, display_of(ctx, sel["name"])) if book is not None else ""
-        item = f.create({"id": None, "text": text, "codes": []}, "infections", sel["name"], title, user, role, to, kind,
-                        extra={"beacon": sel, "beacon_code": bcode,
-                               "beacon_at_create": {"records": n, "devices": len(hosts), "at": round(time.time(), 3)}})
+        # the recipient checked again under the findings' hand-over lock (Peace of mind is switched under it too), and the
+        # finding written under it: nothing is sent to a person who stepped out while the days were scanned
+        with findings.handover(f):
+            to, err = f.recipient(kind, b.get("to"))
+            if not to:
+                return jsonify(error=err), getattr(f, "refusal_code", lambda e: 400)(err)
+            bcode = beacon_code(book, sel, display_of(ctx, sel["name"])) if book is not None else ""
+            item = f.create({"id": None, "text": text, "codes": []}, "infections", sel["name"], title, user, role, to, kind,
+                            extra={"beacon": sel, "beacon_code": bcode,
+                                   "beacon_at_create": {"records": n, "devices": len(hosts), "at": round(time.time(), 3)}})
         ctx["audit"].add("finding_created", user=user, target=f"#{item['id']} {sel['name']}",
                          detail=f"decoded beacons · to {to} · " + item["title"][:120])
         attach_selection(item["id"])

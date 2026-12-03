@@ -265,7 +265,8 @@ class Chain:
         self.head_path = os.path.join(os.path.dirname(path), "audit.head")
         self.retention_days = int(_env_num("AUDIT_RETENTION_DAYS", 400))
         self.rotate_bytes = int(_env_num("AUDIT_ROTATE_MB", 5) * 1_000_000)
-        self._cache = {}                      # archive name -> (mtime, lines)
+        self._cache = {}                      # archive name -> (mtime, lines), the newest AUDIT_CACHE_ARCHIVES (_keep)
+        self.cache_archives = int(_env_num("AUDIT_CACHE_ARCHIVES", 60))
         self._adopt_old_copy()
         self.last, self.count = self._load_head()
 
@@ -281,13 +282,26 @@ class Chain:
                 return c[1]
             with gzip.open(p, "rt", encoding="utf-8") as f:
                 lines = [ln.rstrip("\n") for ln in f if ln.strip()]
-            self._cache[p] = (m, lines)
+            self._keep(p, m, lines)
             return lines
         try:
             with open(p, encoding="utf-8") as f:
                 return [ln.rstrip("\n") for ln in f if ln.strip()]
         except OSError:
             return []
+
+    def _keep(self, p, m, lines):
+        """An archive's lines kept in memory: at most AUDIT_CACHE_ARCHIVES archives, the newest ones (archive names
+        sort by time), so reading every archive in order keeps the same newest ones each time; an older one is read
+        from its file again. Archives no longer on disk are let go."""
+        cap = self.cache_archives
+        if cap <= 0:
+            return
+        for gone in [k for k in self._cache if not os.path.exists(k)]:
+            self._cache.pop(gone, None)
+        self._cache[p] = (m, lines)
+        while len(self._cache) > cap:
+            self._cache.pop(min(self._cache, key=os.path.basename), None)
 
     def lines(self):
         """Every line kept, oldest first: the archives, then the current file."""
@@ -323,7 +337,7 @@ class Chain:
         base, n = dst[:-len(".log.gz")], 1
         while True:
             try:
-                fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fd = os.open(dst, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
                 break
             except FileExistsError:
                 if not counter:               # adopting audit.log.1: someone else did it already
@@ -380,7 +394,7 @@ class Chain:
         """Add one record (a dict) as a chained line, under a lock shared by every process; returns the line.
         Archives the retention removed since the last write are recorded first, each as its own chained entry."""
         import fcntl
-        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             if os.path.exists(self.path) and os.path.getsize(self.path) > self.rotate_bytes:
@@ -409,7 +423,7 @@ class Chain:
         setting in force at that time, and an auditor sees every change of the setting, also a lowering that would
         let the retention remove recent entries. Returns the entry written, or None."""
         import fcntl
-        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             hist = retention_history(self.lines())
@@ -430,7 +444,7 @@ class Chain:
         last = self._tail()
         rec = dict(rec, prev=sha(last) if last else (self.removed()[-1]["last_hash"] if self.removed() else ZERO))
         line = json.dumps(rec, ensure_ascii=False)
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(self.path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line + "\n")
         try:
@@ -454,14 +468,14 @@ class Chain:
     def _set_recorded_count(self, n):
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
         tmp = os.path.join(self.dir, "removed.recorded.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(str(n))
         os.replace(tmp, os.path.join(self.dir, "removed.recorded"))
 
     def _write_head(self):
         tmp = self.head_path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump({"head": self.last, "entries": self.count, "at": round(time.time(), 3)}, f)
         os.replace(tmp, self.head_path)
@@ -492,7 +506,7 @@ class Chain:
                 oldest = _rec(lines[0]).get("t") if lines else None
                 note = {"archive": os.path.basename(p), "entries": len(lines), "last_hash": sha(lines[-1]) if lines else ZERO,
                         "oldest": oldest, "newest": newest, "removed_at": round(now, 3), "retention_days": self.retention_days}
-                fd = os.open(os.path.join(self.dir, "removed.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                fd = os.open(os.path.join(self.dir, "removed.jsonl"), os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND, 0o600)
                 with os.fdopen(fd, "a", encoding="utf-8") as f:
                     f.write(json.dumps(note) + "\n")
                 os.remove(p)
@@ -523,7 +537,7 @@ class Chain:
         or None when there is nothing to seal or it is sealed already. From then on, changing any of them is detected;
         nothing can prove they were unchanged before the seal, and the evidence says so."""
         import fcntl
-        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             if os.path.exists(self.seal_path):
@@ -533,7 +547,7 @@ class Chain:
                 return None
             ts = [_rec(ln).get("t") for ln in (pre[0], pre[-1])]
             s = {"entries": len(pre), "sha256": sha("\n".join(pre)), "first": ts[0], "last": ts[1], "sealed_at": round(time.time(), 3)}
-            fd = os.open(self.seal_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(self.seal_path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
                 json.dump(s, f)
             return s
@@ -556,7 +570,7 @@ class Chain:
         before_chain, first/last time, break, head, head_entry, seal, removals, the retention history, and so on."""
         import fcntl
         import audit_verifier
-        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             r = audit_verifier.check(os.path.dirname(self.path), gap_days=int(_env_num("AUDIT_GAP_DAYS", 30)))
@@ -567,7 +581,7 @@ class Chain:
                 "retention_history": r["retention_history"], "entries": r["kept"], "chained": r["chained"],
                 "before_chain": r["before_chain"], "first": r["first"], "last": r["last"], "break": r["break"],
                 "head": r["head"], "head_entry": r["head_entry"], "removed_entries": r["removed_by_retention"],
-                "checkpoints": r.get("checkpoints"),
+                "checkpoints": r.get("checkpoints"), "warnings": r.get("warnings") or [],
                 "head_file": r["head_file"] != "missing", "archives": r["archives"],
                 "removed_archives": len(self.removed()), "retention_days": self.retention_days,
                 "rotate_mb": round(self.rotate_bytes / 1_000_000, 1)}

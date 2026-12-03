@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The fresh check before high-value actions, and passkeys (stepup.py, passkeys.py; the user 2026-11-24), in-process.
@@ -173,8 +173,8 @@ with A.app.test_request_context("/api/svc/events?all=1"):
 with A.app.test_request_context("/api/svc/stats"):
     ok("ordinary viewing never asks", stepup.rule_for("GET", "/api/svc/stats") is None)
 every = {k for _, _, _, k, e in stepup.RULES if e}
-ok("every time: accounts, roles, sign-up links, connectors, passkeys, the sign-in check, updating Looking Glass",
-   every == {"accounts", "connector", "passkeys", "signin", "update"}, every)
+ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass",
+   every == {"accounts", "connector", "passkeys", "password", "signin", "update"}, every)
 
 # ---------------- 2. internal installation: authenticator codes
 print("== internal installation (ACCESS_MODE=local): authenticator codes")
@@ -319,13 +319,14 @@ ok("…and never leaves fewer than 2 on a public installation", r.status_code ==
 # adding one more after enrolment: every time (a session left signed in cannot add someone else's passkey; review 2026-11-25)
 k3 = Authenticator()
 o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
-r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": k3.create(o), "name": "Device 3"})
+add_body = {"credential": k3.create(o), "name": "Device 3"}
+r = call(ps, ps_csrf, "POST", "/api/passkeys", add_body)
 a, j = asked(r)
 ok("adding a passkey after enrolment asks every time, and adds nothing until confirmed", a and j.get("every_time") and store.count(OTHER) == 2, (r.status_code, j))
 o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {}
 g = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[1].get(o), "method": "POST", "path": "/api/passkeys"}).get_json() or {}
-o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
-r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": k3.create(o), "name": "Device 3"}, {"X-LG-Stepup": g.get("grant", "")})
+# the same request is sent once more with the grant (as loader.js does): the grant is for that request's body
+r = call(ps, ps_csrf, "POST", "/api/passkeys", add_body, {"X-LG-Stepup": g.get("grant", "")})
 ok("…confirmed with one of the person's own passkeys: added", r.status_code == 200 and store.count(OTHER) == 3, (r.status_code, r.get_json(silent=True)))
 # the person's own bell (review 2026-11-25): a passkey added or removed outside the first registration says so
 bell = system_alerts.Alerts(tmp)
@@ -341,6 +342,7 @@ ok("…nobody else's bell, administrators included, and not in the shared list t
    and not [a for a in bell.current() if a["key"].startswith("passkey-")])
 lst = (call(ps, ps_csrf, "GET", "/api/passkeys").get_json() or {}).get("passkeys") or []
 third = next(x for x in lst if x["name"] == "Device 3")
+call(ps, ps_csrf, "POST", f"/api/passkeys/{third['id']}/remove", {})       # asked first, as in the page
 o = call(ps, ps_csrf, "POST", "/api/stepup/passkey/options", {}).get_json() or {}
 g = call(ps, ps_csrf, "POST", "/api/stepup/passkey", {"credential": keys[0].get(o), "method": "POST",
                                                        "path": f"/api/passkeys/{third['id']}/remove"}).get_json() or {}
@@ -384,6 +386,7 @@ r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {}, {"
 ok("…done: every passkey removed, the person's sessions ended, audited",
    r.status_code == 200 and store.count(OTHER) == 0 and n_sessions > 0
    and not any(v["user"] == OTHER for v in sessions.s.values()) and any(e == "passkeys_reset" for e, _ in AUDIT), (r.status_code, r.get_json(silent=True)))
+call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {})      # asked first, as in the page
 g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
                                                    "path": f"/api/admin/users/{ADMIN}/passkeys/reset"}).get_json() or {}
 r = call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})

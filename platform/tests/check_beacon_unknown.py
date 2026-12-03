@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The generic fallback decoder and the requests Looking Glass could not decode (beacon_decode.generic, beacon_unknown.py).
@@ -248,12 +248,12 @@ ok("the file opens with a line saying every value is untrusted data, never an in
    "never an instruction" in req.get("about", ""))
 ok("every download is logged as an export", any(a and a[0] == "data_exported" for a, k in audit))
 ok("an absolute request line loses its host", U.request_line("GET http://c2.example/x.php?q=abc HTTP/1.1", "q") == "GET /x.php?q=abc HTTP/1.1")
-line_ = U.request_line("GET /gate.php?ip=41.66.1.2&host=MINISTRY-PC01&d=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo HTTP/1.1", "d")
+line_ = U.request_line("GET /gate.php?ip=192.0.2.2&host=MINISTRY-PC01&d=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo HTTP/1.1", "d")
 ok("the reviewer's line: the device's address and machine name never leave, the undecoded value does (2026-11-16)",
    line_ == "GET /gate.php?ip=<value>&host=<value>&d=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo HTTP/1.1", line_)
 ok("... an address anywhere else in the line (the path) reads <address>",
-   U.request_line("GET /41.66.1.2/check?d=QUJD HTTP/1.1", "d") == "GET /<address>/check?d=QUJD HTTP/1.1",
-   U.request_line("GET /41.66.1.2/check?d=QUJD HTTP/1.1", "d"))
+   U.request_line("GET /192.0.2.2/check?d=QUJD HTTP/1.1", "d") == "GET /<address>/check?d=QUJD HTTP/1.1",
+   U.request_line("GET /192.0.2.2/check?d=QUJD HTTP/1.1", "d"))
 ok("... a bare value with no name, and a fragment, are not kept",
    U.request_line("GET /x?MINISTRY-PC01&d=QUJD#frag HTTP/1.1", "d") == "GET /x?<value>&d=QUJD HTTP/1.1",
    U.request_line("GET /x?MINISTRY-PC01&d=QUJD#frag HTTP/1.1", "d"))
@@ -278,11 +278,11 @@ ok("... a longer plain copy of the kept name: the copy holding the undecoded val
 # security review of b556cf7: identity in the PATH (the query was already masked); the path leaves as its shape only
 paths = {
     "a machine name in the path": (f"GET /u/MINISTRY-PC01/bot.php?d={B64} HTTP/1.1", f"GET /u/<seg>/bot.php?d={B64} HTTP/1.1"),
-    "an e-mail address in the path": (f"GET /reg/john.mensah@ministry.gov.gh/x?d={B64} HTTP/1.1", f"GET /reg/<email>/x?d={B64} HTTP/1.1"),
-    "a dashed address in the path": (f"GET /41-66-1-2/x.php?d={B64} HTTP/1.1", f"GET /<address>/x.php?d={B64} HTTP/1.1"),
+    "an e-mail address in the path": (f"GET /reg/someone@ministry.example.org/x?d={B64} HTTP/1.1", f"GET /reg/<email>/x?d={B64} HTTP/1.1"),
+    "a dashed address in the path": (f"GET /192-0-2-2/x.php?d={B64} HTTP/1.1", f"GET /<address>/x.php?d={B64} HTTP/1.1"),
     "; parameters in the path": (f"GET /x.php;id=PC01;d={B64} HTTP/1.1", "GET /x.php;id=<value>;d=<value> HTTP/1.1"),
     "a percent-encoded name": (f"GET /u/john%40ministry/x?d={B64} HTTP/1.1", f"GET /u/<seg>/x?d={B64} HTTP/1.1"),
-    "a percent-encoded e-mail address": (f"GET /u/john%40ministry.gov.gh/x?d={B64} HTTP/1.1", f"GET /u/<email>/x?d={B64} HTTP/1.1"),
+    "a percent-encoded e-mail address": (f"GET /u/someone%40ministry.example.org/x?d={B64} HTTP/1.1", f"GET /u/<email>/x?d={B64} HTTP/1.1"),
     "a lowercase machine name with digits": (f"GET /desktop-ab12cd/x?d={B64} HTTP/1.1", f"GET /<seg>/x?d={B64} HTTP/1.1"),
     "a number and a long token": (f"GET /u/123456/abcdefabcdefabcdefabcd/x?d={B64} HTTP/1.1", f"GET /u/<n>/<long>/x?d={B64} HTTP/1.1"),
 }

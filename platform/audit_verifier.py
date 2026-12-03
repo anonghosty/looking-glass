@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Independent check of a Looking Glass audit log: Python 3.8 or newer, standard library only.
@@ -187,11 +187,19 @@ def signature(path, namespace, keys):
             for k in keys:
                 f.write(f'looking-glass namespaces="{namespace}" {k}\n')
         with open(path, "rb") as data:
-            r = subprocess.run([kg, "-Y", "verify", "-f", allowed, "-I", "looking-glass", "-n", namespace, "-s", path + ".sig"],
-                               stdin=data, capture_output=True, timeout=60)
+            try:
+                r = subprocess.run([kg, "-Y", "verify", "-f", allowed, "-I", "looking-glass", "-n", namespace, "-s",
+                                    path + ".sig"], stdin=data, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError) as e:
+                # ssh-keygen is there but could not be run here (a sandbox that allows no new process, a time-out):
+                # the signature is said to be not checked, a warning, never "valid" and never a crash of the check
+                return f"not checked (ssh-keygen could not be run: {type(e).__name__})"
         return "valid" if r.returncode == 0 else "INVALID"
     finally:
-        os.remove(allowed)
+        try:
+            os.remove(allowed)
+        except OSError:
+            pass                                    # a temporary file in the temporary folder: cleared with it
 
 
 def check_checkpoints(folder, hashes, gone, lines, extra_keys):
@@ -206,7 +214,8 @@ def check_checkpoints(folder, hashes, gone, lines, extra_keys):
     given = extra_keys is not None
     keys = list(extra_keys) if given else _keys_in(lines)
     out = {"folder": folder, "count": 0, "matched": 0, "older_than_kept": 0, "signatures": {}, "latest": None, "problems": [],
-           "keys": len(set(keys)), "trusted": "the key given with --key only" if given else "the keys recorded in the log"}
+           "warnings": [], "keys": len(set(keys)),
+           "trusted": "the key given with --key only" if given else "the keys recorded in the log"}
     paths = sorted(glob.glob(os.path.join(folder, "checkpoint-*.json"))) if os.path.isdir(folder) else []
     for p in paths:
         name = os.path.basename(p)
@@ -221,6 +230,14 @@ def check_checkpoints(folder, hashes, gone, lines, extra_keys):
         if sig == "INVALID":
             out["problems"].append({"entry": n, "t": ck.get("made"), "what": f"checkpoint {name}: its signature does not match "
                                     + ("the key given with --key" if given else "any signing key recorded in the log")})
+        elif sig == "no signature":
+            # its head is still compared below, but nothing shows who made it: anyone who can write the folder can
+            # write such a file
+            out["warnings"].append({"entry": n, "t": ck.get("made"), "what": f"checkpoint {name} is NOT signed (no .sig): "
+                                    "it shows nothing about who made it"})
+        elif sig.startswith("not checked"):
+            out["warnings"].append({"entry": n, "t": ck.get("made"), "what": f"checkpoint {name}: its signature was "
+                                    f"{sig}"})
         if n <= gone:
             out["older_than_kept"] += 1               # its entry went with the retention: nothing left to compare
         elif n - gone > len(hashes):
@@ -496,6 +513,8 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     if cp["problems"] and not brk:
         brk = cp["problems"][0]
         out.update(ok=False, **{"break": brk})
+    # what does not break the chain but should be looked at (an unsigned checkpoint): said, never left out
+    out["warnings"] = [w["what"] for w in cp.get("warnings", [])]
 
     if earlier:
         h, n = earlier
@@ -506,6 +525,9 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
                 try:
                     rec = json.loads(lines[i])
                     found["t"] = rec.get("t") if isinstance(rec, dict) else None
+                    # an entry queued by the update helper: its own time, and when the service recorded it
+                    if isinstance(rec, dict) and rec.get("via") == "update queue":
+                        found["recorded"], found["via"] = rec.get("appended_at"), "update queue"
                 except ValueError:
                     pass
                 break
@@ -603,6 +625,8 @@ def main():
             print(f"                    latest: entry {cp['latest']['entry']}, made {when(cp['latest'].get('made'))}")
         for p in cp["problems"]:
             print(f"  ATTENTION         {p['what']}")
+    for w in r.get("warnings", []):
+        print(f"  WARNING           {w}")
     if r["ok"]:
         print("  chain             WHOLE: no entry was changed, inserted or removed, and nothing was cut from the end")
     else:

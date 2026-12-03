@@ -71,7 +71,16 @@ import counting_keys as _ck  # noqa: E402  (one rule for regions and networks on
 import filesig  # noqa: E402
 from shares import pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 
+import privacy as _privacy  # noqa: E402  (free_text, kept_value: what a masked viewer gets of a record's text)
+
 DRILL_LIMIT = 300
+# a services record's report fields and the event field whose rule they follow (privacy.kept_value)
+KEPT_SVC = {"severity": "severity", "issue": "tag", "issues": "tag", "tag": "tag", "tags": "tag", "port": "dst_port",
+            "city": "src_city", "region": "src_region", "industry": "src_sector", "protocol": "protocol",
+            "geo": "src_geo"}
+# the devices' own words (banners) and the free-text field whose rule they follow (privacy.free_text)
+DEVICE_SVC = {"vendor": "device_vendor", "device_type": "device_type", "product": "application",
+              "device": "device_model", "version": "version"}
 # the request parameters that can change an answer: the filters and the view's own. Cache keys are built from these
 # only, so a parameter nothing reads (&x=random) cannot make every request a new cache entry (external review, 2026-11-12)
 KEY_PARAMS = frozenset(FILTER_KEYS) | {"cross", "multi", "time", "metric", "kind", "from", "to", "limit", "latest", "all", "id"}
@@ -144,6 +153,23 @@ def register(app, ctx):
             v = net_cache["map"][(a, demo)] = asns.company(a, demo)
         return v
 
+    def shown_text(field, v, demo):
+        """A services record's text as a masked viewer gets it in the lists, drill-downs, regions and the hosts CSV: the
+        devices' own words (vendor, product, device type) through privacy.free_text (for the viewer of the request), the
+        report's kept fields (city, region, tags, issues, severity, port...) as an event shows them (privacy.kept_value).
+        Viewers who see hosts get it as it is."""
+        if not demo or v in (None, ""):
+            return v
+        if field in DEVICE_SVC:
+            return _privacy.free_text(v, DEVICE_SVC[field])
+        if field in KEPT_SVC:
+            return _privacy.kept_value(KEPT_SVC[field], v)
+        return v
+
+    def viewer_key(demo):
+        """What decides a masked answer's free text (privacy.viewer_sees_free_text): part of every cached answer's key."""
+        return (demo, bool(demo) and _privacy.viewer_sees_free_text())
+
     def public(e, demo, full=False):
         out = {k: v for k, v in e.items() if k not in ("_t", "extras")}
         out["network"] = asns.label(e["asn"], demo) if e["asn"] else ""
@@ -154,6 +180,19 @@ def register(app, ctx):
             out["id"] = masked_id(e["id"])      # not the database record (privacy.masked_id); /api/svc/detail takes it back
             for k in BANNER:            # banners can carry the host's own name or address (review 2026-11-13)
                 out[k] = banner_mask(out.get(k) or "")
+            # the devices' own words and the report's kept fields as a masked viewer gets them (shown_text)
+            for k in list(DEVICE_SVC) + list(KEPT_SVC) + ["sector", "naics", "category"]:
+                if k not in out or k in ("port",):
+                    continue
+                f = {"sector": "src_sector", "naics": "src_naics", "category": "category"}.get(k, k)
+                v = out[k]
+                if isinstance(v, list):
+                    out[k] = [shown_text(f, x, demo) if f in KEPT_SVC or f in DEVICE_SVC
+                              else _privacy.kept_value(f, x) for x in v]
+                elif f in KEPT_SVC or f in DEVICE_SVC:
+                    out[k] = shown_text(f, v, demo)
+                else:
+                    out[k] = _privacy.kept_value(f, v)
             out["demo"] = True
         if full:
             ex = e.get("extras") or {}
@@ -338,7 +377,6 @@ def register(app, ctx):
     def breakdowns(evs, demo, n=10, meta=None):
         """Every list of the analysis and the drop-downs; n=0: every value. meta (a dict): {list: what it leaves out}."""
         empty = lambda k: (lambda v: v or EMPTY.get(k, "unknown"))
-        b = banner_mask if demo else (lambda v: v)
         spec = {   # list: (value of a record, label, drop an empty value)
             "service": (lambda e: e["service"], None, False),
             "family": (lambda e: e["family"], None, False),
@@ -350,9 +388,10 @@ def register(app, ctx):
             # counted as a network (meta["network"]["unknown"])
             "network": (lambda e: network(e, demo) or _ck.UNKNOWN_NET, None, False),
             "city": (lambda e: e["city"], lambda v: (v or "unknown city").title(), False),
-            "vendor": (lambda e: b(e["vendor"]), None, True),
-            "device_type": (lambda e: b(e["device_type"]), None, True),
-            "product": (lambda e: b(e["product"]), None, True),
+            # the devices' own words: as this viewer may see them (shown_text: privacy.free_text for masked viewers)
+            "vendor": (lambda e: shown_text("vendor", e["vendor"], demo), None, True),
+            "device_type": (lambda e: shown_text("device_type", e["device_type"], demo), None, True),
+            "product": (lambda e: shown_text("product", e["product"], demo), None, True),
             # Sectors: the network type of the host's network, as on the Executive portal and in the quarterly report;
             # Shadowserver's own sector column is the Industry (Shadowserver) list (the user, 2026-11-26)
             "sector": (lambda e: _ck.sector_now(e["asn"]), None, False),
@@ -370,6 +409,11 @@ def register(app, ctx):
             if m is not None:
                 meta[name] = m
         out["severity"] = sorted(out["severity"], key=lambda r: SEV_ORDER.get(r["value"], 9))
+        if demo:
+            for name, rows in out.items():
+                if name in KEPT_SVC:
+                    for r in rows:
+                        r["value"], r["label"] = shown_text(name, r["value"], demo), shown_text(name, r["label"], demo)
         return out
 
     def with_totals(d, meta):
@@ -391,9 +435,12 @@ def register(app, ctx):
             arr[min(23, max(0, int((e["_t"] - t0) // 3600)))] += 1
         return out
 
-    def severity_rows(evs):
+    def severity_rows(evs, demo=False):
         c = Counter(e["severity"] or "unrated" for e in evs)
-        return sorted(({"value": k, "count": v} for k, v in c.items()), key=lambda r: SEV_ORDER.get(r["value"], 9))
+        rows = sorted(({"value": k, "count": v} for k, v in c.items()), key=lambda r: SEV_ORDER.get(r["value"], 9))
+        for r in rows:
+            r["value"] = shown_text("severity", r["value"], demo)
+        return rows
 
     def host_profile(evs, whole):
         """Per host in the selection: records, issues, services; plus reports the host is in on the whole day."""
@@ -447,10 +494,11 @@ def register(app, ctx):
             score = 3 * bool(h["issues"]) + 2 * (h["worst"] <= 1) + min(3, len(h["services"]) - 1)
             rows.append({"ref": e["ip_ref"], "ip": mask_ip(ip) if demo else ip, "events": h["events"],
                          "services": sorted(h["services"]), "ports": sorted(p for p in h["ports"] if p),
-                         "issues": sorted(h["issues"]), "severity": inv.get(h["worst"], ""),
-                         "city": (e["city"] or "").title(), "network": asns.label(e["asn"], demo) if e["asn"] else "",
-                         "vendor": banner_mask(e["vendor"]) if demo else e["vendor"],
-                         "product": banner_mask(e["product"]) if demo else e["product"], "score": score,
+                         "issues": sorted(shown_text("issue", x, demo) for x in h["issues"]), "severity": inv.get(h["worst"], ""),
+                         "city": shown_text("city", (e["city"] or "").title(), demo),
+                         "network": asns.label(e["asn"], demo) if e["asn"] else "",
+                         "vendor": shown_text("vendor", e["vendor"], demo),
+                         "product": shown_text("product", e["product"], demo), "score": score,
                          "first": iso_t(h["t0"]), "last": iso_t(h["t1"])})
         rows.sort(key=lambda r: (-r["score"], -len(r["issues"]), -r["events"]))
         return rows if limit is None else rows[:limit], len(rows)
@@ -468,9 +516,18 @@ def register(app, ctx):
             store.check(d)
 
     # ------------------------------------------------------------------ routes
-    @app.route("/services")
+    # the page's address says what it is, as its button does (the maintainer, 2026-12-02); /services, the old address,
+    # answers for good with a 302 to it, query kept (links to it are stored in findings and reopened later), after the
+    # sign-in check like every page
+    @app.route("/publicly-accessible-services")
     def services_page():
         return render_template("services.html", offset_hours=ctx["offset_hours"])
+
+    @app.route("/services")
+    def services_page_old():
+        from flask import redirect, request as _rq
+        qs = _rq.query_string.decode("latin-1")
+        return redirect("/publicly-accessible-services" + (f"?{qs}" if qs else ""), 302)
 
     @app.route("/api/svc/clock")
     def svc_clock():
@@ -570,7 +627,7 @@ def register(app, ctx):
         day = day_for(request.args.get("at"))
         # shared by every viewer of the same selection, until the day is reloaded (see respcache.py)
         args = cache_args(request.args)
-        key = ("svc_stats", day_key(day), demo, n, registry.version, asns.mtime, region_version(), args)
+        key = ("svc_stats", day_key(day), viewer_key(demo), n, registry.version, asns.mtime, region_version(), args)
         return jsonify(svc_cache.get(key, lambda: svc_stats_core(request.args, demo, n)))
 
     def svc_stats_core(args, demo, n):
@@ -583,7 +640,7 @@ def register(app, ctx):
         return with_totals(dict(day=day.start.date().isoformat(), **kpis(evs), reports_with_data=len(day.per_source),
                                 load_notes=notes,
                                 reports_monitored=len(registry.items), quarters=quarters(evs, day),
-                                hours_by_family=hours_by_family(evs, day), severity=severity_rows(evs),
+                                hours_by_family=hours_by_family(evs, day), severity=severity_rows(evs, demo),
                                 cross_report_hosts=sum(1 for ip in sel if len(day_reports.get(ip, ())) > 1),
                                 multi_issue_hosts=sum(1 for ip in sel if len(day_host_issues(day).get(ip, ())) > 1),
                                 breakdowns=b), meta)
@@ -619,7 +676,8 @@ def register(app, ctx):
         # whole-day lists change when the day is reloaded, the network names change (asns), a report type is added,
         # or an administrator matches a region name (review of d82a436: those three were left out of the key)
         # with filters, each list's counts follow every OTHER filter (facets.py; the user, 2026-11-19), cached per set
-        key = (day_key(day), demo, ctx["country_name"](), asns.mtime, registry.version, region_version(), cache_args(request.args))
+        key = (day_key(day), viewer_key(demo), ctx["country_name"](), asns.mtime, registry.version, region_version(),
+               cache_args(request.args))
         b, filtered = facets_cache.get(key, lambda: facet_counts(day, request.args, demo))
         return jsonify(day=day.start.date().isoformat(), total=len(day.events), facets=b, filtered=filtered,
                        reports=[{"name": s["name"], "label": s["label"], "family": s["family"],
@@ -635,7 +693,8 @@ def register(app, ctx):
 
     def view_key(name, args, demo):
         day = day_for(args.get("at"))
-        return (name, day_key(day), demo, registry.version, asns.mtime, ctx["country_name"](), region_version(), cache_args(args))
+        return (name, day_key(day), viewer_key(demo), registry.version, asns.mtime, ctx["country_name"](), region_version(),
+                cache_args(args))
 
     @app.route("/api/svc/insight")
     def svc_insight():
@@ -696,7 +755,7 @@ def register(app, ctx):
                     multi_issue_hosts=multi_issue, cross_report_hosts=cross, issues=len({i for e in evs for i in e["issues"]}),
                     regions=len({region_label(e["region"]) for e in evs} - {_ck.UNKNOWN_REGION}),
                     quarters=quarters(evs, day), hours_by_family=hours, peak_hour=(totals.index(max(totals)) if evs else None),
-                    severity=severity_rows(evs), breakdowns=b, findings=f,
+                    severity=severity_rows(evs, demo), breakdowns=b, findings=f,
                     # every service (report) of the selection, by records: the PDF explains each one
                     report_names=[v for v, _ in Counter(e["service"] for e in evs).most_common()],
                     host_rows=rows, hosts_total=nhosts, time=args.get("time") or ""), meta)
@@ -737,9 +796,12 @@ def register(app, ctx):
                 if h["crit"]: reasons.append("critical")
                 if len(day_reports.get(ip, ())) > 1: reasons.append(f"{len(day_reports[ip])} reports")
                 rows.append({"ref": e["ip_ref"], "ip": mask_ip(ip) if demo else ip, "followup": reasons,
-                             "issues": sorted(iss), "services": sorted(day_reports.get(ip, h["services"])),
-                             "events": h["events"], "city": (e["city"] or "").title(), "region": region_label(e["region"]),
-                             "network": asns.label(e["asn"], demo) if e["asn"] else "", "device": " · ".join((banner_mask(x) if demo else x) for x in (e["vendor"], e["product"]) if x),
+                             "issues": sorted(shown_text("issue", x, demo) for x in iss),
+                             "services": sorted(day_reports.get(ip, h["services"])),
+                             "events": h["events"], "city": shown_text("city", (e["city"] or "").title(), demo),
+                             "region": shown_text("region", region_label(e["region"]), demo),
+                             "network": asns.label(e["asn"], demo) if e["asn"] else "",
+                             "device": " · ".join(shown_text(f_, x, demo) for f_, x in (("vendor", e["vendor"]), ("product", e["product"])) if x),
                              "first": iso_t(h["t0"]), "last": iso_t(h["t1"]),
                              "_s": (len(iss) * 3 + h["crit"] * 2 + len(day_reports.get(ip, ())))})
             rows.sort(key=lambda r: (-r["_s"], -r["events"]))
@@ -761,9 +823,12 @@ def register(app, ctx):
                     if e["ip"]:
                         x["hosts"].add(e["ip"])
                     x["issues"].update(e["issues"]); x["services"].add(e["service"])
-            rows = [{"value": v, "name": label_fn(v), "events": x["events"], "hosts": len(x["hosts"]), "critical": x["crit"],
+            kf = {"issue": "issue", "region": "region"}.get(row_kind)      # a kept report field: as a masked viewer sees it
+            rows = [{"value": shown_text(kf, v, demo) if kf else v, "name": shown_text(kf, label_fn(v), demo) if kf else label_fn(v),
+                     "events": x["events"], "hosts": len(x["hosts"]), "critical": x["crit"],
                      # every issue and service (the CSV is the complete list; 2026-11-26: six, and no word of the rest)
-                     "share": pct(x["events"] / max(1, len(evs)), 1), "issues": ", ".join(sorted(x["issues"])),
+                     "share": pct(x["events"] / max(1, len(evs)), 1),
+                     "issues": ", ".join(sorted(shown_text("issue", i, demo) for i in x["issues"])),
                      "services": ", ".join(sorted(x["services"]))} for v, x in g.items()]
             rows.sort(key=lambda r: -r["events"])
             out.update(title=title, intro=intro, row_kind=row_kind, total=len(rows), rows=rows if lim is None else rows[:lim],
@@ -817,15 +882,15 @@ def register(app, ctx):
             # the region in its one spelling (counting_keys.region_key: the map's own name, which the map finds), ""
             # for an unknown one (the map's "Region unknown" area)
             lab = region_label(e["region"])
-            r = "" if _ck.is_unknown_region(lab) else lab
+            r = "" if _ck.is_unknown_region(lab) else shown_text("region", lab, demo)
             x = g.setdefault(r, {"events": 0, "hosts": set(), "vuln": set(), "crit": 0, "svc": Counter(), "iss": Counter(), "city": Counter(), "net": Counter()})
             x["events"] += 1; x["crit"] += e["severity"] == "critical"
             if e["ip"]:
                 x["hosts"].add(e["ip"])
                 if e["issues"]:
                     x["vuln"].add(e["ip"])
-            x["svc"][e["service"]] += 1; x["city"][(e["city"] or "").title()] += 1
-            for i in e["issues"]: x["iss"][i] += 1
+            x["svc"][e["service"]] += 1; x["city"][shown_text("city", (e["city"] or "").title(), demo)] += 1
+            for i in e["issues"]: x["iss"][shown_text("issue", i, demo)] += 1
             nn = network(e, demo)
             if nn: x["net"][nn] += 1
         # each short list with its full count beside it (totals), so the map's hover says "Top 4 of 9" (2026-11-26)

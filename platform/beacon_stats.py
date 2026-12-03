@@ -58,14 +58,19 @@ def _read(e):
     got = e.get("_bc")
     if got is not None:
         return got
-    out = ("", "")
+    out, skipped = ("", ""), False
     if e.get("http_url"):
-        title = beacon_decode.field(e, "format")
-        if title:
-            st = beacon_decode.field(e, "state") or "unknown"
-            fam = beacon_decode.field(e, "os_family")
-            os_name = beacon_decode.OS_TITLE.get(fam, fam)
-            out = (f"{title}, {os_name}" if os_name and st == "decoded" else title, st)
+        # under the same index budget field() uses, so whether this line was skipped is asked of that budget
+        with beacon_decode.index_scope():
+            title = beacon_decode.field(e, "format")
+            if title:
+                st = beacon_decode.field(e, "state") or "unknown"
+                fam = beacon_decode.field(e, "os_family")
+                os_name = beacon_decode.OS_TITLE.get(fam, fam)
+                out = (f"{title}, {os_name}" if os_name and st == "decoded" else title, st)
+            skipped = beacon_decode.skipped(e["http_url"])
+    if skipped:
+        return out                        # the budget was spent: not kept, so a later look decodes it
     try:
         e["_bc"] = out                    # (label, state), kept on the record: a loaded day is decoded once
     except TypeError:                     # a read-only mapping: no cache, the answer is the same

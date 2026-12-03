@@ -25,7 +25,8 @@ keeps, a one-way hash, an opaque device ID). They are in OPAQUE: recognised and 
 decoded"), masked like a beacon in every masked view.
 
 Everything here is a pure function: no network, no files, input length and time bounded (MAX_URL, MAX_BLOB,
-TIME_BUDGET), results cached by the request line. Who sees what is decided by the callers:
+TIME_BUDGET per request line, KEY_WORK_MAX per value, and a total per page request or index build: Budget,
+current_budget), results cached by the request line. Who sees what is decided by the callers:
 
 * analysts and admins (who see hosts): decode() / api_decode(), the whole JSON, the key and the notes;
 * researchers and every masked view: public() and mask_url() only. The MAC, hardware UUID, cpuid, cpumd5 and memory
@@ -42,6 +43,7 @@ import re
 import threading
 import time
 import urllib.parse
+import reqjson
 import zlib
 
 MAX_URL = 16384            # a request line longer than this is not looked at
@@ -54,6 +56,33 @@ TIME_BUDGET = 0.25         # seconds per request line, all formats together: of 
 # 20 ms was reported "did not decode" (2026-11-17: two CLogin records)
 _now = time.thread_time
 MAX_COMBOS = 4096          # key choices scored per 4-character group; more than this and the format does not fit
+# the work per 4-character group of the key is bounded: key choices x the 4-character groups of the text they are scored
+# on. With many choices only the first groups of the text are scored (enough to rank them: the whole text settles the
+# rest, recover_key and refine_key), and the budget is looked at while they are scored, not only between groups
+GROUP_WORK_MAX = 40000
+GROUP_STARTS_MIN = 8       # text groups scored per key choice at least
+FORMAT_VALUE_MAX = 3072    # characters of a value a known format is tried on (a CLogin check-in is about 700); longer:
+                           # at that format's place it is "did not decode", elsewhere the format is not tried
+# the key search's work, worked out before it starts: per 4-character group of the key, its choices x the text groups
+# they are scored on (key_choices). About a microsecond each; a CLogin check-in needs a few thousand (the made-up
+# samples at most about 22,000). A value that needs more than KEY_WORK_MAX is not searched: "did not decode", at once
+KEY_WORK_MAX = 100000
+
+# On top of TIME_BUDGET (per request line), a total per page request and per index build (current_budget):
+# - a page request: REQUEST_BUDGET seconds of decoding (.env BEACON_DECODE_REQUEST_BUDGET), kept on flask.g;
+# - an index build: INDEX_BUDGET seconds (.env BEACON_DECODE_INDEX_BUDGET), a Budget the index build passes in (using()),
+#   or the thread's own one (renewed every INDEX_WINDOW seconds) for work outside a page request and for field();
+# once it is spent, the request lines not decoded before are not decoded in that request or build ("decoding skipped
+# (busy)"); masked views still mask every encoded value (mask_url), and the line is decoded on a later look
+REQUEST_BUDGET = 1.0
+INDEX_BUDGET = 30.0
+INDEX_WINDOW = 300.0
+# the most .env may set them to. A page request decodes a handful of new request lines (a CLogin check-in takes about
+# 20 ms, so 5 s is some 250 of them, more than one page shows); an index build counts the day's lines, and 300 s (all
+# of INDEX_WINDOW) is several times the ~22 s the first full count of a busy day took. Above these the budget would no
+# longer bound anything. Set in .env only: Settings -> Configuration (config_page.py) offers only its own catalogue
+REQUEST_BUDGET_MAX = 5.0
+INDEX_BUDGET_MAX = 300.0
 
 B64_CHARS = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 B64_SET = frozenset(B64_CHARS + b"=")
@@ -75,8 +104,9 @@ class Format:
     """One known beacon format: where it is (path, query parameter), how it is encoded, what its JSON must carry."""
 
     def __init__(self, name, title, path, params, key_len, key_alphabet, trailer_xor, required, describe, vocab=(),
-                 known_start=b""):
+                 known_start=b"", max_value=FORMAT_VALUE_MAX):
         self.name, self.title = name, title
+        self.max_value = max_value                 # longest value (characters) this format is tried on
         self.known_start = known_start             # how the JSON always starts (known_start_key), b"" when it varies
         self.path = re.compile(path, re.I)
         self.params = {p.lower() for p in params}
@@ -252,6 +282,8 @@ STATUS = {
     "token": ("campaign token, not encoded", "Not encoded: a campaign token, the same on every device"),
     "unknown": ("not decoded yet", "Encoded, not decoded yet"),
     "cut": ("did not decode", "Encoded in a known format, but this value did not decode (cut short, or a new variant)"),
+    "busy": ("decoding skipped (busy)", "Decoding skipped (busy): the server's decoding time for this page was used up; "
+                                        "decoded on a later look"),
 }
 
 
@@ -384,6 +416,20 @@ def boundary_columns(ct, key_len, alphabet):
     return (end, cols) if all(cols) else None
 
 
+def key_work(cols, key_len, end):
+    """The key search's work for these open key columns (boundary_columns) over `end` bytes of text: per 4-character
+    group of the key, its choices x the text groups they are scored on, as key_choices bounds them."""
+    work = 0
+    for g in range(key_len // 4):
+        o = cols[4 * g:4 * g + 4]
+        combos = len(o[0]) * len(o[1]) * len(o[2]) * len(o[3])
+        if combos > MAX_COMBOS:
+            return -1                              # the format does not fit (key_choices: None)
+        starts = len(range(4 * g, end - 3, key_len))
+        work += combos * min(starts, max(GROUP_STARTS_MIN, GROUP_WORK_MAX // max(combos, 1)))
+    return work
+
+
 def key_choices(ct, key_len, alphabet, deadline):
     """Per 4-character group of the key, the choices that keep every ciphertext byte in the Base64 alphabet, best first
     (scored by how JSON-like the bytes they decode to read); None when no key fits."""
@@ -394,17 +440,27 @@ def key_choices(ct, key_len, alphabet, deadline):
         return None
     end, cols = cols
     ct = ct[:end]
+    work = key_work(cols, key_len, end)
+    if work < 0:
+        return None
+    if work > KEY_WORK_MAX:
+        _TL.too_costly = True                      # not searched: a finished answer, kept with the give-ups
+        return None
     groups = []
     for g in range(key_len // 4):
         if _now() > deadline:
             return None
         opts = cols[4 * g:4 * g + 4]
-        if len(opts[0]) * len(opts[1]) * len(opts[2]) * len(opts[3]) > MAX_COMBOS:
+        combos = len(opts[0]) * len(opts[1]) * len(opts[2]) * len(opts[3])
+        if combos > MAX_COMBOS:
             return None
         starts = range(4 * g, len(ct) - 3, key_len)
+        starts = starts[:max(GROUP_STARTS_MIN, GROUP_WORK_MAX // combos)]     # bounded work per group
         ranked = []
         for k0 in opts[0]:
             for k1 in opts[1]:
+                if _now() > deadline:
+                    return None
                 for k2 in opts[2]:
                     for k3 in opts[3]:
                         s = 0
@@ -562,6 +618,8 @@ def _xor(data, key):
 # ---------------------------------------------------------------- one format, one value
 
 def _try(fmt, value, deadline):
+    if len(value) > fmt.max_value:                 # longer than any check-in of this format: not tried
+        return None
     outer = _b64(value)
     if not outer:
         return None
@@ -740,8 +798,10 @@ def generic(value, deadline):
 
 
 def _decode_once(url):
-    """(decoded results, finished): finished is False when the budget ran out before every value was tried."""
-    deadline = _now() + TIME_BUDGET
+    """(decoded results, finished): finished is False when the budget ran out before every value was tried. The time is
+    TIME_BUDGET, or less when the page request's or index build's budget has less left (_decode_cached sets _TL.cap)."""
+    deadline = _now() + (getattr(_TL, "cap", None) or TIME_BUDGET)
+    _TL.too_costly = False
     out = []
     for path, param, value in candidates(url):
         # the format expected at this path and parameter first, then the others (the same encoding may move)
@@ -763,9 +823,127 @@ def _decode_once(url):
     return tuple(out), _now() <= deadline
 
 
-# finished answers only, by request line: a decode cut short by the budget is never kept, so it is tried again next time
-# instead of being reported for the life of the process as "did not decode" (2026-11-17)
+# ---------------------------------------------------------------- the budget per page request and per index build
+
+_TL = threading.local()       # per thread: the budgets passed in (using), the background budget, the decode's cap
+
+
+def _env_seconds(name, default, low, high):
+    """A number of seconds from the environment (.env), within [low, high]; the default when unset or unreadable."""
+    import os
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        v = default
+    return min(max(v, low), high) if v == v else default
+
+
+class Budget:
+    """The decoding time (this thread's CPU seconds, as TIME_BUDGET counts it) one page request or one index build may
+    spend on request lines whose answer is not kept yet. Once spent, such lines are skipped: not decoded, not kept, and
+    named in `skipped_keys` (as cache keys) so the views say "decoding skipped (busy)"."""
+
+    SKIPPED_MAX = 100000                           # keys remembered per budget (one request or build)
+
+    def __init__(self, seconds, name=""):
+        self.seconds, self.name = float(seconds), name
+        self.spent = 0.0
+        self.started = time.monotonic()
+        self.skipped_keys = set()
+
+    @classmethod
+    def for_request(cls):
+        return cls(_env_seconds("BEACON_DECODE_REQUEST_BUDGET", REQUEST_BUDGET, 0.05, REQUEST_BUDGET_MAX), "request")
+
+    @classmethod
+    def for_index(cls, name="index"):
+        return cls(_env_seconds("BEACON_DECODE_INDEX_BUDGET", INDEX_BUDGET, 1.0, INDEX_BUDGET_MAX), name)
+
+    def left(self):
+        return self.seconds - self.spent
+
+    @property
+    def skipped(self):
+        return len(self.skipped_keys)
+
+    def skip(self, k):
+        if len(self.skipped_keys) < self.SKIPPED_MAX:
+            self.skipped_keys.add(k)
+
+
+class using:                                       # noqa: N801  (used as: with beacon_decode.using(budget):)
+    """Decode on this thread under `budget` (an index build passes its own): the innermost one counts."""
+
+    def __init__(self, budget):
+        self.budget = budget
+
+    def __enter__(self):
+        stack = _TL.__dict__.setdefault("stack", [])
+        stack.append(self.budget)
+        return self.budget
+
+    def __exit__(self, *exc):
+        _TL.stack.pop()
+        return False
+
+
+def passed_budget():
+    """The innermost budget passed in on this thread (using), or None."""
+    stack = getattr(_TL, "stack", None)
+    return stack[-1] if stack else None
+
+
+def _thread_budget():
+    """The thread's own index budget (background work, field()): INDEX_BUDGET, renewed every INDEX_WINDOW seconds."""
+    b = getattr(_TL, "background", None)
+    if b is None or time.monotonic() - b.started > INDEX_WINDOW:
+        b = _TL.background = Budget.for_index("thread")
+    return b
+
+
+def current_budget():
+    """The budget decoding on this thread is charged to: the innermost one passed in (using), else the page request's
+    (kept on flask.g, REQUEST_BUDGET), else the thread's own (_thread_budget: background work)."""
+    stack = getattr(_TL, "stack", None)
+    if stack:
+        return stack[-1]
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            b = g.get("beacon_budget")
+            if b is None:
+                b = g.beacon_budget = Budget.for_request()
+            return b
+    except ImportError:
+        pass
+    return _thread_budget()
+
+
+def index_scope():
+    """For work whose answers are counted and kept (field(): Intel gathered, the beacon labels; sendable(): the
+    undecoded families): the budget passed in (using), else the thread's own index budget, even inside a page request,
+    so counts made in a request are not cut to the request's REQUEST_BUDGET and then kept."""
+    stack = getattr(_TL, "stack", None)
+    return using(stack[-1] if stack else _thread_budget())
+
+
+def skipped(url):
+    """True when this request line was skipped by the current budget (spent): not decoded, nothing said about it."""
+    b = current_budget()
+    return bool(b.skipped_keys) and _key(str(url)) in b.skipped_keys
+
+
+# The answers kept, by request line (its SHA-256: _key), in two bounded caches, the oldest out first:
+# - _CACHE: decodes that finished (_CACHE_MAX);
+# - _GAVE_UP: give-ups (_GAVE_UP_MAX), a decode TIME_BUDGET stopped after this thread really spent at least half of it,
+#   and a value whose key search would need more than KEY_WORK_MAX. Kept as "nothing decoded" (a value that needs more
+#   than the budget needs it every time), so a repeat costs one hash; a stream of such values only cycles this cache
+#   and never pushes a finished decode out of _CACHE.
+# TIME_BUDGET counts this thread's own CPU time (_now), so waiting for other requests never uses it up. A stop without
+# that work done (the clock ran out some other way), or one cut short by the request's or build's budget, is not kept
+# and is tried again on a later look.
 _CACHE, _CACHE_LOCK, _CACHE_MAX = collections.OrderedDict(), threading.Lock(), 4096
+_GAVE_UP, _GAVE_UP_MAX = collections.OrderedDict(), 16384
 
 
 def _key(url):
@@ -775,30 +953,72 @@ def _key(url):
     return hashlib.sha256(str(url).encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _kept(k):
+    """The kept answer for a cache key, or None."""
+    with _CACHE_LOCK:
+        for cache in (_CACHE, _GAVE_UP):
+            hit = cache.get(k)
+            if hit is not None:
+                cache.move_to_end(k)
+                return hit
+    return None
+
+
 def _decode_cached(url):
     k = _key(url)
+    hit = _kept(k)
+    if hit is not None:
+        return hit
+    budget = current_budget()
+    left = budget.left()
+    if left <= 0:
+        budget.skip(k)              # this request's or build's decoding time is spent: decoded on a later look
+        return ()
+    cap = min(TIME_BUDGET, left)
+    t0 = time.thread_time()
+    _TL.cap = cap
+    try:
+        out, finished = _decode_once(url)
+        costly = getattr(_TL, "too_costly", False)
+    finally:
+        _TL.cap = None
+        budget.spent += time.thread_time() - t0
+    if not finished and cap < TIME_BUDGET:
+        budget.skip(k)              # stopped by the request's or build's budget, not by the value: tried again later
+        return ()
+    if not finished and time.thread_time() - t0 < TIME_BUDGET / 2:
+        return out                  # the budget's clock ran out without the work being done: not kept, tried again
+    gave_up = not finished or (costly and not out)
     with _CACHE_LOCK:
-        hit = _CACHE.get(k)
-        if hit is not None:
-            _CACHE.move_to_end(k)
-            return hit
-    out, finished = _decode_once(url)
-    if finished:
-        with _CACHE_LOCK:
-            _CACHE[k] = out
-            while len(_CACHE) > _CACHE_MAX:
-                _CACHE.popitem(last=False)
+        cache, most = (_GAVE_UP, _GAVE_UP_MAX) if gave_up else (_CACHE, _CACHE_MAX)
+        cache[k] = out
+        while len(cache) > most:
+            cache.popitem(last=False)
     return out
 
 
 def decode_finished(url):
-    """True when this request line's decode finished (its answer is kept): only then is a value that did not decode at a
-    format's own place reported as "did not decode"."""
+    """True when this request line's answer is kept (it finished, or the budget stopped it): only then is a value that
+    did not decode at a format's own place reported as "did not decode"."""
+    k = _key(url)
     with _CACHE_LOCK:
-        return _key(url) in _CACHE
+        return k in _CACHE or k in _GAVE_UP
 
 
-_decode_cached.cache_clear = lambda: _CACHE.clear()
+def timed_out(url):
+    """True when the kept answer for this request line is a give-up (TIME_BUDGET or KEY_WORK_MAX)."""
+    with _CACHE_LOCK:
+        return _key(url) in _GAVE_UP
+
+
+def _cache_clear():
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        _GAVE_UP.clear()
+    _TL.__dict__.pop("background", None)
+
+
+_decode_cached.cache_clear = _cache_clear
 
 
 SENDABLE_STATES = ("unknown", "cut")      # a known family not decoded yet, or a known format whose value did not decode
@@ -809,6 +1029,11 @@ def sendable(url, host=None):
     (unknown()), and those of a known family that is not decoded yet or whose value did not decode (the user,
     2026-11-16: sustat could not be asked for). Encrypted values, hashes, IDs and tokens are left out: decoding cannot
     come of sending them. [{param, path, value, shape, known: the family's title or ""}]"""
+    with index_scope():
+        return _sendable(url, host)
+
+
+def _sendable(url, host):
     out = [dict(u, known="") for u in unknown(url, host)]
     url = str(url or "")
     if len(url) > MAX_URL:
@@ -834,6 +1059,8 @@ def unknown(url, host=None):
     if len(url) > MAX_URL or not _PREFILTER.search(url):
         return []
     done = {d.get("param") for d in decode(url)} | {s.get("param") for s in seen(url, host)}
+    if skipped(url):
+        return []                   # not decoded (the budget is spent): nothing is said about its values yet
     return [{"param": param, "path": path[:200], "value": value, "shape": shape(value)}
             for path, param, value in candidates(url) if param not in done]
 
@@ -983,7 +1210,8 @@ def field(e, name):
     url = e.get("http_url") if isinstance(e, dict) else None
     if not url or "?" not in url or "=" not in url or len(url) > MAX_URL:
         return ""
-    return dict(_summary(url, (e.get("http_host") or "").lower() or None)).get(name, "")
+    with index_scope():             # counted and kept (Intel gathered, the beacon labels): an index's budget
+        return dict(_summary(url, (e.get("http_host") or "").lower() or None)).get(name, "")
 
 
 def mask_url(url):
@@ -993,6 +1221,8 @@ def mask_url(url):
     if not url or "=" not in str(url) or "?" not in str(url):
         return url
     url = str(url)
+    # decoded only for the label; a line the budget skipped (decode() is then empty) is masked all the same: every
+    # long encoded value becomes "<encoded value>", nothing of it is kept
     got = {d.get("param"): d.get("format") for d in decode(url)}
     m = _TARGET.match(url)
     if not m:
@@ -1050,6 +1280,11 @@ def view(e, name="", host=None, agent=""):
              "what": f"{u['shape']['encoding']}, {u['shape']['length']} bytes: {u['shape']['hint']}. Listed on the Findings page "
                      f"under Requests Looking Glass could not decode, where it can be sent to the Looking Glass creator."}
             for u in unknown(url, host)]
+    if skipped(url):
+        # the decoding time of this request or build was used up: said so, never the value; decoded on a later look
+        rest += [{"format": "busy", "title": "Decoding skipped", "decoded": False, "param": param, "state": "busy",
+                  "status": "busy", "what": status_text("busy", long=True)}
+                 for _path, param, _value in candidates(url)]
     return out + seen(url, host) + rest
 
 
@@ -1094,7 +1329,7 @@ def contradiction_leads(by, full, min_hosts):
 
 def install(app, ctx):
     """ctx: sees_hosts() -> the viewer has the 'unmasked' permission (demo mode off); csrf_ok()."""
-    from flask import jsonify, request
+    from flask import jsonify
     global KEEP
     try:
         import os
@@ -1115,7 +1350,7 @@ def install(app, ctx):
             return jsonify(error="The page's security token is missing. Reload the page."), 403
         if not ctx["sees_hosts"]():
             return jsonify(error="The decoded beacon is for analysts and admins."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         url = str(b.get("url") or "")[:MAX_URL]
         name = str(b.get("name") or "")[:120]
         host = str(b.get("host") or "")[:253].lower() or None

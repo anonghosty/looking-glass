@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The checks' made-up accounts carry the reserved test names, and the checks that run the app in-process run it on a
@@ -69,6 +69,13 @@ ALLOWED = {
     ("check_fix_b02.py", "'b02-grace'"): "the portal must list these 60 entries by name (lg-test-* would be hidden as the "
                                          "checks' own); a temporary audit log and a stand-in Users",
     ("check_fix_b02.py", "'b02-rachel'"): "the same 60 entries' second person, temporary audit log and stand-in Users",
+    # the wrong-codes bell leaves out the checks' own lg-test-* accounts (system_alerts._wrong_codes): people's accounts
+    # in a users.json of a tempfile.mkdtemp() folder, read by a stand-in Alerts, never the platform copy's
+    ("check_account_alerts.py", "'acct-wrong'"): "a person's account the wrong-codes alert must name (not lg-test-*), "
+                                                 "in a tempfile.mkdtemp() users.json",
+    ("check_account_alerts.py", "'acct-told'"): "the same, told at sign-in; tempfile.mkdtemp() users.json",
+    ("check_account_alerts.py", "'acct-few'"): "the same, too few wrong codes; tempfile.mkdtemp() users.json",
+    ("check_account_alerts.py", "'acct-reset'"): "the same, a cancelled reset; tempfile.mkdtemp() users.json",
     ("check_auth_offline.py", "'chk-external'"): "a sign-up name (sign-up refuses lg-test-*), in the check's temporary "
                                                  "users.json of its platform copy",
 }
@@ -89,6 +96,10 @@ SELFTEST_FILES = {
     "check_cov_auth_units.py": "tests auth.Audit.is_selftest on a temporary audit log: the retest's entries hidden",
     "check_retest_reset.py": "tests retest_reset.py: the retest's own accounts and counters cleared after it ends",
     "check_accounts.py": "tests that the self-test's temporary accounts are never announced (system alerts)",
+    "check_account_alerts.py": "tests the bell's alert for a retest account left active (system_alerts), in the "
+                               "users.json of a tempfile.mkdtemp() folder",
+    "check_retest_cleanup.py": "tests that security_retest.py removes its own lg-selftest-* accounts at its start and "
+                               "when stopped, in the users.json of a stand-in platform in a temporary folder",
 }
 # file: why it imports app without lg_inproc.platform_copy (claim checked by reading the file, 2026-11-29)
 COPY_FILES = {

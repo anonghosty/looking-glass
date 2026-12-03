@@ -27,8 +27,10 @@ import fcntl
 import os
 from datetime import date, datetime, timedelta, timezone
 
-PIPELINE_LOCK = ".pipeline.lock"                  # in the pipeline's folder (run.sh, bin/shadowserver, uninstall.sh)
+import pipeline_link
+
 QUARTERLY_LOCK = os.path.join("data", "quarterly", ".lock")
+PIPELINE_LOCK = pipeline_link.LOCK_NAME             # the run lock's name: in shared/ (pipeline_link.lock_path), else the folder
 PIPELINE_CRON = "*/30 * * * *"                    # the installer's recommended schedule ("every 30m", install.sh)
 # every schedule bin/shadowserver schedule accepts (schedule_cron), and its daily default (install.sh: 06:30)
 PIPELINE_CHOICES = ("*/5 * * * *", "*/10 * * * *", "*/15 * * * *", "*/20 * * * *", "*/30 * * * *", "0 * * * *",
@@ -237,7 +239,8 @@ def pipeline_lock_path(base_dir):
     """The pipeline's run lock beside this platform, or None (no pipeline found: it runs on another computer)."""
     import pipeline_link
     pdir = pipeline_link.find_dir(base_dir)
-    return os.path.join(str(pdir), PIPELINE_LOCK) if pdir else None
+    # shared/.pipeline.lock (a second name of the folder's lock, the one the units can see), else the folder's
+    return str(pipeline_link.lock_path(pdir)) if pdir else None
 
 
 @contextlib.contextmanager

@@ -10,6 +10,7 @@ API (signed in, every role): GET /api/tour -> {pages, never}; POST /api/tour {pa
 import json
 import os
 import re
+import reqjson
 import threading
 
 from flask import g, jsonify, request
@@ -68,7 +69,7 @@ def install(app, ctx):
             return jsonify(prefs.get(u))
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}               # a list as the body: nothing marked, not an error 500
         page = b.get("page")
         if page is not None and not (isinstance(page, str) and PAGE_RE.match(page)):

@@ -70,6 +70,7 @@
         r.title = `${u.reset_requested.ip} · ${u.reset_requested.location} · ${u.reset_requested.ua}`; st.append(r);
       }
       if (u.reset_allowed) st.append(el("div", "adm-flag ok", "Reset allowed (24 h)"));
+      if (u.reset_cancelled) st.append(el("div", "adm-flag warn", "Allowed reset cancelled: " + u.reset_cancelled.why));
       const roleTd = el("td", "adm-role"); const sel = el("select", "adm-select lg-enhance"); for (const r of roleNames) { const o = el("option", null, shown(r)); o.value = r; sel.append(o); }
       sel.value = u.status === "pending" && roleNames.includes(CHOSEN[u.name]) ? CHOSEN[u.name] : u.role;
       // active accounts: the new role applies at once; pending accounts: it is kept (CHOSEN) and applied by Approve
@@ -189,18 +190,25 @@
     $("locksBadge").hidden = !rows.length; $("locksBadge").textContent = rows.length;
     if (lim.account_fails) {
       $("locksRule").textContent = `An account is locked after ${lim.account_fails} wrong tries from one address, for ${lim.account_minutes} minutes; `
-        + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes. Lift a lock only when you know who was trying.`;
+        + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes`
+        + (lim.code_fails ? `; an account's authenticator codes after ${lim.code_fails} wrong codes from any address within ${lim.code_minutes} minutes (sign-in and reset page each)` : "")
+        + ". Lift a lock only when you know who was trying.";
     }
     const tb = $("locksTable").querySelector("tbody"); tb.replaceChildren();
     if (!rows.length) { const tr = el("tr"); const td = el("td", "muted", "Nothing is locked."); td.colSpan = 6; tr.append(td); tb.append(tr); return; }
+    // what each kind of lock holds (auth.Throttle.lockouts): "code" and "code-reset" count one account's wrong
+    // authenticator codes from every address, on the sign-in page and on the reset page
+    const KIND = { address: "The whole address", account: "One account from one address",
+      code: "One account: wrong codes from any address", "code-reset": "One account: wrong codes from any address, on the reset page" };
     for (const r of rows) {
       const tr = el("tr");
-      tr.append(el("td", null, r.kind === "address" ? "The whole address" : "One account from one address"),
-        el("td", "mono", r.ip), el("td", null, r.name || "every account"), el("td", null, String(r.failures)),
+      const codes = r.kind === "code" || r.kind === "code-reset";
+      tr.append(el("td", null, KIND[r.kind] || r.kind),
+        el("td", "mono", r.range || r.ip), el("td", null, r.name || "every account"), el("td", null, String(r.failures)),
         el("td", null, `${r.minutes_left} min`));
       const td = el("td"); const b = el("button", "pill-btn", "Unlock"); b.type = "button";
       b.addEventListener("click", async () => {
-        const what = r.kind === "address" ? `every sign-in from ${r.ip}` : `${r.name} from ${r.ip}`;
+        const what = r.kind === "address" ? `every sign-in from ${r.range || r.ip}` : codes ? `the codes of ${r.name} from every address` : `${r.name} from ${r.range || r.ip}`;
         if (!window.confirm(`Lift the lock on ${what}? It is written to the audit log.`)) return;
         b.disabled = true;
         try { const x = await post("/api/admin/lockouts/unlock", r.kind === "address" ? { ip: r.ip } : { ip: r.ip, name: r.key || r.name });   // an unknown name: its key

@@ -70,10 +70,60 @@ mkdir -p logs
 # the run lock, opened read-only (flock needs no write access) and readable by others (0644): the platform, another
 # Linux user, opens it to see that a run is busy, and a lock file left by a run as root (sudo ./run.sh) does not stop
 # the next runs. The pipeline uses this descriptor (LG_RUN_LOCK_FD) instead of taking the lock a second time.
-[ -L .pipeline.lock ] && { echo ".pipeline.lock is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
-[ -e .pipeline.lock ] || (umask 022; : > .pipeline.lock)
-if [ -O .pipeline.lock ]; then chmod 644 .pipeline.lock; fi   # one left 0600 by an older version: readable again
-exec 9<.pipeline.lock
+# The lock is shared/.pipeline.lock: shared/ is the one folder of the pipeline the platform's units see (shared_files.py)
+[ -L shared ] && { echo "shared is a symbolic link: refused (remove it; the next run makes the folder again)."; exit 1; }
+(umask 022; mkdir -p shared)
+[ -L shared/.pipeline.lock ] && { echo "shared/.pipeline.lock is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
+[ -e shared/.pipeline.lock ] || (umask 022; : > shared/.pipeline.lock)
+if [ -O shared/.pipeline.lock ]; then chmod 644 shared/.pipeline.lock; fi
+exec 9<shared/.pipeline.lock
 flock -n 9 || { echo "Another pipeline run is in progress - exiting."; exit 1; }
 export LG_RUN_LOCK_FD=9
+# compiled Python: kept in this run's own folder (logs/.pycache, mode 700), made empty at the start of every run (under
+# the run lock); Python never reads a compiled file beside the code (the platform's deploy/stale_files.py COMPILED_WHY).
+# python -I ignores the environment, so those commands are given the same folder with -X pycache_prefix.
+pycache="$(pwd -P)/logs/.pycache"
+[ -L "$pycache" ] && { echo "logs/.pycache is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
+rm -rf -- "$pycache"
+(umask 077; mkdir -p -- "$pycache")
+export PYTHONPYCACHEPREFIX="$pycache"
+# before anything of the folder is run: a symbolic link, or a code file with a second name, in this folder stops the run
+# (the platform's deploy/verify_install.py --links-only, run with python -I, which trusts no link of its own either).
+# Nothing is loaded then: the reason goes to the run's status in shared/ (the platform's pipeline card and bell show
+# "pipeline stopped: a code link") and to the log, and the run exits 4. A pipeline without the platform beside it
+# (PLATFORM_DIR in .env, else ../platform or ../threatmap) has no checker: said in the log, and the run goes on.
+plat=""
+named=""
+if [ -f .env ]; then named="$(sed -n 's/^PLATFORM_DIR=//p' .env | tail -1 | tr -d '"'"'"' \r')"; fi
+for c in "$named" ../platform ../threatmap; do
+  if [ -n "$c" ] && [ -f "$c/deploy/verify_install.py" ]; then plat="$(cd "$c" && pwd -P)"; break; fi
+done
+if [ -n "$plat" ]; then
+  rc=0
+  why="$(/usr/bin/env python3 -I -X pycache_prefix="$pycache" "$plat/deploy/verify_install.py" --links-only --folder "$(pwd -P)" --part database 2>&1)" || rc=$?
+  if [ "$rc" = 4 ]; then
+    printf '%s\n' "$(date '+%F %T') ERROR   [RUN] pipeline stopped: a code link. $why" | tee -a "logs/pipeline-$(date +%F).log"
+    # the status, written here without running any file of this folder (python -I, no folder on its path)
+    LG_STOP_WHY="$why" /usr/bin/env python3 -I -X pycache_prefix="$pycache" -c '
+import json, os, sys, time
+why = os.environ.get("LG_STOP_WHY", "")[:1500]
+d = "shared"
+if os.path.islink(d) or (os.path.exists(d) and not os.path.isdir(d)):
+    sys.exit(0)
+os.umask(0o022)
+os.makedirs(d, mode=0o755, exist_ok=True)
+st = {"finished": round(time.time()), "ok": False, "stopped": "code_link",
+      "errors": [{"key": "code_link", "count": 1, "text": "pipeline stopped: a code link (nothing was loaded). " + why}],
+      "warnings": []}
+tmp = os.path.join(d, ".pipeline_status.json.%d.tmp" % os.getpid())
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    json.dump(st, fh)
+os.replace(tmp, os.path.join(d, "pipeline_status.json"))
+' || echo "the stopped run's status could not be written into shared/"
+    exit 4
+  fi
+else
+  echo "$(date '+%F %T') WARNING [RUN] no Looking Glass platform beside the pipeline: its code links were not checked before the run" >> "logs/pipeline-$(date +%F).log"
+fi
 .venv/bin/python -u shadowserver_pipeline.py "$@" 2>&1 | tee -a "logs/pipeline-$(date +%F).log"

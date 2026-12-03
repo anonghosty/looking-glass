@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Locked sign-ins (auth.Throttle limits from .env within bounds; lockouts.py: the admin's list and Unlock). In-process,
@@ -71,6 +71,8 @@ ok("unlocking what is not locked clears nothing", t.unlock("203.0.113.5") == 0 a
 
 print("The admin's routes")
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 users, sessions, audit = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["audit"]
 throttle = A.AUTH["throttle"]
 # the installation's own counters (data/login_counters.json) and sessions are never touched: both stores point at a
@@ -111,7 +113,20 @@ try:
     r = a.post("/api/admin/lockouts/unlock", json={"ip": "192.0.2.77", "name": "carol"}, headers=H)
     ok("no CSRF token: refused", r.status_code == 403 and throttle.locked("192.0.2.77", "carol"))
     r = a.post("/api/admin/lockouts/unlock", data="ip=192.0.2.77", headers=HC, content_type="application/x-www-form-urlencoded")
-    ok("not JSON: refused", r.status_code == 403)
+    # a form body with the CSRF header: refused before the route as the wrong kind of body (415, reqjson / the
+    # request-body rule); the lock stays
+    ok("not JSON: refused (415, the body's kind)", r.status_code == 415 and throttle.locked("192.0.2.77", "carol"),
+       r.status_code)
+    # a cross-site caller: a form body (what another site's page can send) with no CSRF token, or a wrong one: refused,
+    # nothing runs, and the answer names no lock, address or account
+    for label, hdr in (("no CSRF token", H), ("a wrong CSRF token", dict(H, **{"X-CSRF-Token": "not-the-token"}))):
+        r = a.post("/api/admin/lockouts/unlock", data="ip=192.0.2.77&name=carol", headers=hdr,
+                   content_type="application/x-www-form-urlencoded")
+        body = r.get_data(as_text=True)
+        ok(f"a form body with {label}: refused (403 or 415), the lock stays, the answer names nothing",
+           r.status_code in (403, 415) and throttle.locked("192.0.2.77", "carol")
+           and "192.0.2.77" not in body and "carol" not in body.lower() and "locked" not in body.lower(),
+           (r.status_code, body[:200]))
     r = a.post("/api/admin/lockouts/unlock", json={"ip": "not-an-ip"}, headers=HC)
     ok("not an address: 400", r.status_code == 400)
     r = a.post("/api/admin/lockouts/unlock", json={"ip": "192.0.2.77", "name": "x" * 65}, headers=HC)

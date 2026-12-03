@@ -35,8 +35,44 @@ _R = _Recorder()
 
 
 
+FLAGGED_FILE = "definitions_flagged.json"     # data/: this site's definitions set aside (read by the bell)
+_FLAGGED = {}                                 # section -> sorted names set aside at the last load
+
+
+def _usable(section, local):
+    """This site's definitions of one section (data/definitions.json) without the names shaped like an address, a host
+    name, an e-mail or a hardware address (hostmask.host_shaped): the Definitions page refuses such names, and one
+    saved by an earlier version is set aside here, never shown, and listed in data/definitions_flagged.json for the
+    administrators (system_alerts reads it) until it is removed or renamed."""
+    import json
+    import time
+
+    import reference_data
+    if not isinstance(local, dict):
+        local = {}
+    keep = reference_data.site_entries(local)          # the one rule (reference_data.site_entries)
+    flagged = sorted(str(k)[:80] for k in local if k not in keep)
+    if _FLAGGED.get(section) != flagged:
+        _FLAGGED[section] = flagged
+        path = _A.os.path.join(_A.os.path.dirname(_A.LOCAL_DEFS_PATH), FLAGGED_FILE)
+        try:
+            names = [{"section": s, "name": n} for s in sorted(_FLAGGED) for n in _FLAGGED[s]]
+            if names:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"at": time.time(), "names": names}, f, indent=1)
+                _A.os.replace(tmp, path)
+            elif _A.os.path.exists(path):
+                _A.os.remove(path)
+        except OSError as exc:
+            _A.app.logger.warning("Set-aside definitions not listed (%s): %s", FLAGGED_FILE, exc)
+        if flagged:
+            _A.app.logger.warning("Definitions set aside (shaped like a host): %s: %d", section, len(flagged))
+    return keep
+
+
 def knowledge_base():
-    """data/infections.json (shipped) with data/definitions.json (this site's own definitions) on top; re-read
+    """reference/infections.json (shipped with the code) with data/definitions.json (this site's own definitions) on top; re-read
     automatically when either file changes."""
     import json
     try:
@@ -44,22 +80,25 @@ def knowledge_base():
         if m != _A._kb["mtime"]:
             with open(_A.KB_PATH, encoding="utf-8") as f:
                 data = {k.lower(): v for k, v in json.load(f).get("infections", {}).items()}
+            site = {}                       # name -> the fields this site's own definition wrote (staff-written)
             try:
                 with open(_A.LOCAL_DEFS_PATH, encoding="utf-8") as f:
-                    for k, v in (json.load(f).get("infections") or {}).items():
-                        data[k.lower()] = dict(data.get(k.lower(), {}), **v)
+                    local = json.load(f).get("infections") or {}
+                for k, v in _usable("infections", local).items():
+                    data[k.lower()] = dict(data.get(k.lower(), {}), **v)
+                    site[k.lower()] = frozenset(v)
             except FileNotFoundError:
-                pass
+                _usable("infections", {})
             except ValueError as exc:
                 _A.app.logger.warning("Local definitions (data/definitions.json) not loaded: %s", exc)
-            _A._kb["data"], _A._kb["mtime"] = data, m
+            _A._kb["data"], _A._kb["site"], _A._kb["mtime"] = data, site, m
     except (OSError, ValueError) as exc:
         _A.app.logger.warning("Infection knowledge base not loaded: %s", exc)
     return _A._kb["data"]
 
 
 def issues_kb():
-    """data/issues.json (shipped) with the 'issues' of data/definitions.json on top. Keys are lower-case; each entry
+    """reference/issues.json (shipped with the code) with the 'issues' of data/definitions.json on top. Keys are lower-case; each entry
     keeps its display name in 'name'."""
     import json
     try:
@@ -70,10 +109,15 @@ def issues_kb():
             for path in (_A.ISSUES_PATH, _A.LOCAL_DEFS_PATH):
                 try:
                     with open(path, encoding="utf-8") as f:
-                        for k, v in (json.load(f).get("issues") or {}).items():
-                            data[k.lower()] = dict(data.get(k.lower(), {}), **v, name=v.get("name") or k)
+                        got = json.load(f).get("issues") or {}
+                    if path == _A.LOCAL_DEFS_PATH:
+                        got = _usable("issues", got)
+                    for k, v in got.items():
+                        if isinstance(v, dict):         # (an entry that names itself in "name" counts once)
+                            data[k.lower()] = dict(data.get(k.lower(), {}), **{**v, "name": v.get("name") or k})
                 except FileNotFoundError:
-                    pass
+                    if path == _A.LOCAL_DEFS_PATH:
+                        _usable("issues", {})
             _A._ikb["data"], _A._ikb["mtime"] = data, m
     except (OSError, ValueError) as exc:
         _A.app.logger.warning("Issue definitions not loaded: %s", exc)

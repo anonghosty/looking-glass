@@ -11,6 +11,9 @@
 #        (default: the newest backup of this project in ~/backups, and this installation's data/audit_signing/signing_key.pub)
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(basename "$project")"
 . "$project/manage/backup_crypt.sh"
 allow_unsigned=0; identity=""

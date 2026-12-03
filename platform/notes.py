@@ -13,9 +13,11 @@ analyst pastes on the Combinations page to get exactly those devices. They are p
 API: GET /api/notes?section=&name=, POST /api/notes {section, name, text, codes?}, POST /api/notes/delete {id}.
 Installed from app.py: notes.install(app, ctx); app.py wraps its look-ups with NOTES.attach().
 """
+import contextlib
 import json
 import os
 import re
+import reqjson
 import secrets
 import threading
 import time
@@ -69,23 +71,39 @@ class Notes:
                 self.log.warning("notes not read: %s", exc)
 
     def _save(self):
-        tmp = f"{self.path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        """Write the notes; when that fails, memory is read back from the file (or emptied when there is none yet) and
+        findings.SaveFailed is raised, so memory and file never differ. Call under the lock."""
+        import findings as _findings
+        try:
+            _findings.write_json(self.path, self.data)
+        except (OSError, ValueError, TypeError) as exc:
+            self.mtime = None
+            if os.path.exists(self.path):
+                self._load()
+            else:
+                self.data = {"infections": {}, "issues": {}, "services": {}}
+            if self.log:
+                self.log.error("notes not saved (%s): the change is not kept", type(exc).__name__)
+            raise _findings.SaveFailed(_findings.NOT_SAVED) from exc
         self.mtime = filesig.sig(self.path)
 
     @staticmethod
     def _key(name):
         return (name or "").strip().lower()
 
-    def shown(self, n):
-        """A note as people see it: the author's current full name (the saved one if the account is gone) and role."""
+    def shown(self, n, keep=()):
+        """A note as people see it: the author's current full name (the saved one if the account is gone) and role.
+        keep: the name the note is on (shown on the card anyway), left as it is when the text is masked."""
         who = self.people.name(n.get("user", ""), n.get("name", ""))
         book = getattr(self, "codes", None)
         codes = [{"code": c, "text": (book.describe(c) if book else "") or ""} for c in n.get("codes") or []]
-        out = {"id": n["id"], "text": n["text"], "date": n.get("date", ""), "by": who,
+        # the text as typed for viewers who see hosts (analysts, admins); masked by the rules for researchers,
+        # management and advisors; hidden for external accounts and demo mode (findings.staff_text_mode, the one
+        # decision for staff-written text). Stored as typed.
+        import findings as _findings
+        text = n["text"] if _findings.viewer_sees_hosts() else _findings.staff_text(n["text"], keep,
+                                                                                    mode=_findings.masked_mode())
+        out = {"id": n["id"], "text": text, "date": n.get("date", ""), "by": who,
                # a note is research (the Definitions page's Notes window): an administrator's is labelled as the
                # role it played, so management reading it knows (the user, 2026-11-18)
                "role": role_label(n.get("role", ""), "researcher" if n.get("role") == "admin" else ""),
@@ -102,9 +120,12 @@ class Notes:
         with self.lock:
             self._load()
             items = list(self.data.get(section, {}).get(self._key(name), []))
-        return [self.shown(n) for n in sorted(items, key=lambda n: n.get("at", 0), reverse=True)]
+        return [self.shown(n, (name,)) for n in sorted(items, key=lambda n: n.get("at", 0), reverse=True)]
 
     def add(self, section, name, text, user, role, codes=()):
+        import findings as _findings
+        if not _findings.storable(section, name, text, list(codes or ())):
+            raise ValueError(_findings.UNSTORABLE)
         n = {"id": secrets.token_hex(6), "text": text, "user": user, "role": role, "name": self.people.full_name(user),
              "at": round(time.time(), 3), "date": time.strftime("%Y-%m-%d", time.gmtime())}
         if codes:
@@ -113,7 +134,7 @@ class Notes:
             self._load()
             self.data.setdefault(section, {}).setdefault(self._key(name), []).append(n)
             self._save()
-        return self.shown(n)
+        return self.shown(n, (name,))
 
     def delete(self, note_id, user, is_admin):
         with self.lock:
@@ -164,7 +185,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can add notes."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         section = _section(b.get("section"))
         name = str(b.get("name") or "").strip()[:120]
         text = str(b.get("text") or "").replace("\r", "").strip()[:MAX_LEN]
@@ -174,6 +195,10 @@ def install(app, ctx):
         codes = list(dict.fromkeys(str(c).strip().upper() for c in (b.get("codes") or []) if str(c).strip()))
         if len(codes) > MAX_CODES:
             return jsonify(error=f"At most {MAX_CODES} combinations on one note."), 400
+        import findings as _findings
+        fnd0 = b.get("finding") if isinstance(b.get("finding"), dict) else {}
+        if not _findings.storable(name, text, codes, fnd0.get("title"), fnd0.get("to")):
+            return jsonify(error=_findings.UNSTORABLE), 400
         book = getattr(notes, "codes", None)
         for c in codes:
             hidden = c.startswith("LG-B-") and hasattr(book, "beacon_visible") and not book.beacon_visible(c)
@@ -182,11 +207,17 @@ def install(app, ctx):
         user, role, _ = me()
         fnd = b.get("finding")
         track = getattr(notes, "findings", None)
+        # the recipient is checked, and the note and its finding written, under the findings' hand-over lock (Peace of
+        # mind is switched under it too): a note is never kept with a finding refused after it
+        with (_findings.handover(track) if fnd and track else contextlib.nullcontext()):
+            return _add_note(section, name, text, user, role, codes, fnd, track, book)
+
+    def _add_note(section, name, text, user, role, codes, fnd, track, book):
         to = None
         if fnd and track:                  # a finding goes to a manager the researcher names (a channel, like a ticket)
             to, err = track.recipient("management", (fnd or {}).get("to") if isinstance(fnd, dict) else None)
             if not to:
-                return jsonify(error=err), 400
+                return jsonify(error=err), getattr(track, "refusal_code", lambda e: 400)(err)
         n = notes.add(section, name, text, user, role, codes)
         ctx["audit"].add("note_added", user=user, target=f"{ {'issues': 'issue:', 'services': 'service:'}.get(section, '') }{name}",
                          detail=text[:120] + (f" · {', '.join(codes)}" if codes else ""))
@@ -211,7 +242,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can remove notes."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         user, _, admin = me()
         hit, err = notes.delete(str(b.get("id") or ""), user, admin)
         if not hit:

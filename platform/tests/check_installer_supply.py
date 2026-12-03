@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The libraries are installed only when every file matches the lock (r86): every way of installing, checked.
@@ -159,7 +159,7 @@ if PIPE and os.path.exists(os.path.join(PIPE, "safe_libraries.py")):
        S.sha256(os.path.join(PIPE, "safe_libraries.py")) == S.sha256(TOOL))
 mr = read(os.path.join(HERE, "tools", "make_release.py"))
 if mr and os.path.isdir(os.path.join(HERE, "tools", "release_root")):   # the development tree only: releases do not ship
-    # make_release.py, and an installation may still hold an old copy from an early layout (lg-test did, 2026-11-21)
+    # make_release.py, and an installation may still hold an old copy from an early layout (a test system did, 2026-11-21)
     ok("make_release ships the pipeline's lock and copies the tool beside deploy.sh",
        '"requirements.lock"' in mr and '"deploy", "safe_libraries.py"' in mr)
 # the rules catch a broken copy

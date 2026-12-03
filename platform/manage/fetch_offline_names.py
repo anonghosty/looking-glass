@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Download the offline name sources (offline_names.py) into data/: MISP Galaxy clusters (malpedia, botnet, tool) and
 MITRE ATT&CK (enterprise, mobile, ICS; malware and tools only). Only compact indexes are kept:
 data/names_misp_galaxy.json and data/names_attack.json. The downloaded files themselves are not kept.

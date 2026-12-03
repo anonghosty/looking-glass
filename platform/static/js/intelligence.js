@@ -10,6 +10,8 @@
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  // a link only to an http(s) address: anything else stays plain text
+  const httpUrl = (u) => { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } };
   const pl = (n, w, ws) => `${fmt(n)} ${n === 1 ? w : (ws || `${w}s`)}`;
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const main = $("itMain");
@@ -117,7 +119,7 @@
     const last = [...x.per_day].reverse().find((p) => p.rows);
     open.addEventListener("click", () => openView(x.name, (x.today ? S.today : last?.day) || S.today));
     row.append(open);
-    if (x.url) { const a = el("a", "it-link", "Shadowserver's description"); a.href = x.url; a.target = "_blank"; a.rel = "noopener noreferrer"; row.append(a); }
+    if (httpUrl(x.url)) { const a = el("a", "it-link", "Shadowserver's description"); a.href = x.url; a.target = "_blank"; a.rel = "noopener noreferrer"; row.append(a); }
     c.append(row);
     return c;
   }

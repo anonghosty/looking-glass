@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The backup scripts as an operator runs them (manage/backup.sh, verify_backup.sh, restore_check.sh), on a throwaway
@@ -31,7 +31,7 @@ if not shutil.which("ssh-keygen"):
 tmp = tempfile.mkdtemp(prefix="lg-bk-")
 proj = os.path.join(tmp, "platform")
 os.makedirs(os.path.join(proj, "manage")); os.makedirs(os.path.join(proj, "data"))
-for f in ("audit_checkpoint.py", "audit_verifier.py", "audit_chain.py", "filesig.py"):
+for f in ("audit_checkpoint.py", "audit_verifier.py", "audit_chain.py", "filesig.py", "audit_key_place.py"):
     shutil.copy(os.path.join(HERE, f), proj)
 for f in ("backup.sh", "verify_backup.sh", "restore_check.sh", "backup_crypt.sh"):
     shutil.copy(os.path.join(HERE, "manage", f), os.path.join(proj, "manage", f))
@@ -132,7 +132,7 @@ ok("restore_check.sh says an unencrypted backup is not encrypted (a warning)", "
 
 
 def encrypted(kind, pub_text, identity):
-    open(os.path.join(proj, "data", "backup_public_key"), "w").write(pub_text)
+    open(os.path.join(proj, "backup_public_key"), "w").write(pub_text)
     time.sleep(1.1)
     d = os.path.join(tmp, "enc-" + kind)
     rc, out = run("manage/backup.sh", d)
@@ -187,7 +187,7 @@ if shutil.which("age") and shutil.which("age-keygen"):
     print("Keys saved on Windows (a byte-order mark, UTF-16, CR LF line ends)")
     for label, data in (("UTF-8 with a byte-order mark and CR LF", b"\xef\xbb\xbf" + rec.strip().encode() + b"\r\n"),
                         ("UTF-16 (PowerShell 5's >)", ("﻿" + rec.strip() + "\r\n").encode("utf-16-le"))):
-        open(os.path.join(proj, "data", "backup_public_key"), "wb").write(data)
+        open(os.path.join(proj, "backup_public_key"), "wb").write(data)
         time.sleep(1.1)
         d = os.path.join(tmp, "win-" + str(len(data)))
         rc, out = run("manage/backup.sh", d)
@@ -200,7 +200,7 @@ if shutil.which("age") and shutil.which("age-keygen"):
             ok("…and opens with a private key saved as UTF-16 with CR LF", rc == 0 and "RESULT: restorable" in out, out[-300:])
 else:
     print("  age not installed here: skipped (GnuPG checked above)")
-open(os.path.join(proj, "data", "backup_public_key"), "w").write("hello")
+open(os.path.join(proj, "backup_public_key"), "w").write("hello")
 rc, out = run("manage/backup.sh", os.path.join(tmp, "badkey"))
 ok("a public key file that is neither age nor GnuPG: refused", rc == 3 and "neither an age recipient" in out, out[-300:])
 

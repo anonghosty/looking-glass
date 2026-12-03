@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Analyst codes (acodes.py) end to end, in-process, on throwaway files (the real code book, notes and findings are
 never touched): an analyst makes an LG-A code from an analysis selection (a network and one host) and a finding; the
 researchers open it without the host's address and with the names and codes of exactly those records; they reply on
@@ -58,7 +58,11 @@ jids = []
 try:
     day = A.store.get(A.replay_now()); A.svc["store"].get(A.replay_now())
     # a host with an infection on a network: the kind of selection an analyst analyses
-    e0 = next(e for e in day.events if e.get("src_ip") and e.get("src_asn") and e.get("infection"))
+    e0 = next((e for e in day.events if e.get("src_ip") and e.get("src_asn") and e.get("infection")), None)
+    if e0 is None:
+        print("FAIL the replay day holds no host with an infection on a network: needs loaded report data: load a day's "
+              "reports, or the made-up demo data (tests/ci_seed.py)")
+        sys.exit(1)
     ip, asn = e0["src_ip"], e0["src_asn"]
     value = f"src_asn={asn}&src_ip={ip}"
     want = [e for e in day.events if str(e.get("src_asn")) == str(asn) and e.get("src_ip") == ip]
@@ -71,7 +75,7 @@ try:
     st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "no recipient"})
     ok("a code without the researcher it goes to is refused", st == 400 and "researcher" in d.get("error", ""), d.get("error", ""))
     st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "title": "x", "to": f"{RUN}-nobody"})
-    ok("…and one sent to someone who is not a researcher", st == 400)
+    ok("…and one sent to someone who is not a researcher (403: a recipient the rule refuses, audited)", st == 403, st)
     st, d = call("/api/analyst-codes", ANALYST, "POST", {"platform": "comms", "kind": "filters", "value": value, "at": at, "to": f"{RUN}-researcher",
                                                           "title": "Test host on two sinkholes", "text": "Which infections share a C2 here?"})
     ok("the analyst makes an LG-A code and a finding", st == 200 and re.match(r"^LG-A-[0-9A-F]{8}$", d.get("code", "")) and d.get("finding") == "#1",

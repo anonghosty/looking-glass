@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Three asks of 2026-11-19, on made-up data in scratch folders (no database, nothing of this installation changed):
 1. every port an address was seen open on, with the service, for the devices CSVs (services_intel.ports_text via
    host_flags; combos.py's all_ports_and_services column, also for a review kept before the ports were kept);
@@ -107,13 +107,14 @@ with tempfile.TemporaryDirectory() as tmp:
 print("3. Impact in the analysts' PDF")
 with tempfile.TemporaryDirectory() as base:
     os.makedirs(os.path.join(base, "data"))
+    os.makedirs(os.path.join(base, "reference"))      # the shipped impact flags and report map (part of the code)
     json.dump({"flags": {"rce": {"label": "Remote code execution", "level": "critical", "text": "An attacker can run code."},
                          "info": {"label": "Information disclosure", "level": "medium", "text": "Data can leak."}},
                "reports": {"scan_http_vulnerable": ["info", "rce"], "scan_ssh": ["info"]}, "groups": {}},
-              open(os.path.join(base, "data", "report_impact.json"), "w"))
+              open(os.path.join(base, "reference", "report_impact.json"), "w"))
     json.dump({"reports": {"scan_http_vulnerable": {"title": "Vulnerable HTTP", "section": "Vulnerable"},
                            "scan_ssh": {"title": "Accessible SSH", "section": "Services"}}},
-              open(os.path.join(base, "data", "report_map_snapshot.json"), "w"))
+              open(os.path.join(base, "reference", "report_map_snapshot.json"), "w"))
     imp = advisory.Impact(base)
     got = imp.of_names(["Vulnerable HTTP", "scan_ssh", "Not a report"])
     ok("by the reports' titles or names, the most severe first", [x["flag"] for x in got] == ["rce", "info"], [x["flag"] for x in got])

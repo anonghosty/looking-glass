@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Unusual activity (unusual_detect.py, unusual.py; the user, 2026-11-24), with made-up numbers and made-up users:
@@ -189,10 +189,10 @@ PERMS["p"] = set()
 ok("no permission: the page's data is refused", c.get("/api/unusual").status_code == 403)
 ok("…and the week card", c.get("/api/mgmt/unusual-week").status_code == 403)
 PERMS["p"] = {"definitions"}
-j = c.get("/api/unusual").get_json()
+rr = c.get("/api/unusual")
 ok("a researcher does not open the analysts' page (they meet it in Looking Glass asks)", c.get("/unusual").status_code == 403)
-ok("a researcher sees the cards", j and len(j["suggestions"]) == len(sug) and j["masked"] is True and j["can_decide"] is False, j)
-ok("…without links to the platforms", all(not x["links"] for x in j["suggestions"]))
+ok("a researcher is refused the cards (403: the page's data is for analysts and admins)", rr.status_code == 403, rr.status_code)
+ok("…and the refusal carries no card", "suggestions" not in (rr.get_json(silent=True) or {}) and "198.18" not in rr.get_data(as_text=True))
 ok("…and never the devices", c.get(f"/api/unusual/{tid}/devices").status_code == 403)
 ok("…nor Confirm or Dismiss", c.post(f"/api/unusual/{tid}/confirm", json={"name": "x"}).status_code == 403)
 PERMS["p"] = {"management"}
@@ -202,7 +202,7 @@ ok("…and not the Unusual activity page", c.get("/api/unusual").status_code == 
 PERMS["p"] = {"view", "unmasked", "export"}
 j = c.get("/api/unusual").get_json()
 card = next(x for x in j["suggestions"] if x["id"] == tid)
-ok("an analyst sees the cards with a link to the map, filtered", card["links"] and card["links"][0]["href"] == "/?source=sinkhole&src_asn=64514", card["links"])
+ok("an analyst sees the cards with a link to the map, filtered", card["links"] and card["links"][0]["href"] == "/network-communications?source=sinkhole&src_asn=64514", card["links"])
 dv = c.get(f"/api/unusual/{tid}/devices").get_json()
 ok("…and the devices of that network only, with their records", dv and dv["total"] == 1 and dv["devices"][0] == {
     "ip": "198.18.1.1", "asn": 64514, "network": "AS64514 Lakeside", "records": 2}, dv)

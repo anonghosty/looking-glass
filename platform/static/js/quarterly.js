@@ -175,6 +175,8 @@
         + `${lastText}.`
         + (p.purged_before ? ` Rows dated before ${day(p.purged_before)} have been purged.` : "")
       : "The database pipeline has not checked for a purge yet (or it runs on another computer)."));
+    // a purge held until the pipeline's server confirms it: the command to run there, in plain words (from the server)
+    if (p.waits) w.append(el("p", "q-meta", p.waits));
     return w;
   }
 

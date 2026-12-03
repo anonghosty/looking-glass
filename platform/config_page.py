@@ -21,6 +21,7 @@ audit log with the old and new values (never a secret: secrets are not in this c
 import json
 import logging
 import os
+import reqjson
 import signal
 import threading
 import time
@@ -115,6 +116,9 @@ READ_ONLY = [
     ("LOGIN_ACCOUNT_LOCK_MIN", "Sign-in locks", "Account lock (minutes)", "15", ""),
     ("LOGIN_ADDRESS_FAILS", "Sign-in locks", "Failed sign-ins before an address is locked", "20", ""),
     ("LOGIN_ADDRESS_WINDOW_MIN", "Sign-in locks", "Address window (minutes)", "60", ""),
+    ("LOGIN_CODE_FAILS", "Sign-in locks", "Wrong authenticator codes before an account's codes are locked", "10",
+     "Counted for the account from every address together (5 to 50)."),
+    ("LOGIN_CODE_WINDOW_MIN", "Sign-in locks", "Authenticator code window (minutes)", "60", "15 to 1440."),
     ("DATA_ACCESS_LOG", "Audit", "Views of host-level data are logged", "1", ""),
     ("AUDIT_RETENTION_DAYS", "Audit", "Days archived audit entries are kept", "400", ""),
     ("AUDIT_GAP_DAYS", "Audit", "A gap this long after a removed archive is reported", "30", ""),
@@ -200,14 +204,31 @@ def _save(base_dir, values, who):
     os.replace(tmp, p)
 
 
-def _env_file(base_dir):
-    """The .env file's own values (name -> value), read by the very parser app.py's load_dotenv uses, so a value
-    is never read differently here (an inline comment, quotes, export)."""
+# the folders of the audit signing key, the per-account codes' key and the database CA copy: the checks' own places,
+# set in the process for them; a line in .env (or this page) never moves a key's folder for the service
+NOT_FROM_ENV_FILE = frozenset(("LG_AUDIT_KEY_DIR", "LG_PERSON_CODE_DIR", "LG_CA_COPY_DIR"))
+
+
+def env_file_values(path):
+    """A .env file's values (name -> value) by the parser load_dotenv uses, without NOT_FROM_ENV_FILE: the one reader
+    the service and its workers load .env with."""
     try:
         from dotenv import dotenv_values
-        return {k: v for k, v in dotenv_values(os.path.join(base_dir, ".env")).items() if v is not None}
+        return {k: v for k, v in dotenv_values(path).items() if v is not None and k not in NOT_FROM_ENV_FILE}
     except Exception:                    # noqa: BLE001  (no .env, or unreadable: nothing from it)
         return {}
+
+
+def load_env_file(path, environ=os.environ):
+    """As load_dotenv(path) (a value the process was given wins), through env_file_values."""
+    for k, v in env_file_values(path).items():
+        environ.setdefault(k, v)
+
+
+def _env_file(base_dir):
+    """The .env file's own values (name -> value), read by the very parser app.py's load_dotenv uses, so a value
+    is never read differently here (an inline comment, quotes, export); never a key folder (NOT_FROM_ENV_FILE)."""
+    return env_file_values(os.path.join(base_dir, ".env"))
 
 
 def apply(base_dir, environ=os.environ):
@@ -305,7 +326,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not ctx["csrf_ok"]():
             abort(403)
         recent_sign_in()
-        d = request.get_json(silent=True) or {}
+        d = reqjson.obj()
         values = d.get("values")
         if not isinstance(values, dict) or not values or len(values) > len(TUNING):
             return jsonify(error='Send {"values": {"NAME": value}}.'), 400

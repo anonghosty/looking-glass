@@ -49,7 +49,9 @@ at = (datetime.fromisoformat((sys.argv[1] if len(sys.argv) > 1 else _rn).replace
 start = at.replace(hour=0, minute=0, second=0)
 at_s = at.isoformat().replace("+00:00", "Z")
 
-client = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = MongoClient(host=_DB[0], port=_DB[1],
                      username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
                      authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)
 db = client[os.environ["MONGO_DB"]]
@@ -67,5 +69,8 @@ for s in sources:
 print(f"Replay position {at_s}")
 print(f"MongoDB records 00:00 to then: {mongo:,}")
 print(f"Platform 'Replayed so far':    {app['replayed']:,} of {app['total']:,}")
+if mongo == app["replayed"] == 0:      # 0 = 0 compared nothing: not a pass (LG_NO_SKIP=1 counts it as a failure)
+    print(f"SKIPPED: no records from 00:00 to {at_s} in MongoDB or on the platform ({len(sources)} reports), so nothing was compared")
+    sys.exit(77)
 print("MATCH" if mongo == app["replayed"] else "DIFFERENT")
 sys.exit(0 if mongo == app["replayed"] else 1)

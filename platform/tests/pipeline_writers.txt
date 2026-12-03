@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# Every writer of the pipeline, the installer, the update and the manage tools, and what it writes (one of the
+# labels of tests/check_pipeline_writers.py). One per line: label<TAB>file<TAB>function<TAB>its text.
+# A new or changed writer: read it, then add its line here (check_pipeline_writers.py --list prints them).
+shared/	database/bin/shadowserver	status	[[ -e $lock || -L $lock ]] || (umask 022; mkdir -p "$PROJECT_DIR/shared" && : > "$lock") 2>/dev/null || true
+.env (the settings, hidden by name)	database/create_pipeline_db_user.py	main	open(ENV_PATH, "w", encoding="utf-8") [names: .env already uses , .env now uses the pipeline account., store_mongo_admin.sh]
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	"$PROJECT_DIR" "$PROJECT_DIR" | sudo tee /usr/local/bin/shadowserver >/dev/null
+not a writer (a > in a message, or a read)	database/deploy.sh	<top>	MONGO_PORT (its port) and an account of it in .env (install.sh offers this); or, to let deploy.sh reconfigure it
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	[[ -f /etc/mongod.conf && ! -f /etc/mongod.conf.orig ]] && sudo cp /etc/mongod.conf /etc/mongod.conf.orig
+.env (the settings, hidden by name)	database/deploy.sh	<top>	cp .env.example .env; chmod 600 .env
+zip state	database/deploy.sh	<top>	date > "$MIGRATED_MARK"
+backups/	database/deploy.sh	<top>	echo "$SRC_COUNT" > "$DUMP.count"
+sorting_backup/	database/deploy.sh	<top>	mkdir -p attachments_backup unzipped_backup sorting_backup logs backups
+backups/	database/deploy.sh	<top>	mkdir -p backups
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	printf '%s\n' "$conf" | sudo tee /etc/mongod.conf >/dev/null; changed=1
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	printf '%s\n' "$dropin" | sudo tee /etc/systemd/system/mongod.service.d/shadowserver.conf >/dev/null; changed=1
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	sudo install -d /etc/systemd/system/mongod.service.d
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	sudo install -d /usr/local/share/man/man1 /etc/bash_completion.d
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	sudo install -m 0644 -o root -g root bin/shadowserver-completion.bash /etc/bash_completion.d/shadowserver
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	sudo install -m 0644 -o root -g root docs/shadowserver.1 /usr/local/share/man/man1/shadowserver.1
+outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	| sudo tee "/etc/apt/sources.list.d/mongodb-org-$SERIES.list" >/dev/null
+outside the pipeline's folder and the platform's top	database/deploy.sh	install_mongo_key	gpg --dearmor < "$d/key.asc" > "$d/keyring.gpg" || { rm -rf "$d"; die "MongoDB's signing key could not be converted (gpg --dearmor)"; }
+outside the pipeline's folder and the platform's top	database/deploy.sh	install_mongo_key	sudo install -m 644 "$d/keyring.gpg" "$2" || { rm -rf "$d"; die "MongoDB's signing key could not be installed as $2"; }
+outside the pipeline's folder and the platform's top	database/deploy.sh	tool_cfg	printf 'password: "%s"\n' "${MONGO_PASSWORD//\"/\\\"}" > "$f"; printf '%s' "$f"
+a copy of a secret into env_backups/ or secrets/	database/env_backups.py	folder_of	os.makedirs(d, mode=0o700, exist_ok=True) [names: env_backups]
+a copy of a secret into env_backups/ or secrets/	database/env_backups.py	keep_copy	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp, env_backups]
+a copy of a secret into env_backups/ or secrets/	database/env_backups.py	keep_copy	os.replace(tmp, dest) [names: .tmp, env_backups]
+a copy of a secret into env_backups/ or secrets/	database/env_backups.py	move_aside	os.rename(src, dest) [names: .env.before-]
+data/ (platform)	database/env_backups.py	record	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp]
+data/ (platform)	database/env_backups.py	record	os.replace(tmp, path) [names: .tmp]
+.mail_state.sqlite	database/mail_auth.py	Log.__init__	sqlite3.connect(str(path))
+quarantine/	database/mail_auth.py	purge_quarantine	done_dir.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	purge_quarantine	os.replace(gone, rel) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	purge_quarantine	os.replace(rel, gone) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	purge_quarantine	os.replace(tmp, qdir / "meta.json") [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	purge_quarantine	shutil.move(str(qdir), str(dst)) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	purge_quarantine	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
+not a writer (a > in a message, or a read)	database/mail_auth.py	readiness	sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+quarantine/	database/mail_auth.py	request_release	(qdir / RELEASE_FILE).write_text(json.dumps({"by": by[:120], "at": dt.datetime.now(dt.timezone.utc) .isoformat(timespec="seconds")}), encoding="utf-8")
+quarantine/	database/mail_auth.py	take_releases	done.mkdir(parents=True, exist_ok=True)
+quarantine/	database/mail_auth.py	take_releases	shutil.move(str(qdir), str(done / qdir.name))
+quarantine/	database/mail_auth.py	take_releases	shutil.move(str(src), str(dst))
+quarantine/	database/mail_auth.py	write_meta	os.replace(tmp, qdir / "meta.json") [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	write_meta	qdir.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	write_meta	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
+download state	database/mail_sources.py	MailState.__init__	sqlite3.connect(str(path))
+outside the pipeline's folder and the platform's top	database/mongo_log_rotation.sh	<top>	if logrotate -d "$RULE.new" >/dev/null 2>&1; then mv "$RULE.new" "$RULE"; echo "Written: $RULE"
+outside the pipeline's folder and the platform's top	database/mongo_log_rotation.sh	<top>	printf '%s\n' "$want" > "$RULE.new" && chmod 644 "$RULE.new"
+quarterly_purge_status.json	database/quarterly_purge.py	_write_status	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp]
+quarterly_purge_status.json	database/quarterly_purge.py	_write_status	os.replace(tmp, p) [names: .tmp]
+confirmed_requests/	database/quarterly_purge.py	write_server_confirmation	os.makedirs(cd, mode=0o700, exist_ok=True) [names: .json, .tmp]
+confirmed_requests/	database/quarterly_purge.py	write_server_confirmation	os.replace(tmp, os.path.join(cd, f"{name}.json")) [names: .json, .tmp]
+confirmed_requests/	database/quarterly_purge.py	write_server_confirmation	tempfile.mkstemp(dir=cd, prefix=".c.", suffix=".tmp") [names: .json, .tmp]
+download state	database/report_api.py	Files.__init__	sqlite3.connect(str(path))
+attachments_backup/	database/report_api.py	_download	open(part, "wb")
+attachments_backup/	database/report_api.py	_download	os.replace(part, dest)
+attachments_backup/	database/report_api.py	pull	attach_dir.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
+quarantine/	database/report_names.py	quarantine	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} not loaded: {why(name)}.\n" "If it is a genuine report, rename the file to its Shadowserver report name and move it back into " "attachments_backup/.\n", encoding="utf-8") [names: .reason.txt, quarantine]
+quarantine/	database/report_names.py	quarantine	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine]
+quarantine/	database/report_names.py	quarantine	shutil.move(str(path), str(dst)) [names: .reason.txt, quarantine]
+.mail_state.sqlite	database/report_types.py	Types.__init__	sqlite3.connect(str(path))
+retention_removed.jsonl	database/retention.py	prune_sorted	os.open(note_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600) [names: retention_removed.jsonl]
+pipeline_status.json	database/retention.py	status	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) [names: .tmp, pipeline_status.json]
+pipeline_status.json	database/retention.py	status	os.replace(tmp, p) [names: .tmp, pipeline_status.json]
+shared/	database/run.sh	<top>	(umask 022; mkdir -p shared)
+logs/	database/run.sh	<top>	.venv/bin/python -u shadowserver_pipeline.py "$@" 2>&1 | tee -a "logs/pipeline-$(date +%F).log"
+shared/	database/run.sh	<top>	[ -e shared/.pipeline.lock ] || (umask 022; : > shared/.pipeline.lock)
+logs/	database/run.sh	<top>	echo "$(date '+%F %T') WARNING [RUN] no Looking Glass platform beside the pipeline: its code links were not checked before the run" >> "logs/pipeline-$(date +%F).log"
+logs/	database/run.sh	<top>	mkdir -p logs
+logs/	database/run.sh	<top>	printf '%s\n' "$(date '+%F %T') ERROR [RUN] pipeline stopped: a code link. $why" | tee -a "logs/pipeline-$(date +%F).log"
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	open(tgz, "wb") [names: bundle.tar.gz]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	os.makedirs(dest, exist_ok=True) [names: bundle.tar.gz]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	tf.extractall(dest, members=members, filter="data") [names: bundle.tar.gz]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	os.makedirs(stage, exist_ok=True) [names: requirements.lock]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	shutil.move(p, os.path.join(stage, f)) [names: requirements.lock]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	tempfile.mkdtemp(prefix="q-", dir=sources.work) [names: requirements.lock]
+.venvs/	database/safe_libraries.py	install	open(os.path.join(new, LOCK_STAMP), "w", encoding="utf-8")
+.venvs/	database/safe_libraries.py	install	os.makedirs(keep_dir, exist_ok=True)
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	tempfile.mkdtemp(prefix="lg-libraries-")
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	save_local	open(os.path.join(rel, "SHA256SUMS"), "w", encoding="utf-8")
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	save_local	os.makedirs(dest, exist_ok=True)
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	save_local	os.makedirs(local_dir, exist_ok=True)
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	save_local	shutil.copy2(os.path.join(stage, f), os.path.join(dest, f))
+logs/	database/safe_libraries.py	say	open(LOG["file"], "a", encoding="utf-8")
+.venvs/	database/safe_libraries.py	switch	os.rename(venv, os.path.join(keep, f"{name.lstrip('.')}-before-{time.strftime('%Y%m%d-%H%M%S')}"))
+.venvs/	database/safe_libraries.py	switch	os.replace(tmp, venv)
+.venvs/	database/safe_libraries.py	switch	os.symlink(os.path.relpath(new, parent), tmp)
+suspected-packages.json	database/safe_libraries.py	write_report	os.makedirs(report_dir, exist_ok=True) [names: .json, .tmp, .txt]
+suspected-packages.json	database/safe_libraries.py	write_report	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640) [names: .json, .tmp, .txt]
+suspected-packages.json	database/safe_libraries.py	write_report	os.open(tp + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640) [names: .json, .tmp, .txt]
+suspected-packages.json	database/safe_libraries.py	write_report	os.replace(tmp, jp) [names: .json, .tmp, .txt]
+suspected-packages.json	database/safe_libraries.py	write_report	os.replace(tp + ".tmp", tp) [names: .json, .tmp, .txt]
+zip state	database/shadowserver_pipeline.py	Journal.__init__	sqlite3.connect(path)
+attachments_backup/	database/shadowserver_pipeline.py	_download_link	open(tmp, "wb")
+attachments_backup/	database/shadowserver_pipeline.py	_download_link	os.replace(tmp, path)
+unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	os.replace(tmp, target)
+unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	service_dir.mkdir(parents=True, exist_ok=True)
+unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	tmp.mkdir(parents=True)
+quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} not loaded whole: {reason}.\n" f"Some of its rows may already be stored in MongoDB (those written before the loader stopped); the others are " f"not.\n" f"To try it again (for example on a c [names: .reason.txt, quarantine, sorting_backup/]
+quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine, sorting_backup/]
+quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	shutil.move(str(src), str(dst)) [names: .reason.txt, quarantine, sorting_backup/]
+sorting_backup/	database/shadowserver_pipeline.py	atomic_write	open(tmp, "wb")
+sorting_backup/	database/shadowserver_pipeline.py	atomic_write	os.replace(tmp, path)
+shared/	database/shadowserver_pipeline.py	hold_run_lock	os.open(path, os.O_RDONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o644)
+sorting_backup/	database/shadowserver_pipeline.py	move_replace	os.replace(src, dst)
+sorting_backup/	database/shadowserver_pipeline.py	move_replace	shutil.move(str(src), str(dst))
+attachments_backup/	database/shadowserver_pipeline.py	pull_emails	s.attachments_dir.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
+attachments_backup/	database/shadowserver_pipeline.py	pull_emails	store.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
+sorting_backup/	database/shadowserver_pipeline.py	unzip_and_sort	d.mkdir(parents=True, exist_ok=True) [names: .csv, .zip]
+sorting_backup/	database/shadowserver_pipeline.py	unzip_and_sort	service_dir.mkdir(parents=True, exist_ok=True) [names: .csv, .zip]
+shared/	database/shared_files.py	copy_sqlite	os.replace(tmp, d / name) [names: .tmp, mail_state.sqlite]
+not a writer (a > in a message, or a read)	database/shared_files.py	copy_sqlite	sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=10) [names: .tmp, mail_state.sqlite]
+shared/	database/shared_files.py	copy_sqlite	sqlite3.connect(tmp) [names: .tmp, mail_state.sqlite]
+shared/	database/shared_files.py	copy_sqlite	tempfile.mkstemp(dir=str(d), prefix=f".{name}.", suffix=".tmp") [names: .tmp, mail_state.sqlite]
+shared/	database/shared_files.py	folder	(d / LIB).mkdir(mode=0o755, parents=True, exist_ok=True) [names: shared]
+shared/	database/shared_files.py	write	os.replace(tmp, target) [names: .pipeline.lock, .tmp]
+shared/	database/shared_files.py	write	tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp") [names: .pipeline.lock, .tmp]
+outside the pipeline's folder and the platform's top	database/store_mongo_admin.sh	<top>	grep -E "${MX}MONGO_(HOST|PORT|USER|PASSWORD|AUTH_SOURCE|TLS|TLS_CA_FILE|TLS_CERT_KEY_FILE|ALLOW_PLAINTEXT)[[:space:]]*=" "$SRC" | sed -E 's/^[[:space:]]*export[[:space:]]+//'; } > "$tmp"
+a password blanked in a copy in env_backups/	database/store_mongo_admin.sh	<top>	sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"
+shared/	database/web_settings.py	write	folder.mkdir(mode=0o755) [names: .env, .tmp, shared, web_settings.json]
+shared/	database/web_settings.py	write	os.replace(tmp, folder / NAME) [names: .env, .tmp, shared, web_settings.json]
+shared/	database/web_settings.py	write	tempfile.mkstemp(dir=str(folder), prefix=".web_settings.", suffix=".tmp") [names: .env, .tmp, shared, web_settings.json]
+data/ (platform)	database/worker_settings.py	_write_result	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=done_fd) [names: .tmp]
+data/ (platform)	database/worker_settings.py	_write_result	os.replace(tmp, name, src_dir_fd=done_fd, dst_dir_fd=done_fd) [names: .tmp]
+confirmed_requests/	database/worker_settings.py	cli	cd.mkdir(mode=0o700, parents=True, exist_ok=True) [names: .env, .json, .tmp]
+confirmed_requests/	database/worker_settings.py	cli	os.replace(tmp, cd / f"{req['id']}.json") [names: .env, .json, .tmp]
+confirmed_requests/	database/worker_settings.py	cli	tempfile.mkstemp(dir=str(cd), prefix=".c.", suffix=".tmp") [names: .env, .json, .tmp]
+data/ (platform)	database/worker_settings.py	make_request	d.mkdir(mode=0o700, parents=True, exist_ok=True) [names: .json, .tmp]
+data/ (platform)	database/worker_settings.py	make_request	os.replace(tmp, d / f"{rid}.json") [names: .json, .tmp]
+data/ (platform)	database/worker_settings.py	make_request	tempfile.mkstemp(dir=str(d), prefix=".req.", suffix=".tmp") [names: .json, .tmp]
+data/ (platform)	database/worker_settings.py	open_dir	os.mkdir(path, 0o700, dir_fd=dir_fd)
+data/ (platform)	database/worker_settings.py	open_dir	os.open(path, _DIR_FLAGS, dir_fd=dir_fd)
+.env (the settings, hidden by name)	database/worker_settings.py	write_env	os.replace(tmp, path) [names: .env., .tmp]
+.env (the settings, hidden by name)	database/worker_settings.py	write_env	tempfile.mkstemp(dir=str(path.parent), prefix=".env.", suffix=".tmp") [names: .env., .tmp]
+unzipped_backup/	database/zip_limits.py	copy_member	dst.parent.mkdir(parents=True, exist_ok=True)
+unzipped_backup/	database/zip_limits.py	copy_member	open(dst, "wb")
+quarantine/	database/zip_limits.py	quarantine	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} refused: {reason}\n" "Not unpacked. If it is a genuine report, raise the limit named above in .env and move the zip back into " "attachments_backup/.\n", encoding="utf-8") [names: .reason.txt, quarantine]
+quarantine/	database/zip_limits.py	quarantine	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine]
+quarantine/	database/zip_limits.py	quarantine	shutil.move(str(zip_path), dst) [names: .reason.txt, quarantine]
+shared/	install.sh	<top>	( cd "$DB_DIR" && PY=.venv/bin/python; [ -x "$PY" ] || PY=python3; "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" web_settings.py ) >> "$LOG" 2>&1 \
+not a writer (a > in a message, or a read)	install.sh	<top>	1. App registrations > New registration (single tenant, no redirect URI):
+not a writer (a > in a message, or a read)	install.sh	<top>	2. API permissions > Add > Microsoft Graph > Application permissions >
+not a writer (a > in a message, or a read)	install.sh	<top>	3. Certificates & secrets > New client secret: copy its VALUE.
+install-logs/	install.sh	<top>	>> "${LOG:-/dev/null}" 2>&1 || fail "The service account key could not be copied into database/secrets/ (see the log)."
+not a writer (a > in a message, or a read)	install.sh	<top>	Add new > the Client ID > scope:
+not a writer (a > in a message, or a read)	install.sh	<top>	Create it, open it, Keys > Add key > JSON (download the file).
+not a writer (a > in a message, or a read)	install.sh	<top>	Mail.Read > Add, then 'Grant admin consent'.
+install-logs/	install.sh	<top>	[ "$SCHEDULE" = off ] && (cd "$DB_DIR" && bin/shadowserver schedule off >> "$LOG" 2>&1 || true)
+not a writer (a > in a message, or a read)	install.sh	<top>	certificate expires; install the renewed one with platform/manage/install_cert.sh (it updates Caddy too).${FW_NOTE:+
+install-logs/	install.sh	<top>	else LOG="$ROOT/install-logs/install-$(date +%Y%m%d-%H%M%S).log"; : > "$LOG"; fi
+not a writer (a > in a message, or a read)	install.sh	<top>	iargs=(install --domain "$TLS_DOMAIN" --cert "$TLS_CERT_FILE" --key "$TLS_KEY_FILE" --by installer)
+install-logs/	install.sh	<top>	if ! (cd "$DB_DIR" && ./create_pipeline_db_user.py >> "$LOG" 2>&1); then
+install-logs/	install.sh	<top>	if curl -sf --max-time 15 "${cab[@]}" --resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1" "https://$TLS_DOMAIN:$PUBLIC_PORT/healthz" >/dev/null 2>>"$LOG"; then
+env_backups/ made empty (700)	install.sh	<top>	install -d -m 700 "$DB_DIR/env_backups"
+env_backups/ made empty (700)	install.sh	<top>	install -d -m 700 "$PF_DIR/env_backups"
+.env (the settings, hidden by name)	install.sh	<top>	install -m 600 "$DB_DIR/.env.example" "$DB_DIR/.env"
+.env (the settings, hidden by name)	install.sh	<top>	install -m 600 "$PF_DIR/.env.example" "$PF_DIR/.env"
+install-logs/	install.sh	<top>	log "result:"; printf '%s\n' "$OUT" >> "$LOG"
+install-logs/	install.sh	<top>	log "summary:"; printf '%s\n' "$S" >> "$LOG"
+install-logs/	install.sh	<top>	mkdir -p "$ROOT/install-logs"; chmod 700 "$ROOT/install-logs"
+install-logs/	install.sh	<top>	python3 "$PF_DIR/deploy/env_backups.py" --record "$PF_DIR/data/env_backups_moved.json" "$DB_DIR" "$PF_DIR" >> "$LOG" 2>&1 || echo "copies of .env not moved into env_backups/" >> "$LOG"
+a copy of a secret into env_backups/ or secrets/	install.sh	<top>	python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$DB_DIR/env_backups.py" --keep "$DB_DIR/.env" ".env.before-install-$(date +%Y%m%d-%H%M%S)" >> "${LOG:-/dev/null}" 2>&1 \
+a copy of a secret into env_backups/ or secrets/	install.sh	<top>	python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/env_backups.py" --keep "$PF_DIR/.env" ".env.before-install-$(date +%Y%m%d-%H%M%S)" >> "${LOG:-/dev/null}" 2>&1 \
+outside the pipeline's folder and the platform's top	install.sh	<top>	run "service file" sudo install -m 644 "$PF_DIR/deploy/$SERVICE_NAME.service" "/etc/systemd/system/$SERVICE_NAME.service"
+install-logs/	install.sh	<top>	sudo journalctl -u "$SERVICE_NAME" -n 40 --no-pager >> "$LOG" 2>&1 || true
+install-logs/	install.sh	<top>	sudo systemctl enable --now mongod >> "$LOG" 2>&1 && sleep 3 && MDB_ACTIVE=1 && passed "MongoDB started (port $MDB_PORT)." \
+install-logs/	install.sh	<top>	|| { echo "warning: database/shared/web_settings.json not written; the pipeline's next run writes it" >> "$LOG"
+not a writer (a > in a message, or a read)	install.sh	CONT_OF	You can do it later: platform/manage/asn_registry.py 7, or Settings > Identify networks." no
+not a writer (a > in a message, or a read)	install.sh	CONT_OF	https://malpedia.caad.fkie.fraunhofer.de/ (top right: Login > Register)
+install-logs/	install.sh	bg_wait	"$@" >> "$LOG" 2>&1 < /dev/null &
+outside the pipeline's folder and the platform's top	install.sh	gauge_close	echo STOP > "$GAUGE_STATUS"; GAUGE_OPEN=0
+outside the pipeline's folder and the platform's top	install.sh	gauge_open	exec 3> >(exec whiptail --title " Installing " --backtitle "$TITLE" --gauge "$GAUGE_MSG" 9 $W "$PCT")
+outside the pipeline's folder and the platform's top	install.sh	gauge_status	gauge_status() { printf '%s\n%s\n' "$1" "$2" > "$GAUGE_STATUS.tmp" && mv -f "$GAUGE_STATUS.tmp" "$GAUGE_STATUS"; }
+install-logs/	install.sh	log	log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >> "$LOG"; }
+outside the pipeline's folder and the platform's top	install.sh	mongo_local_questions	sudo -n cat /etc/looking-glass/mongo-admin.env > "$ETC_TMP" 2>/dev/null && ADMIN_ENV="$ETC_TMP"
+install.answers	install.sh	save_answers	for k in "${!MEM[@]}"; do printf '%s=%s\n' "$k" "${MEM[$k]}" >> "$LAST"; done
+install.answers	install.sh	save_answers	local k; : > "$LAST"; chmod 600 "$LAST"
+a copy of a secret into env_backups/ or secrets/	platform/deploy/env_backups.py	folder_of	os.makedirs(d, mode=0o700, exist_ok=True) [names: env_backups]
+a copy of a secret into env_backups/ or secrets/	platform/deploy/env_backups.py	keep_copy	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp, env_backups]
+a copy of a secret into env_backups/ or secrets/	platform/deploy/env_backups.py	keep_copy	os.replace(tmp, dest) [names: .tmp, env_backups]
+a copy of a secret into env_backups/ or secrets/	platform/deploy/env_backups.py	move_aside	os.rename(src, dest) [names: .env.before-]
+data/ (platform)	platform/deploy/env_backups.py	record	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp]
+data/ (platform)	platform/deploy/env_backups.py	record	os.replace(tmp, path) [names: .tmp]
+data/ (platform)	platform/deploy/library_copy.py	main.say	open(log, "a", encoding="utf-8")
+outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	open(os.path.join(old, NOTE), "w", encoding="utf-8") [names: MOVED.txt]
+outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	os.makedirs(old, exist_ok=True) [names: MOVED.txt]
+outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	os.makedirs(os.path.dirname(new), exist_ok=True) [names: MOVED.txt]
+outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	os.rename(old, new) [names: MOVED.txt]
+outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	shutil.copytree(old, new, symlinks=True) [names: MOVED.txt]
+data/ (platform)	platform/deploy/update_helper.sh	<top>	&& mkdir -p "$project/data/update" \
+not a writer (a > in a message, or a read)	platform/deploy/update_helper.sh	<top>	install)
+data/ (platform)	platform/deploy/update_helper.sh	<top>	mkdir -p "$project/data/update" && chmod 700 "$project/data/update" && chown "$user:" "$project/data/update" "$project/deploy/$name.service" "$project/deploy/$name.path" 2>/dev/null || true
+outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -d -m 700 -o "$user" -g "$(id -gn "$user")" "$state" \
+outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.path" "$unit_dir/$name.path"
+outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
+backup_public_key	platform/deploy/update_libraries.sh	<top>	mv data/backup_public_key backup_public_key && chmod 644 backup_public_key \
+data/ (platform)	platform/deploy/update_run.py	_open_dir_at	os.mkdir(name, 0o700, dir_fd=dfd)
+data/ (platform)	platform/deploy/update_run.py	_write_new_at	os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+data/ (platform)	platform/deploy/update_run.py	open_state	os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode, dir_fd=dfd)
+data/ (platform)	platform/deploy/update_run.py	replace_state	os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd) [names: .tmp]
+data/ (platform)	platform/deploy/update_run.py	state_dir	os.makedirs(os.path.dirname(STATE), mode=0o700, exist_ok=True)
+data/ (platform)	platform/deploy/update_run.py	state_dir	os.mkdir(STATE, 0o700)
+backups/	platform/deploy/update_run.py	update	os.makedirs(dest, mode=0o700, exist_ok=True) [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
+outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	update	tempfile.TemporaryDirectory(prefix="lg-update-") [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
+backups/	platform/manage/backup.sh	<top>	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256"
+backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$out" || { rm -f "$out"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; exit 3; }
+backups/	platform/manage/backup.sh	<top>	mkdir -p "$dest"
+backups/	platform/manage/backup.sh	make_tar	--exclude="$name/data/audit_signing/signing_key" --exclude="$name/data/audit_signing/.lock" -czf "$out" "$name" 2> "$errf" || rc=$?
+data/ (platform)	platform/manage/fetch_offline_names.py	download	tempfile.mkstemp(prefix=".lg-dl-", dir=DATA)
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	open(tmp, "w", encoding="utf-8") [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	os.replace(tmp, p) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	open(tmp, "w", encoding="utf-8") [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	os.replace(tmp, p) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	log	open(path, "w", encoding="utf-8") [names: names_refresh.log]
+data/ (platform)	platform/manage/fetch_offline_names.py	main	os.makedirs(DATA, exist_ok=True)
+data/ (platform)	platform/manage/fetch_offline_names.py	save	open(tmp, "w", encoding="utf-8") [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	save	os.replace(tmp, path) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	write_status	open(tmp, "w", encoding="utf-8") [names: .tmp, names_refresh.json]
+data/ (platform)	platform/manage/fetch_offline_names.py	write_status	os.replace(tmp, path) [names: .tmp, names_refresh.json]
+the code	platform/manage/fetch_world_boundaries.py	build	open(p, "w", encoding="utf-8") [names: .json]
+the code	platform/manage/fetch_world_boundaries.py	main	open(idx_path, "w", encoding="utf-8") [names: .json, index.json]
+the code	platform/manage/fetch_world_boundaries.py	main	os.makedirs(OUT, exist_ok=True) [names: .json, index.json]
+the code	platform/manage/fetch_world_boundaries.py	merge_duplicates	open(path, "w", encoding="utf-8")
+the code	platform/manage/fetch_world_boundaries.py	shrink	open(path, "w", encoding="utf-8")
+data/ (platform)	platform/manage/infections_missing.py	<module>	open(path, "w", encoding="utf-8")
+the code	platform/manage/region_aliases.py	process	open(path, "w", encoding="utf-8")
+outside the pipeline's folder and the platform's top	platform/manage/restore_check.sh	row	if bc_decrypt "$f" "$identity" | tar -xzf - -C "$tmp" 2>/dev/null; then row OK unpack "$(find "$tmp" -type f | wc -l) files"; else row FAIL unpack "the archive cannot be opened or unpacked (wrong key?)"; echo "RESULT: NOT restorable"; exit 1; fi
+logs/	database/run.sh	<top>	(umask 077; mkdir -p -- "$pycache")
+install-logs/	install.sh	<top>	printf '%s\n' "$_why" | tee -a "$LOG"
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	open(a.out, "w", encoding="utf-8")

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Explore a match of "Looking Glass asks" (intel_match.py, 2026-11-15): every name and report of the match, each worked
 out over ONLY the records that carry the indicator, side by side; only a match Looking Glass is asking about; no host.
 Made-up days (documentation addresses and example domains only); no service, no database.

@@ -27,6 +27,7 @@ import time
 
 from flask import g, jsonify
 
+import findings as _findings     # what viewers who do not see hosts get of a finding (mask_text, served_comment)
 import reqjson
 
 MAX_ITEMS = 40
@@ -86,8 +87,9 @@ def install(app, ctx):
     def me():
         return (getattr(g, "user", None) or {}).get("user", "")
 
-    def what(h):
-        """One history entry: what happened, then the entry's own words in full."""
+    def what(h, masked=False, keep=(), mode=None):
+        """One history entry: what happened, then the entry's own words in full (masked, and an advisory's recipients
+        left out, for a viewer who does not see hosts: findings.served_comment, as on the Findings page)."""
         kind = h.get("kind") or "status"
         if kind == "reply":
             head = "replied" + (" (no combination of interest: closed)" if h.get("none_found") else "")
@@ -100,7 +102,7 @@ def install(app, ctx):
         else:
             head = "moved it to " + label(h.get("status", ""))
         # the whole comment, never cut with "…" (the owner's rule; audit 2026-11-27, 6-7): the bell wraps it
-        c = " ".join(str(h.get("comment") or "").split())
+        c = " ".join(_findings.served_comment(h, masked, keep, mode=mode).split())
         return head + (f": {c}" if c else "")
 
     def link(x, user):
@@ -119,6 +121,8 @@ def install(app, ctx):
             F._load()
             mine = [x for x in F.data["items"].values() if user in (x.get("participants") or [])]
         out = []
+        masked = not _findings.viewer_sees_hosts()      # the title and comments as the Findings page serves them
+        mode = _findings.masked_mode() if masked else "plain"   # masked by the rules, or hidden (findings.staff_text_mode)
         for x in mine:
             since = float(cleared.get(x["id"]) or 0)
             news = [h for h in x.get("history") or [] if h.get("user") != user and float(h.get("at") or 0) > since]
@@ -126,9 +130,11 @@ def install(app, ctx):
                 continue
             h = news[-1]
             waiting = x.get("assignee") == user and x["status"] not in ("closed", "advisory") and x.get("kind") != "case"
+            keep = (x.get("name") or "", x.get("network") or "")
             out.append({"id": x["id"], "number": f"#{x['id']}", "case": x.get("kind") == "case", "network": x.get("network") or "",
-                        "title": x["title"], "status": x["status"], "status_label": label(x["status"]),
-                        "by": ctx["people_name"](h.get("user", "")), "text": what(h), "updates": len(news),
+                        "title": _findings.staff_text(x["title"], keep, mode=mode),
+                        "status": x["status"], "status_label": label(x["status"]),
+                        "by": ctx["people_name"](h.get("user", "")), "text": what(h, masked, keep, mode), "updates": len(news),
                         "at": float(h.get("at") or 0), "when": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(h.get("at") or 0))),
                         "waiting": waiting, "link": link(x, user)})
         out.sort(key=lambda n: (not n["waiting"], -n["at"]))

@@ -28,6 +28,13 @@ def _held(store, version):
 def install(app, core):
     out = {}
 
+    # device-bound sessions (dbsc.py, the owner 2026-11-30): a session tied to a key in the computer's security chip,
+    # added on top of auth.py's sessions; its gate runs after auth.py's (registered later)
+    import dbsc
+    A = core.get("AUTH") or {}
+    if "sessions" in A and "audit" in A:          # a check that installs the features with a stand-in AUTH has none
+        out["dbsc"] = dbsc.install(app, {"sessions": A["sessions"], "audit": A["audit"]})
+
     # external accounts: the two platforms and Abused or Compromised only (external_access.py; the sign-in gate in
     # auth.py enforces it, the templates hide the rest with the same test)
     import external_access
@@ -69,6 +76,12 @@ def install(app, core):
     if all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):     # the platform always; a check's cut-down core not
         out["config"] = config_page.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"],
                                                    "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "audit": A["audit"]})
+        # Settings -> Constituency, AS numbers only: the ranges the AS numbers announce (read only) and the ranges an
+        # administrator adds (asn_prefixes.py)
+        import asn_prefixes
+        out["asn_ranges"] = asn_prefixes.install(app, {"data_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+                                                       "settings": st, "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
+                                                       "fresh": A["fresh"], "audit": A["audit"]})
 
     # the Findings pages keep up on their own: a fingerprint of what each person sees, asked every 15 s
     # (findings_live.py, static/js/findings-live.js)
@@ -201,6 +214,24 @@ def install(app, core):
             **({"users": A["users"], "throttle": A["throttle"],
                 "client": lambda: (_rq2.remote_addr or "", _rq2.headers.get("User-Agent", ""))}
                if all(k in A for k in ("users", "throttle")) else {})})
+
+    # the systemd unit files against this release's (unit_check.py, deploy/service_unit.py check --all): Settings →
+    # Service files and the administrators' bell (system_alerts.py) name an out-of-date unit and the one command
+    import unit_check
+    out["unit_check"] = unit_check.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__))})
+
+    # the build this service loaded, recorded at each start in data/served_build.json (served_build.py; mode 600, never
+    # served over the web): the maintainer's go-live compares it with the staged build on this computer
+    import served_build
+    out["served_build"] = served_build.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)),
+                                                     "serving": bool(core.get("serving")), "logger": core.get("app_logger")})
+
+    # the web service's own sandbox, checked from inside at each start (sandbox_selfcheck.py; the workers and the update
+    # helper do the same from their unit files): data/sandbox_selfcheck.json, the administrators' bell on a failure
+    import sandbox_selfcheck
+    out["sandbox_selfcheck"] = sandbox_selfcheck.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)),
+                                                               "serving": bool(core.get("serving")),
+                                                               "logger": core.get("app_logger")})
 
     # Shadowserver's own ATT&CK techniques per event (ss_attack.py, 2026-11-23): on the Definitions page, beside Looking
     # Glass's suggestion for each report, the techniques Shadowserver tagged that report's events with (the days the

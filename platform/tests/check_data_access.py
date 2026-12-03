@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Who views host-level data is logged (data_access.py; CIS 3.14 "Log Sensitive Data Access", review 2026-11-13): one
@@ -156,7 +156,8 @@ get("/api/advisory/F-17/net", user="sarah", network="Example Telecom")
 e = entries[-1] if len(entries) > n else {}
 ok("logged by its route, with the finding and the organisation", e.get("event") == "data_viewed" and e.get("user") == "sarah"
    and e.get("target") == "an organisation's hosts (advisory)" and "fid=F-17" in e.get("detail", "")
-   and "network=Example Telecom" in e.get("detail", ""), str(e))
+   and f"network=name {data_access.name_print('Example Telecom')}" in e.get("detail", "")
+   and "Example Telecom" not in e.get("detail", ""), str(e))
 get("/api/advisory/F-17/net", user="sarah", network="Example Telecom")
 ok("…once per window, like every view", len(entries) == n + 1)
 get("/api/advisory/F-18/net", user="sarah", network="Example Telecom")

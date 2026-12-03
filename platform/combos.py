@@ -52,6 +52,7 @@ import issue_tags
 import intel as I
 import pdf_refs
 import report_day
+import reqjson
 import shares
 from services_intel import ISSUE, SINK        # a services code's part "the host calls a sinkhole as …" / "carries CVE / issue …"
 
@@ -64,7 +65,36 @@ SEARCH_ID = re.compile(r"[0-9a-f]{16}")                 # a Combinations page se
 # not deleted from anyone's file.
 CHECKS_OWN_CODES = frozenset({"LG-C-A4C4B945", "LG-C-CC1E2859", "LG-X-C8983F58", "LG-X-37CB63D7"})
 MAX_DAYS = 31                 # one history search reads at most this many days
+# the findings that carry an analyst code (set by app.py once the findings exist): a search within a selection whose
+# findings are all closed searches the dates typed (verification, closing the loop; the maintainer 2026-12-02)
+FINDING_STATE = {"of": None}
+
+
+def verification_days(typed, own, findings_of_code, n_devices):
+    """(days to search, the log's first line, read-only verification?) for a search within an analyst's selection.
+    typed: the days typed (or None); own: the selection's own day(s); findings_of_code: every finding carrying the
+    selection's code. Only when there are findings and EVERY one is closed are the typed days searched (verification,
+    closing the loop: the maintainer, 2026-12-02); otherwise the selection's own day(s), as before."""
+    closed = bool(findings_of_code) and all(x.get("status") == "closed" for x in findings_of_code)
+    own_txt = ", ".join(str(d.date()) for d in own)
+    if typed and closed:
+        return typed, (f"Verification of a closed finding: the selection's {n_devices:,} devices on the days you chose "
+                       f"({typed[0].date()} to {typed[-1].date()}); the selection was made on {own_txt}"), True
+    return own, (f"On the selection's own day{'s' if len(own) > 1 else ''} ({own_txt})"
+                 + ("; dates are searched only once its finding is closed" if typed else "")), False
 KEEP_CODES = 20000            # codes kept in data/combo_codes.json (the least recently shown go first)
+
+
+def _env_int(name, default, lo):
+    try:
+        return max(lo, int(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+# codes handed out (counted on a page) but not recorded, kept in memory to answer the same code again: at most this many
+# (COMBO_HELD_MAX in .env), the oldest given out first (CodeBook._forget_held)
+HELD_MAX = _env_int("COMBO_HELD_MAX", 100000, 100)
 JOB_TTL = 3600                # a finished search can be downloaded for an hour
 PDF_DEVICES = 40              # devices printed in the PDF (the CSV has all of them)
 
@@ -119,7 +149,30 @@ class CodeBook:
             self.by_key[key] = code
             if code not in self.data:
                 self.held[code] = key
+                if len(self.held) > HELD_MAX:
+                    self._forget_held()
             return code
+
+    def _forget_held(self):
+        """Under self.lock: codes handed out but never recorded are kept for HELD_MAX combinations, the oldest given
+        out first. Only a code that is the plain hash of its combination is forgotten: given again, the same
+        combination gets the same code, as after a restart (where nothing held is kept). A code of its own (two
+        combinations on one hash) is kept longer, so the second combination does not move onto the first's; only when
+        codes of their own alone pass HELD_MAX are the oldest of them let go too, as after a restart. A code let go was
+        never recorded, so looking it up answers "unknown code" before and after; recorded codes are never touched."""
+        target = HELD_MAX - HELD_MAX // 10
+        for own_too in (False, True):
+            for code in list(self.held):
+                if len(self.held) <= target:
+                    return
+                key = self.held[code]
+                if not own_too and code != I.code_from(code[:5], key, 1):
+                    continue
+                del self.held[code]
+                if self.by_key is not None and self.by_key.get(key) == code:
+                    del self.by_key[key]
+            if len(self.held) <= HELD_MAX:
+                return                             # only codes of their own left over the target, within the cap
 
     def _load(self):
         if self.loaded:
@@ -142,11 +195,15 @@ class CodeBook:
                 del self.data[k]
                 if self.by_key and key is not None and self.by_key.get(key) == k:
                     del self.by_key[key]               # a forgotten code is free again for whatever it is made from
-        tmp = f"{self.path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        try:
+            import findings as _findings               # one writer: the whole text first, nothing written when it fails
+            _findings.write_json(self.path, self.data, indent=None)
+        except (OSError, ValueError, TypeError):
+            # memory back to what is on disk (or empty when nothing is there yet), so the entry that could not be
+            # written does not stay in memory and fail every later save; OSError for the callers, which log it
+            self.loaded, self.data, self.by_key, self.held = False, {}, None, {}
+            self._load()
+            raise OSError("combination codes not saved")
 
     def record(self, section, name, report, combos):
         """Intel gathered showed these combinations (report=None: cross-report patterns as [(report, items)])."""
@@ -206,6 +263,8 @@ class CodeBook:
 
 
 _TITLE = {"of": lambda n: n}     # a services report's readable title (install: ctx title_of)
+# who reads an advisory's PDF (privacy.free_text): the organisation, through its advisor, which sees no free text
+ADVISORY_VIEWER = {"perms": frozenset({"advisory"}), "role": "advisor", "demo": False}
 
 
 def items_of(m, section, e):
@@ -334,6 +393,16 @@ SVC_COLS = [("time", "extracted_date"), ("ip", "ip"), ("port", "port"), ("protoc
 _share = shares.part                # one rule for every share in tables and PDFs (shares.part; combo_pdf uses it too)
 
 
+def device_counts(devs):
+    """(repeat, multi_day, same_day) over devices with "records" and "days" (a set of report days).
+    repeat: seen on more than one day; a router with several ports or reports on ONE day is not repeating it (the owner,
+    2026-11-30: "repeating" while every device's Days said 1). same_day: more than one record, all on one day.
+    multi_day is the same number as repeat, kept under its old name for the pages that read it."""
+    repeat = sum(1 for d in devs if len(d["days"]) > 1)
+    same_day = sum(1 for d in devs if d["records"] > 1 and len(d["days"]) <= 1)
+    return repeat, repeat, same_day
+
+
 def enrich_points(enr):
     """The analysis across every category, in the report's words (summary points of the PDF)."""
     out = []
@@ -415,6 +484,14 @@ def install(app, ctx):
     def user():
         return (getattr(g, "user", None) or {}).get("user", "")
 
+    def fresh():
+        """A sign-in from the last 12 hours for a change: auth's fresh() (ctx "fresh"); without it in ctx, the same rule
+        on the signed-in person (automation and sessions that do not persist are always fresh)."""
+        if ctx.get("fresh"):
+            return bool(ctx["fresh"]())
+        u = getattr(g, "user", None) or {}
+        return bool(u.get("automation")) or not u.get("persist") or time.time() - float(u.get("created") or 0) < 12 * 3600
+
     def can_export():
         return ctx["has_perm"]("unmasked") and ctx["has_perm"]("export")
 
@@ -466,10 +543,14 @@ def install(app, ctx):
             entry = None                          # decoded beacons fewer than 5 devices carry: as unknown as any other
         if not entry:
             return jsonify(error=f"{code} is not known here: it was never shown in Intel gathered on this platform."), 404
+        import acodes as _acodes                  # the report names as this viewer gets them (acodes.masked_names)
+        import small_codes
+        shown = (lambda d: d) if small_codes.viewer_sees_hosts() else \
+            (lambda d: _acodes.masked_names(d, items_as_shown=True))
         if entry.get("kind") == "a":              # an analyst's selection: what it stands for, without an address
-            return jsonify({"code": code, "kind": "a", "section": "issues" if entry["platform"] == "services" else "infections",
+            return jsonify(shown({"code": code, "kind": "a", "section": "issues" if entry["platform"] == "services" else "infections",
                             "platform": entry["platform"], "day": entry["day"], "text": describe(entry), "label": acode_label(entry, getattr(book, "acode_label", None)),
-                            "records": entry.get("records"), "hosts": entry.get("hosts"), "names": entry.get("names", []), "notes": []})
+                            "records": entry.get("records"), "hosts": entry.get("hosts"), "names": entry.get("names", []), "notes": []}))
         out = public_entry(entry)
         out["notes"] = [{k: v for k, v in n.items() if k != "user"} for n in ctx["notes"].list(entry["section"], entry["name"])]
         st = ctx["store"] if entry["section"] == "infections" else ctx["svc_store"]
@@ -477,6 +558,9 @@ def install(app, ctx):
         out["memory_days"] = mem
         rd = report_day.select(list(st.days.values()), None, ctx.get("replay_now"))
         out["report_day"] = rd[0].start.date().isoformat() if rd else None
+        notes_ = out.pop("notes")                 # (notes: staff text, already as this viewer gets it: notes.Notes.shown)
+        out = shown(out)
+        out["notes"] = notes_
         return jsonify(out)
 
     @app.route("/api/combo-codes/new", methods=["POST"])
@@ -485,19 +569,33 @@ def install(app, ctx):
         Intel gathered saw there. Returns its code and how many records / devices carry exactly that in memory."""
         if not ctx["can_note"]():
             return jsonify(error="Only researchers and admins can make combination codes."), 403
-        b = request.get_json(silent=True) or {}
+        if not fresh():                                      # it makes a code: a change (as acodes' /issue)
+            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        b = reqjson.obj()
         section = "issues" if b.get("section") == "issues" else "services" if b.get("section") == "services" else "infections"
         name = str(b.get("name") or "").strip()[:120]
         report = str(b.get("report") or "").strip()[:120]
         items = sorted({str(x).strip()[:300] for x in (b.get("items") or []) if str(x).strip()})[:20]
         if not name or not report:
             return jsonify(error="Pick a report first."), 400
+        import findings as _findings
+        if not _findings.storable(name, report, items):
+            return jsonify(error=_findings.UNSTORABLE), 400
+        import small_codes
+        sees = small_codes.viewer_sees_hosts()
+
+        def held(devices, records):
+            """No lasting code for a pattern fewer than MIN_HOSTS devices carry, for a viewer who does not see hosts
+            (small_codes.py, the rule Intel gathered follows): the counts, no code, nothing recorded."""
+            return jsonify(error=small_codes.HELD, held=True, records=records, devices=devices), 409
         if section == "services":                            # the pattern items of a services report (services_intel.py)
             if not ctx.get("svc_new_code"):
                 return jsonify(error="Services codes are not available here."), 404
             facts, err = ctx["svc_new_code"](report, items)
             if err:
                 return jsonify(error=err), 400
+            if not sees and int(facts.get("devices") or 0) < small_codes.MIN_HOSTS:
+                return held(int(facts.get("devices") or 0), facts.get("records", 0))
             book.record("services", facts["report"], facts["report"], [tuple(facts["items"])])
             code = I.combo_code("services", facts["report"], facts["report"], facts["items"])
             ctx["audit"].add("combo_code", user=user(), target=code, detail=describe(book.get(code)))
@@ -513,10 +611,12 @@ def install(app, ctx):
         bad = [x for x in items if x not in allowed]
         if bad:
             return jsonify(error=f"Not an indicator of {name} in {report}: {', '.join(bad[:3])}"), 400
-        book.record(section, key[1], report, [tuple(items)])
-        code = I.combo_code(section, key[1], report, items)
         records = slot["combos"].get(tuple(items), 0)
         h = I.hosts(slot["ch"].get(tuple(items)))
+        if not sees and int(h.get("hosts") or 0) < small_codes.MIN_HOSTS:
+            return held(int(h.get("hosts") or 0), records)
+        book.record(section, key[1], report, [tuple(items)])
+        code = I.combo_code(section, key[1], report, items)
         ctx["audit"].add("combo_code", user=user(), target=code, detail=f"{name} in {report}: {' + '.join(items) or 'the name only'}")
         return jsonify(public_entry(book.get(code)) | {"records": records, "devices": h["hosts"], "repeat_devices": h["repeat_hosts"],
                                                        "days": data["days"]})
@@ -707,6 +807,11 @@ def install(app, ctx):
                     per_day.append((day.date().isoformat(), len(hit)))
                     job["done"] = i + 1
                     job["log"].append(f"{day.date()}: {len(hit):,} records" + (" (in memory)" if mem is not None else ""))
+                if wset is not None and job.get("verify"):    # closing the loop in one line (the architect, 2026-12-02)
+                    still = {m.host(e) for e in found} & wset
+                    job["log"].append(f"Of the selection's {len(wset):,} devices: {len(still):,} still affected on the days "
+                                      f"chosen, {len(wset) - len(still):,} dropped out. A check only: nothing here is sent "
+                                      "for review; devices still affected become a new finding by the usual way.")
             job["inputs"] = (entry, found, per_day, days, around, m if svc_code else None)   # for one network's report later
             pre = getattr(book, "before_package", None)       # combo_review.py: across-report views, management's decision
             if pre:
@@ -894,20 +999,21 @@ def install(app, ctx):
             base = job["file_base"]
         nets = collections.Counter(d["network"] or _ck.UNKNOWN_NET for d in devs)
         n_nets = len(set(nets) - {_ck.UNKNOWN_NET})      # Unknown network is not a network (count audit round 2)
-        repeat = sum(1 for d in devs if d["records"] > 1)
-        multi_day = sum(1 for d in devs if len(d["days"]) > 1)
+        repeat, multi_day, same_day = device_counts(devs)        # one rule for the tiles, the PDF and the review
         n_dev, n_rec = len(devs), len(rows)
         dv = lambda n: f"{n:,} device{'s' if n != 1 else ''}"
         first = (f"{dv(n_dev)} in the analyst's selection on {d0}" if is_a else
                  f"{dv(n_dev)} carried exactly this combination between {d0} and {d1}" if d0 != d1 else f"{dv(n_dev)} carried exactly this combination on {d0}")
         first += f", in {n_rec:,} record{'s' if n_rec != 1 else ''}."
         if repeat:
-            first += f" {repeat:,} of them ({_share(repeat, n_dev)}) carried it more than once"
-            first += f", and {multi_day:,} on more than one day." if multi_day else "."
+            first += f" {repeat:,} of them ({_share(repeat, n_dev)}) carried it on more than one day."
         elif n_dev:
-            first += " Each carried it once."
+            first += " None carried it on more than one day."
+        if same_day:
+            first += (f" {same_day:,} had more than one record on a single day (several ports or reports), which is "
+                      "not a repeat.")
         if is_a:
-            pts = [f"Analyst code {entry['code']}: {describe(entry)}.", first.replace("carried it more than once", "appear in more than one record"),
+            pts = [f"Analyst code {entry['code']}: {describe(entry)}.", first.strip(),
                    "The records are the analyst's selection on that day, exactly as the analysis window showed it"
                    + (f"; the names in it: {', '.join(entry.get('names', []))}." if entry.get("names") else ".")]
         else:
@@ -1024,12 +1130,19 @@ def install(app, ctx):
         # what the devices are, and where they listen / call
         kind = collections.Counter()
         ports = collections.Counter()
+        # an advisory goes to an organisation: the devices' own words (vendor, type, model, product, version) as its
+        # reader may see them (privacy.free_text: a known product word as written, any other value "hidden")
+        import privacy as _privacy
+        dev = (lambda v, f: _privacy.free_text(v, f, ADVISORY_VIEWER) if v else v) if job.get("advisory") \
+            else (lambda v, f: v)
         for e in found:
             if section == "infections":
-                kind[" ".join(x for x in (e.get("device_vendor"), e.get("device_type"), e.get("device_model")) if x) or "Not given by the report"] += 1
+                kind[" ".join(x for x in (dev(e.get("device_vendor"), "device_vendor"), dev(e.get("device_type"), "device_type"),
+                                          dev(e.get("device_model"), "device_model")) if x) or "Not given by the report"] += 1
                 ports[f"{e.get('dst_port') or '?'}/{(e.get('protocol') or '').lower() or '?'}"] += 1
             else:
-                kind[" ".join(x for x in (e.get("vendor"), e.get("product"), e.get("version")) if x) or "Not given by the report"] += 1
+                kind[" ".join(x for x in (dev(e.get("vendor"), "device_vendor"), dev(e.get("product"), "application"),
+                                          dev(e.get("version"), "version")) if x) or "Not given by the report"] += 1
                 ports[f"{e.get('port') or '?'}/{(e.get('protocol') or '').lower() or '?'}"] += 1
         kind_rows = [[k, f"{n:,}", _share(n, len(rows))] for k, n in kind.most_common(12)]
         port_rows = [[k, f"{n:,}", _share(n, len(rows))] for k, n in ports.most_common(10)]
@@ -1136,33 +1249,35 @@ def install(app, ctx):
                         heads.append((it.split(":", 1)[1].strip(), "infections"))
                     elif re.search(r"CVE-\d{4}-\d{4,7}", it, re.I) and not is_a:
                         cves.append(re.search(r"CVE-\d{4}-\d{4,7}", it, re.I).group(0).upper())
-            # what the analyst ticked when drilling down (2026-11-14: a drilled-down review's report had no definition of
-            # the ticked infections nor the ticked CVEs/issues): defined first, they are what the report is about
-            ticked = []
-            for t_ in (enr or {}).get("infections") or []:
-                if t_.get("name"):
-                    ticked.append((str(t_["name"]), "infections"))
-            for t_ in (enr or {}).get("issues") or []:
-                nm_ = str(t_.get("name") or "")
-                cv_ = re.search(r"CVE-\d{4}-\d{4,7}", nm_, re.I)
-                if cv_:
-                    cves.append(cv_.group(0).upper())
-                elif nm_:
-                    ticked.append((issue_tags.issue_of(nm_) or nm_, "issues"))
-            # an advisory: what its device table names (each device's infections and CVEs) is defined too, so the
-            # recipient finds every name it was sent explained (2026-11-14: a researcher's-view advisory listed
-            # infections in its Infections column and had no Technical Details at all)
-            av_ = job.get("advisory") or {}
-            for dv_ in av_.get("devices") or []:
-                for nm_ in dv_.get("infections") or []:
-                    ticked.append((str(nm_), "infections"))
-            for nm_ in av_.get("issues") or []:
-                if issue_tags.issue_of(str(nm_)) or not str(nm_).lower().startswith("tag:"):
-                    ticked.append((str(nm_), "issues"))
-            av_cves = [str(c_).upper() for c_ in av_.get("cves") or [] if re.match(r"^CVE-\d{4}-\d{4,7}$", str(c_), re.I)]
-            # every name and every CVE is explained (no cap: a recipient finds each one it was sent defined)
-            heads = list(dict.fromkeys(ticked + heads))
-            cves = sorted(set(cves)) + [c_ for c_ in sorted(set(av_cves)) if c_ not in set(cves)]
+        # (2026-12-02, the maintainer: ADV-2026-003 named android.badbox2 and netnut in Affected but defined only greedyrat:
+        # this block sat inside the services branch, so an infections finding's advisory never had its devices' names defined)
+        # what the analyst ticked when drilling down (2026-11-14: a drilled-down review's report had no definition of
+        # the ticked infections nor the ticked CVEs/issues): defined first, they are what the report is about
+        ticked = []
+        for t_ in (enr or {}).get("infections") or []:
+            if t_.get("name"):
+                ticked.append((str(t_["name"]), "infections"))
+        for t_ in (enr or {}).get("issues") or []:
+            nm_ = str(t_.get("name") or "")
+            cv_ = re.search(r"CVE-\d{4}-\d{4,7}", nm_, re.I)
+            if cv_:
+                cves.append(cv_.group(0).upper())
+            elif nm_:
+                ticked.append((issue_tags.issue_of(nm_) or nm_, "issues"))
+        # an advisory: what its device table names (each device's infections and CVEs) is defined too, so the
+        # recipient finds every name it was sent explained (2026-11-14: a researcher's-view advisory listed
+        # infections in its Infections column and had no Technical Details at all)
+        av_ = job.get("advisory") or {}
+        for dv_ in av_.get("devices") or []:
+            for nm_ in dv_.get("infections") or []:
+                ticked.append((str(nm_), "infections"))
+        for nm_ in av_.get("issues") or []:
+            if issue_tags.issue_of(str(nm_)) or not str(nm_).lower().startswith("tag:"):
+                ticked.append((str(nm_), "issues"))
+        av_cves = [str(c_).upper() for c_ in av_.get("cves") or [] if re.match(r"^CVE-\d{4}-\d{4,7}$", str(c_), re.I)]
+        # every name and every CVE is explained (no cap: a recipient finds each one it was sent defined)
+        heads = list(dict.fromkeys(ticked + heads))
+        cves = sorted(set(cves)) + [c_ for c_ in sorted(set(av_cves)) if c_ not in set(cves)]
         for nm, sec in heads + [(c, "issues") for c in cves if c.lower() != entry["name"].lower()]:
             card = ctx["explain"](sec, nm)
             if card:
@@ -1181,7 +1296,7 @@ def install(app, ctx):
                 "headline": (f"{len(devs):,} device{'s' if len(devs) != 1 else ''} in the analyst's selection ({span})" if is_a else
                              f"{len(devs):,} device{'s' if len(devs) != 1 else ''} carried exactly this combination ({span})")
                             + (f" on {network}" if network else ""),
-                "kpis": {"devices": len(devs), "records": len(rows), "repeat": repeat, "also": x["multi"],
+                "kpis": {"devices": len(devs), "records": len(rows), "repeat": repeat, "same_day": same_day, "also": x["multi"],
                          "regions": len([r for r in regions if r["value"] != "Unknown region"]), "cities": sum(len(v) for v in details.values()),
                          "networks": n_nets},
                 "top_network": (nets.most_common(1)[0][0] if nets else ""), "hours": hours, "peak_hour": spec["peak_hour"],
@@ -1271,7 +1386,7 @@ def install(app, ctx):
             # logged where it leaves the platform (the download, or the review's report), once per download
             return {"name": f"{base}.zip", "bytes": z.getvalue(),
                     "audit": f"{entry['name']} · {span} · network {network} · {len(devs)} devices, {len(rows)} records"}
-        summ = {"devices": len(devs), "records": len(rows), "repeat": repeat, "multi_day": multi_day,
+        summ = {"devices": len(devs), "records": len(rows), "repeat": repeat, "multi_day": multi_day, "same_day": same_day,
                           "networks_all": [{"label": k, "asn": v["asn"], "devices": v["devices"], "records": v["records"]}
                                            for k, v in sorted(per_net.items(), key=lambda kv: -kv[1]["devices"])],
                           "per_day": per_day, "networks": n_nets, "country": ctx["country"](),
@@ -1370,7 +1485,7 @@ def install(app, ctx):
             return jsonify(error="Demo mode is on: the combination search lists real addresses, so it is off in demo mode."), 403
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         code = str(b.get("code") or "").strip().upper()
         if not ANY_RX.match(code):
             return jsonify(error="A code looks like LG-C-1A2B3C4D or LG-X-1A2B3C4D (an analyst's: LG-A-1A2B3C4D)."), 400
@@ -1411,7 +1526,12 @@ def install(app, ctx):
             wset = {e.get(hk) for e in (book.acode_records(we) or []) if e.get(hk)}
             if not wset:
                 return jsonify(error=f"The analyst's selection {within} has no devices left in the records."), 409
-            days = [datetime.fromisoformat(d).replace(tzinfo=timezone.utc) for d in (we.get("days") or [we["day"]])][:MAX_DAYS]
+            # verification, closing the loop (the maintainer, 2026-12-02): when every finding that carries the selection
+            # is CLOSED, the dates typed are searched, the selection's same devices on later days, to see whether they
+            # dropped out or are still affected. Open findings keep the selection's own day(s), as before.
+            of = FINDING_STATE.get("of")
+            own = [datetime.fromisoformat(d).replace(tzinfo=timezone.utc) for d in (we.get("days") or [we["day"]])][:MAX_DAYS]
+            days, why_days, _verify = verification_days(days, own, of(within) if of else [], len(wset))
         _sweep()
         me = user()
         with jobs_lock:
@@ -1424,6 +1544,9 @@ def install(app, ctx):
                                "_ip": request.remote_addr or "", "_ua": request.headers.get("User-Agent", "")}
             if wset is not None:
                 job.update(within=within, _within_hosts=wset)
+                job["log"].append(why_days)
+                if _verify:
+                    job["verify"] = True        # read-only: no earlier review applied, nothing sent (combo_review.py)
         def in_app():
             with app.app_context():           # the explanation look-ups and the PDF builder run as in a request
                 run(job, entry, days, scope)
@@ -1435,10 +1558,20 @@ def install(app, ctx):
             j = jobs.get(jid)
         return j if j and j["user"] == user() else None
 
+    def demo_refused():
+        """Demo mode (public demo, the Demo button, a masked viewer): a search's results carry real addresses, so its
+        status, figures, report and analysis are refused as the search itself is, also for a search that finished
+        before demo mode was turned on (in memory or kept on disk)."""
+        if ctx["is_demo"]():
+            return jsonify(error="Demo mode is on: the combination search lists real addresses, so it is off in demo mode."), 403
+        return None
+
     @app.route("/api/combos/search/<jid>")
     def api_combos_status(jid):
         if not can_export():
             return jsonify(error="The combination search is for analysts."), 403
+        if (bad := demo_refused()) is not None:
+            return bad
         j = own(jid)
         if not j:
             meta, _ = from_disk(jid)                  # finished before a restart: still downloadable
@@ -1466,6 +1599,8 @@ def install(app, ctx):
         this search's report (PDF summary points and a CSV of its own) and onto the page."""
         if not can_export() or not ctx["csrf_ok"]():
             return jsonify(error="Refused."), 403
+        if (bad := demo_refused()) is not None:
+            return bad
         j = own(jid)
         if not j or not j.get("inputs"):
             return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404
@@ -1489,6 +1624,8 @@ def install(app, ctx):
         (devices, records, map, networks, cities, the busiest devices, across reports), on that network's devices only."""
         if not can_export():
             return jsonify(error="The combination search is for analysts."), 403
+        if (bad := demo_refused()) is not None:
+            return bad
         j = own(jid)
         if not j or not j.get("inputs"):
             return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404
@@ -1504,6 +1641,8 @@ def install(app, ctx):
     def api_combos_download(jid):
         if not can_export():
             return jsonify(error="The combination search is for analysts."), 403
+        if (bad := demo_refused()) is not None:
+            return bad
         _sweep()
         j = own(jid)
         # across-report data: management decides first which views the report carries (combo_review.py)

@@ -30,9 +30,11 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl
 
-from flask import g, jsonify, render_template, request
+from flask import g, jsonify, render_template
 
+import findings as _findings      # storable(): texts that can be written (findings.json, the code book)
 import intel as I
+import reqjson
 import small_codes
 
 ACODE_RX = re.compile(r"^LG-A-[0-9A-F]{8}$")
@@ -52,6 +54,84 @@ LABELS = {"src_asn": "Source network", "asn": "Network", "dst_asn": "Destination
           "src_region": "Region", "region": "Region", "src_city": "City", "city": "City", "src_geo": "Country", "geo": "Country",
           "dst_geo": "Destination country", "http_host": "C2 domain", "dst_ip": "Destination IP", "dst_port": "Destination port",
           "severity": "Severity", "sector": "Sector", "tag": "Tag", "time": "Time", "port": "Port", "src_ip": "Host", "ip": "Host"}
+
+
+# the keys of a code page's answer that hold names and words from the reports (the selection's infection and issue
+# names, its label "Infection: ...", its description): what a viewer who does not see hosts gets of them is
+# privacy.kept_name (shipped names as written; anything else masked by the rules, plain machine names for researchers
+# only). Codes, counts, days and figures are not touched.
+NAME_KEYS = frozenset(("name", "names", "label", "text", "title", "selection", "headline", "summary", "value", "items"))
+
+
+_CODE = re.compile(r"^LG-[A-Z]-[0-9A-F]{8}$")
+
+
+def _raw_names(obj, key="", out=None):
+    """Every report name in the answer: the strings under "name" and "names" (also {"name": ...} items)."""
+    out = set() if out is None else out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _raw_names(v, k if isinstance(k, str) else "", out)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _raw_names(v, key, out)
+    elif isinstance(obj, str) and key in ("name", "names") and obj and not _CODE.match(obj):
+        out.add(obj)
+    return out
+
+
+def finding_text(f, key):
+    """A finding's title or text (staff-written) on a code's page or list, as this viewer gets it: the one decision
+    findings.staff_text / staff_text_mode (as typed, masked by the rules, or "hidden"), the finding's own name and
+    network kept."""
+    return _findings.staff_text((f or {}).get(key) or "", [(f or {}).get("name") or "", (f or {}).get("network") or ""])
+
+
+def masked_names(obj, items_as_shown=False):
+    """A code page's answer with the report names in it as a viewer who does not see hosts gets them: each name as an
+    event's threat name (privacy.kept_value: a shipped name as written; for researchers masked by the rules, for every
+    other viewer "hidden"), also where a label or sentence quotes it; then every text under NAME_KEYS masked by the
+    rules (privacy.mask_text: addresses in any spelling, constituency numbers, host names, e-mail addresses), long IDs
+    as <id>. Codes, counts, days and figures are not touched. A new object is returned."""
+    import privacy
+    sees = privacy.viewer_sees_free_text()
+    table = {}
+    for n in _raw_names(obj):
+        k = privacy.kept_value("infection", n)
+        if k != n:
+            table[n] = k if isinstance(k, str) else privacy.HIDDEN
+    words = sorted((w for w in table if len(w) >= 3), key=len, reverse=True)
+    rx = re.compile("|".join(re.escape(w) for w in words)) if words else None
+
+    def text(s, key):
+        if key in ("name", "names") and s in table:
+            return table[s]
+        if key == "items":
+            # a combination's parts ("Tag: botnet", a user agent): researchers read a combination code's parts as
+            # Intel gathered shows them (items_as_shown), an analyst code's masked by the rules; every other masked
+            # viewer gets the record's words through privacy.free_text (its label kept)
+            if sees:
+                return s if items_as_shown else privacy.mask_text(s, role="researcher")
+            lab, sep, val = s.partition(": ")
+            if sep and len(lab) <= 40 and ":" not in lab:
+                return f"{lab}: {privacy.free_text(val, 'detail')}"
+            return privacy.free_text(s, "detail")
+        if rx is not None:
+            s = rx.sub(lambda m: table[m.group(0)], s)
+        s = privacy.mask_text(s, role="researcher" if sees else None)
+        return privacy._LONG_HEX.sub("<id>", privacy._UUID.sub("<id>", s))
+
+    def walk(o, key=""):
+        if isinstance(o, dict):
+            return {k: walk(v, k if isinstance(k, str) else "") for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v, key) for v in o]
+        if isinstance(o, tuple):
+            return tuple(walk(v, key) for v in o)
+        if isinstance(o, str) and key in NAME_KEYS and not _CODE.match(o):
+            return text(o, key)
+        return o
+    return walk(obj)
 
 
 def day_span(entry):
@@ -86,7 +166,7 @@ class PerKeyCache:
         self.cache, self.locks, self.guard = {}, {}, threading.Lock()
 
     # the monotonic clock, and the oldest by insertion order: with the wall clock, a clock adjustment (WSL re-syncs its
-    # time) dropped a newer answer instead of the oldest (lg-test, 2026-11-19) and could keep an answer too long
+    # time) dropped a newer answer instead of the oldest (a test system, 2026-11-19) and could keep an answer too long
     def _fresh(self, key):
         hit = self.cache.get(key)
         return hit if hit and time.monotonic() - hit[0] < self.ttl else None
@@ -294,16 +374,18 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         platform = "services" if b.get("platform") == "services" else "comms"
         title = str(b.get("title") or "").strip()[:140]
         text = str(b.get("text") or "").replace("\r", "").strip()[:2000]
         if not title:
             return jsonify(error="Give the finding a short title."), 400
+        if not _findings.storable(title, text, b.get("to"), b.get("kind"), b.get("value"), b.get("query")):
+            return jsonify(error=_findings.UNSTORABLE), 400
         # the researcher it goes to (a channel, like a ticket: only the two of them see it, and whoever joins later)
         to, err = ctx["findings"].recipient("researcher", b.get("to"))
         if not to:
-            return jsonify(error=err), 400
+            return jsonify(error=err), getattr(ctx["findings"], "refusal_code", lambda e: 400)(err)
         try:
             at = datetime.fromisoformat(str(b.get("at") or "").replace("Z", "+00:00"))
         except ValueError:
@@ -334,11 +416,17 @@ def install(app, ctx):
         host = (lambda e: e.get("src_ip")) if platform == "comms" else (lambda e: e.get("ip"))
         names = collections.Counter(n for e in evs for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
         entry.update(records=len(evs), hosts=len({host(e) for e in evs if host(e)}), names=[n for n, _ in names.most_common(12)])
-        save_ids(code, evs)
-        book.put(code, entry)
-        me, role = user()
-        item = ctx["findings"].create_analyst(code, "issues" if platform == "services" else "infections", entry["label"], title, text, me, role,
-                                              to, "researcher")
+        # the recipient checked again under the findings' hand-over lock (Peace of mind is switched under it too), and
+        # the code and its finding written under it: nothing is made for a person who stepped out meanwhile
+        with _findings.handover(ctx["findings"]):
+            to, err = ctx["findings"].recipient("researcher", b.get("to"))
+            if not to:
+                return jsonify(error=err), getattr(ctx["findings"], "refusal_code", lambda e: 400)(err)
+            save_ids(code, evs)
+            book.put(code, entry)
+            me, role = user()
+            item = ctx["findings"].create_analyst(code, "issues" if platform == "services" else "infections", entry["label"], title, text,
+                                                  me, role, to, "researcher")
         ctx["audit"].add("analyst_code", user=me, target=code, detail=f"#{item['id']} to {to} · {title[:60]} · {entry['label'][:80]}")
         return jsonify(code=code, finding=f"#{item['id']}", label=entry["label"], records=entry["records"], hosts=entry["hosts"],
                        to=ctx["people_name"](to))
@@ -363,14 +451,16 @@ def install(app, ctx):
         src, found = j["inputs"][0], j["inputs"][1]
         if not found:
             return jsonify(error="The search found no device: nothing to pass on."), 400
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         title = str(b.get("title") or "").strip()[:140]
         text = str(b.get("text") or "").replace("\r", "").strip()[:2000]
         if not title:
             return jsonify(error="Give the finding a short title."), 400
+        if not _findings.storable(title, text, b.get("to")):
+            return jsonify(error=_findings.UNSTORABLE), 400
         to, err = ctx["findings"].recipient("management", b.get("to"))      # the manager it goes to
         if not to:
-            return jsonify(error=err), 400
+            return jsonify(error=err), getattr(ctx["findings"], "refusal_code", lambda e: 400)(err)
         focus = "across" if b.get("focus") == "across" else ""
         platform = "comms" if src.get("section") == "infections" or src.get("platform") == "comms" else "services"
         days = sorted({str(e.get("extracted_date") or e.get("timestamp") or "")[:10] for e in found} - {""})
@@ -386,12 +476,16 @@ def install(app, ctx):
                  "hosts": len({host(e) for e in found if host(e)}), "names": [n for n, _ in names.most_common(12)]}
         if focus:
             entry["focus"] = focus
-        save_ids(code, found)
-        book.put(code, entry)
         me, role = user()
         ask = ("Analysis across reports requested" if focus else "Analysis across every category requested") + f" on the devices of {src['code']}."
-        item = ctx["findings"].create_analyst(code, "issues" if platform == "services" else "infections", entry["label"], title, text, me, role,
-                                              to, "management", ask)
+        with _findings.handover(ctx["findings"]):         # checked again and written under the hand-over lock
+            to, err = ctx["findings"].recipient("management", b.get("to"))
+            if not to:
+                return jsonify(error=err), getattr(ctx["findings"], "refusal_code", lambda e: 400)(err)
+            save_ids(code, found)
+            book.put(code, entry)
+            item = ctx["findings"].create_analyst(code, "issues" if platform == "services" else "infections", entry["label"], title, text,
+                                                  me, role, to, "management", ask)
         ctx["audit"].add("analyst_code", user=me, target=code, detail=f"#{item['id']} to {to} · {title[:60]} · from {src['code']} · {len(found)} records")
         return jsonify(code=code, finding=f"#{item['id']}", label=entry["label"], records=entry["records"], hosts=entry["hosts"], days=days,
                        to=ctx["people_name"](to))
@@ -500,7 +594,8 @@ def install(app, ctx):
         return {"code": code, "platform": entry["platform"], "section": section, "label": label_of(entry, labels),
                 "day": span[0] if len(span) == 1 else f"{span[0]} to {span[-1]}", "days": span,
                 "records": len(evs), "devices": len(hosts), "reports": len({rep(e) for e in evs}), "names": out,
-                "finding": {"id": f["id"], "number": f"#{f['id']}", "title": f["title"], "text": f["text"], "status": f["status"]} if f else None,
+                "finding": {"id": f["id"], "number": f"#{f['id']}", "title": finding_text(f, "title"),
+                            "text": finding_text(f, "text"), "status": f["status"]} if f else None,
                 "in_memory": bool(evs), "cross": cross, "focus": entry.get("focus", ""), "chain": chain_of(code) if with_chain else []}
 
     CHAIN_MAX = 12
@@ -531,7 +626,7 @@ def install(app, ctx):
             out.append({"code": parent, "kind": "analyst" if parent.startswith("LG-A-") else "combination",
                         "label": (label_of(pe) if pe else "") or (book.describe(parent) if hasattr(book, "describe") else ""),
                         "day": day_span(pe) if pe.get("kind") == "a" and pe.get("day") else str(pe.get("day") or ""),
-                        "note": (f or {}).get("text", ""), "title": (f or {}).get("title", ""),
+                        "note": finding_text(f, "text"), "title": finding_text(f, "title"),
                         "by": ctx["people_name"]((f or {}).get("user", "")) if f and ctx.get("people_name") else "",
                         "at": time.strftime("%Y-%m-%d", time.gmtime(f["at"])) if f and f.get("at") else "",
                         "finding": f"#{f['id']}" if f else "", "page": f"/intel/{parent}" if parent.startswith("LG-A-") else ""})
@@ -625,7 +720,7 @@ def install(app, ctx):
         v = view(code)
         if v is None:
             return jsonify(error=f"{code} is not an analyst code known here."), 404
-        return jsonify(v)
+        return jsonify(v if small_codes.viewer_sees_hosts() else masked_names(v))
 
     @app.route("/api/analyst-codes")
     def api_acode_list():
@@ -645,9 +740,10 @@ def install(app, ctx):
                 f = None
             out.append({"code": c, "day": e["day"], "platform": e["platform"], "label": label_of(e, labels), "records": e.get("records"),
                         "hosts": e.get("hosts"), "names": e.get("names", [])[:6], "first": e.get("first", ""),
-                        "finding": {"number": f"#{f['id']}", "title": f["title"], "status": f["status"], "by": ctx["people_name"](f["user"])} if f else None})
+                        "finding": {"number": f"#{f['id']}", "title": finding_text(f, "title"), "status": f["status"],
+                                    "by": ctx["people_name"](f["user"])} if f else None})
         out.sort(key=lambda x: (x["first"], x["day"]), reverse=True)
-        return jsonify(codes=out)
+        return jsonify(codes=out if small_codes.viewer_sees_hosts() else masked_names(out))
 
     @app.route("/api/intel/acode/<code>/issue", methods=["POST"])
     def api_acode_issue(code):
@@ -665,7 +761,7 @@ def install(app, ctx):
         code = (code or "").strip().upper()
         if not ACODE_RX.match(code) or not in_channel(code):
             return jsonify(error="No such analyst code."), 404
-        name = str((request.get_json(silent=True) or {}).get("name") or "").strip()[:120]
+        name = str((reqjson.obj()).get("name") or "").strip()[:120]
         if not name:
             return jsonify(error="Which CVE or issue?"), 400
         entry = book.get(code)

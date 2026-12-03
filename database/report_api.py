@@ -146,14 +146,54 @@ class Files:
         self.db.close()
 
 
+# A download may be redirected only over https to one of these hosts, at most MAX_REDIRECTS times; every other
+# redirect is refused (2026-11-30). Shadowserver's documents name dl.shadowserver.org as the download host and no other.
+REDIRECT_HOSTS = ("dl.shadowserver.org",)
+MAX_REDIRECTS = 3
+REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+def _host_text(host) -> str:
+    """A host name as it may be printed: letters, digits, dots and hyphens only."""
+    return re.sub(r"[^A-Za-z0-9.-]", "?", str(host or ""))[:100] or "(none)"
+
+
+def _get(url: str, timeout: int):
+    """The answer to GET url, following a redirect only over https to an allowed host (REDIRECT_HOSTS); raises
+    ApiError for any other redirect, before it is followed."""
+    import requests
+    from urllib.parse import urljoin, urlsplit
+    for _ in range(MAX_REDIRECTS + 1):
+        r = requests.get(url, stream=True, timeout=timeout, allow_redirects=False,
+                         headers={"User-Agent": "LookingGlass-pipeline"})
+        if r.status_code not in REDIRECT_CODES:
+            return r
+        loc = (getattr(r, "headers", None) or {}).get("Location") or ""
+        try:
+            r.close()
+        except Exception:  # noqa: BLE001
+            pass
+        nxt = urljoin(url, loc)
+        u = urlsplit(nxt)
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        if u.scheme.lower() != "https":
+            raise ApiError("the download was redirected away from https: refused")
+        if (u.hostname or "").lower() not in REDIRECT_HOSTS or port not in (None, 443) or u.username:
+            raise ApiError(f"the download was redirected to another host ({_host_text(u.hostname)}): refused")
+        url = nxt
+    raise ApiError(f"the download was redirected more than {MAX_REDIRECTS} times: refused")
+
+
 def _download(it: dict, dest_dir: Path, max_bytes: int, timeout: int = 120):
     """(path, size, sha256) of one report file, checked, or raises ApiError. Written to .<file>.part first."""
     import requests
     dest, part = dest_dir / it["file"], dest_dir / f".{it['file']}.part"
     h, size = hashlib.sha256(), 0
     try:
-        with requests.get(DL_URL + it["id"], stream=True, timeout=timeout,
-                          headers={"User-Agent": "LookingGlass-pipeline"}) as r:
+        with _get(DL_URL + it["id"], timeout) as r:
             if not (r.url or "").lower().startswith("https://") or any(not (x.url or "").lower().startswith("https://") for x in r.history):
                 raise ApiError("the download was redirected away from https: refused")
             if r.status_code != 200:

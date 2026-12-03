@@ -155,6 +155,22 @@ details.fd-subd > .fd-card.fd-sub { margin: 0 8px 8px; }
 details.fd-subd > .fd-card.fd-sub > .fd-h { display: none; }          /* the summary line is its head */
 details.fd-subs-closed { margin-top: 10px; border: 1px dashed var(--border-strong); border-radius: 12px; padding: 2px 6px 6px; }
 details.fd-subs-closed > summary b { font-size: 13px; color: var(--text-2); }
+/* the closed findings: one group at the bottom, one line each, opened on click (2026-12-02) */
+details.fd-closed-group { margin-top: 18px; border: 1px dashed var(--border-strong); border-radius: 12px; padding: 4px 10px 10px; }
+details.fd-closed-group > summary, details.fd-closed-one > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap;
+  align-items: center; gap: 8px 12px; padding: 8px 4px; }
+details.fd-closed-group > summary::-webkit-details-marker, details.fd-closed-one > summary::-webkit-details-marker { display: none; }
+details.fd-closed-group > summary::before, details.fd-closed-one > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+details[open].fd-closed-group > summary::before, details[open].fd-closed-one > summary::before { transform: rotate(90deg); }
+details.fd-closed-group > summary b { font-size: 14px; color: var(--text-2); }
+.fd-closed-bar { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 12.5px; color: var(--muted); }
+.fd-closed-bar select { margin-left: 6px; }
+details.fd-closed-one { border-top: 1px solid var(--border); }
+details.fd-closed-one > summary { padding: 6px 4px; font-size: 13px; }
+details.fd-closed-one > summary:hover { background: rgba(255, 255, 255, .03); }
+.fd-closed-title { flex: 1 1 260px; min-width: 0; font-weight: 600; color: var(--text); }
+.fd-closed-when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+details.fd-closed-one > .fd-card { margin: 6px 0 10px; }
 details.fd-subd[hidden] { display: none; }
 .fd-page { --s-advisor: #5b8def; } .s-advisor { --sc: var(--s-advisor); }
 

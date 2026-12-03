@@ -12,8 +12,11 @@
 
 Both say VALID or NOT VALID at the top of every page, and a quarter with no report rows says so on every page (r89).
 The retention dates and the purge are as they were when the report was made (a record); the cards say what is true now. Every text is drawn whole (rows grow with wrapped text, tables
-carry on over pages; never "…"). Counts only: no address. Each returns every text it drew, for the address check.
+carry on over pages; never "…"). A page always takes at least one row; a row taller than a whole page carries on over
+pages, each part after the first starting "(continued)". A PDF stops at QUARTERLY_PDF_MAX_PAGES (600) pages with a
+clear error (PageLimit) instead of growing. Counts only: no address. Each returns every text it drew, for the address check.
 """
+import os
 from datetime import date, datetime, timedelta, timezone
 
 from reportlab.lib.colors import HexColor
@@ -42,6 +45,30 @@ def long_day(d):
     return (d if isinstance(d, date) else date.fromisoformat(str(d))).strftime("%A %d %B %Y")
 
 
+def _max_pages():
+    """Pages one quarterly PDF may have at most (QUARTERLY_PDF_MAX_PAGES in .env; a generous default)."""
+    try:
+        return max(20, int(os.environ.get("QUARTERLY_PDF_MAX_PAGES", "") or 600))
+    except ValueError:
+        return 600
+
+
+class PageLimit(RuntimeError):
+    """A quarterly PDF would have more pages than QUARTERLY_PDF_MAX_PAGES: the build stops and says so."""
+
+
+CONTINUED = "(continued)"
+
+
+def split_cells(cells, k):
+    """A row's cells (each a list of lines) cut after k lines: (the first part, the rest). The rest starts with
+    "(continued)" in every cell that carries on, so no text is lost or shortened."""
+    first = [c[:k] or [""] for c in cells]
+    mark = [CONTINUED] if k >= 2 else []           # with room for one line only, the rest carries on without the mark
+    rest = [(mark + c[k:]) if len(c) > k else [""] for c in cells]
+    return first, rest
+
+
 class QDoc(xp.Doc):
     """The Executive report's page, with the quarterly header: the audience, the status (VALID / NOT VALID) on every page."""
 
@@ -49,12 +76,23 @@ class QDoc(xp.Doc):
         super().__init__(meta)
         self.c.setTitle(f"Looking Glass · Quarterly report for {meta['audience']} · {meta['quarter']}")
         self.drawn = []
+        self.top_y = None                          # where the content of the page just opened starts
+        self.max_pages = _max_pages()
+
+    def fresh(self, y):
+        """At the top of a page: right where the page just opened starts its content (below the header and any NOT VALID
+        or no-data banner), or near the page's top. A row placed here is placed whatever its height (split if needed)."""
+        return (self.top_y is not None and y >= self.top_y - 0.5) or y > H - M - 140
 
     def text(self, x, y, text, size=10, color=xp.TXT, bold=False, anchor="start", mono=False):
         self.drawn.append(" ".join(text.lines) if isinstance(text, xp._Fit) and text.lines else str(text))
         return super().text(x, y, text, size, color, bold, anchor, mono)
 
     def new_page(self, section):
+        if self.page >= self.max_pages:
+            raise PageLimit(f"The quarterly PDF for {self.meta['audience']} would have more than {self.max_pages} pages "
+                            f"(at the section \"{section}\"), so it was not made. Raise QUARTERLY_PDF_MAX_PAGES in .env if "
+                            "this quarter really needs more.")
         if self.page:
             self.footer(); self.c.showPage()
         self.page += 1
@@ -77,6 +115,7 @@ class QDoc(xp.Doc):
                                     "made again and says VALID.", Wd - 2 * M, 9.5, HexColor("#ff9aa4"), True) - 4
         if self.meta.get("empty"):                   # every page, so no zero-filled chart stands without it (r89)
             y = self.wrap(M, y - 2, self.meta["empty"], Wd - 2 * M, 9.5, HexColor("#ffd27a"), True) - 4
+        self.top_y = y
         return y
 
     def footer(self):
@@ -111,12 +150,21 @@ class QDoc(xp.Doc):
             head_h = 18 + (13 if title else 0) + (12 if sub_now else 0) + 4
             room = y - bottom - head_h - hh - 10
             chunk, used = [], 0
-            fresh = y > H - M - 140                  # at the top of a page: a row taller than the page is drawn anyway
+            fresh = self.fresh(y)                    # at the top of a page: at least one row is always placed
             while i < len(measured):
                 row = blank[i] if chunk else measured[i]     # the first row of a card always names its group
                 rh = max(len(c) for c in row) * lead + 6
                 if used + rh > room and (chunk or not fresh):
                     break
+                if used + rh > room:
+                    # taller than a whole page: the lines that fit here, the rest in a row of its own that starts
+                    # "(continued)" on the next page (never cut, never left unplaced)
+                    k = max(1, int((room - 6) // lead))
+                    measured[i], rest = split_cells(measured[i], k)
+                    blank[i], rest_b = split_cells(blank[i], k)
+                    measured.insert(i + 1, rest); blank.insert(i + 1, rest_b)
+                    row = measured[i]
+                    rh = max(len(c) for c in row) * lead + 6
                 chunk.append(row); used += rh; i += 1
             if not chunk and i < len(measured):          # not even one row here: the whole table starts on the next page
                 y = self.new_page(section)
@@ -157,11 +205,17 @@ class QDoc(xp.Doc):
         while i < len(measured):
             room = y - bottom - 38
             chunk, used = [], 0
-            fresh = y > H - M - 140                  # at the top of a page: a sentence taller than the page is drawn anyway
+            fresh = self.fresh(y)                    # at the top of a page: at least one sentence is always placed
             while i < len(measured):
                 h = len(measured[i]) * lead + 2
                 if used + h > room and (chunk or not fresh):
                     break
+                if used + h > room:                  # taller than a whole page: the rest carries on, "(continued)"
+                    k = max(1, int((room - 2) // lead))
+                    (first,), (rest,) = split_cells([measured[i]], k)
+                    measured[i] = first
+                    measured.insert(i + 1, rest)
+                    h = len(first) * lead + 2
                 chunk.append(measured[i]); used += h; i += 1
             if not chunk:
                 y = self.new_page(section or title)

@@ -4,7 +4,7 @@
 
 The PDFs' References section flags each infection and issue with the highest severity Shadowserver gave the records
 that carry it (pdf_refs.py). Day loads teach those levels as days come into memory, and pdf_refs remembers them in
-data/name_levels.json; a name seen only on days loaded before that (a review kept on an earlier day: m0yv on lg-test,
+data/name_levels.json; a name seen only on days loaded before that (a review kept on an earlier day: m0yv on a test system,
 records of 12-15 November, days in memory 16-18) read "not rated". So, once, NAME_LEVELS_DELAY_S seconds after a start
 (default 120, after the days in memory and the warm-ups; 0 = never), one background thread reads every report
 collection once: only each record's infection, issues, tags and severity (never an address), in batches, pausing

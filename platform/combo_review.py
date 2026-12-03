@@ -25,6 +25,7 @@ import io
 import json
 import os
 import re
+import reqjson
 import zipfile
 
 from flask import Response, g, jsonify, render_template, request
@@ -100,7 +101,9 @@ def install(app, ctx):
         if entry.get("kind") != "a":                     # the organisations the analyst can send it for
             job["networks"] = sorted(({"network": n, "devices": len(p["ips"]), "records": p["records"]} for n, p in per_network(job).items()),
                                      key=lambda p: (-p["devices"], p["network"]))
-        rv0 = sent_review(job) if entry.get("kind") != "a" else None
+        # a verification of a closed finding (combos.py "verify"): read-only, no earlier review applied (the architect,
+        # 2026-12-02: its devices are from later days, so the old review's state and download gate do not belong to it)
+        rv0 = sent_review(job) if entry.get("kind") != "a" and not job.get("verify") else None
         if rv0:                                          # already sent to management: the page shows where it stands
             apply(job, rv0)
         if entry.get("kind") == "a" or not ctx.get("cross"):
@@ -122,7 +125,7 @@ def install(app, ctx):
         for x in (pv.get("cross") or []) + (pv.get("infections") or []) + (pv.get("issues") or []):
             x["devices"] = [{"ip": ip, "asn": str(asn_of.get(ip) or ""), "network": ctx["network"](asn_of.get(ip)) if asn_of.get(ip) else ""}
                             for ip in x.pop("ips", [])]
-        job["needs_review"] = bool((job["preview"] or {}).get("cross"))
+        job["needs_review"] = bool((job["preview"] or {}).get("cross")) and not job.get("verify")
         if job["needs_review"]:
             apply(job, F.review_for(entry["code"], job["user"], False, job.get("within") or ""))
 
@@ -130,6 +133,8 @@ def install(app, ctx):
         """(allowed, why) for a download: open until the combination is sent to management; then the report is the
         advisor's, once management decided (a rejected one opens again: there is no advisory)."""
         entry = job["inputs"][0]
+        if job.get("verify"):                            # a verification: open as for a search never sent (read-only)
+            return True, ""
         revs = F.reviews_for(entry["code"], user()[0], False, job.get("within") or "")
         # rejected or withdrawn (closed by hand while undecided): no advisory comes, the report is the analyst's again
         # (a review closed undecided before this rule counts as withdrawn too)
@@ -438,6 +443,13 @@ def install(app, ctx):
                 " ".join(str(r0.get("text") or "").split())                                       # noqa: E731
             notes = [{k: v for k, v in n.items() if k != "user"} for n in ctx["notes"].list(src["section"], src["name"])
                      if not same(n)]
+        if rf and not _findings.viewer_sees_hosts():
+            # the researcher's finding is free text: masked for viewers who do not see hosts (management), as
+            # findings.shown() masks the finding itself (the notes come masked from notes.list); its name kept
+            keep = [x.get("name") or "", (src or {}).get("name") or "", x.get("network") or ""]
+            mode = _findings.masked_mode()             # masked by the rules, or hidden (findings.staff_text_mode)
+            rf = dict(rf, title=_findings.staff_text(rf["title"], keep, mode=mode),
+                      text=_findings.staff_text(rf["text"], keep, mode=mode))
         notes_total = len(notes)                       # all sent: the page shows the first 12, "The first 12 of N", and "Show all"
         plat_r = plat_of(rv["source"])
         plat_a = plat_of(rv["codes"][0]) if rv.get("codes") else plat_r
@@ -465,13 +477,16 @@ def install(app, ctx):
         avail = {x["code"]: x for x in prev.get("cross") or []}
         if j["inputs"][0].get("kind") == "a":
             return jsonify(error="An analyst code is already on its own finding."), 400
+        if j.get("verify"):                              # read-only (the architect, 2026-12-02)
+            return jsonify(error="This search verifies a closed finding: it is a check only and is not sent for review. "
+                                 "Devices still affected become a new finding: search the code on its own and send that."), 409
         # the same code searched within an analyst's selection is its own request (only those devices), apart from the code
         # searched on its own
         prior = [r for r in F.reviews_for(j["inputs"][0]["code"], j["user"], False, j.get("within") or "")
                  if r["review"].get("decision") not in ("rejected", "withdrawn")]
         if prior:
             return jsonify(error=f"This combination was already sent to management: see finding #{prior[-1].get('parent') or prior[-1]['id']}."), 409
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         codes = [c for c in dict.fromkeys(str(c).strip().upper() for c in (b.get("codes") or [])) if c in avail][:20]
         # the infections and CVEs/issues ticked too (2026-11-14): only names this search's devices really carry
         av_inf = {x["name"]: x for x in prev.get("infections") or []}
@@ -481,8 +496,11 @@ def install(app, ctx):
         bad_n = [str(n) for n in list(b.get("infections") or []) + list(b.get("issues") or []) if str(n).strip() not in av_inf and str(n).strip() not in av_iss]
         if bad_n:
             return jsonify(error=f"Not on these devices: {bad_n[0][:80]}."), 400
-        if avail and not (codes or t_inf or t_iss):
-            return jsonify(error="Tick at least one across-report pattern, infection or CVE/issue to send."), 400
+        # an organisation alone is enough (the owner, 2026-11-30): the researcher's view of that organisation's devices,
+        # as the plain send box already allowed; the organisations are checked against the search below
+        asked_nets = [str(x).strip() for x in (b.get("networks") or []) if str(x).strip()]
+        if avail and not (codes or t_inf or t_iss or asked_nets):
+            return jsonify(error="Tick an organisation, or at least one across-report pattern, infection or CVE/issue, to send."), 400
         # no across-report data: the combination goes to management as it is (the researcher's view), for the advisory
         title = str(b.get("title") or "").strip()[:140]
         text = str(b.get("text") or "").replace("\r", "").strip()[:2000]
@@ -490,12 +508,12 @@ def install(app, ctx):
             return jsonify(error="Give the finding a short title."), 400
         to, err = F.recipient("management", b.get("to"))
         if not to:
-            return jsonify(error=err), 400
+            return jsonify(error=err), getattr(F, "refusal_code", lambda e: 400)(err)
         entry, s = j["inputs"][0], j.get("summary") or {}
         # the researcher's view: the Executive portal's breakdowns of the combination, counts and names only
         researcher = {"code": entry["code"], "what": book.describe(entry["code"]) if hasattr(book, "describe") else entry["code"],
                       "devices": s.get("devices", 0), "records": s.get("records", 0), "repeat": s.get("repeat", 0),
-                      "multi_day": s.get("multi_day", 0), "networks": s.get("networks", 0),
+                      "multi_day": s.get("multi_day", 0), "same_day": s.get("same_day", 0), "networks": s.get("networks", 0),
                       "top_networks": [{"label": n["label"], "devices": n["devices"]} for n in (s.get("top_networks") or [])[:8]],
                       # every region (a short list by nature: no cap)
                       "regions": [{"label": r["label"], "devices": r["devices"]} for r in (s.get("regions") or [])],

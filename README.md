@@ -53,9 +53,10 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 
 ---
 
-> **Updated recently and something stopped working?** The service restarting after `git pull`, everyone asked for
-> passkeys on an internal network, Caddy to put in front of a running installation, pages slow or blank with Caddy
-> in front, or `caddy_front.sh adopt` answering with nothing: see [the fixes in Updating](docs/INSTALLATION.md#updating).
+> **Updated recently and a page or the service does not work as before?** The service restarting after `git pull`,
+> everyone asked for passkeys on an internal network, Caddy to put in front of a running installation, pages slow or
+> blank with Caddy in front, or `caddy_front.sh adopt` answering with nothing: see
+> [Troubleshooting, Install and update](docs/TROUBLESHOOTING.md#install-and-update).
 
 ## Contents
 
@@ -263,7 +264,7 @@ flowchart TD
 ## Quick start
 
 **You need:** Ubuntu 24.04 or later, Desktop or Server (on the computer itself, in a virtual machine, or Ubuntu on WSL 2 on Windows 10/11) · your Shadowserver API key, or
-the mailbox that receives your Shadowserver reports · at least 4 GB RAM · about 250 MB of disk for the code and its Python environments,
+the mailbox that receives your Shadowserver reports · at least 6 GB RAM · about 250 MB of disk for the code and its Python environments,
 plus room for your reports in MongoDB · a free [Mapbox](https://account.mapbox.com/) token · optionally a [Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) token.
 No Shadowserver reports yet? [Sign up your CSIRT](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/): it is free.
 
@@ -303,7 +304,8 @@ No Shadowserver reports yet? [Sign up your CSIRT](https://www.shadowserver.org/w
          ```bash
          cd platform && deploy/make_tls_cert.sh <the name or address people use>
          ```
-   - [ ] Check the installation: `platform/security_testing/security_retest.py`.
+   - [ ] Check the installation: `LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py` in the
+         platform folder (it refuses without that switch, so no stray run can start it).
    - [ ] Take a backup (`platform/manage/backup.sh`) and keep a copy off the server.
 
    The whole list: [SECURITY.md → Operator checklist](docs/SECURITY.md#3-operator-checklist).
@@ -347,7 +349,7 @@ The complete guide, with every screen and button: [docs/USER_GUIDE.md](docs/USER
 | **Management** | the Executive portal (aggregates, never addresses) and the findings it decides | filter, explain, download executive reports; approve findings to a named advisor or reject them |
 | **Advisor** | the Advisory portal and the findings sent to them | write and send one advisory per organisation, signed by the CSIRT |
 | **Auditor** | only the Audit portal (never the platforms or host data) | read the audit log, control checks, access review and integrity; export evidence. Changes nothing |
-| **Admin** | everything | also Settings (with the password policy and the pipeline's Workers settings), the Definitions page, accounts, roles and the Audit portal; Peace of mind to step out of the operations |
+| **Admin** | everything | also Settings (with the password policy and the pipeline's Workers settings), accounts, roles, the Audit portal and every portal (the Definitions page included: researchers write definitions); Peace of mind to step out of the operations |
 
 Every role has an Overview. Researchers, management, analysts, advisors and admins also have the Findings they take
 part in; external accounts and the auditor do not. The auditor's permission is fixed, so what an auditor may do never
@@ -389,7 +391,10 @@ Details: [User guide → Roles](docs/USER_GUIDE.md#roles).
 - **Nothing to recognise from the outside:** signed out, the pages name no product, framework or library version; the
   sign-in pages carry your organisation's name and logo.
 - **Installation check:** [`security_retest.py`](platform/security_testing/security_retest.py)
-  checks each protection on your own installation. See [SECURITY.md](docs/SECURITY.md).
+  checks each protection on your own installation: it creates and removes its own self-test accounts, signs in and
+  out, and writes audit entries; it changes none of your data. Run it as `LG_LIVE_RETEST=1 .venv/bin/python
+  security_testing/security_retest.py`: it refuses without that switch, so no stray run or other tool can start it by
+  accident. See [SECURITY.md](docs/SECURITY.md).
 - **No secrets in the code:** credentials live only in `.env` files, which `.gitignore` keeps out of the repository.
 
 Please report security problems **privately** through the repository's Security tab
@@ -425,7 +430,7 @@ notifies, Elastic searches, Looking Glass shows, and its connectors add its anal
 | Operating system | **Ubuntu 24.04 or later, Desktop or Server**, only: on the computer itself, in a virtual machine, or Ubuntu on WSL 2 on Windows 10/11. On Ubuntu Server, create the first administrator through an SSH tunnel (`ssh -L <your port>:127.0.0.1:<your port> user@server`, then open `http://localhost:<your port>`, with the port you selected in the installer) |
 | Python and processor | **Python 3.12, 3.13 or 3.14** (the one Ubuntu brings), on an **x86_64** (Intel, AMD) or **aarch64** (64-bit ARM) processor. The installer checks the system, Python and processor first and refuses anything else before it installs anything |
 | Libraries | installed only from the lock files, each file checked against its sha256 value; a file that does not match is refused and reported ([When a library file does not match](docs/INSTALLATION.md#when-a-library-file-does-not-match)) |
-| Memory and disk | **4 GB RAM minimum** for the whole server, enough for about 50,000 records a day; more records a day need more, see [How much memory](docs/INSTALLATION.md#how-much-memory). Disk: about 70 MB to download (about 45 MB with `--depth 1`); the files take about 70 MB, of which the code is about 6 MB and the rest screenshots, film posters and the world maps; the two Python environments add about 115 MB; MongoDB needs space for your reports |
+| Memory and disk | **6 GB RAM minimum** for the whole server, enough for about 50,000 records a day; more records a day need more, see [How much memory](docs/INSTALLATION.md#how-much-memory). Disk: about 70 MB to download (about 45 MB with `--depth 1`); the files take about 70 MB, of which the code is about 6 MB and the rest screenshots, film posters and the world maps; the two Python environments add about 115 MB; MongoDB needs space for your reports |
 | Network | the mailbox (IMAP, Gmail API or Microsoft Graph) or Shadowserver's report API, Mapbox for the map tiles; optional Malpedia, RIPEstat, PeeringDB, NVD, CISA KEV and EPSS look-ups |
 | Browsers | current Chrome, Edge, Firefox or Safari; TVs and phones supported |
 
@@ -446,6 +451,7 @@ searchable site, with the films. The same guides are in the [`docs/`](docs) fold
 | Using the platforms, step by step | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
 | Every setting | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
 | Day-to-day running, backups, checks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
+| Every known problem and its fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | How it works inside | [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md) |
 | Security | [docs/SECURITY.md](docs/SECURITY.md) |
 | What changed in each release | [CHANGELOG.md](CHANGELOG.md) |
@@ -456,10 +462,11 @@ searchable site, with the films. The same guides are in the [`docs/`](docs) fold
 
 ## Contributing and reporting problems
 
+- **Something not working?** Look in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) first.
 - **Questions and bugs:** open an issue with what you did, what you expected and what happened (never paste
   addresses from your reports, tokens or passwords).
-- **Improvements:** fork, branch, and open a pull request; check the installation first
-  (`platform/tests/run_all_checks.sh` and `platform/security_testing/security_retest.py`).
+- **Improvements:** fork, branch, and open a pull request; run the checks first on a test system with made-up data,
+  never on a live server (`platform/tests/run_all_checks.sh` and `platform/security_testing/security_retest.py`).
 - **Security problems:** report privately to the maintainers.
 
 ## Licence and credits

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The checks leave no trace in this installation's own records (2026-11-29: an earlier check wrote made-up entries
@@ -29,9 +29,21 @@ retest did not make through the service (a sign-up, setup-code or reset counter 
 documentation address fails); and on any change to the first administrator's setup code or the
 pipeline's purge record (but for the time of a run that deleted nothing, which the pipeline's own schedule records
 again). Reads only; writes its own state file (owner-only) where it is told.
+EVERY other .json and .jsonl file under data/ (invites.json, greetings.json, tour_seen.json, slow_requests.jsonl and
+any file this check does not know) is walked too: it FAILS on a file that holds more entries or lines naming a reserved
+test prefix than at the start. The prefixes are taken from the code: auth.TEST_PREFIX (lg-selftest-), auth.CHECK_PREFIX
+(lg-test-), insider.CHECK_SEAL_NAME (the checks' seal names), and the role checks' lgperm-. Only the file and the count
+are printed, never a name or a value. The files judged above in detail (users.json, findings.json, combo_codes.json,
+sessions.json, login_counters.json, copy_seals.jsonl) keep their own rules. At "end", a self-test account
+(lg-selftest-*) new since the start must be gone: the retest's accounts are allowed only while it runs. Old leftovers
+from before the start never fail it. In "since" mode a .jsonl line, or a .json entry, naming a reserved prefix fails
+when its own time is at or after that time (an entry with no time of its own cannot be judged there).
 
 Usage: check_left_no_trace.py start <state file> | end <state file> | since <epoch seconds>   (since: the go-live check
-of a running installation, everything after that time: the logs and archives only)."""
+of a running installation, everything after that time: the logs and archives only). With no argument: "end" with the
+state file LG_TRACE_STATE names (run_all_checks.sh exports it); without it, a FAIL (nothing to compare with).
+check_left_no_trace.py selftest [path of a check_left_no_trace.py]: this check's own tests, on made-up records in a
+temporary folder (the installation's data/ is never read or written)."""
 import glob
 import gzip
 import hashlib
@@ -57,6 +69,128 @@ SYSTEM_USERS = {"", "automation", "Looking Glass", "looking-glass", "token", "sc
 SELFTEST_PREFIX = "lg-selftest-"    # auth.TEST_PREFIX: the security retest's temporary accounts, removed when it ends
 CHECK_PREFIX = "lg-test-"           # auth.CHECK_PREFIX: the checks' made-up accounts
 SIGNIN_EVENTS = ("login_", "register", "enrol")     # where a person's mistyped name in a real browser is logged
+
+
+def _code_value(module_file, name):
+    """A module-level constant's value from the code itself (read with ast, never imported): a string, or the pattern
+    of re.compile("..."). None when the file or the name is not there."""
+    import ast
+    try:
+        tree = ast.parse(open(os.path.join(HERE, module_file), encoding="utf-8").read())
+    except (OSError, SyntaxError):
+        return None
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+            v = n.value
+            if isinstance(v, ast.Call) and v.args and isinstance(v.args[0], ast.Constant):
+                v = v.args[0]
+            return v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else None
+    return None
+
+
+# the reserved test prefixes, from the code (the literals above are what this check judged before; the code's values win)
+SELFTEST_PREFIX = _code_value("auth.py", "TEST_PREFIX") or SELFTEST_PREFIX
+CHECK_PREFIX = _code_value("auth.py", "CHECK_PREFIX") or CHECK_PREFIX
+SEAL_NAME = _code_value("insider.py", "CHECK_SEAL_NAME")
+ROLE_CHECK_PREFIX = "lgperm-"       # tests/check_role_refusals.py, check_stepup_order.py: a role per permission
+_PREFIXES = sorted({SELFTEST_PREFIX, CHECK_PREFIX, ROLE_CHECK_PREFIX})
+# a JSON string (a key or a value) that begins with a prefix or IS a seal name; inside text too, at a word's start
+RESERVED_TEXT = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(p) for p in _PREFIXES) + r")[A-Za-z0-9_.-]*")
+SEAL_FULL = re.compile(SEAL_NAME) if SEAL_NAME else None
+JUDGED_FILES = {"users.json", "findings.json", "combo_codes.json", "sessions.json", "login_counters.json",
+                "copy_seals.jsonl"}
+TIME_KEYS = ("t", "ts", "at", "time", "when", "created", "created_at", "seen", "first", "last")
+
+
+def reserved_hits(text):
+    """How many reserved names a piece of JSON text holds: prefixed names anywhere, and whole strings that are a seal
+    name (insider.CHECK_SEAL_NAME)."""
+    n = len(RESERVED_TEXT.findall(text))
+    if SEAL_FULL is not None:
+        n += sum(1 for s in re.findall(r'"([^"\\]{1,80})"', text) if SEAL_FULL.search(s) and not RESERVED_TEXT.match(s))
+    return n
+
+
+def data_files():
+    """Every .json and .jsonl file under data/ (any depth), but the ones judged in detail and the audit's own."""
+    out = []
+    for root, _dirs, files in os.walk(DATA):
+        for f in files:
+            if f.endswith((".json", ".jsonl")) and not (root == DATA and f in JUDGED_FILES):
+                out.append(os.path.join(root, f))
+    return sorted(out)
+
+
+def reserved_count(path):
+    """Entries (a .json file's reserved names) or lines (a .jsonl file's) naming a reserved prefix."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if path.endswith(".jsonl"):
+                return sum(1 for line in f if reserved_hits(line))
+            return reserved_hits(f.read())
+    except OSError:
+        return 0
+
+
+def _when(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+
+
+def _timed_hits(obj, since, inherited=None):
+    """Reserved names in a JSON value whose own dict carries a time at or after `since`."""
+    n = 0
+    if isinstance(obj, dict):
+        t = next((_when(obj[k]) for k in TIME_KEYS if k in obj and _when(obj[k]) is not None), inherited)
+        for k, v in obj.items():
+            if isinstance(v, (dict, list)):
+                n += _timed_hits(v, since, t if isinstance(v, list) else None)
+            elif t is not None and t >= since:
+                n += reserved_hits(json.dumps(k)) + reserved_hits(json.dumps(v))
+            if isinstance(v, dict) and t is None:
+                tv = next((_when(v[x]) for x in TIME_KEYS if x in v and _when(v[x]) is not None), None)
+                if tv is not None and tv >= since:
+                    n += reserved_hits(json.dumps(k))       # a name as the key of a timed entry
+    elif isinstance(obj, list):
+        for v in obj:
+            n += _timed_hits(v, since, inherited)
+    return n
+
+
+def reserved_since(path, since):
+    """since mode: lines (.jsonl) or entries (.json) naming a reserved prefix whose own time is at or after `since`."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if path.endswith(".jsonl"):
+                n = 0
+                for line in f:
+                    if not reserved_hits(line):
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    t = next((_when(e.get(k)) for k in TIME_KEYS if isinstance(e, dict) and _when(e.get(k)) is not None), None)
+                    if t is not None and t >= since:
+                        n += 1
+                return n
+            text = f.read()
+        if not reserved_hits(text):
+            return 0
+        return _timed_hits(json.loads(text), since)
+    except (OSError, ValueError):
+        return 0
+
+
+def selftest_accounts():
+    users = users_json().get("users")
+    return sorted(str(n) for n in (users if isinstance(users, dict) else {}) if str(n).startswith(SELFTEST_PREFIX))
 
 
 def archive_files():
@@ -93,7 +227,7 @@ KEPT_OUTCOMES = ("refused", "nothing to purge", "waiting")
 def fingerprint(path, purge=None):
     """digest(path); for the pipeline's purge record (`purge`) without the time of a run that deleted nothing: the
     installation's own pipeline (cron, every 30 minutes) records the same outcome again with its new time, and only
-    that may change while the checks run (lg-test and live, 2026-11-29). Any other change (another quarter, outcome,
+    that may change while the checks run (a test system and a live one, 2026-11-29). Any other change (another quarter, outcome,
     reason, a purge that deleted rows, a record a check wrote) still counts."""
     if not purge or path != purge:
         return digest(path)
@@ -424,7 +558,122 @@ def judge(audit_rows, seal_rows, changed, new_sessions=(), new_counters=(), t0=N
     return bad
 
 
+def judge_trace(st):
+    """end: every .json/.jsonl under data/ (but the ones judged in detail) holding more entries or lines naming a
+    reserved prefix than at the start; a self-test account new since the start still there. File and count only."""
+    if "trace" not in st:
+        return ["the start note has no count of the data/ files (an older 'start'): run 'start' again"]
+    bad, old = [], st["trace"]
+    for p in data_files():
+        rel = os.path.relpath(p, DATA)
+        n, was = reserved_count(p), int(old.get(rel, 0))
+        if n > was:
+            bad.append(f"data/{rel}: {n - was} new entr{'y' if n - was == 1 else 'ies'} or line(s) naming a reserved "
+                       f"test prefix")
+    gone = set(st.get("selftest_accounts") or [])
+    left = [n for n in selftest_accounts() if h(n) not in gone]
+    if left:
+        bad.append(f"users.json: {len(left)} self-test account(s) made since the start still there (the retest's "
+                   f"accounts are allowed only while it runs)")
+    return bad
+
+
+def selftest(script):
+    """This check's own tests, on made-up records in a temporary platform folder: the script under test (this file, or
+    another version of it) is copied there beside the code it reads its prefixes from, and run as 'start' and 'end'."""
+    import shutil
+    import subprocess
+    import tempfile
+    checks, fails = 0, []
+
+    def ok(label, cond, info=""):
+        nonlocal checks
+        checks += 1
+        if not cond:
+            fails.append(label)
+        print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:300]}]" if info and not cond else ""), flush=True)
+
+    def write(path, obj=None, text=None):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text if text is not None else json.dumps(obj))
+
+    def run(case, plant):
+        tmp = tempfile.mkdtemp(prefix="lg-trace-self-")
+        try:
+            p = os.path.join(tmp, "p"); d = os.path.join(p, "data")
+            os.makedirs(os.path.join(p, "tests"))
+            shutil.copy(script, os.path.join(p, "tests", "check_left_no_trace.py"))
+            for m in ("auth.py", "insider.py"):          # the code the prefixes are read from (never imported)
+                if os.path.isfile(os.path.join(HERE, m)):
+                    shutil.copy(os.path.join(HERE, m), os.path.join(p, m))
+            # made-up records as they were before the start: one old leftover in each file (allowed, it is old)
+            write(os.path.join(d, "users.json"), {"users": {"lg-test-admin": {"profile": {}}}, "deleted_names": []})
+            write(os.path.join(d, "invites.json"), {"OLDCODE": {"by": "lg-selftest-old", "created": 1}})
+            write(os.path.join(d, "greetings.json"), {"lg-selftest-old": {"seen": 1}})
+            write(os.path.join(d, "tour_seen.json"), {"lg-test-1": ["/"]})
+            write(os.path.join(d, "slow_requests.jsonl"), text=json.dumps({"t": 1, "user": "lgperm-old", "ms": 900}) + "\n")
+            write(os.path.join(d, "audit.log"), text="")
+            env = dict(os.environ, LG_TRACE_STATE="")
+            state = os.path.join(tmp, "state.json")
+            sc = os.path.join(p, "tests", "check_left_no_trace.py")
+            r0 = subprocess.run([sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", sc,
+                                 "start", state], capture_output=True, text=True, env=env, timeout=60)
+            plant(d)
+            r1 = subprocess.run([sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", sc,
+                                 "end", state], capture_output=True, text=True, env=env, timeout=60)
+            return r0.returncode, r1.returncode, r1.stdout
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def add_json(path, key, val):
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+        obj[key] = val
+        write(path, obj)
+
+    def add_line(path, obj):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(obj) + "\n")
+
+    print(f"check_left_no_trace selftest of {script}")
+    s0, e0, out = run("clean", lambda d: None)
+    ok("a clean run (old leftovers from before the start only): passes", s0 == 0 and e0 == 0, out)
+    cases = [
+        ("a new invite by the self-test", lambda d: add_json(os.path.join(d, "invites.json"), "NEWCODE",
+                                                            {"by": "lg-selftest-7", "created": time.time()}), "invites.json"),
+        ("a new greeting entry", lambda d: add_json(os.path.join(d, "greetings.json"), "lg-selftest-7", {"seen": time.time()}),
+         "greetings.json"),
+        ("a new tour_seen entry", lambda d: add_json(os.path.join(d, "tour_seen.json"), "lg-test-42", ["/"]), "tour_seen.json"),
+        ("a new slow_requests line", lambda d: add_line(os.path.join(d, "slow_requests.jsonl"),
+                                                        {"t": time.time(), "user": "lgperm-view", "ms": 1200}), "slow_requests.jsonl"),
+        ("an unknown data/x.json line with lgperm-x", lambda d: write(os.path.join(d, "x.json"), {"role": "lgperm-x"}), "x.json"),
+        ("a seal name in an unknown nested file", lambda d: write(os.path.join(d, "sub", "y.jsonl"),
+                                                                  text=json.dumps({"who": "lgsu-admin"}) + "\n"), "y.jsonl"),
+        ("a self-test account left at the end", lambda d: add_json(os.path.join(d, "users.json"), "users",
+                                                                   {"lg-test-admin": {}, "lg-selftest-9": {}}), "self-test account"),
+    ]
+    for label, plant, where in cases:
+        s, e, out = run(label, plant)
+        ok(f"{label}: FAILS, naming the file and a count", s == 0 and e == 1 and where in out, out)
+        ok("...and never prints the name or the value", not re.search(r"lg-selftest-7|lg-test-42|lgperm-view|lgperm-x\b|lgsu-admin|lg-selftest-9", out), out)
+    s, e, out = run("an old entry only", lambda d: None)
+    ok("an old entry from before the start: passes", s == 0 and e == 0, out)
+    print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+    return 1 if fails else 0
+
+
 def main(argv):
+    if len(argv) == 1:
+        # run as a row by its file name alone (a runner that starts each test file without arguments, a resumed
+        # run): the suite's own start note (run_all_checks.sh exports LG_TRACE_STATE before the first row) is compared
+        # as "end" would; without a note there is nothing to compare with, and that is a FAIL, never a pass
+        note = os.environ.get("LG_TRACE_STATE", "")
+        if not note:
+            print("  FAIL no start note to compare with: LG_TRACE_STATE is not set (tests/run_all_checks.sh notes this "
+                  "installation's records before its first row and runs this row with 'end' as its last)")
+            return 1
+        argv = [argv[0], "end", note]
     if len(argv) == 3 and argv[1] == "start":
         purge = pipeline_purge_record()
         files = UNCHANGED + [p for p in [purge] if p]
@@ -434,7 +683,10 @@ def main(argv):
                  "codes": sorted(h(c) for c in combo_codes()),
                  "check_accounts": sorted(h(n) for n in check_accounts()),   # hashed: never a name in the state
                  "accounts": sorted(h(n) for n in all_accounts()),
-                 "findings": {h(fid): len(history(x)) for fid, x in findings().items()}}
+                 "findings": {h(fid): len(history(x)) for fid, x in findings().items()},
+                 # every other .json/.jsonl under data/: how many entries or lines name a reserved prefix (counts only)
+                 "trace": {os.path.relpath(p, DATA): reserved_count(p) for p in data_files()},
+                 "selftest_accounts": sorted(h(n) for n in selftest_accounts())}
         fd = os.open(argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f)
@@ -472,6 +724,11 @@ def main(argv):
         newer = [(n, e) for n, e in all_accounts().items() if h(n) not in old_all and not n.startswith(CHECK_PREFIX)]
         bad = judge(rows, new_records(SEALS, st["seals"], t0), changed, sess, cnt, t0, codes, left, newer,
                     judge_findings(old_find, findings()))
+        bad += judge_trace(st)
+    elif len(argv) == 3 and argv[1] == "selftest":
+        return selftest(argv[2])
+    elif len(argv) == 2 and argv[1] == "selftest":
+        return selftest(os.path.abspath(__file__))
     elif len(argv) == 3 and argv[1] == "since":
         t0 = float(argv[2])
         rows = []
@@ -482,6 +739,11 @@ def main(argv):
             except OSError:
                 continue
         bad = judge(rows + new_records(AUDIT, since=t0), new_records(SEALS, since=t0), [])
+        for p in data_files():
+            n = reserved_since(p, t0)
+            if n:
+                bad.append(f"data/{os.path.relpath(p, DATA)}: {n} entr{'y' if n == 1 else 'ies'} or line(s) since then "
+                           f"naming a reserved test prefix")
     else:
         print(__doc__)
         return 2

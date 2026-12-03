@@ -6,13 +6,13 @@ the platform: the **Glossary** tab on the overview page and the **Glossary** but
 ## Contents
 
 - [The basics](#the-basics) (8 terms)
-- [Who and where](#who-and-where) (16 terms)
+- [Who and where](#who-and-where) (18 terms)
 - [Threats](#threats) (28 terms)
 - [Numbers and measures](#numbers-and-measures) (14 terms)
 - [Using the platform](#using-the-platform) (15 terms)
 - [Accounts, roles and permissions](#accounts-roles-and-permissions) (51 terms)
 - [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) (14 terms)
-- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (46 terms)
+- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (48 terms)
 - [Related tools](#related-tools)
 - [A–Z index](#az-index)
 
@@ -82,6 +82,12 @@ A group of 256 neighbouring IPv4 addresses (a /24, for example 192.0.2.0/24); fo
 **Other address ranges**  
 In Settings, the list under Network names & types for address ranges or single addresses that belong to no listed network, for example a government network without its own AS number, and for ranges not seen in the reports yet. One row each, with a button to remove it.
 
+**Announced ranges**  
+When the constituency lists AS numbers only: the address ranges each of your AS numbers announces, from the table in the signed daily report feed, shown read only on Settings to administrators, with any ranges you add there.
+
+**Service files**  
+In Settings, for administrators: the systemd unit files installed on this server compared with this release's. It names any that are out of date, shows what changed and gives the one command that updates them, deploy/service_unit.py install --all, which asks once for your sudo password.
+
 **Target port**  
 The network port (service) that was contacted, for example 80 for web, 22 for SSH, 23 for Telnet or 445 for Windows file sharing. It shows which service was being used or attacked.
 
@@ -138,7 +144,7 @@ Shadowserver's rating of how serious an event is: critical, high, medium, low or
 Events rated critical: usually confirmed infections or active attacks that need action.
 
 **Severity map**  
-On the Definitions page (researchers and administrators): every infection and issue the reports carried, with its criticality and where it comes from. Rated by Shadowserver: the highest severity Shadowserver gave the records that carry the name. Not rated: no record rates it. Rated by researchers: a researcher gave a not-rated name a level; Shadowserver's own ratings are never changed. CVEs are rated by their CVSS score and are not on the map.
+On the Definitions page (researchers' work; administrators can open every portal): every infection and issue the reports carried, with its criticality and where it comes from. Rated by Shadowserver: the highest severity Shadowserver gave the records that carry the name. Not rated: no record rates it. Rated by researchers: a researcher gave a not-rated name a level; Shadowserver's own ratings are never changed. CVEs are rated by their CVSS score and are not on the map.
 
 **Sign-up link**  
 A one-time link an administrator makes on the Admin page (Users, Add a person) to add someone with a chosen role. The person opens it and sets their own password and authenticator; the account works at once. It works once, for 72 hours, and can be revoked. Making, using and revoking one are in the audit log, never the link itself.
@@ -233,7 +239,7 @@ The busiest hour or 15-minute period so far.
 ## Using the platform
 
 **Unusual activity**  
-A network and report, or two reports together, well above its own normal on the latest report day. Analysts see it on the Unusual activity page with the devices behind it; researchers in Looking Glass asks, without devices; management as Unusual this week.
+A network and report, or two reports together, well above its own normal on the latest report day. Analysts and administrators see it on the Unusual activity page with the devices behind it; management as Unusual this week.
 
 **A thread's normal**  
 The middle number of devices of one network and report (or two reports together) over its last 28 report days. One odd day does not move it. A thread is suggested when it is at least twice its normal, clearly outside its usual spread, and 10 devices or more.
@@ -494,13 +500,19 @@ Caddy, a web server, answers the network for Looking Glass: it reads every reque
 Settings → General: how people sign in and confirm high-value actions after their password. Passkey (recommended for a site on the internet) or Authenticator code (recommended for an internal network). Changing it asks you to confirm every time, and it is in the audit log.
 
 **Update (Settings)**  
-Settings → Update: Check for an update looks for a newer release; Update makes a backup, checks that the maintainer signed the release, installs it with its libraries, restarts Looking Glass and checks that it answers, putting the previous release back if a step fails. Every step shows as it happens. Only a signed, newer release is ever installed, and each run is in the audit log.
+Settings → Update: Check for an update looks for a newer release; Update makes a backup, checks that the maintainer signed the release, installs it with its libraries, restarts Looking Glass and checks that it answers, putting the previous release back if a step fails. Verify against the signed release compares every code file with the release the maintainer signed and changes nothing. Every step shows as it happens. Only a signed, newer release is ever installed, and each run is in the audit log.
 
 **People codes**  
 What pages carry instead of sign-in names: an opaque code per account, made with this installation's own key (data/person_code.key on the server). A saved page or a screenshot of the browser's developer tools then gives away no half of a sign-in. Nobody can change the key from the website; if it is made again, the administrators' bell and the audit log say so.
 
 **Update helper**  
 The small service that does Settings → Update on the server, as the installation's own user, never as root. Installed once, in the platform folder: deploy/update_helper.sh install (it asks for sudo). Until then Settings → Update shows that command.
+
+**Device-bound session**  
+A session tied to a key your browser keeps in your computer's security chip (TPM), offered by Chrome on Windows. The key never leaves the computer, so a copied session cookie does not work anywhere else, not even on the same network, and moving between networks does not sign you out. Nothing to set up; other browsers keep the usual protection.
+
+**Bound cookie**  
+The short-lived cookie (10 minutes by default) of a device-bound session. It names the address it was issued to, and only the browser holding the session's key can renew it, by signing a fresh challenge from Looking Glass.
 
 **Confirm it's you (fresh check)**  
 The question Looking Glass asks before a high-value action: a passkey where the sign-in check is Passkey, otherwise a fresh code from your authenticator app (or a passkey you added). It stops malware that has taken over a signed-in browser. One confirmation covers 10 minutes of high-value actions.
@@ -668,6 +680,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Analysis view](#using-the-platform) · 
 [Analyst (role)](#accounts-roles-and-permissions) · 
 [Analyst code (LG-A)](#accounts-roles-and-permissions) · 
+[Announced ranges](#who-and-where) · 
 [ATT&CK mapping](#accounts-roles-and-permissions) · 
 [ATT&CK technique](#accounts-roles-and-permissions) · 
 [Attack type](#threats) · 
@@ -680,6 +693,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Beaconing](#numbers-and-measures) · 
 [Botnet](#threats) · 
 [Botnet C2](#threats) · 
+[Bound cookie](#security-audit-and-the-pipeline) · 
 [Brute force](#threats) · 
 [C2 (command and control)](#threats) · 
 [C2 / sinkhole domains](#threats) · 
@@ -717,6 +731,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Demo mode](#using-the-platform) · 
 [Destination](#who-and-where) · 
 [Destination IPs](#who-and-where) · 
+[Device-bound session](#security-audit-and-the-pipeline) · 
 [Devices and repeating devices (↻)](#accounts-roles-and-permissions) · 
 [Display quality (Auto / Full / Lite)](#using-the-platform) · 
 [DNS Open Resolvers](#publicly-accessible--vulnerable-services) · 
@@ -816,6 +831,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Sectors (network type)](#who-and-where) · 
 [Seen in / Last seen](#accounts-roles-and-permissions) · 
 [Sender check (DKIM)](#security-audit-and-the-pipeline) · 
+[Service files](#who-and-where) · 
 [Services constellation](#publicly-accessible--vulnerable-services) · 
 [Severity](#threats) · 
 [Severity map](#threats) · 

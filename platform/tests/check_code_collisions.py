@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Combination codes never stand for two combinations (combos.CodeBook.assign, external review 2026-11-14), offline:
 two real combinations whose 8-character codes collide are found by search, then the book must give the second its own
 code, resolve each code to its own combination, keep the codes after a restart, refuse to record a mix-up, and free a

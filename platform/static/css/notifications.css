@@ -6,7 +6,7 @@
 .lg-bell.has-new { color: #e6ecff; border-color: rgba(124, 156, 255, .6); }
 .lg-bell.has-waiting { border-color: rgba(245, 181, 74, .75); box-shadow: 0 0 0 1px rgba(245, 181, 74, .25); }
 .lg-bell-n { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; box-sizing: border-box;
-  background: #e5484d; color: #fff; font: 700 10.5px/17px Inter, sans-serif; text-align: center; box-shadow: 0 0 0 2px #0b0b0d; }
+  background: #d13438; color: #fff; font: 700 10.5px/17px Inter, sans-serif; text-align: center; box-shadow: 0 0 0 2px #0b0b0d; }
 .lg-bell.has-waiting .lg-bell-n { background: #f5b54a; color: #1b1405; }
 .lg-notif-panel { position: absolute; z-index: 9999; width: min(420px, calc(100vw - 16px)); max-height: min(70vh, 620px); display: flex; flex-direction: column;
   border-radius: 14px; border: 1px solid #2a2a31; background: #121216; box-shadow: 0 18px 48px rgba(0, 0, 0, .55); overflow: hidden;

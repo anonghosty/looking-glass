@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Network changes (net_drift.py, the user 2026-11-19).
 1. the rules, on made-up addresses and a made-up certificate in a scratch folder: a self-signed certificate that names
    another address is reported (with the fix), one that names this computer's address is not, a CA's never; MongoDB told

@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 51
+# files: 67
 .env.example
 .gitignore
 README.md
@@ -7,12 +7,14 @@ apt_wait.sh
 bin/shadowserver
 bin/shadowserver-completion.bash
 check.sh
+confirm_purge.sh
 confirm_request.sh
 create_pipeline_db_user.py
 db_connect.py
 deploy.sh
 dns_https.py
 docs/shadowserver.1
+env_backups.py
 mail_auth.py
 mail_sources.py
 mongo_log_rotation.sh
@@ -25,10 +27,15 @@ requirements.txt
 retention.py
 run.sh
 safe_libraries.py
+secrets_gate.py
 shadowserver_pipeline.py
+shared_files.py
 store_mongo_admin.sh
 tests/test_count_gaps.py
+tests/test_dkim_strict.py
 tests/test_dns_https.py
+tests/test_download_redirects.py
+tests/test_env_one_line.py
 tests/test_equivalence.py
 tests/test_fix_b12.py
 tests/test_fix_r2.py
@@ -39,15 +46,24 @@ tests/test_mail_auth.py
 tests/test_mail_auth_pipeline.py
 tests/test_mail_quarantine.py
 tests/test_mail_sources.py
+tests/test_mongo_key_pin.py
+tests/test_mongo_tls_pipeline.py
 tests/test_no_ip_reports.py
+tests/test_purge_server_confirm.py
 tests/test_quarterly_purge.py
 tests/test_refetch_and_rows.py
 tests/test_report_api.py
 tests/test_report_names.py
 tests/test_report_types.py
+tests/test_reserved_names.py
 tests/test_retention.py
 tests/test_sender_readiness.py
+tests/test_settings_written.py
+tests/test_shared_files.py
+tests/test_throwaway_target.py
+tests/test_web_settings.py
 tests/test_worker_settings_effective.py
 tests/test_zip_limits.py
+web_settings.py
 worker_settings.py
 zip_limits.py

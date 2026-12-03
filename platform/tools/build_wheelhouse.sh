@@ -16,6 +16,9 @@ set -euo pipefail
 VERSION="${1:-}"; OUT="${2:-.}"
 [[ $VERSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 PF="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "$PF/deploy/pycache.sh" ]; then . "$PF/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 TOP="$(dirname "$PF")"
 if [ -f "$TOP/install.sh" ] && [ -d "$TOP/database" ]; then DB="$TOP/database"; DOCS="$TOP/docs"
 else DB="${LG_PIPELINE_DIR:-$TOP/shadowserver}"; DOCS="$PF/tools/release_root/docs"; fi

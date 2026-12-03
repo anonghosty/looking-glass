@@ -44,6 +44,7 @@ from flask import Response, g, jsonify, render_template, request
 import counting_keys as _ck
 import csvsafe
 import field_labels
+import reqjson
 
 DAYS = 8                     # today and the 7 days it is compared with
 ROW_CAP = 20000              # rows read per report and day at most (a report this size would be unusual)
@@ -328,7 +329,7 @@ def install(app, ctx):
         from werkzeug.datastructures import MultiDict
         if request.method != "POST":
             return request.args
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         md = MultiDict()
         for k in ("name", "day", "q", "reveal", "ip"):
             if b.get(k) not in (None, ""):

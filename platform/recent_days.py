@@ -42,8 +42,19 @@ class RecentDays:
         d = self._hit(key, version)
         if d is not None:
             return d
+        # one lock per day while a request loads it or waits for it: [lock, users], let go when the last one is done
         with self.guard:
-            lock = self.locks.setdefault(key, threading.Lock())
+            slot = self.locks.setdefault(key, [threading.Lock(), 0])
+            slot[1] += 1
+        try:
+            return self._get_locked(key, version, load, slot[0])
+        finally:
+            with self.guard:
+                slot[1] -= 1
+                if slot[1] <= 0 and self.locks.get(key) is slot:
+                    del self.locks[key]
+
+    def _get_locked(self, key, version, load, lock):
         with lock:
             d = self._hit(key, version)                    # loaded meanwhile by the request this one waited for
             if d is not None:

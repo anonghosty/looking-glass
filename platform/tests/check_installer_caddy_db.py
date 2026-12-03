@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The guided installer (install.sh) on its own functions, RUN in a scratch folder with stand-ins for systemctl and ss
 (nothing is installed, no service touched; the production check of 2026-11-26 found these branches ran in no test):
 1. the port question on a re-run: Looking Glass's own port is accepted under the service's own name (LG_SERVICE in

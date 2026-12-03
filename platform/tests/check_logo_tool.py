@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Settings → Organisation: the logo's size and crop tool (logo-tool.js; the user, 2026-11-19: a wide logo with white
 margins "looks bad", PNGs without a background, "accommodate sizes and cropping ratios ... and the recommended size").
 From the files, no server: the picture is fitted to the advisory's 2:1 frame (the PDF's logo card), margins trimmed,

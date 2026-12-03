@@ -24,6 +24,7 @@ from flask import abort, g, jsonify, make_response, request
 
 import index_refresh
 import pipeline_link
+import reqjson
 import request_tracker
 import response_cache
 import slow_log
@@ -99,16 +100,62 @@ def _at_rest(data_dir, pipeline_dir):
     """Is what Looking Glass keeps on an encrypted volume (at_rest.py)? Looked at again at most every 10 minutes."""
     if time.time() - _AT_REST["at"] > 600 or _AT_REST["data"] is None:
         import at_rest
-        copies = None
-        if pipeline_dir:                                  # where the pipeline keeps its report copies (its DATA_DIR)
-            penv = pipeline_link.read_env(os.path.join(str(pipeline_dir), ".env"))
+        copies, copies_row = None, None
+        if pipeline_dir and pipeline_link.shared_mode(pipeline_dir):
+            # the pipeline's folder is out of the service's sight: the row the pipeline worked out (shared/storage.json)
+            copies_row = pipeline_link.storage_row(pipeline_dir) or {
+                "what": "Report copies (the pipeline)", "path": "", "state": "unknown",
+                "detail": "the pipeline has not written it yet (shared/storage.json, after its next run)"}
+        elif pipeline_dir:                                # where the pipeline keeps its report copies (its DATA_DIR)
+            penv = pipeline_link.settings(pipeline_dir)
             copies = os.path.join(os.path.expanduser(penv.get("DATA_DIR") or str(pipeline_dir)), "sorting_backup")
         rows = at_rest.status({"Looking Glass data (accounts, sessions, audit log, settings)": data_dir,
                                "Report database (MongoDB)": at_rest.mongo_dbpath(),
-                               "Report copies (the pipeline)": copies,
-                               "Backups": os.path.expanduser("~/backups")})
+                               "Report copies (the pipeline)": copies})
+        rows.append(backup_row(data_dir))
+        if copies_row:
+            rows.insert(2, {k: str(copies_row.get(k) or "") for k in ("what", "path", "state", "detail")})
         _AT_REST.update(at=time.time(), data={"rows": rows, "summary": at_rest.summary(rows)})
     return _AT_REST["data"]
+
+
+BACKUP_NOT_WRITTEN = "Checked by the backup job: status not written yet"
+
+
+def backup_row(data_dir):
+    """The Backups row: what the backup job itself wrote (manage/backup.sh, data/backup_status.json: when, whether it
+    went well, the archive's size, where, and whether that place is on an encrypted volume). The service cannot look
+    at the backup folder (it sees nothing of the home), so it never guesses; before the first backup it says so."""
+    found = []
+    # data/update/backup_status.json (written since the update helper may write only data/update/), and the one an
+    # earlier release wrote into data/: the newer of the two
+    for p in (os.path.join(data_dir, "update", "backup_status.json"), os.path.join(data_dir, "backup_status.json")):
+        try:
+            with open(p, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if isinstance(d, dict):
+                found.append(d)
+        except (OSError, ValueError):
+            pass
+    if not found:
+        return {"what": "Backups", "path": "", "state": "unknown", "detail": BACKUP_NOT_WRITTEN}
+    def _at(d):
+        try:
+            return float(d.get("at") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    st = max(found, key=_at)
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(st.get("at") or 0))) if st.get("at") else "an unknown time"
+    ar = st.get("at_rest") if isinstance(st.get("at_rest"), dict) else {}
+    if st.get("ok"):
+        size = int(st.get("bytes") or 0)
+        detail = (f"last backup {when}, {size / 1e6:.1f} MB ({st.get('file') or 'archive'}); "
+                  f"{ar.get('detail') or 'its volume was not looked at'}")
+    else:
+        detail = f"the last backup at {when} did NOT finish: {str(st.get('why') or 'see its output')[:200]}"
+    # a backup that did not finish says so in its detail; its state stays "unknown" (at_rest.summary's own words)
+    return {"what": "Backups", "path": str(st.get("where") or ""),
+            "state": str(ar.get("state") or "unknown") if st.get("ok") else "unknown", "detail": detail}
 
 
 def _cron():
@@ -335,7 +382,7 @@ def install(app, ctx):
             abort(403)
         if not ctx["fresh"]():
             abort(make_response(jsonify(error="For your security, sign out and sign in again to make changes.", reauth=True), 403))
-        d = request.get_json(silent=True)
+        d = reqjson.parsed()
         d = d if isinstance(d, dict) else {}               # a list as the body: the 400 below, not an error 500
         who = (getattr(g, "user", None) or {}).get("user", "")
         rc = ctx.get("cache")

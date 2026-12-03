@@ -78,6 +78,10 @@
       body.replaceChildren(...out);
       return;
     }
+    if (d.not_written) {                                 // the pipeline has not written its list into shared/ yet
+      body.replaceChildren(el("p", "fd-empty", d.message || "The pipeline has not written its shared files yet."));
+      return;
+    }
     if (!d.total) {
       out.push(el("p", "fd-empty", "Every report file the pipeline keeps is loaded: nothing to list."));
       body.replaceChildren(...out);

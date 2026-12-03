@@ -325,11 +325,18 @@ class Doc:
                     self.text(xx + (60 if an == "end" else 0), top - 2, h_, 7.6, MUTE, True, an)
             return top - 18
         yy = table_card(y)
+        # a note several rows share (two infections at Danger carry the same one): printed in full under the first,
+        # the others point to it, as reports_pdf.Once does (a test system, 2026-11-30: the Danger note printed twice on a page)
+        noted = {}
         for i_r, r in enumerate(rows):
             g = ((b.get("assess") or {}).get("items") or {}).get(r["value"])
             # the name and the note as drawn, measured first: one fitted on two lines makes its row taller
-            nm = self.fit((r.get("title") or r["value"]) if comms else r["value"], 300, 8.6, True)
-            gn = self.fit(g["note"], W - 2 * M - 40, 7.4) if enough and g and g["level"] in ("watch", "high") else None
+            name = (r.get("title") or r["value"]) if comms else r["value"]
+            nm = self.fit(name, 300, 8.6, True)
+            gn = None
+            if enough and g and g["level"] in ("watch", "high"):
+                first = noted.setdefault(g["note"], (i_r, name))
+                gn = self.fit(g["note"] if first[0] == i_r else f"What to do: the same as for {first[1]}, above.", W - 2 * M - 40, 7.4)
             need = 21 + self.extra_height(nm) + (11 + self.extra_height(gn) if gn is not None else 0)
             last = i_r == len(rows) - 1
             # a row that does not fit goes on the next page, never dropped (2026-11-26: the table stopped at the page end)

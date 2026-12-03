@@ -10,6 +10,9 @@
 #   deploy/unusual_timer.sh run        count now, as the timer would (the first run counts the last weeks: it can take a while)
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 # (quotes and spaces taken off, as deploy/reload.sh and update_helper.sh read it: LG_SERVICE='lg' is the service lg)
 name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d '"'"'"' \r')"; name="${name:-looking-glass}-unusual"
 unit_dir=/etc/systemd/system
@@ -18,13 +21,17 @@ case "${1:-}" in
     # the installation's user: the folder's owner, also when this runs with sudo (never root: 2026-11-25)
     user="$(stat -c %U "$project")"
     [ "$user" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+    # the unit files from their templates (deploy/service_unit.py render-unit: the home hidden but this folder, the
+    # pipeline's folder hidden but its shared/), always as the installation's user: service_unit.py refuses root, and
+    # the installer runs this script with sudo (P02-1; as library_copy.py in update_helper.sh)
+    as_user=(); pyx="$LG_PYX"
+    if [ "$(id -u)" = 0 ]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
     for x in service timer; do
-      sed -e "s|@USER@|$user|g" -e "s|@PROJECT@|$project|g" -e '/^# SPDX-/d' "$project/deploy/looking-glass-unusual.$x.template" \
-        > "$project/deploy/$name.$x"
-      chmod 644 "$project/deploy/$name.$x"
+      "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" render-unit --kind unusual --part "$x" --user "$user" \
+        --project "$project" --name "$name" --out "$project/deploy/$name.$x"
     done
-    # run with sudo, the two files were written as root into the installation's folder: they belong to its user, so its
-    # updates can replace them (audit 2026-11-27; as update_helper.sh does)
+    # the two files belong to the installation's user, so its updates can replace them (audit 2026-11-27; rendered as
+    # that user since P02-1, the chown is kept as update_helper.sh keeps its own)
     chown "$user:" "$project/deploy/$name.service" "$project/deploy/$name.timer" 2>/dev/null || true
     sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
     sudo install -m 644 "$project/deploy/$name.timer" "$unit_dir/$name.timer"
@@ -36,6 +43,7 @@ case "${1:-}" in
     if [ -f "$unit_dir/$name.timer" ]; then
       systemctl list-timers "$name.timer" --no-pager 2>/dev/null | head -3 || true
       systemctl status "$name.service" --no-pager -n 5 2>/dev/null | tail -6 || true
+      python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" health | grep -F "$name.service" || true   # a skipped run is an ERROR
     else
       echo "Not installed: deploy/unusual_timer.sh install"
     fi

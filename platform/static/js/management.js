@@ -35,7 +35,11 @@
   };
   const state = { plat: "comms", day: "", demo: false, filters: { comms: {}, services: {} }, data: null, shapes: null, shapesFor: "",
     explained: { comms: {}, services: {} }, open: { comms: new Set(), services: new Set() } };
-  try { const s = JSON.parse(localStorage.getItem("lg.mgmt") || "{}"); if (s.plat) state.plat = s.plat; } catch { /* private window */ }
+  // the platform last shown, if it is one of the two (anything else stored keeps the default)
+  try {
+    const s = JSON.parse(localStorage.getItem("lg.mgmt") || "{}");
+    if (s && typeof s === "object" && typeof s.plat === "string" && Object.prototype.hasOwnProperty.call(FILTERS, s.plat)) state.plat = s.plat;
+  } catch { /* private window, or not JSON */ }
 
   // ---------------- data
   const query = () => {
@@ -96,7 +100,7 @@
     if (full) { window.LGLoader.busy(typeof big === "string" ? big : PLAT_LABEL[state.plat]); fullOn = true; }
     else if (!quiet) { clearTimeout(busyTimer); cardsBusy(true); cardsOn = true; }
     try {
-      const r = await fetch(`/api/mgmt/${state.plat}?${query()}`, { cache: "no-store", credentials: "same-origin" });
+      const r = await fetch(`/api/mgmt/${encodeURIComponent(state.plat)}?${query()}`, { cache: "no-store", credentials: "same-origin" });
       const d = await r.json();
       if (seq !== loadSeq) return;        // a newer load started: it draws
       if (!r.ok) throw new Error(d.error || r.statusText);
@@ -773,6 +777,12 @@
     // (review 2026-11-13: the list went stale)
     const sel = $("mgDay"); if ([...sel.options].map((o) => o.value).join() !== d.days.slice().reverse().join()) { sel.replaceChildren(...d.days.slice().reverse().map((x) => new Option(new Date(`${x}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }), x))); }
     sel.value = d.day; window.LGSelect?.sync(sel);
+    // a day asked for (a review's drill-down) that the server could not load: said, never another day's zeros shown as
+    // its own (the owner, 2026-11-30)
+    if (state.day && d.day !== state.day && state.filters[state.plat]?.code) {
+      toast(`The figures of ${state.day} could not be loaded (older than the days kept, or the database was busy): these are the figures of ${d.day}, where this selection may have no devices.`, "bad");
+      state.day = d.day;
+    }
     $("mgEyebrow").textContent = `${comms ? "Infections & attacks" : "Exposure & vulnerabilities"} · ${new Date(`${d.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}`;
     $("mgHeadline").textContent = d.findings[0] || "Nothing was reported for this selection.";
     filterBar(d); kpiTiles(d);
@@ -997,7 +1007,7 @@
       // the logo while the code is looked up too, not only while the figures load after it (2026-11-15)
       window.LGLoader?.busy("Opening the Executive portal");
       try {
-        const r = await fetch(`/api/combo-codes/${code}`, { cache: "no-store" });
+        const r = await fetch(`/api/combo-codes/${encodeURIComponent(code)}`, { cache: "no-store" });
         const x = await r.json();
         if (r.ok) {
           state.plat = x.section === "issues" || x.section === "services" ? "services" : "comms";

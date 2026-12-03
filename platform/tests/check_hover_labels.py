@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Hover labels on the header and portal buttons (header-tips.js; the user, 2026-11-19: "when you hover in a portal it
 should say what the button is"), from the files, no server: every page with a header loads it, it names a button by
 its aria-label, title or text, on hover and on keyboard focus, never fetches anything, and the bell is named from the

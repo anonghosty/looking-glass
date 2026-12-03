@@ -13,6 +13,8 @@
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const pl = (n, w) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
+  // a link only to an http(s) address (a page of this site, e.g. /intel/..., resolves to one): else plain text
+  const httpUrl = (u) => { try { return typeof u === "string" && u.trim() !== "" && ["http:", "https:"].includes(new URL(u, location.href).protocol); } catch { return false; } };
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const code = document.body.dataset.code, main = $("axMain");
   const picked = new Map();          // code -> what it is
@@ -102,7 +104,7 @@
         for (const x of n.combinations) {
           const what = el("div", "ax-what"); what.append(el("span", "ax-rep", x.report), chips(x.items));
           ul.append(codeRow(x.code, `${n.name} in ${x.report}: ${x.items.join(" + ") || "the name only"}`, what,
-            `${pl(x.records, "record")} · ${pl(x.devices, w)}${x.repeat ? ` · ${fmt(x.repeat)} repeating` : ""}`));
+            `${pl(x.records, "record")} · ${pl(x.devices, w)}${x.repeat ? ` · ${fmt(x.repeat)} with several records (one day)` : ""}`));
         }
         c.append(ul);
       }
@@ -171,7 +173,7 @@
       for (const k of s.combinations) {
         if (!k.items.length) continue;          // no value 5+ hosts share: nothing to show or code
         const what = el("div", "ax-what"); what.append(chips(k.items));
-        ul.append(codeRow(k.code, `${s.title}: ${k.items.join(" + ")}`, what, `${pl(k.records, "record")} · ${pl(k.hosts, "host")}${k.repeat ? ` · ${fmt(k.repeat)} repeating` : ""}`));
+        ul.append(codeRow(k.code, `${s.title}: ${k.items.join(" + ")}`, what, `${pl(k.records, "record")} · ${pl(k.hosts, "host")}${k.repeat ? ` · ${fmt(k.repeat)} with several records (one day)` : ""}`));
       }
       if (ul.children.length) c.append(ul);
       if (bare) c.append(empty(`${pl(bare, "host")} carry no pattern value that 5 or more hosts share here: counted, not shown.`));
@@ -250,7 +252,7 @@
       for (const s of d.chain) {
         const li = el("li", s.hidden ? "ax-chain-hidden" : null);
         const top = el("div", "ax-chain-top");
-        if (s.page && !s.hidden) { const a = el("a", null, s.code); a.href = s.page; top.append(a); } else if (s.code) top.append(el("code", null, s.code));
+        if (s.page && !s.hidden && httpUrl(s.page)) { const a = el("a", null, s.code); a.href = s.page; top.append(a); } else if (s.code) top.append(el("code", null, s.code));
         if (s.held) top.append(el("small", "muted", "Decoded beacons, shown once 5 or more devices carry them"));
         else if (s.hidden) top.append(el("small", "muted", "in a finding you are not part of"));
         else top.append(el("small", "muted", [s.kind === "analyst" ? "analyst code" : "combination code", s.day, s.finding && `finding ${s.finding}`, s.by && `by ${s.by}`, s.at].filter(Boolean).join(" · ")));
@@ -334,7 +336,7 @@
         if (!nfc.checked && !ta.value.trim() && !picked.size) { msg.textContent = "Write a reply, tick a code, or tick “No combination of interest found”."; msg.className = "ax-msg bad"; return; }
         replyBtn.disabled = true;
         try {
-          const r2 = await fetch(`/api/findings/${d.finding.id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          const r2 = await fetch(`/api/findings/${encodeURIComponent(d.finding.id)}/reply`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
             body: JSON.stringify({ text: ta.value.trim(), codes: nfc.checked ? [] : [...picked.keys()], none_found: nfc.checked }) });
           const x2 = await r2.json().catch(() => ({}));
           if (!r2.ok) { msg.textContent = x2.error || `Not sent (HTTP ${r2.status})`; msg.className = "ax-msg bad"; return; }

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """
@@ -65,6 +65,8 @@ import mail_auth  # noqa: E402  who signed each report e-mail (DKIM), recorded; 
 import report_api  # noqa: E402  the reports from Shadowserver's report API (REPORT_SOURCE=api)
 import report_types  # noqa: E402  a report type that never arrived before is logged as new
 import worker_settings  # noqa: E402  Settings → Workers: the platform's requests, checked and applied here
+import web_settings  # noqa: E402  the settings for the web app, without secrets
+import shared_files  # noqa: E402  shared/: what the platform's services may read
 import retention  # noqa: E402  old sorted copies removed once in MongoDB (SORTED_KEEP_DAYS); the run's status and free disk
 import quarterly_purge  # noqa: E402  the quarterly purge, with Looking Glass's permit (rows before the cutoff, once a quarter)
 
@@ -120,6 +122,7 @@ TLD_NAME = re.compile(r"_tld(?:-[a-z0-9_]+)?\.csv$", re.I)
 
 SERVICE_RE = compile_service_re()   # compiled again by load_env_file, so REPORT_SUFFIX in .env applies
 LINK_RE = re.compile(r'https://dl\.shadowserver\.org/[^\s"<]+')
+LINK_HOST = "dl.shadowserver.org"
 CD_FILENAME_RE = re.compile(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?')
 
 TS_FMT = "%Y-%m-%d %H:%M:%S"
@@ -146,7 +149,10 @@ def load_env_file(path: Path) -> None:
     """Minimal KEY=VALUE loader (no shell expansion, so passwords with $ or # are safe)."""
     if not path.is_file():
         return
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    # Ponytail review, 2026-11-30: split at \n only, a trailing \r dropped, as worker_settings.env_lines (was:
+    # str.splitlines(), which also splits at U+2028, \x85 and others, so one value could read back as a second
+    # KEY=VALUE line). Written out here, not called: tests/check_fix_b14.py runs this function on its own.
+    for raw in (ln[:-1] if ln.endswith("\r") else ln for ln in path.read_text(encoding="utf-8").split("\n")):
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -240,8 +246,23 @@ def mongo_client(mongo_kwargs: dict, **extra):
 
 # --------------------------------------------------------------------------- helpers
 
+# A file name as it is saved, recorded and shown (2026-11-30): its last path part only, no control character, line
+# break or bidirectional override, none of < > " ' (each becomes "_"), no leading dot (the pipeline's own .part files
+# start with one), at most FILENAME_MAX characters and 240 bytes in UTF-8 (the end, with its extension, is kept).
+_FILENAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069<>\"']")
+FILENAME_MAX = 200
+
+
 def safe_filename(name: str) -> str:
-    name = name.replace("\x00", "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    name = str(name or "").replace("\x00", "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _FILENAME_BAD.sub("_", name).strip().lstrip(".").strip()
+    if len(name) > FILENAME_MAX or len(name.encode("utf-8")) > 240:
+        stem, dot, ext = name.rpartition(".")
+        ext = (dot + ext) if dot and stem and len(ext) <= 10 else ""
+        stem = name[: len(name) - len(ext)]
+        while stem and (len(stem) + len(ext) > FILENAME_MAX or len((stem + ext).encode("utf-8")) > 240):
+            stem = stem[:-1]
+        name = stem + ext
     return "" if name in ("", ".", "..") else name
 
 
@@ -414,7 +435,14 @@ def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20)
     review, 2026-11-12: link downloads had no cap, so one link could fill the disk)."""
     tmp = None
     try:
-        with session.get(url, stream=True, timeout=(30, 300)) as resp:
+        # only Shadowserver's own download host, over https, and never redirected elsewhere: a redirect answer is
+        # counted as a failed download (2026-11-30)
+        u = urlparse(url)
+        if u.scheme != "https" or (u.hostname or "").lower() != LINK_HOST or u.port not in (None, 443) or u.username:
+            return None, f"not a Shadowserver download link: {url[:200]}", ""
+        with session.get(url, stream=True, timeout=(30, 300), allow_redirects=False) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                return None, f"HTTP {resp.status_code} (a redirect, not followed) for {url}", ""
             if resp.status_code != 200:
                 return None, f"HTTP {resp.status_code} for {url}", ""
             name = safe_filename(_filename_from_response(url, resp.headers))
@@ -1973,10 +2001,12 @@ def main(argv=None) -> int:
     logging.getLogger("pymongo").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
     if not (args.check or args.test_mail):
-        # a run (any stage) changes the folder: one at a time, also when this script is started without run.sh
+        # a run (any stage) changes the folder: one at a time, also when this script is started without run.sh. The lock
+        # is shared/.pipeline.lock (shared_files.py: the folder the platform's units see), made here when missing
         try:
+            shared_files.folder(PROJECT_DIR)
             run_lock = hold_run_lock(quarterly_purge.RUN_LOCK)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             log.error("The run lock %s could not be taken (%s): exiting.", quarterly_purge.RUN_LOCK, exc)
             return 1
         if run_lock is None:
@@ -1993,6 +2023,9 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001  (never stops the run)
             log.warning("Settings → Workers requests could not be applied this run: %s", exc)
     s = load_settings(args)
+    # the pipeline's settings for the web app, without passwords, keys or accounts (web_settings.py): every run,
+    # after the requests were applied
+    web_settings.write_safely(Path(args.env_file).expanduser().resolve(), PROJECT_DIR / shared_files.SHARED, log)
 
     if args.check:
         return run_checks(s)
@@ -2011,7 +2044,10 @@ def main(argv=None) -> int:
         if args.stage in ("all", "email"):
             fetch_reports(s, stats, refetch=args.all)
             unzip_and_sort(s, stats)
-        if args.stage in ("all", "load"):
+        if args.stage in ("all", "load") and not mongo_tls_rules(stats):
+            # a HARD certificate rule not met: nothing is sent to that MongoDB this run (the files wait on disk)
+            log.error("[TLS] not loading this run: the MongoDB certificate rules above are not met")
+        elif args.stage in ("all", "load"):
             load_into_mongo(s, stats)
             prune_sorted_backup(s, stats)
             # the quarterly purge, on its day only and with Looking Glass's permit; never stops the run (quarterly_purge.py)
@@ -2032,6 +2068,10 @@ def main(argv=None) -> int:
             log.error("[RUN] %s", e["text"])
         for w in warnings:
             log.warning("[RUN] %s", w["text"])
+        # shared/, the one folder the platform's services read: the content check of this folder, then every file the
+        # platform shows (shared_files.py); never raises, never stops the run
+        # (the settings as this run read them: load_settings put .env into os.environ; a mapping, never the _env helper)
+        shared_files.after_run(PROJECT_DIR, s.base_dir, os.environ, log)
     log.info("Done in %.1fs", time.monotonic() - t0)
     return 1 if run_errors(stats) else 0
 
@@ -2154,7 +2194,77 @@ def run_problems(stats) -> tuple[list, list]:
         add(warnings, "files_reloaded", rl,
             f"{rl:,} file(s) changed on disk since they were loaded (sent again under the same name) and were loaded "
             f"again: {_names(stats.get('reloaded_names') or [], rl, 'files')}")
+    add(errors, "mongo_tls", n("mongo_tls_problems"),
+        f"MongoDB certificate: {stats.get('mongo_tls_text') or 'a rule is not met'} (python3 "
+        "platform/deploy/mongo_tls_check.py says more)")
+    add(warnings, "mongo_tls_soon", n("mongo_tls_warnings"), f"MongoDB certificate: {stats.get('mongo_tls_warn_text') or ''}")
+    add(warnings, "mongo_tls_unchecked", n("mongo_tls_unchecked"),
+        f"the MongoDB certificate rules were not checked this run ({stats.get('mongo_tls_why') or 'no reason given'})")
     return errors, warnings
+
+
+MONGO_TLS_KEYS = ("MONGO_HOST", "MONGO_PORT", "MONGO_TLS", "MONGO_TLS_CA_FILE", "MONGO_TLS_CERT_KEY_FILE",
+                  "MONGO_ALLOW_PLAINTEXT")
+
+
+def mongo_tls_tool(project_dir=None):
+    """platform/deploy/mongo_tls_check.py of this installation (the platform folder beside the pipeline: a release
+    keeps it there on a computer with the pipeline only too), or None."""
+    base = Path(project_dir or PROJECT_DIR).parent
+    for c in [os.environ.get("PLATFORM_DIR") or ""] + [str(base / n) for n in ("platform", "threatmap")]:
+        p = Path(c) / "deploy" / "mongo_tls_check.py" if c else None
+        if p and p.is_file():
+            return p
+    return None
+
+
+def mongo_tls_rules(stats, project_dir=None) -> bool:
+    """The certificate rules for a MongoDB on another computer, once a run, with the same check as the installer, the
+    update and the platform's daily check (platform/deploy/mongo_tls_check.py and its fixed HARD/WARN table), so a
+    computer with the pipeline only is checked too. A HARD rule not met: log ERROR, a run error (exit 1, the run's
+    status, the bell) and False: nothing is loaded this run. A WARN finding: log WARNING and a run warning; True, the
+    run loads. A MongoDB on this computer: nothing to check (True)."""
+    import subprocess
+    import db_connect
+    if db_connect.is_local(_env("MONGO_HOST") or "127.0.0.1"):
+        return True
+    tool = mongo_tls_tool(project_dir)
+    if not tool:
+        stats["mongo_tls_unchecked"] = 1
+        stats["mongo_tls_why"] = "platform/deploy/mongo_tls_check.py is not beside the pipeline"
+        log.warning("[TLS] the MongoDB certificate rules were not checked: %s", stats["mongo_tls_why"])
+        return True
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    env.update({k: _env(k) or "" for k in MONGO_TLS_KEYS})
+    try:
+        # python -I with this run's folder for compiled Python: the platform's stale_files.isolated() (the one
+        # definition), beside the tool
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lg_stale_files_tls", os.path.join(os.path.dirname(str(tool)),
+                                                                                        "stale_files.py"))
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        r = subprocess.run(sf.isolated("python3", str(tool), "--from-environ", "--json"), env=env, capture_output=True,
+                           text=True, timeout=120)
+        res = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        stats["mongo_tls_unchecked"] = 1
+        stats["mongo_tls_why"] = f"the check could not run: {type(exc).__name__}"
+        log.warning("[TLS] the MongoDB certificate rules were not checked: %s", stats["mongo_tls_why"])
+        return True
+    probs =[p for p in res.get("problems") or [] if isinstance(p, dict)]
+    warns = [w for w in res.get("warnings") or [] if isinstance(w, dict)]
+    for p in probs:
+        log.error("[TLS] MongoDB certificate: %s. Fix: %s", p.get("text"), p.get("fix"))
+    for w in warns:
+        log.warning("[TLS] MongoDB certificate: %s. Fix: %s", w.get("text"), w.get("fix"))
+    if probs:
+        stats["mongo_tls_problems"] = len(probs)
+        stats["mongo_tls_text"] = "; ".join(f"{p.get('text')}. Fix: {p.get('fix')}" for p in probs[:4])[:900]
+    if warns:
+        stats["mongo_tls_warnings"] = len(warns)
+        stats["mongo_tls_warn_text"] = "; ".join(f"{w.get('text')}. Fix: {w.get('fix')}" for w in warns[:4])[:900]
+    return not probs
 
 
 def run_errors(stats) -> int:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Accuracy of "Hosts in several reports" (cross) combined with other filters, and of the filtered stream backfill,
 on the publicly accessible / vulnerable services platform. Read-only: queries the running service's API.
 
@@ -13,7 +13,7 @@ For every report family F (and the busiest service reports S), with "several rep
      their records in that service).
 Also: legacy cross=1 still widens to all reports; a filtered stream finds the latest records however long ago.
 
-Usage: .venv/bin/python tests/check_cross_filters.py [base_url]   (default http://127.0.0.1:5000)
+Usage: .venv/bin/python tests/check_cross_filters.py [base_url]   (default: this installation's LG_PORT, never a fixed port)
 """
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 import lgauth  # noqa: E402,F401  local API login (automation key)
@@ -23,7 +23,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:5000"
+BASE = sys.argv[1] if len(sys.argv) > 1 else lgauth.BASE      # LG_PORT (tests/db_target.py), never a default
 fails = 0
 
 
@@ -52,7 +52,9 @@ from dotenv import dotenv_values                            # noqa: E402
 from pymongo import MongoClient                             # noqa: E402
 
 ENV = dotenv_values(os.path.join(os.path.dirname(__file__), "..", ".env"))
-db = MongoClient(host=ENV.get("MONGO_HOST", "localhost"), port=int(ENV.get("MONGO_PORT") or 27017), username=ENV.get("MONGO_USER") or None,
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+db = MongoClient(host=_DB[0], port=_DB[1], username=ENV.get("MONGO_USER") or None,
                  password=ENV.get("MONGO_PASSWORD") or None, authSource=ENV.get("MONGO_AUTH_SOURCE") or "admin")[ENV.get("MONGO_DB") or "shadowserver"]
 clock = get("/api/svc/clock")
 day = clock["replay_day"]

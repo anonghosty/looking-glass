@@ -1694,8 +1694,9 @@
       if (!res.ok) { toast(res.message); return; }
       r = res.data;
     }
-    // quoted, and spreadsheet-safe: a cell starting with = + - @ (not a plain number) would run as a formula
-    const q = (s) => { s = String(s); if (/^[=+\-@\t\r\n＝＋－＠]/.test(s) && !/^([+-]?\d+([.,]\d+)*%?|-+)$/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+    // quoted, and spreadsheet-safe: a cell starting with = + - @ (not a plain number) would run as a formula; so
+    // would a part after , ; or tab in a spreadsheet using that list separator: it gets the apostrophe too (csvsafe.py)
+    const q = (s) => { s = String(s); if (/^ *[=+\-@\t\r\n＝＋－＠]/.test(s) && !/^ *([+-]?\d+([.,]\d+)*%?|-+)$/.test(s)) s = "'" + s; s = s.replace(/([,;\t])( *)([=+\-@\r\n＝＋－＠][^,;\t]*)/g, (m, c, sp, p) => (/^([+-]?\d+([.,]\d+)*%?|-+)$/.test(p) ? m : `${c}${sp}'${p}`)); return `"${s.replace(/"/g, '""')}"`; };
     // who downloaded it and when: two columns on every row, the names and cells from the server (2026-11-27)
     const st = r.download_stamp && Array.isArray(r.download_stamp.columns) && Array.isArray(r.download_stamp.cells) ? r.download_stamp : null;
     const lines = [[...r.columns.map(([, l]) => q(l)), ...(iss ? [q("What the issues are (CVE: NVD / CISA KEV / EPSS; others: definition)")] : []), ...(st ? st.columns.map(q) : [])].join(",")];
@@ -1924,7 +1925,7 @@
       const f = $("pageFade"); f.classList.remove("in"); void f.offsetWidth; f.classList.add("out");
       setTimeout(() => { location.href = url; }, reducedMotion ? 0 : 420);
     };
-    for (const a of document.querySelectorAll('a[href^="/?intro"]')) a.addEventListener("click", (e) => { e.preventDefault(); leave(a.getAttribute("href")); });
+    for (const a of document.querySelectorAll('a[href="/"]')) a.addEventListener("click", (e) => { e.preventDefault(); leave(a.getAttribute("href")); });
     setTimeout(() => $("pageFade").classList.remove("in"), 800);
     // Settings buttons (top bar, constituency label, region notice); from here Settings shows both parts: the country (regions map) and the constituency
     for (const id of ["btnSettings", "scopePill", "regionNoticeBtn"]) $(id).addEventListener("click", () => leave("/settings?for=services"));

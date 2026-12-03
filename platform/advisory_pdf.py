@@ -377,6 +377,27 @@ def group_mitigations(groups):
     return [by[k] for k in sorted(order, key=code_key)]
 
 
+def definition_attack(card, listed):
+    """A definition card as the advisory prints it (combo_pdf.build): the techniques its own MITRE ATT&CK line would
+    repeat are left out and named in a short pointer instead (card["attack_above"]); the rest of the card stays whole.
+    listed: the technique ids printed so far (the ATT&CK section, then the cards before this one), grown here.
+    prod experimental (Ponytail review, 2026-11-30): each technique once per advisory (was: android.badbox2's card
+    printed "T1071.001 Web Protocols · ..." again, a technique the ATT&CK section already lists)."""
+    att = card.get("attack") or {}
+    techs = att.get("techniques") or []
+    if not techs:
+        return card
+    keep = [t for t in techs if t.get("id") not in listed]
+    above = sorted({t.get("id") for t in techs if t.get("id") in listed}, key=code_key)
+    listed.update(t.get("id") for t in keep)
+    out = {k: v for k, v in card.items() if k != "attack"}
+    if keep:
+        out["attack"] = dict(att, techniques=keep)
+    if above:
+        out["attack_above"] = above
+    return out
+
+
 def _other_days(earlier):
     """A device's Other days cell: its notes joined with "; " when they are a list, the text as it is when it is one
     (2026-11-28: a text given here was joined letter by letter, "2; 0; 2; 6; -; ...")."""
@@ -554,12 +575,22 @@ def front(doc, a):
             f.heading("How to defend: MITRE ATT&CK mitigations")
             f.para("For each technique above, MITRE's mitigations and its advice for that technique. © The MITRE "
                    "Corporation, reproduced and distributed with its permission.", 8.8, DIM)
+            # prod experimental (Ponytail review, 2026-11-30): MITRE's advice printed in full once; a later technique
+            # with the same mitigation and the same advice points to it (reports_pdf.Once's wording) (was: M1031's text
+            # printed four times, under T1071, T1071.001, T1071.004 and T1095)
+            first = {}
             for t in with_defence:
                 head = f"{t['id']} {t['name']}"
                 lines = []
                 for m in t["defend"]:
-                    lines.append((f"{m['id']} {m.get('name') or ''}".strip(), 9, TXT, True, M + 10))
+                    title = f"{m['id']} {m.get('name') or ''}".strip()
+                    key = (m.get("id"), " ".join(str(m.get("text") or "").split()))
+                    if m.get("text") and key in first:
+                        lines.append((f"{title}: the same as for {first[key]}, above.", 9, TXT, True, M + 10))
+                        continue
+                    lines.append((title, 9, TXT, True, M + 10))
                     if m.get("text"):
+                        first[key] = t["id"]
                         lines.append((m["text"], 8.8, DIM, False, M + 20))
                 f.y -= 3
                 f.need(min(f.height(head, 9.6, True) + sum(f.height(s, z, b, x) for s, z, _, b, x in lines), KEEP_MAX))

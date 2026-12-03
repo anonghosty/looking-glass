@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Agentic AI attack frameworks in the Device Identification report (the user, 2026-11-17; Shadowserver began reporting
@@ -53,13 +53,13 @@ ok("a device with no type is no issue", row(device_type="")["issues"] == [])
 ok("the type is not taken for a tag", issue_tags.issue_of("ai-attack-framework") == "" and issue_tags.device_type_issue("router") == "")
 
 print("3. Definitions and the live checks")
-issues = json.load(open(os.path.join(HERE, "data", "issues.json"), encoding="utf-8"))["issues"]
+issues = json.load(open(os.path.join(HERE, "reference", "issues.json"), encoding="utf-8"))["issues"]
 d = issues.get("AI attack framework") or {}
 ok("the issue has its definition, with what to do and Shadowserver's report as the reference",
    d.get("description") and d.get("action") and any("device-identification-report" in u for u in d.get("references", [])))
 ok("... which never calls the host a victim or its network's owner its operator",
    "not a victim" in d.get("description", "") and "owner" not in d.get("description", "").lower())
-rep = json.load(open(os.path.join(HERE, "data", "service_reports.json"), encoding="utf-8"))
+rep = json.load(open(os.path.join(HERE, "reference", "service_reports.json"), encoding="utf-8"))
 rep = rep.get("reports", rep)
 ok("the Device Identification report's description names the new type", "ai-attack-framework" in rep["device_id"]["def"])
 for f in ("mongo_derive.py", "verify_svc_stats.py"):

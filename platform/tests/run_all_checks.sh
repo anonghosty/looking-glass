@@ -8,12 +8,12 @@
 cd "$(dirname "$0")/.." || exit 1
 PY=.venv/bin/python
 pass=0; fail=0; skip=0; failed=()
-# the in-process checks sign in with throwaway sessions and test other things: the fresh check before high-value
-# actions (stepup.py) is off for them; tests/check_stepup.py switches it on for itself and tests it. The running
-# service never has this set (the security retest checks that a high-value request on it is refused without the check).
-export LG_STEPUP_TESTS_OFF=1
 # the per-account codes' key (person_code.py) for the tests: a temporary folder, never the installation's data/
 LG_PERSON_CODE_DIR="$(mktemp -d)"; export LG_PERSON_CODE_DIR
+# compiled Python of every check: one temporary folder per run, as each unit keeps its own (PYTHONPYCACHEPREFIX), so no
+# check writes __pycache__ into the code folders or the temporary installations it builds (compiled Python beside the
+# code is HIGH: tests/check_compiled_python.py)
+PYTHONPYCACHEPREFIX="$(mktemp -d -t lg-suite-pycache-XXXXXX)"; export PYTHONPYCACHEPREFIX
 # LG_NO_OUTSIDE=1: the outside-connection guard (tests/no_outside/sitecustomize.py) in every check, with a made-up map
 # key so the paths that reach outside are switched on: only this computer and the database may be reached, every other
 # attempt is refused and written down, and the last line below fails on any place not by design (2026-11-18)
@@ -27,11 +27,16 @@ fi
 # reported as skipped, not failed; with it, a database error is a failure like any other (external review, 2026-11-12)
 DB_UP=1
 $PY - <<'PY' >/dev/null 2>&1 || DB_UP=0
-import os
+import os, sys
+sys.path.insert(0, "tests")
+import db_target                # MONGO_HOST and MONGO_PORT, never a default; a live port refused (tests/db_target.py)
+t = db_target.mongo(need=False, caller="tests/run_all_checks.sh")
+if t is None:
+    sys.exit(1)
 from dotenv import dotenv_values
 from pymongo import MongoClient
 e = {**dotenv_values(".env"), **os.environ}
-MongoClient(host=e.get("MONGO_HOST", "localhost"), port=int(e.get("MONGO_PORT") or 27017), username=e.get("MONGO_USER") or None,
+MongoClient(host=t[0], port=t[1], username=e.get("MONGO_USER") or None,
             password=e.get("MONGO_PASSWORD") or None, authSource=e.get("MONGO_AUTH_SOURCE") or "admin",
             serverSelectionTimeoutMS=3000).admin.command("ping")
 PY
@@ -66,6 +71,30 @@ ELSEWHERE=$(list_of "${LG_ROWS_ELSEWHERE:-}"); ONLY=$(list_of "${LG_ROWS_ONLY:-}
 [ -n "${LG_ROWS_ONLY:-}" ] && [ -z "$ONLY" ] && { echo "LG_ROWS_ONLY names an empty or missing file"; exit 2; }
 elsewhere=0; at_end=0
 row_file() { local a; for a in "$@"; do case "$a" in tests/*.py|tests/*.sh) echo "${a#tests/}"; return;; esac; done; }
+# TIMING ROWS: the checks that hold a time limit (ms or s per piece of work). Each takes the median of at least 5 runs
+# where it measures a speed, and runs ALONE: not beside any other row of any suite on this computer (the test systems
+# run several suites at once). Every other row holds a shared lock while it runs; a timing row waits for the rows
+# running now to end (new ones wait behind it) and holds the lock alone. The lock is per account, in /tmp
+# (LG_ROW_LOCK sets another place); without flock(1) the rows run as before, one after another, and it is said once.
+TIMING_ROWS="check_masked_event_fields.py check_hostmask_timing.py check_view_cache.py check_path_shape_linear.py check_ip_find.py
+check_ip_find_spellings.py check_code_links.py check_venv_links.py check_beacon_decode.py check_beacon_budget.py
+check_beacon_page_budget.py check_beacon_unknown.py check_copy_record_bounds.py check_reset_timing.py check_fix_b04.py
+check_fix_b06.py check_sandbox_selfcheck.py check_derived_ranges.py check_cut_totals_server.py
+check_quarterly_status_race.py"
+LG_ROW_LOCK="${LG_ROW_LOCK:-/tmp/lg-check-rows-$(id -u).lock}"
+HAS_FLOCK=0; command -v flock >/dev/null 2>&1 && HAS_FLOCK=1
+[ $HAS_FLOCK = 1 ] || echo "flock is not installed: timing rows cannot be kept apart from other suites on this computer."
+is_timing() { [ -n "${1:-}" ] && printf '%s\n' $TIMING_ROWS | grep -qxF "$1"; }
+run_row() {  # run_row TEST_FILE CMD...: the row's command under the shared lock, or alone for a timing row
+  local rf="$1"; shift
+  # a suite started by a row (a check of this script) runs its rows inside that row's lock: never a second lock
+  if [ $HAS_FLOCK = 0 ] || [ -n "${LG_ROW_LOCKED:-}" ]; then "$@"; return; fi
+  if is_timing "$rf"; then
+    LG_ROW_LOCKED=1 flock -x "$LG_ROW_LOCK.gate" flock -x "$LG_ROW_LOCK" "$@"
+  else
+    flock -x "$LG_ROW_LOCK.gate" true && LG_ROW_LOCKED=1 flock -s "$LG_ROW_LOCK" "$@"
+  fi
+}
 maint=0
 is_maint() {  # is this row's test file a maintainer check?
   local a f
@@ -82,7 +111,7 @@ run() {
   if [ -n "$ELSEWHERE" ] && [ -n "$rf" ] && printf '%s\n' "$ELSEWHERE" | grep -qxF "$rf"; then elsewhere=$((elsewhere + 1)); return; fi
   if [ "${LG_SCREENSHOTS_AT_END:-}" = 1 ] && [ "$rf" = check_screenshots.py ]; then at_end=1; return; fi
   printf '%-34s ' "$name"
-  out=$("$@" 2>&1); rc=$?
+  out=$(run_row "$rf" "$@" 2>&1); rc=$?
   if [ $rc != 0 ] && [ $rc != 77 ] && [ $DB_UP = 0 ] \
      && echo "$out" | grep -qE 'ServerSelectionTimeoutError|pymongo\.errors|Connection refused|No servers found'; then
     if [ "${LG_NO_SKIP:-}" = 1 ]; then
@@ -93,13 +122,16 @@ run() {
   if [ $rc = 77 ] && [ "${LG_NO_SKIP:-}" = 1 ]; then
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name")
     echo "    NOT RUN (LG_NO_SKIP=1): $(echo "$out" | grep -m1 SKIPPED | sed 's/^ *SKIPPED[^:]*: *//')"
+  elif [ $rc = 0 ] && printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | grep -qE '(^|[^0-9,./])0 ?(of|/) ?0([^0-9/]|$)'; then
+    # a row that compared nothing (its last line says 0 of 0, or 0/0) is not a pass (tests/check_zero_compared.py)
+    echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "    compared nothing (its last line says 0 of 0): not a pass"
   elif [ $rc = 0 ]; then echo "passed"; pass=$((pass + 1))
   elif [ $rc = 77 ]; then echo "skipped"; skip=$((skip + 1)); echo "$out" | grep -m1 SKIPPED | sed 's/^/    /'
   else echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "$out" | tail -15 | sed 's/^/    /'; fi
 }
 # The checks leave no trace in this installation's own records (2026-11-29): the audit log, Trace a leak's record,
 # the setup code and the pipeline's purge record are noted here, before the first row, and compared in the last row
-LG_TRACE_STATE="$(mktemp)"; trap 'rm -f "$LG_TRACE_STATE"' EXIT
+LG_TRACE_STATE="$(mktemp)"; export LG_TRACE_STATE; trap 'rm -f "$LG_TRACE_STATE"' EXIT
 $PY tests/check_left_no_trace.py start "$LG_TRACE_STATE" >/dev/null 2>&1 \
   || echo "Could not note this installation's records before the checks (tests/check_left_no_trace.py start); its last row will fail."
 run "libraries (versions + behaviour)" $PY tests/check_libraries.py
@@ -126,6 +158,7 @@ else run "constituency"                    $PY tests/verify_constituency.py; fi
 run "demo masking"                    $PY tests/test_demo.py
 # the database pipeline beside the platform (database/ in a release install)
 run "one address finder for every masker" $PY tests/check_ip_find.py
+run "label fields shown unless an address is written as one; researchers see dates" $PY tests/check_label_fields_and_dates.py
 run "display time zones (every country)" $PY tests/check_timezones.py
 run "world maps (every country)" $PY tests/check_world_maps.py
 run "region matches (Settings)" $PY tests/check_region_matches.py
@@ -147,12 +180,19 @@ run "grades and shares (offline)"     $PY tests/check_calc_offline.py
 run "app routes: analysis, reports, look-ups, refusals (offline)" $PY tests/check_cov_app.py
 run "auth building blocks: codes, stores, audit gap (offline)" $PY tests/check_cov_auth_units.py
 run "auth routes: gate, sign-in steps, admin actions (offline)" $PY tests/check_cov_auth_routes.py
+run "device-bound sessions (DBSC): offer, proof, bound cookie, refresh, address move (offline)" $PY tests/check_dbsc.py
+run "a review's drill-down on any kept day; an organisation alone sent for review (offline)" $PY tests/check_review_past_day.py
+run "repeating means more than one day: the search, its PDF and the review (offline)" $PY tests/check_repeat_days.py
+run "long-lived structures within their bounds; an empty day not loaded again; the bounds gate (offline)" $PY tests/check_bounded_memory.py
+run "Executive PDF: a note several trend rows share printed once" $PY tests/check_exec_trend_note_once.py
+run "advisory PDF: each ATT&CK technique, mitigation text and reference once" $PY tests/check_advisory_pdf_once.py
 run "sign-up gives the same reply for every name (offline)" $PY tests/check_signup_names.py
 run "sign-up closed: people refused, the installation's self-test not (offline)" $PY tests/check_signup_closed.py
 run "Sign-ups that made no account: admin list, typed name, bad rows skipped" $PY tests/check_signup_conflicts_admin.py
 run "The checks' names (lg-test-*) are reserved: sign-up refuses them, the audit page marks them (temporary data)" $PY tests/check_reserved_prefix.py
 run "Trace a leak leaves out the checks' own copy records, never a real account's (temporary seals)" $PY tests/check_trace_skips_checks.py
 run "The no-trace guard's own cases: what a check wrote fails, the service's own entries pass (temporary data)" $PY tests/check_left_no_trace_cases.py
+run "The no-trace guard's own tests: a new reserved test name in any data/ .json or .jsonl fails (file and count only); old leftovers pass" $PY tests/check_left_no_trace.py selftest
 run "The no-trace guard's last row passes only on a full run, never on a run of some rows (the row filter, a stand-in guard)" $PY tests/check_trace_guard_full_run.py
 run "The checks make accounts, sessions and audit entries only with reserved test names (source)" $PY tests/check_test_names.py
 run "The platform copy itself: no pipeline, whole JSON stores, live data/ proof" $PY tests/check_lg_inproc.py
@@ -175,7 +215,7 @@ run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/ch
 run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
 run "findings over time: rules, retries, loop (offline)" $PY tests/check_cov_finding_watch.py
-run "report map: downloads, feed builder, command line (faked answers)" $PY tests/check_cov_report_map.py
+run "report map: downloads, the received feed, command line (faked answers)" $PY tests/check_cov_report_map.py
 run "PDF builders: analysis, Executive, combination, advisory front" $PY tests/check_cov_pdf.py
 run "combination search: refusals, downloads kept, sweep (offline)" $PY tests/check_cov_combos.py
 # LG_DB_DIR names the pipeline folder to test (the maintainer's run of the held pipeline before a release); else the
@@ -203,13 +243,16 @@ if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_link_downloads.py" ]; then run "pi
 else run "pipeline: link size cap, Block fails closed" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_worker_settings_effective.py" ]; then run "pipeline: Workers rules read values as the pipeline does" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_worker_settings_effective.py"
 else run "pipeline: Workers rules read values as the pipeline does" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_env_one_line.py" ]; then run "pipeline: a Workers value stays one line of .env (every reader)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_env_one_line.py"; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_quarterly_purge.py" ]; then run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_quarterly_purge.py"
 else run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_throwaway_target.py" ]; then run "pipeline: the database tests use only the throwaway they are given (no sudo, no installed admin file, no default port)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_throwaway_target.py"; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_api.py" ]; then run "pipeline: reports by Shadowserver API or e-mail" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_api.py"
 else run "pipeline: reports by Shadowserver API or e-mail" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_types.py" ]; then run "pipeline: new report types noticed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_types.py"
 else run "pipeline: new report types noticed" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 run "settings Workers + audit Sender check" $PY tests/check_pipeline_settings.py
+run "the platform reads the pipeline's .env line by line, as the pipeline does" $PY tests/check_pipeline_link_env.py
 # the pipeline's mail_auth.py from the folder tested above (LG_DB_DIR: the held pipeline in a release run); an
 # absolute path: the check reads it after moving into a temporary copy (tests/check_trace_guard_full_run.py)
 run "Sender check: mail not signed by Shadowserver apart; Quarantined e-mail PDF and CSV (audit permission, logged, sealed)" env ${DBDIR:+LG_TEST_PIPELINE_SRC="$(cd "$DBDIR" && pwd)"} $PY tests/check_sender_quarantine.py
@@ -239,10 +282,21 @@ run "the installer's database check: internal only, TLS, structure" $PY tests/ch
 run "Bought certificate: checks, install, bell" $PY tests/check_install_cert.py
 run "the installer's animated logo" $PY tests/check_installer_anim.py
 run "Libraries: only files that match the lock (every install path, every source)" $PY tests/check_installer_supply.py
+run "Libraries: prepare beside the running environment, switch in one rename, install does both" $PY tests/check_safe_libraries_split.py
+run "Settings -> Update's run: its state files, the request shapes, the self-check request" $PY tests/check_update_state_files.py
 run "update: old code files moved aside, nothing else touched" $PY tests/check_stale_files.py
 run "release: no systemd unit an installation writes for itself is shipped" $PY tests/check_no_generated_units.py
 run "the service reads its code, writes only data/ (unit + every write site)" $PY tests/check_code_readonly.py
 run "code files against the release's fingerprints (verify command, daily check)" $PY tests/check_code_integrity.py
+run "the served build recorded at start (data/, mode 600, no web route) and the admin tests' result" $PY tests/check_served_build.py
+run "the workers' sandbox self-check after a restart: deadlines from their timers, the bell; units bell daily" $PY tests/check_worker_freshness.py
+run "code links and second names: the start, the daily check, verify_install" $PY tests/check_code_links.py
+run "certificate links in data/tls: only root's files under /etc/letsencrypt" $PY tests/check_cert_links.py
+run "a link inside a data folder: reported, the start goes on; code folders refused" $PY tests/check_data_folder_links.py
+run "the libraries' folders walked: links out of them and second names refused" $PY tests/check_venv_links.py
+run "a code folder holds only files and folders (pipe, socket, device refused)" $PY tests/check_code_specials.py
+run "every unit file at once: check --all, install --all (one sudo), health, bell" $PY tests/check_units_install_all.py
+run "a refused start under systemd: inactive, NRestarts=0, health and reload say ERROR" $PY tests/check_unit_skipped.py
 run "offline names: MISP Galaxy + ATT&CK, nothing sent" $PY tests/check_offline_names.py
 run "ATT&CK mappings, versions, CVE links" $PY tests/check_attack_map.py
 run "ATT&CK in advisories (reviewed only)" $PY tests/check_advisory_attack.py
@@ -251,7 +305,7 @@ run "ATT&CK on CVE and issue cards, CTID trust" $PY tests/check_cve_attack.py
 run "failed-login counter (locks, clean-up)" $PY tests/check_login_throttle.py
 run "one worker process (gunicorn refuses more)" $PY tests/check_single_worker.py
 run "audit write failures: bell, then the gap in the log" $PY tests/check_audit_write_failure.py
-run "the report feed's bell notices: a failed read, a stopped builder" $PY tests/check_feed_alerts.py
+run "the report feed's bell notices: a failed or late read" $PY tests/check_feed_alerts.py
 run "every downloaded CSV says who downloaded it and when" $PY tests/check_csv_stamp.py
 run "the code review's bugs stay fixed (quarterly, Unknown network, breakdowns)" $PY tests/check_review_fixes.py
 # the whole-codebase audit (2026-11-27): one check per batch, each failing on the code as audited
@@ -361,6 +415,11 @@ run "The welcome page goes on only to a path of this site; reduced motion goes s
 run "A failed read is tried again with plain words; an action is never sent twice (node)" $PY tests/check_loader_retry.py
 run "A chosen filter value stays in its menu even when the new counts lack it (node)" $PY tests/check_services_withchosen.py
 run "Every route, every role, bad input: no server error, no traceback, no hang; API refusals in words" $PY tests/check_every_route.py
+# removed from the suite and GitHub CI (the maintainer, 2026-12-03: "dumb rule"; "update github ci that rule had the dumb
+# masking"): tests/check_planted_route_walk.py stays in the tree, not run
+run "Staff-written text per viewer: as typed (analyst, admin, advisor), masked by the rules (researcher, management) or hidden (findings.staff_text)" $PY tests/check_staff_text_roles.py
+run "A site definition's words and the names the reports carry, per viewer (/api/infections, the Definitions lists)" $PY tests/check_definition_text_roles.py
+run "Findings, bell, review page and advisory portal: staff text masked by the rules; masked text saved back keeps the stored" $PY tests/check_advisory_text_roles.py
 run "Settings -> Update: signed release, backup, roll back (made-up repositories)" $PY tests/check_platform_update.py
 run "Every PDF and CSV variation: the content checker" $PY tests/check_output_lint.py
 run "RULE: every page opens with the loading animation" $PY tests/check_loader_everywhere.py
@@ -395,9 +454,160 @@ run "greetings by name" $PY tests/check_greetings.py
 run "several reports + filters"       $PY tests/check_cross_filters.py
 run "management portal (no addresses)" $PY tests/check_management.py
 run "report map (Shadowserver schema)" $PY tests/check_report_map.py
+run "the signed report feed: signature, serial, time, keys, verifier (throwaway keys)" $PY tests/check_feed_signed.py
+run "the report feed's signature check inside the web unit's sandbox" $PY tests/check_feed_verify_sandbox.py
+run "the shipped report feed and its pin in the code" $PY tests/check_feed_pin.py
+run "the report feed pin is read from the code only" $PY tests/check_feed_pin_code.py
+run "AS numbers only: masked numbers from the address ranges table, reported addresses and added ranges" $PY tests/check_derived_ranges.py
+run "AS numbers only: the address ranges on the routes (admins only, Settings change, never served)" $PY tests/check_derived_ranges_routes.py
 run "services for researchers (no hosts)" $PY tests/check_services_kb.py
 run "Intel gathered privacy (no hosts)" $PY tests/check_intel_privacy.py
 run "services patterns (no hosts)"     $PY tests/check_svc_patterns.py
+run "Signed-in pages and API answers: Cache-Control no-store, every role (test client)" $PY tests/check_signed_in_no_store.py
+run "Timing rows run alone (TIMING_ROWS, flock) and speed checks take the median of 5 runs" $PY tests/check_timing_rows.py
+# ---- rows of the prod update's new and changed checks (registered 1 Dec, the issues group's integration)
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_dkim_strict.py" ]; then run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dkim_strict.py"
+else run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_download_redirects.py" ]; then run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_download_redirects.py"
+else run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mongo_key_pin.py" ]; then run "pipeline: deploy.sh trusts MongoDB's apt signing key only with its pinned fingerprint (install_mongo_key), run here with keys made here, a stand-in for curl and" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mongo_key_pin.py"
+else run "pipeline: deploy.sh trusts MongoDB's apt signing key only with its pinned fingerprint (install_mongo_key), run here with keys made here, a stand-in for curl and" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mongo_tls_pipeline.py" ]; then run "pipeline: The pipeline checks the certificate rules for a MongoDB on another computer once a run (mongo_tls_rules, with the platform's deploy/mongo_tls_check.py" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mongo_tls_pipeline.py"
+else run "pipeline: The pipeline checks the certificate rules for a MongoDB on another computer once a run (mongo_tls_rules, with the platform's deploy/mongo_tls_check.py" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_purge_server_confirm.py" ]; then run "pipeline: The quarterly purge also waits for a person on the SERVER (quarterly_purge.py, confirm_purge.sh), with made-up folders and no database (a purge that i" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_purge_server_confirm.py"
+else run "pipeline: The quarterly purge also waits for a person on the SERVER (quarterly_purge.py, confirm_purge.sh), with made-up folders and no database (a purge that i" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_reserved_names.py" ]; then run "pipeline: Report names never name one of Looking Glass's own collections, and stored file names are plain text" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_reserved_names.py"
+else run "pipeline: Report names never name one of Looking Glass's own collections, and stored file names are plain text" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_settings_written.py" ]; then run "pipeline: worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate() returns), so spaces around a value, its" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_settings_written.py"
+else run "pipeline: worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate() returns), so spaces around a value, its" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_shared_files.py" ]; then run "pipeline: shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder with made-up values only" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_shared_files.py"
+else run "pipeline: shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder with made-up values only" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_web_settings.py" ]; then run "pipeline: The pipeline's settings for the web app (web_settings.py, shared/web_settings.json beside .env) hold no secret" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_web_settings.py"
+else run "pipeline: The pipeline's settings for the web app (web_settings.py, shared/web_settings.json beside .env) hold no secret" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+run "The administrators' bell about accounts (system_alerts.py)" $PY tests/check_account_alerts.py
+run "Setting up the authenticator after an administrator's reset (auth.py enrol_submit) counts once" $PY tests/check_account_setup.py
+run "Every value the pages put into the path of an API address is encoded (encodeURIComponent), so an id holding / ? # or .. always names one thing on the" $PY tests/check_api_path_ids.py
+run "Every audit event the platform writes has a readable name and a tab in the Audit portal (audit_portal.LABEL and TAB_OF), so no entry shows as a bare c" $PY tests/check_audit_event_labels.py
+run "The audit signing key outside data/ (audit_key_place.py, audit_checkpoint.py, deploy/service_unit.py)" $PY tests/check_audit_key_place.py
+run "The data-access entries of the audit log (data_access.py) name no host and no organisation" $PY tests/check_audit_names_masked.py
+run "The update helper's audit entries through data/update/audit_queue.jsonl (audit_queue.py) into the audit chain" $PY tests/check_audit_queue.py
+run "What an auditor sees of the update helper's queued entries (audit_queue.py, audit_portal.py, audit_proof.py)" $PY tests/check_audit_queue_display.py
+run "The backup public key is read from a place the service cannot write" $PY tests/check_backup_key_place.py
+run "Settings, Task monitor, 'Backups': what the backup job itself wrote, never a look at a folder the service cannot see" $PY tests/check_backup_status.py
+run "Values read from the hosts' own banners (products, device kinds, versions, vendors) reach a viewer who does not see hosts only when MIN_HOSTS hosts or" $PY tests/check_banner_min_hosts.py
+run "Bare numbers shown; no number in report text equals an address the data reports (the data guard)" $PY tests/check_bare_numbers.py
+run "The beacon decoder keeps to its time budget and works on a request line once (beacon_decode.py), on made-up values only" $PY tests/check_beacon_budget.py
+run "The beacon decoder's total per page request and per index build (beacon_decode.Budget), on made-up values only" $PY tests/check_beacon_page_budget.py
+run "Three structures kept between requests stay within their bounds when fed far more than their caps, the oldest go first, the ones past their time are l" $PY tests/check_bounded_books.py
+run "Caddy in front (deploy/caddy_front.sh) reads the installation's data/ (its certificate and key) only as plain files, never through a link (a link at t" $PY tests/check_caddy_data_reads.py
+run "A checkpoint of the audit log without its signature is reported as a warning (audit_verifier.py, the verifier the proof package ships, and the portal'" $PY tests/check_checkpoint_unsigned.py
+run "Every package the GitHub checks install is pinned to an exact version AND its file's SHA-256" $PY tests/check_ci_tool_hashes.py
+run "The code check (deploy/verify_install.py, code_integrity.py) and the update's clean-up (deploy/stale_files.py) look at every folder the platform ships" $PY tests/check_code_folders_listed.py
+run "Wrong authenticator codes are counted per account across every address (auth.Throttle), and an IPv6 address counts by its /64 for the address counters" $PY tests/check_code_lock.py
+run "A combination code a researcher builds for a note (POST /api/combo-codes/new, combos.py) follows the rule Intel gathered follows (small_codes.py)" $PY tests/check_combo_code_held.py
+run "Demo mode and a finished combination search (combos.py)" $PY tests/check_combo_demo_results.py
+run "Compiled Python named like a module (it would be imported in its place) is named in the audit with its path and sha256, never lost in a summary" $PY tests/check_compiled_module_named.py
+run "Compiled Python beside the code: one summary audit entry and one bell item per start, never one per file" $PY tests/check_compiled_one_entry.py
+run "A connector target's stored key is bound to the target's address (https://host:port)" $PY tests/check_connector_key_address.py
+run "A connector's new key is typed into a password field in the page (Settings -> Connectors, static/js/connectors-admin.js, the held copy when there is o" $PY tests/check_connector_key_field.py
+run "What the copy buttons put on the clipboard is plain text (static/js/lg-copy.js and intel.js, the held copies when there are some), run under node with" $PY tests/check_copy_plain_text.py
+run "Recording a copy stays small and quick (insider.py, POST /api/copy/record), with made-up text, a scratch folder and a throwaway Flask app; the install" $PY tests/check_copy_record_bounds.py
+run "CSV cells stay text in a spreadsheet whatever its list separator (',' ';' or tab)" $PY tests/check_csv_list_separators.py
+run "The data check's results reach the administrators' bell (system_alerts.py): names and counts only, a damaged file never breaks the page" $PY tests/check_data_guard_bell.py
+run "Device-bound sessions (dbsc.py) change the address rule for exactly one kind of session" $PY tests/check_dbsc_address_rule.py
+run "A device-bound session (dbsc.py) is served only with its device's fresh bound cookie, from the address that cookie was made for, on EVERY route of the" $PY tests/check_dbsc_every_route.py
+run "Names defined on this site (Settings / Definitions, data/definitions.json) never change what a masked viewer sees" $PY tests/check_definition_names.py
+run "The Definitions page (researchers) shows no unusual activity" $PY tests/check_definitions_no_unusual.py
+run "Copies of a .env live in <folder>/env_backups/ (folder 700, files 600), never beside .env" $PY tests/check_env_backups.py
+run "An old copy of .env left in data/ (data/.env.before-*, it can hold an old database account and tokens) gets the same care as one beside .env, and noth" $PY tests/check_env_backups_data.py
+run "The installed service reads the signed feed once a day; refused feeds keep the map and ring the bell" $PY tests/check_feed_daily_read.py
+run "An installation only receives the published report feed (checked against the hash this release pins)" $PY tests/check_feed_received_only.py
+run "The CVE, network and place look-ups take an answer only from the host they asked (cves.py, asn_lookup.py, geo.py), and the CVE cache stays within its" $PY tests/check_fetch_same_host.py
+run "Every report field in one class; the NEVER-MASK claims hold in the data (a new field fails until classed)" $PY tests/check_field_classes.py
+run "The map platform's answers that carry report free text, per viewer (privacy.free_text, marker 'hidden')" $PY tests/check_free_text_call_sites.py
+run "Every path that serves a report's free text to a masked viewer goes through privacy.free_text" $PY tests/check_free_text_paths.py
+run "Free text from the reports per masked role (privacy.free_text, the one decision; marker privacy.HIDDEN = 'hidden')" $PY tests/check_free_text_roles.py
+run "Processing held-back reports (Settings -> Workers, static/js/pipeline-settings.js, the held copy when there is one) asks in the page's own dialog (con" $PY tests/check_held_release_dialog.py
+run "The installer's last step: read-only and integrity checks by name, never the test suite (answers and environment cannot add it)" $PY tests/check_installer_last_step.py
+run "The installer's memory check: 6 GB or more is fine, less is a warning (install.sh)" $PY tests/check_installer_memory.py
+run "More spellings of an address, found by the one shared finder (ip_find.py) and so masked by every masker" $PY tests/check_ip_find_spellings.py
+run "Every 'python -I' launch in the shipped code gets its folder for compiled Python (-X pycache_prefix)" $PY tests/check_isolated_python.py
+run "A link the pages build from data opens only an http(s) address; anything else (javascript:, data:, vbscript:) is shown as plain text, never as a link" $PY tests/check_js_link_schemes.py
+run "A JSON body that is not an object (a list, a string, a number, true) is a 400, never a 500 (security.py, reqjson.py)" $PY tests/check_json_body_types.py
+run "The fields a masked event keeps (privacy.EVENT_KEEP) per viewer" $PY tests/check_kept_fields.py
+run "A line in .env or Configuration never moves a key's folder (the unit's loader)" $PY tests/check_key_folders_env.py
+run "The local copy of the library files moves once from ~/looking-glass/libraries to the update helper's own state folder (deploy/library_copy.py, run by" $PY tests/check_library_copy.py
+run "A look-up job's progress (GET /api/lookups/<id>: its log, its current name and its answers) per viewer" $PY tests/check_lookup_job_masking.py
+run "Look-up jobs kept in memory are capped (lookup_jobs.py), with made-up people and jobs in a throwaway job table" $PY tests/check_lookup_jobs_cap.py
+run "Every setting that loosens a check is listed with its guard; the suite's switches never in shipped code" $PY tests/check_loosening_switches.py
+run "The map's pinned events in the browser's storage ('tm.pins:<account code>', static/js/app.js and loader.js, the held copies when there are some), run" $PY tests/check_map_pins_storage.py
+run "The map's hover text (static/js/app.js geoTooltip, the held copy when there is one) shows every value as text" $PY tests/check_map_tooltip_text.py
+run "The text maskers with values that are not one string (privacy.mask_text, findings.mask_text)" $PY tests/check_mask_text_types.py
+run "What a masked viewer (demo mode, the external role) gets of an event (privacy.mask_event) and of free text (privacy.mask_text)" $PY tests/check_masked_event_fields.py
+run "A long value made to be slow (100 000 hyphens or letters) is judged host-shaped or not at once, also through free text for a masked viewer (hostmask._DOTTED)" $PY tests/check_hostmask_timing.py
+run "The notification bell's count badge is readable: its text 4.5:1 or more, the badge 3:1 against the header (WCAG 2.2 AA), one theme" $PY tests/check_bell_contrast.py
+run "A host name ending in a file type that is also a country's domain (.rs, .md, .pl) is masked; only a two-label name with '_' is a file (hostmask.not_a_host)" $PY tests/check_hostmask_path_exts.py
+run "Demo mode hides a sinkhole report's C2 domain (http_host) from every account, management and admin too (privacy.mask_event)" $PY tests/check_c2_host_demo.py
+run "The administrator's backup_public_key at the platform's top is a known file, not NOT IN THE RELEASE (deploy/stale_files.py)" $PY tests/check_top_backup_key.py
+run "The unusual activity timer, the update helper and the connectors timer render their units as the installation's user, also when run with sudo" bash tests/check_unit_scripts_as_user.sh
+run "The maskers over the text Looking Glass ships change only a host's identity" $PY tests/check_masker_reference_text.py
+run "MONGO_TLS_CA_FILE holding a private key: the units read a certificates-only copy" $PY tests/check_mongo_ca_copy.py
+run "MONGO_ALLOW_PLAINTEXT and the other MongoDB TLS settings are set in .env only, never from the web" $PY tests/check_mongo_plaintext_env_only.py
+run "The certificate rules for a MongoDB on another computer (deploy/mongo_tls_check.py) against a real mongod" $PY tests/check_mongo_tls_mongod.py
+run "The certificate rules for a MongoDB on another computer (deploy/mongo_tls_check.py), each with its own case, on made-up certificates presented by a TL" $PY tests/check_mongo_tls_rules.py
+run "Python inside a data folder at the top, and module-named files in the script folders, are HIGH and refused" $PY tests/check_nested_code.py
+run "NEVER-MASK fields shown as reported, hidden only for an address or e-mail; about 0% hidden at scale; the C2 rule" $PY tests/check_never_mask.py
+run "No check guesses where the database or the service is: nothing set skips, a live port is refused (exit 3)" $PY tests/check_no_default_db.py
+run "No check switches the masking off (no test sets, patches or stubs a masker)" $PY tests/check_no_masking_stubs.py
+run "Example values in every shipped text file" $PY tests/check_no_real_examples.py
+run "A 32-bit number in report text, hexadecimal (a status code, 0xC00002FB) or decimal (3221226235), follows one rule in every constituency mode" $PY tests/check_number_scope.py
+run "The signed-in pages work when the browser keeps no copy of them (Cache-Control: no-store)" $PY tests/check_pages_no_store_ready.py
+run "The sign-in's path lists are exact (one path, or a folder ending in /)" $PY tests/check_path_lists.py
+run "Folding the paths of requests Looking Glass could not decode takes time in step with their length (beacon_unknown.py" $PY tests/check_path_shape_linear.py
+run "Send-to lists and Peace of mind: never offered, refused at send time (403, audited) on every send route and on a reply; refused while findings wait" $PY tests/check_peace_recipients.py
+run "A damaged person-code key (data/person_code.key) gives a clear refusal on every send-to route, never a 500" $PY tests/check_person_key_damaged.py
+run "A file that holds a secret belongs in the pipeline's secrets/ (or .env, env_backups/); found at three points" $PY tests/check_pipeline_secret_files.py
+run "The platform reads the pipeline's settings only from the pipeline's copy for the web app (web_settings.json, written by database/web_settings.py witho" $PY tests/check_pipeline_secret_free.py
+run "The platform reads the database pipeline through its shared/ folder only (pipeline_link.py), as its units see it" $PY tests/check_pipeline_shared_reads.py
+run "Every file the pipeline, the installer, the update and the manage tools write is on a named list" $PY tests/check_pipeline_writers.py
+run "Places in a masked view: a place is shown, an address or e-mail in a city field hidden (geo.Geocoder.confirmed_places)" $PY tests/check_place_confirmed.py
+run "The Executive portal's answers, PDF and CSV files (management.py) hold no IP address in any spelling and no host name of a constituent" $PY tests/check_portal_text_guard.py
+run "/welcome (the page right after signing in) is in every portal role's path list" $PY tests/check_portal_welcome.py
+run "Behind the reverse proxy as shipped (Caddy on this computer, TRUST_PROXY=1, proxy_guard.py), the whole platform in-process" $PY tests/check_proxy_client_address.py
+run "A quarterly PDF always moves on (quarterly_pdf.py), with made-up rows in a scratch folder" $PY tests/check_quarterly_pdf_pages.py
+run "The kept quarters' status files under several threads at once (quarterly.py), in a scratch folder with made-up quarters" $PY tests/check_quarterly_status_race.py
+run "The shipped reference files are part of the code (platform/reference/), read only from there" $PY tests/check_reference_files.py
+run "The platform's static/data (the region maps and the other shipped data) is checked like the code, and the region maps an administrator rebuilds with m" $PY tests/check_region_maps_checked.py
+run "A release holds no symbolic link (tools/make_release.py)" $PY tests/check_release_links.py
+run "What a request must look like before any route runs (security.py, auth.py, reqjson.py), in-process" $PY tests/check_request_bodies.py
+run "The reset page (/forgot, with the authenticator) answers an account whose codes are locked and a name that is no account with the same work, so the an" $PY tests/check_reset_timing.py
+run "The security retest (security_testing/security_retest.py) leaves no lg-selftest-* account behind" $PY tests/check_retest_cleanup.py
+run "The start check refuses (never starts) on an unexpected error or a name it cannot print; the units run with LANG=C.UTF-8" $PY tests/check_start_check_locale.py
+run "The security retest leaves none of its records behind (invites, welcome, tour); settings and roles byte for byte; its own port" $PY tests/check_retest_records.py
+run "Who does what, in words: researchers' work never given to the administrator; the constituents chosen by the administrator only" $PY tests/check_role_wording.py
+run "The sandbox self-check (sandbox_selfcheck.py), offline, in a temporary folder (never the installation's data/)" $PY tests/check_sandbox_selfcheck.py
+run "What the findings, notes and notifications serve to each viewer (findings.py shown(), notes.py, notifications.py), and the review page (combo_review.p" $PY tests/check_served_text_masked.py
+run "Checks ask only this installation's own service or the address named for the run" $PY tests/check_service_address.py
+run "deploy/service_unit.py --as-user" $PY tests/check_service_unit_as_user.py
+run "Set-aside definitions never reach a connector payload or the quarterly report (one rule)" $PY tests/check_set_aside_readers.py
+run "The 'settings' permission is for administrators only (auth.EXCLUSIVE_PERMS)" $PY tests/check_settings_admin_only.py
+run "Settings tabs from the address and the Executive page's remembered platform take only known values (static/js/pipeline-settings.js and management.js" $PY tests/check_settings_tab_storage.py
+run "The fresh check: a one-time grant covers exactly the request it was asked for, and a restart asks too" $PY tests/check_stepup_grant_body.py
+run "The fresh check before high-value actions: what it covers, and that it comes after the permission check" $PY tests/check_stepup_order.py
+run "The fresh check is off only through the in-process harness, never the environment, .env, unit or Settings" $PY tests/check_stepup_switch.py
+run "Text that cannot be written as UTF-8 (a lone surrogate such as '\ud800', which a JSON request may carry) never breaks the findings, notes or code book" $PY tests/check_store_unencodable.py
+run "Finding a throwaway-database account writes nothing; no database by a fixed name" $PY tests/check_throwaway_probe.py
+run "Troubleshooting lives on one page (TROUBLESHOOTING.md)" $PY tests/check_troubleshooting_one_page.py
+run "The units see nothing of the user's home but what each one needs, by name (an allow-list)" $PY tests/check_unit_home_allowlist.py
+run "The web service's unit keeps the database pipeline's .env and the installer's copies of it out of the service's reach (deploy/looking-glass.service.te" $PY tests/check_unit_pipeline_secrets.py
+run "The service files' sandbox: ~/.ssh hidden from the web service and the update helper; system calls limited" $PY tests/check_unit_sandbox.py
+run "Checking the service units says 'up to date' only when it compared them (deploy/service_unit.py check --all)" $PY tests/check_units_compared.py
+run "Unusual activity is for analysts and administrators only (unusual.py)" $PY tests/check_unusual_analysts_only.py
+run "audit_verifier.signature() when ssh-keygen is there but cannot be run (a sandbox that allows no new process, a time-out)" $PY tests/check_verifier_signature_run.py
+run "The code checks run in the maintainer's working copy too (tools/release_root is there), with the release's lists" $PY tests/check_working_copy_checked.py
+run "The units' sandbox, tried on REAL system units (as root on the release run's test machine)" $PY tests/check_unit_sandbox_probe.py
+run "A check that compared nothing does not pass (the row runner, the checks over the day's data)" $PY tests/check_zero_compared.py
+run "Compiled Python beside the code is HIGH; every unit and run keeps its compiled files in a private folder" $PY tests/check_compiled_python.py
 [ -n "${LG_NO_OUTSIDE:-}" ] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"
 # the last row: nothing the checks did in-process landed in this installation's own records (see the start above).
 # A run of only some rows (LG_ROWS_ONLY: the test system's part of a release run, a resumed run) noted the records at

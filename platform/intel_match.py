@@ -165,6 +165,12 @@ class MatchView:
         out = {"kind": lead["kind"], "value": lead["value"], "verdict": lead.get("verdict", ""), "text": lead.get("text", ""),
                "priority": lead.get("priority"), "count": lead.get("count", 0), "days": self.intel.index()["days"],
                "places": places}
+        if not small_codes.viewer_sees_hosts():
+            # the infection and issue names in the lead's text and in its places masked by the rules, as the Leads
+            # card gives them (intel.leads_shown, privacy.kept_name)
+            import privacy
+            out["text"] = I.leads_shown([lead])[0].get("text", "")
+            out["places"] = privacy.kept_names_in(places, names=("name",))
         return out
 
 

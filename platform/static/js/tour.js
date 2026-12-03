@@ -83,7 +83,7 @@
       ["#avMain .av-acts", "Save and the report", "Save, generate the report, then mark it drafted and sent. A sent report is kept unchanged."],
     ],
     "/definitions": [
-      ["#cardLeads", "Looking Glass asks", "Matches between names and reports for researchers to look into, and unusual activity: what is well above its own normal today."],
+      ["#cardLeads", "Looking Glass asks", "Matches between names and reports for researchers to look into."],
       ["#cardAttack", "MITRE ATT&CK", "Each report's suggested ATT&CK techniques, to confirm or change, beside the techniques Shadowserver tagged its events with."],
       ["#cardInf", "Infections and categories", "Names from the sinkhole and honeypot reports, looked up in Malpedia, MISP Galaxy and ATT&CK; define one with references."],
       ["#cardIss", "Issues", "CVEs are looked up (CISA KEV, EPSS, CVE.org, NVD); other issues need a definition with references."],
@@ -131,7 +131,7 @@
     "/settings": [
       [".st-tabs", "Tabs", "General, Workers (the report pipeline), Configuration, Connectors, the Task monitor and Quarterly. The Task monitor also shows whether Caddy is in front of Looking Glass, and the command when it is not."],
       ["[data-st-tab=\"connectors\"]", "Connectors", "Send Looking Glass's own analysis to your CSIRT's OpenCTI or MISP. Add a target follows the platform's own setup steps, then Test: a target is saved only after its test passed, and saved off. Tick what it receives, then turn it on. Every change asks you to confirm it."],
-      ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update makes a backup, checks the maintainer's signature, installs the release with its libraries, restarts and checks that Looking Glass answers; if a step fails, the release you have now is put back. Every step shows as it happens. It asks you to confirm it's you every time."],
+      ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update makes a backup, checks the maintainer's signature, installs the release with its libraries, restarts and checks that Looking Glass answers; if a step fails, the release you have now is put back. Verify against the signed release compares every code file with the signed release and changes nothing. Every step shows as it happens. It asks you to confirm it's you every time."],
       ["[data-st-tab=\"quarterly\"]", "Quarterly and the purge", "The quarterly purge is off until you turn it on here, at the top: it shows what it would delete and when, and asks for your password; turn it off the same way. Below: where the quarter stands, Make it again, and every quarter with its purge figures (CSV) and accuracy checks. The management and advisor reports are downloaded by those roles only, on their portals."],
       ["#not-loaded", "Reports not loaded", "On the Workers tab: every report file the pipeline keeps but does not load, such as your country's domain (TLD) reports, which a later update loads, and CSV files without a report file name. Every file name in full; Download the list (CSV) is recorded."],
       ["#cardCountry", "Country", "The country and time zone; region names in the reports are matched to the map here."],
@@ -142,6 +142,8 @@
       ["#cardCode", "Code check", "Once a day the installed code files are compared with the fingerprints their release shipped. A changed or added file is listed here and in your bell: keep it if it is yours, or mark it as not yours and run the command shown, which moves it to a quarantine folder on the server; both ask for your password. The command at the bottom checks the whole installation against the signed release."],
       ["#cardNets", "Choosing the constituency", "In the Constituent column, choose Not in, The whole network, or Some address blocks for each network. Some address blocks opens the row with its blocks, busiest first: tick yours, or add one that is not listed. A choice stays until you untick it."],
       ["#cidrs", "Other address ranges", "Ranges or single addresses that belong to no listed network, one row each: add one in the box, remove one with its × button."],
+      ["#asnRanges", "Announced ranges", "With AS numbers only: the ranges each of your AS numbers announces (read only), and a field to add a range you use that is not announced."],
+      ["#cardUnits", "Service files", "Administrators: the systemd units on this server against this release's, which are out of date, what changed, and the one command that updates them."],
       ["#save", "Apply settings", "Applies the country and constituency."],
     ],
     "/review/": [
@@ -177,7 +179,14 @@
   // the page: /advisory/12 -> /advisory/, /intel/LG-A-… -> /intel/; the map with its Overview dialog open -> /#intro
   const pageKey = () => {
     const p = location.pathname;
-    if (p === "/") { const i = document.getElementById("intro"); return i && vis(i) && !i.hidden ? "/#intro" : "/"; }
+    // the pages' own addresses (2026-12-02) keep the tour's stored keys: "/" with the platforms' Overview open is
+    // "/#intro", the map "/", the services platform "/services"; "/" without the platforms (overview.html) "/overview"
+    if (p === "/" || p === "/network-communications") {
+      const i = document.getElementById("intro");
+      if (!i) return "/overview";
+      return vis(i) && !i.hidden ? "/#intro" : "/";
+    }
+    if (p === "/publicly-accessible-services") return "/services";
     if (/^\/(advisory|review|intel)\/./.test(p)) return p.replace(/^(\/[a-z]+\/).*$/, "$1");
     return p;
   };

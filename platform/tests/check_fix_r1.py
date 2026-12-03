@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The fixes of the code review, round 1 (28 Nov 2026), each a behaviour that failed before:
@@ -368,6 +368,7 @@ def s_update():
             return subprocess.CompletedProcess(args, 0, "tag\n", "")
         return real_git(args, cwd=cwd, timeout=timeout)
     VI.git = fake_git
+    VI.tag_name_ok = lambda repo, tag: True         # the stand-in tag names itself (tests/check_update_state_files.py checks the rule)
     mode = {"v": ""}
 
     class Run(U.Run):

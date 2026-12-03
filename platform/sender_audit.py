@@ -358,12 +358,14 @@ def install(app, ctx):
         d = pipeline_link.find_dir(ctx["base_dir"])
         if not d:
             return jsonify(found=False, message="The database pipeline is not on this computer, so its sender check cannot be read here.")
-        env = pipeline_link.read_env(d / ".env")
+        if not pipeline_link.has_settings(d):          # the pipeline's settings for the web app: none before its next run
+            return jsonify(found=False, not_written=True, message=pipeline_link.NOT_WRITTEN)
+        env = pipeline_link.settings(d)
         ma = pipeline_link.mail_auth(d)
         mode_now = ma.mode(env) if ma else "off"
         lo, hi = fr.isoformat(), (to + timedelta(days=1)).isoformat()
         api_rows, type_rows = [], []
-        db = pipeline_link.data_dir(d) / ".mail_state.sqlite"
+        db = pipeline_link.mail_state_path(d)       # shared/mail_state.sqlite (the pipeline's copy)
         expect = expected_domain(env)              # MAIL_AUTH_DOMAIN as the pipeline reads it, the one value used below
         every = read_rows(db, lo, hi)
         # Shadowserver's mail only in the figures; the rest apart (the user, 2026-11-29); each row judged once
@@ -397,7 +399,7 @@ def install(app, ctx):
             days.append({"day": k, **{res: per_day[k][res] for res in RESULTS}, "api": per_day[k]["api"]})
             cur += timedelta(days=1)
         keys = Counter((r["signer"], r["selector"], r["alg"], r["bits"]) for r in rows if r["result"] in ("pass", "other"))
-        held = ma.held(pipeline_link.data_dir(d)) if ma else []
+        held = pipeline_link.held(d, ma) if ma else []
         odd = [{k: r[k] for k in ("at", "result", "action", "from_domain", "signer", "reason", "subject", "files")}
                | {"meaning": MEANING.get(r["result"], ""), "action_label": ACTIONS.get(r["action"], r["action"]),
                   "weak": weak_text(r, ma)}
@@ -467,9 +469,11 @@ def install(app, ctx):
         d = pipeline_link.find_dir(ctx["base_dir"])
         if not d:
             return fr, to, None, (jsonify(error="The database pipeline is not on this computer, so its quarantine cannot be read here."), 404)
-        env = pipeline_link.read_env(d / ".env")
+        if not pipeline_link.has_settings(d):
+            return fr, to, None, (jsonify(error=pipeline_link.NOT_WRITTEN), 409)
+        env = pipeline_link.settings(d)
         ma = pipeline_link.mail_auth(d)
-        every = read_rows(pipeline_link.data_dir(d) / ".mail_state.sqlite", fr.isoformat(), (to + timedelta(days=1)).isoformat())
+        every = read_rows(pipeline_link.mail_state_path(d), fr.isoformat(), (to + timedelta(days=1)).isoformat())
         g.lg_keep_days = ma.keep_days(env) if ma is not None and hasattr(ma, "keep_days") else 10
         g.lg_expect = expect = expected_domain(env)      # as on the page (api_audit_sender), the PDF names it
         return fr, to, quarantined_rows(every, expect, ma), None

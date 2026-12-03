@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Reviewers' findings, production release 2026-11-26, on made-up data in a temporary folder (no database, nothing of
@@ -27,7 +27,6 @@ PLAT = lg_inproc.platform_copy("lg-test-advlook")      # before advisory / app a
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
-os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 import secrets  # noqa: E402
 import auth  # noqa: E402
 
@@ -108,6 +107,8 @@ try:
     # ------------------------------------------------------------------ 2. can_research, per role
     print("2. can_research: exactly the roles that research")
     import app as A
+    import stepup  # noqa: E402
+    stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
     AU = A.AUTH
     users, roles, sessions, audit = AU["users"], AU["roles"], AU["sessions"], AU["audit"]
     saved = dict(get=users.get, spath=sessions.path, s=dict(sessions.s), add=audit.add)

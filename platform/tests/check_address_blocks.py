@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Settings: address blocks for the constituency (address_blocks.py), on made-up records (documentation addresses), no
 database: blocks counted before the constituency, the country's side only, the network most records belong to, blocks
 already in the constituency marked, one network's blocks and the saved ranges that are blocks, administrators only, and
@@ -96,8 +96,8 @@ few = SimpleNamespace(block_raw={("192.0.2.0/24", "64500"): 50, ("192.0.2.0/24",
 ok("…a network with 2 records in someone else's busy block still has that block to choose",
    AB.of_network([few], "396982") == ([{"block": "192.0.2.0/24", "records": 2}], 1))
 ok("…a network with no records has none", AB.of_network([d1, d2], "64777") == ([], 0))
-busy = SimpleNamespace(block_raw={("192.0.2.0/24", "64500"): 5, ("192.0.3.0/24", "64500"): 9, ("192.0.4.0/24", "64500"): 1})
-ok("…busiest first", [r["block"] for r in AB.of_network([busy], "64500")[0]] == ["192.0.3.0/24", "192.0.2.0/24", "192.0.4.0/24"])
+busy = SimpleNamespace(block_raw={("192.0.2.0/24", "64500"): 5, ("198.51.100.0/24", "64500"): 9, ("203.0.113.0/24", "64500"): 1})
+ok("…busiest first", [r["block"] for r in AB.of_network([busy], "64500")[0]] == ["198.51.100.0/24", "192.0.2.0/24", "203.0.113.0/24"])
 
 print("6. Each saved range's network: yesterday, else any day in memory, else Other address ranges")
 saved = [ipaddress.ip_network(x) for x in ("192.0.2.0/24", "203.0.113.0/24", "192.0.2.7/32", "198.18.5.0/24", "100.64.9.0/24",

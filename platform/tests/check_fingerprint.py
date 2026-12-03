@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """What someone not signed in can learn about the server (neutral.py, anti-fingerprinting, the user 2026-11-18/19).
 1. every answer a signed-out visitor can get (sign-in, reset and account pages, a missing page, a page that needs
    sign-in, the platform's files, the API) names no product, framework or library version: no "Looking Glass",

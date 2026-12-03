@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The connectors' sender (the user, 2026-11-24): a separate process, run every 15 minutes by its own systemd timer
@@ -160,10 +160,8 @@ def object_hashes(objs):
 
 
 def run(base_dir=HERE, now=None, log=print):
-    from dotenv import dotenv_values
-    for k, v in dotenv_values(os.path.join(base_dir, ".env")).items():
-        if v is not None:
-            os.environ.setdefault(k, v)
+    import config_page                                  # .env as the service reads it, never a key folder
+    config_page.load_env_file(os.path.join(base_dir, ".env"))
     import advisory
     import connector_net as net
     import connector_payload as cp

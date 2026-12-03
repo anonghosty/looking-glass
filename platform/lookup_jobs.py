@@ -39,12 +39,35 @@ class _LookupStopped(Exception):
     """A look-up stopped by the person who started it (POST /api/lookups/<id>/stop)."""
 
 
+# look-up jobs kept in memory: per person and in all (LOOKUP_JOBS_PER_USER, LOOKUP_JOBS_TOTAL in .env, within
+# 3..1000 and 10..100000). Past either, the oldest finished jobs go first; a running job is not dropped for them (two at
+# most per person run at once)
+try:
+    JOBS_PER_USER = max(3, min(1000, int(__import__("os").environ.get("LOOKUP_JOBS_PER_USER", "") or 20)))
+except ValueError:
+    JOBS_PER_USER = 20
+try:
+    JOBS_TOTAL = max(10, min(100000, int(__import__("os").environ.get("LOOKUP_JOBS_TOTAL", "") or 500)))
+except ValueError:
+    JOBS_TOTAL = 500
+
+
 def _job_new(kind, total, user):
     import secrets as _secrets
     jid = _secrets.token_urlsafe(12)
     with _A._JOBS_LOCK:
-        for k in [k for k, j in _A._JOBS.items() if _A.time.time() - j["t0"] > 1800]:     # finished jobs are kept 30 minutes
-            _A._JOBS.pop(k, None)
+        jobs, now = _A._JOBS, _A.time.time()
+        # jobs started more than 30 minutes ago out (as always), then the oldest finished ones of this person past
+        # JOBS_PER_USER - 1 and of everyone past JOBS_TOTAL - 1, so the new job fits under both caps
+        for k in [k for k, j in jobs.items() if now - j["t0"] > 1800]:
+            jobs.pop(k, None)
+        finished = sorted((j["t0"], k) for k, j in jobs.items() if j["state"] != "running")
+        mine = [k for _t, k in finished if jobs[k]["user"] == user]
+        for k in mine[:max(0, sum(1 for j in jobs.values() if j["user"] == user) - (JOBS_PER_USER - 1))]:
+            jobs.pop(k, None)
+        finished = [k for _t, k in finished if k in jobs]
+        for k in finished[:max(0, len(jobs) - (JOBS_TOTAL - 1))]:
+            jobs.pop(k, None)
         _A._JOBS[jid] = {"id": jid, "kind": kind, "user": user, "t0": _A.time.time(), "state": "running", "total": total,
                       "done": 0, "cached": 0, "failed": 0, "current": "", "log": [], "results": None, "error": ""}
     return _A._JOBS[jid]
@@ -63,7 +86,7 @@ def api_lookups_start():
         return _A.jsonify(error="Your role cannot use look-ups."), 403
     if not _A.AUTH["csrf_ok"]():
         return _A.jsonify(error="Refused (the request did not come from this page)."), 403
-    b = _A.request.get_json(silent=True) or {}
+    b = __import__("reqjson").obj()
     kind = b.get("kind")
     values = list(dict.fromkeys(str(v).strip() for v in (b.get("values") or []) if str(v).strip() and len(str(v).strip()) <= 100))
     if kind not in ("issues", "malpedia") or not values:
@@ -180,7 +203,34 @@ def api_lookups_status(jid):
     out.update(elapsed=round(_A.time.time() - j["t0"]), log=j["log"][since:], log_len=len(j["log"]))
     if j["state"] == "done":
         out["results"] = j["results"]
+    if not _job_viewer_sees_hosts():
+        out = _masked_job(out)
     return _A.jsonify(out)
+
+
+_LINK_KEYS = frozenset(("url", "urls", "link", "links", "href", "refs", "references", "source_url"))
+
+
+def _job_viewer_sees_hosts():
+    import small_codes
+    return bool(small_codes.viewer_sees_hosts())
+
+
+def _masked_job(obj, key=""):
+    """A look-up's progress as a viewer who does not see hosts gets it: its log lines, current name and answers (outside
+    sources' texts and the names asked) masked for addresses, host names, e-mail and hardware addresses
+    (privacy.mask_text, the viewer's form); links as they are."""
+    import privacy
+    if key in _LINK_KEYS:
+        return obj
+    if isinstance(obj, dict):
+        return {(privacy.mask_text(k) if isinstance(k, str) else k): _masked_job(v, k if isinstance(k, str) else "")
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_masked_job(v, key) for v in obj]
+    if isinstance(obj, str):
+        return privacy.mask_text(obj)
+    return obj
 
 
 @_R.route("/api/asns")
@@ -406,7 +456,7 @@ def _autocheck_loop():
 
 
 def _curated(name):
-    """The administrator's definition of a name (data/infections.json), when it carries references or a Malpedia id."""
+    """The definition of a name (reference/infections.json with data/definitions.json on top), when it carries references or a Malpedia id."""
     e = _A.knowledge_base().get((name or "").lower()) or {}
     return e if (e.get("references") or e.get("malpedia")) else None
 

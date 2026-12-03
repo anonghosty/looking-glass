@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Password expiry (password_policy.py, auth.py), through the real sign-in: name and password, the authenticator code,
@@ -20,6 +20,8 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 from werkzeug.security import generate_password_hash, check_password_hash  # noqa: E402
 

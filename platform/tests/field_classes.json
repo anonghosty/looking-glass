@@ -1,0 +1,3220 @@
+{
+ "_about": "Every report field the shipped mapping and the demo data know, in one class each: NEVER-MASK (a closed vocabulary or a geolocation output of the address), HOST-IDENTITY or FREE-TEXT. Draft for review (review_packets/field_classes.md); tests/check_field_classes.py guards it.",
+ "c2_http_host_reports": [
+  "event4_microsoft_sinkhole_http",
+  "event4_sinkhole_http",
+  "event4_sinkhole_http_referer",
+  "event6_sinkhole_http",
+  "event6_sinkhole_http_referer"
+ ],
+ "c2_http_host_about": "In these report types (the sinkhole and event reports of the shipped mapping) http_host is the C2 domain, shown as reported to researchers and management; in every other report, a new one included, http_host is HOST-IDENTITY (masked).",
+ "fields": {
+  "_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "account": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "ack_number": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "actor_geo_stats_30d": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "actor_total_stats_30d": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "afp_versions": {
+   "class": "FREE-TEXT",
+   "source": "a field of this name is device- or remote-written in some reports"
+  },
+  "alarm_input_channels": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "alarm_output_channels": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "algorithm": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "allocator": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "allow": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "amplification": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "anon_login": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "anonymous_access": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "api_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "application": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's own labels of the service and the device"
+  },
+  "arch": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "architecture": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "asn": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's routing lookup of the address (AS number)"
+  },
+  "association_group": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "attack": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "attack_src_ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "attack_src_port": {
+   "class": "FREE-TEXT",
+   "source": "the connection's port number"
+  },
+  "auth_length": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "auth_ssl_response": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "auth_tls_response": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "authentication": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "available_ciphers": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "available_compression": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "available_kex": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "available_mac": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "avg_pps": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "badsecret_location": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "badsecret_module": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "badsecret_product": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "badsecret_secret": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "badsecret_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "banner": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "beacon_host": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "beacon_http_get": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "beacon_http_post": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "beacon_port": {
+   "class": "FREE-TEXT",
+   "source": "the connection's port number"
+  },
+  "beacon_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "bgp_identifier": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "bgp_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "binary_md5": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "binary_sha1": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "binary_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "binary_sha512": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "bit_rate": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "bits": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "body": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "body_base64": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "body_raw": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "browser_error": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "browser_trusted": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "build_branch": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_date": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_hash": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_id": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_snapshot": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_time": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "build_timestamp": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "bytes": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "bytes_in": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "bytes_out": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "cache_control": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "call_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "capabilities": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "carrier": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "category": {
+   "class": "FREE-TEXT",
+   "source": "a field of this name is device- or remote-written in some reports"
+  },
+  "cc_url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "cert_expiration_date": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "cert_expired": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "cert_issue_date": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "cert_length": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "cert_serial_number": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "cert_valid": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "channel": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "cipher_suite": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "city": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (city name)"
+  },
+  "class": {
+   "class": "FREE-TEXT",
+   "source": "a field of this name is device- or remote-written in some reports"
+  },
+  "client_can_handle_expired_passwords": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_compress": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_connect_attrs": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_connect_with_db": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_deprecated_eof": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_found_rows": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_ignore_sigpipe": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_ignore_space": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_interactive": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_local_files": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_long_flag": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_long_password": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_multi_results": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_multi_statements": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_no_schema": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_odbc": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_plugin_auth": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_plugin_auth_len_enc_client_data": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_protocol_41": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_ps_multi_results": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_reserved": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_secure_connection": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_session_track": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_ssl": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_transactions": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "client_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "clk_wander": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "clock": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "cluster_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "clusterid": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "coll": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's own bookkeeping (collection name, report day)"
+  },
+  "command": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "commands": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "community": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "compiler": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "component_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "compression": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "config_md5": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "config_sha1": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "config_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "config_sha512": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "configuration_naming_context": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "connected_clients": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "connection": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "contact": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "content_length": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "content_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "cookie": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "couchdb_message": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "couchdb_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "count": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "cseq": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "cups_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "curr_connections": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "current_time": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "data_2000": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "data_representation": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "data_winbox": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "date": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "date_published": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "day": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's own bookkeeping (collection name, report day)"
+  },
+  "db2_hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "default_naming_context": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "defaultkg": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "detail": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "detected_since": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "device": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "device_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "device_model": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "device_sector": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's sector vocabulary"
+  },
+  "device_serial": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "device_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's own labels of the service and the device"
+  },
+  "device_vendor": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "device_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "deviceid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "devicerev": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "directory_service": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "dns_host_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "dns_version": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "domain": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "domain_controller_functionality": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "domain_functionality": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "domain_of_interpretation": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "domain_source": {
+   "class": "FREE-TEXT",
+   "source": "the report's own feed and lookup names"
+  },
+  "domain_transaction_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "ds_service_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "dss_dsa_public_g": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_dsa_public_p": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_dsa_public_q": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_dsa_public_y": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_generator": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_generator_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_prime": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_prime_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_public_key": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dss_public_key_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "dst_asn": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's routing lookup of the address (AS number)"
+  },
+  "dst_city": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (city name)"
+  },
+  "dst_geo": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (ISO country code)"
+  },
+  "dst_hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "dst_ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "dst_naics": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's enrichment of the address (NAICS / SIC code list)"
+  },
+  "dst_netmask": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "dst_network": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "dst_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "dst_region": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (region name)"
+  },
+  "dst_sector": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's sector vocabulary"
+  },
+  "duration": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ecdsa_curve": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_curve25519": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_b": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_gx": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_gy": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_n": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_p": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_x": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ecdsa_public_key_y": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_bytes": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_duration": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_keyid": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_nonce": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_principles": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_raw": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_serial": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sig_raw": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sigkey_bytes": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sigkey_raw": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sigkey_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_sigkey_value": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_type_id": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_type_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_valid_after": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_cert_public_key_valid_before": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "ed25519_curve25519": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "email": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "encoded_data": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "encoded_length": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "end_time": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "entity_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "error": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "error_code": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "error_code_text": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "error_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "error_message": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "error_reason": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "errorcode": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "errormessage": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "essid": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "event_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "exchange_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "experimental": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "exports": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "external_ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "extracted_date": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "family": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's labels (infection / tag / family taxonomy)"
+  },
+  "features": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "fee": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "field_name": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "file_md5": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "file_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "filename": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "fingerprint": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "firmware": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "firmwarerev": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "first_seen_time": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "flag": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "flags": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "forest_functionality": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "format": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "format_details": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "forwarded_by": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "fragment_length": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "freak_cipher_suite": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "freak_vulnerable": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "free_disk": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "frequency": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "function": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "function_code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "function_text": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "gcc_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "gcip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "generator": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "geo": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (ISO country code)"
+  },
+  "git_commit": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "git_dirty_flag": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "git_sha": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "git_sha1": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "git_tree_state": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "git_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "gitversion": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "go_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "handshake": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "has_password": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "hassh": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "header": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "header_base64": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "hex_code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "highest_committed_usn": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "hold_time": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "host": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "hostname_source": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the report's own feed and lookup names"
+  },
+  "http": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "http_agent": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_code": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "http_connection": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_date": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_host": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "http_info": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_ipv4": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "http_ipv6": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "http_method": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_name": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_path": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "http_postdata": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_ptr": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "http_reason": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_referer": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_referer_asn": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's routing lookup of the address (AS number)"
+  },
+  "http_referer_city": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's geolocation of the address (city name)"
+  },
+  "http_referer_geo": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's geolocation of the address (ISO country code)"
+  },
+  "http_referer_hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "http_referer_ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "http_referer_naics": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's enrichment of the address (NAICS / SIC code list)"
+  },
+  "http_referer_port": {
+   "class": "FREE-TEXT",
+   "source": "the connection's port number"
+  },
+  "http_referer_region": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's geolocation of the address (region name)"
+  },
+  "http_referer_sector": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's sector vocabulary"
+  },
+  "http_request_method": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "http_response_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "http_target": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "http_usessl": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "identifier": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "infection": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's labels (infection / tag / family taxonomy)"
+  },
+  "initiator_spi": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "instance": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "instance_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "internal_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ip_header_ack": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_acknum": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_dont_fragment": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_fin": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_identity": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_psh": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_rst": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_seqnum": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_syn": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_tos": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_ttl": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ip_header_urg": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ipmi_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ipp_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ipv4_address": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ipv4_dhcp_enable": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ipv4_gateway": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ipv4_subnet_mask": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ipv6_address": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ipv6_dhcp_enable": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ipv6_gateway": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "ipv6_link_local": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "is_global_catalog_ready": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "is_synchronized": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "issuer_business_category": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_common_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_country": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_email_address": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "issuer_given_name": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "issuer_locality_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_organization_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_organization_unit_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_postal_code": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "issuer_serial_number": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "issuer_state_or_province_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "issuer_street_address": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "issuer_surname": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "jarm": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "javascriptengine": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "jitter": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "kernel_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "key": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "key_algorithm": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "language": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "language_tag": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "language_tag_length": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "last_seen_time": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "ldap_service_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "leak_site_url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "leap": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "lg_planted": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "lg_planted_ics": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "license_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "line_hash": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "livenodes": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "locales": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "location": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "logged_date": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "lucene_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "mac": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "mac_address": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "machine_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "machine_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "magic_cookie": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "major": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "major_error_code": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "major_error_code_int": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "malpubkey_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "manufacturer": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "manufacturerid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "manufacturername": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "mapped_address": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "mapped_family": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "mapped_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "max_pps": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "max_receive": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "max_transmit": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "maxbsonobjectsize": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "maxdata": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "md2_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "md5": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "md5_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "md5_fingerprint": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "mdns_ipv4": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "mdns_ipv6": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "mdns_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "mechanisms": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "message2_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "message2_type_int": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "message_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "message_length": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "message_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "message_type_int": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "message_type_text": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "method": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "min_amplification": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "min_api_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "minor": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "minor_error_code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "minor_error_code_int": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "mintc": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "misc": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "mode": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "model": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "modelfull": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "modelshort": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "module": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "motd": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "mount_point": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "mountd_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "multiplexing_api": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "mysql_protocol_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "naics": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's enrichment of the address (NAICS / SIC code list)"
+  },
+  "name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "named_pipe": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "namenodeaddress": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "naming_contexts": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "nat": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "nav_system": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "network": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "network_address": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "next_extension_offset": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "next_payload": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "next_payload2": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "nmea": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "nodes": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "noise": {
+   "class": "FREE-TEXT",
+   "source": "a field of this name is device- or remote-written in some reports"
+  },
+  "none_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "notify_message_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "nt": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ntrip": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_country": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_date": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_latitude": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_longitude": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_reason": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "ntrip_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "nts": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "nulluser": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "number_of_connections": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "oem_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "offset": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "ok": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "opaque": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "opc_ua_discovery": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "opcode": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "opened": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "opensslversion": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "org_domain": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "os": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "packet_flags": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "packet_length": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "packet_randomized": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "packet_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "packet_type_value": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "packets": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "page_sha256fp": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "passkey_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "password": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "password_ntlm": {
+   "class": "HOST-IDENTITY",
+   "source": "credential hashes in the report"
+  },
+  "password_sha1": {
+   "class": "HOST-IDENTITY",
+   "source": "credential hashes in the report"
+  },
+  "path": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "pattern": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "payload_md5": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "payload_url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "pdu_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "peer": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "permessage_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "phase": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "pid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "pkg_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "platform": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "pointer_size": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "poll": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "potential_exposure_time": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "precision": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "printer_firmware_name": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "printer_firmware_string_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "printer_firmware_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "printer_info": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_make_and_model": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "printer_more_info": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_organization": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_organization_unit": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_uris": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "printer_uuid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "printer_wifi_ssid": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "process_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "processor": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "product": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "product_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "productid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "productname": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "programs": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "protocol": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's protocol (tcp, udp, http...)"
+  },
+  "protocol_error_code": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "protocol_error_file": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "protocol_error_line": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "protocol_error_message": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "protocol_error_routine": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "protocol_error_severity": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "protocol_error_severity_v": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "protocol_id": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "proxy_authenticate": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "public_source": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "query": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "query_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "quote": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "radioname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "ransomware": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "raw_cert": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "raw_cert_chain": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "raw_packet": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "raw_response": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "rdp_protocol": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "reason": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "recovery": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "redirect_target": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "refid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "reftime": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "region": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (region name)"
+  },
+  "remote_video_input_channels": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "reported_hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "request": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "request_path": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "request_raw": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "request_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "resource_identifier": {
+   "class": "HOST-IDENTITY",
+   "source": "a device's resource identifier"
+  },
+  "responder_spi": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "response": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "response_size": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "root_domain_naming_context": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "rootdelay": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "rootdispersion": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "routedspoof": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "rsa_exponent": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_generator": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_generator_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_modulus": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_prime": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_prime_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_public_key": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "rsa_public_key_length": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "run_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "schema_naming_context": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "search_target": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "sector": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's sector vocabulary"
+  },
+  "selected_cipher": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "selected_compression": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "selected_kex": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "selected_mac": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "self_signed": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "sender": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "sender_asn": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's routing lookup of the address (AS number)"
+  },
+  "sensor_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "sequence": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "sequence_number": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "serial_number": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "serialize_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "server": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "server_cookie": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "server_host_key": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "server_host_key_sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "server_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "server_port": {
+   "class": "FREE-TEXT",
+   "source": "the connection's port number"
+  },
+  "server_signature_raw": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "server_signature_value": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "server_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "server_version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "serverid_comment": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "serverid_raw": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "serverid_software": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "serverid_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "servername": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "service": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "services": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "session": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "session_tags": {
+   "class": "FREE-TEXT",
+   "source": "a field of this name is device- or remote-written in some reports"
+  },
+  "sessionid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "set_cookie": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "severity": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's rating (info..critical)"
+  },
+  "sha1": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "sha1_fingerprint": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "sha256": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "sha256_fingerprint": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "sha512_fingerprint": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "sic": {
+   "class": "FREE-TEXT",
+   "source": "Shadowserver's enrichment of the address (NAICS / SIC code list)"
+  },
+  "signature": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's keys, certificates and file hashes"
+  },
+  "signature_algorithm": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "sip": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sip_code": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sip_from": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "sip_reason": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sip_to": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "sip_via": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "size": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "slave_id": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "smb_major_number": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "smb_minor_number": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "smb_revision": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "smb_version_string": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "software": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "solution": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "source": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the report's own feed and lookup names"
+  },
+  "source_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "source_type": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the report's own feed and lookup names"
+  },
+  "source_url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "spi_size": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "spotify_ipv4": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "spotify_ipv6": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "spotify_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "src_asn": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's routing lookup of the address (AS number)"
+  },
+  "src_city": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (city name)"
+  },
+  "src_geo": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (ISO country code)"
+  },
+  "src_hostname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "src_ip": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "src_naics": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's enrichment of the address (NAICS / SIC code list)"
+  },
+  "src_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "src_region": {
+   "class": "NEVER-MASK",
+   "kind": "geolocation output",
+   "source": "Shadowserver's geolocation of the address (region name)"
+  },
+  "src_sector": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's sector vocabulary"
+  },
+  "ssl_cipher": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "ssl_poodle": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "ssl_servername": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "ssl_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "sslv3_supported": {
+   "class": "FREE-TEXT",
+   "source": "the device's TLS / SSH / protocol negotiation and options"
+  },
+  "stability": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "start_time": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "startup_error_code": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "startup_error_file": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "startup_error_line": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "startup_error_message": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "startup_error_routine": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "startup_error_severity": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "startup_error_severity_v": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "state": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "status": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "stratum": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "subject": {
+   "class": "FREE-TEXT",
+   "source": "the pipeline's file name, the checks' planted fields, a subject line"
+  },
+  "subject_business_category": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_common_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_country": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_email_address": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "subject_given_name": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "subject_locality_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_organization_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_organization_unit_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_postal_code": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "subject_serial_number": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "subject_state_or_province_name": {
+   "class": "HOST-IDENTITY",
+   "source": "the device's certificate (subject / issuer)"
+  },
+  "subject_street_address": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "subject_surname": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "subschema_subentry": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "supported_capabilities": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "supported_control": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "supported_ldap_policies": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "supported_ldap_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "supported_protocols": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "supported_sasl_mechanisms": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sysdesc": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sysinfo": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "sysname": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "system": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "system_type": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "systime": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "tag": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's labels (infection / tag / family taxonomy)"
+  },
+  "tagline": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "tai": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "target_class": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "target_product": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "target_vendor": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "tc": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "tcp_flags": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "tcp_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  },
+  "teid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "threat_framework": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "threat_tactic_id": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "threat_technique_id": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "time": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "timestamp": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "tlsv13_cipher": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "tlsv13_support": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "total_connections": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "total_disk": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "transaction_id": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "transfer_encoding": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "uams": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "unique_service_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "updated_at": {
+   "class": "FREE-TEXT",
+   "source": "times (the report's and the device's)"
+  },
+  "uptime": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "urgent_pointer": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "url": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "url_scheme": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's protocol (tcp, udp, http...)"
+  },
+  "used_disk": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "user_agent": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "userauth_methods": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "userlevel_auth": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "username": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "usernames": {
+   "class": "HOST-IDENTITY",
+   "source": "people and credentials written in the device or its certificate"
+  },
+  "utf8_servername": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "validation_level": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "vendor": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "vendor_id": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "version": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "version_field_1": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "version_field_2": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "version_field_3": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "version_field_4": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "version_major": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "version_minor": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "via": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "video_input_channels": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "video_output_channels": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "visible_databases": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "volumeinfo": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "vulnerability_class": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "vulnerability_enum": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "vulnerability_id": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "vulnerability_score": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's vulnerability and ATT&CK identifiers (CVE ids, CVSS, technique ids)"
+  },
+  "vulnerability_severity": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "Shadowserver's rating (info..critical)"
+  },
+  "vulnerability_version": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the protocol's own flags, numbers and enumerations (as the device's protocol answers)"
+  },
+  "website": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "window_size": {
+   "class": "FREE-TEXT",
+   "source": "the device's protocol counters, flags and numbers"
+  },
+  "workgroup": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "workstation_info": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "workstation_ipv4": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "workstation_ipv6": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "workstation_name": {
+   "class": "HOST-IDENTITY",
+   "source": "written by the device or its DNS (names of hosts, domains, services, networks)"
+  },
+  "www_authenticate": {
+   "class": "FREE-TEXT",
+   "source": "written by the device or the remote side (banners, versions, messages, requests, URLs)"
+  },
+  "xid": {
+   "class": "HOST-IDENTITY",
+   "source": "device, session and record identifiers (hardware addresses, serials, ids)"
+  },
+  "xor_mapped_address": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "xor_mapped_family": {
+   "class": "HOST-IDENTITY",
+   "source": "the report's addresses (the constituent's or a peer's)"
+  },
+  "xor_mapped_port": {
+   "class": "NEVER-MASK",
+   "kind": "closed vocabulary",
+   "source": "the connection's port number"
+  }
+ }
+}

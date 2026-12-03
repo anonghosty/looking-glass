@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A pipeline run that left reports out, or has something to check, is said in the admins' bell and on Settings ->
@@ -48,6 +48,9 @@ plat, pipe = os.path.join(root, "platform"), os.path.join(root, "database")
 os.makedirs(os.path.join(plat, "data")); os.makedirs(os.path.join(pipe, "reports"))
 open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
 open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+sys.path.insert(0, HERE)
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
+lg_web_copy.write(pipe)
 stp = os.path.join(pipe, "reports", "pipeline_status.json")
 keep_env = os.environ.pop("PIPELINE_DIR", None)
 now = time.time()

@@ -22,6 +22,8 @@ import json
 import os
 import uuid
 
+import reference_data
+
 FORMAT = "14"          # raised when what is sent changes shape: every day is sent again with the next run
 SCO_NS = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")      # STIX 2.1 section 2.9
 LG_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/anonghosty/looking-glass")
@@ -56,8 +58,11 @@ def mitre_obj(t, mitre_id, name, url, now):
 
 
 def _json(base_dir, name):
+    """A JSON file of the installation: the shipped reference files from reference/ (reference_data.NAMES), every other
+    one from data/."""
+    p = reference_data.path(base_dir, name) if name in reference_data.NAMES else os.path.join(base_dir, "data", name)
     try:
-        with open(os.path.join(base_dir, "data", name), encoding="utf-8") as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -67,7 +72,8 @@ def know_from(base_dir, impact=None):
     """The knowledge the payload explains with: report facts, ATT&CK mapping and names, the infection knowledge base,
     impact flags (advisory.Impact when given), the organisation's name."""
     kb = dict((_json(base_dir, "infections.json").get("infections") or {}))
-    kb.update(_json(base_dir, "definitions.json").get("infections") or {})
+    # this site's definitions on top, by the platform's one rule: a name set aside never reaches a payload
+    kb.update(reference_data.site_section(base_dir, "infections"))
     return {"facts": _json(base_dir, "report_map.json").get("facts") or {},
             "amap": _json(base_dir, "attack_mappings.json").get("reports") or {},
             "attack": _json(base_dir, "names_attack.json"), "kb": {k.lower(): v for k, v in kb.items()},

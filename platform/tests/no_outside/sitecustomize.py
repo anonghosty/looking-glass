@@ -7,7 +7,7 @@ computer's, is refused (OSError / socket.gaierror) and written to that file, one
 does can leave the computer, and tests/no_outside/report.py says what was tried and fails on what is not by design.
 
 Before this, five checks guarded themselves and the others nothing; a check that loaded a day with a map key set sent
-place names to the map geocoder (lg-test, 2026-11-18). Reserved names (.example, .invalid, .test) are refused without
+place names to the map geocoder (a test system, 2026-11-18). Reserved names (.example, .invalid, .test) are refused without
 being written down: they never belong to anyone. Not covered: programs that are not Python (curl, git), which the
 checks do not start."""
 import ipaddress

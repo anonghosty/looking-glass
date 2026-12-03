@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every page of PDFs, checked as a reader sees them (the user, 2026-11-18: "tests always to be done"): text drawn over
@@ -68,24 +68,32 @@ def page_problems(page):
 
 import re  # noqa: E402
 
-HEAD = re.compile(r"^\s*((?:T\d{4}(?:\.\d{3})?)|(?:M\d{4})) \S.* · ")       # a technique's / a mitigation's title line
+# a technique's title line, the WHOLE line: "T1071.001 Web Protocols · Command and Control · Observed" (a card's wrapped
+# sentence that only starts with an ID, "T1071.001 Web Protocols · … · Observed (suggested); T1071.004", is not one)
+HEAD = re.compile(r"^\s*((?:T\d{4}(?:\.\d{3})?)|(?:M\d{4})) [^·();]+(?: · [^·();]+)+\s*$")
 TID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 
 
 def attack_duplicates(pdf):
     """RULE (the user, 2026-11-19: "duplicates need to be checked and guarded"): in one PDF, a MITRE ATT&CK technique
-    or mitigation has its title line once, and no line names the same technique twice."""
+    or mitigation has its title line once, and no line names the same technique twice. A title line is a whole line
+    of its own, counted within its block: the advisory's ATT&CK section, or ONE definition card (CARD below); each card
+    lists its own malware's techniques, so a card naming a technique the section lists is not a repeat (the user, 2 Dec:
+    "fix the TEST"; archive 13's populated advisory p.7)."""
     heads, probs = {}, []
+    card = 0
     for i in range(len(pdf)):
         for line in pdf[i].get_textpage().get_text_range().splitlines():
+            if CARD.fullmatch(" ".join(line.split())):
+                card += 1
             m = HEAD.match(line)
             if m:
-                heads.setdefault(m.group(1), []).append(i + 1)
+                heads.setdefault((m.group(1), card), []).append(i + 1)
             ids = TID.findall(line)
             twice = sorted({t for t in ids if ids.count(t) > 1})
             if twice:
                 probs.append(f"page {i + 1}: {', '.join(twice)} twice on one line")
-    probs += [f"{k} listed {len(p)} times (pages {p})" for k, p in heads.items() if len(p) > 1]
+    probs += [f"{k[0]} listed {len(p)} times (pages {p})" for k, p in heads.items() if len(p) > 1]
     return probs
 
 
@@ -93,6 +101,9 @@ def attack_duplicates(pdf):
 ZERO = re.compile(r"(?<![\d.,<>+\-±])0(?:\.0+)? ?%")
 OF = re.compile(r"\b(\d[\d,]*) of (\d[\d,]*)\b")
 CONT = re.compile(r"\bof [\d,]+ shown\b|\(continued\)|continued from", re.I)    # a table's note repeated on its next page
+# a definition card's first line, its tag (combo_pdf / executive_pdf explanation): a new card starts there
+CARD = re.compile(r"(?:Looking Glass definition|Malware family · Malpedia|Threat actor · Malpedia|No source knows this name|Reference"
+                  r"|MISP Galaxy[^.]{0,60}|Actively exploited · CISA KEV.{0,80}|CVSS \d[^.]{0,80})")
 
 
 def content_problems(pdf):
@@ -100,7 +111,9 @@ def content_problems(pdf):
     attacks, nothing missed"): no share reads "0%" (a part listed has records: "<1%"; shares.pct), no "N of M" with N
     above M, no definition, paragraph or MITRE ATT&CK line printed twice. Lines on most pages (the running head, the
     footer with its page number, the watermark), a table's header repeated on its next page and a source line under
-    each item are not paragraphs."""
+    each item are not paragraphs. A MITRE ATT&CK line is a repeat only inside ONE definition card (or before the first
+    card): each card lists its own malware's techniques in full, so two DIFFERENT cards naming the same technique is
+    correct (the user, 2 Dec: "GO BACK!", "and fix the TEST!"; the seeded review report's m0yv and ViperSoftX cards)."""
     pages = [pdf[i].get_textpage().get_text_range().splitlines() for i in range(len(pdf))]
     norm = lambda s: " ".join(s.split())
     shape = lambda s: re.sub(r"\d+", "#", s)
@@ -110,6 +123,7 @@ def content_problems(pdf):
             on_pages.setdefault(ln, set()).add(i)
     running = {ln for ln, ps in on_pages.items() if len(pages) > 1 and len(ps) >= max(2, len(pages) // 2)}
     probs, seen = [], {}
+    card = 0                   # the definition card a line is in (0: before the first card)
     for i, lines in enumerate(pages):
         lines = [norm(x) for x in lines]
         facts = False      # inside an item's facts line ("In this selection: N records ... CVSS ... EPSS ..."): two CVEs
@@ -117,6 +131,8 @@ def content_problems(pdf):
         for j, ln in enumerate(lines):
             if not ln or shape(ln) in running:
                 continue
+            if CARD.fullmatch(ln):
+                card += 1
             nxt = next((x for x in lines[j + 1:] if x), "")
             before, prev = prev, ln
             if ln.startswith("In this selection:") or facts:
@@ -140,9 +156,9 @@ def content_problems(pdf):
                 # (two CVEs of one product end their "Actively exploited" sentence alike, 2026-11-27)
                 if ln.endswith(".") and not TID.search(ln) and len(before) >= 70 and not re.search(r"[.:;!?)]$", before):
                     continue
-                key = ln if (TID.search(ln) or ln.endswith(".")) else (ln + " / " + nxt)
+                key = (ln, card) if TID.search(ln) else ln if ln.endswith(".") else (ln + " / " + nxt)
                 seen.setdefault(key, []).append(i + 1)
-    probs += [f"printed {len(p)} times (pages {p}): {ln[:90]!r}" for ln, p in seen.items() if len(p) > 1]
+    probs += [f"printed {len(p)} times (pages {p}): {(k[0] if isinstance(k, tuple) else k)[:90]!r}" for k, p in seen.items() if len(p) > 1]
     return probs
 
 
@@ -189,9 +205,50 @@ def made_up():
     return out
 
 
+class _Page:
+    """A page of made-up text lines, for the rules' own checks (no PDF needed)."""
+    def __init__(self, text):
+        self.t = text
+
+    def get_textpage(self):
+        return self
+
+    def get_text_range(self):
+        return self.t
+
+
+def rule_checks():
+    """The ATT&CK rules on made-up lines (the user, 2 Dec: "fix the TEST"): a technique's title line twice in the
+    ATT&CK section is found; the same technique on a definition card (each card lists its own) is not a repeat, nor is
+    a card's wrapped sentence that starts with an ID; one card printing the same ATT&CK line twice is found."""
+    head = "T1071.001 Web Protocols · Command and Control · Observed"
+    line = "ATT&CK v20.1: T1071.001 Web Protocols · Command and Control · Observed"
+    cases = (
+        ("the section lists T1071.001 twice: found", [_Page(f"{head}\nwhat it is\n{head}\nwhat it is")], attack_duplicates, True),
+        ("the section, then a card listing its own T1071.001 (a whole line): not a repeat",
+         [_Page(f"{head}\nwhat it is"), _Page(f"m0yv\nLooking Glass definition\nA file infector. MITRE\n{head}")], attack_duplicates, False),
+        ("a card's wrapped sentence starting with an ID: not a title line",
+         [_Page(f"{head}\nwhat it is"), _Page("bondat\nLooking Glass definition\nA worm. MITRE ATT&CK v20.1:\n"
+                                             "T1071.001 Web Protocols · Command and Control · Observed (suggested); T1071.004\n"
+                                             "DNS · Command and Control · Observed (suggested).")], attack_duplicates, False),
+        ("two different cards with the same ATT&CK line: not a repeat",
+         [_Page(f"m0yv\nLooking Glass definition\nA file infector. MITRE\n{line}\n(suggested).\n"
+                f"vipersoftx\nLooking Glass definition\nA stealer. MITRE\n{line}\n(suggested).")], content_problems, False),
+        ("one card printing the same ATT&CK line twice: found",
+         [_Page(f"m0yv\nLooking Glass definition\nA file infector. MITRE\n{line}\n{line}\n(suggested).")], content_problems, True),
+    )
+    n_bad = 0
+    for label, pdf, rule, want in cases:
+        got = rule(pdf)
+        ok_ = bool(got) == want
+        n_bad += not ok_
+        print(f"  {'ok  ' if ok_ else 'FAIL'} rule: {label}" + ("" if ok_ else f"  [{got}]"))
+    return n_bad
+
+
 files = sys.argv[1:]
 docs = [(os.path.basename(f), open(f, "rb").read()) for f in files] if files else made_up()
-bad = 0
+bad = 0 if files else rule_checks()
 pages = 0
 for name, data in docs:
     pdf = pdfium.PdfDocument(data)

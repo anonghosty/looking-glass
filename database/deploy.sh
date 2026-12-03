@@ -28,6 +28,12 @@
 # Looking Glass platform runs on another computer, and allow only that computer in the firewall).
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+# LG_PYX: the folder for compiled Python of a Python run with -I (the platform's deploy/pycache.sh when it is beside;
+# else nothing compiled is read or written)
+for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [ -n "$_p" ] && [ -f "$_p/deploy/pycache.sh" ] && { . "$_p/deploy/pycache.sh"; break; }; done
+: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+[ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 PROJECT_DIR=$(pwd)
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -129,6 +135,38 @@ if [[ ${#base_pkgs[@]} -gt 0 ]]; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" install -y -qq "${base_pkgs[@]}"
 fi
 
+# MongoDB's apt signing key is accepted only with the fingerprint pinned here (2026-11-30): server-8.0.asc as served by
+# pgp.mongodb.com, keyserver.ubuntu.com and keys.openpgp.org (checked 2026-11-30, all three the same key, "MongoDB 8.0
+# Release Signing Key"). Another MONGO_SERIES has no pin here: deploy.sh then stops, unless MONGO_KEY_FINGERPRINT in .env
+# names that series' fingerprint (40 hexadecimal characters, checked by the administrator against a key server).
+MONGO_KEY_FPS="8.0=4B0752C1BCA238C0B4EE14DC41DE058A4E7DCA05"
+mongo_key_fp() {
+  local pair
+  for pair in $MONGO_KEY_FPS; do [[ ${pair%%=*} == "$1" ]] && { printf '%s' "${pair#*=}"; return 0; }; done
+  return 0
+}
+# the fingerprints of the PRIMARY keys in a key file, space-separated (gpg --show-keys --with-colons on stdin; the same
+# reading as platform/deploy/caddy_front.sh): apt trusts every key in a keyring, so the file must hold exactly one key
+key_fps() {
+  awk -F: 'BEGIN {k = 1} /^(pub|sec)/ {k = 1; next} /^(sub|ssb)/ {k = 0; next} /^fpr/ {if (k) print $10; k = 0}' \
+    | tr '\n' ' ' | sed 's/ $//'
+}
+install_mongo_key() {   # SERIES KEYRING: download, check the fingerprint, and only then install the keyring
+  local want d fp
+  want=$(mongo_key_fp "$1")
+  if [[ -z $want ]]; then
+    want=$(env_get MONGO_KEY_FINGERPRINT); want=${want//[[:space:]]/}; want=${want^^}
+    [[ $want =~ ^[0-9A-F]{40}$ ]] || die "No pinned signing-key fingerprint for MongoDB $1 (MONGO_SERIES): its packages are not installed. Set MONGO_KEY_FINGERPRINT in .env to the fingerprint of https://pgp.mongodb.com/server-$1.asc (40 hexadecimal characters), checked against a key server such as keyserver.ubuntu.com, or use MONGO_SERIES=8.0."
+  fi
+  d=$(mktemp -d)
+  curl -fsSL "https://pgp.mongodb.com/server-$1.asc" -o "$d/key.asc" || { rm -rf "$d"; die "Could not download MongoDB's signing key (pgp.mongodb.com)"; }
+  fp=$(gpg --show-keys --with-colons "$d/key.asc" 2>/dev/null | key_fps || true)
+  [[ $fp == "$want" ]] || { rm -rf "$d"; die "MongoDB's signing key has an unexpected fingerprint (${fp:-none}; expected exactly one key, $want): MongoDB is not installed"; }
+  gpg --dearmor < "$d/key.asc" > "$d/keyring.gpg" || { rm -rf "$d"; die "MongoDB's signing key could not be converted (gpg --dearmor)"; }
+  sudo install -m 644 "$d/keyring.gpg" "$2" || { rm -rf "$d"; die "MongoDB's signing key could not be installed as $2"; }
+  rm -rf "$d"
+}
+
 if [[ $LOCAL == false ]]; then
   info "MongoDB is on an internal server ($(env_get MONGO_HOST):$PORT): nothing to install for it here"
 elif ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! command -v mongorestore >/dev/null; then
@@ -153,7 +191,7 @@ elif ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! comm
   fi
   info "Installing MongoDB $SERIES (mongod, mongosh, database tools) from repo.mongodb.org [$CODENAME]"
   KEYRING=/usr/share/keyrings/mongodb-server-$SERIES.gpg
-  curl -fsSL "https://pgp.mongodb.com/server-$SERIES.asc" | sudo gpg --dearmor --yes -o "$KEYRING"
+  install_mongo_key "$SERIES" "$KEYRING"
   echo "deb [ arch=amd64,arm64 signed-by=$KEYRING ] https://repo.mongodb.org/apt/ubuntu $CODENAME/mongodb-org/$SERIES multiverse" \
     | sudo tee "/etc/apt/sources.list.d/mongodb-org-$SERIES.list" >/dev/null
   if declare -F wait_for_apt >/dev/null; then wait_for_apt || die "Stopped while waiting for the package manager."; fi

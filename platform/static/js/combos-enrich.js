@@ -232,12 +232,13 @@
     c.append(req);
     out.addEventListener("change", () => { cnt.textContent = tickCount(); np.refresh(); });
     send.addEventListener("click", async () => {
-      if (!anyTicked()) { rmsg.textContent = "Tick at least one pattern, infection or CVE/issue."; return; }
+      // an organisation alone is enough (the owner, 2026-11-30); the reason shown where the button is, not missed
+      if (!anyTicked() && !np.values().length) { rmsg.textContent = "Tick an organisation, or at least one pattern, infection or CVE/issue."; rmsg.scrollIntoView({ block: "nearest" }); return; }
       if (toM && !toM.check()) { rmsg.textContent = "Choose the manager it goes to."; return; }
       if (!t.value.trim()) { rmsg.textContent = "Give the finding a short title."; return; }
       send.disabled = true; rmsg.textContent = "Sending…";
       try {
-        const r = await post(`/api/combos/search/${job}/review`, { codes: [...ticked], infections: [...tickedInf], issues: [...tickedIss],
+        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/review`, { codes: [...ticked], infections: [...tickedInf], issues: [...tickedIss],
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
@@ -361,7 +362,7 @@
       if (!t.value.trim()) { msg.textContent = "Give the finding a short title."; return; }
       send.disabled = true; msg.textContent = "Sending…";
       try {
-        const r = await post(`/api/combos/search/${job}/review`, { codes: [], infections: [...tickedInf], issues: [...tickedIss],
+        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/review`, { codes: [], infections: [...tickedInf], issues: [...tickedIss],
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
@@ -379,7 +380,7 @@
     // the search's own state: across-report data (needs management's decision) or not
     const dl0 = document.querySelector(".cb-dl"); if (dl0) dl0.hidden = false;
     // a refusal (the search expired, no access) is said, never read as a search with nothing to review (2026-11-27 audit)
-    const stP = fetch(`/api/combos/search/${job}`, { cache: "no-store" }).then(async (r) => {
+    const stP = fetch(`/api/combos/search/${encodeURIComponent(job)}`, { cache: "no-store" }).then(async (r) => {
       const st = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(st.error || `HTTP ${r.status}`);
       return st;
@@ -403,7 +404,7 @@
     go.addEventListener("click", async () => {
       go.disabled = true; msg.textContent = "Looking at every category for these devices…";
       try {
-        const r = await post(`/api/combos/search/${job}/enrich`);
+        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/enrich`);
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Failed (HTTP ${r.status})`; return; }
         draw(out, d.enrich); s.enrich = d.enrich; go.textContent = "Analysis added: refresh it";
@@ -433,7 +434,7 @@
       if (!t.value.trim()) { rmsg.textContent = "Give the finding a short title."; return; }
       send.disabled = true; rmsg.textContent = "Making the analyst code and the finding…";
       try {
-        const r = await post(`/api/combos/search/${job}/acode`, { title: t.value.trim(), text: n.value.trim(), focus, to: toM ? toM.value() : "" });
+        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/acode`, { title: t.value.trim(), text: n.value.trim(), focus, to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
         rmsg.replaceChildren(document.createTextNode(`Finding ${d.finding} sent to ${d.to || "management"} with ${d.code} (${pl(d.hosts, "device")}, ${d.days.join(", ")}). `));

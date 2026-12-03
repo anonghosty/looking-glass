@@ -198,6 +198,9 @@ def api_insight_drill():
     day, sofar, ev = _A._select_slice(kind, value, rn)
     mip = _A.mask_ip if demo else (lambda s: s)
     mt = _A.mask_text if demo else (lambda s: s)
+    import privacy
+    # a host field as this viewer may see it (privacy.free_text: one host masked as a whole value)
+    mhost = (lambda s: privacy.free_text(s, "http_host")) if demo else (lambda s: s)
     labels = {s["name"]: s["label"] for s in _A.registry.get()}
     classes = {s["name"]: s["class"] for s in _A.registry.get()}
     n = len(ev)
@@ -268,7 +271,7 @@ def api_insight_drill():
             if e["dst_geo"]: x["geo"].add(e["dst_geo"])
             if e["dst_asn"]: x["asn"].add(e["dst_asn"])
             if e["dst_port"]: x["ports"].add(str(e["dst_port"]))
-            if e["http_host"]: x["dom"].add(mt(e["http_host"]))
+            if e["http_host"]: x["dom"].add(mhost(e["http_host"]))
         return sorted(g.items(), key=lambda kv: -kv[1]["events"])
 
     H = {"ip": "Host IP", "followup": "Follow-up", "events": "Events", "infections": "Infections / categories",
@@ -349,7 +352,7 @@ def api_insight_drill():
                             ["mine", "In this selection"], ["mine_share", "Selection's part of the report"]],
                    rows=rows)
     elif metric == "c2":
-        rows = [{"value": _A.host_refs.ref(d) if demo else d, "domain": mt(d), "events": x["events"], "hosts": len(x["hosts"]),
+        rows = [{"value": _A.host_refs.ref(d) if demo else d, "domain": mhost(d), "events": x["events"], "hosts": len(x["hosts"]),
                  "infections": sorted(x["inf"]), "dst": len(x["dst"]), "first": _A._hhmmss(x["t0"]), "last": _A._hhmmss(x["t1"])}
                 for d, x in group("http_host")]
         out.update(title="C2 / sinkhole domains contacted", row_kind="http_host",
@@ -382,6 +385,17 @@ def api_insight_drill():
         else:
             out.update(_A.beacon_stats.drill(ev, mt))
 
+    if demo:
+        # report text in the rows as an event shows it to a masked viewer (privacy.kept_value)
+        kept = {"infection": "infection", "infections": "infection", "city": "src_city", "country": "dst_geo"}
+        for r in out.get("rows", []):
+            for k, f in kept.items():
+                if isinstance(r.get(k), list):
+                    r[k] = [privacy.kept_value(f, x) for x in r[k]]
+                elif k in r:
+                    r[k] = privacy.kept_value(f, r[k])
+            if out.get("row_kind") == "infection" and "value" in r:
+                r["value"] = privacy.kept_value("infection", r["value"])
     rows = out.get("rows", [])
     out["total"] = len(rows)
     out["rows"] = rows if _A.request.args.get("all") == "1" else rows[:_A.DRILL_LIMIT]   # all=1: CSV export

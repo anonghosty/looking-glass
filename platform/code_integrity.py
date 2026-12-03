@@ -8,6 +8,20 @@ update), this compares the code files of the platform's folder and, when it is f
 (the code folders and exclusions of deploy/stale_files.py) with that list, and finds:
   changed   a listed file whose content is not what the release shipped
   unknown   a file in a code folder that the release does not list (added here)
+  link      a symbolic link anywhere in the folder, a file with a second name (a hard link) or an entry that is not a
+            file or a folder, deploy/stale_files.py checked_links(): reported as changed whatever it points to, never
+            kept by an approval, HIGH with its own bell alert, named as a link to a writable place when it resolves
+            into one (data/, /tmp, the home folder outside the installation...: writable_place()). A symbolic link
+            inside a data folder (data/, logs/, backups/) is not HIGH: its own bell alert, and the start goes on.
+            The links alone are also looked at when the service starts (start_links(), no file read); one found makes
+            the full check run at once instead of FIRST_AFTER later.
+The platform's static/data (the region maps and other shipped data) is checked the same way. A region map that an
+administrator rebuilt with manage/fetch_world_boundaries.py or manage/region_aliases.py is accepted when its content
+matches its line in <platform>/.local_fingerprints, which those two tools write (deploy/stale_files.py: only regular
+files static/data/adm1/<name>.json; anything else in it is not accepted and is reported in the bell). Each accepted file
+is shown in Settings → Code check and written to the audit log once (code_integrity_local_accepted), each line not
+accepted once (code_integrity_local_ignored). The service cannot write that record (its folder is read-only for it);
+the installation's user from a shell can, as it can change the code itself: verify_install.py --fetch covers that.
 For each file and content (path + SHA-256), ONCE: an audit entry (code_integrity_finding, a system event). While any
 finding stands: one alert in the administrators' bell (system_alerts.py), listing them.
 
@@ -24,9 +38,13 @@ than 12 hours and their own password again: password_policy.check_own_password):
 Then: check the whole installation against the signed release, deploy/verify_install.py --fetch (GUIDE below).
 
 This compares with the list on this computer: it shows that the code is what that list says, which catches a changed
-or added file; only deploy/verify_install.py --fetch compares with the signed release. Not checked: the maintainer's
-working copy (tools/release_root is there, as deploy/stale_files.py says), and an installation whose release has no
-fingerprint list (before r91). No outside connection: it reads files only. Nothing here holds an address or a report.
+or added file; only deploy/verify_install.py --fetch compares with the signed release. The maintainer's working
+copy (tools/release_root is there) is checked like any installation; only the maintainer's own paths are left out,
+each for its reason (deploy/stale_files.py MAINTAINER_PATHS: tools/release_root/, the files in tools/ and tests/
+the release does not list, and the exact files the working copy's own list .maintainer_paths names, which no release
+ships); a file the release lists is compared wherever it is. A folder without the release's lists
+(.release_files, .release_fingerprints: not installed from a release, or before r91) is "no release lists: not
+checked", and that is in the administrators' bell every day until the lists are there. No outside connection: it reads files only. Nothing here holds an address or a report.
 Installed from features.py: code_integrity.install(app, ctx).
 """
 import hashlib
@@ -44,11 +62,13 @@ import pipeline_link
 import reqjson
 
 STATE = "code_integrity.json"            # data/: the last check, its findings, what was audited, the "not ours" decisions
+SF_LOCAL = ".local_fingerprints"         # <platform>/: the region maps rebuilt by the two map tools (deploy/stale_files.py)
 APPROVED = "code_approved.json"          # data/: {"platform/<path>": sha256} kept by an administrator
 SYSTEM_USER = "looking-glass"
 FIRST_AFTER = 180                        # seconds after a start before the first check
 CHECK_EVERY = 24 * 3600                  # then once a day
-KIND_TEXT = {"changed": "Changed: not what the release shipped", "unknown": "Not in the release: added here"}
+KIND_TEXT = {"changed": "Changed: not what the release shipped", "unknown": "Not in the release: added here",
+             "link": "Changed: a symbolic link or a second name, not a file as the release shipped it"}
 GUIDE = ("Check the whole installation against the signed release: on the server, in the Looking Glass folder, run "
          "platform/deploy/verify_install.py --fetch (and, for the database pipeline, add --folder database). It fetches "
          "the release's signed tag from GitHub, checks its signature and compares every code file. A shipped file that "
@@ -102,13 +122,17 @@ def folders(base):
         pdir = pipeline_link.find_dir(base)
     except Exception:                    # noqa: BLE001  (no pipeline here)
         pdir = None
-    if pdir and os.path.abspath(str(pdir)) != out[0][1]:
+    # in shared mode (the units see only the pipeline's shared/) the pipeline checks its own folder and writes
+    # shared/code_check.json; scan() takes its findings from there (pipeline_link.code_check)
+    if pdir and os.path.abspath(str(pdir)) != out[0][1] and not pipeline_link.shared_mode(pdir):
         out.append(("database", os.path.abspath(str(pdir))))
     return out
 
 
 def working_copy(base):
-    return os.path.isdir(os.path.join(base, "tools", "release_root"))
+    """True in the maintainer's working copy (deploy/stale_files.py working_copy): it is checked all the same, apart
+    from the maintainer's own paths (stale_files.maintainer_entries)."""
+    return bool(stale_files(os.path.abspath(base)).working_copy(os.path.abspath(base)))
 
 
 def approved(base):
@@ -121,14 +145,13 @@ def scan(base):
     """What the code folders hold against the release's lists, now: {checked, why, parts: {part: {checked, why,
     files}}, findings: [{key, part, rel, kind, sha256, expected, former}], problem}. Reads files only."""
     base = os.path.abspath(base)
-    res = {"checked": False, "why": "", "parts": {}, "findings": [], "problem": ""}
-    if working_copy(base):
-        res["why"] = "maintainer's working copy (tools/release_root is here), not checked"
-        return res
+    res = {"checked": False, "why": "", "parts": {}, "findings": [], "problem": "",
+           "local": {"present": False, "refused": "", "problems": [], "lines": 0, "accepted": []}, "no_lists": []}
     SF = stale_files(base)
     ok_ = approved(base)
     for part, folder in folders(base):
         p = res["parts"][part] = {"checked": False, "why": "", "files": 0, "folder": folder}
+        wc = SF.working_copy(folder)           # the maintainer's own paths there are left out, each for its reason
         try:
             listed = SF.read_fingerprints(folder)
         except (SF.ListRefused, OSError) as e:
@@ -136,29 +159,221 @@ def scan(base):
             res["problem"] = res["problem"] or f"{part}: {p['why']}"
             continue
         if listed is None:
-            p["why"] = f"no fingerprint list ({SF.FINGERPRINTS_NAME}) here: the release installed is older than r91"
+            p["why"] = SF.no_lists_words(folder)
+            res["no_lists"].append(part)
             continue
         try:
             history = SF.read_list(folder, SF.HISTORY_NAME) or set()
         except (SF.ListRefused, OSError):
             history = set()
-        files = [r for r in SF.code_files(folder, part) if not SF.kept(r)]
+        rec = None
+        if part == "platform":                         # the region maps rebuilt here by the two map tools
+            rec = SF.read_local_record(folder)
+            res["local"] = {"present": rec["present"], "refused": rec["refused"], "problems": list(rec["problems"]),
+                            "lines": len(rec["lines"]), "accepted": []}
+        links = SF.checked_links(folder, part)
+        twice = {ln["rel"] for ln in links if ln.get("hard")}      # a file with two names: its link finding says it
+        files = [r for r in SF.checked_files(folder, part) if not SF.kept(r) and not SF.maintainer_path(r, listed, wc)]
         p.update(checked=True, files=len(files))
+        if wc:
+            p["maintainer"] = [f"{pre}: {why}" for pre, _a, why in SF.maintainer_entries(wc)]
+            ml = SF.read_maintainer_list(wc)                  # the working copy's own list: what it could not take
+            p["maintainer"] += ([f"{SF.MAINTAINER_LIST} names nothing: {ml['refused']}"] if ml["refused"] else []) \
+                + list(ml["problems"])
         for rel in files:
+            if rel in twice:
+                continue
             key = f"{part}/{rel}"
             try:
                 sha = SF.sha256_of(os.path.join(folder, *rel.split("/")))
             except OSError:
                 continue
             want = listed.get(rel)
-            if want == sha or ok_.get(key) == sha:
+            if want == sha:
+                if key in ok_:                           # kept as ours earlier, now as the release ships it
+                    res.setdefault("approved_stale", []).append(key)
                 continue
+            if ok_.get(key) == sha:
+                continue
+            if rec is not None:
+                accepted, why = SF.local_verdict(folder, rel, sha, rec)
+                if accepted:
+                    line = rec["lines"][rel]
+                    res["local"]["accepted"].append({"key": key, "sha256": sha, "tool": line["tool"], "at": line["at"],
+                                                     "release": want or ""})
+                    continue
+                if why:                                # recorded, but not what a region map may hold: reported
+                    res["local"]["problems"].append(f"recorded, not accepted: {why}")
             res["findings"].append({"key": key, "part": part, "rel": rel, "kind": "unknown" if want is None else "changed",
                                     "sha256": sha, "expected": want or "", "former": want is None and rel in history})
+        # what the release does not list at the top of the folder and under static/ (SF.unlisted_entries, the one
+        # definition): a file compared above keeps its finding, marked HIGH when it is code; the rest is added
+        mine = {f["rel"]: f for f in res["findings"] if f["part"] == part}
+        compared = set(files)
+        for e in SF.unlisted_entries(folder, part, listed, wc):
+            rel = e["rel"]
+            if rel in compared:
+                if rel in mine and e["high"]:
+                    mine[rel].update(high=True, why=e["why"], compiled=bool(e.get("compiled")),
+                                     shadows=bool(e.get("shadows")))
+                if rel in mine or not e["high"]:
+                    continue                           # a HIGH one kept earlier as ours is reported all the same
+            path = os.path.join(folder, *rel.rstrip("/").split("/"))
+            try:
+                sha = hashlib.sha256(b"folder\0" + rel.encode("utf-8")).hexdigest() if rel.endswith("/") \
+                    else SF.sha256_of(path)
+            except OSError:
+                continue
+            if (ok_.get(f"{part}/{rel}") == sha and not e["high"]) or (twice and rel in twice):
+                continue
+            res["findings"].append({"key": f"{part}/{rel}", "part": part, "rel": rel, "kind": "unknown", "sha256": sha,
+                                    "expected": "", "former": rel in history, "high": e["high"], "why": e["why"],
+                                    "top": e["top"], "compiled": bool(e.get("compiled")),
+                                    "shadows": bool(e.get("shadows"))})
+        # every symbolic link and every code file with two names: always reported as HIGH (never kept by an approval)
+        for ln in links:
+            res["findings"].append(link_finding(part, ln, listed, SF))
     res["checked"] = any(p["checked"] for p in res["parts"].values())
+    try:
+        pdir = pipeline_link.find_dir(base)
+    except Exception:                    # noqa: BLE001  (no pipeline here)
+        pdir = None
+    cc = pipeline_link.code_check(pdir) if pdir else None
+    if cc is not None:
+        res["parts"]["database"] = {"checked": bool(cc.get("checked")), "why": cc.get("why") or "",
+                                    "files": cc.get("files") or 0, "folder": str(pdir)}
+        res["findings"] += cc["findings"]
+        res["checked"] = res["checked"] or bool(cc.get("checked"))
     if not res["checked"] and not res["why"]:
         res["why"] = "; ".join(f"{k}: {v['why']}" for k, v in res["parts"].items() if v["why"]) or "nothing to check"
     return res
+
+
+def link_finding(part, ln, listed, SF):
+    """The finding for one entry of SF.checked_links (a symbolic link, a file with two names, an entry that is not a
+    file or a folder): kind "link", reported as changed; HIGH when it stops the start (refuse), else a link inside a
+    data folder ("data": its own bell alert, the start goes on); words: SF.link_words, the one wording."""
+    rel = ln["rel"]
+    want = listed.get(rel) or ("" if not any(r.startswith(rel + "/") for r in listed) else "a folder of the release")
+    mark = (b"hardlink\0" + "\0".join(ln.get("twins") or []).encode("utf-8")) if ln.get("hard") \
+        else (b"special\0" + str(ln.get("special")).encode("utf-8")) if ln.get("special") \
+        else (b"symlink\0" + os.fsencode(ln["target"]))
+    return {"key": f"{part}/{rel}", "part": part, "rel": rel, "kind": "link", "sha256": hashlib.sha256(mark).hexdigest(),
+            "expected": want, "former": False, "target": ln["target"], "real": ln["real"],
+            "high": bool(ln.get("refuse", True)), "data": bool(ln.get("data")),
+            "hard": bool(ln.get("hard")), "where": ln["writable"], "words": SF.link_words(part, ln)}
+
+
+def link_text(f):
+    """How a link finding is named in the audit log, the bell and Settings -> Code check."""
+    return f.get("words") or f"a symbolic link in the installation's folders: {f['key']} -> {f.get('target') or '?'}"
+
+
+def scan_links(base):
+    """Only the symbolic links (fast: no file is read), for the start of the service: [finding]."""
+    base = os.path.abspath(base)
+    SF = stale_files(base)
+    out = []
+    for part, folder in folders(base):
+        try:
+            listed = SF.read_fingerprints(folder) or {}
+        except (SF.ListRefused, OSError):
+            listed = {}
+        out += [link_finding(part, ln, listed, SF) for ln in SF.checked_links(folder, part)]
+    return out
+
+
+def start_links(base, log=None):
+    """At the service's start: the links (scan_links), each named in the service's log (a link to a writable place as
+    an error). Returns the number found; the caller then runs the full check at once (audit entry, bell). Never stops
+    the start."""
+    try:
+        found = scan_links(base)
+    except Exception as e:                   # noqa: BLE001  (the daily check runs as usual)
+        if log:
+            log.warning("code check at start: links not checked (%s)", type(e).__name__)
+        return 0
+    for f in found:
+        if log:
+            (log.error if f.get("high") else log.warning)("code check at start: %s%s", "HIGH: " if f.get("high") else "",
+                                                          link_text(f))
+    return len(found)
+
+
+# Compiled Python beside the code (a start outside the service unit writes __pycache__ there): HIGH, but ONE summary
+# audit entry per check that finds new ones and ONE bell item, each with the count and the first few paths. Every path
+# and its SHA-256 go into a list file in data/ (COMPILED_LIST_DIR), named in the summary entry with the list's own
+# SHA-256, so the audit log holds the complete record. A compiled file Python imports by its own name in place of a
+# module (deploy/stale_files.py compiled_module_named(): "shadows") is not summarised: its own HIGH entry and bell item.
+COMPILED_SHOWN = 5
+COMPILED_LIST_DIR = "code_check_lists"   # data/<this>/compiled-<sha256 of the content>.txt: "<sha256>  <path>" per file
+COMPILED_WORDS = ("Looking Glass keeps its compiled files in a private folder of each unit, so these were written by a "
+                  "start outside the service unit or by another program. Move them aside (Settings → Code check gives "
+                  "the command, or deploy/stale_files.py), then start Looking Glass through its service.")
+
+
+def is_compiled(f):
+    """A finding for compiled Python beside the code (__pycache__/ entries, *.pyc, *.pyo), never a link finding and
+    never one named like a module it is imported in place of (is_shadowing: its own entry)."""
+    if f.get("kind") == "link" or is_shadowing(f):
+        return False
+    k = str(f.get("key") or "")
+    return bool(f.get("compiled")) or k.endswith((".pyc", ".pyo")) or "/__pycache__/" in k or k.endswith("/__pycache__/")
+
+
+def is_shadowing(f):
+    """A compiled file that Python imports by its own name in place of a module (deploy/stale_files.py
+    compiled_module_named)."""
+    return f.get("kind") != "link" and bool(f.get("shadows"))
+
+
+def write_compiled_list(base, items, now):
+    """Every (key, sha256) of items in data/COMPILED_LIST_DIR/compiled-<sha>.txt, named by the SHA-256 of its content
+    alone: the same files give the same name, so a list already there (a regular file whose content has that SHA-256)
+    is left as it is and nothing is added; otherwise it is written whole beside it (0600, never through a link) and
+    renamed into place. Returns (the path relative to the platform's folder, the list's SHA-256), or ("", why) when it
+    could not be written. Nothing is ever removed here (this module deletes nothing). now: unused (the content holds
+    no time, so it stays the same for the same files)."""
+    body = ("# Looking Glass code check: compiled Python beside the code\n"
+            "# <sha256>  <path>, one line per file\n"
+            + "".join(f"{sha}  {key}\n" for key, sha in sorted(items))).encode("utf-8")
+    sha = hashlib.sha256(body).hexdigest()
+    d = os.path.join(base, "data", COMPILED_LIST_DIR)
+    name = f"compiled-{sha}.txt"
+    dest = os.path.join(d, name)
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        if os.path.islink(d) or not os.path.isdir(d):
+            return "", "its folder is not a plain folder"
+        try:                                   # already there, whole: nothing to write
+            fd = os.open(dest, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
+            fd = None
+        if fd is not None:
+            try:
+                st = os.fstat(fd)
+                with os.fdopen(fd, "rb", closefd=False) as fh:
+                    have = hashlib.sha256(fh.read(len(body) + 1)).hexdigest() if st.st_size == len(body) else ""
+            finally:
+                os.close(fd)
+            import stat as _stat
+            if _stat.S_ISREG(st.st_mode) and have == sha:
+                return f"data/{COMPILED_LIST_DIR}/{name}", sha
+        tmp = os.path.join(d, f".{name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+        os.replace(tmp, dest)                  # atomic; a damaged file of that name is replaced by the whole list
+    except OSError as e:
+        return "", f"{type(e).__name__}: {e.strerror or e}"
+    return f"data/{COMPILED_LIST_DIR}/{name}", sha
+
+
+def compiled_summary(keys):
+    keys = sorted(keys)
+    return (f"{len(keys)} compiled Python file{'s' if len(keys) != 1 else ''} beside the code, the first "
+            f"{min(len(keys), COMPILED_SHOWN)}: " + ", ".join(keys[:COMPILED_SHOWN])
+            + (f" and {len(keys) - COMPILED_SHOWN} more" if len(keys) > COMPILED_SHOWN else ""))
 
 
 # ------------------------------------------------------------------------------------------------ the check
@@ -171,18 +386,60 @@ def check(base, audit, now=None):
         st = _read_json(path) or {}
         audited = set(st.get("audited") or [])
         before = {(f.get("key"), f.get("sha256")): f.get("first_seen") for f in st.get("findings") or [] if isinstance(f, dict)}
+        new_compiled = []
         for f in res["findings"]:
             f["first_seen"] = before.get((f["key"], f["sha256"])) or now
             mark = f"{f['key']}|{f['sha256']}"
             if mark in audited:
                 continue
+            if is_compiled(f):                   # compiled Python beside the code: ONE summary entry below, not one per file
+                new_compiled.append((f["key"], f["sha256"]))
+                audited.add(mark)
+                continue
+            if is_shadowing(f):                  # imported in place of a module: its own entry, the SHA-256 first
+                audit.add("code_integrity_finding", user=SYSTEM_USER, target=f["key"],
+                          detail=(f"HIGH: compiled Python imported in place of a module; sha256 {f['sha256']}; "
+                                  f"{f.get('why') or ''}"))
+                audited.add(mark)
+                continue
             detail = f"{KIND_TEXT[f['kind']]}; sha256 {f['sha256']}"
-            if f["expected"]:
+            if f["kind"] == "link":
+                detail = (("HIGH: " if f.get("high") else "") + f"{KIND_TEXT['link']}: {link_text(f)}; it resolves to "
+                          f"{f.get('real')}")
+                if f["expected"]:
+                    detail += f"; the release ships {'a file' if len(f['expected']) == 64 else 'a folder'} at this path"
+            elif f["expected"]:
                 detail += f"; the release lists sha256 {f['expected']}"
             elif f["former"]:
                 detail += "; an earlier release shipped a file of this name"
+            if f["kind"] != "link" and f.get("high"):
+                detail = f"HIGH: {f.get('why') or 'code the release does not ship'}; " + detail
             audit.add("code_integrity_finding", user=SYSTEM_USER, target=f["key"], detail=detail)
             audited.add(mark)
+        if new_compiled:                         # e.g. a start outside the service unit wrote __pycache__ beside the code
+            lpath, lsha = write_compiled_list(base, new_compiled, now)
+            where = (f"every path and its sha256: {lpath} (sha256 {lsha})" if lpath else
+                     f"the list of every path and its sha256 could not be written ({lsha}): Settings → Code check")
+            audit.add("code_integrity_compiled", user=SYSTEM_USER, target=f"{len(new_compiled)} compiled Python file(s)",
+                      detail=(f"HIGH: {where}; {compiled_summary([k for k, _s in new_compiled])}; {COMPILED_WORDS}"))
+            st["compiled_list"] = {"path": lpath, "sha256": lsha if lpath else "", "files": len(new_compiled), "at": now}
+        # the local map record: each file it accepts, and each line or refusal it holds, once in the audit log
+        loc = res.get("local") or {"present": False, "refused": "", "problems": [], "lines": 0, "accepted": []}
+        for a in loc["accepted"]:
+            mark = f"local|{a['key']}|{a['sha256']}"
+            if mark not in audited:
+                audit.add("code_integrity_local_accepted", user=SYSTEM_USER, target=a["key"],
+                          detail=(f"a region map rebuilt on the server, accepted from {SF_LOCAL}: sha256 {a['sha256']}, "
+                                  f"recorded by manage/{a['tool']}.py at {a['at']}"
+                                  + (f"; the release lists sha256 {a['release']}" if a["release"] else
+                                     "; the release does not ship this file")))
+                audited.add(mark)
+        for why in ([f"the record was refused: {loc['refused']}"] if loc["refused"] else []) + loc["problems"]:
+            mark = "local-bad|" + hashlib.sha256(why.encode("utf-8")).hexdigest()[:24]
+            if mark not in audited:
+                audit.add("code_integrity_local_ignored", user=SYSTEM_USER, target=f"platform/{SF_LOCAL}",
+                          detail=f"not accepted: {why}")
+                audited.add(mark)
         # "not ours" decisions: kept while that file and content are still flagged; once the file has left the code
         # folder (the administrator ran the command), that is recorded once and the decision dropped
         now_flagged = {(f["key"], f["sha256"]) for f in res["findings"]}
@@ -206,11 +463,55 @@ def check(base, audit, now=None):
                 audit.add("code_integrity_removed", user=SYSTEM_USER, target=k,
                           detail=f"the file marked not ours (sha256 {d.get('sha256')}) is no longer in the code folder")
         st["decided"] = decided
+        # an approval whose file is now exactly what the release ships is dropped, recorded once (the architect,
+        # 2026-12-02: the list stays honest; that old content put back later is flagged again)
+        # a new release installed (its fingerprint list changed; update helper or go-live alike): every approval ends,
+        # one audit line (the architect, 2026-12-02: the service owns data/ and the audit chain, the update unit not)
+        try:
+            with open(os.path.join(base, ".release_fingerprints"), "rb") as fh_:
+                rel_fp = hashlib.sha256(fh_.read()).hexdigest()
+        except OSError:
+            rel_fp = ""
+        if rel_fp and st.get("release_fp") and st["release_fp"] != rel_fp:
+            ap_ = approved(base)
+            if ap_:
+                _write_json(os.path.join(base, "data", APPROVED), {})
+                audit.add("code_integrity_approvals_cleared", user=SYSTEM_USER, target=f"{len(ap_)} approval(s)",
+                          detail=f"cleared at the install of a new release (fingerprint list sha256 {rel_fp[:16]})")
+        if rel_fp:
+            st["release_fp"] = rel_fp
+        stale = list(res.get("approved_stale") or [])
+        if stale:
+            ap = approved(base)
+            gone = [k for k in stale if ap.pop(k, None) is not None]
+            if gone:
+                _write_json(os.path.join(base, "data", APPROVED), ap)
+                audit.add("code_integrity_approval_dropped", user=SYSTEM_USER, target=f"{len(gone)} file(s)",
+                          detail="kept as ours earlier, now exactly as the release ships them: " + ", ".join(gone[:40]))
         st.update(at=now, checked=res["checked"], why=res["why"], problem=res["problem"], findings=res["findings"],
+                  local=loc, no_lists=list(res.get("no_lists") or []),
                   parts={k: {x: v[x] for x in ("checked", "why", "files")} for k, v in res["parts"].items()},
                   audited=sorted(audited))
         _write_json(path, st)
+        try:                                 # the pipeline's content check of shared/, once a day with this one
+            import pipeline_secrets
+            pipeline_secrets.daily(base, audit, now)
+        except Exception:                    # noqa: BLE001, S110  (never stops the code check)
+            pass
+        try:                                 # the certificate rules of a MongoDB on another computer, with this one
+            mongo_tls_module(base).daily(base, now, audit=audit)
+        except Exception:                    # noqa: BLE001, S110  (never stops the code check)
+            pass
         return st
+
+
+def mongo_tls_module(base):
+    """deploy/mongo_tls_check.py of this installation (its daily() and bell())."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lg_mongo_tls_check", os.path.join(base, "deploy", "mongo_tls_check.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def state(base):
@@ -223,23 +524,119 @@ def bell(base, now=None):
     out = []
     fs = [f for f in st.get("findings") or [] if isinstance(f, dict) and f.get("key")]
     at = float(st.get("at") or now or time.time())
+    in_data = [f for f in fs if f.get("kind") == "link" and f.get("data") and not f.get("high")]
+    comp = [f for f in fs if is_compiled(f)]                    # compiled Python: ONE item of its own (below)
+    shadow = [f for f in fs if is_shadowing(f)]                 # imported in place of a module: an item of its own
+    fs = [f for f in fs if not is_compiled(f) and not is_shadowing(f)]
+    if shadow:
+        out.append({"key": "code-integrity-shadow:" + hashlib.sha256("\n".join(sorted(
+                        f"{f['key']}|{f.get('sha256')}" for f in shadow)).encode()).hexdigest()[:16],
+                    "problem": True, "title": "HIGH: compiled Python imported in place of a module",
+                    "text": ("; ".join(f"{f['key']} (sha256 {str(f.get('sha256'))[:16]}...: {f.get('why') or 'compiled'})"
+                                       for f in sorted(shadow, key=lambda x: x["key"])[:5])
+                             + (f" and {len(shadow) - 5} more" if len(shadow) > 5 else "")
+                             + ". Python runs such a file when the code imports that module by name. Move it to "
+                             "quarantine (Settings → Code check gives the command), then check the installation with "
+                             "deploy/verify_install.py --fetch."),
+                    "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
+    if comp:
+        out.append({"key": "code-integrity-compiled:" + hashlib.sha256("\n".join(sorted(
+                        f"{f['key']}|{f.get('sha256')}" for f in comp)).encode()).hexdigest()[:16],
+                    "problem": True, "title": "HIGH: compiled Python beside the code",
+                    "text": compiled_summary([f["key"] for f in comp]) + ". " + COMPILED_WORDS
+                    + (f" The newest list of every path and its sha256: {st['compiled_list']['path']}."
+                       if isinstance(st.get("compiled_list"), dict) and st["compiled_list"].get("path") else ""),
+                    "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
     if fs:
-        ident = hashlib.sha256("\n".join(sorted(f"{f['key']}|{f.get('sha256')}" for f in fs)).encode()).hexdigest()[:16]
-        changed = [f["key"] for f in fs if f.get("kind") == "changed"]
-        unknown = [f["key"] for f in fs if f.get("kind") != "changed"]
+        code_fs = [f for f in fs if f not in in_data]          # a link in a data folder has its own alert below
+        ident = hashlib.sha256("\n".join(sorted(f"{f['key']}|{f.get('sha256')}" for f in code_fs)).encode()).hexdigest()[:16]
+        changed = [f["key"] for f in code_fs if f.get("kind") in ("changed", "link")]    # a link is reported as changed
+        unknown = [f["key"] for f in code_fs if f.get("kind") not in ("changed", "link")]
+        high = [f for f in fs if f.get("kind") == "link" and f.get("high")]
+        if high:
+            out.append({"key": "code-integrity-link:" + hashlib.sha256("\n".join(sorted(
+                            f"{f['key']}|{f.get('sha256')}" for f in high)).encode()).hexdigest()[:16],
+                        "problem": True,
+                        "title": "HIGH: a symbolic link or a second name of a code file in the installation's folders",
+                        "text": ("; ".join(link_text(f) for f in high[:5]) + (f" and {len(high) - 5} more" if len(high) > 5 else "")
+                                 + ". Code read through such a link or name can be changed from where it leads, and "
+                                 "Looking Glass will not start again while it is there. Move it aside (Settings → Code "
+                                 "check gives the command), put the release's file back and start Looking Glass; then "
+                                 "check the installation with deploy/verify_install.py --fetch."),
+                        "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
+        high_code = [f for f in fs if f.get("kind") != "link" and f.get("high")]
+        if high_code:
+            out.append({"key": "code-integrity-high:" + hashlib.sha256("\n".join(sorted(
+                            f"{f['key']}|{f.get('sha256')}" for f in high_code)).encode()).hexdigest()[:16],
+                        "problem": True,
+                        "title": "HIGH: code the release does not ship, where Python imports or the web server serves",
+                        "text": ("; ".join(f"{f['key']} ({f.get('why') or 'code'})" for f in high_code[:5])
+                                 + (f" and {len(high_code) - 5} more" if len(high_code) > 5 else "")
+                                 + ". Python looks for modules in the code folders first and the web server serves "
+                                 "static/, so such a file can run as Looking Glass. Move it to quarantine (Settings → "
+                                 "Code check gives the command); then check the installation with "
+                                 "deploy/verify_install.py --fetch."),
+                        "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
+        if in_data:
+            out.append({"key": "code-integrity-data-link:" + hashlib.sha256("\n".join(sorted(
+                            f"{f['key']}|{f.get('sha256')}" for f in in_data)).encode()).hexdigest()[:16],
+                        "problem": True,
+                        "title": "A symbolic link in a data folder of the installation",
+                        "text": ("; ".join(link_text(f) for f in in_data[:5])
+                                 + (f" and {len(in_data) - 5} more" if len(in_data) > 5 else "")
+                                 + ". Looking Glass makes no link there (a certificate link to /etc/letsencrypt in data/tls "
+                                 "is the one kind it accepts) and starts as usual. Look at who made it; if it is not "
+                                 "yours, move it aside (Settings → Code check gives the command)."),
+                        "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
 
         def names(xs):
             return ", ".join(xs[:5]) + (f" and {len(xs) - 5} more" if len(xs) > 5 else "")
         bits = ([f"changed: {names(changed)}"] if changed else []) + ([f"not in the release: {names(unknown)}"] if unknown else [])
-        waiting = sum(1 for f in fs if ((st.get("decided") or {}).get(f["key"]) or {}).get("sha256") == f.get("sha256"))
+        waiting = sum(1 for f in code_fs if ((st.get("decided") or {}).get(f["key"]) or {}).get("sha256") == f.get("sha256"))
         if waiting:
             bits.append(f"{waiting} marked not ours wait{'s' if waiting == 1 else ''} to be moved on the server (the "
                         "command is in Settings → Code check)")
-        out.append({"key": f"code-integrity:{ident}", "problem": True,
-                    "title": f"{len(fs)} code file{'s' if len(fs) != 1 else ''} not as the release shipped them",
-                    "text": ("the daily code check found " + "; ".join(bits) + ". In Settings → Code check, keep each as "
-                             "yours (with your password) or move it to quarantine; then check the installation against "
-                             "the signed release (deploy/verify_install.py --fetch)."),
+        if code_fs:
+            out.append({"key": f"code-integrity:{ident}", "problem": True,
+                        "title": f"{len(code_fs)} code file{'s' if len(code_fs) != 1 else ''} not as the release shipped them",
+                        "text": ("the daily code check found " + "; ".join(bits) + ". In Settings → Code check, keep each "
+                                 "as yours (with your password) or move it to quarantine; then check the installation "
+                                 "against the signed release (deploy/verify_install.py --fetch)."),
+                        "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
+        hi = [x for x in out if x["key"].startswith("code-integrity-high:")]      # after the list of every file
+        out = [x for x in out if x not in hi] + hi
+    loc = st.get("local") if isinstance(st.get("local"), dict) else {}
+    bad = ([f"the record was refused ({loc['refused']})"] if loc.get("refused") else []) + list(loc.get("problems") or [])
+    if bad:
+        out.append({"key": "code-integrity-local:" + hashlib.sha256("\n".join(bad).encode()).hexdigest()[:16],
+                    "problem": True, "title": "The local region map record holds lines that were not accepted",
+                    "text": (f"{SF_LOCAL} in the platform's folder is written only by manage/fetch_world_boundaries.py and "
+                             "manage/region_aliases.py, for static/data/adm1/<name>.json. Not accepted: "
+                             + "; ".join(bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
+                             + ". Look at who changed it (Settings → Code check)."),
+                    "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
+    rec = _read_json(os.path.join(base, "data", "start_check.json")) or {}       # verify_install.record_start
+    try:
+        rat = float(rec.get("at") or 0)
+    except (TypeError, ValueError):
+        rat = 0
+    if rec.get("refused") and rat and (now or time.time()) - rat < 14 * 86400:
+        out.append({"key": f"code-integrity-start-refused:{int(rat)}", "problem": True,
+                    "title": "Looking Glass was stopped at its start by the code check",
+                    "text": (f"At {_when(rat)} the start check refused to start Looking Glass: "
+                             + "; ".join(str(x)[:300] for x in rec["refused"][:3])
+                             + ". It runs again now; check the installation with deploy/verify_install.py --fetch."),
+                    "at": rat, "link": "/settings#cardCode", "perms": ("settings",)})
+    no_lists = [str(x) for x in st.get("no_lists") or []]
+    if no_lists:
+        # a folder without the release's lists: said every day (a new key each day), so it is not missed
+        day = time.strftime("%Y-%m-%d", time.gmtime(at))
+        out.append({"key": f"code-integrity-no-lists:{day}:" + ",".join(sorted(no_lists)), "problem": True,
+                    "title": "The daily code check found no release lists: not checked",
+                    "text": (f"{' and '.join(sorted(no_lists))}: no release lists here (.release_files, "
+                             ".release_fingerprints), so its code files were not compared with any release. Every "
+                             "release ships these lists; install or update from a release (the guided installer or "
+                             "Settings → Update), then check the installation with deploy/verify_install.py --fetch."),
                     "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
     if st.get("problem"):
         out.append({"key": "code-integrity-refused:" + hashlib.sha256(str(st["problem"]).encode()).hexdigest()[:16],
@@ -247,6 +644,17 @@ def bell(base, now=None):
                     "text": f"{st['problem']}. Check the installation with deploy/verify_install.py --fetch.",
                     "at": at, "link": "/settings#cardCode", "perms": ("settings",)})
     return out
+
+
+def local_view(loc):
+    """The local region map record as Settings → Code check shows it: whether it is there, each file it accepted
+    (path, SHA-256, which tool, when) and everything it holds that was not accepted."""
+    loc = loc if isinstance(loc, dict) else {}
+    return {"present": bool(loc.get("present")), "refused": str(loc.get("refused") or ""),
+            "problems": [str(p) for p in loc.get("problems") or []], "lines": int(loc.get("lines") or 0),
+            "accepted": [{k: str(a.get(k) or "") for k in ("key", "sha256", "tool", "at", "release")}
+                         for a in loc.get("accepted") or [] if isinstance(a, dict)],
+            "name": SF_LOCAL}
 
 
 def quarantine_command(base, part, folder, rel):
@@ -262,8 +670,10 @@ def install(app, ctx):
     base, hp, audit = ctx["base_dir"], ctx["has_perm"], ctx["audit"]
     log = ctx.get("logger")
 
+    first = [FIRST_AFTER]
+
     def loop():
-        time.sleep(FIRST_AFTER)
+        time.sleep(first[0])
         while True:
             try:
                 check(base, audit)
@@ -273,6 +683,10 @@ def install(app, ctx):
             time.sleep(CHECK_EVERY)
 
     if ctx.get("serving"):
+        # at the start: the links only (no file is read; a few milliseconds). A link found makes the full check run
+        # now rather than after FIRST_AFTER, so its audit entry and the bell follow within seconds
+        if start_links(base, log):
+            first[0] = 0
         threading.Thread(target=loop, daemon=True, name="code-check").start()
 
     def me():
@@ -284,14 +698,33 @@ def install(app, ctx):
         for f in st.get("findings") or []:
             d = decided.get(f["key"]) if isinstance(decided.get(f["key"]), dict) else None
             d = d if d and d.get("sha256") == f["sha256"] else None      # a decision is for that exact content
-            fs.append({"key": f["key"], "kind": f["kind"], "kind_text": KIND_TEXT.get(f["kind"], f["kind"]),
+            kt = KIND_TEXT.get(f["kind"], f["kind"])
+            if f["kind"] == "link":
+                kt = ("HIGH: " if f.get("high") else "") + f"{kt} ({link_text(f)})"
+            elif is_shadowing(f):
+                kt = f"HIGH: {f.get('why') or 'compiled Python imported in place of a module'}; {kt}"
+            fs.append({"key": f["key"], "kind": f["kind"], "kind_text": kt, "high": bool(f.get("high")),
                        "sha256": f["sha256"], "expected": f.get("expected", ""), "former": bool(f.get("former")),
                        "first_seen": _when(f.get("first_seen")),
                        "decided": {"by": d.get("by", ""), "at": _when(d.get("at")), "command": d.get("command", "")} if d else None})
         return {"checked": bool(st.get("checked")), "why": st.get("why", ""), "problem": st.get("problem", ""),
                 "at": _when(st.get("at")), "parts": st.get("parts") or {}, "findings": fs,
-                "approved": len(approved(base)), "guide": GUIDE, "not_service": NOT_SERVICE,
+                "approved": len(approved(base)), "guide": GUIDE,
+                # what was kept as ours stays visible (the architect: approved must not mean invisible); who and when
+                # are in the audit log (code_integrity_approved)
+                "approved_list": [{"key": k, "sha256": v} for k, v in sorted(approved(base).items())], "not_service": NOT_SERVICE,
+                "local": local_view(st.get("local")),
+                "secrets": secrets_view(),
                 "every_hours": CHECK_EVERY // 3600}
+
+    def secrets_view():
+        """The pipeline's files that look like they hold a secret (pipeline_secrets.py), as the bell words them: the
+        bell's link leads here (the maintainer, 2026-12-02). File names and reasons only, never a file's content."""
+        try:
+            import pipeline_secrets
+            return [{"title": a["title"], "text": a["text"], "since": _when(a.get("at"))} for a in pipeline_secrets.bell(base)]
+        except Exception:                            # noqa: BLE001  (never break the card over this)
+            return []
 
     def guard(change=True):
         """None when the request may change something (the Settings permission, CSRF, a fresh session); else the
@@ -319,9 +752,34 @@ def install(app, ctx):
         if not hp("settings"):
             return jsonify(error=REFUSE), 403
         st = state(base)
-        if not st:                                    # never checked yet (just started): now
+        if not st or moved_since(st):                 # never checked yet (just started), or a marked file has left: now
             st = check(base, audit)
         return jsonify(**view(st))
+
+    def moved_since(st):
+        """True when a file marked "not ours" is no longer in its code folder (deploy/quarantine_run.py moved it): the
+        page then checks at once, so a moved file leaves the list without "Check now" (the maintainer, 2026-12-02:
+        "if they have moved they should clear"). Only folders this service sees; a file it cannot see is left alone."""
+        fl = dict(folders(base))
+        cc = None
+        for k, d in (st.get("decided") or {}).items():
+            part, _, rel = str(k).partition("/")
+            if fl.get(part) and rel and not os.path.lexists(os.path.join(fl[part], *rel.split("/"))):
+                return True
+            # the pipeline's files in shared mode (this service sees only shared/): its own check, published after the
+            # file was marked, no longer lists it (deploy/quarantine_run.py publishes it again after a move). A newer
+            # check that still lists it changes nothing (the architect, 2026-12-02)
+            if part == "database" and part not in fl and isinstance(d, dict):
+                if cc is None:
+                    try:
+                        pdir = pipeline_link.find_dir(base)
+                        cc = (pipeline_link.code_check(pdir) if pdir else None) or {}
+                    except Exception:                 # noqa: BLE001  (no pipeline here)
+                        cc = {}
+                if cc.get("checked") and float(cc.get("at") or 0) > float(d.get("at") or 0) \
+                        and not any(f.get("key") == k for f in cc.get("findings") or []):
+                    return True
+        return False
 
     @app.route("/api/admin/code-check/approve", methods=["POST"])
     def api_code_check_approve():
@@ -333,6 +791,13 @@ def install(app, ctx):
         f, st = the_finding(body)
         if not f:
             return jsonify(error="That file is no longer flagged, or it changed since this page was opened: look again.",
+                           **view(st)), 409
+        if f["kind"] == "link":                      # a link in a code folder is always reported: it cannot be kept
+            return jsonify(error=("A symbolic link in a code folder cannot be kept: Python, the templates and the web "
+                                  "server follow it. Move it to quarantine and put the file itself there."), **view(st)), 409
+        if f.get("high"):                            # code where Python imports or static/ serves: not kept
+            return jsonify(error=("Code the release does not ship, at the top of a code folder or under static/, cannot "
+                                  "be kept: Python imports it or the web server serves it. Move it to quarantine."),
                            **view(st)), 409
         import password_policy                       # the one password re-check
         bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
@@ -386,4 +851,101 @@ def install(app, ctx):
                   detail=(f"not ours, to be moved to quarantine, decided by {full}: {KIND_TEXT[f['kind']]}; sha256 "
                           f"{f['sha256']}; the administrator moves it on the server with: {cmd}"))
         return jsonify(ok=True, command=cmd, **view(state(base)))
+
+    @app.route("/api/admin/code-check/run", methods=["POST"])
+    def api_code_check_run():
+        """"Check now" (the maintainer, 2026-12-02: the list waited up to 24 hours): the same check as the daily one,
+        now. It reads the code folders and records what it finds (each new finding once in the audit log, as daily);
+        it changes no code, so it needs no password."""
+        bad = guard(change=True)
+        if bad:
+            return bad
+        return jsonify(ok=True, **view(check(base, audit)))
+
+    @app.route("/api/admin/code-check/quarantine-all", methods=["POST"])
+    def api_code_check_quarantine_all():
+        """"Move all added files to quarantine" (the maintainer, 2026-12-02: one click, one password): the same checks
+        as one file's, once; every flagged file the release does NOT ship (kind not "changed") is decided not ours,
+        each recorded and audited on its own. A changed release file stays one by one (its quarantine can stop the
+        service starting). The answer gives the one command list the administrator runs on the server."""
+        bad = guard(change=True)
+        if bad:
+            return bad
+        st = check(base, audit)
+        todo = [f for f in st.get("findings") or [] if f.get("kind") != "changed"]
+        if not todo:
+            return jsonify(error="No added file is flagged now: look again.", **view(st)), 409
+        import password_policy
+        bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
+                                                 f"Settings → Code check: wrong password (not ours: {len(todo)} added files)")
+        if bad:
+            return bad
+        u = me()
+        full = (ctx.get("people_name") or (lambda x: ""))(u) or people.person_label(u)   # never the sign-in name
+        fl = dict(folders(base))
+        if "database" not in fl:                    # shared mode: the service sees only shared/, the folder is still named
+            try:
+                pdir = pipeline_link.find_dir(base)
+                if pdir:
+                    fl["database"] = os.path.abspath(str(pdir))
+            except Exception:                       # noqa: BLE001  (no pipeline here)
+                pass
+        cmds = []
+        with _LOCK:
+            ap = approved(base)
+            st = state(base)
+            dec = st.get("decided") if isinstance(st.get("decided"), dict) else {}
+            for f in todo:
+                folder = fl.get(f["part"])
+                if not folder:
+                    continue
+                cmd = quarantine_command(base, f["part"], folder, f["rel"])
+                cmds.append(cmd)
+                ap.pop(f["key"], None)
+                dec[f["key"]] = {"sha256": f["sha256"], "kind": f["kind"], "by": full, "at": time.time(), "command": cmd}
+                audit.add("code_integrity_quarantine_decided", user=u, target=f["key"],
+                          detail=(f"not ours, to be moved to quarantine, decided by {full} (all added files at once): "
+                                  f"{KIND_TEXT[f['kind']]}; sha256 {f['sha256']}; the administrator moves it on the server with: {cmd}"))
+            _write_json(os.path.join(base, "data", APPROVED), ap)
+            st["decided"] = dec
+            _write_json(os.path.join(base, "data", STATE), st)
+        return jsonify(ok=True, count=len(cmds), command="\n".join(cmds), **view(state(base)))
+
+    @app.route("/api/admin/code-check/approve-all", methods=["POST"])
+    def api_code_check_approve_all():
+        """"Keep all changed files as ours" (the maintainer, 2026-12-02: 52 clicks were a nuisance; the architect: YES,
+        the confirm lists every file): the same checks as one file's, once. Only files the release ships that changed
+        and are not HIGH, at the SHA-256 measured inside this request (a file changed after the page showed it is not
+        kept blindly: it is kept at what it is now, and the page listed what it was). Each audited, plus one entry for
+        the batch. A later change flags the file again; an install clears every approval (deploy/update_run.py)."""
+        bad = guard(change=True)
+        if bad:
+            return bad
+        st = check(base, audit)
+        todo = [f for f in st.get("findings") or [] if f.get("kind") == "changed" and not f.get("high")]
+        want = {str(k): str(v) for k, v in ((reqjson.body() or {}).get("files") or {}).items()} \
+            if isinstance((reqjson.body() or {}).get("files"), dict) else None
+        if want is not None:                         # only what the dialog listed, at the SHA-256 it showed
+            todo = [f for f in todo if want.get(f["key"]) == f["sha256"]]
+        if not todo:
+            return jsonify(error="No changed file is waiting now (or each one changed since the list was shown): look again.",
+                           **view(st)), 409
+        import password_policy
+        bad = password_policy.check_own_password(ctx, "code_integrity_password_failed",
+                                                 f"Settings → Code check: wrong password (keep {len(todo)} changed files)")
+        if bad:
+            return bad
+        u = me()
+        full = (ctx.get("people_name") or (lambda x: ""))(u) or people.person_label(u)   # never the sign-in name
+        with _LOCK:
+            ap = approved(base)
+            for f in todo:
+                ap[f["key"]] = f["sha256"]
+            _write_json(os.path.join(base, "data", APPROVED), ap)
+        for f in todo:
+            audit.add("code_integrity_approved", user=u, target=f["key"],
+                      detail=f"kept as ours by {full} (all changed files at once): {KIND_TEXT[f['kind']]}; sha256 {f['sha256']}")
+        audit.add("code_integrity_approved_batch", user=u, target=f"{len(todo)} changed file(s)",
+                  detail=f"kept as ours by {full}, one decision: " + ", ".join(f["key"] for f in todo[:60]))
+        return jsonify(ok=True, count=len(todo), **view(check(base, audit)))
     return {"check": lambda now=None: check(base, audit, now), "scan": lambda: scan(base), "state": lambda: state(base)}

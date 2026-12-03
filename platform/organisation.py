@@ -15,9 +15,10 @@ import base64
 import json
 import os
 import re
+import reqjson
 import threading
 
-from flask import Response, g, jsonify, request
+from flask import Response, g, jsonify
 
 MAX_NAME = 120
 MAX_LOGO = 40 * 1024
@@ -116,7 +117,7 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         name = re.sub(r"\s+", " ", str(b.get("name") or "")).strip()
         if not name:
             return jsonify(error="Give the organisation's name."), 400

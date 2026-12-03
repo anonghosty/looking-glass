@@ -182,7 +182,7 @@
         if (choice !== "reject" && toV && !toV.check()) { m.textContent = "Choose the advisor who writes the advisory."; m.className = "fd-msg bad"; return; }
         add.disabled = only.disabled = aonly.disabled = rej.disabled = true;
         try {
-          const rr = await fetch(`/api/findings/${f.id}/review-decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          const rr = await fetch(`/api/findings/${encodeURIComponent(f.id)}/review-decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
             body: JSON.stringify({ choice, text: ta.value.trim(), to: choice !== "reject" && toV ? toV.value() : "" }) });
           const x = await rr.json().catch(() => ({}));
           if (!rr.ok) { m.textContent = x.error || `Not saved (HTTP ${rr.status})`; m.className = "fd-msg bad"; return; }

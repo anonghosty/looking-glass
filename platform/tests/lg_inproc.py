@@ -92,6 +92,11 @@ def platform_copy(prefix):
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != LIVE and os.path.realpath(p or ".") != os.path.realpath(LIVE)]
     sys.path.insert(0, plat)
     os.chdir(plat)
+    # the database, decided before app is imported (db_target.py): MONGO_HOST and MONGO_PORT not set gives the app the
+    # no-database address (lg_no_db_fast.NO_DB), never a default; a live port set explicitly is refused (exit 3)
+    import db_target
+    if db_target.mongo(need=False, base=LIVE) is None:
+        os.environ["MONGO_HOST"], os.environ["MONGO_PORT"] = "127.0.0.1", "1"
     return plat
 
 
@@ -141,7 +146,8 @@ SERVER_WRITES = (
     "data/asns.json", "data/cve_cache.json",                # asn-identify thread, cve-lookups thread
     "data/mgmt_baseline.json",                              # management.prewarm
     "data/code_integrity.json",                             # code_integrity's code-check loop
-    "data/report_map.json", "data/report_map_snapshot.json", "data/shadowserver_reports.json",
+    "data/code_check_lists/",                               # ...and its lists of compiled files (compiled-<sha256>.txt)
+    "data/report_map.json", "data/shadowserver_reports.json",
     "data/.report_map.lock",                                # report_map.ReportMap.loop
     "data/name_levels.done", "data/.malpedia_check.lock",   # name_levels_catchup, lookup_jobs' malpedia autocheck
     "data/.cve_check.lock",                                 # infection_kb._cve_loop (job_schedule.py: cve); 30 Nov: two
@@ -198,7 +204,9 @@ def accounts(A, auth, tmp, prefix, ua, roles):
     out = {}
     for name, a in acc.items():
         tok = sessions.create(name, "127.0.0.1", ua)
-        c = A.app.test_client(); c.set_cookie("lg_session", tok)
+        # the session cookie under both names the platform reads (auth.cookie_name): lg_session on plain HTTP,
+        # __Host-lg_session over HTTPS (a check that calls with base_url="https://...")
+        c = A.app.test_client(); c.set_cookie("lg_session", tok); c.set_cookie("__Host-lg_session", tok)
         out[a["role"]] = (c, sessions.s[auth._h(tok)]["csrf"])
     out["signed out"] = (A.app.test_client(), None)
     return out

@@ -349,6 +349,8 @@
     b.append(st, dl);
     for (const p of cp.problems || []) b.append(el("p", "au-vf bad", `${p.what}.`));
     for (const x of early) b.append(el("p", "au-vf bad", `${x.archive}: ${x.why}.`));
+    // what does not break the chain but should be looked at (an unsigned checkpoint...): the verifier's own words
+    for (const w of v.warnings || []) b.append(el("p", "au-vf warn", `Warning: ${typeof w === "string" ? w : (w && w.what) || ""}.`));
     for (const g of v.removal_gaps || []) {
       b.append(el("p", "au-vf bad", `Attention: ${g.days} days without any entry after ${g.after}. Real use writes more often: ask why, or whether entries were removed and the retention note's dates changed.`));
     }

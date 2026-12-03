@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The documentation names only what the code has. Four things a document may name, each checked against its source:
@@ -143,7 +143,7 @@ ok("the release's documents are found (beside the platform folder, or tools/rele
 if rr:
     # platform/docs holds the guides only in the development tree (tools/release_root beside it); on an installation the
     # release's docs are ../docs, and a platform/docs there is an older layout's leftover, never shipped (2026-11-26:
-    # lg-test's stale guides were read and named two labels the shipped docs no longer have)
+    # a test system's stale guides were read and named two labels the shipped docs no longer have)
     dev_tree = os.path.abspath(rr) == os.path.abspath(os.path.join(PF, "tools", "release_root"))
     docs = sorted(set(glob.glob(os.path.join(rr, "*.md")) + glob.glob(os.path.join(rr, "docs", "*.md"))
                       + (glob.glob(os.path.join(PF, "docs", "*.md")) if dev_tree else [])))

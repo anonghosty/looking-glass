@@ -560,26 +560,7 @@ Everything together stays under about 5 GB.
 
 ## 12. Troubleshooting
 
-| Problem | What to do |
-|---|---|
-| `shadowserver: command not found` | Run `./deploy.sh` in the project folder, then open a new terminal |
-| Tab completion doesn't work | Open a new terminal (completion loads at shell start) |
-| `Permission denied` running a script | `chmod +x *.sh bin/shadowserver` in this folder |
-| "Waiting for Ubuntu's automatic updates to finish" | A new computer updates itself after it starts and holds the package manager; `deploy.sh` (and the installer) wait and show their progress. After 10 minutes without progress you choose: wait longer, stop the update for now (it runs again later), or cancel. Never `systemctl stop unattended-upgrades`: with a stalled download it waits for ever |
-| `Another pipeline run is in progress` | A run is going: `shadowserver status` / `shadowserver logs -f`. Wait, or stop it with Ctrl-C in its terminal |
-| `check` shows `service mongod  inactive` | `sudo systemctl start mongod`; if it fails: `sudo tail -n 50 /var/log/mongodb/mongod.log` |
-| `mongodb connection ... Authentication failed` | `MONGO_USER`/`MONGO_PASSWORD` in `.env` don't match the MongoDB user. Fix `.env` or reset the password in `mongosh` |
-| `imap login FAIL` | Check `IMAP_*` in `.env`, the network/VPN, and that the mailbox password hasn't changed |
-| `E-mail step failed ... (continuing with files already on disk)` | Same as above; the rest of the run still worked |
-| `[LINK ...] FAILED ... HTTP 404/410` | Shadowserver links expire after a while. Run more often, or with a smaller `--days` |
-| `[UNZIP] FAILED ...` | Logged with the reason; that zip is retried next run |
-| Daily run didn't happen | Was WSL running at that time? (see [section 5](#5-scheduling-the-runs)). Check `shadowserver schedule` and `systemctl is-active cron`, then catch up with `shadowserver run --days N` |
-| A service is missing in MongoDB | `shadowserver check` lists service folders not yet loaded. Run `shadowserver run --stage load` |
-| A report file is never loaded | Its name doesn't match the report pattern ([section 10](#10-compatibility-with-the-original-scripts)) |
-| WSL runs out of memory | Lower `WORKERS` and/or `MONGO_CACHE_GB` + `MONGO_MEMORY_LIMIT` in `.env`, then `shadowserver deploy` |
-| `deploy` says `Ubuntu's 'mongodb' package is installed` | `sudo apt-get remove mongodb`, then deploy again (it conflicts with the official packages) |
-| Database empty after reinstalling | `shadowserver run --stage load` rebuilds it from `sorting_backup/` |
-
+Every problem and its fix, the pipeline's included, is on one page: [Troubleshooting](../docs/TROUBLESHOOTING.md).
 For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-DD.log`.
 
 ---

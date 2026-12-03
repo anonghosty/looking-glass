@@ -19,8 +19,11 @@ from pathlib import Path
 VALID = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
 # The pipeline's own bookkeeping collections: files_<report> (the files loaded) and discovered_fields_<report> (the
 # columns seen). A report named like them would be loaded on top of them and mistaken for them (external review,
-# 2026-11-11), so such a name is refused too. No Shadowserver report is named like that.
-RESERVED = ("files_", "discovered_fields_")
+# 2026-11-11), so such a name is refused too. No Shadowserver report is named like that. lg_* is the prefix of every
+# other collection Looking Glass keeps beside the reports (lg_load_stamps, the load stamps; lg_write_probe, the
+# installer's write check): refused as a report name too (2026-11-30). MongoDB's own system.* cannot pass VALID (no
+# dot). tests/test_reserved_names.py checks that every collection name the pipeline and the platform write is covered.
+RESERVED = ("files_", "discovered_fields_", "lg_")
 FOLDER = "report-names"
 
 

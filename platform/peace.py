@@ -7,6 +7,8 @@ Overview, and no findings notification comes in. Only an account whose role can 
 only for itself; every change is in the audit log.
 
 Kept in data/peace_of_mind.json (user -> {on, at}; run-time data, owner-only file, never shipped).
+The switch is checked and made under findings.HANDOVER_LOCK, the lock every findings write that names a person holds
+from its own check to its write, so a hand-over and the switch never cross.
 API: GET /api/peace · POST /api/peace {on: true|false}. Installed from app.py.
 """
 import json
@@ -15,7 +17,9 @@ import threading
 import time
 
 import auth
-from flask import g, jsonify, request
+import findings
+import reqjson
+from flask import g, jsonify
 import filesig  # noqa: E402
 
 
@@ -43,7 +47,9 @@ class Peace:
         return bool((self._load().get(user) or {}).get("on"))
 
     def set(self, user, on):
-        with self.lock:
+        """Switch it; under findings.HANDOVER_LOCK (the lock of every findings write that names a person and of
+        held_by), then this file's own lock."""
+        with findings.HANDOVER_LOCK, self.lock:
             d = dict(self._load())
             if on:
                 d[user] = {"on": True, "at": round(time.time(), 3)}
@@ -89,10 +95,26 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         if not isinstance(b.get("on"), bool):
             return jsonify(error="on: true or false."), 400
-        peace.set(user, b["on"])
+        # the check and the switch under the one lock every findings write that names a person takes
+        # (findings.HANDOVER_LOCK): a hand-over to this administrator is either written first (and then counted here)
+        # or refused by its own check under the lock once Peace of mind is on (findings.Findings._still_there)
+        with findings.HANDOVER_LOCK:
+            held = list(ctx.get("held_by", lambda u: [])(user)) if b["on"] else []
+            if not held:
+                peace.set(user, b["on"])
+        if held:
+            # "Refuse until handed on" (the user, 2026-12-01): an administrator holding open findings stays in the work
+            # until each is handed on; named by number and title, never an id
+            shown = "; ".join(f"#{n} {t}" for n, t in held[:10]) + (f" and {len(held) - 10} more" if len(held) > 10 else "")
+            ctx["audit"].add("peace_refused", user=user, target=user,
+                             detail=f"{len(held)} open finding(s) waiting on them: {shown}"[:400])
+            return jsonify(error=(f"Peace of mind was not switched on: {len(held)} open finding"
+                                  f"{'s are' if len(held) != 1 else ' is'} waiting on you ({shown}). Hand "
+                                  f"{'them' if len(held) != 1 else 'it'} on first (Findings), then switch it on."),
+                           held=[{"number": n, "title": t} for n, t in held]), 409
         ctx["audit"].add("peace_of_mind", user=user, target=user, detail="on: admin, audit and Settings only" if b["on"] else "off")
         return jsonify(ok=True, on=b["on"])
 

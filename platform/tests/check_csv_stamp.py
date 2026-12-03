@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every downloaded CSV says who downloaded it and when (insider.stamp_csv / stamp_zip and the download seal,
@@ -58,7 +58,8 @@ ok("every other cell as it was (commas, quotes and a line break in a cell too)",
 ok("the line endings kept (\\r\\n)", out.count("\r\n") >= 3 and "\n" not in out.replace("\r\n", ""), repr(out[:60]))
 ok("the person's code, never the sign-in name", f"({SIGNIN})" not in out and f",{SIGNIN}," not in out and PC in out)
 bom = I.stamp_csv("﻿a,b\n1,2\n".encode(), "x", "t").decode()
-ok("a byte-order mark stays first", bom.startswith("﻿a,b,Downloaded by,Downloaded at\n1,2,x,t"), repr(bom))
+ok("a byte-order mark stays first, then the quoted first field (every field quoted)", bom.startswith('﻿"a",')
+   and rows_of(bom) == [["a", "b", "Downloaded by", "Downloaded at"], ["1", "2", "x", "t"]], repr(bom))
 ok("a file stamped already is left as it is", I.stamp_csv(out.encode(), "z", "t").decode() == out)
 q = b"Quarter,2026Q4\nDownloaded,Grace (p-0123),2026-11-20 10:00 UTC\nx,y\n"
 ok("a quarterly CSV, stamped already under its first line, is left as it is", I.stamp_csv(q, "z", "t") == q)

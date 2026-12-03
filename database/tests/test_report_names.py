@@ -5,7 +5,6 @@ MongoDB collection (scan$x, system., too long, capitals) is quarantined at unpac
 again; the good reports beside it load as usual; one report that fails while loading no longer stops the others.
 Made-up data in temporary folders and a throwaway database that is dropped afterwards (the real database is not
 touched). Run: python3 tests/test_report_names.py"""
-import argparse
 import dataclasses
 import os
 import shutil
@@ -129,65 +128,128 @@ class Folders(unittest.TestCase):
         self.assertFalse(any(p.name.startswith("scan$") for p in self.srt.iterdir()))
 
 
-def _may_create_db(mongo):
+def _may_create_db(mongo, factory=None):
+    """The client when its account may create and drop any database, asked of the server (connectionStatus with its
+    privileges, a read): nothing is written to find out. factory: a stand-in for sp.mongo_client (tests)."""
     try:
-        c = sp.mongo_client(mongo, serverSelectionTimeoutMS=4000)
-        c["lg_write_probe"]["probe"].insert_one({"probe": 1})
-        c.drop_database("lg_write_probe")
-        return c
+        c = (factory or sp.mongo_client)(mongo, serverSelectionTimeoutMS=4000)
+        info = c.admin.command("connectionStatus", showPrivileges=True).get("authInfo") or {}
+        if not info.get("authenticatedUsers"):      # signed in as nobody: only a server without access control allows it
+            sec = (c.admin.command("getCmdLineOpts").get("parsed") or {}).get("security") or {}
+            return c if sec.get("authorization") != "enabled" and not sec.get("keyFile") else None
+        for p in info.get("authenticatedUserPrivileges") or []:
+            r = p.get("resource") or {}
+            if (r.get("anyResource") or (r.get("db") == "" and r.get("collection") == "")) \
+                    and {"insert", "dropDatabase"} <= set(p.get("actions") or ()):
+                return c
+        c.close()
+        return None
     except Exception:              # noqa: BLE001
         return None
 
 
-def throwaway_db():
-    """The real .env's MongoDB, with a database of its own (dropped afterwards). The pipeline's own account may only
-    write its database, so an administrator account is looked for: the file named by LG_MONGO_ADMIN_FILE (the
-    platform's tests/run_admin_db_tests.sh hands it over), /etc/looking-glass/mongo-admin.env when sudo works without a
-    password, or a copy left in .env.before-pipeline-account (older set-ups).
-    (None, None) when no account may create a database, or MongoDB is not reachable."""
-    try:
-        s = sp.load_settings(argparse.Namespace(env_file=os.path.join(HERE, ".env"), workers=2, days=None))
-    except Exception:              # noqa: BLE001
-        return None, None
-    c = _may_create_db(s.mongo)
-    if c:
-        return s, c
-    texts = []
-    given = os.environ.get("LG_MONGO_ADMIN_FILE")
-    if given and os.path.isfile(given):
-        texts.append(open(given, encoding="utf-8").read())
-    try:
-        import subprocess
-        r = subprocess.run(["sudo", "-n", "cat", "/etc/looking-glass/mongo-admin.env"], capture_output=True, text=True, timeout=10)
-        if r.returncode == 0:
-            texts.append(r.stdout)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    kept = os.path.join(HERE, ".env.before-pipeline-account")
-    if os.path.isfile(kept):
-        texts.append(open(kept, encoding="utf-8").read())
-    for text in texts:
-        e = {}
-        for raw in text.splitlines():
+# ---- the throwaway MongoDB: ONLY the one given explicitly, LG_THROWAWAY_MONGO=host:port with its administrator in the
+# file LG_MONGO_ADMIN_FILE (the runners start it for these tests alone). Never the installation's own database, its
+# settings or its accounts, never a default port.
+SKIP_EXIT = 77        # nothing given: the database part cannot run here
+REFUSED_EXIT = 3      # a live port: refused (a failure, never a skip)
+# the ports that stand for a live service, refused unless LG_TEST_SYSTEM=1 (a machine that holds no live data). The one
+# source of this rule is the platform's tests/db_target.py (LIVE_PORTS, refusal()): keep the two in step. It is copied
+# here because the pipeline is installed without the platform beside it.
+LIVE_PORTS = (27017, 5000, 5001)
+ENV_FILES = tuple(os.path.normpath(os.path.join(HERE, *p)) for p in ((".env",), ("..", "platform", ".env")))
+
+
+class NotUsable(Exception):
+    """The throwaway cannot be used: code SKIP_EXIT (not given), REFUSED_EXIT (refused) or 1 (it failed)."""
+
+    def __init__(self, code, why):
+        super().__init__(why)
+        self.code, self.why = code, why
+
+
+def _read_env(path):
+    e = {}
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
             line = raw.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
                 v = v.strip()
                 e[k.strip()] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else v
-        if e.get("MONGO_USER"):
-            mongo = dict(s.mongo, username=e["MONGO_USER"], password=e.get("MONGO_PASSWORD", ""),
-                         authSource=e.get("MONGO_AUTH_SOURCE") or "admin")
-            c = _may_create_db(mongo)
-            if c:
-                return dataclasses.replace(s, mongo=mongo), c
-    return None, None
+    return e
+
+
+def installed_ports(files=ENV_FILES):
+    """The MONGO_PORT of every installed .env beside these tests (the pipeline's, the platform's)."""
+    out = set()
+    for f in files:
+        try:
+            p = _read_env(f).get("MONGO_PORT", "").strip()
+        except OSError:
+            continue
+        if p.isdigit():
+            out.add(int(p))
+    return out
+
+
+def throwaway_target(env=None, ports=None):
+    """The pymongo settings of the given throwaway, or NotUsable. env: the environment (default os.environ); ports:
+    the installed .env ports (default installed_ports())."""
+    env = os.environ if env is None else env
+    given = (env.get("LG_THROWAWAY_MONGO") or "").strip()
+    admin = (env.get("LG_MONGO_ADMIN_FILE") or "").strip()
+    if not given or not admin:
+        raise NotUsable(SKIP_EXIT, "SKIPPED the database part: no throwaway MongoDB given (set LG_THROWAWAY_MONGO=host:port "
+                                   "and LG_MONGO_ADMIN_FILE, its administrator's file); no other database is ever used")
+    host, sep, port = given.rpartition(":")
+    if not sep or not host or not port.isdigit():
+        raise NotUsable(REFUSED_EXIT, f"REFUSED: LG_THROWAWAY_MONGO {given!r} is not host:port")
+    port = int(port)
+    if env.get("LG_TEST_SYSTEM") != "1":
+        if port in LIVE_PORTS:
+            raise NotUsable(REFUSED_EXIT, f"REFUSED: the throwaway's port {port} is a live service's standard port "
+                                          "(set LG_TEST_SYSTEM=1 only on a machine that holds no live data)")
+        if port in (installed_ports() if ports is None else ports):
+            raise NotUsable(REFUSED_EXIT, f"REFUSED: the throwaway's port {port} is the port of an installed .env "
+                                          "(the installation's own database)")
+    try:
+        e = _read_env(admin)
+    except OSError as exc:
+        raise NotUsable(1, f"FAIL: LG_MONGO_ADMIN_FILE {admin} cannot be read ({type(exc).__name__})") from None
+    if not e.get("MONGO_USER"):
+        raise NotUsable(1, f"FAIL: LG_MONGO_ADMIN_FILE {admin} names no MONGO_USER")
+    return {"host": host, "port": port, "username": e["MONGO_USER"], "password": e.get("MONGO_PASSWORD", ""),
+            "authSource": e.get("MONGO_AUTH_SOURCE") or "admin"}
+
+
+def _settings(mongo):
+    base = Path(tempfile.mkdtemp(prefix="reportnames-settings-"))
+    return sp.Settings(env_file=base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
+                       imap_verify_tls=False, mongo=mongo, mongo_db="x", mongo_cache_gb=0.25, base_dir=base, workers=2,
+                       insert_chunk=500, download_threads=1, fetch_batch=5, days=1)
+
+
+def throwaway_db(env=None, ports=None, factory=None):
+    """(settings, client) on the given throwaway, whose account may create and drop a database; NotUsable otherwise.
+    A refused sign-in or no answer from the given throwaway is a failure (code 1), never a skip."""
+    mongo = throwaway_target(env, ports)
+    c = _may_create_db(mongo, factory)
+    if not c:
+        raise NotUsable(1, f"FAIL: the throwaway MongoDB {mongo['host']}:{mongo['port']} refused the sign-in, did not "
+                           "answer, or its account may not create a database")
+    return _settings(mongo), c
 
 
 class Loading(unittest.TestCase):
     def setUp(self):
-        self.s0, self.client = throwaway_db()
-        if not self.client:
-            self.skipTest("MongoDB not reachable, or no account here may create a throwaway database")
+        self.client = None
+        try:
+            self.s0, self.client = throwaway_db()
+        except NotUsable as n:
+            if n.code == SKIP_EXIT:
+                self.skipTest(n.why)
+            self.fail(n.why)                            # refused or failed: never a pass
         self.base = Path(tempfile.mkdtemp(prefix="reportnames-load-"))
         self.db = f"lg_test_reportnames_{uuid.uuid4().hex[:8]}"
         self.s = dataclasses.replace(self.s0, base_dir=self.base, mongo_db=self.db, workers=2)
@@ -227,4 +289,13 @@ class Loading(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    try:
+        throwaway_target()
+        _problem = None
+    except NotUsable as _n:
+        _problem = _n
+    _r = unittest.main(verbosity=2, exit=False).result
+    if _problem is not None:
+        print(_problem.why)
+        sys.exit(_problem.code if (_r.wasSuccessful() or _problem.code != SKIP_EXIT) else 1)
+    sys.exit(0 if _r.wasSuccessful() else 1)

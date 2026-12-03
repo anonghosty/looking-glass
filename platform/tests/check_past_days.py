@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The Executive 7-day baseline from compact past days gives exactly what the full days give. Read-only.
 
 management.py keeps each past day in a compact form (only the fields the Executive figures read) so a new filter's
@@ -72,6 +72,9 @@ try:
     print(f"\n{checks - len(fails)} of {checks} complete Executive answers identical (full day vs compact past day)")
     for f in fails[:10]:
         print("  DIFFERENT:", f)
+    if not checks:      # compared nothing: not a pass (with LG_NO_SKIP=1 the suite counts it as a failure)
+        print(f"SKIPPED: none of the {DAYS} days before the replay day has records on either platform, so nothing was compared")
+        sys.exit(77)
     sys.exit(1 if fails else 0)
 finally:
     os.chdir("/")

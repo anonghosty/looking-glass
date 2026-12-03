@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Statistics and filters of the services platform (publicly accessible / vulnerable services) against MongoDB. Read-only.
 Usage: tests/verify_svc_stats.py
 Every record is re-derived from the raw documents with this script's own code (not services.py), then the platform's
@@ -46,7 +46,9 @@ def api(path, params=None, timeout=300):
         return json.load(r), time.time() - t
 
 
-db = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+db = MongoClient(host=_DB[0], port=_DB[1],
                  username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
                  authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)[os.environ["MONGO_DB"]]
 

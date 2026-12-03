@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Offline name sources (offline_names.py, manage/fetch_offline_names.py) behind Malpedia, with small made-up fixtures
 in tests/fixtures/offline_names and no network at all (every outgoing connection is refused and counted):
   - the indexes: MISP Galaxy clusters (malpedia, botnet, tool) and ATT&CK malware / tools (no revoked, deprecated or
@@ -368,7 +368,7 @@ try:
     import subprocess
     sch = os.path.join(tmp, "my lg")
     os.makedirs(os.path.join(sch, "manage")); os.makedirs(os.path.join(sch, "bin"))
-    for f in ("offline_names.py", "attack_map.py", "filesig.py"):
+    for f in ("offline_names.py", "attack_map.py", "filesig.py", "reqjson.py"):   # attack_map imports reqjson (JSON bodies)
         shutil.copy(os.path.join(ROOT, f), os.path.join(sch, f))
     shutil.copy(os.path.join(ROOT, "manage", "fetch_offline_names.py"), os.path.join(sch, "manage", "fetch_offline_names.py"))
     crontxt = os.path.join(tmp, "cron.txt")

@@ -25,6 +25,24 @@ from urllib.parse import urlsplit
 
 from flask import abort, g, request
 
+import reqjson
+
+# The API routes that take a file or a form on purpose (multipart uploads), and the browser's own session-binding calls
+# (dbsc.py: the proof comes in a header). Every other change to /api/ with a body is JSON (security.install).
+# tests/check_request_bodies.py lists every POST route and checks this list against the routes that read files.
+FORM_ROUTES = ("/api/audit/trace",      # Trace a leak: the file found (insider.py reads the uploaded file)
+               "/api/dbsc/")             # DBSC start / refresh (dbsc.py)
+
+
+def form_route(path):
+    return path in FORM_ROUTES or any(e.endswith("/") and path.startswith(e) for e in FORM_ROUTES)
+
+
+def json_body_or_400():
+    """The JSON body (or None); a body the parser cannot read at all is a 400 (reqjson.parsed)."""
+    return reqjson.parsed()
+
+
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _HERE = os.path.dirname(os.path.abspath(__file__)) + os.sep
@@ -175,12 +193,19 @@ def install(app, logger=None):
             abort(403, description="Not available from your network. Contact the administrator.")
         if not any_host and _host_only(request.host) not in hosts and _host_only(request.host) not in _refreshed_names():
             abort(400, description="Unknown host name. Contact the administrator.")
+        has_body = bool(request.content_length) or "chunked" in (request.headers.get("Transfer-Encoding") or "").lower()
+        if request.method in SAFE_METHODS and request.is_json and has_body:
+            body = json_body_or_400()            # a body the parser cannot read: 400 here, on every method
+            if body is not None and not isinstance(body, dict):
+                abort(400, description="Send the data as a JSON object.")   # every method: routes read an object
         if request.method not in SAFE_METHODS:
             origin = request.headers.get("Origin")
             fetch_site = request.headers.get("Sec-Fetch-Site")
             if origin and origin != "null":
                 o = urlsplit(origin)
-                if (o.netloc or "").lower() != (request.host or "").lower():
+                # the same host AND the same scheme (request.scheme is the proxy's forwarded one with TRUST_PROXY=1,
+                # proxy_guard.py): a page on http:// is another origin than this site on https://, and the other way round
+                if (o.netloc or "").lower() != (request.host or "").lower() or (o.scheme or "").lower() != request.scheme:
                     abort(403, description="Cross-site requests are not accepted.")
             elif origin == "null" and fetch_site != "same-origin":
                 # browsers send Origin: null for some same-site forms (pages with a no-referrer policy); they then
@@ -194,11 +219,16 @@ def install(app, logger=None):
             # route and failed with a 500); the 64 KB limit still applies while it is read
             # every JSON type, application/<x>+json too: get_json parses those as well, and a [1] sent as
             # application/merge-patch+json reached the routes and failed with a 500 (review 2026-11-28)
-            if request.is_json and (request.content_length
-                                    or "chunked" in (request.headers.get("Transfer-Encoding") or "").lower()):
-                body = request.get_json(silent=True)
+            if request.is_json and has_body:
+                body = json_body_or_400()
                 if body is not None and not isinstance(body, dict):
                     abort(400, description="Send the data as a JSON object.")
+            # a change to the API with a body is JSON, apart from the few routes that take a file on purpose
+            # (FORM_ROUTES). Asked of the requests that carry the page's form token or the automation key, so a
+            # request without them still gets the route's own refusal (403) first.
+            elif (has_body and request.path.startswith("/api/") and not form_route(request.path)
+                  and (request.headers.get("X-CSRF-Token") is not None or request.headers.get("X-LG-Automation") is not None)):
+                abort(415, description="Send the data as JSON (Content-Type: application/json).")
 
     @app.after_request
     def _headers(resp):

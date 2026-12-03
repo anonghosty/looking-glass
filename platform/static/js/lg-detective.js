@@ -96,7 +96,7 @@
     cap.textContent = `Looking Glass is thinking: ${label || "looking through the reports"}…`;
     box.append(drawing(), cap);
     host.append(box);
-    // he is only seen once the page's own loading logo has gone (2026-11-15: on lg-test the whole act ran under it): the
+    // he is only seen once the page's own loading logo has gone (2026-11-15: on a test system the whole act ran under it): the
     // time he must walk counts from then, so the reader always sees him look before the bulb or the shrug
     const covered = () => !!document.querySelector("#lgTransition.on");
     let started = covered() ? null : Date.now();

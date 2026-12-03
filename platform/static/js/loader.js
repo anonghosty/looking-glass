@@ -15,6 +15,16 @@
   // which brings the viewer back to the same place afterwards
   const nativeFetch = window.fetch.bind(window);
   let leaving = false;
+  // the map's pinned events (app.js, "tm.pins:<account>") hold full detail: removed when the session ends (an API
+  // answer 401) and when the person logs out (any form posting to /logout), as well as on the login page (auth-card.js)
+  function dropPins() {
+    try { for (const k of Object.keys(localStorage)) if (k === "tm.pins" || k.startsWith("tm.pins:")) localStorage.removeItem(k); }
+    catch { /* private mode */ }
+  }
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    try { if (f && f.tagName === "FORM" && new URL(f.getAttribute("action") || "", location.href).pathname === "/logout") dropPins(); } catch { /* not a form address */ }
+  }, true);
   // Looking Glass could not be reached (r90: never the browser's own error text on a page): a READ (GET or HEAD) that
   // got no answer, or a gateway page instead of Looking Glass's answer (502, 503, 504 that is not JSON), is tried again
   // on its own after 2, 4, 8 and 15 s, saying so in plain words in a small line at the foot of the page (or through
@@ -111,6 +121,7 @@
     }
     if (r.status === 401 && !leaving) {
       leaving = true;
+      dropPins();
       location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
     }
     return r;
@@ -201,10 +212,22 @@
   const LABELS = { "/advisory/": "Opening the advisory", "/advisory": "Opening the advisory portal", "/findings": "Opening the findings",
     "/review/": "Opening the review", "/combinations": "Opening the combination search", "/management": "Opening the Executive portal",
     "/intel/": "Opening the analyst's selection", "/intelligence": "Opening Abused or Compromised", "/audit": "Opening the Audit portal", "/overview": "Opening the overview",
-    "/services": "Opening publicly accessible / vulnerable services", "/settings": "Opening settings",
-    "/definitions": "Opening definitions and intel", "/admin": "Opening administration", "/?intro": "Opening the overview", "/": "Opening reported network communications" };
-  const labelFor = (url) => LABELS[Object.keys(LABELS).find((k) => url.startsWith(k) && (k !== "/" || url === "/" || url.startsWith("/?") && !url.startsWith("/?intro")))] || "Opening";
-  let arrived = null, arriveTimer = null, ownedByWait = false, cameDrawn = 0;
+    "/publicly-accessible-services": "Opening publicly accessible / vulnerable services", "/services": "Opening publicly accessible / vulnerable services", "/network-communications": "Opening reported network communications", "/settings": "Opening settings",
+    "/definitions": "Opening definitions and intel", "/admin": "Opening administration", "/?intro": "Opening the overview", "/": "Opening the overview" };
+  const labelFor = (url) => LABELS[Object.keys(LABELS).find((k) => url.startsWith(k) && (k !== "/" || url === "/"))] || "Opening";
+  let arrived = null, arriveTimer = null, ownedByWait = false, cameDrawn = 0, fading = false;
+  // the black cover of a sign-in arrival (arrive-fade.js): faded away when the page is ready (soft), or taken away at
+  // once under the logo when the logo had to come (the logo then fades as on any other arrival)
+  function uncover(soft) {
+    const root = document.documentElement;
+    if (!root.classList.contains("lg-fadein")) { fading = false; return; }
+    if (!fading) return;
+    fading = false;
+    if (!soft) { root.classList.remove("lg-fadein", "lg-fadein-go"); return; }
+    if (document.getElementById("lgTransition")?.classList.contains("on")) { root.classList.remove("lg-fadein"); hide(); return; }
+    root.classList.add("lg-fadein-go");
+    setTimeout(() => root.classList.remove("lg-fadein", "lg-fadein-go"), 800);
+  }
   const pending = new Set();       // the cards still loading as the page opens (LGLoader.wait)
   window.LGLoader = {
     /** a card that loads when the page opens (2026-11-15: "any card loading with data uses the loading animation, so
@@ -244,6 +267,17 @@
       let text = null;
       try { text = sessionStorage.getItem("lg.arrive"); sessionStorage.removeItem("lg.arrive"); } catch { /* */ }
       if (!text) return;
+      if (text === "fade") {        // right after signing in: the page fades in from black (arrive-fade.js), no logo
+        const root = document.documentElement;
+        if (!root.classList.contains("lg-fadein")) return;          // no cover (motion off, or a page without it)
+        fading = true; arrived = Date.now();
+        // slow to be ready: the logo after ~1.5 s, as the fallback only (the architect, 2026-12-02), over the cover
+        arriveTimer = setTimeout(() => { if (fading) { show("Opening Looking Glass"); uncover(false); } }, 1500);
+        // ready once the page has loaded and every card it registered (LGLoader.wait) has its data
+        const go = () => setTimeout(() => window.LGLoader.ready(), 150);
+        if (document.readyState === "complete") go(); else addEventListener("load", go, { once: true });
+        return;
+      }
       cameDrawn = Date.now();       // the last page drew the logo: a busy() in the next moments carries it on
       // a page with its own loading line (st-loading, i-loading, lg-loading) shows that, with the searching logo: the
       // opening logo again on top of it would look like a second load
@@ -258,6 +292,10 @@
       if (arrived == null) return;
       if (pending.size) {                          // cards still loading: the logo stays until they are in
         Promise.allSettled([...pending]).then(() => window.LGLoader.ready());
+        return;
+      }
+      if (fading) {                                // after signing in: the page is ready, the black fades away
+        arrived = null; clearTimeout(arriveTimer); uncover(true);
         return;
       }
       const wait = calm() ? 0 : Math.max(0, 700 - (Date.now() - arrived));

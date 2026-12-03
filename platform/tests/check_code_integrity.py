@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Code integrity, layers 2 and 3 (r91). No database, no service: throwaway folders with made-up files only.
@@ -9,7 +9,8 @@ A. The fingerprints: deploy/stale_files.write_list() writes .release_fingerprint
    two other lists never name it; the release builder's secret scan finds nothing in it.
 B. deploy/verify_install.py: without --fetch it compares with the local list and says that this proves consistency
    only; CHANGED, NOT IN THE RELEASE and MISSING are named; files outside the code folders and this computer's own
-   files are left out; no list, a list that cannot be trusted and the working copy are "not checked" (exit 2).
+   files are left out; no list and a list that cannot be trusted are "not checked" (exit 2); the maintainer's working
+   copy is checked (tests/check_working_copy_checked.py covers its named paths).
    With --fetch (here a temporary git repository and an SSH signing key made by this check): a good signature by the
    expected key is required (a tag signed with another key, an unsigned or lightweight tag: exit 3, nothing
    compared), the list comes from the signed tag (a local list changed to hide a file does not hide it), the installed
@@ -22,7 +23,7 @@ C. code_integrity.py, the daily check: an unknown file is found once (one audit 
    backups/quarantine-<time>/, never deleting it; a folder it cannot change is refused with no partial copy); the
    service itself never moves, copies or deletes a code file (tested with every move failing as in the read-only
    sandbox); the next check records once that the file has gone; the
-   working copy is not checked; the database pipeline's folder is checked too; nothing is reachable by other roles,
+   working copy is checked too; the database pipeline's folder is checked too; nothing is reachable by other roles,
    signed out, or by external accounts.
 Run: .venv/bin/python tests/check_code_integrity.py   (LG_HELD_DIR=<folder> to read held page files)"""
 import importlib.util
@@ -152,7 +153,7 @@ try:
         root = os.path.join(W, name)
         shutil.rmtree(root, ignore_errors=True)
         shutil.copytree(rel_dir, root)
-        put(root, "tools/__pycache__/helper.cpython-312.pyc", "cache")      # this computer's own files: left out
+        # (compiled Python beside the code is HIGH: tests/check_compiled_python.py)
         put(root, "deploy/looking-glass.service", "unit")
         put(root, "app.log", "log")
         return root
@@ -188,7 +189,8 @@ try:
     wc = install("wc")
     os.makedirs(os.path.join(wc, "tools", "release_root"))
     code, text = run_vi(wc, "platform")
-    ok("the maintainer's working copy: not checked, exit 2", code == VI.NOT_CHECKED and "working copy" in text, text)
+    ok("the maintainer's working copy: checked like any installation (exit 0), its own paths named with their reason",
+       code == VI.OK and "working copy" in text and "not compared: tools/release_root/" in text, text)
 
     # ---- the signed release: a temporary repository, a key made here
     have_tools = shutil.which("git") and shutil.which("ssh-keygen")
@@ -276,7 +278,6 @@ try:
     os.makedirs(os.path.join(base, "deploy"), exist_ok=True)
     shutil.copy2(os.path.join(PLAT, "deploy", "stale_files.py"), os.path.join(base, "deploy", "stale_files.py"))
     SF.write_list(base, history=["tools/retired.py"])
-    put(base, "tools/__pycache__/x.cpython-312.pyc", "cache")
     os.makedirs(os.path.join(base, "data"), exist_ok=True)
     import auth  # noqa: E402
     import code_integrity as CI  # noqa: E402
@@ -390,7 +391,9 @@ try:
     src = open(CI.__file__, encoding="utf-8").read()
     posts = re.findall(r'@app\.route\("([^"]+)", methods=\["POST"\]\)\n    def (\w+)\(\):\n(.*?)\n\n', src, re.S)
     ok("every POST route of code_integrity.py goes through guard() (Settings permission, CSRF, fresh session)",
-       src.count('methods=["POST"]') == 2 and src.count("bad = guard(change=True)") == 2 and posts
+       # 5: keep, quarantine, quarantine-all (all added files at once), run ("Check now") and approve-all (all changed
+       # files at once), the maintainer 2026-12-02
+       src.count('methods=["POST"]') == 5 and src.count("bad = guard(change=True)") == 5 and posts
        and all("guard(change=True)" in body for _p, _f, body in posts) and 'ctx["csrf_ok"]()' in src and "fresh" in src)
     ok("the one password re-check is password_policy.check_own_password", "check_own_password" in src and "check_password_hash" not in src)
 
@@ -412,6 +415,42 @@ try:
     r5 = c.post("/api/admin/code-check/approve", json=dict(good, sha256="0" * 64), headers=HDR)
     ok("a SHA-256 that is not the file's now (it changed since the page was opened): refused (409)", r5.status_code == 409)
     ok("not JSON: refused", c.post("/api/admin/code-check/approve", data="key=x", headers=HDR).status_code == 403)
+    # "Keep all changed files as ours" (the maintainer and the architect, 2026-12-02): only the release's own files that
+    # changed and are not HIGH, each at the SHA-256 the page listed and the check inside the request measured
+    st_ = api["check"]()
+    ch = [f for f in st_["findings"] if f["kind"] == "changed" and not f.get("high")]
+    ok("keep all: the test folder has changed release files to keep", len(ch) >= 1, [f["key"] for f in st_["findings"]])
+    TH.failures.clear(); AUDIT.clear()
+    listed_ = {f["key"]: f["sha256"] for f in ch}
+    r = c.post("/api/admin/code-check/approve-all", json={"password": "not-it", "files": listed_}, headers=HDR)
+    ok("keep all, wrong password: refused, counted, nothing kept", r.status_code == 403 and TH.failures == ["ada.admin"]
+       and not os.path.exists(os.path.join(base, "data", CI.APPROVED)), r.status_code)
+    stale_key = ch[0]["key"] if len(ch) > 1 else None             # one listed with a SHA-256 it no longer has
+    sent = dict(listed_, **({stale_key: "0" * 64} if stale_key else {}), **{"platform/tools/evil.py": SF.sha256_of(evil)})
+    AUDIT.clear()
+    r = c.post("/api/admin/code-check/approve-all", json={"password": PASSWORD, "files": sent}, headers=HDR)
+    apr_ = json.load(open(os.path.join(base, "data", CI.APPROVED))) if os.path.exists(os.path.join(base, "data", CI.APPROVED)) else {}
+    want_ = {k: v for k, v in listed_.items() if k != stale_key}
+    ok("keep all: exactly the changed, non-HIGH files at their listed SHA-256; an added file and one changed since the list "
+       "are not kept", r.status_code == 200 and apr_ == want_ and "platform/tools/evil.py" not in apr_
+       and any(f["key"] == "platform/tools/evil.py" for f in (r.json or {}).get("findings") or []), (r.status_code, apr_))
+    ok("…each file audited, and one entry for the batch", [a[0] for a in AUDIT].count("code_integrity_approved") == len(want_)
+       and [a[0] for a in AUDIT].count("code_integrity_approved_batch") == 1, [a[0] for a in AUDIT])
+    ok("…what was kept stays visible on the card (approved_list)",
+       {a["key"] for a in (r.json or {}).get("approved_list") or []} == set(want_), (r.json or {}).get("approved_list"))
+    # a new release installed (its fingerprint list changed): every approval ends at the next check, one audit line
+    if os.path.exists(os.path.join(base, ".release_fingerprints")):
+        st_ = CI.state(base); st_["release_fp"] = "0" * 64; CI._write_json(os.path.join(base, "data", CI.STATE), st_)
+        AUDIT.clear()
+        api["check"]()
+        ok("a new release installed: every approval cleared at the next check, one audit line",
+           CI.approved(base) == {} and [a[0] for a in AUDIT].count("code_integrity_approvals_cleared") == 1, (CI.approved(base), AUDIT))
+        AUDIT.clear(); api["check"]()
+        ok("…and not again at the check after", "code_integrity_approvals_cleared" not in [a[0] for a in AUDIT], AUDIT)
+    else:
+        ok("the test folder has a release fingerprint list", False)
+    if os.path.exists(os.path.join(base, "data", CI.APPROVED)):
+        os.remove(os.path.join(base, "data", CI.APPROVED))         # the single-file steps below start with none kept
     AUDIT.clear()
     r = c.post("/api/admin/code-check/approve", json=good, headers=HDR)
     apr = json.load(open(os.path.join(base, "data", CI.APPROVED)))
@@ -474,12 +513,57 @@ try:
        code_q == VI.OK and not os.path.exists(drop) and moved and open(moved).read() == "alert('made up')\n"
        and sha in open(os.path.join(base, "backups", qd[0], "moved.log")).read(), out_lines)
     AUDIT.clear()
+    # a moved file clears on its own (the maintainer, 2026-12-02: "if they have moved they should clear"): opening the
+    # page notices the marked file has left and checks at once, no "Check now"
+    v = c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+    st = CI.state(base)
+    ok("opening the page after the move: no longer a finding, the decision dropped, its leaving recorded once "
+       "(code_integrity_removed), without Check now",
+       v.status_code == 200 and not any(f["key"] == "platform/static/js/drop.js" for f in (v.json or {}).get("findings") or [])
+       and "platform/static/js/drop.js" not in (st.get("decided") or {})
+       and [a[0] for a in AUDIT] == ["code_integrity_removed"], (v.status_code, AUDIT, st.get("decided")))
+    v = c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+    ok("...opening it again checks nothing more (no marked file left)", [a[0] for a in AUDIT] == ["code_integrity_removed"], AUDIT)
     st = api["check"]()
-    ok("the next check: no longer a finding, the decision dropped, its leaving recorded once (code_integrity_removed)",
-       not any(f["key"] == "platform/static/js/drop.js" for f in st["findings"]) and "platform/static/js/drop.js" not in st["decided"]
-       and [a[0] for a in AUDIT] == ["code_integrity_removed"], (AUDIT, st.get("decided")))
     api["check"]()
     ok("...and not recorded again", [a[0] for a in AUDIT] == ["code_integrity_removed"])
+    # the pipeline's files in shared mode (the service sees only shared/; the architect, 2026-12-02): a marked file
+    # clears when the pipeline's own check, published AFTER the decision, no longer lists it; a newer check that still
+    # lists it changes nothing and runs no check on each read of the page
+    import time as _t
+    PL = CI.pipeline_link
+    saved = (PL.find_dir, PL.code_check, PL.shared_mode, CI.check)
+    dkey, dsha = "database/__pycache__/made_up.cpython-314.pyc", "ab" * 32
+    dfind = {"key": dkey, "part": "database", "rel": "__pycache__/made_up.cpython-314.pyc", "kind": "unknown", "sha256": dsha,
+             "expected": "", "former": False, "high": True, "why": "compiled Python beside the code", "compiled": True}
+    shared = {"checked": True, "at": _t.time() - 100, "files": 1, "findings": [dfind]}
+    runs = [0]
+    try:
+        PL.find_dir = lambda b: os.path.join(W, "no-such-pipeline")
+        PL.shared_mode = lambda p: True
+        PL.code_check = lambda p: dict(shared, findings=[dict(f) for f in shared["findings"]])
+        st = api["check"]()
+        st["decided"] = {dkey: {"sha256": dsha, "kind": "unknown", "by": "Ada Admin", "at": _t.time() - 50, "command": "x"}}
+        CI._write_json(os.path.join(base, "data", CI.STATE), st)
+        real_check = saved[3]
+        CI.check = lambda b, a, now=None: (runs.__setitem__(0, runs[0] + 1), real_check(b, a, now))[1]
+        AUDIT.clear()
+        shared["at"] = _t.time()                     # a NEWER pipeline check that still lists the file
+        c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+        ok("pipeline file: a newer pipeline check that still lists it: the mark stays, no check runs on reading the page",
+           runs[0] == 0 and dkey in (CI.state(base).get("decided") or {}), (runs[0], AUDIT))
+        shared["findings"] = []                      # the pipeline published again after the move: no longer listed
+        shared["at"] = _t.time() + 1
+        v = c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+        ok("pipeline file: the newer check no longer lists it: cleared on opening the page, its leaving audited once",
+           runs[0] == 1 and dkey not in (CI.state(base).get("decided") or {})
+           and not any(f["key"] == dkey for f in (v.json or {}).get("findings") or [])
+           and [a[0] for a in AUDIT].count("code_integrity_removed") == 1, (runs[0], AUDIT))
+        c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+        ok("...a second read runs no check and records nothing again", runs[0] == 1
+           and [a[0] for a in AUDIT].count("code_integrity_removed") == 1, (runs[0], AUDIT))
+    finally:
+        PL.find_dir, PL.code_check, PL.shared_mode, CI.check = saved
     ok("--quarantine refuses a path outside the code folders, '..', a link, or a missing file (nothing moved)",
        all(VI.quarantine(base, "platform", p, out=lambda *_: None) == VI.NOT_CHECKED
            for p in ("data/issues.json", "../x.py", "tools/none.py", "/etc/passwd")))
@@ -502,7 +586,11 @@ try:
     os.symlink(os.path.join(W, "outside.py"), link)
     open(os.path.join(W, "outside.py"), "w").write("outside\n")
     st = api["check"]()
-    ok("a symbolic link is never followed, flagged or moved", not any("link.py" in f["key"] for f in st["findings"]) and os.path.islink(link))
+    lk = [f for f in st["findings"] if f["key"] == "platform/tools/link.py"]
+    ok("a symbolic link is reported as changed (kind link, never followed: its SHA-256 is of what it points to), not "
+       "moved (tests/check_code_links.py checks every place)",
+       len(lk) == 1 and lk[0]["kind"] == "link" and lk[0]["sha256"] != SF.sha256_of(os.path.join(W, "outside.py"))
+       and os.path.islink(link), st["findings"])
     os.remove(link)
 
     print("\n  the database pipeline's folder, the working copy, lists that cannot be trusted")
@@ -520,8 +608,8 @@ try:
     os.makedirs(os.path.join(base, "tools", "release_root"))
     AUDIT.clear()
     st = api["check"]()
-    ok("the maintainer's working copy (tools/release_root): 'not checked', no finding, nothing audited, no bell item",
-       not st["checked"] and "working copy" in st["why"] and not st["findings"] and not AUDIT and not bell("admin"), st)
+    ok("the maintainer's working copy (tools/release_root): checked all the same, the pipeline's added file still found",
+       st["checked"] and any(f["key"] == "database/bin/extra" for f in st["findings"]), st)
     os.rmdir(os.path.join(base, "tools", "release_root"))
     with open(os.path.join(base, SF.FINGERPRINTS_NAME), "a", encoding="utf-8") as fh:
         fh.write("0" * 64 + "  tools/evil.py\n")
@@ -532,12 +620,14 @@ try:
     os.remove(os.path.join(base, SF.FINGERPRINTS_NAME))
     st = api["check"]()
     ok("no fingerprint list (a release before r91): the platform part not checked, said why",
-       not st["parts"]["platform"]["checked"] and "older than r91" in st["parts"]["platform"]["why"])
+       not st["parts"]["platform"]["checked"] and "no release lists" in st["parts"]["platform"]["why"])
 
     print("\n  registered, labelled, on the page")
     import audit_portal  # noqa: E402
     evs = ("code_integrity_finding", "code_integrity_approved", "code_integrity_quarantine_decided", "code_integrity_removed",
-           "code_integrity_password_failed")
+           "code_integrity_password_failed", "code_integrity_local_accepted", "code_integrity_local_ignored",
+           "code_integrity_compiled", "code_integrity_approved_batch", "code_integrity_approval_dropped",
+           "code_integrity_approvals_cleared")
     ok("every audit event has a readable name and a tab in the Audit portal",
        all(e in audit_portal.LABEL and e in audit_portal.TAB_OF for e in evs) and set(re.findall(r'"(code_integrity_\w+)"', src)) <= set(evs))
     fsrc = open(os.path.join(PLAT, "features.py"), encoding="utf-8").read()

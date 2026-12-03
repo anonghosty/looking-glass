@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Give Looking Glass a read-only MongoDB account instead of the administrator account (docs/SECURITY.md).
 
 Run it yourself on the server; it uses the administrator account currently in .env once:
   1. creates the user `lookingglass_ro` with only the `read` role on MONGO_DB (or resets its password),
      with a new random 32-character password;
   2. checks that the new account can read and cannot write;
-  3. keeps a copy of .env as .env.before-readonly (mode 600) and puts the new account into .env;
+  3. keeps a copy of .env as env_backups/.env.before-readonly (folder 700, file 600) and puts the new account into .env;
   4. when the database pipeline is next to the platform: moves the administrator account from that copy to
      /etc/looking-glass/mongo-admin.env, readable only by root (its store_mongo_admin.sh, with sudo), and removes the
      copy. Otherwise (or with --keep-copy) the copy stays: move it off the server.
@@ -23,11 +23,11 @@ Usage: .venv/bin/python deploy/create_readonly_db_user.py [--print] [--keep-copy
 import os
 import re
 import secrets
-import shutil
 import sys
 
 from dotenv import dotenv_values
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_connect  # noqa: E402  (where the database is; TLS for one on another computer)
 from pymongo import MongoClient
 from pymongo.errors import OperationFailure
@@ -84,8 +84,9 @@ try:
 except OperationFailure:
     print("Write check: refused, as it should be.")
 
-shutil.copy2(ENV_PATH, ENV_PATH + ".before-readonly")
-os.chmod(ENV_PATH + ".before-readonly", 0o600)
+# the copy holds the administrator account: env_backups/ (folder 700, file 600), hidden from the web service
+import env_backups  # noqa: E402  (deploy/env_backups.py)
+COPY = env_backups.keep_copy(ENV_PATH, ".env.before-readonly")
 text = open(ENV_PATH, encoding="utf-8").read()
 for k, v in (("MONGO_USER", NEW_USER), ("MONGO_PASSWORD", pw), ("MONGO_AUTH_SOURCE", DB)):
     if re.search(rf"^{k}=.*$", text, flags=re.M):
@@ -102,7 +103,8 @@ store = next((p for p in (os.path.join(ROOT, "..", d, "store_mongo_admin.sh") fo
               if os.path.isfile(p)), None)
 if store and "--keep-copy" not in sys.argv[1:]:
     import subprocess
-    if subprocess.run([store, ENV_PATH + ".before-readonly"]).returncode == 0:
+    if subprocess.run([store, COPY]).returncode == 0:
         sys.exit(0)
-print("The old copy .env.before-readonly holds the administrator password. Move it off this server, or where only root")
-print("can read it (database/store_mongo_admin.sh .../platform/.env.before-readonly), once everything works.")
+print("The old copy env_backups/.env.before-readonly holds the administrator password. Move it off this server, or where")
+print("only root can read it (database/store_mongo_admin.sh .../platform/env_backups/.env.before-readonly), once "
+      "everything works.")

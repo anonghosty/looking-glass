@@ -51,7 +51,9 @@ start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
 end = start + timedelta(days=1)
 at = (start + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
 
-client = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = MongoClient(host=_DB[0], port=_DB[1],
                      username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
                      authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)
 db = client[os.environ["MONGO_DB"]]
@@ -114,4 +116,7 @@ print(f"\n/api/stats total (shown as 'Events yesterday'): {stats['total']:,}  "
       f"{'matches' if stats['total'] == total_mongo else 'DIFFERS from'} MongoDB")
 print(f"critical {stats['critical']:,} · source hosts {stats['unique_src_ip']:,} · reports {stats['unique_sources']} · "
       f"cross-report hosts {stats['multi_source_hosts']:,}")
+if not bad and total_mongo == total_app == stats["total"] == 0:   # 0 = 0 compared nothing: not a pass
+    print(f"SKIPPED: no records on {day} in MongoDB or on the platform, so nothing was compared")
+    sys.exit(77)
 sys.exit(1 if bad or stats["total"] != total_mongo else 0)

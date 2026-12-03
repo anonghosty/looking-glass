@@ -17,6 +17,9 @@ For every region on every map this script adds:
 
 Needs the iso-codes package (/usr/share/iso-codes/json/iso_3166-2.json). fetch_world_boundaries.py runs it after downloading.
 Usage: python3 manage/region_aliases.py [ISO2 ...]   prints, per country, ISO subdivisions that matched no region.
+The region maps are checked by the daily code check like the code. After rewriting maps in the platform's own
+static/data/adm1, this records the SHA-256 of each in <platform>/.local_fingerprints and in the audit log
+(deploy/stale_files.py, record_tool_run), so the check accepts them; Settings → Code check lists them.
 """
 import difflib
 import json
@@ -278,12 +281,29 @@ def process(path, all_iso):
     return cc, len(d["regions"]), len(top), missing, sorted(set(clash))
 
 
+def record_rebuilt(names, tool="region_aliases"):
+    """After rewriting: the SHA-256 of each map (file names in D) into the platform's local record (.local_fingerprints,
+    deploy/stale_files.py), so the daily code check accepts them, and into the audit log. Only when D is the platform's
+    own static/data/adm1. Returns the number of files newly recorded."""
+    import importlib.util
+    platform = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("lg_stale_files_maps", os.path.join(platform, "deploy", "stale_files.py"))
+    sf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sf)
+    return sf.record_tool_run(platform, D, names, tool)
+
+
 if __name__ == "__main__":
     all_iso = json.load(open(ISO_FILE, encoding="utf-8"))["3166-2"]
     want = {a.upper() for a in sys.argv[1:]}
-    for f in sorted(os.listdir(D)):
-        if not f.endswith(".json") or f == "index.json" or (want and f[:2] not in want):
-            continue
-        cc, n, ntop, missing, clash = process(os.path.join(D, f), all_iso)
-        print(f"{cc}: {n} regions on the map, {ntop} ISO top-level; not covered: {', '.join(missing) or '-'}"
-              + (f"; ambiguous aliases dropped: {', '.join(clash)}" if clash else ""))
+    written = []
+    try:
+        for f in sorted(os.listdir(D)):
+            if not f.endswith(".json") or f == "index.json" or (want and f[:2] not in want):
+                continue
+            cc, n, ntop, missing, clash = process(os.path.join(D, f), all_iso)
+            written.append(f)
+            print(f"{cc}: {n} regions on the map, {ntop} ISO top-level; not covered: {', '.join(missing) or '-'}"
+                  + (f"; ambiguous aliases dropped: {', '.join(clash)}" if clash else ""))
+    finally:
+        record_rebuilt(written)          # what was rewritten is recorded, even when a later map stopped the run

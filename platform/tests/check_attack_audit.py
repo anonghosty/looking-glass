@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """ATT&CK suggestions checked against each report's own Shadowserver page (2026-11-23), and how a revised suggestion
@@ -35,10 +35,11 @@ def ok(label, cond, info=""):
 
 
 D = os.path.join(HERE, "data")
-# the release's rules: a held copy when there is one (LG_HELD_DIR: the live service re-reads data/attack_rules.json
-# when it changes, so a revision waits there until the release), else the installed file
+REF = os.path.join(HERE, "reference")          # the shipped reference files (part of the code)
+# the release's rules: a held copy when there is one (LG_HELD_DIR: a revision waits there until the release), else
+# the installed file
 _held = os.path.join(os.environ.get("LG_HELD_DIR", ""), "attack_rules.json.new")
-RULES_PATH = _held if os.environ.get("LG_HELD_DIR") and os.path.exists(_held) else os.path.join(D, "attack_rules.json")
+RULES_PATH = _held if os.environ.get("LG_HELD_DIR") and os.path.exists(_held) else os.path.join(REF, "attack_rules.json")
 R = json.load(open(RULES_PATH, encoding="utf-8"))["rules"]
 ss = [r for r in R if r["id"].startswith("ss-")]
 print("The page-checked rules")
@@ -69,7 +70,7 @@ ok("the non-HTTP sinkhole is not suggested as web or DNS traffic", (gen.get("sin
 ok("blocklist (third-party lists of possibly malicious addresses) gets no technique", any(r["id"] == "ss-blocklist" and r.get("nofit") for r in ss))
 
 print("Impact flags")
-imp = json.load(open(os.path.join(D, "report_impact.json"), encoding="utf-8"))
+imp = json.load(open(os.path.join(REF, "report_impact.json"), encoding="utf-8"))
 badf = {k: v for k, v in imp["reports"].items() if not v or any(f not in imp["flags"] for f in v)}
 ok("every per-report flag is in the vocabulary", not badf, badf)
 
@@ -83,7 +84,7 @@ try:
         {"id": "r-d", "match": {"report": "^delta$"}, "techniques": [], "nofit": True, "certainty": "possible", "role": "exposure", "why": "d"}]}
     json.dump(rules, open(os.path.join(tmp, "attack_rules.json"), "w"))
     reports = {k: {"type": "t", "title": k.title(), "section": "s", "group": "g"} for k in ("alpha", "beta", "gamma", "delta")}
-    am = attack_map.AttackMap(tmp, None, report_map=lambda: reports, report_defs=lambda: {})
+    am = attack_map.AttackMap(tmp, None, report_map=lambda: reports, report_defs=lambda: {}, rules_dir=tmp)
     am.sync()
     d = json.load(open(os.path.join(tmp, "attack_mappings.json")))["reports"]
     ok("new reports: their suggestion, with the rule's fingerprint", d["alpha"]["status"] == "suggested" and d["alpha"].get("rule_sig"))
@@ -98,7 +99,7 @@ try:
     rules["rules"][2]["techniques"] = ["T1133", "T1190"]   # gamma's too (reviewed differently)
     os.utime(os.path.join(tmp, "attack_rules.json"))
     json.dump(rules, open(os.path.join(tmp, "attack_rules.json"), "w"))
-    am2 = attack_map.AttackMap(tmp, None, report_map=lambda: reports, report_defs=lambda: {})
+    am2 = attack_map.AttackMap(tmp, None, report_map=lambda: reports, report_defs=lambda: {}, rules_dir=tmp)
     am2.sync()
     d = json.load(open(os.path.join(tmp, "attack_mappings.json")))["reports"]
     ok("a suggestion takes the revised one", d["alpha"]["status"] == "suggested" and d["alpha"]["techniques"] == ["T1133"])
@@ -121,7 +122,7 @@ if os.path.exists(rm_p):
     reports, facts = _rm.get("reports") or {}, _rm.get("facts") or {}
     tmpd = tempfile.mkdtemp(prefix="lg-attack-pairs-")
     shutil.copy(RULES_PATH, os.path.join(tmpd, "attack_rules.json"))
-    amr = attack_map.AttackMap(tmpd, None, report_map=lambda: reports, report_defs=lambda: {})
+    amr = attack_map.AttackMap(tmpd, None, report_map=lambda: reports, report_defs=lambda: {}, rules_dir=tmpd)
 
     def said(k):
         r = amr.suggest(k)

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Nothing goes missing (the user, 2026-11-26: "every sector, every organisation, everything"): the lists a file or a
@@ -16,7 +16,8 @@ PDF cut, the shares that read 0% or 100% for a part, and the totals beside every
 - intelligence: the constituency first, then the cap; capped: said in the JSON and in the CSV file's last row
 - beacon_stats: every operator, version and C2 domain; unusual: the week card's total beside its top 5
 No database, no live file: temporary folders and stand-ins only. Run: .venv/bin/python tests/check_cut_lists_data.py
-(the PDF text checks need pypdfium2: without it in .venv the file runs itself again with ~/lg-shots/venv's Python)."""
+(the PDF text checks need pypdfium2: without it in .venv it is taken from ~/lg-shots/venv's libraries of the same
+Python version; the file always runs with the suite's own Python)."""
 import collections
 import csv
 import io
@@ -34,13 +35,18 @@ ROOT = os.path.dirname(HERE)
 try:
     import pypdfium2 as pdfium
 except ImportError:
+    # the suite's own Python stays (sys.executable: its flask and the rest); only pypdfium2 may come from the
+    # screenshot tools' libraries (~/lg-shots/venv), of this same Python version, added after the suite's own
     pdfium = None
-    shots = os.path.expanduser("~/lg-shots/venv/bin/python")
-    if os.path.exists(shots) and not os.environ.get("LG_CUT_REEXEC"):
-        import glob
-        site = glob.glob(os.path.join(ROOT, ".venv", "lib", "python3*", "site-packages"))
-        env = dict(os.environ, LG_CUT_REEXEC="1", PYTHONPATH=os.pathsep.join(site + [os.environ.get("PYTHONPATH", "")]))
-        os.execve(shots, [shots, os.path.abspath(__file__)] + sys.argv[1:], env)
+    import glob
+    ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for site in glob.glob(os.path.join(os.path.expanduser("~/lg-shots/venv"), "lib", ver, "site-packages")):
+        sys.path.append(site)
+        try:
+            import pypdfium2 as pdfium
+        except ImportError:
+            sys.path.remove(site)
+            pdfium = None
 sys.path.insert(0, ROOT)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
@@ -93,6 +99,16 @@ os.makedirs(os.path.join(tmp, "data"))
 print("1. Quarterly: every row in the CSVs, '7 of M' on the PDFs' cards")
 import quarterly as QY  # noqa: E402
 import quarterly_pdf  # noqa: E402
+# the made-up data has the shapes the quarterly report's masked readers may see (quarterly.shown_kept): 47 places
+# registered as confirmed (tests/confirmed_places, as the geocoder would) and 25 industries made of sector words
+PLACES = [f"County {chr(65 + i // 26)}{chr(97 + i % 26)}" for i in range(47)]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import confirmed_places  # noqa: E402
+confirmed_places.confirm(PLACES)
+_WORDS = ["Communications", "Government", "Education", "Finance", "Banking", "Insurance", "Health", "Energy", "Utilities",
+          "Water", "Transportation", "Manufacturing", "Retail", "Wholesale", "Agriculture", "Mining", "Construction",
+          "Hosting", "Media", "Defense", "Emergency", "Chemical", "Research", "Military", "Telecom"]
+INDUSTRIES = _WORDS[:25]
 
 json.dump({"asns": {str(64500 + i): {"name": f"Example Net {i}"} for i in range(30)}}, open(os.path.join(tmp, "data", "asns.json"), "w"))
 MONTHS = ["2026-07", "2026-08", "2026-09"]
@@ -117,7 +133,7 @@ for net in range(22):                                    # 22 networks with reco
             n_host += 1
             h = f"10.{net}.{mi[m]}.{j}"
             QY._add(R, "scan_http", R["reports"]["scan_http"], {"m": m, "a": str(64500 + net), "h": h}, 1, m + "-05",
-                    f"County {n_host % 47}", f"Sector {n_host % 25}", mi, {}, False, False)
+                    PLACES[n_host % 47], INDUSTRIES[n_host % 25], mi, {}, False, False)
 for i in range(18):                                      # 18 infections and 15 KEV CVEs on made-up hosts
     R["inf_hosts"][f"inf{i:02d}"].update({f"10.0.0.{i}", f"10.0.1.{i}"}); R["inf_recs"][f"inf{i:02d}"] += 2
 for i in range(15):
@@ -273,7 +289,7 @@ try:
                         "generated_by": "made.up", "header": "LG-C-0001"})
     txt = " ".join(pdf_text(pdfb).split())
     if pdfium is not None:
-        ok("no repeat: 'none of the devices', never '0% of the devices'", "none of the devices" in txt and "0% of the devices" not in txt)
+        ok("no repeat: 'none on more than one day', never '0% of the devices'", "none on more than one day" in txt and "0% of the devices" not in txt)
         ok("the kinds and ports cards say 'Top n of 30'", len(re.findall(r"Top \d+ of 30", txt)) >= 2, re.findall(r"Top \d+ of \d+", txt))
         probs = content_problems(pdfb)
         ok("the made-up combination PDF reads right (content_problems)", probs == [], probs[:3])

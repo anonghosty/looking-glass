@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Who gets which quarterly report, and how (quarterly.py's routes, the bell, the purge's record). No database: a small
@@ -22,6 +22,8 @@ app with the real routes, the insider package's seals and a made-up kept quarter
     removed on turning off; the bell's "purge is off" alert and the "ready" wording while off;
   * the working-day calendar for every quarter of 2026 to 2029.
 Run: .venv/bin/python tests/check_quarterly_access.py"""
+import csv
+import io
 import json
 import os
 import re
@@ -258,12 +260,15 @@ AUDIT.clear()
 r = get(f"/api/mgmt/quarterly/{Q}/management", "management")
 ok("the management CSV downloads as an attachment", r.status_code == 200 and "attachment" in r.headers.get("Content-Disposition", ""))
 text = r.data.decode()
+rows = list(csv.reader(io.StringIO(text, newline="")))    # every field is quoted (csvsafe): compared as parsed rows
 ok("...still says VALID on its first line, then who downloaded it and when (stamped)",
-   text.startswith("Report status,VALID") and text.splitlines()[1].startswith(f"Downloaded,{person_code.code('mo.manager')},"), text.splitlines()[:2])
+   len(rows) > 1 and rows[0][:2] == ["Report status", "VALID"] and rows[1][:2] == ["Downloaded", person_code.code('mo.manager')]
+   and len(rows[1]) > 2, rows[:2])
 ok("...never the sign-in name (half of what signs someone in)", "mo.manager" not in text.splitlines()[1], text.splitlines()[1])
 r = get(f"/api/admin/quarterly/{Q}/admin", "admin")
+arows = list(csv.reader(io.StringIO(r.data.decode(), newline="")))
 ok("an admin's stamp carries the full name and the person's code, not the sign-in name",
-   r.data.decode().splitlines()[1].startswith(f"Downloaded,Ada Admin ({person_code.code('ada.admin')}),")
+   len(arows) > 1 and arows[1][:2] == ["Downloaded", f"Ada Admin ({person_code.code('ada.admin')})"] and len(arows[1]) > 2
    and "ada.admin" not in r.data.decode().splitlines()[1], r.data.decode().splitlines()[1])
 pdf = get(f"/api/advisory/quarterly/{Q}/pdf_advisor", "advisor")
 ok("the advisor PDF downloads unchanged", pdf.status_code == 200 and pdf.data.startswith(b"%PDF") and pdf.mimetype == "application/pdf")

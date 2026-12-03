@@ -51,8 +51,28 @@ ALIAS_PREFIX = {"isp": "Telco", "education": "Institution", "government": "Insti
                 "private": "Network", "unknown": "Network"}   # fallback; netypes.py has every type (and the site's own)
 
 
+class SameHostOnly(dict):
+    """The redirects urllib may follow for one request: https on the asked host and port only. urllib keeps a record of
+    the addresses one request was redirected to (Request.redirect_dict) and asks it before following each redirect;
+    this record answers "seen too often" for any other address, so urllib stops with an HTTPError before anything is
+    sent there. Set on a Request: req.redirect_dict = SameHostOnly(req.full_url)."""
+
+    def __init__(self, url):
+        super().__init__()
+        s = urllib.parse.urlsplit(str(url))
+        self.host, self.port = (s.hostname or "").lower(), s.port or 443
+
+    def allowed(self, url):
+        s = urllib.parse.urlsplit(str(url))
+        return s.scheme.lower() == "https" and (s.hostname or "").lower() == self.host and (s.port or 443) == self.port
+
+    def get(self, url, default=None):
+        return super().get(url, default) if self.allowed(url) else 1 << 30
+
+
 def _get(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    req.redirect_dict = SameHostOnly(url)            # no redirect to another host, nor away from https
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # fixed https sources (RIPEstat, PeeringDB)
@@ -68,7 +88,7 @@ def _get(url, timeout=20):
 def ripestat(asn):
     """Registered holder, e.g. 'EXAMPLE-AS, GH'; '' when unknown. Raises on network errors."""
     url = "https://stat.ripe.net/data/as-overview/data.json?" + urllib.parse.urlencode(
-        {"resource": f"AS{asn}", "sourceapp": "looking-glass-threatmap"})
+        {"resource": f"AS{asn}", "sourceapp": "looking-glass"})
     return ((_get(url) or {}).get("data") or {}).get("holder") or ""
 
 

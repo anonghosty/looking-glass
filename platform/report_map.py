@@ -10,35 +10,44 @@ works out, for every report type:
 * the platform, by the shape of its records (the platforms' own rule): any source or destination field -> Network
   communications; one ip -> Publicly accessible services; no IP address -> none yet (e-mail accounts, victims);
 * the researchers' section, by meaning: Infections, Attacks seen, Services or Intelligence, and a group inside the last
-  two (data/report_map_rules.json: our own choices, applied after the classification; an administrator's moves in
+  two (reference/report_map_rules.json: our own choices, applied after the classification; an administrator's moves in
   data/report_map_local.json win over both);
 * the affected thing: a host, an e-mail account, an organisation, a URL.
 
-Two roles, so that Shadowserver is asked once, not by every installation:
+The report feed is published once (feed/report_feed.json and its signature report_feed.json.sig on the repository's
+"feed" branch), so that Shadowserver is asked once, not by every installation. Every INSTALLATION (ReportMap; loop()
+started by app.py): once a day, after 06:30 GMT, one conditional request for the feed and one for its signature; the
+map is rebuilt locally from its facts with this installation's rules. Every 30 minutes, the report collections in the
+database: one the map does not know is placed from its fields and flagged. An installation never contacts Shadowserver.
 
-* The FEED BUILDER (FeedBuilder; run by the maintainer's own deployment, looking-glass-feed-builder): the only thing that contacts
-  Shadowserver. Daily it asks their GitHub whether the schema changed (one request) and downloads it only then; it reads
-  the report pages that are due (each at most weekly, slowly, conditional requests); it writes feed/report_feed.json in
-  the Looking Glass repository, which the deployment commits and pushes when something changed. Shadowserver's
-  description text stays in the builder's own state folder unless FEED_INCLUDE_TEXT=1 (their permission first).
-* Every INSTALLATION (ReportMap; loop() started by app.py): once a day, after 06:30 GMT (the builder runs at 06:00),
-  one conditional request for that file on GitHub; the map is rebuilt locally from its facts with this installation's rules. Every 30 minutes, the report
-  collections in the database: one the map does not know is placed from its fields and flagged. An installation never
-  contacts Shadowserver. A failed or unreadable feed keeps the last good copy; before the first one, the shipped
-  data/report_map_snapshot.json is used.
+Two ways a feed is taken:
+* The copy this release ships (data/report_feed.json) and its SHA-256 in this file's code (FEED_SHA256, written with
+  tools/pin_feed.py with its serial and generated time; tools/make_release.py refuses a release whose copy, FEED_SHA256
+  and SHIPPED_FEED_SERIAL do not agree, and the release tag is signed). It is the first-start and offline map: no
+  network is needed. With FEED_SHA256 empty (a working copy before its first pin) the shipped copy is not used.
+* A download, taken only when (verify_feed, then check_feed_order) its signature is good for one of the public keys in
+  FEED_SIGNERS below (ssh-keygen -Y verify, namespace lg-report-feed, the signers file written from this code for each
+  check in a private temporary folder), and only then read as JSON; its serial is higher than the one in use (the
+  higher of data/report_feed_state.json and SHIPPED_FEED_SERIAL); its generated time is at most FEED_SKEW_S in the
+  future, at most FEED_MAX_AGE_S old and not earlier than the feed in use. Anything else is refused: the current map
+  stays and the reason is in the status and the administrators' bell. OpenSSH 8.1 or later is needed; without it every
+  download is refused (never taken unchecked).
+The trust is part of the code, which the service can read but not change; nothing in data/ is read as a key or a pin.
+REPORT_MAP_FEED_URL in .env changes where the download comes from (the signature is read from the same address plus
+".sig"), never which keys are trusted.
 
-Files (installation): data/report_map_rules.json and data/report_map_snapshot.json (shipped), data/report_map.json
-(the map, its facts, status and events), data/report_map_local.json (administrators' moves),
-data/shadowserver_reports.json (what the feed says about each report page).
+Files (installation): reference/report_map_rules.json, reference/report_map_snapshot.json and data/report_feed.json
+(shipped), data/report_map.json (the map, its facts, status and events), data/report_feed_state.json (the serial and
+generated time of the feed in use),
+data/report_map_local.json (administrators' moves), data/shadowserver_reports.json (what the feed says about each
+report page).
 
 Command line (from the platform folder):
   .venv/bin/python report_map.py --update [--force] [--arrivals]     pull the feed now (installation) and print a summary
   .venv/bin/python report_map.py --snapshot                          write the shipped snapshot (maintainers)
-  python3 report_map.py --build-feed OUT_DIR --state STATE_DIR [--pages N] [--text]   the feed builder (daily build)
-  python3 report_map.py --build-feed OUT_DIR --state STATE_DIR --pages-only [--pages N]   its hourly page reading
+  .venv/bin/python tools/pin_feed.py FEED_FILE                       ship this feed with the next release (maintainers)
 """
 import hashlib
-import html as _html
 import json
 import os
 import re
@@ -51,30 +60,50 @@ from datetime import datetime, timedelta, timezone
 import https_only
 import filesig  # noqa: E402
 
-REPO = "The-Shadowserver-Foundation/report_schema"
-API_COMMIT = f"https://api.github.com/repos/{REPO}/commits/main"
-RAW = "https://raw.githubusercontent.com/" + REPO + "/{sha}/{file}"
-SS_BASE = "https://www.shadowserver.org/what-we-do/network-reporting/"
-FEED_URL = "https://raw.githubusercontent.com/anonghosty/looking-glass/main/feed/report_feed.json"
+REPO = "The-Shadowserver-Foundation/report_schema"     # where the facts in the feed come from (never asked from here)
+SS_BASE ="https://www.shadowserver.org/what-we-do/network-reporting/"
+FEED_URL = "https://raw.githubusercontent.com/anonghosty/looking-glass/feed/feed/report_feed.json"   # the "feed" branch
+SIG_SUFFIX = ".sig"                       # the signature: the feed's address plus this
 FEED_FORMAT = 1
-UA = "LookingGlass-report-map/1 (+https://github.com/anonghosty/looking-glass)"
-SCHEMA_FILES = ("reports.json", "types.md")
-MAX_BYTES = 4_000_000                     # a schema file, page or feed larger than this is not what we expect
-MIN_REPORTS = 100                         # a schema or feed with fewer report types than this is refused
-FEED_READ_AT = (6, 30)                    # installations: the feed once a day, after 06:30 GMT (the builder runs at 06:00)
+FEED_COPY = "report_feed.json"            # data/: the feed this release ships and vouches for
+FEED_STATE = "report_feed_state.json"     # data/: the serial and generated time of the feed in use
+# The SHA-256 of that feed: the pin of the shipped copy. Written by tools/pin_feed.py before a release (one line,
+# exactly this form); tools/make_release.py and tests/check_feed_pin_code.py check it against data/report_feed.json.
+FEED_SHA256 = "269ac00aae26ccb410f78cefeb6abe45307d34c7eff43fe7003da1ae896fef39"
+# The serial and generated time of that shipped copy (tools/pin_feed.py writes them with the pin; tools/make_release.py
+# checks them against the copy). A download is taken only with a higher serial: this floor is in the code, so a lost or
+# changed data/report_feed_state.json never lets an older feed back in.
+SHIPPED_FEED_SERIAL = 1
+SHIPPED_FEED_GENERATED = "2026-11-24T06:00:07Z"
+# The public keys whose signature makes a downloaded feed acceptable: (the public key line, its SHA256 fingerprint as
+# ssh-keygen -l prints it). The only source of trust for downloads: a key is added or removed only by a release; while
+# the key changes, a release lists both. The key signs feeds only (never a release or a commit): tools/make_release.py
+# refuses a release where a fingerprint here is the release key's, or where an entry is a placeholder.
+FEED_SIGNERS = (
+    ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBwiRTJUNdqDwUKT9VaPKLxbBPgVzOb0L2xWDlqtQXlJ report feed signing",
+     "SHA256:IGuMFCwffkLOwKbZymVVuO6+H1xjdxosQ5L/0xQcMxc"),
+)
+FEED_NONE_YET = "using the release's map; no newer signed map published yet"   # a note, not a problem
+FEED_SIG_NAMESPACE = "lg-report-feed"     # ssh-keygen -Y sign/verify -n: a signature for anything else never verifies
+FEED_PRINCIPAL = "lg-report-feed"         # the one name in the signers file written for each check
+FEED_SKEW_S = 10 * 60                     # a generated time at most 10 minutes in the future (clocks differ a little)
+FEED_MAX_AGE_S = 90 * 86400               # a feed generated more than 90 days ago is refused
+FEED_SIG_MAX = 16384                      # a signature larger than this is refused unread
+SSH_KEYGEN = "/usr/bin/ssh-keygen"        # the verifier: an absolute path, never looked up on PATH
+SSH_BIN = "/usr/bin/ssh"                  # asked for the OpenSSH version (ssh -V)
+OPENSSH_MIN = (8, 1)                      # ssh-keygen -Y verify needs OpenSSH 8.1 or later
+VERIFY_TIMEOUT = 20                       # seconds for each verifier call; then its process group is stopped
+FEED_WAITING = "a newer feed is waiting for the next release"
+FEED_NO_PIN = "this release carries no feed hash (report_map.FEED_SHA256 is empty): the shipped copy is not used, the current map is kept"
+UA ="LookingGlass-report-map/1 (+https://github.com/anonghosty/looking-glass)"
+MAX_BYTES = 4_000_000                     # a feed larger than this is not what we expect
+MIN_REPORTS = 100                         # a feed with fewer report types than this is refused
+FEED_READ_AT = (6, 30)                    # installations: the feed once a day, after 06:30 GMT (it is published at 06:00)
 ARRIVALS_EVERY = 30 * 60
-PAGE_EVERY = 7 * 24 * 3600                # the builder, without a sitemap: each report page at most weekly
-SITEMAP = "https://www.shadowserver.org/wp-sitemap.xml"   # the site's own list of pages with the date each last changed
-PAGE_SAFETY = 90 * 24 * 3600              # with the sitemap: a page is read again when its date moves, or after 90 days
-PAGES_PER_RUN = 40
-PAGE_DELAY = 3.0                          # seconds between two page requests
 EVENTS_KEPT = 300
 NO_REPORT = ("files_", "discovered_fields_", "system.", "lg_")   # lg_: Looking Glass's own collections (e.g. lg_load_stamps)
 PLATFORM_COMMS, PLATFORM_SVC, PLATFORM_NONE = "Network communications", "Publicly accessible services", "none yet (no IP address)"
 UNPLACED = "Not yet placed: check"
-PAGE_FACTS = ("title", "last_updated", "severity", "filenames", "field_names", "hash", "fetched")    # always in the feed
-#  (no check times or errors: the feed changes, and is committed, only when what a page says changes)
-PAGE_TEXT = ("blocks", "description", "notes", "fields")                                              # only with their OK
 
 
 def _now():
@@ -124,52 +153,315 @@ def _h(headers, name):
     return next((v for k, v in (headers or {}).items() if k.lower() == name.lower()), "")
 
 
-# ------------------------------------------------------------------ the schema files
-
-def parse_types_md(text):
-    """types.md -> {report: {title, url, severity}}"""
-    out = {}
-    for ln in text.splitlines():
-        m = re.match(r"\|\s*([a-z0-9_]+)\s*\|\s*\[([^\]]+)\]\(([^)\s]+)\)\s*\|\s*(\w+)\s*\|", ln.strip())
-        if m:
-            k, title, url, sev = m.groups()
-            out[k] = {"title": title.strip(), "url": url.strip(), "severity": sev.strip().lower()}
-    return out
-
-
-def schema_facts(reports_json, types):
-    """The facts the map is built from, per report: classification, fields, name, page; title and severity."""
-    out = {}
-    for k, r in reports_json.items():
-        if not isinstance(r, dict) or not re.match(r"^[a-z0-9_]+$", k):
-            continue
-        t = types.get(k, {})
-        out[k] = {"taxonomy": r.get("classification.taxonomy"), "type": r.get("classification.type"),
-                  "fields": sorted(str(f) for f in r.get("fields") or []), "name": r.get("name") or "",
-                  "url": t.get("url") or r.get("url") or "", "title": t.get("title") or r.get("name") or k,
-                  "severity": t.get("severity") or ""}
-    for k, t in types.items():                    # listed in types.md only: no fields known yet
-        out.setdefault(k, {"taxonomy": None, "type": None, "fields": [], "name": "", "url": t["url"],
-                           "title": t["title"], "severity": t["severity"]})
-    return out
-
-
-def check_schema(reports_json, types):
-    """Problems that make a download unusable (the last good copy is kept)."""
-    probs = []
-    if not isinstance(reports_json, dict) or len(reports_json) < MIN_REPORTS:
-        probs.append(f"reports.json has {len(reports_json) if isinstance(reports_json, dict) else 0} report types (expected at least {MIN_REPORTS})")
-    elif sum(1 for r in reports_json.values() if isinstance(r, dict) and r.get("fields")) < MIN_REPORTS:
-        probs.append("reports.json: too few report types with a field list")
-    if len(types) < MIN_REPORTS:
-        probs.append(f"types.md has {len(types)} report types (expected at least {MIN_REPORTS})")
-    return probs
-
+# ------------------------------------------------------------------ the facts in a feed
 
 def check_facts(facts):
     ok = isinstance(facts, dict) and len(facts) >= MIN_REPORTS and \
         sum(1 for f in facts.values() if isinstance(f, dict) and f.get("fields")) >= MIN_REPORTS
     return [] if ok else [f"the facts hold {len(facts) if isinstance(facts, dict) else 0} report types (expected at least {MIN_REPORTS})"]
+
+
+# ------------------------------------------------------------------ the pinned feed (one per release)
+
+PIN_LINE = re.compile(r'^FEED_SHA256 = "([0-9a-f]{64}|)"$', re.M)   # the line tools/pin_feed.py rewrites
+
+
+def code_pin():
+    """FEED_SHA256 when it is one SHA-256 (lowercase hex), else None (no feed is taken). Read from the code only."""
+    v = FEED_SHA256
+    return v if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) else None
+
+
+def sha256_hex(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+def parse_feed(body):
+    """(feed, problems): a feed's bytes read as JSON and checked (format, facts). Used only on bytes whose SHA-256 is
+    the pinned one."""
+    try:
+        feed = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return None, [f"the feed is not JSON: {exc}"]
+    if not isinstance(feed, dict) or feed.get("format") != FEED_FORMAT:
+        return None, [f"feed format {feed.get('format') if isinstance(feed, dict) else '?'} (this installation reads {FEED_FORMAT})"]
+    probs = check_facts(feed.get("facts"))
+    return (None, probs) if probs else (feed, [])
+
+
+def _asn_prefixes():
+    """asn_prefixes.py beside this file (also when this file was loaded from another folder by a tool)."""
+    try:
+        import asn_prefixes
+        return asn_prefixes
+    except ImportError:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "asn_prefixes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "asn_prefixes.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+def pin_problems(platform_dir):
+    """What is wrong with the feed a platform folder ships ([] when it is fine): its report_map.py holds exactly one
+    FEED_SHA256 line with a SHA-256, data/report_feed.json is there, its SHA-256 is that pin, and it is a usable feed.
+    The release builder and tests/check_feed_pin_code.py ask this (of any platform folder, without importing it)."""
+    try:
+        with open(os.path.join(platform_dir, "report_map.py"), encoding="utf-8") as f:
+            code = f.read()
+        pins = PIN_LINE.findall(code)
+    except (OSError, UnicodeDecodeError):
+        return ["report_map.py is missing"]
+    if len(pins) != 1 or not pins[0]:
+        return ["report_map.py holds no FEED_SHA256 (exactly one line, one SHA-256): run tools/pin_feed.py"]
+    pin = pins[0]
+    try:
+        with open(os.path.join(platform_dir, "data", FEED_COPY), "rb") as f:
+            body = f.read(MAX_BYTES + 1)
+    except OSError:
+        return [f"data/{FEED_COPY} is missing"]
+    if len(body) > MAX_BYTES:
+        return [f"data/{FEED_COPY} is larger than {MAX_BYTES} bytes"]
+    if sha256_hex(body) != pin:
+        return [f"the SHA-256 of data/{FEED_COPY} ({sha256_hex(body)[:12]}) is not FEED_SHA256 ({pin[:12]}): run tools/pin_feed.py"]
+    feed, probs = parse_feed(body)
+    if probs:
+        return probs
+    asn_prefixes = _asn_prefixes()             # its address ranges table, when it carries one: the same shape rules
+    if asn_prefixes.SECTION in feed:
+        probs = [f"data/{FEED_COPY}: {p}" for p in asn_prefixes.problems(feed[asn_prefixes.SECTION])]
+        if probs:
+            return probs
+    return shipped_order_problems(feed, code)
+
+
+SERIAL_LINE = re.compile(r"^SHIPPED_FEED_SERIAL = (\d{1,12})$", re.M)           # tools/pin_feed.py rewrites these two
+GENERATED_LINE = re.compile(r'^SHIPPED_FEED_GENERATED = "([0-9TZ:-]{0,20})"$', re.M)
+
+
+def shipped_order_problems(feed, code):
+    """The serial and generated time of the shipped copy against SHIPPED_FEED_SERIAL / SHIPPED_FEED_GENERATED in the
+    code text (one line each, the same values); [] when they agree."""
+    serials, gens = SERIAL_LINE.findall(code), GENERATED_LINE.findall(code)
+    if len(serials) != 1 or len(gens) != 1:
+        return ["report_map.py holds no single SHIPPED_FEED_SERIAL / SHIPPED_FEED_GENERATED line: run tools/pin_feed.py"]
+    try:
+        serial, _ = feed_order(feed)
+    except FeedRefused as why:
+        return [f"data/{FEED_COPY}: {why}"]
+    if int(serials[0]) != serial or gens[0] != feed.get("generated"):
+        return [f"SHIPPED_FEED_SERIAL / SHIPPED_FEED_GENERATED ({serials[0]}, {gens[0]}) are not the shipped copy's "
+                f"({serial}, {feed.get('generated')}): run tools/pin_feed.py"]
+    return []
+
+
+# ------------------------------------------------------------------ the signed feed (downloads)
+
+GENERATED_RX = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+KEY_LINE_RX = re.compile(r"\Assh-ed25519 ([A-Za-z0-9+/]{68}={0,2})(?: [A-Za-z0-9._@ -]{1,64})?\Z")
+FP_RX = re.compile(r"\ASHA256:[A-Za-z0-9+/]{43}\Z")
+
+
+class FeedRefused(Exception):
+    """A downloaded feed that is not taken; the message is the reason the status and the bell show."""
+
+
+def _ts(stamp):
+    """A feed's generated time (YYYY-MM-DDTHH:MM:SSZ) as a UTC datetime, else None."""
+    if not isinstance(stamp, str) or not GENERATED_RX.match(stamp):
+        return None
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def key_fingerprint(b64):
+    """The SHA256:... fingerprint of an SSH public key (its base64 blob), as ssh-keygen -l prints it."""
+    import base64
+    blob = base64.b64decode(b64.encode("ascii"), validate=True)
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+
+
+def feed_signers(signers=None):
+    """[(key type, base64, fingerprint)]: the entries of FEED_SIGNERS that are an ed25519 public key line whose
+    fingerprint is the one written next to it. A placeholder or a mismatch is left out (and named by signer_problems)."""
+    out = []
+    for entry in (FEED_SIGNERS if signers is None else signers):
+        try:
+            line, fp = entry
+            m = KEY_LINE_RX.match(line)
+            if m and FP_RX.match(fp) and key_fingerprint(m.group(1)) == fp:
+                out.append(("ssh-ed25519", m.group(1), fp))
+        except (TypeError, ValueError, UnicodeError):
+            continue
+    return out
+
+
+def signer_problems(signers=None):
+    """What is wrong with FEED_SIGNERS for a release ([] when fine): no entry, a placeholder, a line that is not an
+    ed25519 public key, or a fingerprint that is not that key's."""
+    signers = FEED_SIGNERS if signers is None else signers
+    if not signers:
+        return ["FEED_SIGNERS lists no feed signing key"]
+    probs = []
+    for i, entry in enumerate(signers):
+        text = " ".join(str(x) for x in entry) if isinstance(entry, (tuple, list)) else str(entry)
+        if "PLACEHOLDER" in text.upper():
+            probs.append(f"FEED_SIGNERS entry {i + 1} is the placeholder: put the feed signing key's public line and its "
+                         "fingerprint there")
+        elif not feed_signers([entry]):
+            probs.append(f"FEED_SIGNERS entry {i + 1} is not an ed25519 public key line with its own SHA256 fingerprint")
+    return probs
+
+
+def _run_bounded(args, data=b"", cwd=None, timeout=None):
+    """(exit code, stdout+stderr text) of a program run with an argument list (no shell), an environment holding only
+    LC_ALL=C (no HOME, no SSH settings), its own process group, and a timeout after which that whole group is stopped
+    (subprocess.TimeoutExpired is raised then)."""
+    import signal
+    import subprocess
+    timeout = VERIFY_TIMEOUT if timeout is None else timeout
+    p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                         env={"LC_ALL": "C"}, close_fds=True, start_new_session=True)
+    try:
+        out, err = p.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
+        raise
+    return p.returncode, (out + err).decode("utf-8", "replace")
+
+
+def openssh_problem(timeout=None):
+    """'' when OpenSSH 8.1 or later is here (ssh-keygen at SSH_KEYGEN, its version from SSH_BIN -V), else a plain
+    sentence saying what is missing. The installer and the daily read both ask this."""
+    import subprocess
+    want = ".".join(str(x) for x in OPENSSH_MIN)
+    for p in (SSH_KEYGEN, SSH_BIN):
+        if not (os.path.isabs(p) and os.path.isfile(p) and os.access(p, os.X_OK)):
+            return f"OpenSSH is missing ({p} not found): install it (sudo apt install openssh-client), version {want} or later"
+    try:
+        _, said = _run_bounded([SSH_BIN, "-V"], timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"the OpenSSH version could not be read ({type(exc).__name__}): version {want} or later is needed"
+    m = re.search(r"OpenSSH_(\d+)\.(\d+)", said)
+    if not m:
+        return f"the OpenSSH version could not be read: version {want} or later is needed"
+    if (int(m.group(1)), int(m.group(2))) < OPENSSH_MIN:
+        return f"OpenSSH {m.group(1)}.{m.group(2)} is too old: version {want} or later is needed to check signed feeds"
+    return ""
+
+
+def _tmp_dir(avoid=()):
+    """A private temporary folder (0700) for one check, never under any of avoid (data/, the pipeline's folder)."""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="lg-feed-check-")
+    real = os.path.realpath(d)
+    for a in avoid:
+        a = os.path.realpath(a)
+        if real == a or real.startswith(a.rstrip("/") + "/"):
+            import shutil
+            shutil.rmtree(d, ignore_errors=True)
+            raise FeedRefused("the temporary folder for the signature check is inside a data folder: TMPDIR must not "
+                              "point there")
+    os.chmod(d, 0o700)
+    return d
+
+
+def _new_private(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def verify_feed(body, sig, avoid=(), signers=None):
+    """Raise FeedRefused unless sig is a good signature over exactly these bytes, made in the namespace
+    FEED_SIG_NAMESPACE by a key listed in FEED_SIGNERS (the code). Returns the signing key's fingerprint. The bytes are
+    not parsed here (nor anywhere before this)."""
+    import shutil
+    import subprocess
+    if not isinstance(body, (bytes, bytearray)) or len(body) > MAX_BYTES:
+        raise FeedRefused(f"the feed is larger than {MAX_BYTES} bytes")
+    if not isinstance(sig, (bytes, bytearray)) or not sig.strip():
+        raise FeedRefused("the feed has no signature (report_feed.json.sig is missing or empty)")
+    if len(sig) > FEED_SIG_MAX:
+        raise FeedRefused(f"the feed's signature is larger than {FEED_SIG_MAX} bytes")
+    if not sig.lstrip().startswith(b"-----BEGIN SSH SIGNATURE-----"):
+        raise FeedRefused("the feed's signature is not an SSH signature")
+    keys = feed_signers(signers)
+    if not keys:
+        raise FeedRefused("this release carries no feed signing key (report_map.FEED_SIGNERS): no download is taken")
+    why = openssh_problem()
+    if why:
+        raise FeedRefused(why)
+    tmp = _tmp_dir(avoid)
+    try:
+        allowed, sig_p = os.path.join(tmp, "allowed_signers"), os.path.join(tmp, "report_feed.json.sig")
+        _new_private(allowed, "".join(f'{FEED_PRINCIPAL} namespaces="{FEED_SIG_NAMESPACE}" {kt} {b64}\n'
+                                      for kt, b64, _ in keys).encode("ascii"))
+        _new_private(sig_p, bytes(sig))
+        try:
+            rc, said = _run_bounded([SSH_KEYGEN, "-Y", "verify", "-f", allowed, "-I", FEED_PRINCIPAL,
+                                     "-n", FEED_SIG_NAMESPACE, "-s", sig_p], data=bytes(body), cwd=tmp)
+        except subprocess.TimeoutExpired:
+            raise FeedRefused(f"the signature check did not finish within {VERIFY_TIMEOUT} seconds") from None
+        except OSError as exc:
+            raise FeedRefused(f"the signature check could not run ({type(exc).__name__})") from None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    good = re.search(r'Good "' + re.escape(FEED_SIG_NAMESPACE) + r'" signature for ' + re.escape(FEED_PRINCIPAL)
+                     + r" with \S+ key (SHA256:[A-Za-z0-9+/]{43})", said)
+    if rc != 0 or not good or good.group(1) not in {fp for _, _, fp in keys}:
+        raise FeedRefused("the feed's signature is not good for a key in this release's code (wrong key, another "
+                          "namespace, or the feed changed after signing)")
+    return good.group(1)
+
+
+def verified_feed(body, sig, in_use_serial, in_use_generated, avoid=(), now=None):
+    """The one way a downloaded feed's bytes become a feed: (feed dict, serial, signing key's fingerprint), or
+    FeedRefused. In this order: the signature over exactly these bytes (verify_feed), then JSON and the feed's shape
+    (parse_feed), then its serial and generated time against the feed in use (feed_order, check_feed_order). A check of
+    a further section of the feed goes after this call, on the dict it returns."""
+    signer = verify_feed(body, sig, avoid=avoid)
+    feed, probs = parse_feed(body)
+    if probs:
+        raise FeedRefused("; ".join(probs))
+    serial, gen = feed_order(feed)
+    check_feed_order(serial, gen, in_use_serial, in_use_generated, now=now)
+    return feed, serial, signer
+
+
+def feed_order(feed):
+    """(serial, generated datetime) of a parsed feed, or raise FeedRefused when either is missing or malformed."""
+    serial = feed.get("serial") if isinstance(feed, dict) else None
+    if isinstance(serial, bool) or not isinstance(serial, int) or not 0 < serial < 10 ** 12:
+        raise FeedRefused("the feed carries no serial (a whole number above 0)")
+    gen = _ts(feed.get("generated"))
+    if gen is None:
+        raise FeedRefused("the feed carries no generated time (YYYY-MM-DDTHH:MM:SSZ, UTC)")
+    return serial, gen
+
+
+def check_feed_order(serial, generated, in_use_serial, in_use_generated, now=None):
+    """Raise FeedRefused unless a feed with this serial and generated time may replace the feed in use."""
+    now = now or datetime.now(timezone.utc)
+    if serial <= in_use_serial:
+        raise FeedRefused(f"the feed's serial {serial} is not higher than the one in use ({in_use_serial}): an older or "
+                          "the same feed")
+    if generated > now + timedelta(seconds=FEED_SKEW_S):
+        raise FeedRefused(f"the feed's generated time {generated:%Y-%m-%dT%H:%M:%SZ} is in the future (more than "
+                          f"{FEED_SKEW_S // 60} minutes of clock difference are not accepted): check this server's clock")
+    if now - generated > timedelta(seconds=FEED_MAX_AGE_S):
+        raise FeedRefused(f"the feed was generated {generated:%Y-%m-%d}, more than {FEED_MAX_AGE_S // 86400} days ago: "
+                          "the map shown stays the one in use (this release's copy when no newer feed was taken)")
+    if in_use_generated and generated < in_use_generated:
+        raise FeedRefused(f"the feed's generated time {generated:%Y-%m-%dT%H:%M:%SZ} is earlier than the feed in use "
+                          f"({in_use_generated:%Y-%m-%dT%H:%M:%SZ})")
 
 
 # ------------------------------------------------------------------ the placement logic
@@ -269,257 +561,19 @@ def diff(old, new, when):
     return ev
 
 
-# ------------------------------------------------------------------ report pages (descriptions)
-
-def _text(fragment):
-    s = re.sub(r"<br\s*/?>", "\n", fragment)
-    s = _html.unescape(re.sub(r"<[^>]+>", "", s))
-    return re.sub(r"[ \t\r\f\v ]+", " ", s).strip()
-
-
-# standard lines at the end of most pages: kept apart from the description proper ("notes")
-PAGE_NOTES = re.compile(r"(?i)^(severity levels are described|for more information on our scanning|you can (also )?(track|view)|"
-                        r"this report (has|now comes in) (an )?ipv4|as of \d{4}-\d{2}-\d{2}, this report now comes|"
-                        r"this report was (enabled|released) as part of|this report is released as part of|"
-                        r"you can learn more (on|about) (the|our) report)")
-BLOCK_RX = re.compile(r"<(p|li|h[2-5])[^>]*>(.*?)</\1>", re.S)
-
-
-def parse_page(page):
-    """A report page on shadowserver.org -> {title, blocks[{kind: h|p|li, text}], description[], notes[],
-    last_updated, severity, filenames, fields{}}. The content block under the title, before the Fields list."""
-    h1 = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.S)
-    start = page.find('<div class="content">', h1.end() if h1 else 0)
-    end = page.find('<div class="fields-list">', start)
-    if start < 0:
-        return None
-    # every line and field description is kept whole; only the part of the page read is bounded (60,000 characters of
-    # content, 200,000 of the fields list) (audit 2026-11-27: lines were cut silently at 400 and 2,000, fields at 600)
-    block = page[start:end if end > start else start + 60000]
-    out = {"title": re.sub(r"^(CRITICAL|HIGH|MEDIUM|LOW|INFO):\s*", "", _text(h1.group(1))) if h1 else "",
-           "blocks": [], "description": [], "notes": [], "last_updated": "", "severity": "", "filenames": [], "fields": {}}
-    for tag, inner in BLOCK_RX.findall(block):
-        if tag == "p" and re.search(r"<(ul|ol)\b", inner):
-            inner = re.sub(r"<(ul|ol)\b.*", "", inner, flags=re.S)      # the list's items come as their own blocks
-        t = _text(inner)
-        if not t:
-            continue
-        m = re.match(r"(?i)description last updated:\s*(\d{4}-\d{2}-\d{2})", t)
-        if m:
-            out["last_updated"] = m.group(1); continue
-        m = re.match(r"(?i)default (severity|security) level:\s*(\w+)", t)
-        if m:
-            out["severity"] = m.group(2).lower(); continue
-        m = re.match(r"(?i)filename(?:\(s\)|s)?(?: prefix(?:es)?)?:\s*(.+?)\.?$", t)
-        if m:
-            out["filenames"] = [x.strip() for x in re.split(r"[,\s]+", m.group(1)) if re.match(r"^[a-z0-9_]+$", x.strip())]; continue
-        kind = "h" if tag.startswith("h") or (tag == "p" and re.fullmatch(r"<(strong|b)>[^<]{2,60}</\1>", inner.strip())
-                                            and len(t) < 60 and not t.endswith(".")) else ("li" if tag == "li" else "p")
-        if kind != "h" and PAGE_NOTES.match(t):
-            if t not in out["notes"]:
-                out["notes"].append(t)
-            continue
-        if out["blocks"] and out["blocks"][-1]["text"] == t:
-            continue                                                      # the same line twice in a row on the page
-        out["blocks"].append({"kind": kind, "text": t})
-        if kind != "h":
-            out["description"].append(("• " if kind == "li" else "") + t)
-    # a heading left with nothing under it (its only line was a standard note) goes
-    out["blocks"] = [b for i, b in enumerate(out["blocks"])
-                     if b["kind"] != "h" or (i + 1 < len(out["blocks"]) and out["blocks"][i + 1]["kind"] != "h")]
-    if end > start:
-        flist = page[end:end + 200000]
-        stop = re.search(r'<div class="(sample|c--sample)|<h2>\s*Sample', flist)
-        flist = flist[:stop.start()] if stop else flist
-        for name, desc in re.findall(r'<div class="name">(.*?)</div>\s*<div class="description">(.*?)</div>', flist, re.S):
-            n = _text(name)
-            if n and re.match(r"^[A-Za-z0-9_.\-]+$", n):
-                out["fields"][n] = _text(desc)
-    return out if (out["description"] or out["fields"]) else None
-
-
-def page_digest(p):
-    return hashlib.sha256(json.dumps([p.get("description"), p.get("fields")], sort_keys=True).encode()).hexdigest()
-
-
-# ------------------------------------------------------------------ the feed builder (the only one asking Shadowserver)
-
-class FeedBuilder:
-    """Builds feed/report_feed.json from Shadowserver's schema and report pages. state_dir is private (the downloaded
-    schema, every page read, with their text); out_dir is the repository's feed/ folder (published)."""
-
-    def __init__(self, out_dir, state_dir, include_text=False, logger=None):
-        self.out, self.state, self.text, self.log = out_dir, state_dir, include_text, logger
-        self.p = {"schema": os.path.join(state_dir, "schema"), "pages": os.path.join(state_dir, "pages.json"),
-                  "status": os.path.join(state_dir, "status.json"), "feed": os.path.join(out_dir, "report_feed.json"),
-                  "sitemap": os.path.join(state_dir, "sitemap.json")}
-
-    @staticmethod
-    def _key(url):
-        return re.sub(r"^https?://[^/]+", "", url or "").rstrip("/").lower()
-
-    def sitemap(self):
-        """Once a day: the site's sitemap, report page -> the date it last changed (2 small requests). Kept in the state
-        for the hourly runs. None when it cannot be read (the pages then fall back to 'at most weekly')."""
-        try:
-            _, body, _ = _get(SITEMAP)
-            subs = [u for u in re.findall(r"<loc>([^<]+)</loc>", body.decode("utf-8", "replace")) if "posts-page" in u]
-            dates = {}
-            for s in subs[:5]:
-                time.sleep(1)
-                _, b, _ = _get(s)
-                for loc, lm in re.findall(r"<loc>([^<]+)</loc>\s*<lastmod>([^<]+)</lastmod>", b.decode("utf-8", "replace")):
-                    if "/network-reporting/" in loc:
-                        dates[self._key(loc)] = lm.strip()
-            if not dates:
-                raise ValueError("no report pages in the sitemap")
-            _write(self.p["sitemap"], {"read": _now(), "pages": dates})
-            return dates
-        except Exception as exc:                                   # noqa: BLE001  (fall back to weekly reading)
-            if self.log:
-                self.log.warning("Feed builder: sitemap not read (%s): pages fall back to weekly", exc)
-            _write(self.p["sitemap"], {"read": _now(), "pages": {}, "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
-            return None
-
-    def _due(self, url, page, dates):
-        """Is a report page due? Never read: yes. With the sitemap: when its date moved past our last reading, or after
-        PAGE_SAFETY. Without it: at most weekly."""
-        if not page.get("checked"):
-            return True
-        if dates:
-            lm = dates.get(self._key(url))
-            if lm and lm != page.get("lastmod"):            # the sitemap's date moved since we read the page
-                return True
-            return _age(page.get("checked", "")) > PAGE_SAFETY
-        return _age(page.get("checked", "")) > PAGE_EVERY
-
-    def schema(self, force=False):
-        """(facts, commit, note): Shadowserver's schema, downloaded only when their repository moved."""
-        st = _read(self.p["status"], {}) or {}
-        cached = None
-        try:
-            rj = _read(os.path.join(self.p["schema"], "reports.json"))
-            with open(os.path.join(self.p["schema"], "types.md"), encoding="utf-8") as f:
-                types = parse_types_md(f.read())
-            if rj and not check_schema(rj, types):
-                cached = schema_facts(rj, types)
-        except OSError:
-            pass
-        try:
-            _, body, _ = _get(API_COMMIT, {"Accept": "application/vnd.github.sha"})
-            sha = body.decode().strip()
-            if not re.match(r"^[0-9a-f]{40}$", sha):
-                raise ValueError("unexpected answer for the latest commit")
-            if cached and sha == st.get("schema_commit") and not force:
-                return cached, sha, f"schema unchanged ({sha[:7]})"
-            got = {fn: _get(RAW.format(sha=sha, file=fn))[1].decode("utf-8") for fn in SCHEMA_FILES}
-            rj, types = json.loads(got["reports.json"]), parse_types_md(got["types.md"])
-            probs = check_schema(rj, types)
-            if probs:
-                raise ValueError("; ".join(probs))
-            os.makedirs(self.p["schema"], exist_ok=True)
-            for fn, txt in got.items():
-                with open(os.path.join(self.p["schema"], fn), "w", encoding="utf-8") as f:
-                    f.write(txt)
-            _write(self.p["status"], dict(st, schema_commit=sha, schema_updated=_now(), schema_error=""))
-            return schema_facts(rj, types), sha, f"schema {sha[:7]} downloaded: {len(rj)} report types"
-        except Exception as exc:                                   # noqa: BLE001  (the last good copy is kept)
-            _write(self.p["status"], dict(st, schema_error=f"{type(exc).__name__}: {str(exc)[:200]}", schema_failed=_now()))
-            if cached:
-                return cached, st.get("schema_commit", ""), f"schema check failed, last good copy kept: {exc}"
-            raise
-
-    def pages(self, facts, limit=PAGES_PER_RUN, delay=PAGE_DELAY, dates=None):
-        """The report pages that are due (_due: by the sitemap's dates, or at most weekly), read slowly with conditional
-        requests. dates: the sitemap (the daily run reads it; the hourly runs use the one it kept)."""
-        store = _read(self.p["pages"], {}) or {}
-        if dates is None:
-            dates = (_read(self.p["sitemap"], {}) or {}).get("pages") or None
-        urls = sorted({f["url"] for f in facts.values() if (f.get("url") or "").startswith(SS_BASE)})
-        if dates:                                          # pages read before the sitemap was used take its date once
-            for u in urls:
-                p, lm = store.get(u) or {}, dates.get(self._key(u))
-                if lm and p.get("checked") and "lastmod" not in p and lm[:19] <= p["checked"][:19]:
-                    p["lastmod"] = lm
-        due = sorted((u for u in urls if self._due(u, store.get(u) or {}, dates)),
-                     key=lambda u: (store.get(u) or {}).get("checked", ""))
-        done = changed = failed = 0
-        for u in due[:limit]:
-            if done:
-                time.sleep(delay)
-            done += 1
-            p = store.get(u) or {}
-            hdr = {"If-Modified-Since": p["last_modified"]} if p.get("last_modified") else {}
-            try:
-                code, body, h = _get(u, hdr)
-                if code == 304:
-                    p.update(checked=_now(), error="")
-                else:
-                    parsed = parse_page(body.decode("utf-8", "replace"))
-                    if not parsed:
-                        raise ValueError("no description found on the page")
-                    digest = page_digest(parsed)
-                    if p.get("hash") and p["hash"] != digest:
-                        changed += 1
-                    p = dict(parsed, hash=digest, last_modified=_h(h, "Last-Modified"),
-                             fetched=_now() if p.get("hash") != digest else p.get("fetched", _now()), checked=_now(), error="")
-                if dates and dates.get(self._key(u)):
-                    p["lastmod"] = dates[self._key(u)]                 # the sitemap date this reading covers
-            except Exception as exc:                               # noqa: BLE001  (the last good copy stays; retried in 6 hours)
-                failed += 1
-                retry = datetime.now(timezone.utc) - timedelta(seconds=PAGE_EVERY - 6 * 3600)
-                p.update(checked=retry.strftime("%Y-%m-%dT%H:%M:%SZ"), error=f"{type(exc).__name__}: {str(exc)[:160]}")
-                p.pop("lastmod", None)                                 # not read: due again at the next run
-            store[u] = p
-        _write(self.p["pages"], store)
-        return store, f"pages: {done} read of {len(due)} due ({len(urls)} in all), {changed} changed, {failed} failed"
-
-    def pages_only(self, limit=10, delay=PAGE_DELAY):
-        """The hourly run: read a few due report pages into the private state, from the schema already downloaded; no
-        request to Shadowserver's GitHub, and no feed written (that is the daily build's job)."""
-        try:
-            rj = _read(os.path.join(self.p["schema"], "reports.json"))
-            with open(os.path.join(self.p["schema"], "types.md"), encoding="utf-8") as f:
-                types = parse_types_md(f.read())
-        except OSError:
-            return "no schema downloaded yet: the daily run fetches it first"
-        if not rj or check_schema(rj, types):
-            return "the downloaded schema is not usable: the daily run fetches it again"
-        _, summary = self.pages(schema_facts(rj, types), limit, delay)
-        return summary
-
-    def build(self, force=False, limit=PAGES_PER_RUN, delay=PAGE_DELAY):
-        """Write feed/report_feed.json when something changed. Returns (changed?, summary)."""
-        facts, commit, n1 = self.schema(force)
-        dates = self.sitemap()
-        store, n2 = self.pages(facts, limit, delay, dates=dates)
-        n2 += f" · sitemap: {len(dates)} report pages dated" if dates else " · sitemap not read: weekly reading"
-        keep = PAGE_FACTS + (PAGE_TEXT if self.text else ())
-        pages = {u: {k: v for k, v in dict(p, field_names=sorted(p.get("fields") or {})).items() if k in keep}
-                 for u, p in sorted(store.items()) if p.get("hash")}
-        body = {"format": FEED_FORMAT, "schema_commit": commit, "text_included": bool(self.text), "facts": facts, "pages": pages}
-        old = _read(self.p["feed"], {}) or {}
-        same = {k: v for k, v in old.items() if k not in ("_about", "built")} == \
-               {k: v for k, v in json.loads(json.dumps(body)).items()}
-        if same and not force:
-            return False, f"{n1}; {n2}; feed unchanged"
-        feed = dict(body, built=_now(), _about=(
-            "Looking Glass report feed: Shadowserver's report types (from github.com/" + REPO + ") and what each report "
-            "page on shadowserver.org says, gathered once by the Looking Glass feed builder so that installations never "
-            "need to ask Shadowserver. Source: The Shadowserver Foundation." +
-            ("" if self.text else " Description text is not included; each page is linked.")))
-        _write(self.p["feed"], feed)
-        return True, f"{n1}; {n2}; feed written ({len(facts)} report types, {len(pages)} pages)"
-
-
 # ------------------------------------------------------------------ an installation's map
 
 class ReportMap:
     def __init__(self, base_dir, collections=None, fields_of=None, logger=None, feed_url=None):
         d = os.path.join(base_dir, "data")
-        self.paths = {"rules": os.path.join(d, "report_map_rules.json"), "snapshot": os.path.join(d, "report_map_snapshot.json"),
+        # the shipped rules and snapshot from reference/ (part of the code, never data/); this installation's own in data/
+        ref = os.path.join(base_dir, "reference")
+        self.paths = {"rules": os.path.join(ref, "report_map_rules.json"), "snapshot": os.path.join(ref, "report_map_snapshot.json"),
                       "map": os.path.join(d, "report_map.json"), "local": os.path.join(d, "report_map_local.json"),
-                      "pages": os.path.join(d, "shadowserver_reports.json"), "lock": os.path.join(d, ".report_map.lock")}
+                      "pages": os.path.join(d, "shadowserver_reports.json"), "lock": os.path.join(d, ".report_map.lock"),
+                      "feed_copy": os.path.join(d, FEED_COPY), "feed_state": os.path.join(d, FEED_STATE)}
+        # the signature check's temporary files never go under data/ or the pipeline's folder
+        self.avoid = (d, os.path.join(os.path.dirname(os.path.abspath(base_dir)), "database"))
         self.collections, self.fields_of, self.log = collections, fields_of, logger
         self.feed_url = feed_url or os.environ.get("REPORT_MAP_FEED_URL") or FEED_URL
         self.lock = threading.RLock()
@@ -626,33 +680,182 @@ class ReportMap:
             cur = self.get()
             self._save(dict(cur, status=dict(cur.get("status") or {}, **kw)))
 
+    def feed_pin(self):
+        """The SHA-256 of the feed this release vouches for (FEED_SHA256, in the code), or None (no feed is taken)."""
+        return code_pin()
+
+    def _vouched(self, body, pin):
+        """Is this feed the one the release vouches for? Only then are its bytes read as a feed."""
+        return bool(pin) and sha256_hex(body) == pin
+
+    def feed_state(self):
+        """{serial, generated, sha256} of the feed in use (data/report_feed_state.json), {} when missing or unreadable.
+        Read without following a link, at most 4 KB. Only a floor that the code's SHIPPED_FEED_SERIAL raises."""
+        try:
+            fd = os.open(self.paths["feed_state"], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return {}
+        try:
+            with os.fdopen(fd, "rb") as f:
+                raw = f.read(4097)
+            d = json.loads(raw.decode("utf-8")) if len(raw) <= 4096 else None
+        except (OSError, ValueError, UnicodeDecodeError):
+            return {}
+        if not isinstance(d, dict):
+            return {}
+        s = d.get("serial")
+        return {"serial": s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 10 ** 12 else 0,
+                "generated": d.get("generated") if _ts(d.get("generated")) else "",
+                "sha256": str(d.get("sha256") or "")[:64]}
+
+    def _write_state(self, serial, generated, sha):
+        """data/report_feed_state.json, written whole: a new file (0600, never through a link) renamed into place."""
+        path = self.paths["feed_state"]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        _new_private(tmp, json.dumps({"serial": serial, "generated": generated, "sha256": sha}, sort_keys=True).encode())
+        os.replace(tmp, path)
+
+    def _none_published(self):
+        """No signed feed is published yet (nothing at the address, an empty file, or a feed with no signature that
+        names no newer serial): the map in use stays, a calm note in the status (no bell, not an error)."""
+        note = FEED_NONE_YET if (self.get().get("status") or {}).get("feed_source") != "download" else \
+            "the last signed map stays in use; no newer signed map published yet"
+        self._status(feed_checked=_now(), feed_error="", feed_etag="", feed_refused="", feed_refused_at="", feed_info=note)
+        return note
+
+    def _unsigned_newer(self, body):
+        """Does a feed that came without a signature name a serial newer than the one in use? Only to tell "nothing
+        signed published yet" (a note) from "published unsigned" (a refusal): the bytes are looked at for that one
+        number, never parsed as a feed, kept or used. The release's own copy (its SHA-256 is FEED_SHA256) is never
+        newer."""
+        if code_pin() and sha256_hex(body) == code_pin():
+            return False
+        m = re.search(rb'"serial"\s*:\s*(\d{1,12})\b', bytes(body[:MAX_BYTES]))
+        floor = max(self.feed_state().get("serial", 0), SHIPPED_FEED_SERIAL)
+        return bool(m) and int(m.group(1)) > floor
+
+    def _refuse(self, why):
+        """A downloaded feed not taken: the current map stays; the reason goes to the status (the page and the
+        administrators' bell). Its ETag is not kept, so the next daily read looks at the feed again."""
+        self._status(feed_checked=_now(), feed_error="", feed_etag="", feed_refused=why[:300], feed_refused_at=_now(),
+                     feed_info="")
+        if self.log:
+            self.log.warning("Report map: a downloaded feed was refused, the current map is kept: %s", why)
+        return f"feed refused, the current map is kept: {why}"
+
+    def _apply(self, feed, sha, st, force=False):
+        """Take a pinned feed (already checked): its pages for the cards, the map rebuilt from its facts when anything
+        in it is new. Returns the number of events."""
+        events = self._take_pages(feed.get("pages") or {}, bool(feed.get("text_included")))
+        if feed.get("schema_commit") != st.get("schema_commit") or force or events or sha != st.get("feed_sha") \
+                or not os.path.exists(self.paths["map"]):
+            self.rebuild(feed["facts"], feed.get("schema_commit", ""), events=events)
+        # its address ranges table (asn_prefixes.py): kept when its shape and age are right; never part of the map
+        try:
+            took = _asn_prefixes().take(feed, sha, os.path.dirname(self.paths["map"]))
+        except Exception as exc:                                   # noqa: BLE001  (the map is taken either way)
+            took = f"address ranges table not taken ({type(exc).__name__})"
+        self._status(asn_prefixes=took[:300])
+        return len(events)
+
+    def take_installed(self, force=False):
+        """The feed this release ships (data/report_feed.json), taken when its SHA-256 is the pin and the map is not
+        already built from it. No network. Never raises: a copy that is missing or does not match is left alone."""
+        pin = self.feed_pin()
+        if not pin:
+            return FEED_NO_PIN
+        try:
+            with open(self.paths["feed_copy"], "rb") as f:
+                body = f.read(MAX_BYTES + 1)
+        except OSError:
+            return "no shipped feed copy (data/report_feed.json)"
+        if not self._vouched(body, pin):
+            return "the shipped feed copy is not the one this release vouches for: not used"
+        st = self.get().get("status") or {}
+        if st.get("feed_sha") == pin and os.path.exists(self.paths["map"]) and not force:
+            return "the shipped feed is in use"
+        used = self.feed_state()
+        if used.get("serial", 0) > SHIPPED_FEED_SERIAL and st.get("feed_sha") and os.path.exists(self.paths["map"]):
+            return f"a newer signed feed is in use (serial {used['serial']}; the shipped copy is {SHIPPED_FEED_SERIAL})"
+        feed, probs = parse_feed(body)
+        if probs:
+            return "the shipped feed copy is not usable: " + "; ".join(probs)
+        try:
+            n = self._apply(feed, pin, st, force)
+            self._write_state(SHIPPED_FEED_SERIAL, SHIPPED_FEED_GENERATED, pin)
+            # a feed downloaded before this release is judged again at the next daily read (its ETag is dropped)
+            self._status(feed_sha=pin, feed_source="shipped copy", feed_built=feed.get("built", ""),
+                         feed_waiting="", feed_etag="", feed_serial=SHIPPED_FEED_SERIAL,
+                         feed_generated=SHIPPED_FEED_GENERATED)
+        except Exception as exc:                                   # noqa: BLE001  (keep the last good copy)
+            if self.log:
+                self.log.warning("Report map: shipped feed not taken: %s", exc)
+            return f"shipped feed not taken: {exc}"
+        return f"shipped feed {str(feed.get('schema_commit', ''))[:7]} (built {feed.get('built', '?')}) taken: {len(feed['facts'])} report types, {n} change(s)"
+
     def update_feed(self, force=False):
-        """Once a day: the feed on GitHub (one conditional request). The map is rebuilt from its facts; what it says
-        about each report page is kept for the cards. A feed that cannot be read keeps the last good copy."""
+        """The shipped feed first (take_installed). Then once a day: the published feed (one conditional request) and
+        its signature, taken only when verify_feed and check_feed_order accept it. The map is rebuilt from its facts; what
+        it says about each report page is kept for the cards. A feed that cannot be read keeps the last good copy; a
+        refused one keeps the current map and its reason goes to the status and the administrators' bell."""
+        local = self.take_installed(force)
+        took = local.startswith("shipped feed ") and " taken: " in local
         st = self.get().get("status") or {}
         now = datetime.now(timezone.utc)
         mark = now.replace(hour=FEED_READ_AT[0], minute=FEED_READ_AT[1], second=0, microsecond=0)
         if mark > now:
             mark -= timedelta(days=1)                  # the latest 06:30 GMT that has passed
         if not force and _age(st.get("feed_checked", "")) < (now - mark).total_seconds():
-            return "feed already read since the last 06:30 GMT"
+            return (local + "; " if took else "") + "feed already read since the last 06:30 GMT"
+        why = openssh_problem()                        # the daily check: no verifier, no download taken (bell)
+        if why:
+            return (local + "; " if took else "") + self._refuse(why)
         try:
             hdr = {"If-None-Match": st["feed_etag"]} if st.get("feed_etag") and not force else {}
-            code, body, h = _get(self.feed_url, hdr)
+            try:
+                code, body, h = _get(self.feed_url, hdr)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:                            # nothing published there yet: a note, not a problem
+                    return (local + "; " if took else "") + self._none_published()
+                raise
             if code == 304:
                 self._status(feed_checked=_now(), feed_error="")
-                return "feed unchanged"
-            feed = json.loads(body.decode("utf-8"))
-            if not isinstance(feed, dict) or feed.get("format") != FEED_FORMAT:
-                raise ValueError(f"feed format {feed.get('format') if isinstance(feed, dict) else '?'} (this installation reads {FEED_FORMAT})")
-            probs = check_facts(feed.get("facts"))
-            if probs:
-                raise ValueError("; ".join(probs))
-            events = self._take_pages(feed.get("pages") or {}, bool(feed.get("text_included")))
-            if feed.get("schema_commit") != st.get("schema_commit") or force or events or not os.path.exists(self.paths["map"]):
-                self.rebuild(feed["facts"], feed.get("schema_commit", ""), events=events)
-            self._status(feed_checked=_now(), feed_error="", feed_etag=_h(h, "ETag"), feed_built=feed.get("built", ""))
-            return f"feed {str(feed.get('schema_commit', ''))[:7]} (built {feed.get('built', '?')}): {len(feed['facts'])} report types, {len(events)} change(s)"
+                return (local + "; " if took else "") + "feed unchanged"
+            if not body.strip():                               # an empty file: nothing published yet
+                return (local + "; " if took else "") + self._none_published()
+            try:
+                # 1. the bytes: size (capped by _get), then the signature over exactly these bytes (the signature from
+                #    the same address); nothing is parsed or kept before it is good
+                try:
+                    _, sig, _ = _get(self.feed_url + SIG_SUFFIX)
+                except Exception as exc:                       # noqa: BLE001  (no signature: never taken unchecked)
+                    if not self._unsigned_newer(body):
+                        # no signed feed yet (the release's own copy, or a copy from before feeds were signed)
+                        return (local + "; " if took else "") + self._none_published()
+                    raise FeedRefused(f"the feed has no signature: report_feed.json.sig could not be downloaded "
+                                      f"({'HTTP %s' % exc.code if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__}),"
+                                      " while the feed there names a newer serial: it was published unsigned") from None
+                # 2. then JSON and its shape, then its order against the feed in use (verified_feed)
+                used = self.feed_state()
+                feed, serial, signer = verified_feed(
+                    body, sig[:FEED_SIG_MAX + 1], max(used.get("serial", 0), SHIPPED_FEED_SERIAL),
+                    max(x for x in (_ts(used.get("generated")), _ts(SHIPPED_FEED_GENERATED),
+                                    datetime.min.replace(tzinfo=timezone.utc)) if x is not None), avoid=self.avoid)
+            except FeedRefused as why:
+                return (local + "; " if took else "") + self._refuse(str(why))
+            sha = sha256_hex(body)
+            n = self._apply(feed, sha, st, force)
+            self._write_state(serial, feed["generated"], sha)
+            self._status(feed_checked=_now(), feed_error="", feed_etag=_h(h, "ETag"), feed_built=feed.get("built", ""),
+                         feed_sha=sha, feed_source="download", feed_waiting="", feed_refused="", feed_refused_at="", feed_info="",
+                         feed_serial=serial, feed_generated=feed["generated"], feed_signer=signer)
+            return (local + "; " if took else "") + \
+                f"feed {str(feed.get('schema_commit', ''))[:7]} (serial {serial}, generated {feed['generated']}): {len(feed['facts'])} report types, {n} change(s)"
         except Exception as exc:                                   # noqa: BLE001  (keep the last good copy)
             self._status(feed_checked=_now(), feed_error=f"{type(exc).__name__}: {str(exc)[:200]}")
             if self.log:
@@ -721,7 +924,9 @@ class ReportMap:
                         lf = None
                     if lf:
                         if os.environ.get("REPORT_MAP_FETCH", "1") != "0":
-                            self.update_feed()
+                            self.update_feed()                 # the shipped feed first, then the daily download
+                        else:
+                            self.take_installed()              # no outside access: the shipped feed only
                         self.check_arrivals()
             except Exception as exc:                               # never let the background job stop the platform
                 if self.log:
@@ -734,28 +939,16 @@ def _cli():
     import sys
     ap = argparse.ArgumentParser(description="Where each Shadowserver report type belongs (report_map.py).")
     ap.add_argument("--update", action="store_true", help="installation: read the feed now")
-    ap.add_argument("--force", action="store_true", help="read / build even if nothing seems changed")
+    ap.add_argument("--force", action="store_true", help="read even if nothing seems changed")
     ap.add_argument("--arrivals", action="store_true", help="installation: also check the database for unknown report collections")
-    ap.add_argument("--snapshot", action="store_true", help="write data/report_map_snapshot.json (maintainers, before a release)")
-    ap.add_argument("--build-feed", metavar="OUT_DIR", help="feed builder: write OUT_DIR/report_feed.json")
-    ap.add_argument("--state", metavar="STATE_DIR", help="feed builder: private state folder (schema, pages with their text)")
-    ap.add_argument("--pages", type=int, default=PAGES_PER_RUN, help="feed builder: at most this many report pages per run")
-    ap.add_argument("--text", action="store_true", help="feed builder: include Shadowserver's description text (only with their OK)")
-    ap.add_argument("--pages-only", action="store_true", help="feed builder: the hourly run, read due report pages only (no feed written)")
+    ap.add_argument("--snapshot", action="store_true", help="write reference/report_map_snapshot.json (maintainers, before a release)")
+    ap.add_argument("--pin-feed", metavar="FEED_FILE", help="maintainers: use tools/pin_feed.py FEED_FILE (it writes the feed's "
+                    "SHA-256 into this file's FEED_SHA256 and the feed to data/report_feed.json)")
     a = ap.parse_args()
-    if a.build_feed and a.pages_only:
-        if not a.state:
-            ap.error("--pages-only needs --state")
-        print(FeedBuilder(a.build_feed, a.state).pages_only(limit=a.pages))
-        sys.exit(3)                                                # nothing to commit: the daily build publishes
-    if a.build_feed:
-        if not a.state:
-            ap.error("--build-feed needs --state")
-        changed, summary = FeedBuilder(a.build_feed, a.state, include_text=a.text or os.environ.get("FEED_INCLUDE_TEXT") == "1").build(
-            force=a.force, limit=a.pages)
-        print(summary)
-        sys.exit(0 if changed else 3)                              # 3: nothing to commit
     base = os.path.dirname(os.path.abspath(__file__))
+    if a.pin_feed:
+        print(f"not pinned: the pin is part of the code now; run: .venv/bin/python tools/pin_feed.py {a.pin_feed}")
+        sys.exit(2)
     cols = fields = None
     if a.arrivals:
         from dotenv import dotenv_values
@@ -780,7 +973,8 @@ def _cli():
     for e in (m.get("reports") or {}).values():
         counts[(e["section"], e["group"])] = counts.get((e["section"], e["group"]), 0) + 1
     print(f"map: {len(m.get('reports') or {})} report types · source: {st.get('source')} · schema {str(st.get('schema_commit', ''))[:7]}"
-          f" · feed checked {st.get('feed_checked', '–')}{' · error: ' + st['feed_error'] if st.get('feed_error') else ''}")
+          f" · feed checked {st.get('feed_checked', '–')}{' · error: ' + st['feed_error'] if st.get('feed_error') else ''}"
+          f"{' · ' + st['feed_waiting'] if st.get('feed_waiting') else ''}")
     for (s, g), n in sorted(counts.items(), key=lambda x: (str(x[0][0]), str(x[0][1]))):
         print(f"  {s:14s} {g or '':74s} {n:>4}")
     for e in (m.get("events") or [])[:8]:

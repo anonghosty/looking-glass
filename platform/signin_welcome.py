@@ -19,8 +19,8 @@ def install(app, ctx):
         if not getattr(g, "user", None) or g.user.get("automation"):
             return redirect("/login")
         nxt = safe_next(request.args.get("next"))
-        if nxt in ("", "/", "/welcome") or nxt.startswith("/welcome?"):
-            nxt = "/overview"
+        if nxt in ("", "/", "/overview", "/welcome") or nxt.startswith("/welcome?"):
+            nxt = "/"                       # the Overview's own address (2026-12-02): no extra hop, it fades in
         resp = app.make_response(render_template("welcome.html", next=nxt))
         resp.headers["Cache-Control"] = "no-store"
         return resp

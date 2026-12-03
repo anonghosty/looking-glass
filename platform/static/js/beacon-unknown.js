@@ -14,6 +14,7 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const fmt = (n) => Number(n || 0).toLocaleString("en-GB");
   const plural = (n, w) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
+  const httpUrl = (u) => { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } };
 
   // seen: the fingerprint of the request lines on screen, so an approval is for exactly those lines
   async function state(id, st, why, seen) {
@@ -102,8 +103,10 @@
           const res = await window.LGLoader.download(`/api/beacon/unknown/${encodeURIComponent(f.id)}/request`,
             { button: go, name: `looking-glass-decoding-request-${f.id}.json` });
           if (!res.ok) { if (res.message) msg.textContent = res.message; return; }
-          const link = el("a", "lg-btn sm primary", "Open a private report for the Looking Glass creator");
-          link.href = f.issue_url; link.target = "_blank"; link.rel = "noopener noreferrer";
+          // a link only to an http(s) address; anything else stays plain text
+          const link = httpUrl(f.issue_url) ? el("a", "lg-btn sm primary", "Open a private report for the Looking Glass creator")
+            : el("span", null, "the private report page for the Looking Glass creator");
+          if (link.tagName === "A") { link.href = f.issue_url; link.target = "_blank"; link.rel = "noopener noreferrer"; }
           msg.replaceChildren(document.createTextNode("Downloaded. Title the report \"Decoding request\", paste the file's contents into it, then mark it as sent. "), link);
           const sent = el("button", "lg-btn sm", "Mark as sent"); sent.type = "button"; sent.dataset.fv = "sent";
           sent.addEventListener("click", async () => { try { await state(f.id, "sent"); redraw(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); } });

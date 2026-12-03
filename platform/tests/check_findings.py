@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Findings (findings.py) end to end, in-process, on throwaway files (data/notes.json and data/findings.json untouched):
 a researcher tracks a note as a finding (with a combination code), it gets a number and the status New; management,
 the analysts and the researchers all see it, without any address; each moves it on with a comment, every move is in the

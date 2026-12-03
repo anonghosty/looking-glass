@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """"Confirm all" (2026-11-14), with made-up fixtures and throwaway files (no database, no network):
   Definitions page, POST /api/attack/mapping/bulk:
   - confirms exactly the reports sent, as they were shown; a suggestion that changed meanwhile is skipped and named;
@@ -65,7 +65,10 @@ try:
     v2.pop("full", None)
     # the sinkhole DNS rule's T1071.004 and the brute force rule's T1110.001 are in the fixture; add nothing else
     json.dump(dict(v2, fetched="2026-11-14T00:00:00+00:00"), open(os.path.join(tmp, ON.ATTACK_FILE), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(PLAT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    # the shipped rule table lives in reference/ since R6 (data/ held it before; an older tree still has it there)
+    rules_src = next(p for p in (os.path.join(PLAT, "reference", AM.RULES_FILE), os.path.join(PLAT, "data", AM.RULES_FILE))
+                     if os.path.exists(p))
+    shutil.copy(rules_src, os.path.join(tmp, AM.RULES_FILE))
     rm = {k: dict(v) for k, v in RM.items()}
 
     import app as A

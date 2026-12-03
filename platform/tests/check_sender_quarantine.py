@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Sender check: mail not signed by Shadowserver apart, and the quarantined e-mail as a PDF and a CSV (the user,
@@ -21,6 +21,8 @@ Run: .venv/bin/python tests/check_sender_quarantine.py"""
 import csv, hashlib, io, json, os, shutil, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 # a given pipeline folder as an absolute path BEFORE the platform copy (which may change the working folder)
@@ -63,7 +65,7 @@ for extra in ("worker_settings.py", "dns_https.py"):
     if (real_pipe / extra).exists():
         shutil.copy(real_pipe / extra, PIPE / extra)
 (PIPE / "shadowserver_pipeline.py").write_text("# stand-in\n")
-(PIPE / ".env").write_text("MAIL_AUTH=log\nEMAIL_DAYS=7\n")
+(PIPE / ".env").write_text("MAIL_AUTH=log\nEMAIL_DAYS=7\n"); lg_web_copy.write(PIPE)
 sys.path.insert(0, str(PIPE))
 import mail_auth as MA  # noqa: E402
 
@@ -152,11 +154,11 @@ try:
     # old code: no keep_days in the answer
     ok("…the quarantine's keep time is sent (default 10)", w.get("keep_days") == 10, str(w.get("keep_days")))
     env_before = (PIPE / ".env").read_text()
-    (PIPE / ".env").write_text(env_before + "QUARANTINE_KEEP_DAYS=7\n")
+    (PIPE / ".env").write_text(env_before + "QUARANTINE_KEEP_DAYS=7\n"); lg_web_copy.write(PIPE)
     try:
         wk7 = (c.get("/api/pipeline/sender-week", headers=H).json or {}).get("keep_days")
     finally:
-        (PIPE / ".env").write_text(env_before)
+        (PIPE / ".env").write_text(env_before); lg_web_copy.write(PIPE)
     ok("…QUARANTINE_KEEP_DAYS=7: the week is told 7", wk7 == 7, str(wk7))
     fl = w.get("failures") or []
     ok("the failures hold no other domain's mail", fl and all("not shadowserver.org" not in f["reason"] for f in fl), str(fl))
@@ -180,11 +182,11 @@ try:
     # the page says the installation's own keep time, never a fixed 10 (2026-11-29: the page said "10 days" always)
     ok("…the keep time is the installation's own (default 10)", nd.get("keep_days") == 10, str(nd.get("keep_days")))
     env_before = (PIPE / ".env").read_text()
-    (PIPE / ".env").write_text(env_before + "QUARANTINE_KEEP_DAYS=7\n")
+    (PIPE / ".env").write_text(env_before + "QUARANTINE_KEEP_DAYS=7\n"); lg_web_copy.write(PIPE)
     try:
         k7 = (a.get("/api/audit/sender", headers=HA).json or {}).get("not_ours", {}).get("keep_days")
     finally:
-        (PIPE / ".env").write_text(env_before)
+        (PIPE / ".env").write_text(env_before); lg_web_copy.write(PIPE)
     ok("…QUARANTINE_KEEP_DAYS=7 in the pipeline's .env: the page is told 7", k7 == 7, str(k7))
     si7 = next((s["shows"] for s in d.get("standards", []) if s.get("ref") == "NIST SP 800-53 Rev. 5 SI-7"), "")
     # C1/C3: the quarantined claim counts only the quarantined ones; FAILS on the old code ("3 ... were quarantined apart")
@@ -196,13 +198,13 @@ try:
     # reads it. FAILS on the old code: " " was the domain shown and the signer the rows were split by
     # FAILS on the old code for the second spelling: the raw value was shown as the domain
     for v_ in (" ", " Shadowserver.ORG "):
-        (PIPE / ".env").write_text(env_before + f"MAIL_AUTH_DOMAIN={v_}\n")
+        (PIPE / ".env").write_text(env_before + f"MAIL_AUTH_DOMAIN={v_}\n"); lg_web_copy.write(PIPE)
         n_log = len(logged)
         try:
             db_ = a.get("/api/audit/sender", headers=HA).json or {}
             csv_ = list(csv.reader(io.StringIO(a.get("/api/audit/sender/quarantine.csv", headers=HA).data.decode("utf-8-sig"))))
         finally:
-            (PIPE / ".env").write_text(env_before)
+            (PIPE / ".env").write_text(env_before); lg_web_copy.write(PIPE)
             del logged[n_log:]                  # this download's audit entry: not one of the downloads counted below
         ok(f"MAIL_AUTH_DOMAIN={v_!r}: shadowserver.org is expected everywhere (page, figures, not ours, downloads)",
            db_.get("domain") == "shadowserver.org" and (db_.get("kpis") or {}).get("checked") == 6
@@ -275,11 +277,11 @@ try:
     new_ma = "expect" in inspect.signature(MA.readiness).parameters and "expect" in inspect.signature(MA.hint).parameters
     ok("the pipeline's mail_auth.readiness and hint take the expected signer (set LG_TEST_PIPELINE_SRC to an updated pipeline)", new_ma)
     env_before = (PIPE / ".env").read_text()
-    (PIPE / ".env").write_text(env_before + "MAIL_AUTH_DOMAIN= Sender-One.Example \n")
+    (PIPE / ".env").write_text(env_before + "MAIL_AUTH_DOMAIN= Sender-One.Example \n"); lg_web_copy.write(PIPE)
     try:
         w2 = c.get("/api/pipeline/sender-week", headers=H).json or {}
     finally:
-        (PIPE / ".env").write_text(env_before)
+        (PIPE / ".env").write_text(env_before); lg_web_copy.write(PIPE)
     # with sender-one.example expected, sender-one.example's e-mail is counted in the days (with the 5 passes) and shadowserver.org's
     # rsa-sha1 one is apart (FAILS on the old code: readiness ran with the default shadowserver.org whatever
     # MAIL_AUTH_DOMAIN said, so sender-one.example stayed apart)

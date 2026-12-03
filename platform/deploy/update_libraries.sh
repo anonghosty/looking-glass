@@ -13,9 +13,26 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 project="$(pwd)"
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 force=()
 case "${1:-}" in --force) force=(--force) ;; '') ;; -h|--help) sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option $1 (deploy/update_libraries.sh --help)"; exit 1 ;; esac
+# the backup public key lives beside .env, where the service cannot write (manage/backup_crypt.sh): one an earlier
+# release kept in data/backup_public_key is moved there once, as a plain file only (a link is left where it is, and said)
+if [ -L data/backup_public_key ]; then
+  echo "WARNING: data/backup_public_key is a link: not moved, and not read. Put your backup public key in $project/backup_public_key."
+elif [ -f data/backup_public_key ] && [ ! -e backup_public_key ] && [ ! -L backup_public_key ]; then
+  mv data/backup_public_key backup_public_key && chmod 644 backup_public_key \
+    && echo "The backup public key moved from data/backup_public_key to $project/backup_public_key (compare it with the public key you made: it must be yours)."
+elif [ -f data/backup_public_key ]; then
+  echo "NOTE: data/backup_public_key is no longer read (the key is $project/backup_public_key); remove it once you have checked."
+fi
+# copies of .env an earlier release or tool left beside .env (.env.before-*: the database administrator account can be
+# in them) move once into env_backups/ (700, files 600), which the web service's unit hides from it; never deleted
+python3 deploy/env_backups.py --record "$project/data/env_backups_moved.json" "$project" "$(dirname "$project")/database" "$(dirname "$project")/shadowserver" \
+  || echo "WARNING: copies of .env beside it were not moved into env_backups/ (see above); the update goes on."
 python3 deploy/safe_libraries.py check-machine
 flagged=0
 update() {  # FOLDER PART IMPORTS
@@ -40,11 +57,30 @@ stale() {  # FOLDER PART
 stale "$project" platform
 if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
   stale "$db" database
+  # the run lock is one file now, shared/.pipeline.lock (run.sh, the pipeline, the platform): the old database/.pipeline.lock
+  # is removed once, only while no run holds it (taken here first, never waited for); a run holding it keeps it until the
+  # next update. A link in its place is left and said.
+  if [ -L "$db/.pipeline.lock" ]; then
+    echo "NOTE: $db/.pipeline.lock is a symbolic link: left where it is (remove it by hand)."
+  elif [ -f "$db/.pipeline.lock" ]; then
+    if flock -n "$db/.pipeline.lock" rm -f "$db/.pipeline.lock"; then
+      echo "The pipeline's old run lock ($db/.pipeline.lock) was removed: the lock is $db/shared/.pipeline.lock now."
+    else
+      echo "NOTE: a pipeline run holds the old run lock ($db/.pipeline.lock): it stays until the next update."
+    fi
+  fi
+  # shared/, the one folder of the pipeline the platform's services read (database/shared_files.py): filled now, so
+  # the platform shows the pipeline at once; else at the pipeline's next run (until then the pages say so)
+  if [ -f "$db/shared_files.py" ]; then
+    ( cd "$db" && { [ -x .venv/bin/python ] && .venv/bin/python -I -X "$LG_PYX" shared_files.py || python3 -I -X "$LG_PYX" shared_files.py; } ) \
+      || echo "NOTE: the pipeline's shared/ folder was not filled now; its next run fills it."
+  fi
 fi
 .venv/bin/python tests/check_libraries.py
-# the installed service file against this release's (deploy/service_unit.py): never uses sudo, only says what to run
-# when the release changed the service's protections; nothing to say in a developer copy without an installed service
-python3 deploy/service_unit.py check | sed -n '1p;/^To update it/,$p' || true
+# every installed unit file (web, workers, timers, update helper) against this release's (deploy/service_unit.py
+# check --all): never uses sudo, only says what to run (install --all) and writes data/units_state.json for the
+# administrators' bell and Settings -> Service files; nothing to say in a developer copy without installed units
+python3 deploy/service_unit.py check --all | grep -E 'OUT OF DATE|out of date|install --all' || true
 if [ "$flagged" = 1 ]; then
   echo "WARNING: a library file from one source did not match its lock and was refused; matching copies were installed."
   echo "         See suspected-packages.txt and report it (docs/INSTALLATION.md, 'When a library file does not match')."

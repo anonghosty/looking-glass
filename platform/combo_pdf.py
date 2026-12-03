@@ -432,7 +432,8 @@ def build(d, meta):
         k = d["kpis"]
         tiles = [(fmt(k["devices"]), "Devices", "with exactly this", BLUE),
                  (fmt(k["records"]), unit, f"{k['records'] / max(1, k['devices']):.1f} per device", VIOLET),
-                 (fmt(k["repeat"]), "Repeating it", (f"{_share(k['repeat'], k['devices'])} of the devices" if k["repeat"] else "none of the devices"), AMBER),
+                 (fmt(k["repeat"]), "Repeating it", (f"{_share(k['repeat'], k['devices'])} of the devices, on more than one day" if k["repeat"]
+                                                 else "none on more than one day"), AMBER),
                  (fmt(k["also"]), "In other reports", "of the same name", RED),
                  (fmt(k["regions"]), "Regions", f"{fmt(k['cities'])} cit{'y' if k['cities'] == 1 else 'ies'}", TEAL),
                  (fmt(k["networks"]), "Networks", "operators", SLATE)]

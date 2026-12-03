@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Nothing answers without signing in (the user, 2026-11-20, after reading a write-up on a hospital system whose
@@ -43,12 +43,10 @@ def ok(name, cond, detail=""):
         print(f"  FAIL {name}  {str(detail)[:600]}")
 
 
-try:
-    from lgauth import PORT
-except Exception:                                              # noqa: BLE001
-    PORT = int(os.environ.get("LG_PORT", "5000") or 5000)
-TLS = os.path.exists(os.path.join(ROOT, "data", "tls", "cert.pem"))
-BASE = os.environ.get("LG_SIGNED_OUT_BASE") or (("https" if TLS else "http") + f"://127.0.0.1:{PORT}")
+import lgauth  # noqa: E402  (this installation's port, and which service a check may ask: lgauth.check_address)
+PORT = lgauth.PORT
+TLS =os.path.exists(os.path.join(ROOT, "data", "tls", "cert.pem"))
+BASE = os.environ.get("LG_SIGNED_OUT_BASE") or lgauth.BASE     # the address named for the run, else this installation's
 def tls_context():
     """A client context for this installation's own HTTPS: TLS 1.2 or newer only, as the service (set where it is made,
     so it is plain at every use: CodeQL py/insecure-protocol); the installation's own certificate trusted, its name not
@@ -107,6 +105,12 @@ def ask(path, method="GET"):
         return -1, {}, str(e)
 
 
+# only this installation's own service, or the address named for this run (LG_SIGNED_OUT_BASE, LG_PORT): anything
+# else answering there is not asked (exit 77, in words)
+try:
+    lgauth.check_address(BASE)
+except (urllib.error.URLError, OSError):
+    pass                                                      # nothing answers there: said just below
 if ask("/login")[0] == -1:
     print(f"SKIPPED: the service does not answer at {BASE} (run on the server, with the service running)")
     sys.exit(77)

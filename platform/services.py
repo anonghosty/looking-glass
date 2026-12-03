@@ -86,7 +86,8 @@ FAMILIES = [  # (name pattern, family, what it means)
 
 
 _DEFS = {"mtime": None, "data": {}}
-DEFS_PATH = __import__("os").path.join(__import__("os").path.dirname(__file__), "data", "service_reports.json")
+DEFS_PATH = __import__("reference_data").path(__import__("os").path.dirname(__import__("os").path.abspath(__file__)),
+                                              "service_reports.json")
 SS_BASE = "https://www.shadowserver.org/what-we-do/network-reporting/"
 
 
@@ -128,7 +129,7 @@ def official_name(name):
 
 
 def service_of(name):
-    """Official Shadowserver report name when known (data/service_reports.json, checked against MongoDB file names
+    """Official Shadowserver report name when known (reference/service_reports.json, checked against MongoDB file names
     and Shadowserver's report pages); otherwise a readable name built from the collection name."""
     official = official_name(name)
     if official:
@@ -447,10 +448,11 @@ class ServiceStore:
 
     def _still_same(self, start, day):
         """The day's time is up: if MongoDB holds the same rows per report (and the copy is not too old), keep it,
-        with every answer worked out from it (speed review, 2026-11-15)."""
-        if day is None or day.force or not day.events or day.sig is None:
+        with every answer worked out from it (speed review, 2026-11-15). A day without records is kept the same way
+        while the counts do not move (app.DayStore._still_same)."""
+        if day is None or day.force or day.sig is None:
             return False
-        if time.time() - day.loaded_at >= DAY_MAX_AGE_SECONDS:
+        if day.events and time.time() - day.loaded_at >= DAY_MAX_AGE_SECONDS:
             return False
         try:
             same = self.signature(start) == day.sig
@@ -495,6 +497,8 @@ class ServiceStore:
                     self.days[start] = new
                     for k in [k for k in self.days if k < start - timedelta(days=2)]:
                         del self.days[k]
+                    for k in [k for k in self.changes if k not in self.days]:
+                        del self.changes[k]      # a day's arrivals go with the day
                 return new
             # the constituency changed during each of three loads: the last one is of an older constituency, so it is
             # neither kept nor shown (audit 2026-11-27: it was returned); an empty day now, the next request loads again

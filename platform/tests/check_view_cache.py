@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Cached answers are the same answers (external review, 2026-11-12: the services analysis took ~1.4 s on every
@@ -76,7 +76,7 @@ for s in sels:
             bad.append(f"{s} at {at}: {got} vs {want}")
 ok(f"{len(sels)} selections x {len(moments)} moments: replayed, total, hosts and the next record agree", not bad, "; ".join(bad[:3]))
 # masked and unmasked viewers never share a kept selection: a real network name matches nothing for a masked viewer
-# (lg-test caught this: the masked counter reused the unmasked one)
+# (a test system caught this: the masked counter reused the unmasked one)
 net = pick("network")
 if net:
     q = urlencode({"asn": net})

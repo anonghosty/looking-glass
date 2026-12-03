@@ -17,6 +17,15 @@ import time
 from collections import Counter, defaultdict
 from datetime import timedelta
 
+# a selection's past day (a review's drill-down) may be any day the data is kept for, not only the comparison week
+# (the owner, 2026-11-30: a drill-down seen 12 days before opened on the latest day and showed 0 everywhere)
+PAST_DAYS = 31
+
+
+def past_day_ok(want, latest):
+    """True when a selection's day before the latest one is loaded on its own: within the days kept (31)."""
+    return latest - timedelta(days=PAST_DAYS) <= want < latest
+
 from flask import Response, jsonify, render_template, request
 
 import counting_keys as _ck      # one rule for sectors, regions and networks on every page (count audit round 2)
@@ -24,6 +33,18 @@ import intel as _intel           # INBOUND: the reports whose URL host is the co
 from security import public_error
 import timezones
 from shares import pct as share_text
+
+SIG_TTL = 600                      # a day's rows per report (sig_of) are counted again after 10 minutes
+
+
+def keep_sig(book, k, s, now=None):
+    """A day's counts kept for SIG_TTL seconds; past 64 days kept, the ones older than that are let go (one entry per
+    platform and day asked, so the book holds the days asked in the last 10 minutes)."""
+    now = time.time() if now is None else now
+    if len(book) >= 64:
+        for old in [x for x, v in list(book.items()) if now - v[0] >= SIG_TTL]:
+            book.pop(old, None)
+    book[k] = (now, s)
 
 
 # How a day compares with its 7-day average, in levels that mean something: a few percent is day-to-day noise
@@ -43,7 +64,7 @@ SCALE = [
     {"level": "watch", "name": "Caution", "range": "25% to 50% up",
      "meaning": "Clearly above the usual level: look into it today."},
     {"level": "high", "name": "Danger", "range": "50% or more up, or new this week (20 or more)",
-     "meaning": "Extreme: investigate now — a new campaign, newly affected hosts, or a network reported for the first time."},
+     "meaning": "Extreme: investigate now: a new campaign, newly affected hosts, or a network reported for the first time."},
     {"level": "good", "name": "Clear drop", "range": "25% to 50% down",
      "meaning": "Clearly below the usual level: often clean-up working."},
     {"level": "watch", "name": "Unusual drop / Went quiet", "range": "50% or more down, or none today (after 10 or more a day)",
@@ -102,8 +123,8 @@ _DASHED_V4 = re.compile(rf"(?<!\d){_OCT}[-_]{_OCT}[-_]{_OCT}[-_]{_OCT}(?!\d)")
 def _spelled_address(name):
     """True when a host name gives an IP address away in a form the shared finder (ip_find, used by every masked view)
     does not read: four numbers 0-255 joined by dashes or underscores, an IPv6 address written with dashes
-    (2001-db8--1.sslip.io), or the whole name a decimal or hex number (3405803783, 0xcb007107). For the Executive C2
-    rows only: widening ip_find would change every masked view."""
+    (2001-db8--1.sslip.io), or the whole name a decimal or hex number (3405803783, 0xcb007107). For the portal's
+    text only (ip_find reads dashed IPv4 itself; the other two forms would change every masked view)."""
     import ipaddress
     n = name.strip().lower().rstrip(".")
     if _DASHED_V4.search(n):
@@ -120,19 +141,255 @@ def _spelled_address(name):
     return False
 
 
+# defanged spellings read as what they stand for before any check: 192[.]0[.]2[.]1, host(dot)example(dot)org,
+# hxxp://, [:]
+_DEFANG = ((re.compile(r"\s?[\[({](?:\.|dot)[\])}]\s?", re.I), "."), (re.compile(r"[\[({]:[\])}]"), ":"),
+           (re.compile(r"\bhxxp(s?)\b", re.I), r"http\1"), (re.compile(r"\bfxp\b", re.I), "ftp"))
+# a bare host name (a C2 / sinkhole domain): dotted labels, a letter-only top-level label, nothing else around it
+_BARE_HOST = re.compile(r"^(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{2,24}\.?$", re.I)
+
+
+def refang(text):
+    t = str(text or "")
+    for rx, rep in _DEFANG:
+        t = rx.sub(rep, t)
+    return t
+
+
+def _holds_address(text):
+    """True when the text holds an IP address in any spelling: plain, percent-encoded, dashed (ip_find), defanged
+    (refang), or spelled in a host name (_spelled_address, word by word)."""
+    import ip_find
+    t = refang(text)
+    if ip_find.spans(t):
+        return True
+    return any(_spelled_address(w) for w in re.split(r"[\s/@:?=&,;()\[\]<>\"']+", t) if w)
+
+
+def no_address(text):
+    """The portal's text (finding sentences, infection and issue names and titles, combinations) with every IP address
+    in it, in any spelling, as "<address>"; text without one stays exactly as written (infection names such as
+    win.emotet are names, not hosts)."""
+    if not isinstance(text, str) or not text or not _holds_address(text):
+        return text
+    import ip_find
+    t = ip_find.sub(refang(text), lambda _ip: "<address>")
+    return " ".join("<address>" if _spelled_address(w) else w for w in t.split(" "))
+
+
+def no_host(text):
+    """Values read from the hosts' own banners (device vendor and type): host names, addresses in any spelling,
+    e-mail addresses, dates and IDs masked (hostmask.mask, after refang)."""
+    if not isinstance(text, str) or not text:
+        return text
+    import hostmask
+    t = refang(text)
+    return hostmask.mask(" ".join("<address>" if _spelled_address(w) else w for w in t.split(" ")))
+
+
+# who reads the portal's report text (privacy.free_text): the management role, which sees no free text
+PORTAL_VIEWER = {"perms": frozenset(), "role": "management", "demo": False}
+
+
+def banner_text(text):
+    """Device vendor and type values read from the hosts' own banners ("vendor · type"), as the portal's viewer may see
+    them (privacy.free_text): a known product or vendor word as written, any other value "hidden"."""
+    if not isinstance(text, str) or not text:
+        return text
+    import privacy
+    return " · ".join(privacy.free_text(p, "device_vendor", PORTAL_VIEWER) for p in text.split(" · "))
+
+
 def c2_rows(most_common, hosts_of, n_ev):
     """The Executive portal's C2 / sinkhole rows: a domain by its name; anything that is or holds an IP address as
-    "IP address 1, 2…" (numbered among those only), never the address: written plainly (ip_find) or spelled in the
-    name (_spelled_address)."""
-    import ip_find
+    "IP address 1, 2…" (numbered among those only), never the address: written plainly, percent-encoded, dashed or
+    defanged (ip_find, refang) or spelled in the name (_spelled_address). A value that is not a bare host name (a URL, a
+    name with a path, an e-mail address) is masked (no_host)."""
     rows, n_ip = [], 0
     for k, v in most_common:
         name = str(k or "")
-        if not name or ip_find.spans(name) or _spelled_address(name):
+        if not name or _holds_address(name):
             n_ip += 1
             name = f"IP address {n_ip}"
+        elif not _BARE_HOST.match(refang(name).strip()):
+            import privacy                  # not a bare domain name: a host field's value as the portal's viewer sees it
+            name = privacy.free_text(name, "http_host", PORTAL_VIEWER)
         rows.append({"value": name, "label": name, "count": v, "hosts": len(hosts_of[k]), "share": v / max(1, n_ev)})
     return rows
+
+
+def no_host_in_title(text):
+    """An issue's title (a CISA KEV name, a definition's title, a CVE description's first sentence): addresses in any
+    spelling as "<address>", host names as <host>, e-mail addresses as <email> (hostmask.mask_hosts)."""
+    if not isinstance(text, str) or not text:
+        return text
+    import hostmask
+    return hostmask.mask_hosts(no_address(text), lambda _ip: "<address>")
+
+
+def guard_rows(rows, banner=False, titles=False):
+    """A list of the portal (rows with value / label / title) through no_address, or banner_text for banner values;
+    titles=True: the titles also through no_host_in_title."""
+    f = banner_text if banner else no_address
+    for r in rows or ():
+        for k in ("value", "label", "title"):
+            if isinstance(r.get(k), str):
+                r[k] = no_host_in_title(r[k]) if (titles and k == "title") else f(r[k])
+    return rows
+
+
+def _guard_keys(m):
+    return {no_address(k) if isinstance(k, str) else k: v for k, v in (m or {}).items()}
+
+
+def guard_answer(d):
+    """A portal answer (page, PDF and CSV), after its 7-day comparison: every name, title, combination and sentence
+    with no IP address in any spelling (no_address), banner values (vendors, device kinds) as the portal's viewer may
+    see them (banner_text). Done last, so the comparison still matches the reports' own names. Then every value of a
+    kept report field (threat names, issues, places, severities, countries) as the portal's viewer gets it
+    (privacy.kept_value: an unknown name "hidden"), wherever it appears, and every text masked by the rules
+    (portal_text)."""
+    hide = kept_hidden(d)
+    for k in ("infections", "reports", "report_pairs", "infections_on", "services", "attack"):
+        guard_rows(d.get(k))
+    guard_rows(d.get("issues"), titles=True)
+    for k in ("vendors", "devices"):
+        guard_rows(d.get(k), banner=True)
+    for part in ("multi", "cross"):
+        if isinstance(d.get(part), dict):
+            guard_rows(d[part].get("combos")); guard_rows(d[part].get("pairs"))
+    for rd in (d.get("region_details") or {}).values():
+        rd["top"] = [(no_address(n), v) for n, v in rd.get("top") or ()]
+    d["findings"] = [no_address(s) for s in d.get("findings") or ()]
+    d["item_counts"] = _guard_keys(d.get("item_counts"))
+    # the filter menus: a value that holds an address is shown (and filters) as "<address>" only
+    for k, vals in (d.get("facets") or {}).items():
+        if isinstance(vals, list):
+            d["facets"][k] = [no_address(v) if isinstance(v, str) else guard_rows([v])[0] if isinstance(v, dict) else v
+                              for v in vals]
+    b = d.get("baseline")
+    if isinstance(b, dict):
+        for k in ("items", "items_all"):
+            if k in b:
+                b[k] = _guard_keys(b[k])
+        if isinstance(b.get("assess"), dict) and "items" in b["assess"]:
+            b["assess"]["items"] = _guard_keys(b["assess"]["items"])
+    return portal_text(d, hide=_hide_pattern(hide))
+
+
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
+
+
+def kept_hidden(d):
+    """{a kept report value as the answer holds it: what the portal's viewer gets instead} for every value the masked
+    form changes (privacy.kept_value for PORTAL_VIEWER), read from the answer's own lists before they are guarded:
+    the filter menus, the infection and issue rows, the places, the severities and countries, the table keys. A CVE's
+    id is its own shape."""
+    import privacy
+    pairs = []
+    fac = {"infection": "infection", "issue": "tag", "region": "src_region", "severity": "severity",
+           "industry": "src_sector"}
+    for k, vals in (d.get("facets") or {}).items():
+        if k in fac and isinstance(vals, list):
+            pairs += [(fac[k], v) for v in vals if isinstance(v, str)]
+    rows = {"infections": "infection", "infections_on": "infection", "issues": "tag", "regions": "src_region",
+            "cities": "src_city", "severity": "severity", "destinations": "dst_geo", "industries": "src_sector"}
+    for k, f in rows.items():
+        for r in d.get(k) or ():
+            if isinstance(r, dict) and isinstance(r.get("value"), str):
+                pairs.append((f, r["value"]))
+    item = "infection" if d.get("platform") == "comms" else "tag"
+    pairs += [(item, k) for k in (d.get("item_counts") or {}) if isinstance(k, str)]
+    pairs += [("src_city", p.get("name")) for p in d.get("cities_map") or () if isinstance(p, dict) and isinstance(p.get("name"), str)]
+    for r, rd in (d.get("region_details") or {}).items():
+        pairs.append(("src_region", r))
+        for key in ("cities", "city_devices"):
+            pairs += [("src_city", c[0]) for c in rd.get(key) or () if c and isinstance(c[0], str)]
+        pairs += [(item, t[0]) for t in rd.get("top") or () if t and isinstance(t[0], str)]
+    out = {}
+    for f, v in pairs:
+        if not v or v in out or (f == "tag" and _CVE.match(v)):
+            continue
+        shown = privacy.kept_value(f, v, PORTAL_VIEWER)
+        if shown != v:
+            out[v] = shown if isinstance(shown, str) else privacy.HIDDEN
+            out.setdefault(no_address(v), out[v])
+    return out
+
+
+def _hide_pattern(hide):
+    """(hide, one pattern that finds any of its values in a longer text: a sentence, a combination "a + b")."""
+    words = sorted((k for k in hide if len(k) >= 4), key=len, reverse=True)
+    return hide, (re.compile("|".join(re.escape(w) for w in words)) if words else None)
+
+
+# keys whose text is a link or a fixed reference (CISA, Malpedia, NVD): kept as written; "c2": the C2 / sinkhole
+# domains, the threat's side, named as the reports name them (c2_rows has masked every other value there)
+_LINK_KEYS = frozenset(("url", "link", "href", "links", "references", "source_url", "ref_url", "c2"))
+
+
+def _portal_str(s, hide=None):
+    """One text of a portal answer masked by the rules (privacy.mask_text, network names as written): addresses in any
+    spelling, constituency numbers, host names, e-mail and hardware addresses, and long IDs masked. A text the rules
+    change only by reading a word as a machine's name (inf00, a threat or report name) while it holds no host
+    (hostmask.host_shaped) keeps its words, its long IDs masked: the portal's names stay as the reports give them."""
+    import hostmask
+    import privacy
+    if not s:
+        return s
+    if hide:                                    # a kept report value the portal's viewer gets hidden (kept_hidden)
+        table, rx = hide
+        if s in table:
+            return table[s]
+        if rx is not None:
+            s = rx.sub(lambda m: table[m.group(0)], s)
+    masked = privacy._LONG_HEX.sub("<id>", privacy._UUID.sub("<id>", privacy.mask_text(s, names=False)))
+    if masked == s:
+        return s
+    if "<host>" in masked and not hostmask.host_shaped(s):
+        return privacy._LONG_HEX.sub("<id>", privacy._UUID.sub("<id>", s))
+    return masked
+
+
+def portal_text(obj, _key="", hide=None):
+    """Every text of a portal answer (names, places, report text, sentences, list values and the keys of its tables) as
+    the portal's masked viewer gets report text (_portal_str): a kept report value the viewer gets hidden (hide, from
+    kept_hidden) as "hidden"; an address in any spelling, a host name, an e-mail address, a hardware address, a long ID
+    and a number that is a constituency address masked; network names and links as written; the C2 domains by name
+    (c2_rows). Keys and values the same way, so the tables still match their rows. In place for dicts and lists;
+    returns the answer."""
+    if _key in _LINK_KEYS:
+        return obj
+    if isinstance(obj, str):
+        return _portal_str(obj, hide)
+    if isinstance(obj, dict):
+        for k in list(obj):
+            v = portal_text(obj[k], k if isinstance(k, str) else "", hide)
+            nk = _portal_str(k, hide) if isinstance(k, str) else k
+            if nk != k:
+                del obj[k]
+                if nk in obj and isinstance(v, (int, float)) and isinstance(obj[nk], (int, float)) \
+                        and not isinstance(v, bool):
+                    v = obj[nk] + v                     # two hidden names in one table: one "hidden" row, counted once
+            obj[nk] = v
+        return obj
+    if isinstance(obj, list):
+        for i, v in enumerate(obj):
+            obj[i] = portal_text(v, _key, hide)
+        return obj
+    if isinstance(obj, tuple):
+        return tuple(portal_text(v, _key, hide) for v in obj)
+    return obj
+
+
+def keep_shared(counter, hosts_of, full):
+    """A banner list (vendors, devices) for a viewer who does not see hosts (small_codes.viewer_sees_hosts): only the
+    values MIN_HOSTS hosts or more carry, as on the researchers' pages; (counter, how many were held back)."""
+    if full:
+        return counter, 0
+    from svc_patterns import MIN_HOSTS
+    keep = Counter({k: c for k, c in counter.items() if len(hosts_of.get(k, ())) >= MIN_HOSTS})
+    return keep, len(counter) - len(keep)
 
 
 def item_count(e, n):
@@ -276,13 +533,13 @@ def register(app, ctx):
         days = sorted(store.days)
         start = next((d for d in days if d.date().isoformat() == want), None) if want else None
         if start is None and want and request.args.get("code") and days:
-            # a selection asked for on a day no longer in memory, within the week the portal compares with: loaded
+            # a selection asked for on a day no longer in memory, within the days kept (past_day_ok): loaded
             from datetime import datetime, timezone
             try:
                 ws = datetime.fromisoformat(want).replace(tzinfo=timezone.utc)
             except ValueError:
                 ws = None
-            if ws is not None and days[-1] - timedelta(days=BASE_N + 1) <= ws < days[-1] and ws.date().isoformat() == want:
+            if ws is not None and past_day_ok(ws, days[-1]) and ws.date().isoformat() == want:
                 try:
                     full = past_full(store, ws)
                 except Exception:                          # noqa: BLE001  (MongoDB busy: the latest day, as before)
@@ -422,7 +679,7 @@ def register(app, ctx):
             "network": [k for k, _ in Counter(net_of(e["src_asn"], d_mask) or _ck.UNKNOWN_NET for e in all_ev).most_common()],
             "severity": sorted({e["severity"] or "" for e in all_ev} - {""}, key=lambda s: SEV_ORDER.get(s, 9)),
         }
-        return {
+        out = {
             "platform": "comms", "day": day.start.date().isoformat(), "days": days, "filters": f, "facets": facets,
             "kpis": {"events": n_ev, "devices": n_hosts, "infections": len(inf), "reports": len(rep), "regions": len([r for r in reg if r != "Unknown region"]),
                      # "Unknown network" is not a network (review 2026-11-13), as "Unknown region" is not a region
@@ -468,6 +725,7 @@ def register(app, ctx):
                    # never shown: it is "IP address 1, 2…" (the one address finder every masker uses, ip_find.py)
                    "top": c2_rows(c2.most_common(8), c2_h, n_ev)},
         }
+        return out
 
     # ------------------------------------------------------------------ publicly accessible / vulnerable services
     def services(args, d_mask, combos_n=12, day=None):
@@ -492,7 +750,7 @@ def register(app, ctx):
         kev = ctx["cve_intel"].kev()
         hosts = {}
         svc, fam, iss, reg, net, sec, sev, ind, vend = (Counter() for _ in range(9))
-        iss_h, reg_h, net_h, sec_h, svc_h = (defaultdict(set) for _ in range(5))
+        iss_h, reg_h, net_h, sec_h, svc_h, vend_h = (defaultdict(set) for _ in range(6))
         rd_city, rd_top, rd_net, rd_svc = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
         cpts = {}
         rd_ch = defaultdict(lambda: defaultdict(set))
@@ -516,6 +774,7 @@ def register(app, ctx):
                 ind[_ck.industry_of(e.get("sector"))] += 1
             if e.get("vendor"):
                 vend[e["vendor"]] += 1
+                vend_h[e["vendor"]].add(ip)
             hours[int((e["_t"] - t0) // 3600) % 24] += 1
             h = hosts.setdefault(ip, {"iss": set(), "svc": set(), "kev": False, "dev": ""})
             if e.get("vendor") or e.get("device_type"):
@@ -529,7 +788,7 @@ def register(app, ctx):
         # its record stays in every record count, it adds no host anywhere
         no_addr = sum(1 for e in ev if not e["ip"])
         hosts.pop("", None)
-        for hs in (iss_h, reg_h, net_h, sec_h, svc_h):
+        for hs in (iss_h, reg_h, net_h, sec_h, svc_h, vend_h):
             for s_ in hs.values():
                 s_.discard("")
         for cs in rd_ch.values():
@@ -549,7 +808,17 @@ def register(app, ctx):
                 for a_i in range(len(ss)):
                     for b_i in range(a_i + 1, len(ss)):
                         spairs[f"{ss[a_i]} + {ss[b_i]}"] += 1
-        devices = Counter(h["dev"] for h in hosts.values() if h["dev"])
+        devices = Counter(h["dev"] for h in hosts.values() if h["dev"])          # hosts per device kind
+        # banner values (vendor, vendor · type) only when MIN_HOSTS hosts or more carry them, unless the viewer sees
+        # hosts (small_codes.viewer_sees_hosts): the management role never does
+        import small_codes
+        full = small_codes.viewer_sees_hosts()
+        vend, vend_held = keep_shared(vend, vend_h, full)
+        dev_h = defaultdict(set)
+        for ip_, h in hosts.items():
+            if h["dev"]:
+                dev_h[h["dev"]].add(ip_)
+        devices, dev_held = keep_shared(devices, dev_h, full)
         vuln = sum(1 for h in hosts.values() if h["iss"])
         multi = sum(1 for h in hosts.values() if len(h["iss"]) > 1)
         cross = sum(1 for h in hosts.values() if len(h["svc"]) > 1)
@@ -606,7 +875,7 @@ def register(app, ctx):
             "network": [k for k, _ in Counter(net_of(e["asn"], d_mask) or _ck.UNKNOWN_NET for e in all_ev).most_common()],
             "severity": sorted({e["severity"] or "" for e in all_ev} - {""}, key=lambda s: SEV_ORDER.get(s, 9)),
         }
-        return {
+        out = {
             "platform": "services", "day": day.start.date().isoformat(), "days": days, "filters": f, "facets": facets,
             "kpis": {"records": n_ev, "hosts": n_hosts, "vulnerable_hosts": vuln, "multi_issue": multi, "cross_report": cross,
                      "kev_hosts": kev_hosts, "kev_cves": len(kev_list), "critical_cves": len(crit), "cves": len(cve_ids),
@@ -644,7 +913,10 @@ def register(app, ctx):
             "issue_kinds": [{"value": "cve", "label": "Vulnerabilities (CVE)", "count": sum(iss[i] for i in cve_ids)},
                             {"value": "other", "label": "Configuration / exposure", "count": sum(v for i, v in iss.items() if i not in cards)}],
             "devices": top(devices, None, 10, n_hosts or 1),
+            # vendors and device kinds fewer than MIN_HOSTS hosts carry: counted, not named (keep_shared)
+            "held": {"vendors": vend_held, "devices": dev_held},
         }
+        return out
 
     # ------------------------------------------------------------------ 7-day baseline
     # Each figure of the selected day is compared with the 7 days before it. A past day is loaded on its own (outside
@@ -725,7 +997,7 @@ def register(app, ctx):
             s = store_of(platform).signature(start)
         except Exception:      # noqa: BLE001  (MongoDB unreachable: try again later)
             return None
-        bl["sig"][k] = (time.time(), s)
+        keep_sig(bl["sig"], k, s)
         return s
 
     def summarise(platform, d):
@@ -1011,6 +1283,7 @@ def register(app, ctx):
         t = time.time()
         out = (comms if platform == "comms" else services)(request.args, demo())
         with_baseline(platform, out, request.args, demo())
+        guard_answer(out)
         out.update(scope=ctx["scope_text"](), country=ctx["country"](), demo=demo(), took=round(time.time() - t, 2))
         return jsonify(out)
 
@@ -1042,6 +1315,7 @@ def register(app, ctx):
             return jsonify(error="unknown platform"), 400
         d = (comms if platform == "comms" else services)(request.args, demo(), combos_n=None)    # every combination, for the CSVs
         with_baseline(platform, d, request.args, demo(), wait=True)          # the report always has its 7-day trend
+        guard_answer(d)                                # the PDF and every CSV are made from the guarded answer
         k = d["kpis"]
         combo_names = {"icombo": "Infections on the same device" if platform == "comms" else "Issues on the same host",
                        "rcombo": "Reports seeing the same device", "scombo": "Services on the same host"}

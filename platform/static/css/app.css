@@ -491,6 +491,7 @@ a.account-btn { text-decoration: none; }
 #usersTable td.adm-role .lgs, #usersTable td.adm-role .adm-select { width: 100%; min-width: 140px; }
 #usersTable td.adm-act-cell { white-space: normal; min-width: 170px; }
 .adm-flag.ok { color: #8ff0c4; }
+.adm-flag.warn { color: #ffcf7a; }
 /* Audit log: fits the page without sideways scrolling. Fixed column widths, long values (names, details, browsers)
    wrap inside their cell instead of being cut off; on narrow screens Location and Browser give way */
 body.admin-page .st-main { max-width: 1560px; }

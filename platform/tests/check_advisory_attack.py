@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """MITRE ATT&CK in advisories (advisory_attack.py), with made-up fixtures and throwaway files (no database, no network):
   - the index keeps MITRE's short definition (whole sentences, citations and links removed), the detection text, and
     each technique's mitigations (deprecated ones left out); the full text goes to its own file;
@@ -75,10 +75,10 @@ try:
     full = v2.pop("full")
     json.dump(dict(v2, fetched="2026-11-13T00:00:00+00:00"), open(os.path.join(tmp, ON.ATTACK_FILE), "w", encoding="utf-8"))
     json.dump({"versions": v2["versions"], "descriptions": full}, open(os.path.join(tmp, ON.FULL_FILE), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(ROOT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    shutil.copy(os.path.join(ROOT, "reference", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
     rm = {"scan_rdp": {"type": "vulnerable-system", "section": "Services", "title": "Accessible RDP Report", "group": ""},
           "event4_sinkhole_http": {"type": "infected-system", "section": "Infections", "title": "Sinkhole HTTP Events", "group": ""}}
-    am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {})
+    am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {}, rules_dir=tmp)
     am.sync()
     am.review("scan_rdp", ["T1133"], False, "", RES_USER)              # reviewed; the sinkhole one stays suggested
     ok("How to defend, exposed service: M1035 Limit Access to Resource Over Network first",
@@ -131,7 +131,7 @@ try:
        and out["T1133"]["defend"][0]["id"] == "M1035")
     ok("for recipients: nothing pending", [x["id"] for x in AA.for_recipients(att)["techniques"]] == ["T1133"])
     ok("the refusal names what waits, each once", "only suggested, not reviewed (T1071.001 Web Protocols)" in AA.pending_text(att), AA.pending_text(att))
-    nover = AM.AttackMap(tmp, None, report_map=lambda: rm, report_defs=lambda: {})
+    nover = AM.AttackMap(tmp, None, report_map=lambda: rm, report_defs=lambda: {}, rules_dir=tmp)
     ok("without a downloaded ATT&CK copy an advisory has no ATT&CK section (nothing to hold up)", AA.build(nover, auto, {}) is None)
 
     print("the real advisory routes (throwaway finding and advisory store)")

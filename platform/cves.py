@@ -14,8 +14,10 @@
 Batches: KEV one download a day; EPSS one request per 100 CVEs; CVE.org four records at a time; NVD only in the
 background (one worker process at a time), so nobody waits for NVD and NVD is never asked faster than it allows.
 
-Answers are cached in data/cve_cache.json (NVD and EPSS for a week, KEV for a day). Only values that look like a CVE id
-(CVE-YYYY-NNNN...) are ever sent out.
+Answers are cached in data/cve_cache.json (NVD and EPSS for a week, KEV for a day), at most CVE_CACHE_MAX_ENTRIES
+records per source and CVE_CACHE_MAX_BYTES in all (the oldest out first). Only values that look like a CVE id
+(CVE-YYYY-NNNN...) are ever sent out. A source's answer is taken only from its own host over https: a redirect anywhere
+else is refused (SameHostOnly).
 """
 import json
 import os
@@ -37,6 +39,37 @@ CVEORG_PAGE = "https://www.cve.org/CVERecord?id="
 KEV_PAGE = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
 TTL, KEV_TTL = 7 * 86400, 86400
 KEV_RETRY = 15 * 60                         # after a failed KEV download, the next try is not before this
+
+
+def _env_int(name, default, lo):
+    try:
+        return max(lo, int(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+# the cache file's size: records per source and bytes in all, the oldest answers out first (.env-tunable)
+CACHE_MAX_ENTRIES = _env_int("CVE_CACHE_MAX_ENTRIES", 50000, 100)
+CACHE_MAX_BYTES = _env_int("CVE_CACHE_MAX_BYTES", 200_000_000, 1_000_000)
+
+
+class SameHostOnly(dict):
+    """The redirects urllib may follow for one request: https on the asked host and port only. urllib keeps a record of
+    the addresses one request was redirected to (Request.redirect_dict) and asks it before following each redirect;
+    this record answers "seen too often" for any other address, so urllib stops with an HTTPError before anything is
+    sent there. Set on a Request: req.redirect_dict = SameHostOnly(req.full_url)."""
+
+    def __init__(self, url):
+        super().__init__()
+        s = urllib.parse.urlsplit(str(url))
+        self.host, self.port = (s.hostname or "").lower(), s.port or 443
+
+    def allowed(self, url):
+        s = urllib.parse.urlsplit(str(url))
+        return s.scheme.lower() == "https" and (s.hostname or "").lower() == self.host and (s.port or 443) == self.port
+
+    def get(self, url, default=None):
+        return super().get(url, default) if self.allowed(url) else 1 << 30
 
 
 def is_cve(name):
@@ -109,11 +142,31 @@ class CveIntel:
                 self.cache["kev"] = disk["kev"]
             self._mtime = m
 
+    def _trim(self):
+        """Under self.lock: the cache kept within CACHE_MAX_ENTRIES records per source (NVD, EPSS, CVE.org) and
+        CACHE_MAX_BYTES as written, the oldest answers out first. Returns the text to write."""
+        for k in ("nvd", "epss", "cveorg"):
+            d = self.cache.get(k) or {}
+            if len(d) > CACHE_MAX_ENTRIES:
+                for cid in sorted(d, key=lambda c: (d[c] or {}).get("t", 0))[:len(d) - CACHE_MAX_ENTRIES]:
+                    d.pop(cid, None)
+        text = json.dumps(self.cache)
+        while len(text) > CACHE_MAX_BYTES:
+            # the oldest tenth of the records of every source out, until the file fits
+            olds = sorted(((v or {}).get("t", 0), k, cid) for k in ("nvd", "epss", "cveorg") for cid, v in self.cache[k].items())
+            if not olds:
+                break
+            for _t, k, cid in olds[:max(1, len(olds) // 10)]:
+                self.cache[k].pop(cid, None)
+            text = json.dumps(self.cache)
+        return text
+
     def _save(self):
         tmp = f"{self.path}.{os.getpid()}.tmp"
         try:
+            text = self._trim()
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.cache, f)
+                f.write(text)
             os.replace(tmp, self.path)
             self._mtime = filesig.sig(self.path)
             self._dirty = False
@@ -122,8 +175,10 @@ class CveIntel:
 
     def _get(self, url, headers=None, timeout=30):
         h = {"User-Agent": "LookingGlass/1.0", "Accept": "application/json", **(headers or {})}
+        req = urllib.request.Request(url, headers=h)
+        req.redirect_dict = SameHostOnly(url)       # no redirect to another host (the NVD key goes with the request)
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:  # nosec B310  # fixed https sources (NVD, KEV, EPSS, CVE.org)
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # fixed https sources (NVD, KEV, EPSS, CVE.org)
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:

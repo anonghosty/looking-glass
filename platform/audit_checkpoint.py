@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Signed checkpoints of the audit log, and signed backup checksums (external review follow-up, 2026-11-14).
@@ -10,8 +10,9 @@ audit (verify_audit_log.py --earlier). A checkpoint does the same every day, wit
   data/audit_checkpoints/checkpoint-<UTC time>.json       {"head": the hash of entry N, "entry": N, "made": time, ...}
   data/audit_checkpoints/checkpoint-<UTC time>.json.sig   its SSH signature (ssh-keygen -Y sign, namespace below)
 
-Each one is signed with this installation's own Ed25519 key (data/audit_signing/, made on first use, owner-only),
-whose public key is written into the chain itself (event audit_signing_key) when it is made. A copy is written to
+Each one is signed with this installation's own Ed25519 key (made on first use in data/audit_signing/, owner-only;
+moved by the install step to /etc/looking-glass-audit, where the service reads it and cannot change it:
+audit_key_place.py), whose public key is written into the chain itself (event audit_signing_key) when it is made. A copy is written to
 AUDIT_CHECKPOINT_COPY_DIR (a folder on another computer: a mounted share, a disk) when it is set, and another computer
 can fetch them instead (docs/OPERATIONS.md). The checker (audit_verifier.py) finds each checkpoint's hash at its entry
 number: a checkpoint kept away from this server proves the log up to it was not rewritten later.
@@ -72,10 +73,27 @@ class Signer:
 
     def __init__(self, data_dir):
         self.data = data_dir
-        self.key_dir = os.path.join(data_dir, "audit_signing")
-        self.key = os.path.join(self.key_dir, "signing_key")
-        self.pub = self.key + ".pub"
         self.dir = os.path.join(data_dir, "audit_checkpoints")
+        self.lock_dir = os.path.join(data_dir, "audit_signing")      # the lock (and before the move, the key)
+
+    # where the key is (audit_key_place.py): /etc/looking-glass-audit once the install step moved it, else data/,
+    # asked at each use, so a move while the service runs is picked up without a restart
+    @property
+    def key_dir(self):
+        import audit_key_place
+        return audit_key_place.key_dir(self.data)
+
+    @property
+    def key(self):
+        return os.path.join(self.key_dir, "signing_key")
+
+    @property
+    def pub(self):
+        return self.key + ".pub"
+
+    def moved(self):
+        """True when the key is outside data/ (read-only for the service: never made again here)."""
+        return os.path.realpath(self.key_dir) != os.path.realpath(self.lock_dir)
 
     # ------------------------------------------------------------------ the key
     def public(self):
@@ -94,11 +112,13 @@ class Signer:
         line, fp = self.public()
         if line and os.path.exists(self.key):
             return line, fp
+        if self.moved():                              # the moved key is the only one: never a new one beside it
+            return line, fp
         kg = ssh_keygen()
         if not kg:
             return None, None
         os.makedirs(self.key_dir, mode=0o700, exist_ok=True)
-        lock = os.open(os.path.join(self.key_dir, ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        lock = os.open(os.path.join(self.lock_dir, ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             line, fp = self.public()
@@ -276,7 +296,27 @@ def verify_file(path, namespace, pub_lines):
 def loop(signer, audit, logger=None):
     """The service's daily checkpoint (started from app.py with the other background jobs): checked every hour,
     made when the last one is older than AUDIT_CHECKPOINT_HOURS (default 24; 0 = off). Every worker process may run it:
-    the checkpoint folder's lock and the age check make it one checkpoint per period."""
+    the checkpoint folder's lock and the age check make it one checkpoint per period.
+    The update helper's queued audit entries (data/update/audit_queue.jsonl, audit_queue.py) are added to the chain
+    at the start and every minute."""
+    queue_on = audit is not None and getattr(audit, "chain", None) is not None and bool(getattr(signer, "data", None))
+
+    def drain():
+        try:
+            import audit_queue
+            audit_queue.drain(signer.data, audit.chain, logger)
+        except Exception:                              # noqa: BLE001  never stop the service over the queue
+            if logger:
+                logger.exception("Audit queue not added")
+
+    def drain_every_minute():
+        while True:
+            time.sleep(60)
+            drain()
+    if queue_on:
+        drain()                                        # entries queued while the service was down
+        import threading
+        threading.Thread(target=drain_every_minute, daemon=True, name="audit-queue").start()
     time.sleep(300)                                    # not during start-up
     while True:
         hours = _env_num("AUDIT_CHECKPOINT_HOURS", 24)
@@ -325,11 +365,20 @@ class _CliAudit:
     def __init__(self, data_dir):
         sys.path.insert(0, HERE)
         import audit_chain
+        self.data = data_dir
         self.chain = audit_chain.Chain(os.path.join(data_dir, "audit.log"))
 
     def add(self, event, user="", target="", detail="", ip=None, ua=None):
-        self.chain.append({"t": round(time.time(), 3), "event": event, "user": user or "", "target": target or "",
-                           "detail": str(detail)[:300], "ip": "", "location": "", "ua": ""})
+        rec = {"t": round(time.time(), 3), "event": event, "user": user or "", "target": target or "",
+               "detail": str(detail)[:300], "ip": "", "location": "", "ua": ""}
+        try:
+            self.chain.append(rec)
+        except OSError:
+            # run where data/ is read-only (the update helper's backup): queued in data/update/ for the web service,
+            # which adds it to the chain with its own time (audit_queue.py)
+            import audit_queue
+            if not audit_queue.enqueue(self.data, "cli", event, target or "", str(detail)[:300], t=rec["t"]):
+                raise
 
 
 def main(argv):

@@ -70,8 +70,8 @@ def old_json_doc(file_path, filename, category):
 
 
 CSV_CASES = {
-    "basic": "timestamp,ip,port\n2025-08-01 10:00:00,1.2.3.4,80\n2025-08-01 10:00:01,1.2.3.5,443\n",
-    "crlf_dupes_blank": "timestamp,ip\r\n2025-08-01 10:00:00,1.1.1.1\r\n\r\n2025-08-01 10:00:00,1.1.1.1\r\n2025-08-01 10:00:00,1.1.1.2\r\n",
+    "basic": "timestamp,ip,port\n2025-08-01 10:00:00,192.0.2.4,80\n2025-08-01 10:00:01,192.0.2.5,443\n",
+    "crlf_dupes_blank": "timestamp,ip\r\n2025-08-01 10:00:00,1.1.1.1\r\n\r\n2025-08-01 10:00:00,1.1.1.1\r\n2025-08-01 10:00:00,192.0.2.2\r\n",
     "bom": "﻿timestamp,ip\n2025-08-01 10:00:00,1.1.1.1\n",
     "bad_and_odd_ts": ("timestamp,ip\n2025-13-01 10:00:00,a\n2025-1-5 3:4:5,b\n2025-08-01T10:00:00,c\n"
                        ",d\n2024-02-29 23:59:59,e\n2023-02-29 00:00:00,f\n0999-01-01 00:00:00,g\n"
@@ -81,8 +81,8 @@ CSV_CASES = {
     "logged_and_extracted_cols": ("timestamp,logged_date,ip\n2025-08-01 10:00:00,keep-me,1.1.1.1\n"
                                   "\n") + "extracted_date,timestamp\nX,2025-08-01 10:00:00\n",
     "quoted_multiline": 'timestamp,note\n2025-08-01 10:00:00,"line one\nline two"\n2025-08-01 10:00:00,"a,b"\n',
-    "weird_line_breaks": "timestamp,ip\r2025-08-01 10:00:00,1.1.1.1\x0c2025-08-01 10:00:00,2.2.2.2 3\n",
-    "dup_headers": "timestamp,ip,ip\n2025-08-01 10:00:00,1.1.1.1,2.2.2.2\n",
+    "weird_line_breaks": "timestamp,ip\r2025-08-01 10:00:00,1.1.1.1\x0c2025-08-01 10:00:00,198.51.100.2 3\n",
+    "dup_headers": "timestamp,ip,ip\n2025-08-01 10:00:00,1.1.1.1,198.51.100.2\n",
     "filename_col": "filename,category,timestamp\nmine,cat,2025-08-01 10:00:00\n",
     "header_only": "timestamp,ip\n",
     "empty": "",

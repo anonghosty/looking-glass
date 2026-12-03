@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """app.py behaviour that the other checks reach only on a live server (r91, test coverage for the OpenSSF gold badge),
@@ -37,7 +37,11 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
 os.environ["SLOW_REQUEST_S"] = "600"               # nothing written to the slow-request log by these checks
+# the step-up confirmation before high-value changes is tested by check_stepup.py and check_stepup_order.py; here it is
+# taken as confirmed, also when this check runs on its own (as check_csrf_routes.py and check_request_bodies.py do)
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import services as SV  # noqa: E402
 import sources  # noqa: E402

@@ -5,7 +5,8 @@ tests/check_every_route.py, found 811 refusals under /api/ answered as Werkzeug'
 {"error": ...}, and Werkzeug's stock pages name the framework, which anti-fingerprinting keeps out of every answer).
 
 A message the code gave itself (abort(403, "...")) is kept; otherwise the plain words below. Pages (not /api/) keep
-their HTML answers as before."""
+their HTML answers as before. A damaged data/person_code.key (person_code.KeyDamaged) is answered 503 in words, on
+pages and under /api/ alike, never a 500."""
 from flask import jsonify, request
 from werkzeug.exceptions import HTTPException
 
@@ -41,4 +42,23 @@ def install(app):
         if e.code == 405 and getattr(e, "valid_methods", None):
             r.headers["Allow"] = ", ".join(e.valid_methods)
         return r
+
+    import person_code
+
+    @app.errorhandler(person_code.KeyDamaged)
+    def _person_key_damaged(_e):
+        """data/person_code.key is damaged (person_code.KeyDamaged; the administrators' bell says so): a route that
+        needed a person's code answers 503 in words, never a 500 (findings.recipient says the same for a hand-over)."""
+        if request.path.startswith("/api/"):
+            r = jsonify(error=KEY_DAMAGED)
+        else:
+            from flask import make_response
+            r = make_response(KEY_DAMAGED)
+            r.headers["Content-Type"] = "text/plain; charset=utf-8"
+        r.status_code = 503
+        return r
     return {"words": WORDS}
+
+
+KEY_DAMAGED = ("The people codes cannot be read just now (data/person_code.key is damaged), so this could not be done. "
+               "An administrator replaces that file on the server (the administrators' bell says how), then try again.")

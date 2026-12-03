@@ -1,5 +1,6 @@
 {# SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{% from "_pw.html" import pw_meter %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -14,6 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/pw-meter.css') }}" rel="stylesheet">
 </head>
 <body class="settings-page" data-public="{{ '1' if is_public else '0' }}" data-minimum="{{ minimum }}" data-enrol="{{ '1' if enrol else '0' }}">
   <header class="hud">
@@ -48,10 +50,29 @@
       </div>
       <p class="st-msg err" id="pkError" role="alert"></p>
     </section>
+    {# Your password (own_password.py, 2026-12-02): the current one, then the fresh check; every session ends after it #}
+    <section class="st-card" id="pwCard">
+      <h2>Password</h2>
+      <p class="st-hint">Change your password. You confirm with your current password and then with your authenticator
+        code{% if is_public %} or a passkey{% endif %}. The new one cannot be your current password or any of your last
+        five. Afterwards every session of yours is signed out, this one too, and you sign in with the new password.</p>
+      <form id="pwForm" class="st-form-stack" autocomplete="on">
+        <label class="st-field">Current password <input type="password" id="pwCur" autocomplete="current-password" required></label>
+        <div><label class="st-field">New password <input type="password" id="pwNew" autocomplete="new-password" required minlength="12" maxlength="200" data-strength="pwNew-meter"></label>
+          {{ pw_meter("pwNew") }}</div>
+        <label class="st-field">New password again <input type="password" id="pwNew2" autocomplete="new-password" required minlength="12" maxlength="200" data-match="pwNew"></label>
+        <button type="submit" class="pill-btn primary" id="pwGo">Change password</button>
+      </form>
+      <p class="st-hint">At least 12 characters, with upper and lower case letters, a number and a symbol; not your name
+        or user name, and no common word.</p>
+      <p class="st-msg err" id="pwError" role="alert"></p>
+      <p class="st-msg" id="pwDone" role="status"></p>
+    </section>
   </main>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/auth-card.js') }}"></script>{# the sign-up page's strength meter #}
   <script src="{{ url_for('static', filename='js/account.js') }}"></script>
 </body>
 </html>

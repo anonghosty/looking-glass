@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Settings → Workers (pipeline_settings.py) and Audit portal → Sender check (sender_audit.py), in-process, against a
@@ -26,6 +26,8 @@ PIPE = tmp / "database"
 PIPE.mkdir()
 os.environ["PIPELINE_DIR"] = str(PIPE)
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import pipeline_settings as PS  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
@@ -56,6 +58,8 @@ ENV0 = (f"# Shadowserver pipeline\nPLATFORM_DIR={FAKEPLAT}\nMAIL_PROVIDER=imap\n
         "MONGO_PASSWORD=Very-Secret-Mongo-7\nWORKERS=6\n# a comment that must stay\n")
 (PIPE / ".env").write_text(ENV0)
 os.chmod(PIPE / ".env", 0o600)
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app)
+lg_web_copy.write(PIPE)                              # as the pipeline writes it at every run
 sys.path.insert(0, str(PIPE))
 import mail_auth as MA  # noqa: E402
 import worker_settings as WS  # noqa: E402
@@ -65,7 +69,9 @@ A.PIPELINE_SETTINGS["ctx"]["data_dir"] = str(PLAT)
 
 def apply_now():
     """What the pipeline does at the start of its next run (shadowserver_pipeline.main)."""
-    return WS.apply_requests(PLAT, PIPE / ".env", PIPE, logging.getLogger("lg-check-workers"))
+    n = WS.apply_requests(PLAT, PIPE / ".env", PIPE, logging.getLogger("lg-check-workers"))
+    lg_web_copy.write(PIPE)                          # the run then writes its settings for the web app
+    return n
 
 
 def result_of(rid):
@@ -275,7 +281,7 @@ try:
     res = {r_["id"]: r_ for r_ in WS.results(PLAT, limit=50)}
     ok("…the confirmed one (shown cleaned) is applied as it was written", res.get(forged_esc, {}).get("status") == "applied"
        and "MAIL_AUTH=off" in (PIPE / ".env").read_text())
-    WS.write_env(PIPE / ".env", {"MAIL_AUTH": "enforce"})
+    WS.write_env(PIPE / ".env", {"MAIL_AUTH": "enforce"}); lg_web_copy.write(PIPE)
     e_ = {"REPORT_SOURCE": "api", "ZIP_MAX_UNPACKED_MB": "2048", "ZIP_MAX_RATIO": "200", "ZIP_MAX_FILES": "100", "ZIP_KEEP_FREE_MB": "1024"}
     W = lambda v: WS.weakens({"kind": "settings", "values": v}, e_)
     ok("the API given up for the mailbox waits (api → email); email → api does not",
@@ -338,7 +344,7 @@ try:
        WS.weakens({"kind": "settings", "values": {"IMAP_VERIFY_TLS": "false"}}, {"IMAP_VERIFY_TLS": "yes"}))
     for p_ in rd.glob("*.json"):                       # not confirmed: drop it, and put the certificate check back on
         p_.unlink()
-    WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "true", "WORKERS": "6"})
+    WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "true", "WORKERS": "6"}); lg_web_copy.write(PIPE)
 
     print("Shadowserver API key")
     sent = {}
@@ -397,7 +403,7 @@ try:
     apply_now()
     ok("the API can be chosen once a key is saved", r.status_code == 200 and "REPORT_SOURCE=api" in (PIPE / ".env").read_text(), str(r.json))
     keep_env = (PIPE / ".env").read_text()
-    (PIPE / ".env").write_text("\n".join(l for l in keep_env.splitlines() if not l.startswith("SHADOWSERVER_API")) + "\n")
+    (PIPE / ".env").write_text("\n".join(l for l in keep_env.splitlines() if not l.startswith("SHADOWSERVER_API")) + "\n"); lg_web_copy.write(PIPE)
     c.post("/api/pipeline/unlock", json={"password": PW}, headers=H)
     r = c.post("/api/pipeline/settings", json={"values": {"REPORT_SOURCE": "api", "EMAIL_DAYS": "4"}}, headers=H)
     ok("…but not without a saved key (nothing requested)", r.status_code == 400 and "API key" in r.json.get("error", "") and not WS.pending(PLAT), str(r.json))
@@ -405,7 +411,7 @@ try:
     apply_now()
     last = result_of(nokey)
     ok("…and the pipeline itself refuses the API without a key, too", last["status"] == "refused" and "no API key" in last["reason"], str(last))
-    (PIPE / ".env").write_text(keep_env)
+    (PIPE / ".env").write_text(keep_env); lg_web_copy.write(PIPE)
     c.post("/api/pipeline/lock", json={}, headers=H)            # a refused save leaves it unlocked: lock it now
 
     print("Held-back reports")

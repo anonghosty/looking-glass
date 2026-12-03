@@ -11,7 +11,8 @@
 # checks that sudo can read it back and that it signs in, then overwrites and removes the copy it came from.
 #
 #   ./store_mongo_admin.sh [FILE]     FILE: an .env holding the administrator account
-#                                     (default .env.before-pipeline-account, left by create_pipeline_db_user.py)
+#                                     (default env_backups/.env.before-pipeline-account, left by
+#                                     create_pipeline_db_user.py)
 #   ./store_mongo_admin.sh --check    does the stored account still sign in?
 #   Show it again (the way back):     sudo cat /etc/looking-glass/mongo-admin.env
 #
@@ -21,6 +22,12 @@
 # the programs, not against root: if the user running Looking Glass has passwordless sudo, it can read the file too.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+# LG_PYX: the folder for compiled Python of a python -I run (the platform's deploy/pycache.sh when it is beside;
+# else nothing compiled is read or written)
+for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [ -n "$_p" ] && [ -f "$_p/deploy/pycache.sh" ] && { . "$_p/deploy/pycache.sh"; break; }; done
+: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+[ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 DEST_DIR=/etc/looking-glass
 DEST=$DEST_DIR/mongo-admin.env
 PY=.venv/bin/python; [ -x "$PY" ] || PY=python3
@@ -35,7 +42,9 @@ sys.path.insert(0, ".")
 import db_connect
 from pymongo import MongoClient
 e = {}
-for raw in sys.stdin.read().splitlines():
+# Ponytail review, 2026-11-30: split at \n only, as the pipeline reads .env (was: splitlines(), which also split at
+# U+2028, \x85 and others)
+for raw in sys.stdin.read().split("\n"):
     if "=" in raw and not raw.lstrip().startswith("#"):
         k, v = raw.split("=", 1); v = v.strip()
         e[k.strip()] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "\x27\"" else v
@@ -65,9 +74,16 @@ if [ "${1:-}" = --check ]; then
   exit
 fi
 
-SRC=${1:-.env.before-pipeline-account}
+# copies of .env (they can hold the administrator account) live in env_backups/ (folder 700, files 600), which the web
+# service's unit hides from it; one an earlier release left beside .env is moved there first, never deleted
+# (env_backups.py beside this script: the one writer of a copy of a secret, shared with the platform's deploy/)
+python3 -I -X "$LG_PYX" ./env_backups.py . ../platform ../threatmap || echo "WARNING: copies of .env beside it were not moved into env_backups/."
+SRC=${1:-env_backups/.env.before-pipeline-account}
 [ -f "$SRC" ] || { echo "No $SRC here: nothing to store."; exit 1; }
-user=$(grep -E '^[[:space:]]*MONGO_USER[[:space:]]*=' "$SRC" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
+# a MONGO_ line as a .env holds it: KEY=value, with spaces around "=" and an "export " in front allowed (as
+# python-dotenv reads it); MX: the start of such a line, for grep -E and sed -E
+MX='^[[:space:]]*(export[[:space:]]+)?'
+user=$(grep -E "${MX}MONGO_USER[[:space:]]*=" "$SRC" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
 case "$user" in
   ""|lookingglass_pipeline|lookingglass_ro) echo "$SRC does not hold an administrator account (MONGO_USER=${user:-empty}): nothing stored."; exit 1 ;;
 esac
@@ -78,7 +94,7 @@ trap 'shred -u "$tmp" 2>/dev/null || rm -f "$tmp"' EXIT
 { echo "# MongoDB administrator account of Looking Glass ($(date -u +%F)). Keep it here or in a password manager."
   # where the database is and how it is reached (TLS and its files) are kept with the account, so --check signs in the
   # same way later
-  grep -E '^[[:space:]]*MONGO_(HOST|PORT|USER|PASSWORD|AUTH_SOURCE|TLS|TLS_CA_FILE|TLS_CERT_KEY_FILE|ALLOW_PLAINTEXT)[[:space:]]*=' "$SRC"; } > "$tmp"
+  grep -E "${MX}MONGO_(HOST|PORT|USER|PASSWORD|AUTH_SOURCE|TLS|TLS_CA_FILE|TLS_CERT_KEY_FILE|ALLOW_PLAINTEXT)[[:space:]]*=" "$SRC" | sed -E 's/^[[:space:]]*export[[:space:]]+//'; } > "$tmp"
 login_check < "$tmp" >/dev/null || { echo "The account in $SRC does not sign in: nothing stored, $SRC kept."; exit 1; }
 
 "${SUDO[@]}" install -d -m 700 -o root -g root "$DEST_DIR"
@@ -87,12 +103,16 @@ if ! "${SUDO[@]}" cat "$DEST" | cmp -s - "$tmp"; then echo "PROBLEM: $DEST does 
 echo "Stored in $DEST (root, mode 600): $("${SUDO[@]}" cat "$DEST" | login_check)"
 shred -u "$SRC" 2>/dev/null || rm -f "$SRC"
 echo "Removed $SRC. To see the administrator account again: sudo cat $DEST"
-# Older backups of .env made by the installer and the scripts (.env.before-*) can hold the same password: blank it
-# there (the rest of each backup stays), here and in the platform folder next to it.
-for f in ./.env.before-* ../platform/.env.before-* ../threatmap/.env.before-*; do
-  [ -f "$f" ] || continue
-  u=$(grep -E '^[[:space:]]*MONGO_USER[[:space:]]*=' "$f" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
-  [ "$u" = "$user" ] && grep -qE '^[[:space:]]*MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
-  sed -i -E "s|^[[:space:]]*MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"
+# Older backups of .env made by the installer and the scripts (env_backups/.env.before-*) can hold the same password:
+# blank it there (the rest of each backup stays), here and in the platform folder next to it; and an old copy left in
+# data/ (data/.env.before-*; env_backups.py above has already moved such copies into env_backups/, so these only catch
+# a copy it had to leave). The same three folders env_backups.py is run on above, each in env_backups/ and data/;
+# only that name, nowhere wider; a symbolic link is never written through
+for f in ./env_backups/.env.before-* ../platform/env_backups/.env.before-* ../threatmap/env_backups/.env.before-* \
+         ./data/.env.before-* ../platform/data/.env.before-* ../threatmap/data/.env.before-*; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  u=$(grep -E '^[[:space:]]*(export[[:space:]]+)?MONGO_USER[[:space:]]*=' "$f" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
+  [ "$u" = "$user" ] && grep -qE '^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
+  sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"
   echo "Blanked the administrator password in the backup $f"
 done

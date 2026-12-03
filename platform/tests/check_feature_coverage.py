@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every feature ships with its tutorial, its glossary terms and its documentation (the user, 2026-11-20: "dont forget to
@@ -24,6 +24,14 @@ checks, fails = 0, []
 # what each feature must have. tour: (page key in tour.js STEPS, the step's part); glossary: term keys;
 # docs: (path from the platform folder, words that must be in it)
 FEATURES = {
+    "asn_prefixes": {
+        "tour": [("/settings", "#asnRanges")],
+        "glossary": ["announced_ranges"],
+        "docs": [("docs/CONFIGURATION.md", "### AS numbers only: the address ranges of your networks"),
+                 ("docs/SECURITY.md", "In AS-number-only mode, numbers and status codes are masked"),
+                 ("docs/TROUBLESHOOTING.md", "### A status code shows as masked (AS-number-only mode)"),
+                 ("docs/TECHNICAL_REFERENCE.md", "asn_prefixes.py")],
+    },
     "quarterly": {
         "tour": [("/management", "#lgQuarterly"), ("/advisory", "#lgQuarterly"), ("/settings", '[data-st-tab=\\"quarterly\\"]')],
         "glossary": ["quarterly_report", "quarterly_purge"],
@@ -38,6 +46,14 @@ FEATURES = {
                  ("docs/CONFIGURATION.md", "Some address blocks"), ("docs/TECHNICAL_REFERENCE.md", "?asn=")],
     },
     # 2026-11-26: refusals under /api/ answer JSON in words (no page of its own: no tour step; no new term)
+    # 2026-11-30 (the owner): device-bound sessions; the browser does it on its own
+    "dbsc": {
+        "no_ui": "the browser registers and renews the session on its own; nothing to click or set up on any page",
+        "tour": [],
+        "glossary": ["dbsc", "bound_cookie"],
+        "docs": [("docs/SECURITY.md", "Device-bound sessions (DBSC)"), ("docs/USER_GUIDE.md", "### Device-bound sessions"),
+                 ("docs/CONFIGURATION.md", "DBSC_REQUIRE_ROLES"), ("docs/TECHNICAL_REFERENCE.md", "dbsc.py")],
+    },
     "api_errors": {
         "no_ui": "the words of a refusal the pages already show (an error line); no page or control of its own",
         "tour": [],
@@ -139,6 +155,26 @@ FEATURES = {
         "docs": [("docs/USER_GUIDE.md", "**Report types arrive that Looking Glass does not use yet**"),
                  ("docs/TECHNICAL_REFERENCE.md", "unused_reports.py"),
                  ("docs/GLOSSARY.md", "**Report type not used yet**")],
+    },
+    # each service checks its own sandbox at every start (data/sandbox_selfcheck.json, the administrators' bell)
+    "sandbox_selfcheck": {
+        "no_ui": "an alert in the administrators' existing bell and a line in the service's journal; no page or control of its own",
+        "docs": [("docs/SECURITY.md", "The sandbox self-check"), ("docs/TROUBLESHOOTING.md", "The sandbox self-check failed"),
+                 ("docs/TECHNICAL_REFERENCE.md", "sandbox_selfcheck.py")],
+    },
+    # Settings -> Service files: the systemd units against this release's, the one command, the bell (unit_check.py)
+    "unit_check": {
+        "tour": [("/settings", "#cardUnits")],
+        "glossary": ["service_files"],
+        "docs": [("docs/INSTALLATION.md", "**Settings → Service files**"),
+                 ("docs/TROUBLESHOOTING.md", "Settings → Service files"),
+                 ("docs/TECHNICAL_REFERENCE.md", "unit_check.py")],
+    },
+    # the build the running service loaded, recorded in data/served_build.json at each start (served_build.py)
+    "served_build": {
+        "no_ui": "a record in data/ (mode 600) read on this computer only; nothing new is served and no page shows it",
+        "docs": [("docs/OPERATIONS.md", "data/served_build.json"),
+                 ("docs/TECHNICAL_REFERENCE.md", "served_build.py")],
     },
     # 2026-11-29 update: Audit portal -> Sender check -> Quarantined e-mail (PDF, CSV) (sender_quarantine_pdf.py)
     "sender_quarantine_pdf": {

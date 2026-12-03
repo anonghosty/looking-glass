@@ -5,7 +5,7 @@
 What it does:
   a. Malware families: the ATT&CK Software entry that matches a name brings the techniques MITRE links to it (and the
      groups that use it): "Known for this malware".
-  b. Reports: a shipped rule table (data/attack_rules.json) suggests techniques for each Shadowserver report from its
+  b. Reports: a shipped rule table (reference/attack_rules.json) suggests techniques for each Shadowserver report from its
      name, type and group, with a certainty (observed / possible) and the constituent's role.
   c. Every report has a mapping (data/attack_mappings.json): suggested, reviewed, not mapped yet, or "please check".
      A new report gets its suggestion on first arrival and is asked about on the Definitions page.
@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import reqjson
 import threading
 from datetime import datetime, timezone
 
@@ -96,9 +97,12 @@ def diff_versions(old_doc, new_doc):
 
 
 class AttackMap:
-    def __init__(self, data_dir, offline, report_map=None, report_defs=None, audit=None):
-        """offline: OfflineNames (its ATT&CK index); report_map() -> {key: report entry}; report_defs() -> {key: {def, why}}."""
+    def __init__(self, data_dir, offline, report_map=None, report_defs=None, audit=None, rules_dir=None):
+        """offline: OfflineNames (its ATT&CK index); report_map() -> {key: report entry}; report_defs() -> {key: {def, why}}.
+        rules_dir: the folder of the shipped rule table (attack_rules.json); by default the reference folder beside
+        data_dir (<platform>/reference for <platform>/data). The rules are never read from data_dir."""
         self.dir = data_dir
+        self.rules_dir = rules_dir or os.path.join(os.path.dirname(os.path.abspath(data_dir)), "reference")
         self.offline = offline
         self.report_map = report_map or (lambda: {})
         self.report_defs = report_defs or (lambda: {})
@@ -163,7 +167,7 @@ class AttackMap:
         return {"id": tid, "description": txt, "version": version_of(d)} if txt else None
 
     def rules(self):
-        path = os.path.join(self.dir, RULES_FILE)
+        path = os.path.join(self.rules_dir, RULES_FILE)
         try:
             m = filesig.sig(path)
         except OSError:
@@ -914,7 +918,7 @@ def install(app, ctx):
             return jsonify(error="The page is out of date (security token): reload it and try again."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         if not isinstance(b, dict) or not isinstance(b.get("trust"), bool):
             return jsonify(error="trust: true or false"), 400
         user, name = ctx["me"]()
@@ -928,7 +932,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can change mappings."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         if not isinstance(b, dict) or not isinstance(b.get("items"), list):
             return jsonify(error="JSON with items expected"), 400
         user, name = ctx["me"]()
@@ -943,7 +947,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can change mappings."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         if not isinstance(b, dict):
             return jsonify(error="JSON expected"), 400
         tl = b.get("techniques") or []

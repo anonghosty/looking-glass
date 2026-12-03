@@ -75,7 +75,55 @@
       shown.add(t.id);
     }
     matchIds = q ? new Set(items.map((f) => f.id)) : null;
-    for (const f of top) list.append(card(f));
+    // the closed ones fold into one group at the bottom, one line each, with a period filter (the maintainer and the
+    // architect, 2026-12-02): nothing is hidden for good, a search that matches a closed one opens the group
+    const openTop = top.filter((f) => f.open), closedTop = top.filter((f) => !f.open);
+    for (const f of openTop) list.append(card(f));
+    if (closedTop.length) list.append(closedGroup(closedTop, !!q));
+  }
+  // the closed step of a finding: when and how it closed (advisory sent, rejected, continued in #N, closed)
+  function closedStep(f) {
+    const hs = f.history || [];
+    const h = [...hs].reverse().find((x) => x.status === "closed") || hs[hs.length - 1] || {};
+    const how = h.kind === "continued_closed" ? (h.comment.match(/finding #\d+/) ? `continued in ${h.comment.match(/#\d+/)[0]}` : "continued")
+      : hs.some((x) => x.kind === "advisory_sent") ? "advisory sent" : h.kind === "decision" && h.decision === "rejected" ? "rejected" : "closed";
+    const at = h.at ? new Date(String(h.at).replace(" UTC", "Z").replace(" ", "T")) : null;
+    return { how, at, when: (h.at || "").slice(0, 10) };
+  }
+  let closedPeriod = "all";
+  function inPeriod(at) {
+    if (closedPeriod === "all" || !at || isNaN(at)) return true;
+    const now = new Date(), day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const start = closedPeriod === "week" ? day - ((now.getUTCDay() + 6) % 7) * 864e5          // Monday of this week
+      : closedPeriod === "month" ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+        : Date.UTC(now.getUTCFullYear(), Math.floor(now.getUTCMonth() / 3) * 3, 1);          // the quarter's first day
+    return at.getTime() >= start;
+  }
+  function closedGroup(fs, searching) {
+    const shown = fs.filter((f) => inPeriod(closedStep(f).at))
+      .sort((a, b) => (closedStep(b).at || 0) - (closedStep(a).at || 0));                     // newest closed first
+    const g = fold("closedAll", "fd-closed-group", [el("b", null, `Closed (${fs.length})`),
+      el("span", "fd-subs-n", closedPeriod === "all" ? "every closed finding" : `${shown.length} closed ${{ week: "this week", month: "this month", quarter: "this quarter" }[closedPeriod]}`)], searching);
+    if (searching) g.open = true;
+    const bar = el("div", "fd-closed-bar");
+    const lab = el("label", null, "Closed ");
+    const sel = el("select", "fd-in lg-enhance"); sel.setAttribute("aria-label", "Closed in");
+    for (const [v, t] of [["all", "at any time"], ["week", "this week"], ["month", "this month"], ["quarter", "this quarter"]]) {
+      const o = el("option", null, t); o.value = v; o.selected = v === closedPeriod; sel.append(o);
+    }
+    sel.addEventListener("change", () => { closedPeriod = sel.value; folds.set("closedAll", true); draw(); });
+    lab.append(sel); bar.append(lab); g.append(bar);
+    if (!shown.length) g.append(el("p", "fd-empty", "No finding closed in this period."));
+    for (const f of shown) {
+      const st = closedStep(f);
+      const line = fold(`closed-f${f.id}`, "fd-closed-one", [el("span", "fd-no", f.kind === "case" ? `Case ${f.number}` : f.number),
+        el("b", "fd-closed-title", f.title), el("span", "fd-pill s-closed", st.how), el("span", "fd-closed-when", st.when)], false);
+      line.id = `fc${f.id}`;
+      if (location.hash === `#f${f.id}`) { line.open = true; g.open = true; }      // a link to it (the bell, a history line)
+      line.append(card(f));                         // the full card, shown when the line is opened
+      g.append(line);
+    }
+    return g;
   }
   let byId = {}, matchIds = null;
   // what is being written in a card (a reply, its codes, a comment), kept by finding and field: a redraw (typing in the
@@ -100,7 +148,7 @@
       const r = el("div", `fd-adv ${a.status}`);
       const head = el("div", "fd-adv-h");
       head.append(el("code", null, a.ref || "(not saved)"), el("span", `tlp-badge ${TLPC(a.tlp)}`, a.tlp), el("b", null, a.network || "All networks"),
-        el("span", `fd-adv-st ${a.status}`, a.status === "sent" ? `Sent ${a.sent} to ${a.recipients.join(", ")}` : a.status_label));
+        el("span", `fd-adv-st ${a.status}`, a.status === "sent" ? `Sent ${a.sent}${(a.recipients || []).length ? ` to ${a.recipients.join(", ")}` : ""}` : a.status_label));
       if (data.can_advise && a.report) {
         // the report file through the platform's one download helper (LGLoader.download, r89), never a plain link
         const dl = el("button", "lg-btn sm ghost", "Report"); dl.type = "button"; dl.title = a.report.name;
@@ -125,7 +173,7 @@
           if (!rec.value.trim()) { m.textContent = "Name whom it went to."; m.className = "fd-msg bad"; return; }
           go.disabled = true;
           try {
-            const rr = await fetch(`/api/advisory/${f.id}/send`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+            const rr = await fetch(`/api/advisory/${encodeURIComponent(f.id)}/send`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
               body: JSON.stringify({ network: a.network, recipients: rec.value }) });
             const d = await rr.json().catch(() => ({}));
             if (!rr.ok) { m.textContent = d.error || `Not saved (HTTP ${rr.status})`; m.className = "fd-msg bad"; return; }
@@ -328,7 +376,7 @@
     const rc = el("article", "fd-view r");
     rc.append(el("div", "fd-view-k", rv.drill ? "The whole combination (context)" : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
     const k = el("div", "fd-kpis");
-    for (const [v, l] of [[R.devices, "devices"], [R.records, "records"], [R.networks, "networks"], [R.repeat, "repeating"], [R.multi_day, "on several days"]]) {
+    for (const [v, l] of [[R.devices, "devices"], [R.records, "records"], [R.networks, "networks"], [R.repeat, "repeating (more than one day)"], [R.same_day, "several records, one day"]]) {
       const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k.append(t);
     }
     rc.append(k);
@@ -368,7 +416,7 @@
         if (!ta.value.trim()) { m.textContent = "Write your comment (the directive) first."; m.className = "fd-msg bad"; ta.focus(); return; }
         both.disabled = only.disabled = true;
         try {
-          const r = await fetch(`/api/findings/${f.id}/review-decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/review-decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
             body: JSON.stringify({ choice, text: ta.value.trim() }) });
           const d = await r.json().catch(() => ({}));
           if (!r.ok) { m.textContent = d.error || `Not saved (HTTP ${r.status})`; m.className = "fd-msg bad"; return; }
@@ -450,7 +498,7 @@
       const codes = rcodes.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
       rgo.disabled = true;
       try {
-        const r = await fetch(`/api/findings/${f.id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+        const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/reply`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
           body: JSON.stringify({ text: rta.value.trim(), codes }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Not sent (HTTP ${r.status})`; rmsg.className = "fd-msg bad"; return; }
@@ -463,7 +511,8 @@
     for (const x of f.history) {
       const li = el("li", `s-${x.status}${x.kind === "reply" ? " reply" : ""}`);
       if (x.kind === "decision") li.classList.add("decision", x.decision);
-      li.append(el("b", null, x.kind === "reply" ? "Reply" : x.kind === "decision" ? (x.decision === "accepted" ? "Accepted by management · directive" : "Rejected by management") : x.status_label),
+      li.append(el("b", null, x.kind === "reply" ? "Reply" : x.kind === "decision" ? (x.decision === "accepted" ? "Accepted by management · directive" : "Rejected by management")
+        : x.kind === "continued" ? "Continued in another finding" : x.kind === "continued_closed" ? "Closed: continued finding's advisory sent" : x.status_label),
         el("span", null, `${x.role}: ${x.by} · ${x.at}${x.to ? ` → ${x.to}` : ""}`));
       if (x.comment) li.append(el("p", null, x.comment));
       if (x.codes?.length) li.append(codesBox(x.codes, acodeOf(f), f));
@@ -495,7 +544,7 @@
       const send = async (decision, to, ok) => {      // ok: the picker's button, held while it sends (review 2026-11-13)
         acc.disabled = rej.disabled = true;
         try {
-          const r = await fetch(`/api/findings/${f.id}/decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
             body: JSON.stringify({ decision, text: dta.value.trim(), to: to || "" }) });
           const d = await r.json().catch(() => ({}));
           if (!r.ok) { dmsg.textContent = d.error || `Not saved (HTTP ${r.status})`; dmsg.className = "fd-msg bad"; return; }
@@ -543,7 +592,7 @@
     const send = async (to, ok) => {      // ok: the picker's button, held while it sends (review 2026-11-13)
       go.disabled = true;
       try {
-        const r = await fetch(`/api/findings/${f.id}/status`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+        const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/status`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
           body: JSON.stringify({ status: sel.value, comment: com.value.trim(), to: to || "" }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Not saved (HTTP ${r.status})`; msg.className = "fd-msg bad"; return; }

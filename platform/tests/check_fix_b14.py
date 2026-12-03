@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The whole-codebase audit of 2026-11-27, batch 14 (installer, uninstaller, deploy and manage shell scripts), checked
@@ -258,7 +258,7 @@ try:
     for kind in ("plain", "encrypted"):
         dest = os.path.join(t, "out-" + kind)
         if kind == "encrypted":
-            write(os.path.join(p, "data", "backup_public_key"), "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n")
+            write(os.path.join(p, "backup_public_key"), "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n")
         r = subprocess.run(["bash", os.path.join(p, "manage", "backup.sh"), *(["--unencrypted"] if kind == "plain" else []), dest],
                            env=env, capture_output=True, text=True, timeout=60)
         files = sorted(os.listdir(dest)) if os.path.isdir(dest) else []
@@ -494,6 +494,8 @@ try:
         write(os.path.join(p, "deploy", script), read(os.path.join(ROOT, "deploy", script)), 0o755)
         for x in ("service", "timer"):
             shutil.copy(os.path.join(ROOT, "deploy", f"{tmpl}.{x}.template"), os.path.join(p, "deploy", f"{tmpl}.{x}.template"))
+        # the unit files are written by deploy/service_unit.py render-unit
+        shutil.copy(os.path.join(ROOT, "deploy", "service_unit.py"), os.path.join(p, "deploy", "service_unit.py"))
         write(os.path.join(p, ".env"), "LG_SERVICE='lgq'\nCONNECTOR_KEY_SECRET=" + "a" * 64 + "\n")
         b = os.path.join(t, "bin")
         stub(b, "sudo", f'echo "sudo $*" >> "{t}/calls.log"; exit 0')

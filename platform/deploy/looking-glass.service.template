@@ -5,14 +5,30 @@ Description=Looking Glass (replay of the previous day's Shadowserver events and 
 After=network-online.target mongod.service
 Wants=network-online.target
 
-# Template: deploy/service_unit.py (run by deploy/install.sh) fills in @USER@, @PROJECT@ and @BIND@ and writes
+# Template: deploy/service_unit.py (run by deploy/install.sh) fills in @USER@, @HOME@, @PROJECT@ and @BIND@ and writes
 # deploy/looking-glass.service. After an update, deploy/service_unit.py check says whether the installed copy is older.
 [Service]
 User=@USER@
 WorkingDirectory=@PROJECT@
+# compiled Python: kept in this unit's own folder on /run (a tmpfs), made empty at every start and removed at
+# every stop; Python never reads a compiled file beside the code (deploy/stale_files.py COMPILED_WHY). The
+# commands run with -I (which ignores the environment) are given the same folder with -X pycache_prefix.
+RuntimeDirectory=%N-pycache
+RuntimeDirectoryMode=0700
+Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache
+# the start check and every tool print file names in one known encoding, whatever the system's locale
+Environment=LANG=C.UTF-8
+# a start the check below refuses is written to data/start_check.json: the administrators' bell says it once the
+# service runs again (the public front door says only that Looking Glass is not running)
+Environment=LG_START_RECORD=1
 # One worker keeps a single in-memory day cache; threads handle concurrent viewers.
 # @BIND@ is 127.0.0.1:5000 (this computer only) or 0.0.0.0:5000 (other screens: set ACCESS_MODE in .env and use HTTPS,
 # deploy/make_tls_cert.sh or a reverse proxy; docs/INSTALLATION.md).
+# before every start (deploy/verify_install.py --links-only, no file read): any symbolic link in the platform's folder
+# (outside .venv/ and .venvs/) or code file with a second name makes it exit 4 with one line in the journal naming it
+# and the command that moves it aside, and the service is not started (an
+# ExecCondition that fails skips the start and is not retried by Restart=; a failing ExecStartPre would be, every 5 s)
+ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform
 ExecStart=@PROJECT@/.venv/bin/gunicorn --workers 1 --threads 8 --bind @BIND@ --access-logfile - app:app
 Restart=always
 RestartSec=5
@@ -23,7 +39,14 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+# the home folders (/home, /root, /run/user): an empty read-only folder in their place. Nothing of the user's home is
+# visible (no ~/.ssh, ~/.gnupg, ~/.config, ~/.gitconfig, no file put there later) but what is bound back in below, by
+# name: the platform's folder (read-only, data/ writable), the pipeline's shared/ (the pipeline's lines below) and the
+# certificate authority files .env names, those files only (the extra lines just below). deploy/service_unit.py fills both in.
+ProtectHome=tmpfs
+BindReadOnlyPaths=@PROJECT@
+BindPaths=@PROJECT@/data
+@HOME_NEEDS@
 # the code may be read, never changed: the whole folder is read-only for the service, data/ is the one exception, and
 # nothing in data/ may be run as a program. Updates run as the administrator, outside this sandbox. Every place the
 # service writes is in data/ (tests/check_code_readonly.py fails a release that writes anywhere else). A folder of your
@@ -52,8 +75,16 @@ ProtectHostname=true
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 # local sockets it never uses stay out of reach: the user's systemd and D-Bus (/run/user) and the system bus
-# (review 2026-11-13). "-": no error on a computer where a folder does not exist
-InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
+# (review 2026-11-13), and the user's SSH keys. "-": no error on a computer where a folder does not exist
+InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus -@HOME@/.ssh
+# copies of the platform's own .env (env_backups/: older ones held the database administrator account) are out of
+# the service's reach
+InaccessiblePaths=-@PROJECT@/env_backups
+# the database pipeline's folder: nothing of it but shared/, which the pipeline writes without any secret (its settings
+# for the web app, its last run, the sender check): an empty read-only folder in the pipeline folder's place, shared/
+# bound back in read-only (a folder: a file renamed into it shows at once), and .env, env_backups/ and secrets/ named
+# as hidden as well. deploy/service_unit.py fills this in with the pipeline's folder on this computer, or a comment.
+@PIPELINE_SECRETS@
 
 [Install]
 WantedBy=multi-user.target

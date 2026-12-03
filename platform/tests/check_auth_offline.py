@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Sign-in, the authenticator and the role gates, offline (review 2026-11-13: these were only tested against a live
@@ -21,6 +21,8 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
@@ -102,6 +104,17 @@ def mfa(c, value):
     return c.post("/login", data={"step": "mfa", "code": value, "next": "/"}, headers=UA)
 
 
+def notice_then_continue(c, r):
+    """Wrong authenticator codes before this sign-in (another step that never succeeded): the session opens on a page
+    that tells of them (200) with one Continue link to /welcome; following it goes on signed in. (status, link, next)"""
+    import html
+    import re as _re
+    m = _re.search(rb'<a class="auth-btn" href="([^"]+)"><span>Continue</span></a>', r.data or b"")
+    link = html.unescape(m.group(1).decode()) if m else ""
+    nxt = c.get(link, headers=UA) if link.startswith("/welcome") else None
+    return r.status_code, link, (nxt.status_code if nxt is not None else None)
+
+
 try:
     throttle.clear_address("127.0.0.1")
     print("Password and authenticator")
@@ -112,6 +125,7 @@ try:
     r = mfa(c, "000000" if good != "000000" else "111111")
     ok("a wrong code: refused, no session", r.status_code == 401 and not has_session(r), str(r.status_code))
     r = mfa(c, good)
+    # one typo then the right code in the same step from the same address: no notice of wrong codes (straight on)
     ok("the right code: the session opens", r.status_code == 302 and has_session(r), str(r.status_code))
     c2, _ = password_step(ANALYST)
     r = mfa(c2, good)
@@ -126,7 +140,11 @@ try:
     print("Recovery codes")
     c, _ = password_step(ANALYST)
     r = mfa(c, RECOVERY[0])
-    ok("a recovery code in place of the authenticator code: the session opens", r.status_code == 302 and has_session(r), str(r.status_code))
+    # the replayed code above was a wrong code in a step that never succeeded: this sign-in first tells of it
+    st, link, after = notice_then_continue(c, r)
+    ok("a recovery code in place of the authenticator code: the session opens (first the notice of the wrong code, "
+       "Continue leads to /welcome)", has_session(r) and st == 200 and link.startswith("/welcome") and after == 200,
+       (st, link, after))
     ok("…it is used up (one left)", len(users.get(ANALYST).get("recovery", [])) == 1)
     c, _ = password_step(ANALYST)
     r = mfa(c, RECOVERY[0])

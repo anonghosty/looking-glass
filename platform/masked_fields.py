@@ -14,6 +14,7 @@ intelligence_row(row, fields, alias) -> the masked record of Abused or Compromis
 import re
 
 import hostmask
+import ip_find
 
 # publicly accessible / vulnerable services reports (services.py extras)
 SERVICES = frozenset("""
@@ -49,22 +50,102 @@ SAMPLE_HASH = re.compile(r"^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{1
 HASH_FIELDS = re.compile(r"^(?:md5|sha1|sha256|sha512|hash|[a-z0-9_]*_hash)$")
 
 
-def _value(v, k=""):
-    """The value as shown: anything that looks like a host, address, e-mail, date or ID is masked."""
+# The reduced forms a field's value may keep for a viewer who does not get free text (privacy.free_text: every masked
+# viewer but researchers): forms that cannot carry a name. A value of another form is privacy.HIDDEN.
+_NUMBER = re.compile(r"^-?\d{1,15}(?:\.\d{1,9})?$")
+_BOOLEAN = frozenset("true false yes no on off".split())
+_VERSION = re.compile(r"^(?:TLS|SSL|DTLS|SSH|SMB|SNMP|HTTP|LDAP)?[ /]?v?\d{1,6}(?:[._]\d{1,6}){0,4}[a-z]?$", re.I)
+_CODE = re.compile(r"^(?:0x[0-9A-Fa-f]{1,8}|-?\d{1,10})$")
+# an algorithm list (SSH key exchange, MAC, host key, compression; cipher suites): every part one of these words
+ALGORITHM_WORDS = frozenset("""
+curve25519 curve448 diffie hellman group group1 group14 group15 group16 group17 group18 group-exchange exchange sha2 sha1
+sha256 sha384 sha512 nistp256 nistp384 nistp521 ecdh ecdsa hmac umac etm openssh libssh com org zlib none kex strict ext
+info c s v00 v01 cert ssh rsa dss ed25519 ed448 sk x509v3 rijndael cbc ctr gcm lysator liu se blowfish cast128 arcfour
+arcfour128 arcfour256 3des aes aes128 aes192 aes256 chacha20 poly1305 mlkem768x25519 sntrup761x25519 sntrup4591761x25519
+md5 ripemd160 64 96 128 256 512 tls ssl dhe ecdhe psk with gost
+""".split())
+_ALGORITHM_FIELD = re.compile(r"(?:^|_)(?:kex|mac|macs|hostkey|host_key|compression|algorithm|algorithms|cipher|ciphers"
+                              r"|cipher_suite|curve|signature_algorithm|key_algorithm)(?:_|$)")
+_ATTACK_IDS = re.compile(r"^TA?\d{4}(?:\.\d{3})?(?:[;,| ]+TA?\d{4}(?:\.\d{3})?)*$", re.I)
+VOCABULARY = {
+    "http_request_method": frozenset("get post put delete head options patch connect trace propfind".split()),
+    "url_scheme": frozenset("http https ftp ftps ws wss smtp imap pop3 ldap ldaps rtsp sip tftp file".split()),
+    "query_type": frozenset("a aaaa any txt mx ns soa ptr cname srv caa ds dnskey rrsig nsec nsec3 tlsa https svcb "
+                            "axfr ixfr hinfo naptr spf opt".split()),
+    "threat_framework": frozenset(["mitre att&ck", "att&ck", "mitre"]),
+}
+_CIPHER_FIELD = re.compile(r"(?:^|_)(?:cipher|ciphers|cipher_suite)(?:_|$)")
+_THREAT_NAME_FIELD = frozenset("family malware malware_family threat botnet".split())
+# a whole value that is one of these fixed words cannot be a name: software and product names (ip_find.PRODUCTS and
+# common web applications), the words reports tag records with, and the shipped threat and issue names
+KNOWN_VALUES = frozenset("""
+wordpress joomla drupal magento prestashop typo3 opencart moodle phpmyadmin confluence jira sharepoint outlook owa
+exchange webmin cpanel plesk roundcube squirrelmail zimbra gitlab jenkins grafana kibana tomcat iis nginx apache
+defacement phishing malware botnet spam c2 scanner scanning bruteforce brute-force exploit ddos sinkhole ransomware
+compromised vulnerable open proxy tor vpn miner cryptominer backdoor webshell skimmer
+""".split())
+
+
+def reduced(k, s):
+    """The value of field k in a form that cannot carry a name, or None (then it is hidden)."""
+    import privacy
+    t = s.strip()
+    if hostmask.is_code_field(k) and _CODE.match(t):
+        return hostmask.mask(t, codes=True)              # a status code: shown, unless it is an address of the constituency
+    if not t or _NUMBER.match(t) or t.lower() in _BOOLEAN:
+        return s
+    if HASH_FIELDS.match(k) and SAMPLE_HASH.match(t):
+        return s
+    if _ALGORITHM_FIELD.search(k):
+        parts = [p for p in re.split(r"[-_@.,;:\s]+", t.lower()) if p]
+        return s if parts and all(p in ALGORITHM_WORDS or p.isdigit() or privacy.reduced_form("ssl_cipher", p) is not None
+                                  for p in parts) else None
+    if k in VOCABULARY:
+        return s if t.lower() in VOCABULARY[k] else None
+    if k in ("threat_tactic_id", "threat_technique_id"):
+        return s if _ATTACK_IDS.match(t) else None
+    if k in _THREAT_NAME_FIELD:
+        return s if t.lower() in hostmask.shipped_names() else None
+    if k.endswith("_version") or k in ("version_major", "version_minor", "major", "minor"):
+        return s if _VERSION.match(t) else None
+    if _CIPHER_FIELD.search(k):
+        items = [i for i in re.split(r"[,;\s]+", t) if i]
+        return s if items and all(privacy.reduced_form("ssl_cipher", i) is not None for i in items) else None
+    low = t.lower()
+    if low in KNOWN_VALUES or low in ip_find.PRODUCTS or low in hostmask.shipped_names():
+        return s
+    return None
+
+
+def _value(v, k="", viewer=None, free=True):
+    """The value as shown. A host-name field: <host> as a whole value (every role). For researchers (privacy.free_text's
+    decision): masked by the rules (hostmask.mask_field: a field that holds status or error codes shows its 0x...
+    codes, unless one is an address of the constituency). For every other masked viewer: the value's reduced form
+    (reduced) or privacy.HIDDEN. free=False: a place or a group's name kept for every viewer, masked by the rules."""
     if isinstance(v, bool) or v is None:
         return v
     s = str(v)
     if HASH_FIELDS.match(k) and SAMPLE_HASH.match(s):
         return s
-    m = hostmask.mask(s)
+    import privacy
+    if hostmask.is_host_name_field(k):
+        return "<host>" if s.strip() else s
+    if free and not privacy.viewer_sees_free_text(viewer):
+        r = reduced(k, s)
+        return privacy.HIDDEN if r is None else (v if isinstance(v, (int, float)) else r)
+    m = hostmask.mask_field(k, s, role="researcher" if free else None)
     return v if (m == s and isinstance(v, (int, float))) else m
 
 
-def _keep(extras, names, families):
+def _keep(extras, names, families, viewer=None):
+    import field_classes
+    import privacy
     shown, hidden = {}, 0
     for k, v in (extras or {}).items():
-        if k in names or families.match(k):
-            shown[k] = _value(v, k)
+        if k in field_classes.NEVER_MASK:            # the one rule (field_classes): as reported unless an address
+            shown[k] = v if (isinstance(v, bool) or v is None or field_classes.shown(k, v)) else privacy.HIDDEN
+        elif k in names or families.match(k):
+            shown[k] = _value(v, k, viewer)
         else:
             hidden += 1
     return shown, hidden
@@ -87,7 +168,7 @@ def intelligence_row(row, fields, alias):
         for k, v in (row or {}).items():
             if v in (None, "") or k in INTEL_INTERNAL:
                 continue
-            out[k] = (_value(v, k) if k in INTEL_VICTIM_KEPT else str(v)[:10] if k == "timestamp" else "hidden")
+            out[k] = (_value(v, k, free=False) if k in INTEL_VICTIM_KEPT else str(v)[:10] if k == "timestamp" else "hidden")
         return out
     for k, v in (row or {}).items():
         if v in (None, "") or k in INTEL_INTERNAL:
@@ -101,7 +182,9 @@ def intelligence_row(row, fields, alias):
         elif k == "timestamp":
             out[k] = v
         elif k in INTEL_KEPT:
-            out[k] = _value(v, k)
+            import field_classes
+            out[k] = ((v if field_classes.shown(k, v) else privacy.HIDDEN) if k in field_classes.NEVER_MASK
+                      else _value(v, k, free=False))
         elif k in INTEL_DATES and isinstance(v, str) and DATE_ONLY.match(v.strip()):
             out[k] = v.strip()
         elif k in fields:
@@ -123,9 +206,9 @@ INTEL_INTERNAL = frozenset({"_id", "line_hash", "filename", "category", "extract
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?Z?$")
 
 
-def service_extras(extras):
-    return _keep(extras, SERVICES, SERVICE_FAMILIES)
+def service_extras(extras, viewer=None):
+    return _keep(extras, SERVICES, SERVICE_FAMILIES, viewer)
 
 
-def event_extras(extras):
-    return _keep(extras, EVENTS, EVENT_FAMILIES)
+def event_extras(extras, viewer=None):
+    return _keep(extras, EVENTS, EVENT_FAMILIES, viewer)

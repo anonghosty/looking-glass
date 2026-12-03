@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Licence and copyright in every source file (OpenSSF Best Practices, gold: license_per_file, copyright_per_file).
@@ -279,7 +279,7 @@ if os.path.isfile(tpl):
     sys.path.insert(0, os.path.join(HERE, "deploy"))
     import service_unit
     t = open(tpl, encoding="utf-8").read()
-    rendered = service_unit.render(t, "lgtest", "/opt/lg-test", "127.0.0.1:8080")
+    rendered = service_unit.render(t, "lgtest", "/opt/lg-example", "127.0.0.1:8080")
     ok("the service file written from the template carries no SPDX lines (an installed one is not reported out of date)",
        "SPDX-" not in rendered and L1 in t, "")
 # scripts that print their own opening comment as help (sed -n 'A,Bp' "$0" or sed -n 'A,/pattern/p' "$0"): the printed

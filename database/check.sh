@@ -6,6 +6,12 @@
 # Exit code 0 = everything required is OK. Needs no sudo.
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
+# LG_PYX: the folder for compiled Python of a Python run with -I (the platform's deploy/pycache.sh when it is beside;
+# else nothing compiled is read or written)
+for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [ -n "$_p" ] && [ -f "$_p/deploy/pycache.sh" ] && { . "$_p/deploy/pycache.sh"; break; }; done
+: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
+[ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 
 env_get() {
   local v

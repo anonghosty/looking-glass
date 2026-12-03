@@ -11,10 +11,13 @@
   </button>
   {% if match %}<span class="fl-ok" data-ok-for="{{ id }}" aria-hidden="true"></span>{% endif %}
 </div>
-{% if meter %}
+{% if meter %}{{ pw_meter(id) }}{% endif %}
+{% endmacro %}
+{# the meter alone, for a page with its own fields (Your account -> Password, 2026-12-02): give the input
+   data-strength="<id>-meter" and load static/js/auth-card.js and static/css/pw-meter.css #}
+{% macro pw_meter(id) %}
 <div class="pw-meter" id="{{ id }}-meter" aria-live="polite">
   <div class="pw-bar"><i></i><i></i><i></i><i></i></div>
   <ul class="pw-rules"><li data-r="len">12+ characters</li><li data-r="case">Aa</li><li data-r="num">123</li><li data-r="sym">#$&amp;</li></ul>
 </div>
-{% endif %}
 {% endmacro %}

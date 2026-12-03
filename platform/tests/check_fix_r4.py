@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Review of the sign-in and audit code (2026-11-28), in-process on made-up accounts and temporary folders only: the
@@ -39,7 +39,6 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 os.environ.setdefault("ACCESS_MODE", "private")
-os.environ["LG_STEPUP_TESTS_OFF"] = "1"
 
 checks, fails = 0, []
 
@@ -350,6 +349,8 @@ ok("an authenticator code in another script's digits: not accepted, no error", v
 # ------------------------------------------------------------------ r4-1, r4-4, r4-6, r4-7 on the platform itself
 print("r4-1 / r4-6 / r4-7: the platform's own routes")
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 AU = A.AUTH
 users, sessions, throttle, audit, setup, roles = AU["users"], AU["sessions"], AU["throttle"], AU["audit"], AU["setup"], AU["roles"]
 # the made-up accounts of the platform's own routes: reserved test names (lg-test-<number>-<role>), made once per run,

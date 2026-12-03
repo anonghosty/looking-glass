@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Spreadsheet formula injection: no CSV the platform hands out may hold a cell that a spreadsheet would run as a
 formula (= + - @ tab CR LF, or their full-width forms), unless the cell is a plain number or the "-" placeholder.
 
@@ -32,6 +32,10 @@ def ok(label, cond, info=""):
 PLANTED = ['=HYPERLINK("http://example.invalid","x")', "+cmd|' /C calc'!A0", "-2+3+cmd|' /C calc'!A0", "@SUM(1+1)*cmd|' /C calc'!A0",
            "\t=1+1", "\r=1+1", "\n=1+1", "＝1+1", "＋1", "－1", "＠1", "-1+1", "-x", "=", "+", "@"]
 HARMLESS = ["", "-", "--", "MikroTik", "RouterOS 6.49", "a=b", "x+1", "-3", "+1.5", "12%", "1,234", "-0.5", "203.0.113.7", "CVE-2024-1234"]
+# what each planted value becomes: an apostrophe in front; a tab is also a list separator, so the part after it
+# that starts with a trigger gets its own apostrophe too
+SAFE = {v: "'" + v for v in PLANTED}
+SAFE["\t=1+1"] = "'\t'=1+1"
 NUMBER = re.compile(r"[+-]?\d+(?:[.,]\d+)*%?|-+")
 
 
@@ -41,7 +45,7 @@ def risky(s):
 
 print("1. csvsafe.py")
 for v in PLANTED:
-    ok(f"planted {v[:30]!r} made safe", csvsafe.cell(v) == "'" + v)
+    ok(f"planted {v[:30]!r} made safe", csvsafe.cell(v) == SAFE[v], repr(csvsafe.cell(v)))
 for v in HARMLESS:
     ok(f"harmless {v!r} left as it is", csvsafe.cell(v) == v)
 for v in (None, 0, -5, 3.25, True):
@@ -49,7 +53,7 @@ for v in (None, 0, -5, 3.25, True):
 buf = io.StringIO(); w = csvsafe.writer(buf); w.writerow(PLANTED + HARMLESS); w.writerows([PLANTED])
 back = list(csv.reader(io.StringIO(buf.getvalue(), newline="")))
 ok("writer: every planted cell comes back starting with an apostrophe, harmless ones unchanged",
-   back[0] == ["'" + v for v in PLANTED] + HARMLESS and back[1] == ["'" + v for v in PLANTED])
+   back[0] == [SAFE[v] for v in PLANTED] + HARMLESS and back[1] == [SAFE[v] for v in PLANTED])
 
 print("\n2. The code")
 SRC = {}
@@ -67,14 +71,20 @@ ok("the exports use csvsafe: report_downloads.py (was app.py), management.py, se
 for js in ("static/js/app.js", "static/js/services.js"):
     t = open(os.path.join(BASE_DIR, js), encoding="utf-8").read()
     m = re.search(r"const q = \(s\) => \{ s = String\(s\); if \(/(.+?)/\.test\(s\) && !/(.+?)/\.test\(s\)\) s = \"'\" \+ s;", t)
+    # the parts after a , ; or tab: the same rule (csvsafe._PART)
+    mp = re.search(r"s = s\.replace\(/(.+?)/g, \(m, c, sp, p\) => \(/(.+?)/\.test\(p\) \? m : `\$\{c\}\$\{sp\}'\$\{p\}`\)\);", t)
     blobs = t.count('type: "text/csv')
-    if not m:
-        ok(f"{js}: the CSV download has the guard", False, "guard not found")
+    if not m or not mp:
+        ok(f"{js}: the CSV download has the guard (the first character and the parts after a separator)", False, "guard not found")
         continue
     trig, num = re.compile(m.group(1)), re.compile(m.group(2))
-    js_q = lambda s: ("'" + s) if trig.search(s) and not num.search(s) else s
+    part, pnum = re.compile(mp.group(1)), re.compile(mp.group(2))
+
+    def js_q(s, trig=trig, num=num, part=part, pnum=pnum):
+        s = ("'" + s) if trig.search(s) and not num.search(s) else s
+        return part.sub(lambda x: x.group(0) if pnum.search(x.group(3)) else f"{x.group(1)}{x.group(2)}'{x.group(3)}", s)
     ok(f"{js}: guard present ({blobs} CSV download) and makes every planted value safe",
-       blobs == 1 and all(js_q(v) == "'" + v for v in PLANTED))
+       blobs == 1 and all(js_q(v) == SAFE[v] for v in PLANTED), str([v for v in PLANTED if js_q(v) != SAFE[v]]))
     ok(f"{js}: the guard leaves harmless values alone", all(js_q(v) == v for v in HARMLESS))
 
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Copying fails CLOSED (static/js/lg-copy.js, insider.py; the held copy $LG_HELD_DIR/lg-copy.js.new when there is one):

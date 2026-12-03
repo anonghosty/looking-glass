@@ -11,17 +11,9 @@ suspected-packages.*
 __pycache__/
 *.pyc
 # runtime data: accounts, sessions, audit log, settings, caches, certificates, keys.
-# Only the curated reference files below belong in the repository.
+# Only the seeds below belong in the repository; the curated reference files are code, in reference/.
 data/*
-!data/infections.json
-!data/service_reports.json
-!data/issues.json
-!data/report_map_rules.json
-!data/report_map_snapshot.json
-!data/pattern_fields.json
-!data/product_rules.json
-!data/report_impact.json
-!data/attack_rules.json
+!data/report_feed.json
 # rendered by deploy/install.sh for this computer
 deploy/*.service
 deploy/*.timer

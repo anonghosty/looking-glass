@@ -97,7 +97,7 @@
     "ddos-amplification": "DDoS amplification: this host answered spoofed requests and amplified traffic toward a victim.",
   };
 
-  // Knowledge base (data/infections.json via /api/infections) with the built-in notes above as fallback.
+  // Knowledge base (reference/infections.json via /api/infections) with the built-in notes above as fallback.
   let KB = {};
   async function loadKb() {
     try { const r = await fetch("/api/infections", { cache: "no-store" }); if (r.ok) KB = await r.json(); } catch { /* fallback only */ }
@@ -375,9 +375,9 @@
     renderMalpedia(wrap, r, value);
   }
   // links from Malpedia (third-party data): only http(s) becomes a link, anything else (javascript:, data:...) is plain text
+  function httpUrl(u) { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } }
   const extLink = (href, text) => {
-    let ok = false; try { ok = ["http:", "https:"].includes(new URL(href).protocol); } catch { ok = false; }
-    if (!ok) return el("span", null, text);
+    if (!httpUrl(href)) return el("span", null, text);
     const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
   };
   function renderMalpedia(wrap, r, value) {
@@ -465,6 +465,15 @@
     localStorage.removeItem("tm.pins"); if (!PIN_STORE) localStorage.removeItem(PIN_KEY);
     for (const k of Object.keys(localStorage)) if (k.startsWith("tm.pins:") && !k.startsWith("tm.pins:p-")) localStorage.removeItem(k);
   } catch { /* private mode */ }
+  // pins read back: an array, of which only the objects that have an id are kept; anything else is dropped (a value
+  // that is not an array, or not JSON, removes the key), so the page always starts
+  function readPins() {
+    if (!PIN_STORE) return [];
+    let v = null;
+    try { const raw = localStorage.getItem(PIN_KEY); v = raw == null ? [] : JSON.parse(raw); } catch { v = null; }
+    if (!Array.isArray(v)) { try { localStorage.removeItem(PIN_KEY); } catch { /* private mode */ } return []; }
+    return v.filter((e) => e && typeof e === "object" && !Array.isArray(e) && ((typeof e.id === "string" && e.id !== "") || Number.isFinite(e.id)));
+  }
 
   // ------------------------------------------------------------------ state
   const state = {
@@ -473,7 +482,7 @@
     pending: [], active: [], popups: [],
     events: new Map(),                 // id -> event (recent, for lookups)
     rowsById: new Map(),               // id -> <li>
-    pins: new Map((PIN_STORE ? store.get(PIN_KEY, []) : []).map((e) => [e.id, e])),
+    pins: new Map(readPins().map((e) => [e.id, e])),
     infColors: new Map(),
     facets: null, stats: null,
     filters: { source: new Set(), attack_class: new Set(), infection: new Set(), severity: new Set(), protocol: new Set(),
@@ -807,16 +816,16 @@
     const id = String(layer.id), day = state.geo ? state.geo.day : "";
     let html = null;
     const n = (v, w) => `${fmt(v)} ${w}${v === 1 ? "" : "s"}`;
-    if (id === "all-flows") html = `<b>${esc(placeName(o.src_name))} → ${esc(placeName(o.dst_name))}</b><br>${n(o.count, "event")} on ${day} · mostly ${esc(o.class)}${CLICK_HINT}`;
-    else if (id === "all-src") html = `<b>${esc(placeName(o))}</b> · source<br>${n(o.count, "event")} from ${n(o.hosts, "host")} on ${day} · mostly ${esc(o.class)}${CLICK_HINT}`;
-    else if (id === "all-dst") html = `<b>${esc(placeName(o))}</b> · destination<br>${n(o.count, "event")} on ${day} · mostly ${esc(o.class)}${CLICK_HINT}`;
+    if (id === "all-flows") html = `<b>${esc(placeName(o.src_name))} → ${esc(placeName(o.dst_name))}</b><br>${n(o.count, "event")} on ${esc(day)} · mostly ${esc(o.class)}${CLICK_HINT}`;
+    else if (id === "all-src") html = `<b>${esc(placeName(o))}</b> · source<br>${n(o.count, "event")} from ${n(o.hosts, "host")} on ${esc(day)} · mostly ${esc(o.class)}${CLICK_HINT}`;
+    else if (id === "all-dst") html = `<b>${esc(placeName(o))}</b> · destination<br>${n(o.count, "event")} on ${esc(day)} · mostly ${esc(o.class)}${CLICK_HINT}`;
     else if (o.ev && ["arcs", "src", "dst", "pinned"].includes(id)) {
       // a live (or pinned) event: replaces the old popups
       const ev = o.ev, t = (ev.extracted_date || "").replace("T", " ").slice(0, 19);
       const from = [titleCase(ev.src_city), countryName(ev.src_geo)].filter(Boolean).join(", ");
       const to = [titleCase(ev.dst_city), ev.dst_geo ? countryName(ev.dst_geo) : ""].filter(Boolean).join(", ") || "unknown destination";
       const fromTxt = ev.src_ip || from ? `${esc(ev.src_ip || "")}${from ? ` (${esc(from)})` : ""}` : "source not reported";
-      html = `<b>${esc(infName(ev))}</b> · ${esc(ev.attack_class || "")}<br>${fromTxt} → ${ev.dst_ip && !ev.src_ip ? esc(ev.dst_ip) + " " : ""}${esc(to)}${ev.dst_port ? ":" + esc(ev.dst_port) : ""}<br>${t} UTC${esc(LT().also(ev.extracted_date))}`
+      html = `<b>${esc(infName(ev))}</b> · ${esc(ev.attack_class || "")}<br>${fromTxt} → ${ev.dst_ip && !ev.src_ip ? esc(ev.dst_ip) + " " : ""}${esc(to)}${ev.dst_port ? ":" + esc(ev.dst_port) : ""}<br>${esc(t)} UTC${esc(LT().also(ev.extracted_date))}`
         + '<div class="tt-hint">Click for the full details and analysis</div>';
     }
     return html ? { html } : null;
@@ -1642,7 +1651,9 @@
     const s = el("section", "m-sec wide ss-attack");
     s.append(el("h3", null, "Shadowserver's mapping for this event"));
     const dl = el("dl");
-    const link = (href, text, title) => { const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; if (title) a.title = title; return a; };
+    // only an http(s) address becomes a link (the rule of httpUrl, written out so this section stands on its own);
+    // anything else is plain text
+    const link = (href, text, title) => { let ok = false; try { ok = ["http:", "https:"].includes(new URL(href).protocol); } catch { ok = false; } if (!ok) return el("span", null, text); const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; if (title) a.title = title; return a; };
     const row = (k, nodes) => {
       dl.append(el("dt", null, k));
       const dd = el("dd");
@@ -2715,8 +2726,9 @@
       if (!res.ok) { toast(res.message); return; }
       r = res.data;
     }
-    // quoted, and spreadsheet-safe: a cell starting with = + - @ (not a plain number) would run as a formula
-    const q = (s) => { s = String(s); if (/^[=+\-@\t\r\n＝＋－＠]/.test(s) && !/^([+-]?\d+([.,]\d+)*%?|-+)$/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+    // quoted, and spreadsheet-safe: a cell starting with = + - @ (not a plain number) would run as a formula; so
+    // would a part after , ; or tab in a spreadsheet using that list separator: it gets the apostrophe too (csvsafe.py)
+    const q = (s) => { s = String(s); if (/^ *[=+\-@\t\r\n＝＋－＠]/.test(s) && !/^ *([+-]?\d+([.,]\d+)*%?|-+)$/.test(s)) s = "'" + s; s = s.replace(/([,;\t])( *)([=+\-@\r\n＝＋－＠][^,;\t]*)/g, (m, c, sp, p) => (/^([+-]?\d+([.,]\d+)*%?|-+)$/.test(p) ? m : `${c}${sp}'${p}`)); return `"${s.replace(/"/g, '""')}"`; };
     // who downloaded it and when: two columns on every row, the names and cells from the server (2026-11-27)
     const st = r.download_stamp && Array.isArray(r.download_stamp.columns) && Array.isArray(r.download_stamp.cells) ? r.download_stamp : null;
     const lines = [[...r.columns.map(([, l]) => q(l)), ...(mp ? [q("What it is"), q("Description and references"), q("Source"), q("Also described by"), q("MITRE ATT&CK")] : []), ...(st ? st.columns.map(q) : [])].join(",")];
@@ -3028,10 +3040,12 @@
     }
     autoExplain($("intro"));
   }
+  // the address says which mode is open (2026-12-02): "/" is the Overview, /network-communications the map, so a
+  // refresh (e.g. after the tab sat minimised) stays there; the server serves each address in its own mode
   function setIntroInUrl(on) {
     const u = new URL(location.href);
-    if (on) u.searchParams.set("intro", "1"); else u.searchParams.delete("intro");
-    history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+    u.searchParams.delete("intro");
+    history.replaceState(null, "", (on ? "/" : "/network-communications") + (on ? "" : (u.search || "")) + u.hash);
   }
   function openIntro() {
     setIntroInUrl(true);
@@ -3135,7 +3149,7 @@
       const dl = el("dl");
       for (const it of items) {
         const dd = el("dd", null, it.def);
-        if (it.url) { const a = el("a", "gl-link", "Shadowserver report page ↗"); a.href = it.url; a.target = "_blank"; a.rel = "noopener"; dd.append(" ", a); }
+        if (httpUrl(it.url)) { const a = el("a", "gl-link", "Shadowserver report page ↗"); a.href = it.url; a.target = "_blank"; a.rel = "noopener"; dd.append(" ", a); }
         dl.append(el("dt", null, it.term), dd); shown++;
       }
       sec.append(dl); box.append(sec);
@@ -3150,7 +3164,7 @@
     $("glCount").textContent = `${shown} term${shown === 1 ? "" : "s"}`;
   }
   $("glSearch").addEventListener("input", renderGlossary);
-  // every report the platforms detected, defined from Shadowserver's report pages (data/service_reports.json)
+  // every report the platforms detected, defined from Shadowserver's report pages (reference/service_reports.json)
   let reportGroups = [];
   async function loadReportGlossary() {
     try {
@@ -3221,7 +3235,7 @@
     void fade.offsetWidth; fade.classList.add("out");   // apply at once (an animation frame can be delayed)
     setTimeout(() => { location.href = url; }, reducedMotion ? 0 : 450);
   }
-  for (const a of document.querySelectorAll('a[href^="/services"]')) a.addEventListener("click", (e) => { e.preventDefault(); goTo(a.getAttribute("href")); });
+  for (const a of document.querySelectorAll('a[href^="/publicly-accessible-services"]')) a.addEventListener("click", (e) => { e.preventDefault(); goTo(a.getAttribute("href")); });
   window.__lgGoTo = goTo;
   // Settings: buttons (top bar, constituency label), with the same fade; the intro's Settings is its "Your pages" card
   // from the map the Settings page shows only the constituency (the map does not use a country)
@@ -3243,12 +3257,8 @@
   // the labelled Overview button opens the overview; the logo beside it is branding only (r90: one way there)
   $("btnOverview")?.addEventListener("click", openIntro);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("intro").hidden) closeIntro(); });
-  // shown once per browser session; refreshes go straight to the map (use Overview to come back)
-  const introSeen = (() => { try { return sessionStorage.getItem("lg.introSeen") === "1"; } catch { return false; } })();
-  // "/?intro=1" (the services platform's Overview button) always opens the intro page
-  // the address says whether the intro is open (?intro=1), so a refresh (e.g. after the tab sat minimised) stays there
-  const wantIntro = new URLSearchParams(location.search).get("intro") === "1";
-  if (introSeen && !wantIntro) $("intro").hidden = true; else openIntro();
+  // the server says which mode this address is (2026-12-02): "/" the Overview, /network-communications the map
+  if (document.body.dataset.mode === "map") $("intro").hidden = true; else openIntro();
 
   // opened with filters in the address (a pattern's card: /?source=<report>&src_asn=<network>), like the services platform
   {

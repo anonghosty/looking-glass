@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """CVE and issue codes in "In every other category", and what a cross-report pattern's devices carry (the user,
 2026-11-19: a researcher could not move a CVE or an issue to notes; each "Combinations across reports" card should say
 which CVEs, issues and infections its devices carry). On made-up devices (documentation addresses), no database:

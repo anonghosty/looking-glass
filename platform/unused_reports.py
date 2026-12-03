@@ -32,6 +32,7 @@ import re
 import time
 
 import pipeline_link
+import reference_data
 import special_reports
 
 WINDOW_S = 7 * 86400
@@ -55,19 +56,33 @@ def _read_json(path):
 
 
 def report_map(base_dir):
-    """The installation's report map (data/report_map.json), else the shipped snapshot; {} when neither is readable."""
-    for n in ("report_map.json", "report_map_snapshot.json"):
-        d = _read_json(os.path.join(base_dir, "data", n))
+    """The installation's report map (data/report_map.json), else the shipped snapshot (reference/); {} when neither is
+    readable."""
+    for p in (os.path.join(base_dir, "data", "report_map.json"), reference_data.path(base_dir, "report_map_snapshot.json")):
+        d = _read_json(p)
         if d and isinstance(d.get("reports"), dict) and d["reports"]:
             return d
     return {}
 
 
-def arrivals(sorting_dir, now):
+def arrivals(sorting_dir, now, listing=None):
     """{report type: files of the last 7 days} in the pipeline's sorted folders: the report day in each file's name
-    (YYYY-MM-DD-<type>-...), else the file's time. Names and counts only."""
+    (YYYY-MM-DD-<type>-...), else the file's time. Names and counts only. listing: the pipeline's list of its report
+    files (shared/report_files.json); without it the folder is looked at."""
     since = time.strftime("%Y-%m-%d", time.gmtime(now - WINDOW_S))
     out = {}
+    if listing is not None:
+        for row in listing.get("files") or []:
+            if not (isinstance(row, list) and len(row) >= 4):
+                continue
+            top, _, typ = str(row[0]).partition("/")
+            name = str(row[1])
+            if top != "sorting_backup" or not _NAME.match(typ) or name.startswith("."):
+                continue
+            m = _DAY.match(name)
+            if (m.group(1) > since) if m else (now - float(row[3] or 0) < WINDOW_S):
+                out[typ] = out.get(typ, 0) + 1
+        return out
     with os.scandir(sorting_dir) as top:
         for d in top:
             if not d.is_dir(follow_symlinks=False) or not _NAME.match(d.name):
@@ -110,10 +125,14 @@ def unused(base_dir, now, env):
     pdir = pipeline_link.find_dir(base_dir)
     if not pdir:
         return []
-    sdir = os.path.join(str(pipeline_link.data_dir(pdir)), "sorting_backup")
-    if not os.path.isdir(sdir):
-        return []
-    got = arrivals(sdir, now)
+    if pipeline_link.shared_mode(pdir):
+        listing = pipeline_link.report_files(pdir)      # shared/report_files.json; none yet: nothing to say
+        got = arrivals("", now, listing) if listing is not None else {}
+    else:
+        sdir = os.path.join(str(pipeline_link.data_dir(pdir)), "sorting_backup")
+        if not os.path.isdir(sdir):
+            return []
+        got = arrivals(sdir, now)
     if not got:
         return []
     m = report_map(base_dir)

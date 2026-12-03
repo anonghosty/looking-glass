@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The Intelligence portal (intelligence.py, 2026-11-14), offline: a stand-in database with made-up rows of three
 reports (Compromised Website, Block Listed IP Addresses, Compromised Account without an IP address) over the last days.
 Checked: only analysts and admins open it, never in demo mode; management gets counts only; today against the 7-day

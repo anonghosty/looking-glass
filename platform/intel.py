@@ -30,6 +30,7 @@ import time
 from flask import jsonify, request
 
 from privacy import partial_mask_text
+import privacy
 import beacon_decode
 import index_refresh
 import report_day
@@ -96,6 +97,66 @@ def _norm(s):
 DOMAIN_KINDS = {"C2 domain", "TLS server name (SNI)", "DNS lookup", "Certificate name", "Spam link host"}  # compared as one kind
 EXACT_KINDS = {"SSH fingerprint (HASSH)", "TLS fingerprint (JARM)", "Certificate SHA-256", "Web page hash"}
 KEEP_AS_IS = {"C2 domain"}                    # the threat's side: an IP literal here is a C2 server, kept
+# the domain an infected device looked up in DNS (a Sinkhole DNS record's query) and the host a link in spam points to
+# (an inbound record's "Spam link host", already masked by _comms when it points into the constituency): shown as
+# reported (their addresses partly masked, as in other threat data) only when not a constituency name
+# (constituency_name); otherwise masked by the rules like any other host name
+THREAT_DOMAIN_KINDS = {"DNS lookup", "Spam link host"}
+# the constituency's own names, from the records the index is built from (set by Intel._build_counts before it counts):
+# the host names its own devices and services carry, and the domain each one is under
+CONSTITUENT_HOST_FIELDS = ("src_hostname", "machine_name", "x:hostname", "x:sysname", "x:netbios_name")
+CONSTITUENT_SVC_FIELDS = ("hostname", "http_host", "ssl_servername", "ssl_subject_common_name", "x:subject_common_name",
+                          "x:hostname", "x:sysname")
+_CONSTITUENCY = {"names": frozenset()}
+
+
+def _domain_of(name):
+    """The domain a host name is under: its last two labels, or three under a short second-level label of a country
+    code (example.co.ke)."""
+    p = name.split(".")
+    if len(p) >= 3 and len(p[-1]) == 2 and len(p[-2]) <= 3:
+        return ".".join(p[-3:])
+    return ".".join(p[-2:]) if len(p) >= 2 else name
+
+
+def constituency_names(comms, svc):
+    """The host names the constituency's own data names (its devices' and services' host-name fields) and the domains
+    they are under, lower case."""
+    out = set()
+
+    def add(v):
+        for x in (v if isinstance(v, (list, tuple, set)) else [v]):
+            s = str(x or "").strip().lower().rstrip(".")
+            if DOMAIN_RX.match(s):
+                out.add(s)
+                out.add(_domain_of(s))
+    for d in comms:
+        for e in d.events:
+            for f in CONSTITUENT_HOST_FIELDS:
+                add(_get(e, f))
+    for d in svc:
+        for e in d.events:
+            for f in CONSTITUENT_SVC_FIELDS:
+                add(_get(e, f))
+    return frozenset(out)
+
+
+def constituency_name(s):
+    """True when a domain is one of the constituency's: it is or holds an address of the constituency (ip_find.in_scope,
+    the address rules' own constituency index, in any spelling ip_find reads), or it is equal to or under a host name or
+    domain the constituency's own data names (constituency_names). Settings hold no list of constituency domains."""
+    s = (s or "").lower().rstrip(".")
+    if not s:
+        return False
+    import ip_find
+    try:
+        if any(ip_find.in_scope(sp[-1]) for sp in ip_find.spans(s, host=True)):
+            return True
+    except Exception:                                      # noqa: BLE001  (cannot be read: treated as the constituency's)
+        return True
+    names = _CONSTITUENCY["names"]
+    p = s.split(".")
+    return any(".".join(p[i:]) in names for i in range(len(p) - 1))
 # kinds whose values are shared by nature (common usernames, stock patterns, labels): shown, never a lead
 NO_LEADS = {"Family named by the report", "Application", "Product", "Associated tags", "Other CVEs on the same hosts",
             "Brute-force password", "Brute-force username", "Request pattern"}
@@ -155,7 +216,18 @@ def _values(e, key, kind, svc=False, raw=False):
             # IP addresses inside threat data are partly masked; the C2 host itself is kept as it is, an IP literal
             # too: researchers need the C2 servers for their analysis (the user's decision, 2026-11-12, after the
             # external review raised it; written in SECURITY.md). A C2 server is the threat's side, not a constituent.
+            if kind in THREAT_DOMAIN_KINDS and constituency_name(s):
+                s = hostmask.mask(s, role="researcher")      # a constituency name: masked like any host name
+                if not s or hostmask.looks_like_host(s):
+                    continue
             s = partial_mask_text(s)
+            if kind not in THREAT_DOMAIN_KINDS:
+                # host names, e-mail addresses, hardware addresses and long IDs in it masked by the rules (the
+                # maintainer's decision, 2026-12-01: the C2 domain is kept as reported); a value that named one host
+                # and nothing else is left out
+                s = hostmask.mask(s, role="researcher")
+                if not s or hostmask.looks_like_host(s):
+                    continue
         if s:
             yield s[:300]
 
@@ -277,6 +349,12 @@ class Intel:
         return self.gate.serve(sk, fresh, stale, lambda cached_only=False: self._build(scope, cached_only))
 
     def _build(self, scope=None, cached_only=False):
+        """The counts, decoding beacon request lines under one index budget for the whole build (beacon_decode.Budget:
+        BEACON_DECODE_INDEX_BUDGET), never the page request's."""
+        with beacon_decode.using(beacon_decode.Budget.for_index("intel")):
+            return self._build_counts(scope, cached_only)
+
+    def _build_counts(self, scope=None, cached_only=False):
         comms, svc, key, sk, cache = self._slot(scope)
         with self.lock:
             if cache["key"] == key and time.time() - cache["at"] < 3600:
@@ -285,6 +363,8 @@ class Intel:
             return None
         labels = self.ctx["labels"]()
         _refresh_inbound(self.ctx)                 # a report found since start-up
+        # the constituency's own host names and domains in these days: a DNS lookup of one is masked (_values)
+        _CONSTITUENCY["names"] = constituency_names(comms, svc)
         # per value and per combination: records, and records per host (hosts are counted, never kept in an answer)
         by = collections.defaultdict(lambda: collections.defaultdict(lambda: {
             "records": 0, "kinds": collections.defaultdict(collections.Counter), "combos": collections.Counter(),
@@ -602,6 +682,30 @@ def _refresh_inbound(ctx):
     INBOUND.update(names)
 
 
+def leads_shown(leads):
+    """The leads as they leave: without their working keys, and for a viewer who does not see hosts the infection and
+    issue names in them (each name, each "where", and the names inside the lead's text) masked by the rules
+    (privacy.kept_name). The indicator value itself is as _values made it (a C2 domain as reported)."""
+    full = small_codes.viewer_sees_hosts()
+    out = []
+    for x in leads:
+        y = {k: v for k, v in x.items() if k not in ("names_key", "_seen")}
+        if not full:
+            raw = {n for _p, n in x.get("names_key") or ()} | {w.get("name") for w in x.get("where") or ()} \
+                | {w.get("name") for w in x.get("names") or ()}
+            swap = {n: privacy.kept_name(n) for n in raw if isinstance(n, str) and n}
+            swap = {n: m for n, m in swap.items() if m != n}
+            if swap:
+                y = privacy.kept_names_in(y, names=("name",))
+                if isinstance(y.get("text"), str):
+                    t = y["text"]
+                    for n in sorted(swap, key=len, reverse=True):     # the longest first: one name inside another
+                        t = t.replace(n, swap[n])
+                    y["text"] = t
+        out.append(y)
+    return out
+
+
 def install(app, ctx):
     """ctx: store, svc_store, labels() -> {collection: report name}, defined() -> {(section, name): title},
     allowed() -> may this request see the researchers' work; inbound() -> the names of the inbound reports."""
@@ -620,7 +724,7 @@ def install(app, ctx):
             return jsonify(v) if v else (jsonify(error="No such services report."), 404)
         section = "issues" if request.args.get("section") == "issues" else "infections"
         g = intel.gathered(section, name)
-        g["leads"] = [{k: v for k, v in x.items() if k not in ("names_key", "_seen")} for x in g["leads"]]
+        g["leads"] = leads_shown(g["leads"])
         # the same hosts in every other category: services reports (pattern codes), CVEs and issues, infections
         if ctx.get("cross"):
             try:
@@ -634,7 +738,10 @@ def install(app, ctx):
     def api_intel_summary():
         if not ctx["allowed"]():
             return jsonify(error="Intel gathered is for researchers and admins."), 403
-        return jsonify(intel.summary())
+        s = intel.summary()
+        if not small_codes.viewer_sees_hosts():
+            s = privacy.kept_names_in(s, names=(), maps=("infections", "issues"))
+        return jsonify(s)
 
     @app.route("/api/intel/leads")
     def api_intel_leads():
@@ -642,7 +749,7 @@ def install(app, ctx):
             return jsonify(error="Intel gathered is for researchers and admins."), 403
         d = intel.leads()
         return jsonify(days=d["days"], compared=d.get("compared", []),
-                       leads=[{k: v for k, v in x.items() if k not in ("names_key", "_seen")} for x in d["leads"]],
+                       leads=leads_shown(d["leads"]),
                        # the first 60, with how many there are ("60 of N leads") and the one-report leads held back
                        leads_total=d.get("leads_total", len(d["leads"])), one_report_held=d.get("one_report_held", 0),
                        totals=d.get("totals") or {"leads": len(d["leads"])})

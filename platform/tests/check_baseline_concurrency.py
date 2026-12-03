@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Many Executive 7-day baselines built at the same time must all succeed (no "Executive baseline build failed").
 
 Past days come from memory, so several baselines can be built and saved at once. This runs in a temporary copy of the
@@ -89,6 +89,18 @@ try:
     print(f"{len(urls)} new selections at once: {len(complete)} complete baselines, slowest {slow:.1f}s, all in {time.time() - t:.1f}s")
     print(f"failures logged: {len(failed_logs)}" + (f" — {failed_logs[:2]}" if failed_logs else ""))
     ok = len(complete) == len(urls) and not failed_logs
+    # each incomplete selection named: its platform, kind, value and the days its baseline found of those expected; a
+    # selection asked twice (two facet values the answer gave alike, "hidden" for instance) is named too: it is one
+    # baseline, so the count of complete ones cannot reach the number asked
+    seen = set()
+    for (p, q), u in zip(sels, urls):
+        if u in seen:
+            print(f"  FAIL a selection asked twice (its facet value is not told apart): {p} {q[0][0]}={q[0][1]!r}")
+        seen.add(u)
+        if u not in complete:
+            b = results.get(u, (None, 0))[0] or {}
+            want = b0["available"] if p == "comms" else s0["available"]
+            print(f"  FAIL incomplete baseline: {p} {q[0][0]}={q[0][1]!r}: {b.get('available', 'none')} of {want} days found")
     print("ALL PASSED" if ok else "FAILED")
     sys.exit(0 if ok else 1)
 finally:

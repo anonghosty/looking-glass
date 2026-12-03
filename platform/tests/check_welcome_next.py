@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Right after signing in (/welcome, static/js/welcome.js; the held copy $LG_HELD_DIR/welcome.js.new when there is one):
@@ -31,7 +31,7 @@ if not H.NODE:
 SRC = H.page_src("welcome.js")
 JS = r"""
 const C = JSON.parse(process.argv[1]); const R = { replaced: [], went: [], busy: [], timers: [], removed: [] };
-globalThis.sessionStorage = { removeItem: (k) => R.removed.push(k) };
+R.marks = []; globalThis.sessionStorage = { removeItem: (k) => R.removed.push(k), setItem: (k, v) => R.marks.push([k, v]) };
 window.matchMedia = (q) => ({ matches: C.reduce && /prefers-reduced-motion: reduce/.test(q), addEventListener() {} });
 globalThis.requestAnimationFrame = (f) => f();
 globalThis.setTimeout = (f, ms) => { R.timers.push(ms); f(); return 0; };
@@ -59,9 +59,10 @@ for n in SAFE:
     ok(f"{n!r}: opened after the intro", r.get("went") == [[n, "Opening Looking Glass"]] and r.get("replaced") == [], str(r))
 for n in UNSAFE:
     r = run(n)
-    ok(f"{n!r}: the Overview instead", r.get("went") == [["/overview", "Opening Looking Glass"]] and r.get("replaced") == [], str(r))
+    # the Overview is "/" and fades in from the dive, no loading screen (2026-12-02)
+    ok(f"{n!r}: the Overview instead", r.get("replaced") == ["/"] and r.get("went") == [] and r.get("marks") == [["lg.arrive", "fade"]], str(r))
 r = run(None)
-ok("no next at all: the Overview", r.get("went") == [["/overview", "Opening Looking Glass"]], str(r))
+ok("no next at all: the Overview (\"/\", faded in)", r.get("replaced") == ["/"] and r.get("went") == [], str(r))
 
 print("The intro, and without motion")
 r = run("/findings")
@@ -73,7 +74,7 @@ r = run("/findings", reduce=True)
 ok("reduce motion: straight there, no dive, no wait", r.get("replaced") == ["/findings"] and r.get("went") == [] and not r.get("diving")
    and r.get("timers") == [], str(r))
 r = run("//evil.example", reduce=True)
-ok("...and still only a path on this site", r.get("replaced") == ["/overview"], str(r))
+ok("...and still only a path on this site", r.get("replaced") == ["/"], str(r))
 r = run("/findings", loader=False)
 ok("no loading screen on the page: straight there", r.get("replaced") == ["/findings"] and not r.get("diving"), str(r))
 

@@ -25,6 +25,25 @@ compare trends, masked.
 An external viewer sees the whole constituency's trends, masked: the other organisations appear only as aliases.
 The rule follows the permissions: any role whose only permission is "view" gets exactly these three pages.
 
+### Report fields and written text, by role
+
+Every report field is in one of three classes ([SECURITY.md, Report fields](SECURITY.md#report-fields-three-classes)):
+
+- **NEVER-MASK** (places and sectors, threat names and tags, protocol and certificate flags and codes, ports and AS
+  numbers, CVE and ATT&CK ids): shown to every role as reported. Only a literal address or e-mail address in them is
+  hidden; a port, an AS number, a country code and a NAICS code must also have their own shape.
+- **HOST-IDENTITY** (host names, URLs, certificate subjects, hardware addresses, banners): masked as a whole for
+  every role that does not see hosts.
+- **FREE-TEXT** (what a report writes in its own words): researchers see it masked by the rules, with plain machine
+  names such as FINANCE-WS shown by design (the maintainer's decision); for advisors, management, external viewers and
+  demo mode it is hidden. Free-text names are for researchers only.
+
+The C2 domain of the listed sinkhole and event report types is shown to researchers and management as reported
+(unless it is or holds an address, and never in demo mode); in every other report type it is masked, and a new report
+type is masked until it is listed. Text people write in Looking Glass (notes, notifications, findings and their replies, advisories) is shown
+masked by the rules to researchers and management, and hidden for external viewers and in demo mode (the maintainer's
+decision). Advisors read it as typed. Known limit: a dotted name in a never-mask field is shown.
+
 ## A CSIRT and a SOC: what the sources say
 
 **A CSIRT** is "a team that is assigned to handle computer security … incidents" (ENISA). Incident handling is its

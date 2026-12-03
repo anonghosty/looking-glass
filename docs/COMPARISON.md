@@ -101,7 +101,7 @@ Free and open source (AGPL-3.0), built for one job: turning a CSIRT's own Shadow
 | Unusual activity built in: every network, report and pair of reports against its own normal of the last 28 report days, free | Does not e-mail constituents automatically (IntelMQ does) |
 | The follow-up in one place: findings that are channels, cases, advisories to organisations (PDF), quarterly reports | No free-text search across arbitrary data (Elasticsearch does) |
 | Sends its own analysis to your OpenCTI or MISP (connectors), so it joins what IntelMQ already feeds there | A young project: one maintainer team, single-server design |
-| Modest resources: one server with 4 GB RAM for about 50,000 records a day ([installation guide](INSTALLATION.md)) | |
+| Modest resources: one server with 6 GB RAM for about 50,000 records a day ([installation guide](INSTALLATION.md)) | |
 | Executive portal and reports with aggregates only; masked views for partners and public screens; an Audit portal for an outside auditor | |
 | Security on by default: MFA for everyone, passkeys on installations open to the internet, a fresh check before high-value actions, roles, a hash-chained audit log, an installation check | |
 

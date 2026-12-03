@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import reqjson
 import secrets
 import threading
 import time
@@ -43,15 +44,48 @@ NAME_RX = re.compile(r"[^\w .,'()\-]+")
 TAXII = "application/taxii+json;version=2.1"
 
 
+NO_KEY = ("This target has no usable key: enter it again (Replace key). A stored key works only for the address it was "
+          "entered for, so it reads as missing when the target's address was changed, or when it was stored before keys "
+          "were tied to the address.")
+
+
 def env_name(tid):
     return f"LG_TARGET_{tid.upper()}_KEY"
 
 
-class Vault:
-    """The targets' keys, encrypted (AES-GCM, the target's id as associated data) under CONNECTOR_KEY_SECRET."""
+KEY_FORMAT = 2
 
-    def __init__(self, path, environ=os.environ):
-        self.path, self.env, self.lock = path, environ, threading.Lock()
+
+def key_origin(address):
+    """https://host:port of a target's address (what its key is bound to), or None when it is not a valid address."""
+    try:
+        host, port, _ = net.parse(address)
+    except net.Refused:
+        return None
+    return f"https://{host}:{port}"
+
+
+class Vault:
+    """The targets' keys, encrypted (AES-GCM) under CONNECTOR_KEY_SECRET, with the target's id AND its address
+    (https://host:port) as associated data: a key decrypts only for the address it was stored for. A key stored for
+    another address (connectors.json changed), or stored in the earlier format (the id only), reads as missing: an
+    administrator enters it again (Settings -> Connectors, Replace key)."""
+
+    def __init__(self, path, environ=os.environ, targets=None):
+        self.path, self.env, self.lock, self.targets = path, environ, threading.Lock(), targets
+
+    def _address(self, tid):
+        """The target's saved address: from the Targets given, else connectors.json beside the key file."""
+        t = None
+        if self.targets is not None:
+            t = self.targets.get(tid)
+        else:
+            t = Targets(os.path.join(os.path.dirname(self.path), "connectors.json")).get(tid)
+        return str((t or {}).get("address") or "")
+
+    @staticmethod
+    def _ad(tid, origin):
+        return f"looking-glass connector key|{KEY_FORMAT}|{tid}|{origin}".encode()
 
     def ready(self):
         return len((self.env.get("CONNECTOR_KEY_SECRET") or "").strip()) >= 32
@@ -77,21 +111,28 @@ class Vault:
             json.dump(d, f)
         os.replace(tmp, self.path)
 
-    def put(self, tid, key):
+    def put(self, tid, key, address=None):
+        origin = key_origin(address if address is not None else self._address(tid))
+        if not origin:
+            raise Said("The target has no valid https:// address: its key cannot be stored.")
         n = os.urandom(12)
-        c = self._aes().encrypt(n, key.encode(), tid.encode())
+        c = self._aes().encrypt(n, key.encode(), self._ad(tid, origin))
         with self.lock:
             d = self._load()
-            d[tid] = {"n": base64.b64encode(n).decode(), "c": base64.b64encode(c).decode()}
+            d[tid] = {"v": KEY_FORMAT, "n": base64.b64encode(n).decode(), "c": base64.b64encode(c).decode()}
             self._save(d)
 
-    def get(self, tid):
+    def get(self, tid, address=None):
+        """The key, only for the address it was stored for (the target's saved address unless one is given)."""
         e = self._load().get(tid)
-        if not e:
+        if not isinstance(e, dict) or e.get("v") != KEY_FORMAT:
+            return None                           # none, or stored in the earlier format: entered again
+        origin = key_origin(address if address is not None else self._address(tid))
+        if not origin:
             return None
         try:
-            return self._aes().decrypt(base64.b64decode(e["n"]), base64.b64decode(e["c"]), tid.encode()).decode()
-        except Exception:  # noqa: BLE001  (another secret, or a damaged file: no key)
+            return self._aes().decrypt(base64.b64decode(e["n"]), base64.b64decode(e["c"]), self._ad(tid, origin)).decode()
+        except Exception:  # noqa: BLE001  (another secret, another address, or a damaged file: no key)
             return None
 
     def drop(self, tid):
@@ -260,7 +301,7 @@ def install(app, ctx):
     base = ctx["base_dir"]
     data = os.path.join(base, "data")
     targets = Targets(os.path.join(data, "connectors.json"))
-    vault = Vault(os.path.join(data, "connector_keys.enc"))
+    vault = Vault(os.path.join(data, "connector_keys.enc"), targets=targets)
     paths = {"log": os.path.join(data, "connectors_log.jsonl")}     # a dict: a check points it at a temporary file
     audit, has_perm, csrf_ok, fresh = ctx["audit"], ctx["has_perm"], ctx["csrf_ok"], ctx["fresh"]
     settings = ctx.get("settings")
@@ -286,7 +327,7 @@ def install(app, ctx):
         return None
 
     def body():
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         return b if isinstance(b, dict) else {}
 
     def clean(b):
@@ -309,7 +350,7 @@ def install(app, ctx):
         return {"id": tid, "name": t["name"], "kind": t["kind"], "kind_name": KINDS[t["kind"]], "address": t["address"],
                 "tlp": t["tlp"], "on": bool(t.get("on")), "paused": t.get("paused") or "", "scope": t.get("scope") or {},
                 "created": t.get("created"), "created_by": people_name(t.get("created_by") or ""), "last": t.get("last") or {},
-                "key": where, "env_name": env_name(tid)}
+                "key": where, "key_note": "" if where else NO_KEY, "env_name": env_name(tid)}
 
     @app.route("/api/connectors")
     def api_connectors():
@@ -379,7 +420,7 @@ def install(app, ctx):
                 or p["sig"] != sig(kind, address, tlp, hashlib.sha256(key.encode()).hexdigest(), ""):
             return jsonify(error="Test these exact values first: only a target whose test passed can be saved."), 400
         tid = secrets.token_hex(4)
-        vault.put(tid, key)
+        vault.put(tid, key, address)
         targets.save(tid, {"name": name, "kind": kind, "address": address, "tlp": tlp, "on": False, "scope": {},
                            "created": int(time.time()), "created_by": me()})
         audit.add("connector_saved", user=me(), target=name, detail=f"{KINDS[kind]} at {address}, TLP:{tlp.upper()}, off, nothing ticked")
@@ -432,7 +473,7 @@ def install(app, ctx):
         if action == "on":
             key = key_of(vault, tid)[0]
             if not key:
-                return jsonify(error="This target has no key: enter it again."), 400
+                return jsonify(error=NO_KEY), 400
             if not (t.get("scope") or {}).get("networks") and not (t.get("scope") or {}).get("cidrs"):
                 return jsonify(error="Tick what this target receives first: nothing is ticked."), 400
             ok, checks = probe(t["kind"], t["address"], key, t["tlp"], send_test=False)
@@ -450,7 +491,7 @@ def install(app, ctx):
             ok, checks = probe(t["kind"], t["address"], key, t["tlp"], send_test=False)
             if not ok:
                 return jsonify(error="The new key did not pass: " + checks[-1]["text"], checks=checks), 400
-            vault.put(tid, key)
+            vault.put(tid, key, t["address"])
             audit.add("connector_key", user=me(), target=t["name"], detail="key replaced (tested)")
         else:
             targets.save(tid, None)

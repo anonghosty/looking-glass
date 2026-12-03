@@ -15,7 +15,7 @@
   // opened from a finding: its devices reported again in the latest report are marked in the lists (finding_watch.py)
   const FINDING = (new URLSearchParams(location.search).get("finding") || "").match(/^\d{1,9}$/)?.[0] || "";
   let againP = null;
-  const againOf = () => (againP ||= FINDING ? fetch(`/api/findings/${FINDING}/again`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null));
+  const againOf = () => (againP ||= FINDING ? fetch(`/api/findings/${encodeURIComponent(FINDING)}/again`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null));
   let entry = null, job = null, timer = null, autoDownload = false, lookSeq = 0, drawSeq = 0;
 
   function say(node, text, kind) { node.textContent = text; node.className = `cb-msg ${kind || ""}`; }
@@ -32,7 +32,7 @@
     say($("cbCodeMsg"), `Looking up ${code}…`); $("cbCodeMsg").classList.add("lg-loading");     // the searching logo meanwhile
     let r, d;
     try {
-      r = await fetch(`/api/combo-codes/${code}`, { cache: "no-store" });
+      r = await fetch(`/api/combo-codes/${encodeURIComponent(code)}`, { cache: "no-store" });
       d = await r.json().catch(() => ({}));
     } catch {
       if (seq !== lookSeq) return;
@@ -149,12 +149,14 @@
   function done() { $("cbSearch").disabled = false; $("cbStop").hidden = true; clearTimeout(timer); }
   // a re-run for an expired download that does not finish leaves no download waiting: a later search would otherwise
   // download a ZIP on its own (external review, 2026-11-12)
+  // whether a CSV can be downloaded here now: the download button is on the page, shown and enabled
+  const csvHere = () => { const d = $("cbDownload"); return !!d && !d.hidden && !d.disabled && d.offsetParent !== null; };
   function failed() { autoDownload = false; $("cbDownload").textContent = "Download PDF + CSV (ZIP)"; done(); }
   async function poll() {
     const mine = job;                             // a poll for a search that was left behind stops here
     let r, d;
     try {
-      r = await fetch(`/api/combos/search/${mine}`, { cache: "no-store" });
+      r = await fetch(`/api/combos/search/${encodeURIComponent(mine)}`, { cache: "no-store" });
       d = await r.json().catch(() => ({}));
     } catch {
       if (mine !== job) return;
@@ -187,7 +189,7 @@
       if (!n) { figures(full); note.textContent = "The whole search."; bar.classList.remove("on"); return; }
       note.textContent = `Reading ${n}'s devices…`; note.classList.add("lg-loading"); sel.disabled = true;
       try {
-        const r = await fetch(`/api/combos/search/${job}/summary?network=${encodeURIComponent(n)}`, { cache: "no-store" });
+        const r = await fetch(`/api/combos/search/${encodeURIComponent(job)}/summary?network=${encodeURIComponent(n)}`, { cache: "no-store" });
         const x = await r.json().catch(() => ({}));
         if (!r.ok) { note.textContent = x.error || `Could not filter (HTTP ${r.status})`; return; }
         const xs = x.summary || {};
@@ -215,7 +217,8 @@
     const tiles = $("cbTiles"); tiles.replaceChildren();
     const known = (s.regions || []).filter((r) => r.value !== "Unknown region");
     for (const [v, l, sub] of [[s.devices, "devices", "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
-      [s.repeat, "repeating it", s.devices ? `${window.LGShare.of(s.repeat || 0, s.devices)} of the devices` : ""], [s.multi_day, "on several days", ""],
+      [s.repeat, "repeating it", s.devices ? `${window.LGShare.of(s.repeat || 0, s.devices)} of the devices, on more than one day` : ""],
+      [s.same_day || 0, "several records, one day", "more ports or reports, the same day: not a repeat"],
       [(s.across || {}).multi, "also in other reports", "see Across reports"], [s.networks, "networks", ""], [known.length, "regions", `${fmt(s.cities)} cities`],
       [s.peak_hour == null ? "–" : `${String(s.peak_hour).padStart(2, "0")}:00`, "peak hour (UTC)", ""]]) {
       const t = el("div", "cb-tile"); t.append(el("b", null, typeof v === "number" ? fmt(v) : v ?? "–"), el("span", null, l));
@@ -254,7 +257,7 @@
     for (const n of s.networks_all || []) ns.append(new Option(`${n.label}${n.asn ? ` (AS${n.asn})` : ""} · ${fmt(n.devices)} device${n.devices === 1 ? "" : "s"}`, n.label));
     ns.value = [...ns.options].some((o) => o.value === keep) ? keep : "";
     const setHref = () => {
-      $("cbDownload").dataset.href = `/api/combos/search/${job}/download${ns.value ? `?network=${encodeURIComponent(ns.value)}` : ""}`;
+      $("cbDownload").dataset.href = `/api/combos/search/${encodeURIComponent(job)}/download${ns.value ? `?network=${encodeURIComponent(ns.value)}` : ""}`;
       $("cbDownload").textContent = ns.value ? `Download the report for ${ns.value} (PDF + CSV)` : "Download PDF + CSV (ZIP)";
     };
     ns.onchange = setHref; setHref();
@@ -392,7 +395,7 @@
     if (s.kinds?.length) { const c = card("What the devices are", "as the reports name them, per record"); bars(c, s.kinds, (x) => x.records, (x) => x.label); cutLine(c, s.kinds.length, T.kinds, "kinds"); }
     if (s.ports?.length) { const c = card("Ports", "port / protocol, per record"); bars(c, s.ports, (x) => x.records, (x) => x.label); cutLine(c, s.ports.length, T.ports, "ports"); }
     if (s.top_devices?.length) {
-      const c = card("The busiest devices", `the ${s.top_devices.length} with the most records; all ${fmt(s.devices)} are in the CSV`); c.classList.add("wide");
+      const c = card("The busiest devices", `the ${s.top_devices.length} with the most records` + (csvHere() ? `; all ${fmt(s.devices)} are in the CSV` : "")); c.classList.add("wide");
       const t = el("table", "cb-table"); const hd = el("tr");
       // the report day (2026-11-17): the other days in memory say whether each device carried the same combination, or
       // what it carried instead; every device names its infections, issues and CVEs, so the analyst sees what it is
@@ -428,8 +431,9 @@
           if (ipCell?.tagName === "TD" && set.has(ipCell.textContent)) { n += 1; tr.classList.add("cb-again"); ipCell.append(el("span", "cb-again-tag", "again")); }
         }
         const day = new Date(`${x.latest}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+        // the CSV is named only when it can be downloaded here (a closed finding's search has none: the maintainer, 2026-12-02)
         const b = el("p", `cb-again-banner ${x.again ? "hot" : "calm"}`, x.again
-          ? `Finding #${FINDING}: ${fmt(x.again)} of its ${fmt(x.devices)} devices were reported again in the latest report (${day}) for the same combination${n ? `; ${fmt(n)} of them are in this list, marked "again"` : ""}. The CSV has them all.`
+          ? `Finding #${FINDING}: ${fmt(x.again)} of its ${fmt(x.devices)} devices were reported again in the latest report (${day}) for the same combination${n ? `; ${fmt(n)} of them are in this list, marked "again"` : ""}.${csvHere() ? " The CSV has them all." : ""}`
           : `Finding #${FINDING}: none of its ${fmt(x.devices)} devices was reported again in the latest report (${day}).`);
         c.insertBefore(b, sc);
       });
@@ -514,7 +518,7 @@
     const b = $("cbStop");
     if (!job || b.disabled) return;
     b.disabled = true;                            // one stop request; the search's own poll then ends it
-    try { await fetch(`/api/combos/search/${job}/stop`, { method: "POST", headers: { "X-CSRF-Token": csrf() } }); }
+    try { await fetch(`/api/combos/search/${encodeURIComponent(job)}/stop`, { method: "POST", headers: { "X-CSRF-Token": csrf() } }); }
     catch { $("cbLog").append(el("li", "bad", "The stop request did not reach the server. Try again.")); }
     finally { b.disabled = false; }
   });

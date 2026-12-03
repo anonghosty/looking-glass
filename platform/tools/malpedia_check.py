@@ -3,16 +3,28 @@
 """Look up every infection seen in the replay day on Malpedia (through the running app) and show what matched.
 
 Usage: .venv/bin/python tools/malpedia_check.py
-Useful when reviewing the knowledge base: low-score or missing matches need a person to check them.
+       .venv/bin/python tools/malpedia_check.py --where   (says which service it asks, and stops)
+Useful when reviewing the knowledge base: low-score or missing matches need a person to check them. It asks this
+installation's own service only (tools/local_service.py: LG_PORT as the service takes it, its automation key, its
+certificate).
 """
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "tests"))
-import lgauth  # noqa: E402,F401  local API login (automation key)
 import json
+import sys
 import urllib.parse
 import urllib.request
 
-# this installation's own address and port (lgauth.BASE: LG_PORT in .env, https when HTTPS is on), not a fixed :5000
-get = lambda p: json.load(urllib.request.urlopen(lgauth.BASE + p, timeout=120))  # nosec B310  # this computer's own service
+import local_service  # this installation's own service: its port, its automation key, its certificate
+
+BASE = local_service.base()
+if sys.argv[1:2] in (["--help"], ["-h"]):
+    print(__doc__)
+    sys.exit(0)
+if sys.argv[1:2] == ["--where"]:
+    print(f"asks {BASE} (this installation's own service), nothing else")
+    sys.exit(0)
+local_service.install_opener()
+# this installation's own address and port (local_service.base(): LG_PORT, https when HTTPS is on)
+get = lambda p: json.load(urllib.request.urlopen(BASE + p, timeout=120))  # nosec B310  # this computer's own service
 facets = get("/api/facets")
 names = [r["value"] for r in facets["infection"]]
 print(f"{len(names)} infections on {facets['day']}\n")

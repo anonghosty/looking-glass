@@ -146,7 +146,7 @@
       if (b.disabled) return;                  // Enter while it runs (review 2026-11-13)
       b.disabled = true;
       try {
-        const r = await fetch(`/api/combo-codes/${code}`, { cache: "no-store" }); const x = await r.json().catch(() => ({}));
+        const r = await fetch(`/api/combo-codes/${encodeURIComponent(code)}`, { cache: "no-store" }); const x = await r.json().catch(() => ({}));
         if (!r.ok) { out.replaceChildren(el("span", "kbn-msg bad", x.error || `Unknown (HTTP ${r.status})`)); return; }
         pick({ code, text: x.text }); inp.value = ""; out.replaceChildren(el("span", "kbn-msg ok", `Attached: ${x.text}`));
       } catch { out.replaceChildren(el("span", "kbn-msg bad", "The connection was interrupted. Try again.")); }

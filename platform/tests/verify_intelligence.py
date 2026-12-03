@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Abused or Compromised (intelligence.py) against MongoDB: every figure the page and its export show, recounted here
 straight from the reports' collections, independently of the page's code (2026-11-18: every other data area had a
 "vs MongoDB" check, this one had none). Read-only, counts only; nothing leaves the server.
@@ -27,7 +27,9 @@ from pymongo import MongoClient  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
-db = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)), username=os.environ.get("MONGO_USER"),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+db = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER"),
                  password=os.environ.get("MONGO_PASSWORD"), authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"))[os.environ["MONGO_DB"]]
 ROW_CAP = 20000                                   # the page reads at most this many rows of a report and day
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")

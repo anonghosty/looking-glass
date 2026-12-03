@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The Overview's greeting (greetings.py), in-process, on a throwaway file: the first time it says "Greetings, <first
 name>! Welcome to Looking Glass", after that one of the 30 greetings; always the person's name, never their username
 (no name entered: "there", and only the greetings that open with a salutation); a name with markup is shown as text; every greeting is short enough to fit.

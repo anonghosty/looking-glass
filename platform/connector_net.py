@@ -53,8 +53,23 @@ def parse(address):
     return u.hostname.lower(), port, (u.path or "/") + (f"?{u.query}" if u.query else "")
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def normalised(ip):
+    """The IPv4 address inside an IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) IPv6 address, else ip."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip in NAT64:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
 def allowed_ip(ip):
-    """None when Looking Glass may connect to this address, else why not."""
+    """None when Looking Glass may connect to this address, else why not. An IPv4 address written as IPv6
+    (::ffff:a.b.c.d, or NAT64 64:ff9b::a.b.c.d) is judged as the IPv4 address it reaches."""
+    ip = normalised(ip)
     if ip in METADATA:
         return "a cloud metadata address"
     if ip.is_loopback:

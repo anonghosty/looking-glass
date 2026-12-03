@@ -32,6 +32,8 @@ from user_words import words
 
 WINDOW = 600                     # seconds one confirmation covers (the user, P5a)
 GRANT_SECONDS = 120              # an every-time confirmation: used once, within this time, for that request only
+ASK_SECONDS = 600                # how long an asked every-time request waits for its check
+ASK_MAX = 5000                   # asked requests kept at most (the oldest go first)
 # (methods, path pattern, extra test or None, kind, every time). The kinds' plain words are in WORDS.
 RULES = [
     ({"GET"}, r"/api/svc/hosts\.csv", None, "export", False),
@@ -44,8 +46,15 @@ RULES = [
     ({"POST"}, r"/api/admin/users/[^/]+(/passkeys/reset)?", None, "accounts", True),
     ({"POST"}, r"/api/admin/roles", None, "accounts", True),
     ({"POST"}, r"/api/admin/invites(/[^/]+/revoke)?", None, "accounts", True),
+    # ending one session (Admin, Sessions) and lifting a sign-in lock: account changes, every time like a kick
+    ({"POST"}, r"/api/admin/sessions/[^/]+/end", None, "accounts", True),
+    ({"POST"}, r"/api/admin/lockouts/unlock", None, "accounts", True),
     ({"POST"}, r"/api/settings", None, "settings", False),
+    ({"POST"}, r"/api/settings/region-matches", None, "settings", False),
+    ({"POST"}, r"/api/settings/asn-ranges", None, "settings", False),
     ({"POST"}, r"/api/admin/config", None, "settings", False),
+    # restarting the service (Configuration): it makes saved values apply, so it is a settings change like saving them
+    ({"POST"}, r"/api/admin/config/restart", None, "settings", False),
     # the whole-codebase audit (2026-11-27, the user: "add to all"): the pipeline's API key, settings and held release,
     # the organisation printed on advisories, the password policy (forcing every account: every time), and a decided
     # review's ZIP of unmasked addresses (its in-browser PDF preview opens in the browser's viewer and stays a view)
@@ -59,6 +68,8 @@ RULES = [
     # every change to a target (save, on, off, scope, TLP, key, delete); testing changes nothing and needs no check
     ({"POST"}, r"/api/connectors(?!/test\Z)(/.*)?", None, "connector", True),
     ({"POST"}, r"/api/passkeys(/[^/]+/remove)?", None, "passkeys", True),
+    # one's own password (own_password.py, 2026-12-02): the current password AND this fresh check, every time
+    ({"POST"}, r"/api/account/password", None, "password", True),
     # how sign-in is checked (signin_check.py): with passkeys in force, going back to codes needs a passkey
     ({"POST"}, r"/api/admin/signin-check", None, "signin", True),
     # Settings -> Update (platform_update.py): installing a release; looking for one changes nothing and needs no check
@@ -68,13 +79,46 @@ WORDS = {"export": "download a complete or unmasked list", "reveal": "show leake
          "trace": "trace a leak", "accounts": "change accounts, roles or sign-up links",
          "settings": "change the constituency or the configuration", "purge": "run the quarterly purge",
          "advisory": "generate or send an advisory", "connector": "turn on or change a connector",
-         "passkeys": "add or remove a passkey", "signin": "change how sign-in is checked",
+         "passkeys": "add or remove a passkey", "password": "change your password", "signin": "change how sign-in is checked",
          "update": "update Looking Glass"}
 _RULES = [(m, re.compile(p + r"\Z"), t, k, e) for m, p, t, k, e in RULES]
 # the permission a path's change needs, where it is certain (the route refuses without it: app.py api_settings)
 NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "/api/pipeline/settings": "settings",
               "/api/pipeline/release": "settings", "/api/organisation": "settings", "/api/password-policy": "settings",
-              "/api/password-policy/force": "settings"}
+              "/api/password-policy/force": "settings", "/api/settings/region-matches": "settings",
+              "/api/settings/asn-ranges": "settings"}
+# ...and by pattern: (path pattern, the permissions that let the route through: "a+b" needs both, a tuple any one).
+# Each is the route's own first check (read from the route); without one of them the route refuses with 403, so no
+# step-up is asked first. tests/check_stepup_order.py proves it for every role: a role the route lets through is
+# always asked, a role it refuses never is.
+NEEDS_PERMS = [
+    (r"/api/admin/users/[^/]+(/passkeys/reset)?", ("users",)),
+    (r"/api/admin/(roles|invites(/[^/]+/revoke)?|sessions/[^/]+/end|lockouts/unlock)", ("users",)),
+    (r"/api/admin/(config(/restart)?|signin-check|update|quarterly/purge)", ("settings",)),
+    (r"/api/(pipeline/(apikey|settings|release)|organisation|password-policy(/force)?)", ("settings",)),
+    (r"/api/connectors(/.*)?", ("settings",)),
+    (r"/api/audit/trace", ("audit",)),
+    (r"/api/advisory/[^/]+/(generate|send)", ("advisory",)),
+    (r"/api/advisory/[^/]+/export", ("advisory", "settings")),
+    (r"/review/[^/]+/report", ("advisory", "settings")),
+    (r"/api/combos/search/[^/]+/download", ("unmasked+export",)),
+    (r"/api/intelligence/export\.csv", ("unmasked+export",)),
+    # reveal=1 (or all=1) on Abused or Compromised: only analysts and administrators (unmasked and export) see real
+    # rows; for anyone else the answer stays masked, so nothing is revealed and nothing is asked
+    (r"/api/intelligence(/report)?", ("unmasked+export",)),
+]
+_NEEDS = [(re.compile(p + r"\Z"), alts) for p, alts in NEEDS_PERMS]
+
+
+def may_pass(path, has_perm):
+    """False when the route at this path refuses this person anyway (they hold none of the permissions it needs); True
+    when they may pass or the needed permission is not listed (then the step-up is asked, as before)."""
+    if path in NEEDS_PERM:
+        return bool(has_perm(NEEDS_PERM[path]))
+    for rx, alts in _NEEDS:
+        if rx.match(path):
+            return any(all(has_perm(p) for p in alt.split("+")) for alt in alts)
+    return True
 # the pages and calls a person may use while they still have to register their passkeys (public installations)
 ENROL_OPEN = ("/account", "/api/passkeys", "/api/me", "/logout", "/static/", "/welcome")
 
@@ -102,10 +146,19 @@ def rule_for(method, path):
     return None
 
 
+_HARNESS_OFF = False        # set only in the process by the checks' harness (harness_off); nothing else reaches it
+
+
+def harness_off(off=True):
+    """The in-process checks build the app themselves and switch the gate off for it with this call (they sign in with
+    throwaway sessions and test other things); check_stepup.py tests the gate on. No environment variable, .env line,
+    unit line or setting turns the gate off: a service started as the unit starts it always has it on."""
+    global _HARNESS_OFF
+    _HARNESS_OFF = bool(off)
+
+
 def tests_off():
-    """The test suite's own in-process checks switch the gate off (they sign in with throwaway sessions and test
-    other things); check_stepup.py tests it with the gate on. The running service never sets this."""
-    return os.environ.get("LG_STEPUP_TESTS_OFF") == "1"
+    return _HARNESS_OFF is True
 
 
 def install(app, ctx):
@@ -116,6 +169,10 @@ def install(app, ctx):
     store = passkeys.Store(os.path.join(ctx["base_dir"], "data", "passkeys.json"))
     challenges = passkeys.Challenges()
     grants, glock = {}, threading.Lock()
+    # every-time actions: the request the gate last asked about, per session, method and path, as a fingerprint of its
+    # query and body. A check that follows gives a grant for exactly that request: the grant is only accepted with the
+    # same query and body, so it confirms the change the person was asked about and no other.
+    asked = {}
     hook = ctx.get("hook")
     if hook is not None:                     # auth.py's sign-in reads the same store (auth.PASSKEYS)
         hook.update(store=store, challenges=challenges, min_public=passkeys.MIN_PUBLIC)
@@ -151,6 +208,13 @@ def install(app, ctx):
         rp, _ = passkeys.rp_of(request.host, request.is_secure)
         return "code", bool(rp and store.count(me()))
 
+    def request_print():
+        """sha-256 of this request's query string and raw body (read once and kept for the route)."""
+        h = hashlib.sha256(request.query_string or b"")
+        h.update(b"\0")
+        h.update(request.get_data(cache=True) or b"")
+        return h.hexdigest()
+
     def window_left():
         at = session_field("stepup_at") or 0
         return max(0, int(at + WINDOW - time.time()))
@@ -175,8 +239,9 @@ def install(app, ctx):
         kind, every = hit
         # a change the person may not make at all: no "confirm it is you" first, the route refuses it with its own words
         # (2026-11-26: an account without the Settings permission was asked to confirm, then refused). Only where the
-        # permission is certain: a wrong one would let a permitted change through without the check.
-        if has_perm and p in NEEDS_PERM and not has_perm(NEEDS_PERM[p]):
+        # permission is certain (NEEDS_PERM, NEEDS_PERMS): a wrong one would let a permitted change through without the
+        # check. So the refusal comes first, at once, and only a person who may make the change is asked.
+        if has_perm and not may_pass(p, has_perm):
             return None
         if kind == "passkeys" and public() and session_field("needs_passkeys") and store.count(u["user"]) < passkeys.MIN_PUBLIC:
             return None                      # registering the first passkeys right after signing in
@@ -184,10 +249,18 @@ def install(app, ctx):
             tok = request.headers.get("X-LG-Stepup") or ""
             with glock:
                 gr = grants.pop(hashlib.sha256(tok.encode()).hexdigest(), None) if tok else None
+            body = request_print()
             if gr and gr["key"] == skey() and gr["kind"] == kind and gr["method"] == request.method and gr["path"] == p \
-                    and time.time() - gr["at"] < GRANT_SECONDS:
+                    and gr.get("body") == body and time.time() - gr["at"] < GRANT_SECONDS:
                 audit.add("stepup_used", user=u["user"], target=p, detail=f"{kind}: confirmed for this action")
                 return None
+            with glock:
+                now = time.time()
+                for k in [k for k, v in asked.items() if now - v["at"] > ASK_SECONDS]:
+                    asked.pop(k, None)
+                if len(asked) >= ASK_MAX:
+                    asked.pop(min(asked, key=lambda k: asked[k]["at"]), None)
+                asked[(skey(), request.method, p)] = {"body": body, "at": now}
         elif window_left() > 0:
             return None
         h, also = how()
@@ -202,14 +275,16 @@ def install(app, ctx):
         hit = rule_for(method, path) if method and path else None
         out = {"ok": True, "window": WINDOW}
         if hit and hit[1]:
-            tok = secrets.token_urlsafe(24)
             with glock:
                 now = time.time()
-                for k in [k for k, v in grants.items() if now - v["at"] > GRANT_SECONDS]:
-                    grants.pop(k, None)
-                grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": hit[0], "method": method,
-                                                                    "path": path, "at": now}
-            out["grant"] = tok
+                a = asked.pop((skey(), method, path), None)
+                if a and now - a["at"] <= ASK_SECONDS:      # a grant only for the request that was asked about
+                    tok = secrets.token_urlsafe(24)
+                    for k in [k for k, v in grants.items() if now - v["at"] > GRANT_SECONDS]:
+                        grants.pop(k, None)
+                    grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": hit[0], "method": method,
+                                                                        "path": path, "body": a["body"], "at": now}
+                    out["grant"] = tok
         return out
 
     def target():
@@ -232,7 +307,7 @@ def install(app, ctx):
         if public():
             return jsonify(error="This site asks for your passkey."), 400
         ip, _ = client()
-        if throttle.locked(ip, name):
+        if throttle.locked(ip, name) or throttle.code_locked(name):     # this address, or this account from any address
             return jsonify(error="Too many wrong codes. Wait a few minutes."), 429
         code = re.sub(r"\s+", "", str(_json().get("code") or ""))[:12]
         if not code:                                   # nothing typed: not an attempt, nothing counted
@@ -246,9 +321,10 @@ def install(app, ctx):
                 users.save()
         if stp is None:
             throttle.failed(ip, name)
+            throttle.code_failed(name, ip=ip)          # counted for the account from every address, as at sign-in
             audit.add("stepup_failed", user=name, detail="wrong or reused authenticator code")
             return jsonify(error="Wrong or already used code."), 401
-        throttle.ok(ip, name)
+        throttle.ok(ip, name)                          # (the account-wide code count is not cleared: it slides)
         t = target()
         audit.add("stepup_ok", user=name, target=t[1], detail="authenticator code")
         return jsonify(finish(t))

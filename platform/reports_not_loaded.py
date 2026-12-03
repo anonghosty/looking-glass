@@ -119,26 +119,40 @@ def _sorted_names(sdir):
     return out
 
 
-def scan(data_dir, penv=None):
-    """Every report file kept and not loaded: [{name, kind, kind_label, report, day, cc, where, also, bytes, zip}]
-    (where/also: folders relative to the pipeline's data folder). Names only."""
-    rule = service_re(penv)
+def _kept(data_dir, listing):
+    """(folder relative to the data folder, name, bytes) of every file under FOLDERS: from the pipeline's list
+    (shared/report_files.json, shared_files.report_files) when given, else from the folders themselves."""
+    if listing is not None:
+        for row in listing.get("files") or []:
+            if isinstance(row, list) and len(row) >= 3 and str(row[0]).split("/")[0] in FOLDERS:
+                yield str(row[0]), str(row[1]), int(row[2] or 0)
+        return
     base = str(data_dir)
-    zips, csvs = {}, []
     for sub in FOLDERS:
         top = os.path.join(base, sub)
         if not os.path.isdir(top):
             continue
         for d, e in _walk(top):
-            if e.name.startswith("."):
-                continue
-            rel = os.path.relpath(d, base).replace(os.sep, "/")
-            low = e.name.lower()
-            if sub == "attachments_backup" and low.endswith(".zip"):
-                zips.setdefault(e.name, (rel, _size(e)))
-            elif low.endswith(".csv"):
-                csvs.append((rel, e.name, _size(e)))
+            yield os.path.relpath(d, base).replace(os.sep, "/"), e.name, _size(e)
+
+
+def scan(data_dir, penv=None, listing=None):
+    """Every report file kept and not loaded: [{name, kind, kind_label, report, day, cc, where, also, bytes, zip}]
+    (where/also: folders relative to the pipeline's data folder). Names only. listing: the pipeline's list of its
+    report files (shared/report_files.json); without it the data folder is looked at."""
+    rule = service_re(penv)
+    base = str(data_dir)
+    zips, csvs = {}, []
+    for rel, name, size in _kept(data_dir, listing):
+        if name.startswith("."):
+            continue
+        low = name.lower()
+        if rel.split("/")[0] == "attachments_backup" and low.endswith(".zip"):
+            zips.setdefault(name, (rel, size))
+        elif low.endswith(".csv"):
+            csvs.append((rel, name, size))
     unz = os.path.join(base, "unzipped_backup")
+    unz_names = set(listing.get("unzipped") or []) if listing is not None else None
     loaded = None
     out = []
 
@@ -151,7 +165,9 @@ def scan(data_dir, penv=None):
         if rule.match(csv_name):
             return                                    # the pipeline sorts and loads it
         if loaded is None:
-            loaded = _sorted_names(os.path.join(base, SORTED))
+            loaded = ({str(r[1]) for r in listing.get("files") or [] if isinstance(r, list) and len(r) >= 2
+                       and str(r[0]).startswith(SORTED + "/")} if listing is not None
+                      else _sorted_names(os.path.join(base, SORTED)))
         if csv_name in loaded or (csv_name[:-4] + ".csv") in loaded:
             return                                    # a copy of the same name was sorted: loaded
         kind, label, report, day, cc = classify(csv_name)
@@ -164,7 +180,8 @@ def scan(data_dir, penv=None):
         also = f"{zips[zipname][0]}/{zipname}" if zipname in zips else ""
         add(name, rel, size, also)
     for zname, (rel, size) in zips.items():
-        if not os.path.exists(os.path.join(unz, zname)):        # not unpacked yet: the zip is all there is
+        if not (zname in unz_names if unz_names is not None else os.path.exists(os.path.join(unz, zname))):
+            # not unpacked yet: the zip is all there is
             add(zname, rel, size, "", True)
     return out
 
@@ -231,9 +248,22 @@ def _work_out(base_dir, pdir, key, now):
     if not pdir:
         res = {"found": False, "groups": [], "total": 0, "tld_total": 0, "other_total": 0, "kinds": [], "at": now, "cut": False}
     else:
-        penv = pipeline_link.read_env(os.path.join(str(pdir), ".env"))
-        files = scan(pipeline_link.data_dir(pdir), penv)
-        cut = len(files) > MAX_FILES
+        # the pipeline's settings for the web app (REPORT_SUFFIX, DATA_DIR), never its .env
+        penv = pipeline_link.settings(pdir)
+        listing = None
+        if pipeline_link.shared_mode(pdir):
+            # the pipeline's folder is out of the service's sight: its own list of the files (shared/report_files.json)
+            listing = pipeline_link.report_files(pdir)
+            if listing is None:
+                res = {"found": True, "not_written": True, "message": pipeline_link.NOT_WRITTEN, "groups": [], "total": 0,
+                       "tld_total": 0, "other_total": 0, "kinds": [], "at": now, "cut": False}
+                with _LOCK:
+                    _CACHE[key] = (now, res)
+                return res
+            files = scan(pipeline_link.data_dir(pdir), penv, listing)
+        else:
+            files = scan(pipeline_link.data_dir(pdir), penv)
+        cut = len(files) > MAX_FILES or bool(listing and listing.get("cut"))
         groups = group(files[:MAX_FILES], _titles(base_dir))
         counted = {}
         for f in files:

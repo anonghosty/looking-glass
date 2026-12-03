@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Region matches (region_matches.py, Settings > Country): the report's region names are matched to the map by name,
@@ -86,7 +86,7 @@ for k_ in GH["regions"]:
     ok(f"…{GH['regions'][k_]['name']} inside the frame", box[0] <= w_ and box[1] <= s_, str(box))
 # on EVERY shipped country map (static/data/adm1): whatever has records, every one of those regions is inside the
 # frame; a very small country (smaller than the frame's minimum) is never zoomed; Ghana with the records of
-# 2026-11-26 (NCA CERT: Greater Accra to Upper East) shows the whole country
+# 2026-11-26 (a constituency: Greater Accra to Upper East) shows the whole country
 import json as _json0  # noqa: E402
 _adm = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "data", "adm1")
 

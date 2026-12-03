@@ -3,6 +3,9 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # Environment check: Python, venv, and whether MongoDB (MONGO_HOST / MONGO_PORT from .env) is reachable.
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "deploy/pycache.sh" ]; then . "deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 python3 --version
 python3 -m venv --help >/dev/null 2>&1 && echo "venv: ok" || echo "venv: missing (sudo apt install python3-venv)"
 host="$(grep -E '^MONGO_HOST=' .env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d "\"' \r")"; host="${host:-127.0.0.1}"

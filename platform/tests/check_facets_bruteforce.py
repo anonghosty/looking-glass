@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The drop-downs' counts with filters set, against a brute-force count (reviewers' findings, production release
@@ -27,7 +27,6 @@ PLAT = lg_inproc.platform_copy("lg-test-facets")   # before app is imported: eve
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
-os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 os.environ["HEAVY_PER_MINUTE"] = "100000"     # hundreds of in-process look-ups: the per-person limit is tested on its own
 
 checks, fails = 0, []
@@ -42,6 +41,12 @@ def ok(label, cond, info=""):
 
 
 import app as A  # noqa: E402
+
+
+import stepup  # noqa: E402
+
+
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import madeup_days as M  # noqa: E402
 

@@ -172,6 +172,14 @@ computer or screen only you use (up to 5 days); otherwise the session ends when 
 without use, or after 12 hours. After 5 failed attempts the account waits 15 minutes; the page says how many attempts
 are left.
 
+After signing in, the welcome animation dives into the globe and the Overview fades in from black, with no loading
+screen (with reduced motion turned on, it opens at once). If you signed in to reach another page, that page opens
+as before.
+
+**Page addresses.** `/` is the Overview. The map of reported network communications is `/network-communications`,
+and the publicly accessible / vulnerable services page is `/publicly-accessible-services`. Old links keep working:
+`/services` and a `/` address with map filters lead to the new addresses, with their filters kept.
+
 **Log out** (right-most in every header) ends your session. It works only from Looking Glass's own pages, so a link
 or another site cannot sign you out.
 
@@ -183,6 +191,15 @@ administrator gave you; any message with a sign-in link is phishing, so report i
 - **Reset it yourself:** with a code from your authenticator app plus one of your recovery codes.
 - **Ask an administrator:** the administrators are notified; one of them allows a reset in **Admin → Users**, and
   you then set a new password with your authenticator code.
+
+### Device-bound sessions
+
+In Chrome on a Windows computer with a security chip (TPM), Looking Glass ties your session to a key your browser
+keeps in that chip. You do not do anything: there is nothing to click and nothing to set up. What you may notice:
+when your computer moves between networks (from Wi-Fi to mobile data, or onto a VPN), you stay signed in, where
+other browsers ask you to sign in again. If someone copies your session from your computer, it does not work for them.
+Phones and other browsers keep the usual protection. An administrator may require such a session for some roles;
+then those accounts can be used only from such a browser.
 
 ### Your account and passkeys
 **Your account** (in the menu of every page) shows your passkeys. A passkey is kept by your device: Windows Hello,
@@ -222,6 +239,13 @@ first. Your bell tells you when a passkey is added to or removed from your accou
 register), so you would notice one you did not add. Lost all your devices? An administrator uses **Reset passkeys** on
 your account (Admin → Users); at your next sign-in you register new ones.
 
+### Changing your password
+**Your account → Password** changes your own password. Type your **Current password**, then the **New password**
+twice, and press **Change password**. The strength meter is the same as on the sign-up page. A password you used in
+your last five cannot be used again; this also holds for **Forgot password?** and for changing an expired password.
+The change asks for your current password every time, and your bell tells you when your password was changed, so
+you would notice a change you did not make. External accounts can change their own password here too.
+
 ### Confirming it's you
 Before a high-value action, Looking Glass asks you to confirm it's you: with a passkey where the sign-in check is
 Passkey, otherwise with a fresh code from your authenticator app (or a passkey, if you added one). This stops malware
@@ -248,10 +272,18 @@ one, is in the audit log; wrong codes count towards the sign-in lock.
 | **Researcher/TI** (researcher or threat intelligence analyst) | only the **Definitions** page (no platforms or addresses) | the organisation's security researchers: define, with references, the malware names Malpedia does not know and the issues that are not CVEs; add notes to CVEs; correct network names and types |
 | **Advisor** | the **Advisory portal** and the findings management sends them (with the organisation's devices) | write each organisation's advisory, generate its report, mark it drafted and sent; their dashboard shows what went out and to whom |
 | **Auditor** | only the **Audit portal** (`/audit`): the audit log by tab, the dashboard and control checks, the access review, the log's integrity | read and export evidence for a period. Read only everywhere; never the platforms or any host data |
-| **Admin** | everything | also Settings, definitions, accounts, roles, the Audit portal; **Peace of mind** steps out of the operations |
+| **Admin** | everything | also Settings, accounts, roles, the Audit portal, and every portal (the Definitions page included: researchers write definitions); **Peace of mind** steps out of the operations |
 
 Every role has an **Overview**. Researchers, management, analysts, advisors and admins also have the **Findings** page
 (only the findings they take part in); external accounts and the auditor do not.
+
+**What a masked role sees in a report's fields.** Places, sectors, threat names, ports, AS numbers, protocol flags and
+codes, CVE and ATT&CK ids are shown as reported (only an address or an e-mail address in them is hidden); host names,
+URLs and banners are masked; what a report writes in its own words is shown to researchers masked by the rules and
+hidden for every other masked role. Researchers see plain machine names written in such text (for example
+FINANCE-WS) by design: they tell how critical a device is, not where it is. Text people write here (notes, findings,
+replies, advisories) is masked by the rules for researchers and management, and hidden for external accounts and in
+demo mode. Advisors read it as typed. Details: [SECURITY.md, Report fields](SECURITY.md#report-fields-three-classes).
 
 **Permanent roles.** Admin, Management, Researcher/TI, Advisor, Auditor and External are permanent: no one can remove
 them or change their permissions (on the Roles page they have no Remove button and their boxes cannot be changed).
@@ -523,8 +555,8 @@ analysis (click its IP) looks up all its infections at once; **Look up** in an e
 
 ![The Definitions page (Researcher/TI role)](media/screens/61-definitions.png)
 
-**Definitions for names no source knows** (researchers and admins): the **Definitions** page (`/definitions`); admins
-open it with the **Definitions** button on the intro page, the map, the services platform and Settings. Names no
+**Definitions for names no source knows** (researchers write definitions; administrators can open every portal): the
+**Definitions** page (`/definitions`); administrators open it with the **Definitions** button on the intro page, the map, the services platform and Settings. Names no
 source (Malpedia, MISP Galaxy, MITRE ATT&CK) matches are under **No source knows**. Names new reports bring in appear
 under **New, not checked yet** and are checked with Malpedia every 30 minutes (or at once with **Look up names**).
 Activities such as scanning and brute force are not malware and are left out. The **Definition / sources** column
@@ -571,7 +603,8 @@ or INFO (Shadowserver's lowest level), with NOT RATED last:
 A name no record rates can be rated by a researcher on the severity map; the PDFs then flag it **Researcher/TI
 rating**.
 
-**The severity map** (Definitions page; researchers and administrators, permission *definitions*) lists every
+**The severity map** (Definitions page, permission *definitions*: researchers' work; administrators can open every
+portal) lists every
 infection and issue the reports carried, with its criticality and source: **Rated by Shadowserver** (learned as report
 days load), **Not rated** or **Rated by researchers**; not-rated names first. A researcher rates one with the picker in
 its row (Critical, High, Medium, Low or Info), or takes the rating back; each change is in the audit log
@@ -896,6 +929,22 @@ not acting on it) and finds it inside the request on the Findings page, through 
 advisory. The statuses and every hand-over are drawn in [Use case scenarios: Who does what](USE_CASES.md#3-who-does-what).
 A finding closes once every organisation in it has its advisory sent; a case closes once every one of its
 sub-findings is closed. Every step is in the finding's history and the audit log.
+
+**Send to: who is offered.** When you hand a finding on, Looking Glass offers the active accounts that do that job:
+
+| List | Who is offered |
+|---|---|
+| A manager | accounts whose role holds the *management* permission |
+| A researcher | accounts whose role holds the *definitions* permission |
+| An analyst | accounts whose role holds both *unmasked* and *export* |
+| An advisor | accounts whose role holds the *advisory* permission |
+
+Administrators are in every list, since their role holds every permission, except an administrator who has switched
+Peace of mind on: they have stepped out of the work and are in no list. A custom role is offered in a list when it
+holds that list's permissions. The server checks the person again every time something is sent, on every page that
+sends one (findings, notes, combination reviews, analyst codes, beacon hand-overs). It refuses an administrator in
+Peace of mind, an account whose role does not do that job, a disabled account and an unknown person code (HTTP 403),
+and the audit log records **Recipient refused**, with the list, the code that was sent and the reason.
 
 **When it was reported, and whether it is still there.** Each finding shows the day its records were reported (one
 opened from a name: the day it was found), how many of its devices are in the latest report again for the same
@@ -1404,7 +1453,8 @@ it again and applies it at the start of its next run (within about 30 minutes wi
 [CONFIGURATION.md](CONFIGURATION.md#the-database-pipeline-from-the-platform)). The tab shows what is **waiting for the
 pipeline's next run** and what it **applied** or **refused**. A wrong password counts like a failed sign-in; every
 unlock, change (old → new value), key, release and result is in the audit log. Mailbox and database **passwords are
-never shown or changed here**: they stay in the pipeline's `.env`, set by the installer.
+never shown or changed here**: they stay in the pipeline's `.env`, set by the installer. Every value must be one line,
+with no control characters: anything else is refused (*one line only, no control characters*).
 
 **Changes that make the pipeline less strict also need the server**: turning the sender check down (Block → Record
 only → Off), changing the expected signer, turning the mail server's certificate check off, going back from the
@@ -1543,6 +1593,12 @@ NOT VALID.
 when there is one, **Update to v…** appears. Updating asks you to confirm every time, then makes a backup, fetches the
 release, checks that the maintainer signed it, installs it with its libraries, restarts Looking Glass and checks that
 it answers. If a step after the code moved fails, the release you had is put back the same way, and the tab says so.
+
+**Verify against the signed release** compares every code file of this installation with the release the maintainer
+signed on GitHub: the update helper fetches the release's signed tag, checks the signature and compares each file,
+then shows the result and every step here. It changes nothing. It shows drift (a file changed or added on this
+server); run by this installation's own copy of the checker, it is not proof for a server someone else already
+controls.
 Every step shows below the buttons as it happens; while Looking Glass restarts, the page waits a few seconds. Only a
 signed release newer than the installed one is ever installed. Each run is in the audit log.
 
@@ -1577,7 +1633,11 @@ not updated from here. Updating by hand still works: [INSTALLATION.md](INSTALLAT
 - **Peace of mind** (just for you): steps you out of the day-to-day work. The two platforms, Findings, Definitions,
   Combinations and the Executive and Advisory portals close for you, and no findings notification comes in. You keep
   Admin, the Audit portal, Settings and the Overview (to keep an eye on the database). It changes only your own
-  account; each switch is in the audit log.
+  account; each switch is in the audit log. While it is on, nobody can send you a finding (you are in no "Send to"
+  list, and the server refuses one sent anyway). It cannot be switched on while findings are waiting on you: the
+  switch stays off, the page names each of them by number and title (for example "#12 Made-up beacon review") and
+  asks you to hand them on first (Findings), and the audit log records **Peace of mind refused** with those findings.
+  Once every one is handed on, it switches on as before.
 
 ![With Peace of mind on: Admin, Settings and the Overview](media/screens/56-peace-of-mind.png)
 

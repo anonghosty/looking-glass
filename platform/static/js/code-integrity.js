@@ -19,11 +19,14 @@
   }
 
   // what the action does, then the administrator's own password, in a small window; resolves to the password or null
-  function askPassword(title, text) {
+  function askPassword(title, text, listText) {
     return new Promise((resolve) => {
       const back = el("div", "st-modal-back"), m = el("section", "st-modal wk-modal");
       m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-label", title);
       m.append(el("h2", null, title), el("p", "st-hint", text));
+      if (listText) {                                // every file it applies to, scrollable (keep all, 2026-12-02)
+        const pre = el("pre", "st-env mono", listText); pre.style.maxHeight = "40vh"; pre.style.overflow = "auto"; m.append(pre);
+      }
       const f = el("form", "wk-pw"); const inp = el("input", "wk-in"); inp.type = "password"; inp.autocomplete = "current-password"; inp.required = true;
       inp.placeholder = "Your password"; inp.setAttribute("aria-label", "Your password");
       const go = el("button", "lg-btn primary", "Confirm"); go.type = "submit";
@@ -86,6 +89,97 @@
     if (V.problem) body.append(el("p", "st-hint bad", `The check could not run: ${V.problem}.`));
     const parts = Object.entries(V.parts || {}).map(([k, p]) => `${k === "platform" ? "the platform" : "the database pipeline"}: ${p.checked ? `${p.files} code files checked` : p.why}`);
     if (parts.length) body.append(el("p", "st-hint", parts.join("; ") + `. Checked every ${V.every_hours} hours.`));
+    // "Check now": the same check as the daily one, at once (the maintainer, 2026-12-02)
+    const now = el("button", "pill-btn", "Check now"); now.type = "button"; now.dataset.fk = "*now*"; now.dataset.fv = "run";
+    now.addEventListener("click", async () => {
+      now.disabled = true; say("Checking the code folders…");
+      try { V = await api("/api/admin/code-check/run", {}); say("Checked just now."); keepFocus(draw, now); }
+      catch (e) { say(window.LGLoader.errorText(e, true), true); now.disabled = false; }
+    });
+    body.append(now);
+    // the files marked "Not ours": one command moves them all (deploy/quarantine_run.py), then "Check now"
+    const marked = (V.findings || []).filter((f) => f.decided);
+    if (marked.length) {
+      const box = el("div", "ci-cmd");
+      box.append(el("p", "st-hint", `${marked.length} file${marked.length === 1 ? " is" : "s are"} marked not ours. ${V.not_service} `
+        + "One command on the server, as the installation's user, moves every one of them to quarantine (never deleted; a file changed since it was marked is left and said). Each moved file then leaves this list on its own:"),
+        el("pre", "st-env mono", "deploy/quarantine_run.py"));
+      body.append(box);
+    }
+    // a moved file clears on its own (the maintainer, 2026-12-02): while files wait to be moved, the list is read
+    // again every 15 seconds while the page is in view; the server checks at once when a marked file has left
+    clearTimeout(window.__ciWait);
+    if (marked.length) {
+      window.__ciWait = setTimeout(async function again() {
+        if (document.hidden || !document.body.contains(body)) { window.__ciWait = setTimeout(again, 15000); return; }
+        try {
+          const d = await api("/api/admin/code-check");
+          const left = (d.findings || []).filter((f) => f.decided).length;
+          if (left !== marked.length) { V = d; if (left < marked.length) say(`${marked.length - left} moved file${marked.length - left === 1 ? "" : "s"} cleared from the list.`); draw(); return; }
+        } catch (e) { /* the next try in 15 seconds */ }
+        window.__ciWait = setTimeout(again, 15000);
+      }, 15000);
+    }
+    // one click, one password for every added file not yet decided (the maintainer, 2026-12-02)
+    const added = (V.findings || []).filter((f) => f.kind !== "changed" && !f.decided);
+    if (added.length > 1) {
+      const all = el("button", "lg-btn", `Not ours: move all ${added.length} added files to quarantine`); all.type = "button";
+      all.dataset.fk = "*all*"; all.dataset.fv = "quarantine-all";
+      all.addEventListener("click", async () => {
+        const pw = await askPassword("Not ours: move all added files to quarantine",
+          `${added.length} files the release does not ship are recorded as not yours, each in the audit log. ${V.not_service} You then get one list of commands that moves them to a quarantine folder (never deleted). Files the release ships and that changed stay one by one. Confirm with the password you sign in with.`);
+        if (pw == null) return;
+        all.disabled = true;
+        try {
+          const d = await api("/api/admin/code-check/quarantine-all", { password: pw });
+          say(`Recorded in the audit log: ${d.count} files not ours. Run the commands shown under each file on the server, or all at once:\n${d.command}`);
+          V = d; keepFocus(draw, all);
+        } catch (e) {
+          say(window.LGLoader.errorText(e, true), true); all.disabled = false;
+          if (e.view) { V = e.view; keepFocus(draw, all); }
+        }
+      });
+      body.append(all);
+    }
+    else if (!added.length && !marked.length && V.findings.length) body.append(el("p", "st-hint", "Nothing left to move."));
+    // the release's own files that changed (live edits): keep them all as yours with one password (the maintainer,
+    // 2026-12-02); the confirm lists every file with its SHA-256 (the architect); HIGH files are never in it
+    const changed = (V.findings || []).filter((f) => f.kind === "changed" && !f.high);
+    if (changed.length > 1) {
+      const keepAll = el("button", "pill-btn", `Keep all ${changed.length} changed files as ours`); keepAll.type = "button";
+      keepAll.dataset.fk = "*keepall*"; keepAll.dataset.fv = "approve-all";
+      keepAll.addEventListener("click", async () => {
+        const list = changed.map((f) => `${f.key}  ${f.sha256}`).join("\n");
+        const pw = await askPassword(`Keep all ${changed.length} changed files as ours`,
+          `These ${changed.length} files the release ships changed on this server. Each is kept as yours at exactly this SHA-256 and written to the audit log; a later change shows it here again, and installing a release clears every one. Confirm with the password you sign in with.`, list);
+        if (pw == null) return;
+        keepAll.disabled = true;
+        try {
+          const d = await api("/api/admin/code-check/approve-all", { password: pw, files: Object.fromEntries(changed.map((f) => [f.key, f.sha256])) });
+          say(`Kept as yours: ${d.count} changed file${d.count === 1 ? "" : "s"}, each in the audit log.`);
+          V = d; keepFocus(draw, keepAll);
+        } catch (e) {
+          say(window.LGLoader.errorText(e, true), true); keepAll.disabled = false;
+          if (e.view) { V = e.view; keepFocus(draw, keepAll); }
+        }
+      });
+      body.append(keepAll);
+    }
+    // what was kept as yours stays visible, folded (the architect: approved must not mean invisible)
+    if ((V.approved_list || []).length) {
+      const det = el("details", "ci-kept");
+      det.append(el("summary", null, `${V.approved_list.length} file${V.approved_list.length === 1 ? "" : "s"} kept as ours (who and when: the audit log)`));
+      const ul = el("ul", "mono");
+      for (const a of V.approved_list) ul.append(el("li", null, `${a.key}  ${a.sha256}`));
+      det.append(ul); body.append(det);
+    }
+    // files added on this server by the installation's own user (the maintainer's live edits, 2026-12-02): say plainly
+    // what happens to them, so a listed file that will not move is not a surprise
+    if (added.length || marked.length) {
+      body.append(el("p", "st-hint", "A file you added on this server yourself: press \"This is ours, keep it\". A file Python imports or the web "
+        + "server serves cannot be kept (it is marked HIGH): list it in live_edits/ADDED beside the installation and the move command keeps it "
+        + "where it is; it stays on this list until a release ships it."));
+    }
     if (V.findings.length) {
       const wrap = el("div", "table-wrap"); const t = el("table", "hosts ci-table");
       const hr = el("tr"); for (const h of ["File", "What was found", "SHA-256 now", "Found", "Action"]) hr.append(el("th", null, h));
@@ -103,7 +197,8 @@
         if (f.decided) {
           // decided "not ours": the service cannot move its own code; the administrator runs this on the server
           const box = el("div", "ci-cmd");
-          box.append(el("small", "muted", `Marked not ours by ${f.decided.by} (${f.decided.at}). ${V.not_service} Run on the server:`),
+          box.append(el("strong", null, "Marked not ours: waiting to be moved"),
+            el("small", "muted", ` by ${f.decided.by} (${f.decided.at}). ${V.not_service} Run on the server (or deploy/quarantine_run.py for all); it then leaves this list on its own:`),
             el("pre", "st-env mono", f.decided.command));
           acts.append(box, keep);
         } else {
@@ -114,6 +209,41 @@
         tr.append(acts); tb.append(tr);
       }
       t.append(tb); wrap.append(t); body.append(wrap);
+    }
+    // the region maps rebuilt on the server (manage/fetch_world_boundaries.py, manage/region_aliases.py) and recorded
+    const L = V.local || {};
+    if (L.present) {
+      body.append(el("h3", null, "Region maps rebuilt on this server"));
+      body.append(el("p", "st-hint", `${L.name} in the platform's folder is written by the two map tools after a rebuild. `
+        + (L.refused ? "It was not accepted, so no file is accepted from it." : `It holds ${L.lines} line${L.lines === 1 ? "" : "s"}; `
+          + `${L.accepted.length} file${L.accepted.length === 1 ? " is" : "s are"} accepted from it.`)));
+      if (L.refused) body.append(el("p", "st-hint bad", `Not accepted: ${L.refused}.`));
+      for (const p of L.problems || []) body.append(el("p", "st-hint bad", `Line not accepted: ${p}`));
+      if (L.accepted.length) {
+        const wrap = el("div", "table-wrap"); const t = el("table", "hosts ci-table");
+        const hr = el("tr"); for (const h of ["File", "SHA-256", "Rebuilt by", "Recorded"]) hr.append(el("th", null, h));
+        t.append(el("thead")); t.tHead.append(hr);
+        const tb = el("tbody");
+        for (const a of L.accepted) {
+          const tr = el("tr");
+          const what = el("td", "mono", a.key);
+          what.append(el("small", "muted", a.release ? " (differs from the release's copy)" : " (not shipped by the release)"));
+          tr.append(what, el("td", "mono ci-sha", a.sha256), el("td", "mono", `manage/${a.tool}.py`), el("td", null, a.at));
+          tb.append(tr);
+        }
+        t.append(tb); wrap.append(t); body.append(wrap);
+      }
+    }
+    // the pipeline's files that look like they hold a secret (pipeline_secrets.py): the bell's alert links here
+    // (the maintainer, 2026-12-02: its link showed nothing). File names and reasons only, never a file's content.
+    if ((V.secrets || []).length) {
+      body.append(el("h3", null, `Files of the pipeline that look like they hold a secret (${V.secrets.length})`));
+      const ul = el("ul", "ci-secrets");
+      for (const s of V.secrets) {
+        const li = el("li"); li.append(el("b", null, s.title), el("p", "st-hint", s.text), el("small", "muted", `Since ${s.since}`));
+        ul.append(li);
+      }
+      body.append(ul);
     }
     body.append(el("h3", null, "Checking against the signed release"), el("p", "st-hint", V.guide));
     const cmd = el("pre", "st-env mono", "platform/deploy/verify_install.py --fetch\nplatform/deploy/verify_install.py --fetch --folder database");

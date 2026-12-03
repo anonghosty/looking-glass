@@ -119,34 +119,33 @@ For a plain screen without the logo's movement, use `./install.sh --no-animation
 | Mapbox | a free account and a public access token (`pk.…`) for the map: https://account.mapbox.com |
 | Malpedia (optional) | an API token, so Malpedia joins the sources behind the "Look up" buttons |
 | Name sources (no account needed) | MISP Galaxy, MITRE ATT&CK and MITRE CTID's KEV mappings: the installer downloads the first copies (public files on GitHub, about 60 MB to fetch, about 6 MB kept, a minute) and schedules a weekly refresh. Without internet the installation goes on without them; look-ups then use the definitions and Malpedia until the next refresh |
-| Memory / disk | **Minimum: 4 GB RAM** for the whole server. That is enough for up to about 50,000 records a day (about half a million records kept), which covers most countries; more records a day need more, see [How much memory](#how-much-memory). Disk: `git clone` downloads about 70 MB (about 45 MB with `--depth 1`, the latest version only); the files take about 70 MB on disk, of which the code itself is about 6 MB and the rest screenshots, film posters (about 37 MB) and the world maps (about 24 MB). The two Python environments the installer makes add about 115 MB. MongoDB needs space for your reports |
+| Memory / disk | **Minimum: 6 GB RAM** for the whole server. That is enough for up to about 50,000 records a day (about half a million records kept), which covers most countries; more records a day need more, see [How much memory](#how-much-memory). Disk: `git clone` downloads about 70 MB (about 45 MB with `--depth 1`, the latest version only); the files take about 70 MB on disk, of which the code itself is about 6 MB and the rest screenshots, film posters (about 37 MB) and the world maps (about 24 MB). The two Python environments the installer makes add about 115 MB. MongoDB needs space for your reports |
 
 ## How much memory
 
-**Minimum: 4 GB RAM.** What uses memory is the reports, not the people: Looking Glass runs as **one process with 8
+**Minimum: 6 GB RAM** (up to about 50,000 records a day). What uses memory is the reports, not the people: Looking Glass runs as **one process with 8
 threads** (`gunicorn --workers 1 --threads 8`) that every user and every role shares. It holds the report day (and the
 day before) and the Executive portal's 7-day baseline in memory once, for everyone; more users only queue a moment
 when more than eight requests arrive together. Adding workers would not help: each would hold its own copy.
 
 So the size to look at is **how many records your Shadowserver reports bring a day** (both platforms together; the
-Executive portal shows it). Measured on a test installation with made-up data, from a cold start through a working
-session (the map, the services platform, the Executive portal's 7-day baseline, Intel gathered):
+Executive portal shows it). Measured on a test installation with made-up data during a normal day's use (about three
+hours: analysts keeping the map and the services page open, other pages opened now and then, every role's bell, the
+Executive portal with its full 7-day baseline, and the usual reports, PDFs and downloads):
 
-| Records a day | Web service (peak) | MongoDB (peak) | Together | Server RAM: minimum | comfortable |
+| Records a day | Web service (steady) | Web service (peak) | MongoDB | Server RAM: minimum | comfortable |
 |---|---|---|---|---|---|
-| 50,000 | 1.2 GB | 0.7 GB | 1.9 GB | **4 GB** | 6 GB |
-| 100,000 | 2.3 GB | 1.3 GB | 3.5 GB | 6 GB | 8 GB |
-| 200,000 | 4.0 GB | 1.5 GB | 5.5 GB | 8 GB | 12 GB |
-| 300,000 | 5.2 GB | 1.5 GB | 6.7 GB | 10 GB | 16 GB |
+| 50,000 | 2.2 to 2.3 GB | 2.4 GB | about 1 GB | **6 GB** | 8 GB |
+| 150,000 | 3.1 to 3.4 GB | 3.7 GB | about 1.5 GB | 8 GB | 12 GB |
+| 300,000 (estimate) | about 5.5 GB | about 6 GB | about 1.5 GB | 12 GB | 16 GB |
 
-Measured again on the current version (2026-11-18, the same way, on the test installation with made-up data at about
-67,000 records a day, after a cold start, every role's pages and all seven kinds of PDF): web service 1.5 GB at its
-peak, MongoDB 0.8 GB, together 2.3 GB, within the 4 GB minimum. The speed work since the table was made (day loads
-streamed, fewer database reads) made pages faster without raising memory.
-
-The web service grows with the records (about 2 GB per 100,000 a day); MongoDB levels off, as it keeps only what it
-is reading in memory. The server figures add Ubuntu itself (about 1 GB) and room to grow: during a day of use the web
-service's caches fill, and an installation measured 1.4 GB just after a restart and 2.9 GB after a full day.
+The 300,000 row is an estimate from the two measured rows (the web service grows by about 1.3 GB per 100,000 records
+a day), not a measurement: check yours with `tools/resource_check.py` after the first week. The server figures add
+Ubuntu itself (about 1 GB) and room for the steps a large PDF or ZIP adds while it is made (up to about 0.4 GB, given
+back afterwards). Just after a start the web service holds about 0.3 GB; it reaches the steady figure once the report
+days and the Executive portal's baseline are loaded, at the first visits. In the measured day the web service did not
+keep growing: it stayed on that level, with short steps while reports were made. MongoDB levels off, as it keeps only
+what it is reading in memory.
 
 After your first week, `tools/resource_check.py` prints what yours actually uses, against the budgets
 `RESOURCE_WEB_MB` and `RESOURCE_MONGO_MB` (4096 each by default; raise them for a large country). To use less memory
@@ -198,8 +197,71 @@ runs MongoDB, the installer can use an **internal** MongoDB on another server of
   own account, as on one server. For a MongoDB run by someone else, `--print` on the account scripts (below) shows the
   commands for its administrator.
 
-The settings are in [CONFIGURATION.md](CONFIGURATION.md) (`MONGO_HOST`, `MONGO_TLS`, `MONGO_TLS_CA_FILE`,
-`MONGO_ALLOW_PLAINTEXT`).
+The settings are in [CONFIGURATION.md](CONFIGURATION.md#database) (`MONGO_HOST`, `MONGO_TLS`, `MONGO_TLS_CA_FILE`,
+`MONGO_TLS_CERT_KEY_FILE`, `MONGO_ALLOW_PLAINTEXT`), with the certificate rules checked at installation, before every
+update, on every pipeline run and once a day.
+
+### MongoDB on another computer: the certificate
+
+**When a self-signed certificate is fine.** The reports database is never on the internet: Looking Glass accepts a
+MongoDB on another computer only at a private address. Inside your own network, a self-signed certificate is fine. It
+encrypts the connection, and Looking Glass checks it like any other.
+
+**Make the certificate (on the MongoDB server).** Replace 10.0.0.5 with the address Looking Glass uses for the server
+(`MONGO_HOST`). For a name, use `subjectAltName=DNS:mongo.example.org` instead.
+
+```
+openssl req -x509 -newkey rsa:3072 -nodes -days 825 \
+  -keyout mongo.key -out mongo.crt \
+  -subj "/CN=mongo.example.org" \
+  -addext "subjectAltName=IP:10.0.0.5"
+cat mongo.crt mongo.key > /etc/mongodb/tls/mongo.pem
+cp mongo.crt /etc/mongodb/tls/ca.pem
+chown mongodb: /etc/mongodb/tls/mongo.pem && chmod 600 /etc/mongodb/tls/mongo.pem
+```
+
+An EC key works too: `-newkey ec -pkeyopt ec_paramgen_curve:P-256`.
+
+**Which file goes where.** On the MongoDB server, `mongod.conf`:
+
+```
+net:
+  port: <your port>
+  bindIp: 127.0.0.1,10.0.0.5
+  tls:
+    mode: requireTLS
+    certificateKeyFile: /etc/mongodb/tls/mongo.pem
+    CAFile: /etc/mongodb/tls/ca.pem
+    allowConnectionsWithoutCertificates: true
+```
+
+MongoDB 8 needs `CAFile` whenever TLS is on. Leave out `allowConnectionsWithoutCertificates` only when clients must
+present a certificate signed by that CA. Restart mongod after the change.
+
+On the Looking Glass computer, copy only `mongo.crt` (never `mongo.key`) and set in `.env` (the guided installer asks
+for these):
+
+```
+MONGO_HOST=10.0.0.5
+MONGO_PORT=<your port>
+MONGO_TLS=1
+MONGO_TLS_CA_FILE=/etc/looking-glass/mongo-ca.pem
+# only when mongod.conf requires client certificates:
+MONGO_TLS_CERT_KEY_FILE=/home/<service user>/mongo-client.pem
+```
+
+For a client certificate: make a key and certificate signed by the CA in `CAFile` and put both in one file. Then
+`chmod 600` the file and `chown` it to the service's user.
+
+**Check it.**
+
+```
+mongosh --tls --tlsCAFile /etc/looking-glass/mongo-ca.pem --host 10.0.0.5 --port <your port>
+python3 platform/deploy/mongo_tls_check.py
+```
+
+With a client certificate, add `--tlsCertificateKeyFile <file>` to `mongosh`. `mongo_tls_check.py` exits 0 when
+nothing stops, and prints each warning with its fix ([TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate)).
 
 ## A. Windows with WSL 2
 
@@ -598,14 +660,29 @@ sudo ufw enable
 
 ## After installing (both setups)
 
-1. Check the security protections (about 10 minutes); it must end with **ALL PASSED**:
+If you said yes to **Check the installation at the end**, the installer has already run these and lists each result
+by name: the pipeline's setup (`database/check.sh`), the platform's libraries (`tests/check_libraries.py`) and
+environment (`tools/envcheck.sh`), the security self-test (`security_testing/security_retest.py`), and for the
+platform and the pipeline the installed code against the release's file list (`deploy/verify_install.py`) and the
+start check (`deploy/verify_install.py --links-only`, what the service runs before every start). In a git checkout it
+also checks the release's signature (`deploy/verify_install.py --fetch`); otherwise it says NOT RUN. The code check is
+the service's own: it runs a few minutes after the service starts, then every day (Settings → Code check). The
+installer never runs the test suite. Otherwise, run them now:
+
+1. Check the security protections (about 10 minutes); it must end with **ALL PASSED**. It creates and removes its own
+   self-test accounts, signs in and out, and writes audit entries; it changes none of your data. It refuses to run
+   without `LG_LIVE_RETEST=1`, so no stray run or other tool can start it by accident:
    ```bash
-   security_testing/security_retest.py
+   LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
    ```
-2. Check both platforms against the database:
+2. Check the pipeline's setup, the platform's environment and the installed code (all read only):
    ```bash
-   tests/run_all_checks.sh
+   ../database/check.sh
+   tools/envcheck.sh
+   deploy/verify_install.py
    ```
+   The full test suite (`tests/run_all_checks.sh`) runs only on a test system with made-up data, never on a live
+   server ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation)).
 3. Open Looking Glass, sign in, and open **Settings** to choose your country and constituency ([USER_GUIDE.md](USER_GUIDE.md)).
 4. Build the network-name registry for your country (company names instead of AS numbers):
    ```bash
@@ -673,50 +750,8 @@ delete the report until it has been looked at.
 
 ## Updating
 
-> **Updated recently and something stopped working?**
->
-> - **After `git pull`, the service restarts every few seconds** (`systemctl status looking-glass` shows
->   `activating (auto-restart)`, exit status 3): a `git pull` on its own is not an update. In the platform folder, as
->   Looking Glass's user, run `deploy/update_libraries.sh`, then `deploy/reload.sh`.
-> - **Everyone is asked to register passkeys, and the page says "Passkeys need the site's host name, not an IP
->   address":** the release of 2026-11-25 asked for passkeys on every installation set to `ACCESS_MODE=public`. This
->   release asks for them only on a public installation with Caddy in front for a domain, so after updating such an
->   installation signs in with the authenticator code again (Settings → General → Sign-in check). If it serves your
->   internal network, also set these two lines in the platform's `.env`, then run `deploy/reload.sh`:
->
->   ```
->   ACCESS_MODE=private
->   VIEWER_NETWORKS=internal
->   ```
->
->   `internal` means any computer on your internal network (private addresses only), never the internet. Before
->   19 November the installer had no such choice, so `public` was the way to let a whole office network in.
-> - **The bell says "This internal installation has no Caddy in front":** nothing is broken. Put Caddy in front once,
->   on the server, in the platform folder: `sudo deploy/caddy_front.sh adopt`
->   ([Caddy in front of a running installation](#b4c-caddy-in-front-of-a-running-installation-security)).
-> - **With Caddy in front, pages load slowly, blank or half drawn, then work again a few minutes later:** Caddy opened
->   as many connections to Looking Glass as a page's requests asked for, more than its threads, and new requests then
->   waited for minutes. The next release limits them. Until you update, add the limit yourself (each line is added
->   only once, so running it again changes nothing):
->
->   ```bash
->   sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-cap
->   grep -q 'max_conns_per_host' /etc/caddy/Caddyfile || sudo sed -i '/tls_server_name /a\			max_conns_per_host 6' /etc/caddy/Caddyfile
->   grep -q 'keepalive_idle_conns_per_host' /etc/caddy/Caddyfile || sudo sed -i '/max_conns_per_host 6/a\			keepalive_idle_conns_per_host 6' /etc/caddy/Caddyfile
->   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl restart caddy
->   ```
->
->   Run `deploy/caddy_front.sh sync` (after renewing the certificate) or `setup` again before you update, and the
->   limit is written out again: add it once more.
-> - **`git pull` stopped with "untracked working tree files would be overwritten by merge:
->   platform/deploy/looking-glass-unusual.timer":** run `git pull` again. The update of 30 November 2026 no longer
->   ships that file, so the pull goes through. The timer kept running all the while. If the pull names that file as
->   a local change instead (you ran `deploy/unusual_timer.sh install` after the update of 28 November), run
->   `git checkout -- deploy/looking-glass-unusual.timer` in the platform folder, then `git pull`.
-> - **`sudo deploy/caddy_front.sh adopt` answers with nothing at all:** your platform's `.env` has no `LG_SERVICE` line
->   (installations made before the installer wrote it), and adopt took a helper job for the web service. Add the line,
->   as Looking Glass's user in the platform folder, then run adopt again:
->   `grep -q '^LG_SERVICE=' .env || echo 'LG_SERVICE=looking-glass' >> .env` (your service's name, if you changed it).
+Something stopped working after an update? Every known problem and its fix is in
+[TROUBLESHOOTING.md, Install and update](TROUBLESHOOTING.md#install-and-update).
 
 ### Updating from Settings
 
@@ -741,8 +776,31 @@ manage/backup.sh
 git pull
 deploy/update_libraries.sh            # the libraries from requirements.lock only (and the pipeline's beside it)
 deploy/reload.sh                     # or: sudo systemctl restart looking-glass
-security_testing/security_retest.py && tests/run_all_checks.sh
+deploy/service_unit.py install --all # only when the update says a unit file is out of date (asks once for sudo)
+deploy/service_unit.py health        # every Looking Glass unit should say ok
+LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py && tools/envcheck.sh   # never the full test suite on a live server
 ```
+
+`security_testing/security_retest.py` is the security self-test: it creates and removes its own self-test accounts,
+signs in and out, and writes audit entries; it changes none of your data. It refuses to run without
+`LG_LIVE_RETEST=1`, so no stray run or other tool can start it by accident. `tools/envcheck.sh` reads only.
+
+**The unit files.** An update cannot copy Looking Glass's systemd unit files into the system (that needs your sudo
+password), so when a release changes them, the update ends by naming each one that is out of date (the web service,
+the unusual-activity and connectors workers with their timers, the update helper with its path unit). The bell and
+**Settings → Service files** name them too. Then run, in the platform folder as the installation's user:
+
+```bash
+deploy/service_unit.py install --all --dry-run   # shows every change, writes nothing
+deploy/service_unit.py install --all             # shows them again, asks once, then one sudo for every unit
+deploy/service_unit.py health                    # ok for each unit; ERROR names what to do
+```
+
+`install --all` keeps the old files in `backups/service-<time>/`, reloads systemd, restarts the web service when its
+file changed and the timers and the path unit that changed. A worker's own service file is used at its next run; the
+update helper is never started by it. `deploy/service_unit.py check --all` only compares and changes nothing. If
+`health` says a unit was "skipped due to exec condition", see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#skipped-due-to-exec-condition).
 `deploy/update_libraries.sh` checks the computer, builds new environments beside the running ones from the locks, runs
 `tests/check_libraries.py`, and leaves an environment alone when its lock did not change. If it stops, nothing was
 changed: see [When a library file does not match](#when-a-library-file-does-not-match).
@@ -765,6 +823,55 @@ folders are never touched. Your own scripts in the code folders are never moved,
 shipped can be moved. To keep former Looking Glass files where they are as well, run the update with `LG_KEEP_STALE=1`:
 it lists what would move and leaves everything in place. If the release's list is missing or looks wrong, nothing is
 moved and the update says why.
+
+> **This release: security and reliability improvements.** After updating (Settings → Update, the guided installer,
+> or the steps above), do these once:
+>
+> 1. **Install the service files again**, in the platform folder as the installation's user:
+>
+>    ```bash
+>    deploy/service_unit.py install --all --dry-run   # shows every change, writes nothing
+>    deploy/service_unit.py install --all             # asks once for sudo
+>    deploy/service_unit.py health                    # ok for each unit
+>    ```
+>
+>    The units gain this release's protections: the start check, each service's sandbox self-check, a private folder
+>    for compiled Python, and the pipeline's secrets out of the update helper's reach. When `MONGO_TLS_CA_FILE` holds
+>    a private key, it also writes the copy holding only the certificates. `deploy/service_unit.py` refuses to run as
+>    root; its `--as-user` option is for the maintainer's test machines only, not a way to install or update
+>    ([TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md)).
+> 2. **Check the pipeline's setup:** `./check.sh` in the database folder (read only). After the update, the go-live
+>    check also runs its own short list of read-only checks against the live database by itself. The full test suite,
+>    `tests/run_admin_db_tests.sh` included, runs on a test system with made-up data only, never on a live server
+>    ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation)).
+> 3. **Enter each connector key once more.** A key stored on Settings → Connectors now works only for the address it
+>    was stored for: use **New key** on each target (Settings → Connectors). A key kept in `.env` as
+>    `LG_TARGET_<ID>_KEY` needs nothing.
+> 4. **Look at the bell for "definitions set aside".** A site definition whose name looks like an address, a host name,
+>    an e-mail address or a hardware address is no longer used or shown; rename it to the threat's own name or remove it
+>    ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-bell-says-n-definitions-set-aside)).
+> 5. **Tell the pipeline where the platform is** when it is not beside it as `../platform`: add
+>    `PLATFORM_DIR=<the platform folder>` to the pipeline's `.env` ([CONFIGURATION.md](CONFIGURATION.md#the-database-pipeline-from-the-platform)).
+> 6. **Confirm the next quarter's purge on the server**, if the purge is turned on (Settings → Quarterly): each
+>    quarter's purge now also waits for a person on the server. In the database folder, on the pipeline's account,
+>    `./confirm_purge.sh` shows the quarter due and whether it waits, and `./confirm_purge.sh <quarter>` (for example
+>    `./confirm_purge.sh 2026Q4`) confirms it once its report is VALID
+>    ([OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge)).
+>
+> Also in this release, nothing to do unless it names something:
+>
+> - **Every update first checks the MongoDB certificate rules** (a MongoDB on another computer). A rule that stops
+>   stops the update before it changes anything, and the message names the fix; warnings go on and appear in the bell
+>   ([TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate)).
+> - **Before anything is changed, the update checks the top of the platform's and the pipeline's folders** against the
+>   new release. If it names an entry, move it aside with the command given and update again.
+> - **Compiled Python files** left beside the code by earlier versions are moved to `backups/compiled-<time>/`.
+> - **The report feed is signed.** Check that `ssh -V` shows OpenSSH 8.1 or later (`ssh-keygen` checks the signature).
+>   Until the first signed feed is read, the release's own copy is used.
+> - **Numbers and status codes in report text are shown** as they are ([SECURITY.md](SECURITY.md#numbers-in-report-text)).
+> - **Maintainers only:** a working copy where releases are made names its own files that no release ships in
+>   `.maintainer_paths` (a plain file, not a link, not writable by group or others; one path and its reason per line).
+>   Installations need no such file.
 
 > **The sender check's quarantine, domain (TLD) reports and two admin lists (from this update).** Nothing to do when
 > updating:
@@ -925,7 +1032,7 @@ in the `platform` folder (it asks first and keeps your `sudo systemctl edit` add
 
 ## Checking a release's signature
 
-Every release tag and every commit on `main` is signed with the maintainer's SSH key. GitHub lists it as **Looking Glass
+Every release tag, and every commit on `main` since 12 November 2026, is signed with the maintainer's SSH key. GitHub lists it as **Looking Glass
 commit signing**, with this fingerprint:
 
 ```
@@ -987,21 +1094,4 @@ it. It shows what it will remove and what it keeps, and asks before it starts.
 
 ## Troubleshooting
 
-| Symptom | Cause / fix |
-|---|---|
-| `install.sh`: Python too old | Ubuntu 24.04 or later (Desktop or Server), or install a newer `python3` |
-| Service does not start | `journalctl -u looking-glass -n 50`; usually `.env` (MongoDB address or account) or a path in the service file |
-| After `git pull`, the service restarts every few seconds (`activating (auto-restart)`, exit status 3) | The libraries were not updated: `deploy/update_libraries.sh`, then `deploy/reload.sh` ([Updating](#updating)) |
-| Everyone is asked for passkeys; "Passkeys need the site's host name, not an IP address" | Settings → General → Sign-in check: Authenticator code; when nobody can sign in, `SIGNIN_CHECK=code` in `.env`, then `deploy/reload.sh`. For an internal network also `ACCESS_MODE=private` and `VIEWER_NETWORKS=internal` ([Updating](#updating)) |
-| The bell: "no Caddy in front" | `sudo deploy/caddy_front.sh adopt` in the platform folder ([B4c](#b4c-caddy-in-front-of-a-running-installation-security)) |
-| `cannot schedule new futures after interpreter shutdown` in the log | Written while the service stops or restarts (an update, a reload); nothing is lost. Check that it started again: `systemctl status looking-glass` |
-| Pages load but show no data | The database has no reports for the replay day yet: check the pipeline (`shadowserver status`), and `tools/diagnose_reports.py` |
-| "Unknown host name" (400) | The name in the address bar is not allowed: add it to `ALLOWED_HOSTS` (or `*` for any name) |
-| "Looking Glass is not available from your network" (403) | `ACCESS_MODE` is `local`, or the address is not in `VIEWER_NETWORKS` |
-| Sign-in page says the connection is not encrypted | Other computers must use HTTPS (A8 / B5) |
-| Authenticator: "illegal character" | Type the key without spaces |
-| Code always "wrong" | The phone's clock is off: turn on automatic time |
-| "Too many failed attempts" | Wait 15 minutes, or restart the service |
-| Signed out unexpectedly | Idle or maximum time reached, password changed, or the session was used from another address or browser |
-| Map blank | Check `MAPBOX_TOKEN` and the browser console; the map needs WebGL 2 (a browser from about 2021 on) |
-| Something is blocked by the browser | Set `CSP_REPORT_ONLY=1`, restart, look at the browser console, and set it back to 0 |
+Every known problem and its fix is on one page: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

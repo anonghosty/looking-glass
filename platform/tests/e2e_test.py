@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """End-to-end test of report arrivals and new collections on BOTH platforms and the intro page, against a running
 copy of the app. The real service, its data files and the real database are never written: the real database is
 only read (to copy the replay day's rows).
@@ -39,7 +39,9 @@ DBNAME = "lg_e2e"
 PORT = 5055
 BASE = f"http://127.0.0.1:{PORT}"
 ENV = dotenv_values(os.path.join(SRC, ".env"))
-client = MongoClient(host=ENV.get("MONGO_HOST", "localhost"), port=int(ENV.get("MONGO_PORT") or 27017),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = MongoClient(host=_DB[0], port=_DB[1],
                      username=ENV.get("MONGO_USER") or None, password=ENV.get("MONGO_PASSWORD") or None,
                      authSource=ENV.get("MONGO_AUTH_SOURCE") or "admin", serverSelectionTimeoutMS=8000)
 real = client[ENV.get("MONGO_DB") or "shadowserver"]
@@ -56,6 +58,7 @@ def ok(label, cond, info=""):
 
 import secrets  # noqa: E402
 COPY_KEY = secrets.token_hex(32)           # the copy's own automation key (never the real one)
+lgauth.own_service(BASE, COPY_KEY)         # the copy is asked once it accepts that key (lgauth.check_address)
 # what the copy leaves out: everything that names people or holds a secret (the real service's, not the copy's)
 _NO_COPY = {".venv", ".venvs", "__pycache__", "backups", "users.json", "sessions.json", "automation.key", "tls", "findings.json",
             "notifications.json", "notes.json", "peace_of_mind.json", "advisories", "acodes", "review_searches",
@@ -252,7 +255,7 @@ def check():
     ok("not loaded onto the map", not report(get("/api/clock"), "event4_e2e_partial"))
 
     print("\n7. New services collection, compatible (a Shadowserver report type not in the database yet)")
-    defs = json.load(open(os.path.join(SRC, "data", "service_reports.json"), encoding="utf-8"))
+    defs = json.load(open(os.path.join(SRC, "reference", "service_reports.json"), encoding="utf-8"))
     known = set(real.list_collection_names())
     cand = [k for k in defs if not k.startswith("_") and k.startswith("scan_") and k not in known]
     new_s = cand[0] if cand else "scan_e2e_new_service"

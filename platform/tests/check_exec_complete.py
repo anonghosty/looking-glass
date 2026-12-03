@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Nothing goes missing or misleads in the Executive report (the user, 2026-11-26: "every nook and cranny has to be
@@ -212,6 +212,20 @@ EXP.Doc.text = _text
 print("6-8. The ZIP of the Executive report (management.py)")
 from flask import Flask, g  # noqa: E402
 import management as M  # noqa: E402
+import re  # noqa: E402
+import hostmask  # noqa: E402
+
+# names management may see (management.kept_hidden): threat names the release ships (reference/), and the made-up
+# region and towns registered as confirmed places (tests/confirmed_places, as the geocoder would)
+SH = [n for n in sorted(hostmask.shipped_names()) if re.fullmatch(r"[a-z][a-z0-9_-]{3,30}", n)][:44]
+if len(SH) < 44:
+    ok("44 shipped threat names to count with", False, len(SH))
+    SH += [f"shipped-name-missing-{k}" for k in range(44 - len(SH))]
+INF, (CA, CB, CC, LONELY) = SH[:40], SH[40:44]
+TOWNS = [f"Town {chr(65 + j)}" for j in range(9)]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import confirmed_places  # noqa: E402
+confirmed_places.confirm(["Greater Accra"] + TOWNS)
 
 tmp = tempfile.mkdtemp(prefix="lg-exec-complete-")
 DAY = datetime(2026, 11, 17, tzinfo=timezone.utc)
@@ -226,10 +240,10 @@ def ev(i, inf, region="GREATER ACCRA", city=None, asn=64500):
 
 events = []
 for k in range(40):                                  # 40 infections, infection k on 41 - k devices
-    events += [ev(100000 + k * 100 + j, f"inf{k:02d}", city=f"City {j % 9}") for j in range(41 - k)]
-for i in range(2600):                                # 2,600 devices with "comboa + combob", one with "comboa + comboc"
-    events += [ev(i, "comboa"), ev(i, "combob")]
-events += [ev(5000, "comboa"), ev(5000, "comboc"), ev(6000, "lonely", asn=0)]
+    events += [ev(100000 + k * 100 + j, INF[k], city=TOWNS[j % 9]) for j in range(41 - k)]
+for i in range(2600):                                # 2,600 devices with "CA + CB", one with "CA + CC"
+    events += [ev(i, CA), ev(i, CB)]
+events += [ev(5000, CA), ev(5000, CC), ev(6000, LONELY, asn=0)]
 day = types.SimpleNamespace(start=DAY, events=events)
 
 
@@ -274,14 +288,14 @@ try:
     trend = list(csv.reader(io.StringIO(files.get("seven-day-trend.csv", ""))))
     blank = trend.index([]) if [] in trend else len(trend)
     names = [row[0] for row in trend[blank + 2:]]
-    want = {f"inf{k:02d}" for k in range(40)} | {"comboa", "combob", "comboc", "lonely"}
+    want = set(INF) | {CA, CB, CC, LONELY}
     ok("6. the seven-day-trend CSV: EVERY infection of the day (44), not the top 15", set(names) == want and len(names) == 44,
        f"{len(names)} rows: {names[:5]}")
-    ok("…each with today's devices (inf00 on 41)", any(row and row[0] == "inf00" and row[-1] == "41" for row in trend))
+    ok(f"…each with today's devices ({INF[0]} on 41)", any(row and row[0] == INF[0] and row[-1] == "41" for row in trend))
     combo = list(csv.reader(io.StringIO(files.get("infection-combinations.csv", ""))))
-    rare = next((row for row in combo if row and row[0] == "comboa + comboc"), None)
+    rare = next((row for row in combo if row and row[0] == " + ".join(sorted((CA, CC)))), None)
     ok("7. the combinations CSV: 1 device of 2,601 reads '<0.1%', never '0.0%'", rare is not None and rare[3] == "<0.1%", rare)
-    common = next((row for row in combo if row and row[0] == "comboa + combob"), None)
+    common = next((row for row in combo if row and row[0] == " + ".join(sorted((CA, CB)))), None)
     ok("…the biggest part of the whole reads '>99.9%', never '100.0%'", common is not None and common[3] == ">99.9%", common)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

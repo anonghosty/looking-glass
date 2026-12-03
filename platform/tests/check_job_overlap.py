@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The heavy scheduled jobs never overlap (r91; timing analysis, no load test: a CSIRT team is 10 to 15 people, the risk
@@ -350,11 +350,11 @@ else:
     rb = (re.search(r"\ndef run\(.*?\ndef ", qpsrc, re.S) or re.search(r"\ndef run\(.*", qpsrc, re.S)).group(0)
     ok("the pipeline's quarterly_purge.py: the deletes run inside quiet() (the platform's quarterly lock shared, the run lock)",
        0 < rb.find("with quiet(") < rb.find("delete_many(") and "fcntl.LOCK_SH" in qpsrc and 'PLATFORM_LOCK = ".lock"' in qpsrc
-       and 'RUN_LOCK = os.path.join(HERE, ".pipeline.lock")' in qpsrc, where)
+       and 'RUN_LOCK = os.path.join(HERE, "shared", ".pipeline.lock")' in qpsrc, where)
     ok("...and a purge that meets a report being made waits, and says so", "except Busy:" in rb and "outcome=\"waiting\"" in rb)
 if runsh is not None:
-    ok("the pipeline's run.sh: one run at a time, on .pipeline.lock opened read-only (flock -n), handed to the pipeline",
-       "exec 9<.pipeline.lock" in runsh and "flock -n 9" in runsh and "export LG_RUN_LOCK_FD=9" in runsh
+    ok("the pipeline's run.sh: one run at a time, on shared/.pipeline.lock opened read-only (flock -n), handed to the pipeline",
+       "exec 9<shared/.pipeline.lock" in runsh and "flock -n 9" in runsh and "export LG_RUN_LOCK_FD=9" in runsh
        and js.PIPELINE_LOCK == ".pipeline.lock")
 if pipesrc is not None:
     mi = re.search(r"\ndef main\(.*?\n(?=def )", pipesrc, re.S)

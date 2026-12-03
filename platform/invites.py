@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import reqjson
 import secrets
 import threading
 import time
@@ -169,7 +170,7 @@ def install(app, ctx):
         if request.method == "GET":
             return jsonify(open=[shaped(e) for e in sorted(inv.open_ones().values(), key=lambda e: e["at"])],
                            roles=link_roles(), hours=hours())
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         role = str(b.get("role") or "")
         if role in ctx["roles"]() and role not in link_roles():
             return jsonify(error="A sign-up link cannot give this role: administrators and auditors sign up on the sign-in "

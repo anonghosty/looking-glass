@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """External accounts (the user, 2026-11-21): exactly three things, all masked, and everything else refused on the server.
@@ -179,7 +179,7 @@ def platform_fixture(A):
             ref += " ".join(str(s.get("label", "")) for s in (r.get() or []))
         except Exception:                                   # noqa: BLE001 (no reports database here, as on GitHub)
             pass
-    p = os.path.join(PLAT, "data", "service_reports.json")
+    p = os.path.join(PLAT, "reference", "service_reports.json")
     ref += open(p, encoding="utf-8").read() if os.path.exists(p) else ""
     names = [n for n in names if not re.search(r"(?<![\w])" + re.escape(n) + r"(?![\w])", ref, re.I)]
     # the replay position, after the slow parts (the replay clock runs on): the made-up records end just before it
@@ -332,11 +332,20 @@ try:
                 wrong.append(f"{m} {path} -> {resp.status_code}")
     ok(f"all {tried} route/method pairs outside the allow-list are refused at the gate (403, the plain message)", not wrong and tried > 50, wrong[:12])
     resp = ext.get("/admin", headers={"User-Agent": UA})
-    ok("…a refused page is the no-access page (back to the overview)", resp.status_code == 403 and "/?intro=1" in resp.get_data(as_text=True))
+    ok("…a refused page is the no-access page (back to the overview)", resp.status_code == 403 and 'href="/"><span>Back to the overview' in resp.get_data(as_text=True))
     resp = ext.get("/api/me", headers={"User-Agent": UA})
     ok("…the account's own details still answer", resp.status_code == 200 and (resp.json or {}).get("perms") == ["view"])
     resp = ext.get("/api/svc/events?all=1", headers={"User-Agent": UA})
     ok("…a complete list (?all=1) on an allowed API is still refused (no export)", resp.status_code == 403)
+    # its own password (the maintainer, 2026-12-02: "Yes, allow it"): the external list lets the request reach the
+    # route, whose own checks then answer (own_password.py; tests/check_own_password.py tests the route itself)
+    resp = ext.post("/api/account/password", json={}, headers={"User-Agent": UA})
+    body = resp.get_data(as_text=True)
+    ok("…changing its own password reaches the route (not the external refusal); the route's own checks answer",
+       X.REFUSED not in body and resp.status_code in (400, 401, 403), f"{resp.status_code} {body[:160]}")
+    resp = ext.get("/account", headers={"User-Agent": UA})
+    ok("…and Your account (with the Password card) opens", resp.status_code == 200 and 'id="pwNew"' in resp.get_data(as_text=True),
+       resp.status_code)
     ana = client(ANA)
     resp = ana.get("/api/me", headers={"User-Agent": UA})
     ok("an analyst is not held by the external list", resp.status_code == 200 and X.REFUSED not in resp.get_data(as_text=True))

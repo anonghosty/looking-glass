@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every page, for every role, in a real browser (the user, 2026-11-18: "tests always to be done"). Signs in as each
@@ -200,7 +200,13 @@ def sign_in(ctx, acc):
 
 
 def pages_of(pg):
-    pg.goto(urljoin(BASE, "/overview")); time.sleep(3)
+    # the page itself, not every file it loads from outside (Mapbox, deck.gl, fonts): "load" waited for those and timed
+    # the row out at 30 s on a machine where outside hosts are slow (2 Dec); the same wait as the per-page checks (:561)
+    # and the sweep; an answer that is not the page fails the row
+    r = pg.goto(urljoin(BASE, "/overview"), wait_until="domcontentloaded", timeout=120000)
+    if r is None or r.status >= 400:
+        raise RuntimeError(f"/overview answered {r.status if r else 'nothing'}")
+    time.sleep(3)
     hrefs = pg.eval_on_selector_all("a[href]", "as => as.map(a => a.getAttribute('href'))")
     out = ["/overview", "/"]                              # the map page is the home page: not always among the links
     for h in hrefs:
@@ -306,7 +312,7 @@ LOADER_LINKS = r"""() => {
 # offered twice is a problem. A deep link to another part (another #fragment or ?query) is another destination; two
 # parts of one item (a table row's number and title, a card) are one offer.
 NAV_ONCE = r"""() => {
-  const JS = { btnOverview: '/?intro=1', btnExplore: '/', btnSettings: '/settings?for=comms' };
+  const JS = { btnOverview: '/', btnExplore: '/network-communications', btnSettings: '/settings?for=comms' };
   const vis = (n) => { if (n.closest('[hidden],[inert]')) return false;
     if (n.checkVisibility && !n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     const r = n.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
@@ -356,9 +362,9 @@ def loader_links(pg):
 # made-up names of the test system's data) or a host name of the records (LG_BROWSER_NAMES too). Masked host labels
 # ("Host 3f9a…") and network aliases are what is expected. Then every route outside the allow-list
 # (external_access.py) is asked for and must be refused (403, or a redirect away from it).
-EXT_PAGES = ("/?intro=1", "/", "/services", "/intelligence")
+EXT_PAGES = ("/", "/network-communications", "/publicly-accessible-services", "/intelligence")
 EXT_REFERENCE = ("/api/infections", "/api/report_glossary", "/api/svc/glossary")   # write-ups: names only, no generic scan
-# an address, not a version ("openresty/1.9.3.1", "v1.2.3.4") or a clock time ("12:41:40"): an IPv4 address is not
+# an address, not a version ("openresty/1.9.3.1", "v10.4.0.12") or a clock time ("12:41:40"): an IPv4 address is not
 # glued to a letter, digit, dot, slash or dash; an IPv6 address has "::" or at least five groups (r90 staging found both)
 EXT_IP = r"(?<![\w./-])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"
 EXT_IP6 = r"(?<![\w:])(?:(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?)(?![\w:])"
@@ -370,7 +376,7 @@ def external_names():
     names = []
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     # the names of the system under test (LG_BROWSER_REGISTRY: its data/asns.json, copied from the test system), never
-    # this computer's own registry: r90 staging matched a device vendor on lg-test against a name in another registry
+    # this computer's own registry: r90 staging matched a device vendor on a test system against a name in another registry
     reg_path = os.environ.get("LG_BROWSER_REGISTRY") or os.path.join(here, "data", "asns.json")
     try:
         reg = json.load(open(reg_path, encoding="utf-8")).get("asns", {})
@@ -382,7 +388,7 @@ def external_names():
         names += [str(x) for x in json.load(open(extra, encoding="utf-8"))]
     # a name that is also a report's own name ("Microsoft Sinkhole HTTP") is the report, not a network
     try:
-        ref = open(os.path.join(here, "data", "service_reports.json"), encoding="utf-8").read()
+        ref = open(os.path.join(here, "reference", "service_reports.json"), encoding="utf-8").read()
     except OSError:
         ref = ""
     return sorted({n for n in names if len(n) >= 6 and not _re.search(r"(?<![\w])" + _re.escape(n) + r"(?![\w])", ref + " Microsoft", _re.I)})

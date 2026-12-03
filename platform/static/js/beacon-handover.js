@@ -83,6 +83,8 @@
         if (!r.ok) throw new Error(d.error || r.status);
       } catch (e) { s.replaceChildren(el("h3", null, "Decoded beacons"), el("p", "fd-msg", `Could not load them: ${window.LGLoader.errorText(e)}`)); return; }
       s.replaceChildren(el("h3", null, "Decoded beacons"), el("p", "bh-said", d.said));
+      // request lines not decoded this time (the decoding budget was spent): said, counted again on a later look
+      if (d.skipped_note) s.append(el("p", "fd-msg", d.skipped_note));
       if (d.selection.length) {
         const chips = el("div", "bh-chips");
         for (const x of d.selection) { const c = el("span", "bh-chip"); c.append(el("small", null, x.label), el("b", null, x.value)); chips.append(c); }

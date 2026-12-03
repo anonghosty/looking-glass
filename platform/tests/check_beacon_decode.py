@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The beacon decoder (beacon_decode.py) and who sees what of a decoded beacon.
@@ -228,7 +228,10 @@ class _Asns:
 
 ev = {"src_ip": "192.0.2.10", "dst_ip": "198.51.100.7", "http_url": line(blob), "http_host": "c2.example", "infection": "android.badbox2"}
 me = privacy.mask_event(ev, _Asns())
-ok("the masked event (demo, external role) carries no blob", blob not in json.dumps(me) and "<clogin beacon>" in me["http_url"])
+# (free text goes to researchers only, masked; every other masked viewer gets "hidden": privacy.free_text)
+mr = privacy.mask_event(ev, _Asns(), viewer={"perms": {"definitions"}, "role": "researcher"})
+ok("the masked event (demo, external role) carries no blob", blob not in json.dumps(me) and me["http_url"] == "hidden"
+   and blob not in json.dumps(mr) and "<clogin beacon>" in mr["http_url"])
 
 print("4. Intel gathered and Looking Glass asks")
 from flask import Flask, g  # noqa: E402

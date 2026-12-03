@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The guided installer's questions (install.sh; the user, 2026-11-19), on its own functions in a scratch folder: nothing
 is installed, no package or service is touched.
 1. Back: every question can go back to the one before (text mode: "<"); the answers before it are kept, in order;
@@ -130,6 +130,11 @@ if APT:
     ok("…when nothing holds the package manager, it goes on at once", "rc=0" in r.stdout, r.stdout + r.stderr)
 else:
     ok("database/apt_wait.sh is next to this platform (the installer sources it)", False)
+
+# the NVD API key (the maintainer, 2026-12-02): an optional step after Malpedia, checked with NVD, written to platform/.env
+ok("the installer asks for the optional NVD API key, checks it with NVD and writes it to platform/.env",
+   "check_nvd()" in src and "ask_secret NVD_API_KEY" in src and '"NVD_API_KEY=${NVD_API_KEY:-}"' in src
+   and "nvd.nist.gov/developers/request-an-api-key" in src and src.index("ask_secret MALPEDIA_TOKEN") < src.index("ask_secret NVD_API_KEY"))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

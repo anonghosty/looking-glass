@@ -73,7 +73,7 @@ button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset
 @media (max-width: 900px) { .au-ev-grid { grid-template-columns: 1fr; } }
 .au-ev-grid .au-card { margin: 0; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .au-ev-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.au-vf { margin: 0; font-weight: 600; } .au-vf.ok { color: #46c08a; } .au-vf.bad { color: #ff7a7f; }
+.au-vf { margin: 0; font-weight: 600; } .au-vf.ok { color: #46c08a; } .au-vf.bad { color: #ff7a7f; } .au-vf.warn { color: #ffcf7a; }
 .au-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 8px 0 0; font-size: 12.5px; }
 .au-dl dt { color: var(--muted); } .au-dl dd { margin: 0; overflow-wrap: anywhere; }
 .au-ev-done { font-size: 12.5px; padding: 10px 12px; border: 1px solid rgba(48, 164, 108, .35); border-radius: 9px; background: rgba(48, 164, 108, .07); width: 100%; box-sizing: border-box; }

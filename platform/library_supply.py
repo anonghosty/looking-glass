@@ -35,7 +35,7 @@ def report_dirs(base_dir):
     except Exception:                    # noqa: BLE001  (no pipeline here)
         pdir = None
     if pdir:
-        out.append(str(pdir))
+        out.append(str(pipeline_link.report_dir(pdir)))      # shared/ (the pipeline copies its report there), else the folder
     return list(dict.fromkeys(os.path.abspath(d) for d in out))
 
 

@@ -325,7 +325,7 @@ section argues that secure design principles were applied and that common implem
 | A04 Insecure design | This threat model, kept true with every release (section 8), and outside reviews |
 | A05 Security misconfiguration | A hardened service unit, security headers, plain error pages, error answers that show only messages written for the reader, and an installer that refuses to open the service to the whole internet without HTTPS |
 | A06 Vulnerable and outdated components | Python and browser libraries pinned with hashes, `pip-audit` on every push, an SBOM with every release |
-| A07 Identification and authentication failures | A second factor for every account, passkeys on public installations, a fresh check before high-value actions, lockouts, sessions bound to their browser |
+| A07 Identification and authentication failures | A second factor for every account, passkeys on public installations, a fresh check before high-value actions, lockouts, sessions bound to their browser and address; device-bound sessions (DBSC) where the browser keeps a key in its security chip, so a copied session cookie is refused even from the same network |
 | A08 Software and data integrity failures | Signed commits and tags, CI actions pinned to a commit, DKIM-checked report e-mails; a release holds exactly the files it lists, never a service unit or other file an installation writes for itself (a check refuses one) |
 | A09 Security logging and monitoring failures | A hash-chained audit log and the administrators' bell |
 | A10 Server-side request forgery | Looking Glass contacts a fixed list of services, plus the OpenCTI or MISP an administrator sets up as a connector (HTTPS, certificate checked, never this computer or a metadata address, no redirects), and follows only Shadowserver's download links; a guard in CI fails any check that tries to reach anywhere else |
@@ -338,7 +338,7 @@ Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite run b
   with its control, in the same release.
 - A risk that is fixed moves from section 6 to section 5. A new one is added to section 6 before the release, not
   after.
-- The installation check (`platform/security_testing/security_retest.py` and `platform/tests/run_all_checks.sh`)
-  must pass before a release.
+- The security check (`platform/security_testing/security_retest.py`) and the test suite
+  (`platform/tests/run_all_checks.sh`, on a test system with made-up data) must pass before a release.
 - After every release, this page and Security are checked against the release's CHANGELOG, in the repository and on
   the documentation site (built from these same files).

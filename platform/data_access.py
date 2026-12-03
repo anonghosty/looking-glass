@@ -23,6 +23,7 @@ import threading
 import time
 
 import ip_find
+import reqjson
 
 REPEAT_WINDOW = 600
 # path -> (event, what it shows): GET requests answered 200 are logged
@@ -59,6 +60,70 @@ _TAIL = re.compile(r"[0-9A-Fa-f:.]+$")
 
 
 SEEN_MAX = 20000       # the views remembered for REPEAT_WINDOW; past it the oldest are forgotten first
+# Parameters that carry a host name, a domain, an e-mail address or an organisation (network) name: their values are
+# recorded as a keyed fingerprint ("name 3f9a2c41b07e"), never as typed, so the audit log names no host and no
+# organisation. An administrator matches an entry with name_print() of the name they look for.
+NAME_KEYS = re.compile(r"(?i)(^|_)(network|net|org|organi[sz]ation|owner|provider|isp|as_?name|asn_name|company|customer|"
+                       r"constituent|host|hostname|host_name|domain|fqdn|sni|rdns|ptr|server|http_host|cn|subject|issuer|"
+                       r"e?mail|sender|recipient|contact|url|uri|referer|whois)s?($|_)")
+# a host name or domain inside any value (labels joined by dots, ending in a letter top-level label), and e-mail
+_DNS_NAME = re.compile(r"(?i)(?<![\w.-])(?:[\w-]+@)?(?:[a-z0-9_](?:[a-z0-9_-]{0,62})\.)+(?:xn--[a-z0-9-]{1,59}|[a-z]{2,63})\.?(?![\w-])")
+_EMAIL = re.compile(r"(?i)[^\s@,;]{1,64}@[^\s@,;]{1,255}")
+
+
+def name_print(name):
+    """A short keyed fingerprint of a host, domain, e-mail or organisation name: the first 12 hex of an HMAC-SHA256
+    of its lower-cased, trimmed form under the server's host-reference secret (REF_SECRET: privacy._ID_SECRET)."""
+    import hashlib
+    import hmac
+    import privacy
+    v = str(name or "").strip().lower().rstrip(".")
+    return hmac.new(privacy._ID_SECRET, f"audit-name:{v}".encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def _names_out(key, v):
+    """v with every host, domain, e-mail and organisation name as its fingerprint (host references stay as they are)."""
+    if NAME_KEYS.search(key or "") and v and not re.fullmatch(r"(host \S+[ ,]*)+", v):
+        return f"name {name_print(v)}"
+    v = _EMAIL.sub(lambda m: f"name {name_print(m.group(0))}", v)
+    return _DNS_NAME.sub(_dns_print, v)
+
+
+# file names are not host names: "report.pdf" stays as it is
+FILE_EXT = frozenset(("pdf", "zip", "csv", "json", "jsonl", "txt", "html", "htm", "xlsx", "xls", "docx", "doc", "png",
+                      "jpg", "jpeg", "svg", "gz", "tgz", "sig", "md", "log", "xml", "eml", "asc", "pem"))
+
+
+def _dns_print(m):
+    s = m.group(0)
+    if s.rstrip(".").rsplit(".", 1)[-1].lower() in FILE_EXT:
+        return s
+    return f"name {name_print(s)}"
+
+
+# a phone number: an international form (+ and the digits) or a national one (a leading 0 or an area code in
+# brackets), at least 9 digits, with spaces, dots, dashes or brackets between them. Never part of a longer word or
+# code: a finding (#12), a report or advisory code (ADV-2026-004, LG-C-...), a CVE, a serial or a date stays.
+_PHONE = re.compile(r"(?<![\w#/.:-])(?:\+\d|\(0?\d{1,5}\)|0\d)[\d ().-]{5,24}\d(?![\w.:-]*\w)")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _phone_print(m):
+    s = m.group(0)
+    if sum(c.isdigit() for c in s) < 9 or _DATE.search(s):
+        return s
+    return f"name {name_print(re.sub(r'[^0-9+]', '', s))}"
+
+
+def names_masked(text):
+    """Free audit text (a detail or a target) with every address, e-mail address, phone number and host or domain
+    name as its keyed fingerprint ("name <12 hex>", name_print); every other word (a network's name, a report type, a
+    file name, a finding or advisory code, a date) stays."""
+    if not isinstance(text, str) or not text:
+        return text
+    t = _PHONE.sub(_phone_print, text)
+    t = ip_find.sub(t, lambda ip: f"name {name_print(ip)}")
+    return _names_out("", t)
 
 
 def _cut(v, n):
@@ -89,8 +154,14 @@ class DataAccessLog:
             for v in [str(x) for x in vals if x][:10]:
                 # cut once, BEFORE the address finder reads it (a long value costs nothing), so the count of kept
                 # characters is of what was sent; the addresses in what is kept become host references
+                whole = v[:SHOWN_MAX * 5]
                 v = ip_find.sub(_cut(v, SHOWN_MAX), lambda ip: f"host {self.host_ref(ip)}")
                 name = ip_find.sub(_cut(k, 30), lambda ip: "host")
+                name = _EMAIL.sub("name", _DNS_NAME.sub("name", name))       # a name typed as a parameter name
+                if NAME_KEYS.search(k or "") and not re.fullmatch(r"(host \S+[ ,]*)+", v):
+                    v = f"name {name_print(whole)}"     # the whole value (up to 300 characters), not the cut one
+                else:
+                    v = _names_out("", v)
                 parts.append(f"{name}={v}")
         sel = ", ".join(parts)
         return (_cut(sel, 400) if sel else "") or "the whole selection"
@@ -145,7 +216,7 @@ def register(app, audit_add, user_of, host_ref):
                 # a view sent in the request body, so its addresses and searches stay out of URLs and the access log
                 # (2026-11-14): logged from the body, the same way
                 from werkzeug.datastructures import MultiDict
-                b = request.get_json(silent=True) or {}
+                b = reqjson.obj()
                 pairs = [(k, str(v)) for k, v in b.items() if k != "filters" and not isinstance(v, (dict, list)) and v not in (None, "")]
                 for k, vs in (b.get("filters") or {}).items() if isinstance(b.get("filters"), dict) else []:
                     pairs += [(str(k), str(v)) for v in (vs if isinstance(vs, list) else [vs])]

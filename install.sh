@@ -19,12 +19,37 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DB_DIR="$ROOT/database"
 PF_DIR="$ROOT/platform"
+# LG_PYX / LG_PYX_OTHER: the folder for compiled Python of a python -I run (platform/deploy/pycache.sh)
+if [ -f "$PF_DIR/deploy/pycache.sh" ]; then . "$PF_DIR/deploy/pycache.sh"
+else LG_PYX=pycache_prefix=/dev/null/looking-glass-no-pycache; LG_PYX_OTHER=$LG_PYX; fi
 VERSION="1.0"
 TITLE="Looking Glass installer $VERSION"
 mkdir -p "$ROOT/install-logs"; chmod 700 "$ROOT/install-logs"
 if [ -n "${LG_BACK_LOG:-}" ] && [ -f "$LG_BACK_LOG" ]; then LOG="$LG_BACK_LOG"     # Back: the same log goes on
 else LOG="$ROOT/install-logs/install-$(date +%Y%m%d-%H%M%S).log"; : > "$LOG"; fi
 chmod 600 "$LOG"; unset LG_BACK_LOG
+# before anything is changed: what the start check would refuse in the code folders (a symbolic link, or an entry at
+# the top that this release does not ship and Python would import: platform/deploy/verify_install.py --links-only,
+# stale_files.start_refusals). Each is named with the command that moves it aside, and the installer stops, so no
+# installation is left with a service that does not start.
+if [ -f "$PF_DIR/deploy/verify_install.py" ]; then
+  for _part in platform database; do
+    _dir="$PF_DIR"; [ "$_part" = database ] && _dir="$DB_DIR"
+    [ -d "$_dir" ] || continue
+    _rc=0; _why="$(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/verify_install.py" --links-only --folder "$_dir" --part "$_part" 2>&1)" || _rc=$?
+    if [ "$_rc" = 4 ]; then
+      printf '%s\n' "$_why" | tee -a "$LOG"
+      echo "Not installed: Looking Glass would not start with the entries above in $_dir. Nothing was changed. Move each aside with the command given, then run ./install.sh again."
+      exit 4
+    fi
+  done
+fi
+# copies of .env an earlier installer or tool left beside .env (.env.before-*: they can hold the database
+# administrator account) move once into env_backups/ (folder 700, files 600) in each folder, out of the web
+# service's reach; never deleted, each move written to the log (platform/deploy/env_backups.py)
+if [ -f "$PF_DIR/deploy/env_backups.py" ]; then
+  python3 "$PF_DIR/deploy/env_backups.py" --record "$PF_DIR/data/env_backups_moved.json" "$DB_DIR" "$PF_DIR" >> "$LOG" 2>&1 || echo "copies of .env not moved into env_backups/" >> "$LOG"
+fi
 
 # ---------------------------------------------------------------------------------------------------------- options
 UI=auto; ANSWERS=""; ASSUME_YES=0; NO_ANIM=0
@@ -612,10 +637,18 @@ log "installer $VERSION on ${PRETTY_NAME:-?}, WSL=$IS_WSL, user $(id -un), folde
 # ======================================================================================================================
 # 0b. Requirements: checked and installed before the windows open
 # ======================================================================================================================
-REQ_PKGS=(python3 python3-venv python3-pip curl openssl ca-certificates gnupg cron iso-codes util-linux whiptail iproute2 fonts-dejavu-core)
+REQ_PKGS=(python3 python3-venv python3-pip curl openssl ca-certificates gnupg cron iso-codes util-linux whiptail iproute2 fonts-dejavu-core openssh-client)
 REQ_WHY=("Python 3" "Python environments (venv)" "Python packages (pip)" "downloads (curl)" "certificates (OpenSSL)"
          "trusted certificates" "MongoDB's signing key (gnupg)" "scheduled runs (cron)" "country names (iso-codes)"
-         "locking (util-linux)" "the installer's windows (whiptail)" "port checks (iproute2)" "report fonts (DejaVu)")
+         "locking (util-linux)" "the installer's windows (whiptail)" "port checks (iproute2)" "report fonts (DejaVu)"
+         "signature checks (OpenSSH)")
+# the signed report feed and signed releases are checked with ssh-keygen -Y verify: OpenSSH 8.1 or later
+openssh_ok() {  # prints the version; 0 when /usr/bin/ssh-keygen is there and OpenSSH is 8.1 or later
+  local v; v=$(timeout 10 /usr/bin/ssh -V 2>&1 | grep -oE 'OpenSSH_[0-9]+\.[0-9]+' | head -n1 | cut -d_ -f2)
+  printf '%s' "${v:-none}"
+  [ -x /usr/bin/ssh-keygen ] && [ -n "$v" ] || return 1
+  [ "${v%%.*}" -gt 8 ] || { [ "${v%%.*}" -eq 8 ] && [ "${v#*.}" -ge 1 ]; }
+}
 pkg_ok() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 row() {  # MARK LABEL VALUE: a long value wraps at the terminal's width, under the value column (never a stray line)
   local w line first=1
@@ -641,6 +674,10 @@ requirements() {  # prints the checklist; sets MISSING
     if python3 "$SAFE_LIBS" check-machine >/dev/null 2>&1; then row "$OKM" "Python and processor" "Python $pv on $(uname -m) (3.12-3.14, x86_64 or aarch64)"
     else row "$NOM" "Python and processor" "Python $pv on $(uname -m): Looking Glass needs Python 3.12, 3.13 or 3.14 on x86_64 or aarch64 (Ubuntu 24.04 or later)"; PY_OLD=1; fi
   fi
+  if pkg_ok openssh-client; then
+    local sv; if sv=$(openssh_ok); then row "$OKM" "OpenSSH version" "$sv (8.1 or later)"
+    else row "$NOM" "OpenSSH version" "OpenSSH $sv: Looking Glass needs OpenSSH 8.1 or later (ssh-keygen) to check signed report feeds and releases"; fi
+  fi
   detect_mongo
   if [ "$MDB_INSTALLED" = 1 ]; then
     row "$OKM" "MongoDB" "$MDB_VERSION installed, $([ "$MDB_ACTIVE" = 1 ] && echo "running on port $MDB_PORT" || echo "NOT running (port $MDB_PORT)")$([ "$MDB_AUTH" = 1 ] && echo ', login required' || echo ', NO login required')$([ "$MDB_MANAGED" = 1 ] && echo ' (set up by Looking Glass)')"
@@ -651,11 +688,18 @@ requirements() {  # prints the checklist; sets MISSING
   fi
   local free; free=$(df -Pk "$ROOT" | awk 'NR==2 {print int($4/1048576)}')
   if [ "$free" -ge 5 ]; then row "$OKM" "Free disk space" "${free} GB"; else row "$WRN" "Free disk space" "${free} GB (5 GB or more recommended)"; fi
-  local mem; mem=$(awk '/MemTotal/ {print int($2/1048576 + 0.5)}' /proc/meminfo)
-  if [ "$mem" -ge 4 ]; then row "$OKM" "Memory" "${mem} GB"; else row "$WRN" "Memory" "${mem} GB (4 GB or more recommended)"; fi
+  mem_row /proc/meminfo
+
   if curl -fsS --max-time 10 -o /dev/null https://pypi.org/simple/ 2>/dev/null \
      || timeout 10 bash -c '</dev/tcp/pypi.org/443' 2>/dev/null; then row "$OKM" "Internet" "reachable"
   else row "$NOM" "Internet" "pypi.org not reachable: the installer needs internet access (proxy? DNS?)"; NO_NET=1; fi
+  return 0
+}
+# memory: a warning only, never a refusal (existing installations and updates on a smaller server go on as before)
+mem_row() {  # $1: a meminfo file
+  local mem; mem=$(awk '/MemTotal/ {print int($2/1048576 + 0.5)}' "$1")
+  if [ "${mem:-0}" -ge 6 ]; then row "$OKM" "Memory" "${mem} GB"
+  else row "$WRN" "Memory" "${mem:-?} GB: 6 GB or more recommended (about 50,000 records a day need about 2.4 GB for Looking Glass, 1 GB for MongoDB and 1 GB for Ubuntu). The installation goes on; on a small server pages may be slower or the service may restart when memory runs out. To use less, lower MGMT_PAST_RECORDS in .env (see How much memory in docs/INSTALLATION.md)"; fi
   return 0
 }
 # MongoDB already here? (installed service, its port, login, who set it up; or a MongoDB answering on a usual port)
@@ -699,6 +743,8 @@ if [ ${#MISSING[@]} -gt 0 ]; then
   requirements
   [ ${#MISSING[@]} -eq 0 ] || fail "These packages could not be installed: ${MISSING[*]} (see the log)."
 fi
+# OpenSSH missing or older than 8.1: stop with a plain message (signed feeds and releases could not be checked)
+openssh_ok >/dev/null || fail "OpenSSH 8.1 or later is needed (ssh-keygen checks the signed report feed and releases); this computer has OpenSSH $(openssh_ok || true). Install or upgrade it (sudo apt install openssh-client), then run ./install.sh again."
 
 CHK="$ROOT/.installer-venv/bin/python"
 printf '%sPreparing the answer checks%s (MongoDB, HTTP and signing libraries, in %s)\n' "$B" "$R" ".installer-venv"
@@ -826,11 +872,26 @@ except Exception as e:
     print(f"Could not reach Malpedia to check the token ({e.__class__.__name__})."); sys.exit(2)
 EOF
 }
+check_nvd() {   # the NVD API key (free, nvd.nist.gov): one small request with it
+  NK="$1" chk_py <<'EOF'
+import os, sys, urllib.error, urllib.request
+req = urllib.request.Request("https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1",
+                             headers={"apiKey": os.environ["NK"].strip(), "User-Agent": "looking-glass-installer"})
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        sys.exit(0 if r.status == 200 else 1)
+except urllib.error.HTTPError as e:
+    print("NVD does not accept this key (copy it again from the e-mail NVD sent)." if e.code in (401, 403, 404)
+          else f"NVD answered HTTP {e.code}."); sys.exit(1)
+except Exception as e:
+    print(f"Could not reach NVD to check the key ({e.__class__.__name__})."); sys.exit(2)
+EOF
+}
 check_mongo() {  # HOST PORT USER AUTHSOURCE DB NEED_USERADMIN(yes|no) NEED_WRITE(yes|no)   (password in MPW)
   # Prints what it found (version, login, the reports database) and returns 0; or the reason and returns 1.
   # exit 0: fine; 1: the reason; 3: it answers, but the database is not a Looking Glass reports database
-  MPW="$MONGO_ADMIN_PASSWORD" MTLS="${MONGO_TLS:-0}" MCA="${MONGO_TLS_CA_FILE:-}" MPLAIN="${MONGO_ALLOW_PLAINTEXT:-0}" \
-    MDBPATH="$PF_DIR:$DB_DIR" chk_py "$@" <<'EOF'
+  MPW="$MONGO_ADMIN_PASSWORD" MTLS="${MONGO_TLS:-0}" MCA="${MONGO_TLS_CA_FILE:-}" MCK="${MONGO_TLS_CERT_KEY_FILE:-}" \
+    MPLAIN="${MONGO_ALLOW_PLAINTEXT:-0}" MDBPATH="$PF_DIR:$DB_DIR" chk_py "$@" <<'EOF'
 import os, sys
 sys.path[:0] = [p for p in os.environ.get("MDBPATH", "").split(":") if p]
 import db_connect
@@ -839,7 +900,8 @@ from pymongo.errors import OperationFailure, PyMongoError
 host, port, user, src, db = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
 need_useradmin, need_write = sys.argv[6] == "yes", sys.argv[7] == "yes"
 env = {"MONGO_HOST": host, "MONGO_PORT": str(port), "MONGO_TLS": os.environ.get("MTLS", ""),
-       "MONGO_TLS_CA_FILE": os.environ.get("MCA", ""), "MONGO_ALLOW_PLAINTEXT": os.environ.get("MPLAIN", "")}
+       "MONGO_TLS_CA_FILE": os.environ.get("MCA", ""), "MONGO_TLS_CERT_KEY_FILE": os.environ.get("MCK", ""),
+       "MONGO_ALLOW_PLAINTEXT": os.environ.get("MPLAIN", "")}
 try:
     base = db_connect.kwargs(env.get)
 except db_connect.Refused as e:
@@ -848,7 +910,7 @@ kw = dict(base, serverSelectionTimeoutMS=8000)
 if user:
     if not os.environ.get("MPW"):
         print(f"No password was given for the MongoDB account {user} (the first installation kept it in "
-              "/etc/looking-glass/mongo-admin.env: sudo cat it; or in database/.env.before-pipeline-account or database/.env)."); sys.exit(1)
+              "/etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env)."); sys.exit(1)
     kw.update(username=user, password=os.environ["MPW"], authSource=src)
 try:
     c = MongoClient(**kw)
@@ -1009,7 +1071,7 @@ COMPONENTS="$REPLY"; WANT_DB=0; WANT_PF=0
 #          one here was set up by Looking Glass before: a re-install keeps its port)
 # existing a MongoDB already on this computer (installed by someone else, or in Docker): used as it is, never reconfigured
 # remote   an internal MongoDB on another server of this network (loopback or private address only, never public)
-MONGO_BIND=127.0.0.1; READONLY=yes; MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_ALLOW_PLAINTEXT=0; SWITCH_LOCAL=0
+MONGO_BIND=127.0.0.1; READONLY=yes; MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_TLS_CERT_KEY_FILE=""; MONGO_ALLOW_PLAINTEXT=0; SWITCH_LOCAL=0
 if [ $WANT_DB = 1 ]; then
   if [ "$MDB_INSTALLED" = 1 ] && [ "$MDB_MANAGED" = 1 ]; then
     ask_menu MONGO_MODE "MongoDB" "MongoDB $MDB_VERSION is installed here, set up by Looking Glass before (port $MDB_PORT).
@@ -1047,11 +1109,12 @@ mongo_local_questions() {
   if [ "$MDB_MANAGED" = 1 ]; then
     MONGO_PORT="$MDB_PORT"; passed "Re-install: MongoDB keeps port $MONGO_PORT and its data."
     # Where the first installation left the administrator account: database/.env, or, once the pipeline got its own
-    # account (create_pipeline_db_user.py), database/.env.before-pipeline-account. The pipeline's own account is never
-    # taken for the administrator: it cannot create the platform's read-only account.
+    # account (create_pipeline_db_user.py), database/env_backups/.env.before-pipeline-account. The pipeline's own
+    # account is never taken for the administrator: it cannot create the platform's read-only account.
     # First choice: /etc/looking-glass/mongo-admin.env (root only, store_mongo_admin.sh), read with sudo into a private
     # temporary file that is removed again right away.
-    ADMIN_ENV="$DB_DIR/.env"; [ -f "$DB_DIR/.env.before-pipeline-account" ] && ADMIN_ENV="$DB_DIR/.env.before-pipeline-account"
+    ADMIN_ENV="$DB_DIR/.env"
+    [ -f "$DB_DIR/env_backups/.env.before-pipeline-account" ] && ADMIN_ENV="$DB_DIR/env_backups/.env.before-pipeline-account"
     ETC_TMP=""
     if sudo -n test -f /etc/looking-glass/mongo-admin.env 2>/dev/null; then
       ETC_TMP="$(umask 077; mktemp)"
@@ -1076,7 +1139,7 @@ mongo_local_questions() {
     fi
     unset why_old
     if [ -n "${ANS[MONGO_ADMIN_PASSWORD]:-}" ] || [ -z "$OLD_MPW" ]; then
-      ask_secret MONGO_ADMIN_PASSWORD "MongoDB administrator password" "Password of '$MONGO_ADMIN_USER' (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/.env.before-pipeline-account or database/.env):"
+      ask_secret MONGO_ADMIN_PASSWORD "MongoDB administrator password" "Password of '$MONGO_ADMIN_USER' (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env):"
       MONGO_ADMIN_PASSWORD="$REPLY"
     else
       MONGO_ADMIN_PASSWORD="$OLD_MPW"; log "MongoDB password: taken from $ADMIN_FROM"
@@ -1114,7 +1177,7 @@ matching, and says how to fix it."
       after_failure MONGO_ADMIN_USER "MongoDB" "$reason" MONGO_ADMIN_USER MONGO_ADMIN_PASSWORD MONGO_AUTH_SOURCE || break
     done
     # never go on with an empty password: it would be written into both .env files and cut them off the database
-    [ -n "$MONGO_ADMIN_PASSWORD" ] || { echo "The MongoDB password of '$MONGO_ADMIN_USER' is needed for a re-install (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/.env.before-pipeline-account or database/.env)." >&2; exit 1; }
+    [ -n "$MONGO_ADMIN_PASSWORD" ] || { echo "The MongoDB password of '$MONGO_ADMIN_USER' is needed for a re-install (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env)." >&2; exit 1; }
   fi
 }
 if [ "$MONGO_MODE" = local ]; then
@@ -1147,8 +1210,11 @@ Strongly recommended: the account's password and every report cross your network
         MONGO_TLS=1; MONGO_ALLOW_PLAINTEXT=0
         ask_input MONGO_TLS_CA_FILE "TLS certificate authority" "Path to the CA certificate (PEM file) that signed the certificate of $MONGO_HOST.
 Leave it empty when that certificate is from a CA this computer already trusts." "" v_ca_file; MONGO_TLS_CA_FILE="$REPLY"
+        ask_input MONGO_TLS_CERT_KEY_FILE "TLS client certificate" "Only when the MongoDB on $MONGO_HOST asks for client certificates: the PEM file
+holding this computer's client certificate and its private key (mode 600, owned by $(id -un)).
+Leave it empty otherwise." "" v_ca_file; MONGO_TLS_CERT_KEY_FILE="$REPLY"
       else
-        MONGO_TLS=0; MONGO_TLS_CA_FILE=""
+        MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_TLS_CERT_KEY_FILE=""
         ask_yesno MONGO_PLAINTEXT "Without encryption" "Without TLS the password and every report cross the network readable by
 anyone on the way. Only on a link you trust (a direct cable or an isolated network between
 the two servers). Continue without encryption?" no
@@ -1171,6 +1237,20 @@ No: the platform uses '$MONGO_ADMIN_USER' as it is (it should be read-only)." ye
     # (set -e: a failed check must not end the installer, so its code is taken inside the if)
     if reason="$(check_mongo "$MONGO_HOST" "$MONGO_PORT" "$MONGO_ADMIN_USER" "$MONGO_AUTH_SOURCE" "$MONGO_DB" \
                  "$([ $WANT_PF = 1 ] && echo "$READONLY" || echo no)" "$([ $WANT_DB = 1 ] && echo yes || echo no)")"; then rc=0; else rc=$?; fi
+    if [ $rc = 0 ] && [ "$MONGO_MODE" = remote ]; then
+      # the certificate rules for a MongoDB on another computer (platform/deploy/mongo_tls_check.py; also before every
+      # update and in the daily check): a rule not met is refused here, with its fix
+      checking "the certificate rules of the MongoDB on $MONGO_HOST"
+      if tls_reason="$(MONGO_HOST="$MONGO_HOST" MONGO_PORT="$MONGO_PORT" MONGO_TLS="$MONGO_TLS" \
+                       MONGO_TLS_CA_FILE="$MONGO_TLS_CA_FILE" MONGO_TLS_CERT_KEY_FILE="${MONGO_TLS_CERT_KEY_FILE:-}" \
+                       MONGO_ALLOW_PLAINTEXT="$MONGO_ALLOW_PLAINTEXT" python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/mongo_tls_check.py" \
+                       --from-environ 2>&1)"; then
+        reason="$reason\n\n$tls_reason"
+      else
+        rc=1; reason="The MongoDB certificate rules are not met (docs: Installation, MongoDB on another computer):
+$tls_reason"
+      fi
+    fi
     if [ $rc = 0 ]; then passed "MongoDB login succeeded.\n\n$reason"; break; fi
     if [ $rc = 3 ]; then
       # it answers, but '$MONGO_DB' holds something else: a database of its own for Looking Glass there, or this computer.
@@ -1201,7 +1281,7 @@ the database pipeline creates its collections on the first load):" looking_glass
   done
 fi
 if [ "$SWITCH_LOCAL" = 1 ]; then          # chosen above: MongoDB and the pipeline on this computer instead
-  MONGO_MODE=local; WANT_DB=1; COMPONENTS=both; MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_ALLOW_PLAINTEXT=0; READONLY=yes
+  MONGO_MODE=local; WANT_DB=1; COMPONENTS=both; MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_TLS_CERT_KEY_FILE=""; MONGO_ALLOW_PLAINTEXT=0; READONLY=yes
   mongo_local_questions
 fi
 
@@ -1435,6 +1515,21 @@ The token is checked with Malpedia next."
     if reason="$(check_malpedia "$MALPEDIA_TOKEN")"; then passed "Malpedia accepted the token."; break; fi
     after_failure MALPEDIA_TOKEN "Malpedia token" "$reason" MALPEDIA_TOKEN || break
   done
+  msg "NVD (optional): how to get an API key" "The CVE cards look up NIST's National Vulnerability Database. Without a key NVD allows
+5 look-ups per 30 seconds; with a free key, 50. Optional: skip it if you have none.
+
+ 1. Request a key (free, an e-mail address only):
+      https://nvd.nist.gov/developers/request-an-api-key
+ 2. Open the link in NVD's e-mail: the key is shown there.
+
+The key is checked with NVD next."
+  while :; do
+    ask_secret NVD_API_KEY "NVD (optional)" "NVD API key. Leave empty to skip:" yes; NVD_API_KEY="$REPLY"
+    [ -z "$NVD_API_KEY" ] && break
+    checking "the NVD key with NVD"
+    if reason="$(check_nvd "$NVD_API_KEY")"; then passed "NVD accepted the key."; break; fi
+    after_failure NVD_API_KEY "NVD key" "$reason" NVD_API_KEY || break
+  done
   ask_menu ACCESS_MODE "Who can open Looking Glass" "Who should be able to reach the sign-in page? (Everyone still signs in with MFA.)" local \
     local   "Only this computer" \
     private "This computer and chosen networks (allow list)" \
@@ -1539,7 +1634,7 @@ You can do it later: platform/manage/asn_registry.py 7, or Settings > Identify n
   [ "$MONGO_MODE" = local ] && READONLY=yes   # (remote: asked with the MongoDB login above)
   ask_input SERVICE_NAME "Service name" "Name of the systemd service:" looking-glass v_user; SERVICE_NAME="$REPLY"
 fi
-ask_yesno RUN_CHECKS "Checks" "Check the installation at the end: settings, data and every security protection? (about 20 minutes)" yes; RUN_CHECKS="$REPLY"
+ask_yesno RUN_CHECKS "Checks" "Check the installation at the end: the pipeline's setup, the platform's environment and libraries, every security protection, and the installed code against the release? (about 10 minutes)" yes; RUN_CHECKS="$REPLY"
 
 # ---- existing configuration
 KEEP_DB_ENV=no; KEEP_PF_ENV=no
@@ -1590,7 +1685,8 @@ env_lists() {
                 "REPORT_SOURCE=${REPORT_SOURCE:-email}" "MONGO_HOST=$MONGO_HOST" "MONGO_PORT=$MONGO_PORT"
                 "MONGO_USER=$MONGO_ADMIN_USER" "MONGO_AUTH_SOURCE=$MONGO_AUTH_SOURCE" "MONGO_DB=$MONGO_DB"
                 "MONGO_LOCAL=$([ "$MONGO_MODE" = local ] && echo true || echo false)" "MONGO_BIND=$MONGO_BIND"
-                "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT")
+                "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"
+                "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT")
       DB_SECRET=("IMAP_PASSWORD=$IMAP_PASSWORD" "MS_CLIENT_SECRET=$MS_CLIENT_SECRET" "MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD")
     else
       # database/.env kept: only what is asked either way (the schedule's look-back, the sender check, e-mail or the API)
@@ -1600,11 +1696,11 @@ env_lists() {
   fi
   if [ $WANT_PF = 1 ] && [ "$KEEP_PF_ENV" = no ]; then
     PF_PLAIN=("MONGO_HOST=$MONGO_HOST" "MONGO_PORT=$MONGO_PORT" "MONGO_USER=$MONGO_ADMIN_USER" "MONGO_AUTH_SOURCE=$MONGO_AUTH_SOURCE"
-              "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT"
-              "MONGO_DB=$MONGO_DB" "COUNTRY=$COUNTRY" "ACCESS_MODE=$ACCESS_MODE" "VIEWER_NETWORKS=$VIEWER_NETWORKS"
+              "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"
+              "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT" "MONGO_DB=$MONGO_DB" "COUNTRY=$COUNTRY" "ACCESS_MODE=$ACCESS_MODE" "VIEWER_NETWORKS=$VIEWER_NETWORKS"
               "ALLOWED_HOSTS=$ALLOWED_HOSTS" "TRUST_PROXY=$TRUST_PROXY" "ALLOW_INSECURE_REMOTE_LOGIN=$INSECURE"
               "REGISTRATION=$REGISTRATION" "LG_PORT=$LG_PORT")
-    PF_SECRET=("MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD" "MAPBOX_TOKEN=$MAPBOX_TOKEN" "MALPEDIA_TOKEN=$MALPEDIA_TOKEN")
+    PF_SECRET=("MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD" "MAPBOX_TOKEN=$MAPBOX_TOKEN" "MALPEDIA_TOKEN=$MALPEDIA_TOKEN" "NVD_API_KEY=${NVD_API_KEY:-}")
   fi
   return 0
 }
@@ -1675,12 +1771,19 @@ run "cron service" sudo systemctl enable --now cron
 DB_WARN=""
 if [ $WANT_DB = 1 ]; then
   gauge 10 "Writing database/.env..."
+  # the installer's copies of an earlier database/.env: in database/env_backups/ (owner only; the web service's unit
+  # gives it no access to the pipeline's folder beyond the files it reads: deploy/service_unit.py)
+  # (every copy of a secret goes through env_backups.py --keep: the one writer, into env_backups/ or secrets/, 600)
+  install -d -m 700 "$DB_DIR/env_backups"
   if [ "$KEEP_DB_ENV" = no ]; then
-    [ -f "$DB_DIR/.env" ] && cp -p "$DB_DIR/.env" "$DB_DIR/.env.before-install-$(date +%Y%m%d-%H%M%S)"
+    if [ -f "$DB_DIR/.env" ]; then
+      python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$DB_DIR/env_backups.py" --keep "$DB_DIR/.env" ".env.before-install-$(date +%Y%m%d-%H%M%S)" >> "${LOG:-/dev/null}" 2>&1 \
+        || fail "The copy of the earlier database/.env could not be kept (see the log): nothing was changed."
+    fi
     install -m 600 "$DB_DIR/.env.example" "$DB_DIR/.env"
     if [ "$M_PROVIDER" = gmail_api ]; then   # the key goes next to the pipeline, private (GMAIL_SERVICE_ACCOUNT_FILE)
-      install -d -m 700 "$DB_DIR/secrets"
-      install -m 600 "$GMAIL_KEY_SRC" "$DB_DIR/secrets/gmail-service-account.json"
+      python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$DB_DIR/env_backups.py" --keep "$GMAIL_KEY_SRC" gmail-service-account.json --folder "$DB_DIR" --into secrets \
+        >> "${LOG:-/dev/null}" 2>&1 || fail "The service account key could not be copied into database/secrets/ (see the log)."
     fi
   fi
   # exactly the values env_precheck checked (env_lists): all of them, or with database/.env kept only what is asked either way
@@ -1708,6 +1811,10 @@ if [ $WANT_DB = 1 ]; then
       DB_WARN="${DB_WARN:+$DB_WARN }The pipeline still uses the administrator account (its own account could not be made; see the log)."
     fi
   fi
+  # the pipeline's settings the web app reads (database/shared/web_settings.json, no secret), from the .env just written
+  ( cd "$DB_DIR" && PY=.venv/bin/python; [ -x "$PY" ] || PY=python3; "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" web_settings.py ) >> "$LOG" 2>&1 \
+    || { echo "warning: database/shared/web_settings.json not written; the pipeline's next run writes it" >> "$LOG"
+         DB_WARN="${DB_WARN:+$DB_WARN }database/shared/web_settings.json was not written; the pipeline's next run writes it."; }
   if [ "${RUN_PIPELINE_NOW:-no}" = yes ]; then
     gauge 40 "Fetching the reports of the last $FIRST_DAYS days and loading them (can take several minutes)..."
     log "\$ shadowserver run --days $FIRST_DAYS"
@@ -1722,7 +1829,12 @@ PF_URL=""; PF_WARN=""
 if [ $WANT_PF = 1 ]; then
   gauge 55 "Writing platform/.env..."
   if [ "$KEEP_PF_ENV" = no ]; then
-    [ -f "$PF_DIR/.env" ] && cp -p "$PF_DIR/.env" "$PF_DIR/.env.before-install-$(date +%Y%m%d-%H%M%S)"
+    # the copy in platform/env_backups/ (owner only), which the web service's unit hides from it
+    install -d -m 700 "$PF_DIR/env_backups"
+    if [ -f "$PF_DIR/.env" ]; then
+      python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/env_backups.py" --keep "$PF_DIR/.env" ".env.before-install-$(date +%Y%m%d-%H%M%S)" >> "${LOG:-/dev/null}" 2>&1 \
+        || fail "The copy of the earlier platform/.env could not be kept (see the log): nothing was changed."
+    fi
     install -m 600 "$PF_DIR/.env.example" "$PF_DIR/.env"
     # exactly the values env_precheck checked (env_lists)
     for kv in "${PF_PLAIN[@]}" "${PF_SECRET[@]}"; do
@@ -1737,6 +1849,11 @@ if [ $WANT_PF = 1 ]; then
   # --no-sources: the name sources are downloaded below as a step of their own, which never stops the installation
   # Looking Glass never listens on the network itself: locally it serves this computer, otherwise Caddy is in front
   iargs=(--port "$LG_PORT" --name "$SERVICE_NAME" --no-sources)
+  # a MONGO_TLS_CA_FILE that holds a private key: the units bind a certificates-only copy over it (written as root,
+  # deploy/service_unit.py ca-copy), so the key never reaches a service; the checks say how to split the file
+  if [ -n "${MONGO_TLS_CA_FILE:-}" ] && grep -qE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY' "$MONGO_TLS_CA_FILE" 2>/dev/null; then
+    run "certificates-only copy of $MONGO_TLS_CA_FILE" sudo python3 -I -X "${LG_PYX_OTHER:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/service_unit.py" ca-copy "$MONGO_TLS_CA_FILE"
+  fi
   # the folder and the arguments as arguments, never pasted into the command (a folder name with a quote; audit 2026-11-27)
   run "platform install (deploy/install.sh)" bash -c 'cd "$1" && shift && deploy/install.sh "$@"' _ "$PF_DIR" "${iargs[@]}"
   # MISP Galaxy and MITRE ATT&CK (public files from GitHub): what explains malware names Malpedia and the researchers do
@@ -1754,7 +1871,8 @@ if [ $WANT_PF = 1 ]; then
     run "read-only MongoDB account" bash -c 'cd "$1" && .venv/bin/python deploy/create_readonly_db_user.py' _ "$PF_DIR"
     # the administrator password stays only in /etc/looking-glass/mongo-admin.env (root only), or in database/.env if the
     # pipeline kept it; nowhere on this computer for a remote MongoDB
-    if [ -f "$PF_DIR/.env.before-readonly" ]; then shred -u "$PF_DIR/.env.before-readonly" 2>/dev/null || rm -f "$PF_DIR/.env.before-readonly"; fi
+    ro_copy="$PF_DIR/env_backups/.env.before-readonly"
+    if [ -f "$ro_copy" ]; then shred -u "$ro_copy" 2>/dev/null || rm -f "$ro_copy"; fi
   fi
   if [ "$HTTPS" = selfsigned ]; then
     gauge 74 "Making the HTTPS certificate..."
@@ -1783,6 +1901,11 @@ if [ $WANT_PF = 1 ]; then
   if [ $ok = 0 ]; then
     # shellcheck disable=SC2024  # the installer's log is this user's own file: only reading the journal needs root
     sudo journalctl -u "$SERVICE_NAME" -n 40 --no-pager >> "$LOG" 2>&1 || true
+    # its start check refused it (ConditionResult=no): an ERROR with the check's own line (docs/TROUBLESHOOTING.md)
+    if [ "$(systemctl show -p ConditionResult --value "$SERVICE_NAME" 2>/dev/null)" = no ]; then
+      why="$(sudo journalctl -u "$SERVICE_NAME" -n 50 --no-pager -o cat 2>/dev/null | grep '^Looking Glass not started' | tail -1)"
+      gauge_close; fail "ERROR: the $SERVICE_NAME service was skipped due to exec condition (its start check refused it). ${why:-See journalctl -u $SERVICE_NAME.} docs/TROUBLESHOOTING.md, 'skipped due to exec condition'."
+    fi
     gauge_close; fail "The $SERVICE_NAME service did not start."
   fi
   PF_URL="$scheme://localhost:$LG_PORT"
@@ -1859,9 +1982,33 @@ if [ "$RUN_CHECKS" = yes ]; then
     gauge 86 "Checking the platform's libraries..."
     check "platform libraries (tests/check_libraries.py)" bash -c 'cd "$1" && .venv/bin/python tests/check_libraries.py' _ "$PF_DIR"
     gauge 88 "Checking the platform's security protections (about 10 minutes)..."
-    check "platform security protections (security_testing/security_retest.py)" bash -c 'cd "$1" && security_testing/security_retest.py' _ "$PF_DIR"
-    gauge 94 "Checking both platforms against the database (about 10 minutes)..."
-    check "platform checks (tests/run_all_checks.sh)" bash -c 'cd "$1" && tests/run_all_checks.sh' _ "$PF_DIR"
+    # the security self-test writes to the service it tests (its own self-test accounts, sign-ins, audit entries), so
+    # it refuses without LG_LIVE_RETEST=1: the installer's end step is the operator's own approved run
+    check "platform security protections (security_testing/security_retest.py)" bash -c 'cd "$1" && LG_LIVE_RETEST=1 security_testing/security_retest.py' _ "$PF_DIR"
+    # read only: the full test suite (tests/run_all_checks.sh) runs on a test system with made-up data, never on a
+    # live server (the user, 2026-12-01); envcheck.sh prints its findings and exits 0, so a finding it names fails here
+    gauge 94 "Checking the platform's environment (Python, its libraries' folder, the database connection)..."
+    check "platform environment (tools/envcheck.sh)" bash -c 'cd "$1" && out=$(tools/envcheck.sh 2>&1); rc=$?; printf "%s\n" "$out"; [ $rc = 0 ] && ! printf "%s\n" "$out" | grep -qE "NOT reachable|missing|not checked"' _ "$PF_DIR"
+  fi
+  # the code's integrity, none of it a test: the release's file list, the start check, the signature, the code check
+  if [ -f "$PF_DIR/deploy/verify_install.py" ]; then
+    gauge 96 "Checking the installed code against the release..."
+    for _part in platform database; do
+      _dir="$PF_DIR"; [ "$_part" = database ] && _dir="$DB_DIR"
+      [ -d "$_dir" ] || continue
+      # every code file exactly as the release shipped it (its .release_fingerprints list on this computer)
+      check "$_part code against the release's file list (deploy/verify_install.py)" python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/verify_install.py" --folder "$_dir" --part "$_part"
+      # what the service itself runs before every start (ExecCondition in its unit): no link or unshipped entry
+      check "$_part start check (deploy/verify_install.py --links-only, run before every start)" python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/verify_install.py" --links-only --folder "$_dir" --part "$_part"
+    done
+    # the release's signature: from GitHub, against the maintainer's signing key (a git checkout only; it connects)
+    if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+      check "release signature (deploy/verify_install.py --fetch, connects to GitHub)" python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$PF_DIR/deploy/verify_install.py" --fetch --folder "$PF_DIR" --part platform
+    else
+      RESULTS+=("NOT RUN  release signature: this folder is not a git checkout; check the release file as docs/INSTALLATION.md, \"Checking a release's signature\", says")
+    fi
+    # the code check (code_integrity.py) is the service's own: a few minutes after each start, then every day
+    RESULTS+=("LATER  code check: the service runs it a few minutes after it starts, then every day; its result is in Settings -> Code check and the bell")
   fi
 fi
 gauge 100 "Done."
@@ -1894,9 +2041,15 @@ if [ "$(stat -c %Y "$ROOT/suspected-packages.json" 2>/dev/null || echo 0)" != "$
 WARNING: a library file from one source did not match the lock (suspected tampering). It was refused and a
       matching copy from another source was installed. Details: suspected-packages.txt in this folder.
       Please report it: docs/INSTALLATION.md, \"When a library file does not match\"."; fi
-if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*run_all_checks'; then OUT+="
-Note: the platform checks need yesterday's reports in the database; they fail until the first
-      reports are loaded. Run them again later: platform/tests/run_all_checks.sh"; fi
+if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*envcheck'; then OUT+="
+Note: the platform's environment check found something (Python, its libraries' folder, or the database
+      connection). See the log, or run it again: platform/tools/envcheck.sh"; fi
+if printf '%s\n' "${RESULTS[@]}" | grep -qE '^FAIL.*(file list|start check|signature)'; then OUT+="
+Note: the installed code does not match the release (listed above). Do not use this installation until it does:
+      platform/deploy/verify_install.py names each file (docs/OPERATIONS.md, \"The code check\")."; fi
+[ $WANT_PF = 1 ] && OUT+="
+Note: the full test suite (platform/tests/run_all_checks.sh) runs on a test system with made-up data,
+      never on a live server (docs/OPERATIONS.md, \"Checking your installation\")."
 if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*check_libraries'; then OUT+="
 Note: a library the platform uses is missing, outside the versions it supports, or behaves
       differently. This does not depend on reports. See the log, or run: platform/.venv/bin/python
@@ -1942,7 +2095,7 @@ Encryption at rest: inside WSL, turn on BitLocker for the Windows drive that hol
     *) OUT+="
 Encryption at rest: ${AT_REST:-not checked}. MongoDB does not encrypt its files: put this server's disk on an encrypted
          volume (LUKS), see platform/docs/SECURITY.md, Encryption at rest. Backups: put your public key in
-         platform/data/backup_public_key so platform/manage/backup.sh can encrypt them." ;;
+         platform/backup_public_key (beside platform/.env) so platform/manage/backup.sh can encrypt them." ;;
   esac
 fi
 OUT+="

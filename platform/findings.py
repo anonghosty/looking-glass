@@ -25,6 +25,7 @@ import time
 from flask import g, jsonify, render_template, request
 
 import finding_rules
+import reqjson
 import filesig  # noqa: E402
 import person_code   # the people a finding can go to are sent to pages by code, never by sign-in name
 
@@ -82,18 +83,216 @@ def role_label(role, acted=""):
 
 
 NONE_FOUND = "Looked into the selection: no combination of interest found. The request is closed."
+UNSTORABLE = "The text holds a character that cannot be stored (an unpaired surrogate): remove it and try again."
+NOT_SAVED = "The change could not be saved, so it was not made: try again, or tell an administrator."
+
+
+class SaveFailed(Exception):
+    """A store could not be written; its memory was put back to what is on disk, so the two stay the same."""
+
+
+class RecipientGone(Exception):
+    """The person a write names stepped out (Peace of mind) after the send-time check: nothing was written. The routes
+    answer 403 with the words (install()'s handler); the refusal is in the audit log (Findings.on_refused)."""
+
+
+# One lock for every write that names a person and for Peace of mind's switch (peace.py): the send-time check of a
+# recipient and the write happen under it, and Peace of mind is switched on under it only while nothing waits on that
+# administrator (held_by). Reentrant: a route holds it across recipient() and a create_* that takes it again.
+HANDOVER_LOCK = threading.RLock()
+PEACE_REPLY = "The requester is in Peace of mind (stepped out of the work): send it to another manager."
+PEACE_WRITE = "That administrator is in Peace of mind (stepped out of the work): nothing was sent. Choose someone else."
+KEY_DAMAGED = ("The people codes cannot be read just now (data/person_code.key is damaged): nothing was sent. An "
+               "administrator replaces that file on the server (the administrators' bell says how), then try again.")
+
+
+def handover(store):
+    """The lock a route holds across its send-time recipient() check and the write (HANDOVER_LOCK through the store's
+    own lock); a stand-in store without one: no lock."""
+    lk = getattr(store, "lock", None)
+    if lk is not None and hasattr(lk, "__enter__"):
+        return lk
+    import contextlib
+    return contextlib.nullcontext()
+
+
+def storable(*values):
+    """True when every text (or every text in a list) can be written as UTF-8. A lone surrogate such as "\\ud800"
+    (valid in a JSON string, not in a file) cannot: it is refused where it comes in (titles, texts, comments)."""
+    for v in values:
+        if isinstance(v, dict):
+            if not storable(*v.keys(), *v.values()):
+                return False
+        elif isinstance(v, (list, tuple, set)):
+            if not storable(*v):
+                return False
+        else:
+            try:
+                str("" if v is None else v).encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+    return True
+
+
+def write_json(path, data, indent=1):
+    """Write data to path as UTF-8 JSON through a temporary file. The text is made in full first, so nothing is written
+    when it cannot be encoded; a failed write leaves the file as it was and its temporary file removed."""
+    text = json.dumps(data, indent=indent, ensure_ascii=False).encode("utf-8")      # UnicodeEncodeError: nothing written
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# ---- what viewers who do not see hosts get of the findings (researchers, management, advisors, demo mode)
+def viewer_sees_hosts():
+    """The one rule (small_codes.viewer_sees_hosts): the 'unmasked' permission with demo mode off; True outside a request
+    (tools and checks calling the functions directly); False when it cannot be decided."""
+    try:
+        import small_codes
+        return bool(small_codes.viewer_sees_hosts())
+    except Exception:                                      # noqa: BLE001  (decides closed: masked)
+        return False
+
+
+def viewer_has(perm):
+    try:
+        from flask import has_request_context
+        if not has_request_context():
+            return True
+        return perm in ((getattr(g, "user", None) or {}).get("perms") or ())
+    except Exception:                                      # noqa: BLE001
+        return False
+
+
+def mask_text(text, keep=()):
+    """Free text as a viewer who does not see hosts gets it: host names, addresses, e-mail addresses, dates and long ids
+    masked (hostmask.mask), line by line so the lines stay. keep: names the page shows anyway (the finding's infection
+    or report name), left as they are. The stored text is never changed."""
+    import hostmask
+    t = str(text or "")
+    held = {}
+    for i, k in enumerate(k for k in dict.fromkeys(keep or ()) if k and len(str(k)) >= 3):
+        mark = f"\x00K{i}\x00"
+        if str(k) in t:
+            held[mark] = str(k)
+            t = t.replace(str(k), mark)
+    out = "\n".join(hostmask.mask(line) for line in t.split("\n"))
+    for mark, k in held.items():
+        out = out.replace(mark, k)
+    return out
+
+
+# ---- staff-written text (notes, notification texts, finding titles, texts and replies, advisories): the one decision
+# per viewer. "plain": as typed (viewers who see hosts); "masked": masked by the rules (mask_text: addresses, host
+# names, e-mail addresses, dates and IDs); "hidden": the fixed marker STAFF_HIDDEN instead of the text.
+STAFF_HIDDEN = "hidden"
+# the maintainer's decision, 2026-12-01: researchers and management read staff text masked by the rules; external
+# accounts and demo mode get none of it. The advisor reads it as typed, as before this update (the maintainer,
+# 2026-12-02: the decision was for researchers, management and external accounts, never the advisor; _advisor). A role
+# named here gets "hidden" too (by its role or its permission: researcher "definitions", management "management");
+# the one place to change it.
+STAFF_TEXT_HIDDEN_ROLES = ()
+_ROLE_PERM = {"researcher": "definitions", "management": "management"}
+
+
+def _advisor(viewer):
+    """The advisor (the 'advisory' permission, which only the Advisor role holds), signed in, not in demo mode."""
+    return bool(viewer) and not viewer.get("demo") and "advisory" in set(viewer.get("perms") or ())
+
+
+def _request_viewer():
+    """The request's viewer; None outside a request or when it cannot be read."""
+    try:
+        import privacy
+        return privacy._current_viewer()
+    except Exception:                                      # noqa: BLE001  (not known: never the advisor)
+        return None
+
+
+def staff_text_mode(viewer=None):
+    """How the viewer gets staff-written text: "plain", "masked" or "hidden". viewer: {"perms", "role", "demo"}, by
+    default the request's; outside a request (tools and checks calling the functions directly) "plain"."""
+    if viewer is None:
+        try:
+            import privacy
+            viewer = privacy._current_viewer()
+        except Exception:                                  # noqa: BLE001  (decides closed: hidden)
+            return "hidden"
+        if viewer is None:
+            return "plain"
+        sees = viewer_sees_hosts()
+    else:
+        sees = "unmasked" in set(viewer.get("perms") or ()) and not viewer.get("demo")
+    perms = set(viewer.get("perms") or ())
+    if viewer.get("demo"):
+        return "hidden"
+    import external_access
+    if external_access.is_external(perms):
+        return "hidden"
+    if sees or _advisor(viewer):
+        return "plain"
+    if any(viewer.get("role") == r or _ROLE_PERM.get(r) in perms for r in STAFF_TEXT_HIDDEN_ROLES):
+        return "hidden"
+    return "masked"                    # researchers, management and any other signed-in masked viewer
+
+
+def masked_mode(viewer=None):
+    """staff_text_mode for a viewer already known not to see hosts: "masked" or "hidden"; "plain" only for the advisor
+    (as typed, _advisor), never for a viewer it cannot name (outside a request)."""
+    m = staff_text_mode(viewer)
+    if m == "plain" and _advisor(viewer if viewer is not None else _request_viewer()):
+        return "plain"
+    return "masked" if m == "plain" else m
+
+
+def staff_text(text, keep=(), viewer=None, mode=None):
+    """Staff-written text as the viewer gets it (staff_text_mode): as typed, masked by the rules, or STAFF_HIDDEN."""
+    mode = mode or staff_text_mode(viewer)
+    if mode == "plain":
+        return text
+    if mode == "masked":
+        return mask_text(text, keep)
+    return STAFF_HIDDEN if str(text or "") else ""
+
+
+_SENT_TO = re.compile(r"\bsent to .*?\.(?= The finding is closed\.$|$)", re.S)
+
+
+def served_comment(h, masked, keep=(), mode=None):
+    """A history step's comment as served: as typed for viewers who see hosts; otherwise masked (or hidden, by
+    staff_text_mode), and an advisory's "sent to <recipients>." said without its recipients. The advisor (mode
+    "plain") gets it as typed."""
+    c = str(h.get("comment") or "")
+    if not masked or mode == "plain":
+        return c
+    if h.get("kind") == "advisory_sent":
+        c = _SENT_TO.sub("sent.", c)
+    if mode == "hidden":
+        return staff_text(c, keep, mode="hidden")
+    return mask_text(c, keep)
 
 
 class Findings:
     def __init__(self, path, people, logger=None):
         self.path, self.people, self.log = path, people, logger
-        self.lock = threading.Lock()
+        self.lock = HANDOVER_LOCK                 # shared with peace.py (Peace of mind's switch), reentrant
         self.mtime, self.data = None, {"seq": 0, "items": {}}
         self.people_of = lambda kind: []          # app.py: the active accounts that do that job (manager, researcher, analyst)
         self.title_of = lambda n: n               # app.py: a services report's readable title
         self.advisories_of = lambda fid: []       # advisory.py: a finding's advisories (no address)
         self.asked_of = lambda code: ""           # acodes.py: what an analyst's code asks the researchers for
         self.acode_name = lambda code: None       # acodes.py: an analyst code's label as served (None: not known here)
+        self.stepped_out_of = lambda kind: []     # app.py: administrators in Peace of mind (intel_match_api._stepped_out)
+        self.on_refused = lambda kind, to, why: None   # install(): a refused recipient, into the audit log
 
     # ---- the channel
     def recipient(self, kind, to):
@@ -104,12 +303,59 @@ class Findings:
         if not to:
             return None, f"Choose {KIND_LABEL[kind]} to send it to."
         users = [p["user"] for p in self.people_of(kind)]
-        # the pages send the person's code (person_code.py: no sign-in name on a page); a sign-in name still works
-        # for scripts and older pages
-        user = person_code.user_of(to, users) or (to if to in users else None)
-        if not user:
-            return None, f"That person is not {KIND_LABEL[kind]} here."
+        try:
+            # the pages send the person's code (person_code.py: no sign-in name on a page); a sign-in name still works
+            # for scripts and older pages
+            user = person_code.user_of(to, users) or (to if to in users else None)
+            if not user:
+                # the same list as the page's picker, at SEND time (an administrator picked before ticking Peace of mind
+                # is refused now): another role, a disabled account, an unknown code, an administrator in Peace of mind
+                out = [p["user"] for p in self.stepped_out_of(kind)]
+                peace = person_code.user_of(to, out) or (to if to in out else None)
+                why = (f"That administrator is in Peace of mind (stepped out of the work): not {KIND_LABEL[kind]} to send "
+                       "to." if peace else f"That person is not {KIND_LABEL[kind]} here.")
+                self.on_refused(kind, to, why)
+                return None, why
+        except person_code.KeyDamaged:
+            # data/person_code.key is damaged (the bell says so): no code can be told from another, so nothing is sent
+            self.on_refused(kind, to, KEY_DAMAGED)
+            return None, KEY_DAMAGED
         return user, ""
+
+    def in_peace(self, user):
+        """True when this account is an administrator in Peace of mind now (stepped_out_of, any kind of work)."""
+        return bool(user) and any(user in {p.get("user") for p in self.stepped_out_of(k) or ()} for k in TO_STATUS)
+
+    def _still_there(self, to, kind):
+        """Under the lock, just before a write that names `to`: the send-time check again for Peace of mind (switched
+        on since the route's recipient()); RecipientGone (audited) when it is on, so nothing is written."""
+        if to and self.in_peace(to):
+            self.on_refused(kind, "the person chosen", PEACE_WRITE)
+            raise RecipientGone(PEACE_WRITE)
+
+    def held_by(self, user):
+        """[(number, readable title)] of the open findings waiting on this person: the latest step that named someone
+        (its "to") names them. Peace of mind is refused while there are any (the user, 2026-12-01: "Refuse until
+        handed on")."""
+        out = []
+        with self.lock:
+            self._load()
+            for fid, x in self.data["items"].items():
+                if x.get("status") not in OPEN or x.get("kind") == "case":
+                    continue
+                last_to = next((h.get("to") for h in reversed(x.get("history") or []) if h.get("to")), "")
+                if last_to == user:
+                    out.append((str(x.get("id", fid)), str(x.get("title") or x.get("name") or "")))
+        return sorted(out, key=lambda t: int(t[0]) if t[0].isdigit() else 0)
+
+    @staticmethod
+    def refusal_code(err):
+        """The answer's status for a recipient() error: 400 for a request without a recipient or an unknown kind, 403
+        for a recipient the rule refuses (audited by recipient()), 503 while the people codes cannot be read (KEY_DAMAGED:
+        said in words, never a 500)."""
+        if err == KEY_DAMAGED:
+            return 503
+        return 400 if err.startswith(("Choose ", "Unknown kind")) else 403
 
     @staticmethod
     def sees(x, user, admin, strict=False):
@@ -148,6 +394,52 @@ class Findings:
             if u not in item["participants"]:
                 item["participants"].append(u)
 
+    def _link_continuation(self, item, user, role):
+        """A new finding that carries a code a researcher gave in a reply on another OPEN finding continues that finding
+        (the maintainer, 2026-12-02: #3 -> #4 on live; the architect's conditions): the link is written now on both
+        ("continues" / "continued_in"), with a history line on the original; the original is closed only when this
+        finding's advisory is sent (advisory_sent). A code that two findings merely share links nothing. Call under the lock."""
+        codes = set(item.get("codes") or [])
+        if not codes:
+            return
+        now = round(time.time(), 3)
+        for x in list(self.data["items"].values()):
+            if x is item or x.get("id") == item.get("id") or x.get("status") not in OPEN:
+                continue
+            # a researcher's reply, or an administrator's (the role saved for an administrator acting as researcher)
+            if not any(h.get("kind") == "reply" and h.get("role") in ("researcher", "admin") and codes & set(h.get("codes") or [])
+                       for h in x.get("history") or []):
+                continue
+            item.setdefault("continues", [])
+            if x["id"] not in item["continues"]:
+                item["continues"].append(x["id"])
+            x.setdefault("continued_in", [])
+            if item["id"] not in x["continued_in"]:
+                x["continued_in"].append(item["id"])
+            x["history"].append({"status": x["status"], "kind": "continued", "user": user, "role": role, "at": now, "to": "",
+                                 "comment": f"Continued in finding #{item['id']}: this finding closes when its advisory is sent."})
+            item["history"][-1]["comment"] = (item["history"][-1].get("comment") or "") + f" Continues finding #{x['id']}."
+
+    def _close_continued(self, item, user, role, comment):
+        """The continuation's advisory was sent and it closed: each finding it continues closes too, once every one of
+        its continuations is closed with an advisory sent; a rejected or otherwise closed continuation closes nothing.
+        Call under the lock."""
+        now = round(time.time(), 3)
+        for oid in item.get("continues") or []:
+            o = self.data["items"].get(str(oid))
+            if not o or o.get("status") not in OPEN:
+                continue
+            conts = [self.data["items"].get(str(c)) for c in o.get("continued_in") or []]
+
+            def sent(c):                               # closed with an advisory sent (a case: by one of its sub-findings)
+                ks = [c] + [self.data["items"].get(str(k)) for k in c.get("children") or []]
+                return any(k and any(h.get("kind") == "advisory_sent" for h in k.get("history") or []) for k in ks)
+            if not all(c and c.get("status") == "closed" and sent(c) for c in conts):
+                continue
+            o["status"] = "closed"
+            o["history"].append({"status": "closed", "kind": "continued_closed", "user": user, "role": role, "at": now, "to": "",
+                                 "comment": f"Closed: continued in finding #{item['id']}, whose advisory was sent. {comment}"[:MAX_COMMENT]})
+
     @staticmethod
     def _join(item, to):
         if to:
@@ -178,11 +470,20 @@ class Findings:
                 self.log.warning("findings not read: %s", exc)
 
     def _save(self):
-        tmp = f"{self.path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        """Write the findings. When the write fails, memory is read back from the file (or emptied when there is none
+        yet), so the change that could not be saved is not kept in memory either, and SaveFailed is raised (the routes
+        answer with NOT_SAVED). Call under the lock."""
+        try:
+            write_json(self.path, self.data)
+        except (OSError, ValueError, TypeError) as exc:     # UnicodeEncodeError is a ValueError
+            self.mtime = None
+            if os.path.exists(self.path):
+                self._load()
+            else:
+                self.data = {"seq": 0, "items": {}}
+            if self.log:
+                self.log.error("findings not saved (%s): the change is not kept", type(exc).__name__)
+            raise SaveFailed(NOT_SAVED) from exc
         self.mtime = filesig.sig(self.path)
 
     def create(self, note, section, name, title, user, role, to=None, kind="management", extra=None):
@@ -191,6 +492,7 @@ class Findings:
         now = round(time.time(), 3)
         status = TO_STATUS.get(kind, "new") if to else "new"
         with self.lock:
+            self._still_there(to, kind)
             self._load()
             self.data["seq"] += 1
             fid = str(self.data["seq"])
@@ -199,6 +501,7 @@ class Findings:
                     "at": now, "status": status, "history": [{"status": status, "user": user, "role": role, "at": now, "comment": "", "to": to or ""}]}
             item.update({k: v for k, v in (extra or {}).items() if k not in item})
             self._join(item, to)
+            self._link_continuation(item, user, role)
             self.data["items"][fid] = item
             self._save()
         return item
@@ -209,6 +512,7 @@ class Findings:
         now = round(time.time(), 3)
         status = TO_STATUS.get(kind, "new") if to else "new"
         with self.lock:
+            self._still_there(to, kind)
             self._load()
             self.data["seq"] += 1
             fid = str(self.data["seq"])
@@ -216,6 +520,7 @@ class Findings:
                     "text": text, "codes": [code], "user": user, "role": role, "at": now, "status": status,
                     "history": [{"status": status, "user": user, "role": role, "at": now, "comment": comment[:MAX_COMMENT], "to": to or ""}]}
             self._join(item, to)
+            self._link_continuation(item, user, role)
             self.data["items"][fid] = item
             self._save()
         return item
@@ -226,6 +531,7 @@ class Findings:
         the analyst's too (the ticked cross-report patterns). review: {source, codes, researcher, analyst} (counts only)."""
         now = round(time.time(), 3)
         with self.lock:
+            self._still_there(to, "management")
             self._load()
             self.data["seq"] += 1
             fid = str(self.data["seq"])
@@ -238,6 +544,7 @@ class Findings:
                                              else f"{code} for the advisory: no across-report data (the researcher's view).")}]}
             self._join(item, to)
             self._add_seen(item, self._answerers(code))     # the researchers whose reply gave the code follow it
+            self._link_continuation(item, user, role)
             self.data["items"][fid] = item
             self._save()
         return item
@@ -248,6 +555,7 @@ class Findings:
         subs: [(network, review)]. Returns (case, [sub-findings])."""
         now = round(time.time(), 3)
         with self.lock:
+            self._still_there(to, "management")
             self._load()
             self.data["seq"] += 1
             pid = str(self.data["seq"])
@@ -257,6 +565,7 @@ class Findings:
                     "history": [{"status": "management", "user": user, "role": role, "at": now, "to": to,
                                  "comment": f"A case on {code}: {len(subs)} organisation(s), one sub-finding each."}]}
             self._join(case, to)
+            self._link_continuation(case, user, role)
             answered = self._answerers(code)               # the researchers whose reply gave the code follow it
             self._add_seen(case, answered)
             kids = []
@@ -308,6 +617,8 @@ class Findings:
         the analyst's view only ("analyst": the report is about the devices behind what the analyst ticked, alone).
         It goes to the advisor management names (`to`), who writes the advisory and generates the report."""
         with self.lock:
+            if choice != "reject":
+                self._still_there(to, "advisor")
             self._load()
             item = self.data["items"].get(str(fid))
             if not item or not item.get("review"):
@@ -358,7 +669,13 @@ class Findings:
             item["history"].append({"status": item["status"], "kind": "advisory_sent", "user": user, "role": role,
                                     "at": round(time.time(), 3), "to": "", "comment": comment[:MAX_COMMENT]
                                     + (" The finding is closed." if close else "")})
+            if close:
+                self._close_continued(item, user, role, comment)
             self._sync_case(item)
+            if close and item.get("parent"):               # a sub-finding: the case it belongs to may continue another
+                case = self.data["items"].get(str(item["parent"]))
+                if case and case.get("status") == "closed" and case.get("continues"):
+                    self._close_continued(case, user, role, comment)
             self._save()
             return item, ""
 
@@ -376,6 +693,12 @@ class Findings:
         mine = self.reviews_for(code, user, admin, within)
         decided = [x for x in mine if x["review"].get("decision")]
         return (decided or mine or [None])[-1]
+
+    def all_of_code(self, code):
+        """Every finding that carries this code (copies, read under the lock)."""
+        with self.lock:
+            self._load()
+            return [dict(x) for x in self.data["items"].values() if code in (x.get("codes") or [])]
 
     def of_code(self, code):
         """The finding a code belongs to (the first one that carries it)."""
@@ -401,8 +724,12 @@ class Findings:
                     return None, err
                 item["status"] = "closed"
             elif item.get("origin") == "analyst" and item["status"] == "researcher" and user != item["user"]:
-                # the researcher answers the analyst's code: it goes back to the analyst who asked, with the codes
+                # the researcher answers the analyst's code: it goes back to the analyst who asked, with the codes;
+                # never to an administrator in Peace of mind (the same rule as every hand-over: refused, audited)
                 back = item["user"]
+                if self.in_peace(back):
+                    self.on_refused("analyst", f"the requester of #{item.get('id', fid)}", PEACE_REPLY)
+                    return None, PEACE_REPLY
                 item["status"] = "analyst"
                 self._join(item, back)
             h = {"status": item["status"], "kind": "reply", "user": user, "role": role, "at": round(time.time(), 3),
@@ -418,6 +745,8 @@ class Findings:
         named (`to`; status "With the analyst"), or rejected, with the reason (it is closed). Kept in the history as a
         decision. (Without `to`, an approval stays "Approved", as findings approved before this rule were.)"""
         with self.lock:
+            if accept:
+                self._still_there(to, "analyst")
             self._load()
             item = self.data["items"].get(str(fid))
             if not item:
@@ -444,6 +773,7 @@ class Findings:
     def set_status(self, fid, status, comment, user, role, to=None, is_manager=False):
         """Moving a finding by hand: management's or an administrator's only (finding_rules.py)."""
         with self.lock:
+            self._still_there(to, next((k for k, s in TO_STATUS.items() if s == status), "management"))
             self._load()
             item = self.data["items"].get(str(fid))
             if not item:
@@ -543,7 +873,33 @@ class Findings:
         return CODE_GONE
 
     def shown(self, x, describe=None):
-        """As people see it: names in full, dates readable, codes with what they mean. No address in any field."""
+        """As people see it: names in full, dates readable, codes with what they mean. No address in any field.
+        Viewers who do not see hosts (viewer_sees_hosts) get the free text (title, text, comments) masked, the advisor
+        as typed (masked_mode "plain"); without the
+        advisory permission as well, the advisories without their recipients and the report files by date and type
+        only (privacy.masked_filename). Analysts and admins get everything as typed."""
+        d = self._shown(x, describe)
+        if viewer_sees_hosts():
+            return d
+        mode = masked_mode()                       # masked by the rules, or hidden (external accounts, demo mode)
+        keep = [x.get("name") or "", d.get("name") or "", d.get("display_name") or "", d.get("network") or ""]
+        d["title"] = staff_text(d["title"], keep, mode=mode)
+        d["text"] = staff_text(d["text"], keep, mode=mode)
+        for h, step in zip(d["history"], x.get("history") or []):
+            h["comment"] = served_comment(step, True, keep, mode=mode)
+        if d.get("review"):
+            d["review"] = {k: v for k, v in d["review"].items() if k != "requested_by"}
+            if d["review"].get("comment"):
+                d["review"]["comment"] = staff_text(d["review"]["comment"], keep, mode=mode)
+        if not viewer_has("advisory"):
+            import privacy
+            d["advisories"] = [dict(a, recipients=[], report=({"n": a["report"].get("n"),
+                                                                "name": privacy.masked_filename(a["report"].get("name"))}
+                                                               if isinstance(a.get("report"), dict) else a.get("report")))
+                               for a in d.get("advisories") or []]
+        return d
+
+    def _shown(self, x, describe=None):
         name = self.name_of(x, describe)
         # an administrator's step names the role it played (acted_role): "Administrator acting as analyst"
         who = lambda u, r, step=None: ({"by": "Looking Glass", "role": "Looking Glass"} if r == "system" else       # noqa: E731
@@ -664,7 +1020,28 @@ def install(app, ctx):
         return u.get("user", ""), u.get("role", "")
 
     f.people_of = ctx.get("people_of") or f.people_of
+
+    def on_refused(kind, to, why):
+        """Every route that names a recipient goes through f.recipient(): a refused one is written to the audit log
+        (the code or name the request sent, never more)."""
+        try:
+            ctx["audit"].add("recipient_refused", user=me()[0], target=f"send to ({kind})",
+                             detail=f"{str(to)[:60]}: {why} ({request.method} {request.path})")
+        except Exception:                        # noqa: BLE001  (outside a request: nothing to name)
+            ctx["audit"].add("recipient_refused", user="", target=f"send to ({kind})", detail=f"{str(to)[:60]}: {why}")
+    f.on_refused = on_refused
     admin = lambda: hp("settings")
+
+    @app.errorhandler(SaveFailed)
+    def _not_saved(_exc):
+        """A findings change that could not be written (findings._save): said as such, memory and file still the same."""
+        return jsonify(error=NOT_SAVED), 503
+
+    @app.errorhandler(RecipientGone)
+    def _recipient_gone(exc):
+        """The person a write names went into Peace of mind after the send-time check (Findings._still_there, under
+        HANDOVER_LOCK): nothing was written, the refusal is already in the audit log."""
+        return jsonify(error=str(exc) or PEACE_WRITE), 403
 
     def in_channel(fid):
         """The finding when this user is in its channel (or an admin), else None: the same answer as an unknown one."""
@@ -715,15 +1092,17 @@ def install(app, ctx):
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         status = str(b.get("status") or "")
         comment = str(b.get("comment") or "").replace("\r", "").strip()[:MAX_COMMENT]
+        if not storable(comment, b.get("to"), status):
+            return jsonify(error=UNSTORABLE), 400
         to = None
         kind = next((k for k, s in TO_STATUS.items() if s == status), None)
         if kind:                                           # a hand-over names the person it goes to
             to, err = f.recipient(kind, b.get("to"))
             if not to:
-                return jsonify(error=err), 400
+                return jsonify(error=err), f.refusal_code(err)
         user, role = me()
         item, err = f.set_status(fid, status, comment, user, role, to, is_manager=bool(hp("management") or hp("settings")))
         if not item:
@@ -742,20 +1121,22 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         accept = b.get("decision") == "accept"
         if b.get("decision") not in ("accept", "reject"):
             return jsonify(error="Accept or reject."), 400
         text = str(b.get("text") or "").replace("\r", "").strip()[:MAX_COMMENT]
         if not text:
             return jsonify(error="Give your comment (the directive)." if accept else "Give the reason for rejecting it."), 400
+        if not storable(text, b.get("to")):
+            return jsonify(error=UNSTORABLE), 400
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
         to = None
         if accept:
             to, err = f.recipient("analyst", b.get("to"))
             if not to:
-                return jsonify(error=err), 400
+                return jsonify(error=err), f.refusal_code(err)
         user, role = me()
         item, err = f.decide(fid, accept, text, user, role, to)
         if not item:
@@ -775,18 +1156,20 @@ def install(app, ctx):
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         choice = b.get("choice")
         if choice not in ("both", "researcher", "analyst", "reject"):
             return jsonify(error="Add the analyst's views, use the researcher's or the analyst's view only, or reject it."), 400
         text = str(b.get("text") or "").replace("\r", "").strip()[:MAX_COMMENT]
         if not text:
             return jsonify(error="Give the reason for rejecting it." if choice == "reject" else "Give your comment (the directive for the report)."), 400
+        if not storable(text, b.get("to")):
+            return jsonify(error=UNSTORABLE), 400
         to = None
         if choice != "reject":
             to, err = f.recipient("advisor", b.get("to"))      # the advisor who writes the advisory and generates the report
             if not to:
-                return jsonify(error=err), 400
+                return jsonify(error=err), f.refusal_code(err)
         user, role = me()
         item, err = f.decide_review(fid, choice, text, user, role, to)
         if not item:
@@ -804,7 +1187,7 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         text = str(b.get("text") or "").replace("\r", "").strip()[:MAX_COMMENT]
         codes = list(dict.fromkeys(str(c).strip().upper() for c in (b.get("codes") or []) if str(c).strip()))[:10]
         none_found = bool(b.get("none_found"))
@@ -814,6 +1197,8 @@ def install(app, ctx):
             text = text or NONE_FOUND
         if not text and not codes:
             return jsonify(error="Write a reply or attach a code."), 400
+        if not storable(text, codes):
+            return jsonify(error=UNSTORABLE), 400
         for c in codes:
             if not ctx["known"](c):
                 return jsonify(error=f"{c} is not a code known here."), 400

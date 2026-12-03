@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """ATT&CK on CVE and issue cards, and in advisories (2026-11-14), from MITRE CTID's KEV mappings, with made-up fixtures
 and throwaway files (no database, no network):
   - the KEV index keeps CTID's technique name (the ATT&CK it mapped with), its comment and the weakness group;
@@ -67,9 +67,9 @@ try:
     v2.pop("full", None)
     json.dump(dict(v2, fetched="2026-11-14T00:00:00+00:00"), open(os.path.join(tmp, ON.ATTACK_FILE), "w", encoding="utf-8"))
     json.dump(kev, open(os.path.join(tmp, AM.KEV_FILE), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(PLAT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    shutil.copy(os.path.join(PLAT, "reference", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
     rm = {"scan_rdp": {"type": "vulnerable-system", "section": "Services", "title": "Accessible RDP Report", "group": ""}}
-    am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {})
+    am = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {}, rules_dir=tmp)
 
     print("a CVE card (installed ATT&CK v2.0, CTID mapped with v1.0)")
     a = am.cve_attack("cve-2099-1001")
@@ -90,7 +90,7 @@ try:
     ok("an index written before the names were kept still reads", am.cve_attack("CVE-2099-0404") is None)
     old = dict(kev, cves={"CVE-2099-2000": [["T1133", "exploitation_technique"]]})
     json.dump(old, open(os.path.join(tmp, "old_kev.json"), "w"))
-    am_old = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {})
+    am_old = AM.AttackMap(tmp, ON.OfflineNames(tmp), report_map=lambda: rm, report_defs=lambda: {}, rules_dir=tmp)
     am_old.kev = lambda: old
     ok("...an old-format entry gives its techniques without notes", [t["id"] for t in am_old.cve_attack("CVE-2099-2000")["techniques"]] == ["T1133"])
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The page-script bugs the 2026-11-27 whole-codebase audit found (batch 10), each kept fixed. These are browser
@@ -63,12 +63,12 @@ tf = re.search(r"const ticksFor = \(job\) => \{(.*?)\};", ce, re.S)
 ok("a function clears the three tick sets when the search changes",
    bool(tf) and all(f"{s}.clear()" in tf.group(1) for s in ("ticked", "tickedInf", "tickedIss")) and "tickJob !== job" in tf.group(1))
 bx = body(ce, "  function box(job, s, entry) {")
-ok("the box of a search starts by taking its own ticks", bool(bx) and bx.index("ticksFor(job)") < bx.index("fetch(`/api/combos/search/${job}`")
-   if "ticksFor(job)" in bx else False)
+ok("the box of a search starts by taking its own ticks", bool(bx) and bx.index("ticksFor(job)") < bx.index("fetch(`/api/combos/search/${encodeURIComponent(job)}`")
+   if "ticksFor(job)" in bx and "fetch(`/api/combos/search/${encodeURIComponent(job)}`" in bx else False)
 
 print("10-13 combos-enrich.js: the search's state is read only from an answer that was accepted")
 ok("the state read checks r.ok and throws on a refusal",
-   bool(re.search(r"fetch\(`/api/combos/search/\$\{job\}`, \{ cache: \"no-store\" \}\)\.then\(async \(r\) => \{\s*const st = await r\.json\(\)\.catch\(\(\) => \(\{\}\)\);\s*if \(!r\.ok\) throw", ce)))
+   bool(re.search(r"fetch\(`/api/combos/search/\$\{encodeURIComponent\(job\)\}`, \{ cache: \"no-store\" \}\)\.then\(async \(r\) => \{\s*const st = await r\.json\(\)\.catch\(\(\) => \(\{\}\)\);\s*if \(!r\.ok\) throw", ce)))
 ok("no state is read straight from an unchecked answer", ".then((r) => r.json()).then((st)" not in ce)
 
 fd = page("findings.js")

@@ -30,6 +30,7 @@ import os
 import threading
 
 import filesig
+import reqjson
 
 MODES = ("passkey", "code")
 WORDS = {"passkey": "Passkey", "code": "Authenticator code"}
@@ -157,7 +158,7 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not fresh():
             return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         want = str((b if isinstance(b, dict) else {}).get("mode") or "").strip().lower()   # a list: the 400 below
         if want not in MODES:
             return jsonify(error="Choose a passkey or the authenticator code."), 400

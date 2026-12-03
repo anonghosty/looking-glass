@@ -74,7 +74,7 @@ def _pipeline_env(base_dir):
     try:
         import pipeline_link
         d = pipeline_link.find_dir(base_dir)
-        return pipeline_link.read_env(os.path.join(d, ".env")) if d else {}
+        return pipeline_link.settings(d) if d else {}
     except Exception:                                    # noqa: BLE001
         return {}
 

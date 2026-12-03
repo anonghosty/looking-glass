@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """MITRE ATT&CK mapping (attack_map.py), with small made-up fixtures (tests/fixtures/attack_map: two ATT&CK versions
 and a KEV mapping file) and no network (every connection leaving the machine is refused and counted):
   - the index: techniques with tactics and state, MITRE's named replacement of a revoked technique, software links, groups;
@@ -134,11 +134,11 @@ try:
     for fname, doc in ((ON.ATTACK_FILE, v1),):
         doc["fetched"] = "2026-11-13T00:00:00+00:00"
         json.dump(doc, open(os.path.join(tmp, fname), "w", encoding="utf-8"))
-    shutil.copy(os.path.join(ROOT, "data", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
+    shutil.copy(os.path.join(ROOT, "reference", AM.RULES_FILE), os.path.join(tmp, AM.RULES_FILE))
     rm = {k: dict(v) for k, v in REPORTS.items()}
     aud = Audit()
     off = ON.OfflineNames(tmp)
-    am = AM.AttackMap(tmp, off, report_map=lambda: rm, report_defs=lambda: {}, audit=aud)
+    am = AM.AttackMap(tmp, off, report_map=lambda: rm, report_defs=lambda: {}, audit=aud, rules_dir=tmp)
     ok("first arrival: every report gets an entry", am.sync() == len(rm) and am.sync() == 0)
     ok("a report with a rule: suggested", am.mapping("event4_sinkhole_http")["status"] == "suggested"
        and am.mapping("event4_sinkhole_http")["techniques"] == ["T1071.001"])

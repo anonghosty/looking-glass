@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Peace of mind (peace.py, auth.py), through the real sign-in check and request guard: a throwaway admin session (a
 reserved test name, never a real account; ended afterwards) on a throwaway peace file. With it off the admin opens
 everything; with it on, only Admin, the audit log and Settings: the platforms, Findings, the portals and their APIs are
@@ -56,8 +56,9 @@ def post(path, body, tok=True):
     return c.post(path, json=body, headers=dict(H, **({"X-CSRF-Token": csrf} if tok else {})))
 
 
-CLOSED = ["/findings", "/api/findings", "/management", "/api/advisory/dashboard", "/advisory", "/definitions", "/combinations", "/services"]
-OPEN = ["/admin", "/audit", "/api/admin/audit", "/settings", "/api/settings", "/?intro=1", "/api/peace", "/api/notifications"]
+CLOSED = ["/findings", "/api/findings", "/management", "/api/advisory/dashboard", "/advisory", "/definitions", "/combinations", "/services",
+          "/publicly-accessible-services", "/network-communications"]
+OPEN = ["/admin", "/audit", "/api/admin/audit", "/settings", "/api/settings", "/", "/api/peace", "/api/notifications"]
 try:
     print("Off: the admin opens everything")
     r = get("/api/peace")
@@ -77,11 +78,11 @@ try:
     for p in OPEN:
         st = get(p).status_code
         ok(f"{p}: open", st == 200, str(st))
-    r = get("/")
-    ok("the start page goes to the platforms' Overview, never the map", r.status_code == 302 and r.headers["Location"].endswith("/?intro=1"), r.headers.get("Location", ""))
-    html = get("/?intro=1").get_data(as_text=True)
+    r = get("/network-communications")
+    ok("the map goes to the Overview (\"/\"), never the map", r.status_code == 302 and __import__("urllib.parse").parse.urlsplit(r.headers["Location"]).path == "/", r.headers.get("Location", ""))
+    html = get("/").get_data(as_text=True)
     ok("the Overview keeps an eye on the database, the platforms not offered",
-       'data-itab="glossary" hidden' in html and 'id="btnExplore" hidden' in html and 'id="btnServices" href="/services" hidden' in html)
+       'data-itab="glossary" hidden' in html and 'id="btnExplore" hidden' in html and 'id="btnServices" href="/publicly-accessible-services" hidden' in html)
     import needs_db  # noqa: E402
     if needs_db.reachable()[0]:          # its figures need the reports database (none on a fresh clone or in CI)
         ok("…and its figures load", get("/api/clock").status_code == 200)
@@ -109,7 +110,8 @@ try:
     r = post("/api/peace", {"on": False})
     ok("the admin turns it off", r.status_code == 200 and r.json.get("on") is False)
     ok("Findings opens again", get("/api/findings").status_code == 200)
-    ok("…and the platforms", get("/services").status_code == 200)
+    ok("…and the platforms", get("/publicly-accessible-services").status_code == 200
+       and get("/network-communications").status_code == 200)
     print("Only admins")
     with A.app.test_request_context("/api/peace", method="POST", json={"on": True}):
         from flask import g

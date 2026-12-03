@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """A CVE's title and definition from its public record (cves.known_titles, the user 2026-11-19: a CVE read "No definition
 yet" on a code card and a bare "CVE" on Settings -> Definitions while its CVE.org / NVD record was cached).
 1. the rule, on a made-up cache in a scratch folder (nobody is asked, no connection made): CISA's KEV name first, then

@@ -27,6 +27,11 @@ like them so the bell shows them as they are:
   - a library file refused at installation because it did not match its lock, suspected tampering (library_supply.py)
   - code files that are not as the release shipped them (changed, or added), found by the daily code check
     (code_integrity.py)
+  - a NEVER-MASK field holding address- or e-mail-shaped values, from the go-live tooling's data guard
+    (data/data_guard_report.json, data_guard_items(): one HIGH item per field, its name and count only, never in
+    demo mode; the server never writes that file)
+  - a Looking Glass service that, checking its own sandbox at its start, could reach the home's or the pipeline's
+    secrets or write its code (sandbox_selfcheck.py)
   - for the person themselves only: a passkey added to or removed from their own account, for 7 days (stepup.py
     writes data/passkey_events.json; review 2026-11-25: a passkey added from a session left signed in must not go
     unnoticed). These are personal: they are not in current(), so no other account and no monitor lists them.
@@ -34,9 +39,10 @@ Each alert has an id that changes when something new happens; clearing one hides
 (data/system_alerts_seen.json). Nothing here holds an address or a report's content.
 """
 import calendar
-import glob
 import json
+import logging
 import os
+import re
 import threading
 import time
 
@@ -47,6 +53,136 @@ import filesig  # noqa: E402
 
 RESTART_SHOW_S = 24 * 3600
 GAP_SHOW_S = 7 * 24 * 3600
+
+# The go-live tooling's data guard report: data/data_guard_report.json, 0600, written by that tooling only (the
+# server never writes it). Its form, version 1:
+#   {"version": 1, "written_at": "<time>", "database": "frozen-demo" | "other",
+#    "trips": [{"field": <a NEVER-MASK field name>, "shape": <one of field_classes.DATA_GUARD_SHAPES>,
+#               "count": <whole number>}]}
+# The shapes have ONE list: field_classes.DATA_GUARD_SHAPES (every shape the data guard's checks emit); this item counts
+# only DATA_GUARD_COUNTED of them.
+# data_guard_items() turns it into ONE HIGH bell item per field with address- or e-mail-shaped values. Anything not
+# exactly of that form gives no item at all and one line in the service log (said once per state of the file).
+DATA_GUARD_FILE = "data_guard_report.json"
+DATA_GUARD_MAX = 256 * 1024                   # bytes; a larger file is not read
+DATA_GUARD_TRIPS_MAX = 10000                  # trips in one file; more is not this report
+DATA_GUARD_COUNT_MAX = 10 ** 9                # a count above this is not a count of records
+DATA_GUARD_COUNTED = ("address", "email")     # the shapes this item is about; the others raise nothing
+DATA_GUARD_DATABASES = ("frozen-demo", "other")
+DATA_GUARD_TEXT = ("A never-mask field holds address- or e-mail-shaped values ({n} in {field}). They are hidden from "
+                   "masked roles, but the field should be reviewed.")
+_DG_FIELD = re.compile(r"^[A-Za-z0-9_]{1,64}(?:(?:\.[A-Za-z0-9_]{1,64})|\[\]){0,8}$")   # a name, nested a.b / a[]
+_DG_SAID = {}                                 # path -> the last (why, file state) said in the log: said once
+_DG_LOCK = threading.Lock()
+
+
+def _dg_say(path, why, state, log):
+    """One line in the service log for this reason and this state of the file, never again while both stay."""
+    with _DG_LOCK:
+        if _DG_SAID.get(path) == (why, state):
+            return
+        _DG_SAID[path] = (why, state)
+    try:
+        (log or logging.getLogger("looking-glass.system_alerts")).warning(
+            "data guard report %s: no bell item (%s)", DATA_GUARD_FILE, why)
+    except Exception:                                # noqa: BLE001, S110  the log never breaks the bell
+        pass
+
+
+def data_guard_items(data_dir, now=None, log=None):
+    """[bell item] from data_dir/DATA_GUARD_FILE: one HIGH item per NEVER-MASK field (field_classes.NEVER_MASK; a
+    nested "a.b" or "a[]" by its top name) whose "address" and "email" trips add up to more than 0, text DATA_GUARD_TEXT
+    (the fixed words, the field's name and the count: never a value), key "data-guard:<field>:<what the report says>" (it
+    goes when the file no longer names that field; cleared by someone, it comes back when the report changes), for the 'settings' permission only. The file is opened without following a link, must be
+    a regular file of this account, mode 0600, at most DATA_GUARD_MAX bytes, and exactly of version 1's form: a field
+    not a NEVER-MASK name, a shape not in field_classes.DATA_GUARD_SHAPES, a count that is not a whole number from 0 to
+    DATA_GUARD_COUNT_MAX, any other version or database: no item at all, one log line. Missing: nothing, one log line.
+    Never raises."""
+    import stat
+    path = os.path.join(data_dir, DATA_GUARD_FILE)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        _dg_say(path, "no report", "missing", log)
+        return []
+    except OSError as e:
+        _dg_say(path, f"not opened: {type(e).__name__} (a link, or not readable)", "open", log)
+        return []
+    try:
+        st = os.fstat(fd)
+        state = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode, st.st_uid)
+        why = ("not a regular file" if not stat.S_ISREG(st.st_mode) else
+               f"mode {oct(stat.S_IMODE(st.st_mode))}, not 0600" if stat.S_IMODE(st.st_mode) != 0o600 else
+               "not this account's file" if st.st_uid != os.geteuid() else
+               f"larger than {DATA_GUARD_MAX} bytes" if st.st_size > DATA_GUARD_MAX else
+               "empty" if st.st_size == 0 else "")
+        if why:
+            _dg_say(path, why, state, log)
+            return []
+        raw = os.read(fd, DATA_GUARD_MAX + 1)
+    except OSError as e:
+        _dg_say(path, f"not read: {type(e).__name__}", "read", log)
+        return []
+    finally:
+        os.close(fd)
+    if len(raw) > DATA_GUARD_MAX:
+        _dg_say(path, f"larger than {DATA_GUARD_MAX} bytes", state, log)
+        return []
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        _dg_say(path, "not JSON", state, log)
+        return []
+    import field_classes
+    known = set(field_classes.NEVER_MASK)
+    shapes = getattr(field_classes, "DATA_GUARD_SHAPES", None)
+    if not isinstance(shapes, (tuple, frozenset, set, list)) or not all(isinstance(s, str) for s in shapes):
+        _dg_say(path, "field_classes.DATA_GUARD_SHAPES is not there: the shapes cannot be told", state, log)
+        return []
+    shapes = set(shapes)
+
+    def bad_form():
+        if not isinstance(d, dict) or set(d) != {"version", "written_at", "database", "trips"}:
+            return "not the report's form"
+        if d["version"] != 1 or isinstance(d["version"], bool):
+            return "not version 1"
+        if not isinstance(d["written_at"], str) or len(d["written_at"]) > 40:
+            return "written_at is not a time"
+        if d["database"] not in DATA_GUARD_DATABASES:
+            return "database is not frozen-demo or other"
+        if not isinstance(d["trips"], list) or len(d["trips"]) > DATA_GUARD_TRIPS_MAX:
+            return "trips is not a list of the report's size"
+        for t in d["trips"]:
+            if not isinstance(t, dict) or set(t) != {"field", "shape", "count"}:
+                return "a trip not of the report's form"
+            f, s, c = t["field"], t["shape"], t["count"]
+            if not isinstance(f, str) or not _DG_FIELD.match(f) or re.split(r"[.\[]", f, maxsplit=1)[0] not in known:
+                return "a field that is not a never-mask field"
+            if not isinstance(s, str) or s not in shapes:
+                return "an unknown shape"
+            if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c <= DATA_GUARD_COUNT_MAX:
+                return "a count that is not a whole number from 0 to 10^9"
+        return ""
+    why = bad_form()
+    if why:
+        _dg_say(path, why, state, log)
+        return []
+    counts = {}
+    for t in d["trips"]:
+        if t["shape"] in DATA_GUARD_COUNTED:
+            counts[t["field"]] = counts.get(t["field"], 0) + t["count"]
+    with _DG_LOCK:
+        _DG_SAID.pop(path, None)                 # a good report: a later problem is said again
+    # the key: the field and what the report says (its sorted field/shape/count list), so an item someone cleared
+    # (for themselves only, like every system alert) comes back when the report changes: a new field, another count
+    import hashlib
+    said = hashlib.sha256(json.dumps(sorted((t["field"], t["shape"], t["count"]) for t in d["trips"])).encode()).hexdigest()[:16]
+    return [{"key": f"data-guard:{field}:{said}", "problem": True,
+             "title": "HIGH: a never-mask field holds address- or e-mail-shaped values",
+             "text": DATA_GUARD_TEXT.format(n=n, field=field), "at": float(st.st_mtime), "link": "/settings#monitor",
+             "perms": ("settings",)}
+            for field, n in sorted(counts.items()) if n > 0]
+
 
 # The audit log's write failures (auth.Audit, review 2026-11-15), kept in memory: the disk may be what is failing.
 _AUDIT = {"failing": None, "recovered": None, "at": 0}
@@ -111,7 +247,7 @@ def note_passkey_change(data_dir, user, what, name, now=None):
     with _PK_LOCK:
         ev = [e for e in ((_read_json(path) or {}).get("events") or [])
               if isinstance(e, dict) and now - float(e.get("at") or 0) < PASSKEY_SHOW_S]
-        ev.append({"user": str(user), "what": "removed" if what == "removed" else "added",
+        ev.append({"user": str(user), "what": what if what in ("removed", "password") else "added",
                    "name": str(name or "Passkey")[:40], "at": now})
         ev = ev[-500:]
         os.makedirs(data_dir, exist_ok=True)
@@ -173,9 +309,7 @@ class Alerts:
         pdir = pipeline_link.find_dir(self.base_dir)
         if not pdir:
             return None
-        penv = pipeline_link.read_env(os.path.join(pdir, ".env"))
-        base = penv.get("DATA_DIR") or str(pdir)
-        return _read_json(os.path.join(os.path.expanduser(base), "pipeline_status.json"))
+        return pipeline_link.pipeline_status(pdir)       # shared/pipeline_status.json (else the data folder's)
 
     def current(self, now=None):
         """Every alert that applies now: [{key, problem, title, text, at, link}]."""
@@ -276,6 +410,13 @@ class Alerts:
         out += self._signups()
         out += self._reserved_accounts(now)
         out += self._signup_conflicts(now)
+        out += self._wrong_codes(now)
+        out += self._reset_cancelled(now)
+        out += self._roles_changed(now)
+        out += self._retest_accounts(now)
+        out += self._reference_kept(now)
+        out += self._definitions_set_aside(now)
+        out += self._env_copies_moved(now)
         out += self._unused_reports(now)
         out += self._public_signins(now)
         out += self._no_caddy_internal(now)
@@ -288,8 +429,17 @@ class Alerts:
         out += self._quarterly(now)
         out += self._suspected_packages(now)
         out += self._code_check(now)
+        out += self._data_guard(now)
+        out += self._units(now)
+        out += self._audit_key(now)
+        out += self._sandbox(now)
+        out += self._workers_fresh(now)
+        out += self._pipeline_secrets(now)
+        out += self._update_login(now)
+        out += self._update_audit_blocked(now)
         out += self._caddy(now)
         out += self._person_code(now)
+        out += self._mongo_tls(now)
         cert = self._certificate()
         if cert and cert["days_left"] <= 30:
             days = cert["days_left"]
@@ -310,13 +460,13 @@ class Alerts:
             ma = pipeline_link.mail_auth(pdir) if pdir else None
             if not (ma and hasattr(ma, "readiness")):
                 return []
-            penv = pipeline_link.read_env(pdir / ".env")
+            penv = pipeline_link.settings(pdir)
             mode = ma.mode(penv)
             if mode == "off":
                 return []
             import sender_audit
             expect = sender_audit.expected_domain(penv)          # MAIL_AUTH_DOMAIN as the pipeline reads it
-            week = sender_audit.week_of(ma, pipeline_link.data_dir(pdir) / ".mail_state.sqlite", expect)
+            week = sender_audit.week_of(ma, pipeline_link.mail_state_path(pdir), expect)
         except Exception:  # noqa: BLE001  (an unreadable mail state never breaks the bell)
             return []
         return self._resigned(week, expect, mode, now) + self._sender_state(week, mode, now)
@@ -436,6 +586,181 @@ class Alerts:
                  # 'settings', so a role with settings but not users got a link it could not open)
                  "at": newest, "link": "/admin#signup-conflicts", "perms": ("users",)}]
 
+    def _wrong_codes(self, now):
+        """auth.py: wrong authenticator codes for an account since its last sign-in, from any address. The person is
+        told at their next sign-in; at auth.WRONG_CODES_TELL_ADMINS (5) or more the administrators are told too: while
+        it waits (login_counters.json "tally"), and for 7 days after the person was told (users.json wrong_codes_seen)."""
+        import hashlib
+        import auth
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        tally = (_read_json(os.path.join(self.data, "login_counters.json")) or {}).get("tally") or {}
+        tally = tally if isinstance(tally, dict) else {}
+        out = []
+        for name, u in users.items():
+            if not isinstance(u, dict) or str(name).startswith(("lg-selftest-", "lg-test-")):
+                continue
+            hid = hashlib.sha256(str(name).encode()).hexdigest()[:12]           # never the sign-in name in a key
+            t, seen = tally.get(str(name).lower()), u.get("wrong_codes_seen")
+            if isinstance(t, dict) and int(t.get("n") or 0) >= auth.WRONG_CODES_TELL_ADMINS:
+                n, m, last = int(t["n"]), len(t.get("addrs") or []), float(t.get("last") or now)
+                out.append({"key": f"wrong-codes:{hid}:{round(float(t.get('first') or 0))}", "problem": True,
+                            "title": f"{n} wrong authenticator codes for {_who(name, u)}",
+                            "text": (f"since their last sign-in, from {m} address{'es' if m != 1 else ''}, the latest at "
+                                     f"{_when(last)}. They are told when they next sign in. If it was not them, someone "
+                                     "may know their password: ask them to change it (a lock shows under Admin, Locked "
+                                     "sign-ins)."),
+                            "at": last, "link": "/admin", "perms": ("users",)})
+            elif (isinstance(seen, dict) and int(seen.get("n") or 0) >= auth.WRONG_CODES_TELL_ADMINS
+                  and now - float(seen.get("at") or 0) < 7 * 86400):
+                n, m, at = int(seen["n"]), int(seen.get("addresses") or 0), float(seen["at"])
+                out.append({"key": f"wrong-codes-seen:{hid}:{round(at)}", "problem": True,
+                            "title": f"{n} wrong authenticator codes for {_who(name, u)} before their last sign-in",
+                            "text": (f"from {m} address{'es' if m != 1 else ''}; they were told when they signed in at "
+                                     f"{_when(at)}. If it was not them, someone may know their password: ask them to "
+                                     "change it."),
+                            "at": at, "link": "/admin", "perms": ("users",)})
+        return out
+
+    def _reset_cancelled(self, now):
+        """auth.py /forgot: an allowed password reset cancelled after 10 wrong codes on the reset page (7 days, or until
+        an administrator allows it again or the person resets)."""
+        import hashlib
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        out = []
+        for name, u in users.items():
+            rc = u.get("reset_cancelled") if isinstance(u, dict) else None
+            if not isinstance(rc, dict) or now - float(rc.get("at") or 0) >= 7 * 86400:
+                continue
+            at = float(rc["at"])
+            out.append({"key": f"reset-cancelled:{hashlib.sha256(str(name).encode()).hexdigest()[:12]}:{round(at)}",
+                        "problem": True, "title": f"The password reset allowed for {_who(name, u)} was cancelled",
+                        "text": (f"at {_when(at)}: {rc.get('why') or 'too many wrong codes on the reset page'}. Allow it "
+                                 "again on the Admin page (Users) when the person asks."),
+                        "at": at, "link": "/admin", "perms": ("users",)})
+        return out
+
+    def _roles_changed(self, now):
+        """auth.py at start: 'settings' (or another permission that belongs to one role only) taken off a custom role,
+        read from the small data/roles_removed.json auth.install writes (auth.note_roles_removed), for 7 days."""
+        events = (_read_json(os.path.join(self.data, "roles_removed.json")) or {}).get("events") or []
+        out = []
+        for e in events:
+            if not isinstance(e, dict):
+                continue
+            try:
+                at = float(e.get("at") or 0)
+            except (TypeError, ValueError):
+                continue
+            if now - at >= 7 * 86400:
+                continue
+            role = str(e.get("role") or "")[:60]
+            perms = [str(p)[:40] for p in (e.get("perms") or []) if p][:20]
+            n = int(e.get("accounts") or 0) if str(e.get("accounts") or "0").isdigit() else 0
+            why = ("'settings' is for administrators only: make a person an administrator if they need those pages"
+                   if "settings" in perms else "each belongs to another role only")
+            out.append({"key": f"role-perms-removed:{role}:{round(at)}", "problem": True,
+                        "title": f"Permissions taken off the role {role}",
+                        "text": (f"at {_when(at)}, Looking Glass took {', '.join(perms) or 'permissions'} off the role "
+                                 f"{role} ({n} account{'s' if n != 1 else ''} with it): {why}. The audit log has the "
+                                 "entry (role_permission_removed)."),
+                        "at": at, "link": "/admin", "perms": ("users",)})
+        return out
+
+    RETEST_ACCOUNT_S = 2 * 3600
+
+    def _retest_accounts(self, now):
+        """A security retest account (lg-selftest-*, security_testing/security_retest.py, which removes its accounts when
+        it ends) still active more than 2 hours after it was made: the retest did not finish its clean-up. One alert per
+        account; administrators only."""
+        import hashlib
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        out = []
+        for name, u in users.items():
+            if not (str(name).startswith("lg-selftest-") and isinstance(u, dict) and u.get("status", "active") == "active"):
+                continue
+            try:
+                made = float(u.get("created") or 0)
+            except (TypeError, ValueError):
+                made = 0.0
+            if not made or now - made <= self.RETEST_ACCOUNT_S:
+                continue
+            out.append({"key": f"retest-account:{hashlib.sha256(str(name).encode()).hexdigest()[:12]}:{round(made)}",
+                        "problem": True, "title": "A security retest account is still active",
+                        "text": (f"an account made by the security retest at {_when(made)} is still active; the retest "
+                                 "removes its accounts when it ends, so it did not finish. Remove the account on the "
+                                 "Admin page (Users), or run the retest again, which removes it at its end."),
+                        "at": made, "link": "/admin", "perms": ("users",)})
+        return out
+
+    def _env_copies_moved(self, now):
+        """Copies of a .env that lay beside it and were moved into env_backups/ by the installer or the update
+        (deploy/env_backups.py writes data/env_backups_moved.json). One holding the MongoDB administrator account lay
+        where the web service could read it: said plainly, for administrators ('settings'), until cleared; whether to
+        change that password is theirs to decide. Names and folders only, never what the copies hold."""
+        moves = (_read_json(os.path.join(self.data, "env_backups_moved.json")) or {}).get("moves") or []
+        out = []
+        for m in moves if isinstance(moves, list) else []:
+            if not isinstance(m, dict) or not m.get("admin"):
+                continue
+            try:
+                at = float(m.get("at") or 0)
+            except (TypeError, ValueError):
+                continue
+            names = [str(n)[:80] for n in m.get("admin") or [] if n][:10]
+            folder = os.path.basename(str(m.get("folder") or "")) or "the folder"
+            out.append({"key": f"env-copy-moved:{round(at)}:{folder}", "problem": True,
+                        "title": "A copy of .env with the database administrator password was beside .env",
+                        "text": (f"{', '.join(f'{folder}/{n}' for n in names)} lay beside .env and was moved into "
+                                 f"{folder}/env_backups/ (owner only) at {_when(at)}. Until then the web service could "
+                                 "read it, so the MongoDB administrator password in it may have been readable by the "
+                                 "web service. Changing that password is your decision (docs: Installation, the "
+                                 "database administrator account)."),
+                        "at": at, "link": "/settings#monitor", "perms": ("settings",)})
+        return out
+
+    def _definitions_set_aside(self, now):
+        """This site's definitions whose names look like an address, a host name, an e-mail or a hardware address: set
+        aside when the definitions load, not used or shown (infection_kb._usable writes data/definitions_flagged.json).
+        Administrators ('settings'); its id follows the file's "at"."""
+        st = _read_json(os.path.join(self.data, "definitions_flagged.json")) or {}
+        names = st.get("names") if isinstance(st.get("names"), list) else []
+        listed = [f"{str(x.get('section') or '')[:20]}: {str(x.get('name') or '')[:80]}" for x in names
+                  if isinstance(x, dict) and x.get("name")]
+        if not listed:
+            return []
+        try:
+            at = float(st.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        n = len(listed)
+        return [{"key": f"definitions-set-aside:{round(at * 1000)}", "problem": True,
+                 "title": f"{n} definition{'s' if n != 1 else ''} set aside",
+                 "text": (f"{n} name{'s' if n != 1 else ''} in Settings / Definitions look{'' if n != 1 else 's'} like an "
+                          f"address, a host name, an e-mail address or a hardware address ({', '.join(listed)}). They are "
+                          "not used or shown. Rename each to the threat's or issue's own name, or remove it."),
+                 "at": at or day_start(now), "link": "/definitions", "perms": ("settings",)}]
+
+    def _reference_kept(self, now):
+        """Reference files an earlier release kept in data/ that were changed on this computer: the update kept them in
+        data/legacy-reference-<date>/ and no longer reads them (deploy/update_run.set_aside_reference writes
+        data/update/reference.json). Administrators ('settings'); its id follows the file's "at"."""
+        st = _read_json(os.path.join(self.data, "update", "reference.json")) or {}
+        changed = [str(n)[:80] for n in (st.get("changed") or []) if n] if isinstance(st.get("changed"), list) else []
+        if not changed:
+            return []
+        try:
+            at = float(st.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        folder = str(st.get("folder") or "data/legacy-reference-<date>")[:120]
+        n = len(changed)
+        return [{"key": f"reference-kept:{round(at * 1000)}", "problem": True,
+                 "title": f"The update kept {n} changed reference file{'s' if n != 1 else ''}",
+                 "text": (f"The update kept {n} reference file{'s' if n != 1 else ''} that {'were' if n != 1 else 'was'} "
+                          f"changed here ({', '.join(changed)}) in {folder}/; they are no longer read: move your additions "
+                          "to Settings / Definitions."),
+                 "at": at or day_start(now), "link": "/definitions", "perms": ("settings",)}]
+
     def _unused_reports(self, now):
         """Report types that arrive (the pipeline's sorted folders, last 7 days) but no page reads (unused_reports.py;
         the user's live test 2026-11-29). Worked out at most every 5 minutes (the bell asks often); never breaks it."""
@@ -553,7 +878,7 @@ class Alerts:
         pdir = pipeline_link.find_dir(self.base_dir)
         if not pdir:
             return False
-        penv = pipeline_link.read_env(os.path.join(pdir, ".env"))
+        penv = pipeline_link.settings(pdir)
         if (penv.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap":
             return False
         return (penv.get("IMAP_VERIFY_TLS", "true") or "").strip().lower() not in ("1", "true", "yes", "on")
@@ -574,13 +899,12 @@ class Alerts:
                  "at": day_start(now), "link": "/settings#workers"}]
 
     FEED_READ_LATE_S = 2 * 86400          # the installation reads the feed once a day after 06:30 GMT
-    FEED_BUILDER_LATE_S = 3 * 3600        # the builder runs every hour
 
     def _report_feed(self, now):
-        """The report feed (report_map.py): an installation whose daily read keeps failing or has stopped, and, on the
-        computer that runs the feed builder, a builder that has stopped running (2026-11-27: from 10 to 23 November the
-        builder did not run, its script had lost its run permission, and nothing said so; the feed's own 'built' time is
-        no sign, it only changes when Shadowserver's reports change). Administrators only, every day until it is well."""
+        """The report feed (report_map.py): an installation whose daily read keeps failing or has stopped. Only what the
+        installation itself has is looked at (its last read of the published feed and how it went, data/report_map.json):
+        the installation receives the feed, it knows nothing of where it is made. Administrators only, every day until it
+        is well."""
         out, day = [], time.strftime("%Y-%m-%d", time.gmtime(now))
         st = (_read_json(os.path.join(self.data, "report_map.json")) or {}).get("status") or {}
         checked = _iso_ts(st.get("feed_checked"))
@@ -593,26 +917,18 @@ class Alerts:
                                  + ". The last good copy is kept meanwhile, so new Shadowserver reports may be shown without their "
                                  "mappings. Check that this server reaches GitHub (raw.githubusercontent.com); Settings → Task "
                                  "monitor says more."), "at": day_start(now), "link": "/settings#monitor"})
-        bdir = (self.env.get("FEED_BUILDER_DIR") or "").strip() or os.path.expanduser("~/looking-glass-feed-builder")
-        logs = sorted(glob.glob(os.path.join(bdir, "logs", "feed-*.log")))
-        if os.path.isdir(bdir) and logs:
-            last = None
-            try:
-                with open(logs[-1], "rb") as fh:
-                    fh.seek(0, os.SEEK_END); fh.seek(max(0, fh.tell() - 8192))
-                    for line in fh.read().decode("utf-8", "replace").splitlines():
-                        if line.startswith("== "):
-                            last = _iso_ts(line[3:].strip()) or last
-            except OSError:
-                last = None
-            if last is None or now - last > self.FEED_BUILDER_LATE_S:
-                when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last)) if last else "(no run found in its log)"
-                out.append({"key": f"report-feed-builder:{day}", "problem": True,
-                            "title": "The report feed builder has stopped",
-                            "text": (f"the feed builder on this computer ({bdir}) runs every hour; its last run was {when}. "
-                                     "Every installation reads the feed it publishes, so new or changed Shadowserver reports reach "
-                                     "none of them until it runs again. Check its cron line (crontab -l) and that run_feed.sh "
-                                     "can still be run (it lost its run permission once)."), "at": day_start(now), "link": "/settings#monitor"})
+        if st.get("feed_refused"):
+            # a downloaded feed that was not taken (report_map.verify_feed / check_feed_order): the reason, every day
+            # until a good feed is taken
+            out.append({"key": f"report-feed-refused:{day}", "problem": True,
+                        "title": "A downloaded report feed was refused",
+                        "text": (f"the report feed downloaded {st.get('feed_refused_at') or st.get('feed_checked') or ''} was "
+                                 f"not taken: {str(st['feed_refused'])[:300]}. The map in use stays as it was. A feed is "
+                                 "taken only when its signature is good for a key in this release's code, its serial is "
+                                 "higher than the one in use, and its generated time is no more than 10 minutes in the "
+                                 "future (clock difference), no more than 90 days old and not earlier than the feed in "
+                                 "use. docs/TROUBLESHOOTING.md lists each reason and its fix."),
+                        "at": day_start(now), "link": "/settings#monitor"})
         return out
 
     def _small_traces(self, now):
@@ -666,6 +982,107 @@ class Alerts:
         try:
             import code_integrity
             return code_integrity.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _data_guard(self, now):
+        """The go-live tooling's data guard (data_guard_items(): one HIGH item per NEVER-MASK field holding address- or
+        e-mail-shaped values; the field's name and count only), for administrators ('settings'), never in demo mode.
+        Anything wrong with the file: no item, one log line, never an error."""
+        try:
+            import privacy
+            v = privacy._current_viewer()                # None outside a request (the monitor): the items as they are
+            if v is not None and (v.get("demo") or "settings" not in set(v.get("perms") or ())):
+                return []
+        except Exception:                                # noqa: BLE001  undecided: not shown
+            return []
+        try:
+            return data_guard_items(self.data, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _units(self, now):
+        """Looking Glass's unit files out of date after an update (unit_check.py: deploy/service_unit.py check --all)."""
+        try:
+            import unit_check
+            return unit_check.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _audit_key(self, now):
+        """The audit signing key still in data/ (each day until the install step moved it), or a private key in data/
+        again after the move (audit_key_place.py), administrators only."""
+        try:
+            import audit_key_place
+            return audit_key_place.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _sandbox(self, now):
+        """A Looking Glass service whose own check at its start found something its sandbox should refuse
+        (sandbox_selfcheck.py, data/sandbox_selfcheck.json): the item and the fix, administrators only."""
+        try:
+            import sandbox_selfcheck
+            return sandbox_selfcheck.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _workers_fresh(self, now):
+        """A worker service with no sandbox self-check since the web service's last start, past its timer's interval
+        plus 10 minutes (worker_freshness.py), administrators only."""
+        try:
+            import worker_freshness
+            return worker_freshness.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _pipeline_secrets(self, now):
+        """A file of the database pipeline that looks like it holds a secret, outside .env, env_backups/ and secrets/
+        (the pipeline's content check at each run, and the daily check of shared/: pipeline_secrets.py). One alert per
+        file, administrators only; the fix is to move it into secrets/."""
+        try:
+            import pipeline_secrets
+            return pipeline_secrets.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _update_login(self, now):
+        """Settings -> Update stopped because the repository asked for a login (deploy/update_run.py NEEDS_LOGIN): the
+        update helper gives git no login from the home folder, so the update cannot run until the folder fetches from
+        the public repository. Administrators, while the last run says so."""
+        st = _read_json(os.path.join(self.data, "update", "status.json")) or {}
+        if not st.get("needs_login") or st.get("state") not in ("failed", "checked"):
+            return []
+        at = float(st.get("ended") or st.get("started") or now)
+        return [{"key": f"update-needs-login:{round(at)}", "problem": True,
+                 "title": "Updates cannot run: the repository asked for a login",
+                 "text": (str(st.get("result") or "")[:400] + " Updates come from the public repository over HTTPS; the "
+                          "update helper never uses a login from your home folder (git credentials, ~/.gitconfig)."),
+                 "at": at, "link": "/settings#update", "perms": ("settings",)}]
+
+    def _update_audit_blocked(self, now):
+        """Settings -> Update refused because its audit entries could not be queued (deploy/update_run.py
+        audit_ready): administrators, while the last run says so. The unit's journal keeps the same line."""
+        st = _read_json(os.path.join(self.data, "update", "status.json")) or {}
+        if not st.get("audit_blocked") or st.get("state") != "failed":
+            return []
+        at = float(st.get("ended") or st.get("started") or now)
+        return [{"key": f"update-audit-blocked:{round(at)}", "problem": True,
+                 "title": "An update was refused: its audit entries could not be recorded",
+                 "text": str(st.get("result") or "")[:600], "at": at, "link": "/settings#update", "perms": ("settings",)}]
+
+    def _mongo_tls(self, now):
+        """The certificate rules of a MongoDB on another computer, from the daily check (deploy/mongo_tls_check.py,
+        run by code_integrity.check): a "MongoDB certificate" alert while a rule is not met, and one when a certificate
+        expires within 30 days. Administrators only."""
+        if not os.path.exists(os.path.join(self.data, "mongo_tls_check.json")):
+            return []
+        try:
+            mod = getattr(self, "_mongo_tls_mod", None)
+            if mod is None:
+                import code_integrity
+                mod = self._mongo_tls_mod = code_integrity.mongo_tls_module(self.base_dir)
+            return mod.bell(self.base_dir, now)
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
 
@@ -723,6 +1140,12 @@ class Alerts:
             if not isinstance(e, dict) or e.get("user") != user or now - float(e.get("at") or 0) >= PASSKEY_SHOW_S:
                 continue
             at, added = float(e["at"]), e.get("what") != "removed"
+            if e.get("what") == "password":          # own_password.py: this person's password was changed (2026-12-02)
+                out.append({"key": f"passkey-password:{round(at * 1000)}", "problem": True,
+                            "title": "Your password was changed",
+                            "text": f"Your password was changed at {_when(at)}. If this was not you, tell an administrator now.",
+                            "at": at, "link": "/account"})
+                continue
             name = str(e.get("name") or "Passkey")[:40]
             out.append({"key": f"passkey-{'added' if added else 'removed'}:{round(at * 1000)}", "problem": True,
                         "title": "A passkey was added to your account" if added else "A passkey was removed from your account",

@@ -9,14 +9,23 @@
 (() => {
   "use strict";
   try { sessionStorage.removeItem("lg.arrive"); } catch { /* private mode */ }
-  const next = document.body.dataset.next || "/overview";
+  const next = document.body.dataset.next || "/";
   // only a path on this site (the server checked it too; signin_welcome.py)
-  const safe = /^\/(?!\/)[^\s\\]*$/.test(next) ? next : "/overview";
+  const safe = /^\/(?!\/)[^\s\\]*$/.test(next) ? next : "/";
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const start = () => {
     if (still || !window.LGLoader) { location.replace(safe); return; }
     requestAnimationFrame(() => setTimeout(() => document.body.classList.add("diving"), 120));
-    // pitch black at ~2 s: the logo draws itself on the black, then the platform opens with it carrying on
+    // the Overview ("/", the maintainer 2026-12-02: "it shouldnt show a loading screen the overview should fade in"):
+    // at pitch black (~2 s) it opens and fades in from the black (arrive-fade.js, LGLoader.arrive), the logo only if it
+    // is slow. Any other page asked for at sign-in: the logo on the black carries on into it, as before.
+    if (new URL(safe, location.href).pathname === "/") {
+      setTimeout(() => {
+        try { sessionStorage.setItem("lg.arrive", "fade"); } catch { /* private mode: it simply opens */ }
+        location.replace(safe);
+      }, 2050);
+      return;
+    }
     setTimeout(() => window.LGLoader.busy("Opening Looking Glass"), 2050);
     setTimeout(() => window.LGLoader.go(safe, "Opening Looking Glass"), 3300);
   };

@@ -61,7 +61,7 @@
     w.onClose = () => {
       if (!running) return;
       running = false; ctrl.abort();
-      if (jid) fetch(`/api/lookups/${jid}/stop`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfOf() } }).catch(() => {});
+      if (jid) fetch(`/api/lookups/${encodeURIComponent(jid)}/stop`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfOf() } }).catch(() => {});
     };
     const done = () => { running = false; w.onClose = null; };
     w.title.textContent = title || "Looking up…"; w.intro.textContent = typeof intro === "string" ? intro : "";
@@ -84,7 +84,7 @@
       if (!r.ok) { w.msg.className = "lk-msg bad"; w.msg.textContent = j.error || `Refused (${r.status})`; w.now.textContent = ""; throw new Error(j.error || `Refused (${r.status})`); }
       jid = j.id;
       if (!running) {                                  // closed while it was being started: stop it at once
-        fetch(`/api/lookups/${jid}/stop`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfOf() } }).catch(() => {});
+        fetch(`/api/lookups/${encodeURIComponent(jid)}/stop`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfOf() } }).catch(() => {});
         throw stoppedError();
       }
       return await follow(w, j, title, doneText, () => running);
@@ -99,7 +99,7 @@
       await new Promise((ok) => setTimeout(ok, 700));
       if (!alive()) throw stoppedError();
       let s;
-      try { s = await (await fetch(`/api/lookups/${j.id}?since=${since}`, { credentials: "same-origin", cache: "no-store" })).json(); misses = 0; }
+      try { s = await (await fetch(`/api/lookups/${encodeURIComponent(j.id)}?since=${since}`, { credentials: "same-origin", cache: "no-store" })).json(); misses = 0; }
       catch (err) {   // give up after 10 failed polls in a row, so the caller's "(retry)" shows (review 2026-11-13)
         if (++misses < 10) continue;
         w.msg.className = "lk-msg bad"; w.msg.textContent = window.LGLoader.errorText(err); w.now.textContent = "";

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# The GitHub checks' tools: pypdfium2 (the PDF page checks in the platform job), every version exact, each file by its SHA-256 (the wheel PyPI
+# publishes for Python 3.12 on x86-64 Linux, the runner's). Installed with pip --require-hashes --only-binary=:all:.
+# To change a version: pip download --no-deps the new wheel, sha256sum it, and replace its line here.
+pypdfium2==5.15.2 \
+    --hash=sha256:dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37

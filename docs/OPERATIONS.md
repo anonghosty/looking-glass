@@ -164,13 +164,12 @@ administrators when a newer Caddy is available or when its updates do not instal
 `sudo deploy/caddy_front.sh update`. It checks the repository's key against the pinned fingerprint first and changes
 nothing if it differs, updates Caddy only, keeps Looking Glass's configuration, and checks the site through Caddy.
 
-**The report feed.** Once a day after 06:30 GMT, Looking Glass reads the report feed (Shadowserver's report types, their
-pages and how each one is mapped) from GitHub. If that read fails, or has not happened for two days, the bell tells
-administrators every day, with the error; the last good copy is used meanwhile, so a new Shadowserver report may show
-without its mapping until the read works again. Check that the server reaches `raw.githubusercontent.com`; Settings →
-Task monitor shows the last read. On the one computer that runs the feed builder, the bell also says when the builder
-has not run for three hours (it runs every hour): check its line in `crontab -l` and that `run_feed.sh` can still be run.
-The feed's own "built" time is not a warning sign: it only changes when Shadowserver's reports change.
+**The report feed.** Once a day after 06:30 GMT, Looking Glass reads the published, signed report feed (Shadowserver's
+report types, their pages and how each one is mapped) from GitHub. If that read fails, or has not happened for two days,
+the bell tells administrators every day, with the error; the last good copy is used meanwhile, so a new Shadowserver
+report may show without its mapping until the read works again. Check that the server reaches
+`raw.githubusercontent.com`; Settings → Task monitor shows the last read. The feed's own "built" time is not a warning
+sign: it only changes when Shadowserver's reports change.
 
 ### When the server's address changes
 
@@ -385,6 +384,9 @@ list. It names:
 - **Changed**: a file the release shipped whose content is now different;
 - **Not in the release**: a file in a code folder that the release does not list.
 
+The code check covers platform/ and the pipeline; the installer scripts at the top of the folder are not checked:
+compare them with the release before running them again.
+
 Each finding is written to the audit log once, and administrators see one alert in the bell while any finding stands.
 In Settings → Code check, an administrator confirms with their password and chooses, per file:
 - **This is ours, keep it.** The file and its fingerprint are kept as approved. If it changes again, it is found again.
@@ -393,10 +395,53 @@ In Settings → Code check, an administrator confirms with their password and ch
   `backups/quarantine-<time>/`, never deleted. Looking Glass cannot move it itself, because its code is read-only for
   it.
 
+To act on many files at once:
+- **Check now** runs the daily check at once. It changes no code, so it asks for no password.
+- **Not ours: move all N added files to quarantine** marks every file not in the release as not ours, with your
+  password once. Each file is still written to the audit log on its own.
+- **Keep all N changed files as ours** keeps every changed release file (not those reported as HIGH), with your
+  password once. The confirmation lists each file with its SHA-256; **N files kept as ours** shows the list later. An
+  approval ends when the file equals the release again, and all approvals are cleared when a new release is installed.
+
+The files marked not ours are moved by one command on the server, as the account that owns the installation:
+`python3 deploy/quarantine_run.py`. It moves each file only while its SHA-256 is still the one marked (a file changed
+since is left and named), never deletes anything and never runs as root. A moved file leaves the list on its own:
+the page checks again when a marked file has left its folder, so **Check now** is not needed. When nothing is waiting,
+the page says **Nothing left to move**.
+
 Then check the whole installation against the signed release (`deploy/verify_install.py --fetch`, see
 [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature)). A shipped file that was changed or
 moved is put back with `git checkout <tag> -- platform/<path>`, followed by a restart. The daily check reads files only
 and makes no outside connection.
+
+**Compiled Python.** When Looking Glass is started outside its service unit (for example `python app.py` from a
+terminal), Python can write compiled files (`__pycache__/`) beside the code. The code check reports them as HIGH, but
+as one audit entry, **Compiled Python beside the code**, and one bell item, both with the count and the first paths.
+Settings → Code check still lists each file with its SHA-256. Move them aside with the command Settings gives, then
+start Looking Glass through its service.
+
+The daily code check, `deploy/verify_install.py` (with or without `--fetch`) and the update's old-file step check a
+maintainer's working copy (a folder with `tools/release_root`) the same way as any installation. The maintainer's own
+paths are named and left out: `tools/release_root/`, the files in `tools/` and `tests/` that the release does not
+list, and the files the working copy names in its own `.maintainer_paths` (a plain file, not a link, not writable by
+group or others; a line that breaks these rules exempts nothing and is shown). The update never moves those files. A
+folder without the release's lists is reported as "no release lists: not checked", and the administrators' bell says
+so every day until the lists are there. What each message means:
+[TROUBLESHOOTING.md, Install and update](TROUBLESHOOTING.md#install-and-update).
+
+### What the service loaded, and the services' own sandbox checks
+
+At every start the web service writes `data/served_build.json`: the fingerprint of every file it loads (its Python
+modules, `templates/`, `static/js/`, `static/css/`) and one fingerprint over them. Only the installation's account can
+read it (mode 600), and no page or address shows it. An update compares it with the release it installed, so a
+service that did not start again, or runs other files, is found at once. `tests/run_admin_db_tests.sh` records its
+result beside it, in `data/admin_db_tests.json`, with the fingerprint of the code it ran on.
+
+Each service also checks its own sandbox at its start (`data/sandbox_selfcheck.json`). The two timer workers check
+theirs at their next run: the unusual-activity worker within its timer's interval (1 hour) and the connectors worker
+within 15 minutes, each plus 10 minutes. If one has not checked since the web service last started by then,
+administrators see an alert in the bell (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-worker-has-not-checked-its-sandbox-since-the-restart)).
+The update helper checks its sandbox when an update runs.
 
 ## The quarterly report and the purge
 
@@ -439,7 +484,23 @@ permit* into its own `data/quarterly/<YYYYQn>/purge_permit.json`, and only when 
 the purge day **and** the purge is turned on. The pipeline reads it and `data/quarterly/purge_confirmed.json`, works
 out the dates again itself and refuses anything else: the purge not turned on ("refused: the purge is not turned on in
 Settings → Quarterly", logged once per quarter), no permit, a permit that is not VALID, dates that are not the rule's,
-a cutoff within 31 days of today, or a quarter already purged. Its
+a cutoff within 31 days of today, or a quarter already purged.
+
+**Confirmed on the server, every quarter:** besides the switch in Settings → Quarterly, each quarter's purge waits for
+a person on the server ("waits for confirmation on the server"). In the database folder, on the pipeline's own
+account:
+
+```bash
+./confirm_purge.sh             # the quarter due (and the next one): its purge day, its cutoff, whether it waits
+./confirm_purge.sh 2026Q4      # shows that quarter and its VALID permit, asks, then confirms it (--yes: no question)
+```
+
+A quarter can be confirmed once its permit is there and VALID, also before its purge day. Nothing is deleted by the
+command: the purge runs at the pipeline's first run on or after the purge day. The confirmation (in the pipeline's
+`DATA_DIR`, `confirmed_purges/<quarter>.json`) holds the SHA-256 of the permit it confirmed: a permit made again after
+it (**Make it again**) needs `./confirm_purge.sh <quarter>` again.
+
+The pipeline's
 result is in its `DATA_DIR`, `quarterly_purge_status.json`, and in its log (`[PURGE]` lines); a purge that cannot run
 never stops the pipeline's run.
 
@@ -473,9 +534,8 @@ before any report exists, and a quarter with no report rows in plain words. The 
 report was made and say so; the purge CSV keeps it too, unchanged. A quarter with no report rows says so on every PDF
 page and on its CSVs' first lines.
 
-**When the card says Looking Glass could not be reached:** the service was restarting or the connection dropped. The
-card tries again a few times, then offers **Retry**; a download tries once more on its own. Nothing needs doing on the
-server unless it keeps happening (then check the service: [The service](#the-service)).
+A card that says Looking Glass could not be reached: see
+[TROUBLESHOOTING.md, PDFs and downloads](TROUBLESHOOTING.md#pdfs-and-downloads).
 
 **Checking the pipeline's side:** `cat <pipeline DATA_DIR>/quarterly_purge_status.json` shows the last check (`outcome`
 done, refused or failed, with `why`) and every purge done, per collection.
@@ -520,7 +580,12 @@ changes only when someone makes the locks again, on purpose, with the one tool f
 3. **Run the full release checklist**, `tests/run_all_checks.sh` among it (`tests/check_libraries.py` checks what the
    platform uses of each library; `tests/check_installer_supply.py` checks the locks against their ranges and every
    install path; `tests/check_requirements_complete.py` checks that each `requirements.txt` names every library its
-   code imports, and only those, each with an upper bound).
+   code imports, and only those, each with an upper bound). The checklist's page sweep opens every page of every role
+   in a browser on a test installation with made-up data, and two click-through steps are part of it: an analyst
+   sends an organisation alone to management, and management opens a review on its own past day (a day older than
+   the days kept says it could not be loaded). The sweep runs only on a test computer that keeps at least 5 GB of
+   memory available while the browser is up, checked before and during the run; otherwise the stage waits for a
+   computer that can, and is never counted as passed.
 4. **Check the locked versions for known vulnerabilities:**
    ```bash
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock
@@ -614,14 +679,71 @@ shipped `data/attack_rules.json`), one notice appears on the Definitions page an
 
 ## Checking your installation
 
+**On your live server**, these read only, and none of them runs the test suite:
+
 | Command | What it checks | Time |
 |---|---|---|
-| `security_testing/security_retest.py` ▶ | about 120 checks of every security protection against the running service; must end with ALL PASSED. A check it could not run fails the run (exit code 1) and is named with what the installation needs for it | 2 min |
+| `database/check.sh` | the pipeline's setup: the MongoDB service and its memory limits, MongoDB sign-in, indexes, the records' structure, the data folders and the mailbox sign-in | 1 min |
+| `tools/envcheck.sh` | Python, the libraries' folder, and whether MongoDB is reachable | seconds |
+| `deploy/verify_install.py` | every installed code file against the release's file list (`--fetch`: against the signed release on GitHub, the signature checked; it connects) | seconds |
+| `deploy/verify_install.py --links-only` | the start check the service itself runs before every start (no link and no unshipped entry in the code folders) | seconds |
+| Settings (the checks there) | the code check, the service files, the Task monitor, the MongoDB certificate and the other checks Settings shows | at once |
+
+**The security self-test**, listed apart because it is not read only: `security_testing/security_retest.py` ▶ runs
+about 120 checks of every security protection against the running service and must end with ALL PASSED; a check it
+could not run fails the run (exit code 1) and is named with what the installation needs for it (about 2 minutes). It
+creates and removes its own self-test accounts, signs in and out, and writes audit entries; it changes none of your
+data. The go-live check runs it after each update with the maintainer's approval, as a named step, and sets the switch
+for it; you may also run it by hand:
+
+```bash
+LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
+```
+
+It refuses to run without `LG_LIVE_RETEST=1` (or `--live`), so no stray run or other tool can start it by accident.
+
+After each update, the go-live check also runs its own short list of read-only checks against the live database by
+itself ([Two switches for the test suite](#two-switches-for-the-test-suite)); you do not run them by hand.
+
+**On a test system with made-up data only, never on a live server**, the full test suite:
+
+| Command | What it checks | Time |
+|---|---|---|
 | `tests/run_all_checks.sh` | replay schedule, new reports on both platforms, consistency of every figure, totals against MongoDB, every statistic and filter of both platforms and the Executive portal against MongoDB, report downloads, CSV formula safety, masking (fails on any leak), privacy and roles, Intel gathered, researchers' notes, cross-report filters | 4 min |
 | `tests/run_admin_db_tests.sh` | the checks that need a throwaway database (new collections, the quarterly report and purge, the pipeline's own database checks), with the MongoDB administrator account read once with sudo from `/etc/looking-glass/mongo-admin.env`. A part that is skipped, or no pipeline folder to run its checks in, fails it | a few min |
 
-The checks only read this installation's own database and service; checks that create reports use throwaway databases and drop them.
-They reach the API with the local automation key (`data/automation.key`), accepted from this computer only.
+**To run the suite on a test system** (a machine of its own, or a separate installation, holding made-up data only):
+1. Point the checks at the test system's own database and service: `MONGO_HOST` and `MONGO_PORT` for its MongoDB,
+   `LG_PORT` for its Looking Glass service, in the environment of the run.
+2. Set `LG_TEST_SYSTEM=1` only on a machine that holds no live data. Without it, the suite refuses MongoDB's standard
+   port 27017 and the platform's standard web ports 5000 and 5001.
+3. Run `bash tests/run_all_checks.sh` in that installation's platform folder, then `tests/run_admin_db_tests.sh`.
+
+Never point the suite at a machine that holds live data, and never set `LG_TEST_SYSTEM=1` there
+([Two switches for the test suite](#two-switches-for-the-test-suite)). Checks that create reports use throwaway
+databases and drop them. The checks reach the API with the local automation key (`data/automation.key`), accepted
+from this computer only.
+
+### Two switches for the test suite
+
+**`LG_TEST_SYSTEM=1`: this machine is a test system.** The test suite never connects to a database or web port you
+have not set for it. With nothing set, the database tests take their no-database path or stop with a clear message.
+If you point the tests at MongoDB's standard port 27017, or at the platform's standard web ports 5000 and 5001, they
+refuse unless `LG_TEST_SYSTEM=1` is set. Set it ONLY on a machine that holds no live data: a test or demo system with
+made-up data. Never set it on your live server. A database or service port the tests read from an installed
+platform's own settings files (`platform/.env`, `database/.env`, the pipeline's `.env`) counts as live, whatever its
+number, and is refused unless `LG_TEST_SYSTEM=1` is set. A port given directly in the environment for the run is used
+as given; the standard ports 27017, 5000 and 5001 are refused as before. A refused port counts as a failed check
+(exit 3), never as a skip;
+"nothing set" is a skip (exit 77), which a release run (`LG_NO_SKIP=1`) counts as a failure.
+
+**`LG_LIVE_READONLY=1`: the go-live check after an update.** It is set only by the go-live check, never by hand. It
+lets a short, named list of read-only checks read the live database: `check_field_classes.py` and
+`check_never_mask.py`, which only count and report, `check_front_door_not_local.py` (the front door is never treated as
+this computer), and the read-only checks the go-live check names. Every other test still refuses. A listed check refuses to run if its code holds any
+write to the database.
+
+What to do when a test refuses: [TROUBLESHOOTING.md, The checks](TROUBLESHOOTING.md#the-checks).
 
 ## Diagnostics (`tools/`)
 
@@ -638,10 +760,5 @@ They reach the API with the local automation key (`data/automation.key`), accept
 | `tools/list_infections.py [day]` | every infection of a day with counts |
 | `tools/malpedia_check.py` | which infections Malpedia knows |
 
-### A report is listed as "not processed yet"
-Usually it has no `filename` index. Create one (with an administrator account) in `mongosh`:
-```js
-use shadowserver
-db.<collection>.createIndex({ filename: 1 })
-```
-The pipeline creates these indexes for every report it loads.
+A report listed as "not processed yet", and every other known problem with its fix:
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-report-is-listed-as-not-processed-yet).

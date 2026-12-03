@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The sender check's key look-up over HTTPS (dns_https.py, mail_auth.Checker._lookup, 2026-11-15): asked only when
@@ -56,7 +56,7 @@ print("Which resolvers")
 ok("the default: Cloudflare and Google, in order", dns_https.servers({}) == ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4"])
 ok("MAIL_AUTH_DNS_SERVERS=none turns it off", dns_https.servers({"MAIL_AUTH_DNS_SERVERS": "none"}) == [])
 ok("only IP addresses are taken (a name or a URL is ignored)",
-   dns_https.servers({"MAIL_AUTH_DNS_SERVERS": "9.9.9.9, evil.example, https://x/, 2606:4700:4700::1111"}) == ["9.9.9.9", "2606:4700:4700::1111"])
+   dns_https.servers({"MAIL_AUTH_DNS_SERVERS": "192.0.2.53, evil.example, https://x/, 2606:4700:4700::1111"}) == ["192.0.2.53", "2606:4700:4700::1111"])
 
 print("Answers")
 answers.update({"1.1.1.1": {"Status": 0, "Answer": [{"type": 16, "data": f'"{KEY[:20]}" "{KEY[20:]}"'}]}})

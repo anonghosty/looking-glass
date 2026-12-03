@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The fixes of the whole-codebase audit, batch 07 (2026-11-27), each kept fixed:
@@ -9,7 +9,7 @@
   7-6  a request waiting for a hung computation of the same answer gives up after WAIT_S and answers;
   7-7  a selection's replay counter keeps only positions, not two lists of the day's records;
   7-8  the security retest fails the run when a check is skipped;
-  7-9  a Shadowserver report page's lines and field descriptions are read whole;
+  (7-9, report pages read whole, belongs to the code that reads the pages: it no longer ships with the release)
   7-10 the unused PDF parts (kpi_grid, bar_hours, bar_top) are gone;
   7-11 opening a record on the services platform reads the day once, not twice per click;
   7-12 three constituency changes during one load never return a day of the old constituency;
@@ -282,20 +282,6 @@ attempt("7-8 the retest's verdict", lambda: (
        and "demo mode" in _retest_exit(0, ["demo mode: the opaque reference still works"])[1], _retest_exit(0, ["x"])),
     ok("7-8 ...a clean run still exits 0, a failed one 1", _retest_exit(0, [])[0] == 0 and _retest_exit(2, [])[0] == 1,
        (_retest_exit(0, []), _retest_exit(2, [])))))
-
-# ------------------------------------------------------------------------------------------------------- 7-9
-print("7-9: a Shadowserver report page (report_map.py)")
-import report_map as RMP  # noqa: E402
-
-para = "Long paragraph " + "x" * 3000 + " PARA-END."
-note = "You can track this report " + "y" * 900 + " NOTE-END."
-fdesc = "Field description " + "z" * 1000 + " FIELD-END"
-page = ('<h1>Accessible Example Report</h1><div class="content"><p>' + para + "</p><p>" + note + "</p></div>"
-        '<div class="fields-list"><div class="name">ip</div><div class="description">' + fdesc + "</div></div>")
-pg = RMP.parse_page(page) or {}
-ok("7-9 a 3,000-character line, a 900-character note and a 1,000-character field description are read whole",
-   any(b["text"] == para for b in pg.get("blocks", [])) and note in pg.get("notes", []) and pg.get("fields", {}).get("ip") == fdesc,
-   ([len(b["text"]) for b in pg.get("blocks", [])], [len(x) for x in pg.get("notes", [])], len(pg.get("fields", {}).get("ip", ""))))
 
 # ------------------------------------------------------------------------------------------------------- 7-11
 print("7-11: opening a record (services_api.py)")

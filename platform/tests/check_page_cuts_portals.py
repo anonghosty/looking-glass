@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The portal pages say when a list is cut and never mislead with a share (2026-11-26, "nothing goes missing"): each
@@ -148,7 +148,8 @@ if o:
     ok("What the devices are: 'Top 6 of 9 kinds.'", "Top 6 of 9 kinds." in head.get("What the devices are", []), head.get("What the devices are"))
     ok("Ports: 'Top 6 of 14 ports.'", "Top 6 of 14 ports." in head.get("Ports", []), head.get("Ports"))
     ok("a region's cities: 4 shown and 'and 3 more cities' (7 in all)", "and 3 more cities" in o["tree"], o["tree"])
-    ok("'repeating it': 1 of 300 devices reads '<1% of the devices', never '0%'", "<1% of the devices" in o["tiles"], o["tiles"])
+    ok("'repeating it': 1 of 300 devices reads '<1% of the devices, on more than one day', never '0%'",
+   "<1% of the devices, on more than one day" in o["tiles"], o["tiles"])
     ok("researchers' notes: 6 of 9 shown, 'The first 6 of 9 notes are shown.'", o["notes0"] == 6 and "The first 6 of 9 notes are shown." in o["ntext"], o["ntext"])
     ok("...and a click shows all 9", o["notes1"] == 9, o["notes1"])
 

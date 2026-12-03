@@ -5,7 +5,7 @@ researchers' word, the same day): the Unusual activity page, its cards and
 the Executive portal's "unusual this week" card. unusual_worker.py finds the suggestions (unusual_detect.py).
 
 - Analysts and administrators (the unmasked permission) see every card, the devices behind it, and Confirm or Dismiss.
-- Researchers (the definitions permission) see the cards without devices or addresses.
+- No other role opens the page or any /api/unusual route (researchers included).
 - Management sees only the Executive card: how many unusual threads each day of the week, and the strongest in words.
 Confirm makes a suggestion a thread the team watches, by its own name, every day (its chart and today's value against its
 normal). Dismiss quiets that thread for DISMISS_DAYS; only a jump to twice the dismissed value brings it back early.
@@ -15,10 +15,11 @@ Stored: data/unusual/decisions.json (0600): {"confirmed": {tid: {...}}, "dismiss
 import json
 import os
 import re
+import reqjson
 import threading
 import time
 
-from flask import abort, jsonify, render_template, request
+from flask import abort, jsonify, render_template
 
 import unusual_detect as pd
 
@@ -95,7 +96,9 @@ def install(app, ctx):
         return has_perm("unmasked")
 
     def reader():
-        return analyst() or has_perm("definitions")
+        """The Unusual activity page and its API: analysts and administrators only (the unmasked permission).
+        Researchers do not get it; management gets the week card only (/api/mgmt/unusual-week)."""
+        return analyst()
 
     def net_name(asn):
         try:
@@ -122,10 +125,10 @@ def install(app, ctx):
         r = s["reports"][0]
         if platform == "services":
             q = {"service": svc_label(r)} | ({"asn": s["asn"]} if s["asn"] != "*" else {})
-            path = "/services"
+            path = "/publicly-accessible-services"          # the pages' own addresses (2026-12-02)
         else:
             q = {"source": r} | ({"src_asn": s["asn"]} if s["asn"] != "*" else {})
-            path = "/"
+            path = "/network-communications"
         from urllib.parse import urlencode
         return [{"text": "Open on the services platform" if platform == "services" else "Open on the map",
                  "href": f"{path}?{urlencode(q)}"}]
@@ -153,8 +156,7 @@ def install(app, ctx):
 
     @app.route("/unusual")
     def unusual_page():
-        # the analysts' workbench; researchers meet the same suggestions in "Looking Glass asks" on Definitions
-        # (decision 1a), through /api/unusual, without devices
+        # the analysts' workbench (analysts and administrators only)
         if not analyst():
             abort(403)
         return render_template("unusual.html", can_decide=analyst(), masked=not analyst())
@@ -249,7 +251,7 @@ def install(app, ctx):
             return None, (jsonify(error="Refused (sign in again)."), 403)
         if not TID_RX.match(tid):
             abort(404)
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         return (b if isinstance(b, dict) else {}), None    # a list as the body: "Give it a name", not an error 500
 
     @app.route("/api/unusual/<tid>/confirm", methods=["POST"])

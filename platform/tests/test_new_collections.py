@@ -17,7 +17,9 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 # This test creates a throwaway database: an account that may (tests/_throwaway_mongo.py), or skip (exit 77).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _throwaway_mongo  # noqa: E402
-client = _throwaway_mongo.client(os.environ["MONGO_HOST"], os.environ.get("MONGO_PORT", 27017))
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = _throwaway_mongo.client(*_DB)
 if client is None:
     print("SKIPPED: needs a MongoDB account that may create databases. The platform's and the pipeline's are limited, "
           "as they should be, and the administrator account is root-only: run tests/run_admin_db_tests.sh (asks for sudo once).")

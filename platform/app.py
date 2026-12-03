@@ -26,14 +26,14 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl  # noqa: F401  (analytics_api.py's, through this module)
 
 from bson import ObjectId
-from dotenv import load_dotenv
 from flask import Flask, Response, g, jsonify, render_template, request  # noqa: F401  (Response: also the moved modules', through this module)
 from pymongo import MongoClient
 from werkzeug.datastructures import MultiDict  # noqa: F401  (analytics_api.py's, through this module)
 
 from geo import Geocoder
 from malpedia import Malpedia
-from privacy import AsnRegistry, HostRefs, mask_event, mask_ip, mask_text
+from privacy import AsnRegistry, HostRefs, mask_event, mask_ip, mask_text  # noqa: F401  (mask_text: read as _A.mask_text)
+import privacy as _privacy
 from respcache import ResultCache, day_key, filters_key
 
 RCACHE = ResultCache()      # whole-day results shared by every viewer, keyed on the loaded day (see respcache.py)
@@ -41,6 +41,7 @@ from settings import Settings
 import timezones  # noqa: E402  (display time zone: Settings > Country)
 import special_reports  # noqa: E402  (one-off Special Reports, kept out of the replay)
 import auth
+import reqjson
 import security
 import services_api
 from schedule import ReplaySchedule
@@ -48,7 +49,8 @@ from services import report_info
 from sources import INTERNAL, STD_FIELDS, Registry, normalise
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+import config_page as _config_env  # noqa: E402  (.env as load_dotenv reads it, never a key folder: config_page)
+_config_env.load_env_file(os.path.join(BASE_DIR, ".env"))
 
 MAPBOX_TOKEN = os.environ.get("MAPBOX_TOKEN", "")
 OFFSET_HOURS = float(os.environ.get("REPLAY_OFFSET_HOURS", "24"))
@@ -550,10 +552,13 @@ class DayStore:
                 day.force = True           # next get() reloads it
 
     def _still_same(self, start, day):
-        """The day's time is up: if MongoDB holds the same rows per report (and the copy is not too old), keep it."""
-        if day is None or day.force or not day.events or day.sig is None:
+        """The day's time is up: if MongoDB holds the same rows per report (and the copy is not too old), keep it.
+        A day without events (its report not imported yet) is kept the same way while MongoDB still counts the same
+        rows: the same copy (its serial and every answer cached on it), no load, no place file written; it is checked
+        every minute, and loads as soon as the counts move."""
+        if day is None or day.force or day.sig is None:
             return False
-        if time.time() - day.loaded_at >= DAY_MAX_AGE_SECONDS:
+        if day.events and time.time() - day.loaded_at >= DAY_MAX_AGE_SECONDS:
             return False
         try:
             same = self.signature(start) == day.sig
@@ -567,7 +572,7 @@ class DayStore:
         start = day_start(dt)
         with self.lock:
             day = self.days.get(start)
-            # an empty day (file not imported yet) is retried every minute
+            # an empty day (file not imported yet) is checked every minute (_still_same: loaded when MongoDB has rows)
             ttl = DAY_RELOAD_SECONDS if day and day.events else 60
             fresh = day and not day.force and time.time() - day.checked_at < ttl
             if fresh:
@@ -600,6 +605,8 @@ class DayStore:
                     self.days[start] = new
                     for k in [k for k in self.days if k < start - timedelta(days=2)]:
                         del self.days[k]
+                    for k in [k for k in self.changes if k not in self.days]:
+                        del self.changes[k]      # a day's arrivals go with the day
                 return new
             return new
         except Exception:
@@ -657,8 +664,7 @@ def public(ev):
     out["src_asn_name"] = asn_registry.label(ev["src_asn"], False)
     out["dst_asn_name"] = asn_registry.label(ev["dst_asn"], False)
     if is_demo():
-        out["request"] = mask_text(out.get("request"))
-        return mask_event(out, asn_registry)
+        return mask_event(out, asn_registry)          # free text through privacy.free_text, for this viewer
     return out
 
 
@@ -676,9 +682,10 @@ def window(t_from, t_to):
 
 
 # ---------------------------------------------------------------- routes
-@app.route("/")
-def index():
-    return render_template("index.html", mapbox_token=MAPBOX_TOKEN, offset_hours=OFFSET_HOURS, malpedia_enabled=malpedia.enabled and AUTH["has_perm"]("malpedia"),
+# "/" (the Overview) and /network-communications (the map): overview.py, installed below
+def _platform_page(mode):
+    return render_template("index.html", page_mode=mode, mapbox_token=MAPBOX_TOKEN, offset_hours=OFFSET_HOURS,
+                           malpedia_enabled=malpedia.enabled and AUTH["has_perm"]("malpedia"),
                            enrich_enabled=AUTH["has_perm"]("malpedia"))
 
 
@@ -756,7 +763,8 @@ def api_facets():
     demo = is_demo()
     beacons = not demo and beacon_stats.ready(day)      # labelled in the background once per loaded day
     flt = narrow_filters(parse_filters(request.args), day, request.args)
-    key = ("facets", day_key(day), demo, asn_registry.mtime, registry.version, beacons, filters_key(flt))
+    sees = demo and _privacy.viewer_sees_free_text()      # who reads the report text (privacy.kept_value)
+    key = ("facets", day_key(day), demo, sees, asn_registry.mtime, registry.version, beacons, filters_key(flt))
     return jsonify(RCACHE.get(key, lambda: _facets_core(day, demo, beacons, flt)))
 
 
@@ -787,6 +795,17 @@ def _facets_core(day, demo, beacons=False, flt=None):
         result["beacon"] = beacon_stats.facet_rows(pool.of("beacon"))
     elif not demo:
         result["beacon_pending"] = True   # still being labelled: the page asks again shortly
+    if demo:
+        # report text in the lists as an event shows it to a masked viewer (privacy.kept_value): a host, address,
+        # e-mail or ID written in a threat name, tag, place, port or severity is masked
+        for field in FACET_FIELDS:
+            if field in ("source", "attack_class"):
+                continue
+            for r in result.get(field) or []:
+                if isinstance(r, dict) and "value" in r:
+                    r["value"] = _privacy.kept_value(field, r["value"])
+        result["infection_severity"] = {_privacy.kept_value("infection", k): _privacy.kept_value("severity", v)
+                                        for k, v in result["infection_severity"].items()}
     result["source_labels"] = {s["name"]: s["label"] for s in registry.get()}
     result["source_class"] = {s["name"]: s["class"] for s in registry.get()}
     result["day"] = day.start.date().isoformat()
@@ -805,8 +824,10 @@ def api_stats():
     day = store.get(rn)
     flt = narrow_filters(parse_filters(request.args), day, request.args)
     demo = is_demo()
-    key = ("stats", day_key(day), demo, settings.version, asn_registry.mtime, filters_key(flt))
-    out = dict(RCACHE.get(key, lambda: _stats_core(day, flt, demo)))      # shared by every viewer of the same selection
+    viewer = _privacy._current_viewer() if demo else None    # who reads the free text (privacy.free_text)
+    sees = bool(viewer) and _privacy.viewer_sees_free_text(viewer)
+    key = ("stats", day_key(day), demo, sees, settings.version, asn_registry.mtime, filters_key(flt))
+    out = dict(RCACHE.get(key, lambda: _stats_core(day, flt, demo, viewer)))  # shared by every viewer of the same selection
     # what depends on the replay moment is worked out per request
     out["as_of"] = iso(rn)
     out["current_quarter"] = max(0, min(95, int((rn.timestamp() - day.start.timestamp()) // 900)))
@@ -814,7 +835,7 @@ def api_stats():
     return jsonify(out)
 
 
-def _stats_core(day, flt, demo):
+def _stats_core(day, flt, demo, viewer=None):
     sofar = [e for e in day.events if matches(e, flt)] if flt else day.events
     out = {
         "total": len(sofar),
@@ -845,8 +866,13 @@ def _stats_core(day, flt, demo):
     if demo:
         # concealed label, but an opaque reference as value so the entry can still be analysed
         for r in out["http_host"]:
-            r["label"] = mask_text(r["value"])
+            r["label"] = _privacy.free_text(r["value"], "http_host", viewer or {})
             r["value"] = host_refs.ref(r["value"])
+        # report text in the other lists as an event shows it to a masked viewer (privacy._kept): a host, address or
+        # e-mail written in a threat name, tag, place, port or severity is masked
+        for field in ("infection", "tag", "src_city", "src_geo", "dst_geo", "dst_port", "severity"):
+            for r in out[field]:
+                r["value"] = _privacy.kept_value(field, r["value"])
     # networks: grouped by company (both ASNs of one operator count together), named or aliased
     for side in ("src", "dst"):
         by_company = Counter()
@@ -967,7 +993,7 @@ def api_replayed():
 
 
 def _report_def(name):
-    """Shadowserver's report name, rating and our plain-language definition (data/service_reports.json)."""
+    """Shadowserver's report name, rating and our plain-language definition (reference/service_reports.json)."""
     info = report_info(name) or {}
     return {"title": info.get("title", ""), "rating": info.get("severity", ""), "def": info.get("def", ""),
             "why": info.get("why", ""), "url": info.get("url", "")}
@@ -1004,7 +1030,13 @@ def api_overview():
     day = store.get(replay_now())
     srcs = registry.get()
     # the counting over every event is shared (cached per loaded day); names, definitions and the schedule are fresh
-    return jsonify(**RCACHE.get(("overview", day_key(day)), lambda: _overview_counts(day)),
+    counts = dict(RCACHE.get(("overview", day_key(day)), lambda: _overview_counts(day)))
+    if is_demo():           # report text as an event shows it to a masked viewer (privacy.kept_value)
+        counts["top_infections"] = [dict(r, value=_privacy.kept_value("infection", r["value"]))
+                                    for r in counts.get("top_infections") or []]
+        if counts.get("top_city"):
+            counts["top_city"] = _privacy.kept_value("src_city", counts["top_city"])
+    return jsonify(**counts,
         day=day.start.date().isoformat(), total=len(day.events), load_notes=_load_notes(day),
         reports_total=len(srcs), reports_active=len(day.per_source),
         reports=[{"name": s["name"], "label": s["label"], "class": s["class"], "rows": day.per_source.get(s["name"], 0),
@@ -1053,8 +1085,8 @@ def api_related():
     demo = is_demo()
     day = store.get(rn)
     mine = [e for e in day.events if e["src_ip"] == ip] if ip else []
-    m = mask_text if demo else (lambda s: s)
-    inf = Counter(e["infection"] or "unknown" for e in mine)
+    m = (lambda s: _privacy.free_text(s, "http_host")) if demo else (lambda s: s)
+    inf = Counter((_privacy.kept_value("infection", e["infection"]) if demo else e["infection"]) or "unknown" for e in mine)
     doms = Counter(e["http_host"] for e in mine if e["http_host"])
     dsts = Counter(e["dst_ip"] for e in mine if e["dst_ip"])
     return jsonify(
@@ -1117,12 +1149,13 @@ _mod_report_downloads.install(app, sys.modules[__name__])
 from report_downloads import SOURCES_TEXT, _bd_rows, _enrich_names, _file_base, _pdf_label, _pdf_rows, _report_response, _scope_text, _short, _value_label, _view_json, api_insight, api_insight_report_pdf, api_svc_report_pdf  # noqa: E402,F401
 from report_downloads import _bd_title, _rest, _with_rest  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
 # ---------------------------------------------------------------- infection knowledge base
-KB_PATH = os.path.join(BASE_DIR, "data", "infections.json")
+import reference_data as _reference_data  # noqa: E402  (the shipped reference files: platform/reference/, read-only)
+KB_PATH = _reference_data.path(BASE_DIR, "infections.json")
 _kb = {"mtime": None, "data": {}}
 
 
 # The definitions this site's researchers and admins write (Settings / Definitions page) are kept apart from the
-# shipped knowledge base, so an upgrade (which replaces data/infections.json) never loses them.
+# shipped knowledge base (reference/infections.json, part of the code), so an update never loses them.
 LOCAL_DEFS_PATH = os.path.join(BASE_DIR, "data", "definitions.json")
 # The infection knowledge base: researchers' definitions and the curated notes (infection_kb.py, moved out of app.py unchanged, 2026-11-24)
 import infection_kb as _mod_infection_kb  # noqa: E402
@@ -1130,7 +1163,7 @@ _mod_infection_kb.install(app, sys.modules[__name__])
 from infection_kb import knowledge_base  # noqa: E402,F401  (infection_kb.py)
 
 
-ISSUES_PATH = os.path.join(BASE_DIR, "data", "issues.json")
+ISSUES_PATH = _reference_data.path(BASE_DIR, "issues.json")
 _ikb = {"mtime": None, "data": {}}
 from infection_kb import issues_kb  # noqa: E402,F401  (infection_kb.py)
 from infection_kb import issue_resolve  # noqa: E402,F401  (infection_kb.py)
@@ -1141,6 +1174,7 @@ from infection_kb import api_issues_batch  # noqa: E402,F401  (infection_kb.py)
 _SVC_ISSUES = {"at": 0.0, "data": {}}
 from infection_kb import _svc_issue_stats  # noqa: E402,F401  (infection_kb.py)
 from infection_kb import _cve_loop  # noqa: E402,F401  (infection_kb.py)
+from infection_kb import _usable  # noqa: E402,F401  (infection_kb.py)
 
 
 # ------------------------------------------------------------------ look-up jobs (progress window on the page)
@@ -1155,13 +1189,15 @@ from lookup_jobs import api_lookups_start  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import api_lookups_stop  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import api_lookups_status  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import api_asns  # noqa: E402,F401  (lookup_jobs.py)
+from lookup_jobs import _job_viewer_sees_hosts  # noqa: E402,F401  (lookup_jobs.py)
+from lookup_jobs import _masked_job  # noqa: E402,F401  (lookup_jobs.py)
 
 
 MALPEDIA_FIELDS = ("infection", "tag", "family", "hash", "md5", "sha1", "sha256")
 
 # Why a Shadowserver name has no Malpedia family, in plain words, from the evidence: the reports the name appears in
 # (honeypots record what a device DID; sinkholes record which malware or service it CONTACTED), their attack type, and
-# the Looking Glass knowledge base (data/infections.json).
+# the Looking Glass knowledge base (reference/infections.json).
 _ACTIVITY = {
     "Brute force": "trying to log in to other computers by guessing passwords",
     "Scanning": "scanning the internet, knocking on other computers to find open or weak services",
@@ -1216,6 +1252,7 @@ from lookup_jobs import _ReportDefs  # noqa: E402,F401  (lookup_jobs.py)
 
 import attack_map  # noqa: E402  (MITRE ATT&CK: report mappings, malware techniques, CVE links; step 2)
 ATTACK = attack_map.AttackMap(os.path.join(BASE_DIR, "data"), OFFLINE_NAMES,
+                              rules_dir=_reference_data.folder(BASE_DIR),
                               report_map=lambda: (REPORT_MAP.get() or {}).get("reports") or {},
                               report_defs=lambda: _ReportDefs, audit=AUTH["audit"])
 ATTACK.labels = lambda: {x["label"]: x["name"] for x in registry.get()}     # "Seen in" labels -> report keys
@@ -1236,6 +1273,7 @@ _mp_resolve_plain, _issue_resolve_plain, _issues_resolve_plain = mp_resolve, iss
 import card_notes as _mod_card_notes  # noqa: E402
 _mod_card_notes.install(app, sys.modules[__name__])
 from card_notes import _noted  # noqa: E402,F401  (card_notes.py)
+from card_notes import _defined_text_shown  # noqa: E402,F401  (card_notes.py)
 from card_notes import mp_resolve  # noqa: E402,F401  (card_notes.py)
 from card_notes import _with_attack  # noqa: E402,F401  (card_notes.py)
 from card_notes import issue_resolve  # noqa: E402,F401  (card_notes.py)
@@ -1356,14 +1394,14 @@ from intel_match_api import _combo_pdf  # noqa: E402,F401  (intel_match_api.py)
 
 
 import advisory as _advisory_mod  # noqa: E402
-_IMPACT = _advisory_mod.Impact(BASE_DIR)    # the reports' impact flags (data/report_impact.json), for the analysts' PDF
+_IMPACT = _advisory_mod.Impact(BASE_DIR)    # the reports' impact flags (reference/report_impact.json), for the analysts' PDF
 
 COMBOS = _combos.install(app, {
     "intel": INTEL, "store": store, "svc_store": svc["store"],
     "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}},
     "fetch": _combo_fetch, "network": lambda asn: asn_registry.company(asn, False) if asn else "",
-    "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "is_demo": is_demo, "audit": AUTH["audit"], "notes": NOTES,
-    "explain": _combo_explain, "build_pdf": _combo_pdf, "scope_text": lambda: _scope_text(), "base_dir": BASE_DIR,
+    "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "is_demo": is_demo, "audit": AUTH["audit"],
+    "notes": NOTES, "explain": _combo_explain, "build_pdf": _combo_pdf, "scope_text": lambda: _scope_text(), "base_dir": BASE_DIR,
     "can_note": _kb_change_allowed, "shapes": lambda: _adm1_shapes(), "country": lambda: settings.data["country"],
     "svc_matcher": lambda entry, scope="memory": SVC_INTEL.matcher(entry, scope), "svc_new_code": lambda r, items: SVC_INTEL.new_code(r, items),
     # each device's infections, issues and CVEs on a day; the report day (report_day.py)
@@ -1382,10 +1420,11 @@ FINDINGS = _findings.install(app, {"people": people, "audit": AUTH["audit"], "fr
                                    "has_perm": AUTH["has_perm"], "describe": COMBOS.describe, "base_dir": BASE_DIR,
                                    "known": lambda c: bool(COMBOS.resolve_any(c)), "logger": app.logger})
 NOTES.findings = FINDINGS
-from intel_match_api import _people_of  # noqa: E402,F401  (intel_match_api.py)
+from intel_match_api import _people_of, _stepped_out, _role_does, _in_peace, _candidates  # noqa: E402,F401  (intel_match_api.py)
 
 
 FINDINGS.people_of = _people_of
+FINDINGS.stepped_out_of = _stepped_out      # administrators in Peace of mind: never a recipient (refused, audited)
 FINDINGS.title_of = lambda n: SVC_KB["title_of"](n)     # a services report's finding shows its title
 # decoded beacons handed over to an analyst or a manager as a finding, each seeing them at their level (beacon_findings.py)
 import beacon_findings as _beacon_findings  # noqa: E402
@@ -1479,13 +1518,19 @@ import password_policy as _password_policy  # noqa: E402
 _password_policy.install(app, {"policy": AUTH["password_policy"], "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
                                "fresh": AUTH["fresh"], "audit": AUTH["audit"], "users": AUTH["users"], "throttle": AUTH["throttle"],
                                "client": lambda: (request.remote_addr or "", request.headers.get("User-Agent", ""))})
+_combos.FINDING_STATE["of"] = FINDINGS.all_of_code   # closed findings: verification searches the dates typed (2026-12-02)
+import own_password as _own_password  # noqa: E402  (Your account -> Password: each person's own change, 2026-12-02)
+_own_password.install(app, {"users": AUTH["users"], "sessions": AUTH["sessions"], "audit": AUTH["audit"], "throttle": AUTH["throttle"],
+                            "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "data_dir": os.path.join(BASE_DIR, "data"),
+                            "client": lambda: (request.remote_addr or "", request.headers.get("User-Agent", ""))})
 import peace as _peace  # noqa: E402
 PEACE = _peace.install(app, {"base_dir": BASE_DIR, "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "audit": AUTH["audit"],
-                             "role_perms": lambda role: AUTH["roles"].perms(role or "")})   # an admin's "Peace of mind"
+                             "role_perms": lambda role: AUTH["roles"].perms(role or ""),   # an admin's "Peace of mind"
+                             "held_by": lambda user: FINDINGS.held_by(user)})   # refused while findings wait on them
 import greetings as _greetings  # noqa: E402
 GREETED = _greetings.install(app, {"base_dir": BASE_DIR, "people_name": lambda u: people.name(u, "")})   # the Overview's greeting
 import overview as _overview  # noqa: E402
-_overview.install(app, {"has_perm": AUTH["has_perm"]})     # the Overview page of every role
+_overview.install(app, {"has_perm": AUTH["has_perm"], "platform_page": _platform_page})   # "/", /overview, the map
 import notifications as _notifications  # noqa: E402
 import system_alerts as _system_alerts  # noqa: E402  (restarts, pipeline runs, disk, name refresh: admins' bell)
 if os.path.basename(sys.argv[0] or "").startswith("gunicorn"):     # the service starting, not a test importing app
@@ -1566,7 +1611,7 @@ def api_networks_lookup():
         return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
     if _ASN_JOB and _ASN_JOB.running():
         return jsonify(error="Networks are being identified right now (Settings → Identify networks); try again when it has finished."), 409
-    b = request.get_json(silent=True)
+    b = reqjson.parsed()
     if not isinstance(b, dict) or not isinstance(b.get("asns"), list):
         return jsonify(error="asns: a list of AS numbers expected"), 400
     asns = []
@@ -1584,6 +1629,8 @@ def api_networks_lookup():
     recent = [t for t in _LOOKUP_SEEN.get(who, []) if now - t < 60]
     if len(recent) >= 12:
         return jsonify(error="Many look-ups in the last minute: wait a moment."), 429
+    for k in [k for k, v in list(_LOOKUP_SEEN.items()) if k != who and not any(now - t < 60 for t in v)]:
+        _LOOKUP_SEEN.pop(k, None)              # people with no look-up in the last minute are let go
     _LOOKUP_SEEN[who] = recent + [now]
     # not under _NET_LOCK: the outside look-ups take seconds, and a name corrected meanwhile would wait on them (audit
     # 2026-11-27, 1-7); identify() merges its answers into the file under that lock itself
@@ -1602,7 +1649,7 @@ def api_networks_types():
         return jsonify(error="Only researchers and admins can add network types."), 403
     if not AUTH["fresh"]():
         return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-    b = request.get_json(silent=True) or {}
+    b = reqjson.obj()
     who = (getattr(g, "user", None) or {}).get("user", "admin")
     try:
         key = netypes.add(DATA_DIR, b.get("label"), b.get("alias"), by=who, today=utcnow().date().isoformat())
@@ -1622,7 +1669,7 @@ def api_networks_entry():
         return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
     if _ASN_JOB and _ASN_JOB.running():
         return jsonify(error="Networks are being identified right now; try again when it has finished."), 409
-    b = request.get_json(silent=True)
+    b = reqjson.parsed()
     if not isinstance(b, dict):
         return jsonify(error="JSON expected"), 400
     asn = str(b.get("asn") or "").strip().upper().removeprefix("AS")
@@ -1721,7 +1768,8 @@ def _country_bbox(cc):
 def settings_page():
     if not _settings_writable():
         return render_template("denied.html", message="Settings are for admin accounts. Ask an admin, or log in as one."), 403
-    return render_template("settings.html")
+    # AS numbers without address ranges: the note on the Constituency card (privacy.scope_note)
+    return render_template("settings.html", scope_note=_privacy.scope_note(settings))
 
 
 @app.route("/api/settings", methods=["GET"])
@@ -1755,7 +1803,7 @@ def api_settings():
         c = companies.setdefault(f"AS{asn}", {"name": f"AS{asn}", "type": "unknown", "asns": [], "records": 0, "demo_alias": ""})
         c["asns"].append(asn)
     nets = sorted(companies.values(), key=lambda c: (-c["records"], c["name"]))
-    return jsonify(settings=settings.public(), writable=_settings_writable(),
+    return jsonify(settings=settings.public(), writable=_settings_writable(), scope_note=_privacy.scope_note(settings),
                    type_labels=netypes.labels(DATA_DIR),
                    countries=sorted(_country_index().values(), key=lambda c: c["country"]), continents=_continents(),
                    networks=nets,
@@ -1843,7 +1891,7 @@ def api_settings_save():
     # an empty or unreadable body is refused instead of meaning "the defaults"
     if request.mimetype != "application/json":
         return jsonify(error="Send the settings as JSON (Content-Type: application/json)."), 415
-    body = request.get_json(silent=True)
+    body = reqjson.parsed()
     if not isinstance(body, dict) or "country" not in body:
         return jsonify(error="The settings must be a JSON object with country, networks and cidrs."), 400
     clean, errors = Settings.validate(body, countries=set(_country_index()))

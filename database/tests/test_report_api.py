@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The reports from Shadowserver's report API (report_api.py) and the choice between API and e-mail
@@ -45,8 +45,9 @@ calls, mode = [], {"down": False, "refuse": False, "many": False, "redirect": Fa
 
 
 class R:
-    def __init__(self, code, body=b"", js=None, url="https://dl.shadowserver.org/x", history=()):
+    def __init__(self, code, body=b"", js=None, url="https://dl.shadowserver.org/x", history=(), headers=None):
         self.status_code, self.body, self.js, self.url, self.history = code, body, js, url, list(history)
+        self.headers = headers or {}
         self.is_redirect = self.is_permanent_redirect = code in (301, 302, 303, 307, 308)
     def json(self):
         if self.js is None:
@@ -84,10 +85,12 @@ def post(url, data=None, headers=None, timeout=None, allow_redirects=True):
     return R(404, js={"error": "no such method"})
 
 
-def get(url, stream=True, timeout=None, headers=None):
+def get(url, stream=True, timeout=None, headers=None, allow_redirects=True):
+    if allow_redirects:
+        raise AssertionError("a download never follows redirects by itself (each one is checked first)")
     i = url[len(RA.DL_URL):]
-    if mode["redirect"]:                         # the download ends on plain http
-        return R(200, FILES.get(i, CSV), url="http://dl.example.org/" + i, history=[R(302, url=url)])
+    if mode["redirect"]:                         # the download is sent on to plain http
+        return R(302, url=url, headers={"Location": "http://dl.example.org/" + i})
     return R(200, FILES[i]) if i in FILES else R(404)
 
 

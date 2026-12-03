@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""Find infections in the data that are not yet defined in data/infections.json.
+"""Find infections in the data that no definition covers yet: neither the shipped knowledge base
+(reference/infections.json) nor this site's own definitions (data/definitions.json).
 
 Usage:  .venv/bin/python manage/infections_missing.py [days]      (default: the last 7 days)
 
 Read-only against Mongo. Prints the undefined and needs-review infections with counts, reports, tags,
 families and sample C2 domains, and writes data/infections_missing.json with ready-to-fill stub entries.
-Research and write the new entries from that file (or this output), then merge them into data/infections.json. The server picks up changes to that file without a restart.
+
+On an installation: define each name on the Definitions page (Settings / Definitions), which writes
+data/definitions.json, signed and dated, on top of the shipped knowledge base. reference/infections.json is part of
+the code: no service can write it, the code check reports any change to it, and an update replaces it.
+For the maintainer: the shipped knowledge base is built in the maintainer's working copy (reference/infections.json)
+and reaches installations with the next release.
 """
 import json
 import os

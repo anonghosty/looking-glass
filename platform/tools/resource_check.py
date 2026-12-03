@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """How much this installation uses, against budgets (2026-11-14: measured by hand before a release; now one command,
@@ -72,7 +72,7 @@ def main():
          "platform_data_mb": mb(du(HERE / "data"))}
     pdir = pipeline_link.find_dir(str(HERE))
     if pdir:
-        penv = pipeline_link.read_env(pdir / ".env")
+        penv = pipeline_link.settings(pdir)
         base = Path(os.path.expanduser(penv.get("DATA_DIR") or str(pdir)))
         r.update(pipeline_folder_mb=mb(du(pdir)), pipeline_report_copies_mb=mb(du(base / "sorting_backup")))
     r["database"] = db_stats()

@@ -41,10 +41,16 @@
       document.body.append(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch { /* */ } ta.remove(); return ok;
     } finally { allowed = false; }
   }
+  /* What is copied (and recorded) is plain text: line breaks become \n, tabs and line feeds stay, every other control
+     character goes, and so do the marks that change the direction text is shown in (U+200E, U+200F, U+061C,
+     U+202A-U+202E, U+2066-U+2069), so the pasted text reads exactly as the page showed it. */
+  // eslint-disable-next-line no-control-regex
+  const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  const clean = (s) => String(s ?? "").replace(/\r\n?/g, "\n").replace(CTRL, "");
   /* LGCopy.copy({text, what, kind, page}) -> {ok, message}. kind: event, record, addresses, code, indicators, note,
      text, recovery (a person's own recovery codes) and invite (a sign-up link): secrets, recorded, never sent or fingerprinted. */
   async function copy(o) {
-    const text = String(o.text ?? "");
+    const text = clean(o.text);
     if (!text.trim()) return { ok: false, message: "Nothing to copy." };
     let r, d = {};
     try {
@@ -58,5 +64,5 @@
     const ok = await write(text);
     return ok ? { ok: true, message: "Copied (recorded under your name)" } : { ok: false, message: "Recorded, but the browser refused to copy." };
   }
-  window.LGCopy = { copy, tell };
+  window.LGCopy = { copy, tell, clean };
 })();

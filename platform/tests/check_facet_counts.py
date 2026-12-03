@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Drop-down counts that follow the other filters (facets.py; the user, 2026-11-19), on made-up records, no database:
 each filter's choices are counted over the records matching every OTHER filter, checked against a plain count of the
 same records for many random filter sets; the map page asks again when a filter changes and keeps chosen values.
@@ -107,8 +107,9 @@ for trial in range(150):
             bad += 1
 ok("150 random filter sets with list filters: each list counted over the records matching the other filters", bad == 0, f"{bad} differ")
 ssrc = open(os.path.join(HERE, "services_api.py"), encoding="utf-8").read()
+ssrc1 = " ".join(ssrc.split())   # the cache key may wrap over lines (it now also holds the viewer's masking key)
 ok("/api/svc/facets counts per choice of filters (cached per set)", "facet_counts(day, request.args, demo)" in ssrc
-   and "region_version(), cache_args(request.args))" in ssrc)
+   and "region_version(), cache_args(request.args))" in ssrc1 and "viewer_key(demo)" in ssrc1)
 ok("…several reports / multiple issues: the chosen hosts' records, following the filters added after",
    "def facet_scope(day, args)" in ssrc and "seed_flt, flt = split_cross(args)" in ssrc and "ips = seed_hosts(day, cross, multi, seed_flt)" in ssrc)
 ok("…each list the filter it sets (Network is asn)", '"network": "asn"' in ssrc and "breakdowns(pool.of(f), demo, 0)[name] if f in flt" in ssrc)    # 0: every value (was 400; behaviour: check_nothing_missing_api)

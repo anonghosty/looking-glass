@@ -58,6 +58,8 @@
     const state = t.paused ? `Paused: ${t.paused}` : t.on ? "On" : "Off";
     c.append(head, el("p", "st-meta", `${t.address} · TLP:${t.tlp.toUpperCase()} · ${state}`),
       el("p", "st-meta", `Key: ${t.key === ".env" ? `from .env (${t.env_name})` : t.key === "stored" ? `stored, encrypted (never shown; or ${t.env_name} in .env)` : "missing"} · last send: ${t.last && t.last.at ? `${when(t.last.at)} ${t.last.ok ? "ok" : "failed"}` : "never"}`));
+    // no usable key (connectors.py NO_KEY): enter it again; a stored key is tied to the address it was entered for
+    if (t.key_note) c.append(el("p", "st-msg err", t.key_note));
     const msg = el("p", "st-msg", ""); msg.setAttribute("role", "status");
     const say = (txt, bad) => { msg.textContent = txt || ""; msg.className = `st-msg ${bad ? "err" : "ok"}`; };
     const act = async (path, body, okText) => {
@@ -65,23 +67,21 @@
       try { await api(path, body || {}); say(okText); await load(); } catch (e) { say(window.LGLoader.errorText(e, true), true); }
     };
     const row = el("div", "st-row");
-    row.append(t.on && !t.paused ? btn("Turn off", "", () => act(`/api/connectors/${t.id}/off`, {}, "Turned off."))
-      : btn("Turn on", "primary", () => act(`/api/connectors/${t.id}/on`, {}, "Turned on: the back-fill of 30 days starts with the next send.")));
+    row.append(t.on && !t.paused ? btn("Turn off", "", () => act(`/api/connectors/${encodeURIComponent(t.id)}/off`, {}, "Turned off."))
+      : btn("Turn on", "primary", () => act(`/api/connectors/${encodeURIComponent(t.id)}/on`, {}, "Turned on: the back-fill of 30 days starts with the next send.")));
     row.append(btn("What it receives", "", () => scopeEditor(t, c)));
     const tlp = el("select", "adm-select lg-enhance"); tlp.setAttribute("aria-label", "TLP");
     for (const x of D.tlps) { const o = el("option", null, `TLP:${x.toUpperCase()}`); o.value = x; tlp.append(o); }
     tlp.value = t.tlp;
-    tlp.addEventListener("change", () => act(`/api/connectors/${t.id}/tlp`, { tlp: tlp.value }, `TLP:${tlp.value.toUpperCase()} from the next send.`));
+    tlp.addEventListener("change", () => act(`/api/connectors/${encodeURIComponent(t.id)}/tlp`, { tlp: tlp.value }, `TLP:${tlp.value.toUpperCase()} from the next send.`));
     row.append(tlp);
-    row.append(btn("New key", "", async () => {
-      const k = prompt("The new key (tested before it replaces the old one):"); if (!k) return;
-      act(`/api/connectors/${t.id}/key`, { key: k }, "The new key passed and replaced the old one.");
-    }));
+    // the new key in a password field in the card (as in Add a target), never in the browser's prompt
+    row.append(btn("New key", "", () => keyEditor(t, c, act)));
     // the send log: the newest 30, and when there are more, "30 of N" with a button for all of them (2026-11-26: it
     // stopped at 30 without a word)
     const sends = async (all) => {
       try {
-        const j = await api(`/api/connectors/${t.id}/log${all ? `?n=${all}` : ""}`);
+        const j = await api(`/api/connectors/${encodeURIComponent(t.id)}/log${all ? `?n=${all}` : ""}`);
         const total = j.totals?.log ?? j.log.length, shown = all ? j.log : j.log.slice(0, 30);
         const ul = el("ul", "cn-log");
         for (const e of shown) ul.append(el("li", null, `${when(e.at)} · ${e.day || ""} · ${e.status}${e.devices != null ? ` · ${e.devices} device(s)` : ""}${e.detail ? ` · ${e.detail}` : ""}`));
@@ -96,10 +96,25 @@
       } catch (e) { say(window.LGLoader.errorText(e), true); }
     };
     row.append(btn("Sends", "", () => sends(0)));
-    row.append(btn("Delete", "warn", () => { if (confirm(`Delete ${t.name}? Its stored key is deleted too. What was already sent stays on the platform.`)) act(`/api/connectors/${t.id}/delete`, {}, "Deleted."); }));
+    row.append(btn("Delete", "warn", () => { if (confirm(`Delete ${t.name}? Its stored key is deleted too. What was already sent stays on the platform.`)) act(`/api/connectors/${encodeURIComponent(t.id)}/delete`, {}, "Deleted."); }));
     const sc = t.scope || {}; const n = Object.keys(sc.networks || {}).length + (sc.cidrs || []).length;
     c.append(el("p", "st-meta", n ? `Receives: ${Object.entries(sc.networks || {}).map(([a, v]) => `AS${a} ${v === "whole" ? "(whole network)" : `(${v.length} block(s))`}`).join(", ")}${(sc.cidrs || []).length ? `; ${(sc.cidrs || []).length} other range(s)` : ""}` : "Receives: nothing ticked yet"), row, msg);
     return c;
+  }
+
+  function keyEditor(t, c, act) {
+    c.querySelector(".cn-key")?.remove();
+    const f = el("div", "cn-key cn-form");
+    const l = el("label", "st-field", "New key (tested before it replaces the old one; never shown again)");
+    const key = el("input"); key.type = "password"; key.autocomplete = "new-password"; key.spellcheck = false; l.append(key);
+    const go = btn("Test and replace", "primary", async () => {
+      if (!key.value) { key.focus(); return; }
+      go.disabled = true;
+      try { await act(`/api/connectors/${encodeURIComponent(t.id)}/key`, { key: key.value }, "The new key passed and replaced the old one."); }
+      finally { key.value = ""; go.disabled = false; }
+    });
+    const row = el("div", "st-row"); row.append(go, btn("Cancel", "", () => f.remove()));
+    f.append(l, row); c.append(f); key.focus();
   }
 
   async function scopeEditor(t, c) {
@@ -148,7 +163,7 @@
     const m = el("p", "st-msg");
     wrap.append(btn("Save what it receives", "primary", async () => {
       for (const [a, v] of Object.entries(sc.networks)) if (Array.isArray(v) && !v.length) delete sc.networks[a];
-      try { await api(`/api/connectors/${t.id}/scope`, { scope: sc }); m.textContent = "Saved."; m.className = "st-msg ok"; await load(); }
+      try { await api(`/api/connectors/${encodeURIComponent(t.id)}/scope`, { scope: sc }); m.textContent = "Saved."; m.className = "st-msg ok"; await load(); }
       catch (e) { m.textContent = window.LGLoader.errorText(e, true); m.className = "st-msg err"; }
     }), m);
   }

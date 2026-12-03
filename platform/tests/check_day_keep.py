@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A loaded day is kept, with every cached answer, while MongoDB holds the same rows (speed review, 2026-11-15): when
@@ -96,8 +96,12 @@ n = st.loads; st.get(start)
 ok("a copy whose counts are not known is loaded again (never kept blindly)", st.loads == n + 1)
 empty = Store(); empty.counts = {}
 e1 = empty.get(start); e1.checked_at -= 61
-empty.get(start)
-ok("an empty day (report not in yet) is still tried every minute", empty.loads == 2)
+ok("an empty day (report not in yet) with the same counts a minute later: checked, kept, not loaded again",
+   empty.get(start) is e1 and empty.loads == 1)
+empty.counts = {"scan_http": 3}
+e1.checked_at -= 61
+ok("...and loaded within the minute once MongoDB counts its rows", empty.loads == 1 and empty.get(start) is not e1
+   and empty.loads == 2)
 
 print("The pipeline's marks (load_stamps.py): count only when one moved")
 import load_stamps as LS  # noqa: E402

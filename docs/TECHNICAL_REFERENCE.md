@@ -64,13 +64,14 @@ The detail and analysis views show the description and recommended action. Entri
 .venv/bin/python manage/infections_missing.py 7      # check the last 7 days
 ```
 
-This lists every infection seen in those days without an entry, plus entries still marked `needs-review`, with counts, reports, tags, families and sample C2 domains, and writes `data/infections_missing.json` with empty stub entries. Write the new entries (description, recommended action, confidence), then merge them into `data/infections.json`. While the service runs, `GET /api/infections/missing` gives the same check for the current replay day.
+This lists every infection seen in those days without an entry, plus entries still marked `needs-review`, with counts, reports, tags, families and sample C2 domains, and writes `data/infections_missing.json` with empty stub entries. Write the new entries (description, recommended action, confidence), then merge them into `data/infections.json`. While the service runs, `GET /api/infections/missing` is the server-side form of `manage/infections_missing.py` for the current replay day: a maintainer check for administrators only, which no page calls. The researchers' Definitions page shows the infections without a definition itself, worked out from `/api/infections`.
 
 The base covers the infections and categories Shadowserver's event reports commonly use, including the honeypot, DDoS and access categories. Names with little public detail say so and carry `confidence: low` (for example `wd`, a family that looks up generated domains and is not publicly identified). Names seen only in the Sinkhole DNS report explain that the address is usually a DNS resolver, with the infected client behind it.
 
 ## Researchers: intel, notes and where a name was seen
 
-The Definitions page (`/definitions`, permissions *definitions* / *networks*, admins too) is the researchers' page.
+The Definitions page (`/definitions`, permissions *definitions* / *networks*) is the researchers' page: researchers
+write definitions (administrators can open every portal).
 What each part shows and how it is used: [USER_GUIDE.md, Analysis and follow-up](USER_GUIDE.md#5-analysis-and-follow-up).
 Its server side is in small modules called from `app.py`:
 
@@ -113,8 +114,9 @@ Its server side is in small modules called from `app.py`:
   `service_restarted`. Test: `tests/check_config_page.py`.
 - **`beacon_keep.py`, decoded answers kept across restarts.** Each request line's `beacon_decode.public` summary in
   `data/beacon_summaries.json` (mode 600), keyed by SHA-256 of request line and host, which are never written; ignored
-  by a different `beacon_decode.py`. At most 200,000 answers (`BEACON_KEEP_MAX`), written at most once a minute and at
-  exit. Deleting it is safe. Test: `tests/check_beacon_keep.py`.
+  by a different `beacon_decode.py`. At most 200,000 answers (`BEACON_KEEP_MAX`), the ones asked for longest ago let
+  go first; an answer not asked for in `BEACON_KEEP_DAYS` days (120) is let go too. Written at most once a minute and
+  at exit. Deleting it is safe. Tests: `tests/check_beacon_keep.py`, `tests/check_bounded_books.py`.
 - **`recent_days.py`, older days kept for analyst codes.** `app._day_for` gives an analyst code its day: the copy in
   memory, or a day loaded from MongoDB and kept by `RecentDays` for `ANALYST_DAY_KEEP_S` seconds, at most
   `ANALYST_DAY_KEEP` days (default 1; 0 keeps none), valid only for the constituency settings version and store
@@ -186,6 +188,19 @@ Its server side is in small modules called from `app.py`:
   `cut(shown, total, noun)` gives "Top 8 of 23
   networks" when a list is cut and "" when every row is shown; `other(rows, total)` is what the rows leave out of the
   total (an Other part), never below 0. Test: `tests/check_share_words.py`.
+- **`dbsc.py`, device-bound sessions (W3C webappsec-dbsc, Editor's Draft of 9 Nov 2026).** On a response that hands
+  out a new session cookie over HTTPS (or on this computer's own address) it adds
+  `Secure-Session-Registration: (ES256 RS256);path="/api/dbsc/start";challenge="..."`. `POST /api/dbsc/start`
+  checks the browser's proof (`Secure-Session-Response`, a JWT: typ `dbsc+jwt`, ES256 with a P-256 key or RS256 with
+  2048 bits or more, the key read from the header's `jwk` or the payload's, `jti` = the challenge, used once within
+  5 minutes; `none` is refused), keeps the public key with the session and sets the bound cookie `lg_bound`
+  (`__Host-lg_bound` over HTTPS; an HMAC over the session, the client address and the expiry). `POST
+  /api/dbsc/refresh` (`Sec-Secure-Session-Id`) answers 403 with `Secure-Session-Challenge: "...";id="..."`, then a
+  new bound cookie for a proof signed with the stored key; a move to another address is allowed only that way and is
+  audited (`dbsc_address_moved`). Its gate runs after auth.py's: a device-bound session needs a valid bound cookie for
+  the request's address, else 401 and `dbsc_bound_missing` (once a minute per session). auth.py skips its own address
+  comparison only for a session that holds a key. Audit events: `dbsc_registered`, `dbsc_refused`,
+  `dbsc_bound_missing`, `dbsc_address_moved`. Tested by `tests/check_dbsc.py`.
 - **`api_errors.py`, refusals under `/api/` in words.** Any 4xx answer under `/api/` is JSON `{"error": ...}`: the
   message the route gave (`abort(403, "...")`) when it gave one, otherwise a plain sentence per status (403 "Your
   account does not have access to this.", 404 "Not found.", and so on). Pages keep their HTML answers. Test:
@@ -375,8 +390,8 @@ next major version (for example `flask>=3.0,<4`); `requirements.lock` fixes ever
 with each file's sha256. `tests/check_libraries.py` (no data needed; the installer runs it) checks the installed
 versions against the ranges and tries the parts the platform uses. `tests/check_requirements_complete.py` checks that
 each `requirements.txt` (platform, pipeline, docs site) names every library its code imports, and only those. To allow a new major version, raise its range, make the lock again
-([OPERATIONS.md](OPERATIONS.md#updating-the-libraries-on-purpose)), and keep it only if `tests/run_all_checks.sh` and
-`security_testing/security_retest.py` pass.
+([OPERATIONS.md](OPERATIONS.md#updating-the-libraries-on-purpose)), and keep it only if `tests/run_all_checks.sh` (on a
+test system with made-up data, never on a live server) and `security_testing/security_retest.py` pass.
 
 External services: **MongoDB** (database `shadowserver` by default; read only, never written); **Mapbox** (a public
 `pk.` token for map tiles in the browser and the Geocoding v6 API on the server, each place looked up once and cached
@@ -437,6 +452,13 @@ it unchanged beside the pipeline's `deploy.sh`. Its steps and exit codes:
 `.release_files` to `backups/stale-<time>/`; with no history list it moves nothing. It refuses a list it cannot trust
 and never follows links ([INSTALLATION.md, Updating](INSTALLATION.md#updating)).
 
+In the maintainer's working copy, files of that computer that no release ships can be named in `.maintainer_paths` at
+the top of the platform folder, one `<path>  <reason>` per line. Only exact files inside `deploy/`,
+`security_testing/`, `manage/`, `reference/`, `tools/` or `tests/` count, and no Python file. The list must not be
+writable by other accounts or be a link; a line that breaks these rules is reported and exempts nothing. The code
+check and `deploy/verify_install.py` leave the named files alone and show the list with its reasons; the release
+builder refuses to ship the list.
+
 `tools/build_wheelhouse.sh` makes the release bundle: every locked file for Python 3.12-3.14 on x86_64 and aarch64,
 each checked against its lock, `SHA256SUMS`, the locks, and an offline `pip install --dry-run` per computer.
 `tests/check_installer_supply.py` (in `run_all_checks.sh` and the GitHub checks) rehearses it all with a local package
@@ -468,7 +490,11 @@ rebuild every `REGISTRY_REFRESH_SECONDS` (default 1 hour). A report has `src_*`/
 source fields) in a known layout (standard, legacy, referer, inbound), is not in `EXCLUDE_COLLECTIONS`, and is in
 `MONGO_COLLECTIONS` when that is set (empty = all).
 
-### Publicly accessible / vulnerable services (`/services`)
+### Publicly accessible / vulnerable services (`/publicly-accessible-services`)
+
+Page addresses: `/` is the Overview; `/network-communications` is the map; `/publicly-accessible-services` is this
+page. `/services` answers 302 to it with the query kept (kept for good), and a `/` address with map filters goes to
+`/network-communications` with the query.
 
 The platform for the single-host reports (what it shows:
 [USER_GUIDE.md](USER_GUIDE.md#4-publicly-accessible--vulnerable-services)): collections with an `ip` but no source and
@@ -668,7 +694,7 @@ With `MALPEDIA_TOKEN` set in `.env`, every infection description (in the event d
 - Look-up jobs: `POST /api/lookups` {kind: issues | malpedia, values} (permission `malpedia`, CSRF; at most 400 names, two running jobs per user) starts a background job; `GET /api/lookups/<id>?since=n` returns progress, the new log lines and, when done, the results. The page shows them in a progress window (`static/js/pdf.js`, `LGLookup.run`). Malpedia jobs wait and continue when Malpedia's 30-a-minute limit is reached.
 - Reports: `GET /api/insight/report` and `/api/svc/report` return a ZIP (PDF + complete list as CSV, formula-safe); `format=pdf` returns the PDF alone (then the list is printed).
 - Network names: `GET /api/networks`, `POST /api/networks/entry`, `POST /api/networks/types` (permission `networks` or settings; CSRF; fresh sign-in). Types: `netypes.py` (built-in sectors, PeeringDB categories) plus `data/network_types.json`; demo aliases use each type's word. The built-in Researcher/TI (researcher or threat intelligence analyst) role has `definitions` and `networks` (added once to existing installs, marker `data/.roles_networks_added`). `GET /api/networks` gives each network's records on the replay day (`events`, null when that day is not loaded) and `events_day`.
-- Administrator / researcher definitions (`data/infections.json`, written from Settings or `/definitions` via `POST /api/kb/entry`; permission `definitions`, or `settings`; the built-in `researcher` role has only `definitions` and is limited to `/definitions` and `/api/kb/*`): an optional `malpedia` family id is looked up directly instead of searching; otherwise `references` + `description` give a *Looking Glass definition* card. `GET /api/kb/unresolved` lists unmatched names, names not checked yet and defined names; `GET /api/kb/malpedia-search?q=` finds family ids; `POST /api/kb/check` checks new names now. The check state per name is in `data/malpedia_names.json` (run-time, not shipped); a background thread checks names new reports bring in every 30 minutes at most 20 per minute, one worker at a time (`data/.malpedia_check.lock`).
+- Researchers' definitions (researchers write definitions; administrators can open every portal) (`data/definitions.json`, written from Settings or `/definitions` via `POST /api/kb/entry`; permission `definitions`, or `settings`; the built-in `researcher` role has only `definitions` and is limited to `/definitions` and `/api/kb/*`): an optional `malpedia` family id is looked up directly instead of searching; otherwise `references` + `description` give a *Looking Glass definition* card. `GET /api/kb/unresolved` lists unmatched names, names not checked yet and defined names; `GET /api/kb/malpedia-search?q=` finds family ids; `POST /api/kb/check` checks new names now. The check state per name is in `data/malpedia_names.json` (run-time, not shipped); a background thread checks names new reports bring in every 30 minutes at most 20 per minute, one worker at a time (`data/.malpedia_check.lock`).
 - `tools/malpedia_check.py` looks up every infection of the replay day and lists what matched (typically most of them; the rest are Shadowserver activity names such as `ssh-brute-force` or proxy networks that Malpedia does not list).
 
 ## The map: all connections plus the live replay
@@ -988,7 +1014,11 @@ formula (`=`, `+`, `-`, `@`, tab, line breaks, their full-width forms) gets a le
 placeholder are left as they are.
 
 Security scripts:
-- `security_testing/security_retest.py`: about 120 checks of every protection against the running service.
+- `security_testing/security_retest.py`: about 120 checks of every protection against the running service. It creates
+  and removes its own self-test accounts, signs in and out, and writes audit entries; it changes none of your data.
+  Run it as `LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py` (or with `--live`): it refuses
+  without that switch, so no stray run or other tool can start it by accident. The go-live check sets it for its named
+  step.
   Where passkeys are in force (the sign-in check, `signin_check.py`) its temporary accounts register two passkeys made by the test (in
   memory, removed with the accounts at the end) and sign in and confirm actions with them; it reaches the service as
   `localhost`, since passkeys need a host name.
@@ -1001,7 +1031,7 @@ Security scripts:
   partial masking, and the masked viewers' `host_label.py`), so no spelling escapes one and not the other.
   It masks anything shaped like an address, letters glued on or not (`v192.0.2.2`, `id_192.0.2.2`), but keeps a
   four-part number the text itself names as a version, with nothing glued after it: after a version word and a
-  separator (`version 2.0.1.3`, `Build: 1.2.3.4`, `firmware=10.4.0.12`) or after a product name and a slash
+  separator (`version 2.0.1.3`, `Build: 10.2.3.4`, `firmware=10.4.0.12`) or after a product name and a slash
   (`Apache/2.0.1.3`; a path such as `/api/192.0.2.2` stays masked). A five-part number such as `1.2.3.4.5` is never
   an address, in either masker.
 - Display time zone (`timezones.py`, Settings > Country, `TIMEZONE`): every time is UTC as Shadowserver writes it,
@@ -1069,6 +1099,17 @@ Security scripts:
   administrator's password again). `deploy/verify_install.py` compares with the local list or, with `--fetch`, with the
   list in the signed tag. The service file (`deploy/service_unit.py`) sets `ReadOnlyPaths` on the folder,
   `ReadWritePaths` and `NoExecPaths` on `data/`.
+- Served build: `served_build.py` (installed from `features.py`, in the running service only) writes
+  `data/served_build.json` at each start: the SHA-256 of every top-level module and every file under `templates/`,
+  `static/js/` and `static/css/`, one fingerprint over them, the time and the process (mode 600, a temporary file
+  opened with `O_EXCL | O_NOFOLLOW`, then renamed). It adds no route. `served_build.py compare <release> <record>
+  [<since>]` tells whether a record is that release's build; `admin-result` writes `data/admin_db_tests.json` for
+  `tests/run_admin_db_tests.sh`. Tested by `tests/check_served_build.py`.
+- Workers' sandbox checks after a restart: `worker_freshness.py` reads `data/sandbox_selfcheck.json` and the rendered
+  timer units (`OnUnitActiveSec=`), and gives each timer worker a deadline of its interval plus 10 minutes after the web
+  service's last start. A worker past its deadline is an alert in the bell (`system_alerts.py`); the update helper, started
+  by a path unit, has no deadline. `unit_check.py`'s alert for out-of-date unit files comes back every day while they
+  differ. Tested by `tests/check_worker_freshness.py`.
 - Software bill of materials: `tools/make_sbom.py` writes `looking-glass-sbom.spdx.json` (SPDX 2.3) from the
   hash-locked requirements, with each library's exact version and hash. `tests/check_sbom.py` checks that it matches
   the locks.
@@ -1077,12 +1118,23 @@ Security scripts:
 
 ### Checking everything
 
-- **`bash tests/run_all_checks.sh`** runs the whole installation check in one go and prints one line per check. The checks are read-only against this installation's own database and service; the collection checks use throwaway databases that they drop. It runs the **installation's checks**: those that tell whether this installation works and is safe, and need nothing an installation does not have. The **maintainer's checks** (listed with their reasons in `tests/maintainer_rows.txt`: the pages' scripts run under Node, real browsers, rendered PDFs, the source tree, docs and release files, the installer and Caddy scripts in scratch folders, every route with bad input) are not part of an installation's checks: they are not run there and not counted. The release checklist and the GitHub checks run both: `bash tests/maintainer_checks.sh` (the same as `LG_SUITE=all bash tests/run_all_checks.sh`), which needs Node, Playwright with Chromium and pypdfium2, and fails rather than skips when one is missing (`LG_NO_SKIP=1`). Settings for those runs:
+- **`bash tests/run_all_checks.sh`** runs the whole test suite in one go and prints one line per check, on a test system with made-up data only, never on a live server ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation)); it refuses MongoDB's and the platform's standard ports unless `LG_TEST_SYSTEM=1` marks the machine as a test system. The collection checks use throwaway databases that they drop. It runs the **installation's checks**: those that tell whether this installation works and is safe, and need nothing an installation does not have. The **maintainer's checks** (listed with their reasons in `tests/maintainer_rows.txt`: the pages' scripts run under Node, real browsers, rendered PDFs, the source tree, docs and release files, the installer and Caddy scripts in scratch folders, every route with bad input) are not part of an installation's checks: they are not run there and not counted. The release checklist and the GitHub checks run both: `bash tests/maintainer_checks.sh` (the same as `LG_SUITE=all bash tests/run_all_checks.sh`), which needs Node, Playwright with Chromium and pypdfium2, and fails rather than skips when one is missing (`LG_NO_SKIP=1`). Settings for those runs:
   - `LG_SUITE`: `installation` (the default) or `all`;
   - `LG_NO_SKIP=1`: a check that cannot run here fails, with what is missing, instead of being skipped;
   - `LG_TEST_SYSTEM=1` with `LG_TEST_SYSTEM_DB` (default `lg_demo`): on a test system with made-up data only, the
     constituency check sets a temporary constituency, checks it and restores `data/settings.json` byte for byte; it
-    refuses anywhere else;
+    refuses anywhere else. The same switch marks the machine as a test system for the port rule (`tests/db_target.py`):
+    a check pointed at MongoDB's standard port 27017 (`MONGO_PORT`) or the platform's standard web ports 5000 and 5001
+    (`LG_PORT`) refuses unless it is set (exit 3, a failed check). A database or service port the tests read from an
+    installed platform's own settings files (`platform/.env`, `database/.env`, the pipeline's `.env`) counts as live,
+    whatever its number, and is refused the same way unless it is set; a port given directly in the environment for
+    the run is used as given. With no database or port set, the check is skipped
+    (exit 77). Set it only on a machine that holds no live data;
+  - `LG_LIVE_READONLY=1`: set only by the go-live check after an update, never by hand: a short named list of
+    read-only checks (`check_field_classes.py`, `check_never_mask.py`, `check_front_door_not_local.py`: the front door is
+    never treated as this computer; and the read-only checks the go-live check names)
+    may read the live database;
+    every other check refuses, and a listed check whose code holds a database write refuses too;
   - `LG_THROWAWAY_MONGO=host:port`: the checks that need a database account that may write ask only that throwaway
     server, never the installation's;
   - `LG_CONSTITUENCY_CHECK=<script>`: the constituency row runs that script instead (a development machine runs it on
@@ -1139,3 +1191,47 @@ Security scripts:
 - `tools/discover.py` surveys every collection: size, indexes, src/dst fields, latest document and yesterday's row count. It writes `data/discovery.json` (mode 600, never into the code folder), every value taken from a record masked first (`hostmask.py`), and `tools/show_srcdst.py` prints the matching collections from it.
 - `deploy/reload.sh` restarts the systemd service without sudo: it kills the main process and systemd starts it again (`sudo systemctl restart looking-glass` does the same).
 - `manage/backup.sh [dest]` creates a timestamped archive of the project, including `.env` and everything in `data/` but not `.venv`, encrypted as it is written to the public key in `data/backup_public_key` (age or GnuPG; `manage/backup_crypt.sh`), saved as `~/backups/<project folder>-<UTC time>.tar.gz.age` (or `.gpg`) with a signed `.sha256` file and mode 600. Without a key it refuses; `--unencrypted` writes a plain `.tar.gz` on purpose.
+
+`asn_prefixes.py` reads the address ranges table of the signed report feed (top-level key `asn_prefixes`: `format`,
+`generated`, `table` of AS number to prefixes, optional `attribution` and `scope` text) and checks its shape and its
+14-day age. `report_map.py` keeps the table of an accepted feed in `data/asn_prefixes.json`; without one it reads the
+shipped copy that `FEED_SHA256` pins. `privacy.py` (`_asn_scope`) builds one lookup index per table change from the
+listed AS numbers' ranges and the added ranges, plus the exact addresses reported for those AS numbers.
+`GET/POST /api/settings/asn-ranges` (the settings permission; POST `{"add": "range"}` or `{"remove": "range"}`, JSON
+only, form token, step-up, audited as `settings_changed` with the count and a fingerprint: the first 12 hex of an
+HMAC-SHA256 of the normalised range under `REF_SECRET`, never the range) serves the Settings card; added ranges and
+their fingerprints are kept in `data/asn_ranges_added.json`.
+
+- `sandbox_selfcheck.py`: each service's own check of its sandbox at start (web: features.py; the workers and the
+  update helper: `ExecStartPre=-` in their unit files). Writes `data/sandbox_selfcheck.json` (the update helper's
+  entry: `data/update/sandbox_selfcheck.json`, the one folder its unit may write; `read()` merges the two); the bell
+  (system_alerts.py); `python3 -I sandbox_selfcheck.py verify --need web,unusual,connectors [--since KIND=EPOCH]
+  [--max-age KIND=SECONDS] [--build FINGERPRINT]` for the maintainer's go-live (exit 0 or 1).
+
+`deploy/service_unit.py` refuses to run as root. On the maintainer's test machines only, the real-unit probes start it
+as root with `--as-user <the installation's user>` (the owner of the platform folder, never root): it then drops to
+that user for good in a child process (initgroups, setgid, setuid) for everything it does, and the root part runs only
+the steps an installation's sudo step runs (the unit files installed, systemd reloaded, units restarted, the CA copy,
+the audit key move). It is not a way to install or update Looking Glass.
+
+**Compiled Python.** Each service start, and each oneshot worker or pipeline run, takes about 1.4 s longer: compiled
+Python goes to a private folder of that service, emptied at each start (measured on a test machine: the web service's
+imports take 2.4 to 2.5 s instead of 1.0 s). Commands started with `python -I` get the same folder with
+`-X pycache_prefix`, or, run as another account, no folder at all (`deploy/stale_files.py` `isolated()`,
+`deploy/pycache.sh`).
+
+**Report fields.** `field_classes.py` holds the three classes of report fields (NEVER-MASK, HOST-IDENTITY,
+FREE-TEXT; [SECURITY.md](SECURITY.md#report-fields-three-classes)): `NEVER_MASK` and `shown(field, value)` (as reported
+unless an address or an e-mail address, with the shape rules for ports, AS numbers, country codes and NAICS codes),
+and `C2_HTTP_HOST_REPORTS`, the report types whose `http_host` is the C2 domain. `privacy.mask_event` applies them;
+`privacy.viewer_sees_free_text` (researchers only) decides who gets report free text; `findings.staff_text_mode` decides
+how staff-written text is shown (plain, masked or hidden). `ip_find.BARE_NUMBERS_OFF`: a bare decimal or 0x number
+outside a host's place is not read as an address. Tests: `tests/check_never_mask.py`, `tests/check_field_classes.py`,
+`tests/check_bare_numbers.py`, `tests/check_staff_text_roles.py`.
+
+**The checks' own helpers.** `tests/lgauth.py`: `check_address(url)` and `own_service(base, key)`, which service on
+this computer a check may ask (the address named for the run, or a service that accepts this installation's
+automation key). `tests/_throwaway_mongo.py`: `may_create(client)`, whether an account may create a database, asked
+of the server (`connectionStatus`), nothing written. `reference_data.site_entries(local)` / `site_section(base_dir,
+section)`: the one rule for this site's definitions; the connectors' payload and the quarterly report take them from
+here, so a definition set aside never reaches either.

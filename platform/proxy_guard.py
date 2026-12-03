@@ -25,10 +25,13 @@ MESSAGE = (b"Looking Glass is set up behind a reverse proxy (TRUST_PROXY=1), but
 
 
 def _loopback(addr):
+    """127.0.0.0/8, ::1, and 127.x written as an IPv6 address (::ffff:127.0.0.1, a dual-stack socket), the same on
+    every Python version and the same test as auth.py's _is_loopback."""
     try:
-        return ipaddress.ip_address((addr or "").split("%")[0]).is_loopback
+        a = ipaddress.ip_address((addr or "").split("%")[0])
     except ValueError:
         return False
+    return (getattr(a, "ipv4_mapped", None) or a).is_loopback
 
 
 class ForwardedGuard:

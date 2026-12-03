@@ -5,14 +5,28 @@ Description=Looking Glass update: Settings -> Update, as the installation's own 
 After=network-online.target
 Wants=network-online.target
 
-# Template: deploy/update_helper.sh fills in @USER@, @PROJECT@ and @ROOT@ (the Looking Glass folder: platform/ and
-# database/). Started by its path unit when Settings writes data/update/request.json; a run still busy makes the next
+# Template: deploy/service_unit.py render-unit (run by deploy/update_helper.sh) fills in @USER@, @HOME@ (that user's
+# home), @PROJECT@, @ROOT@ (the Looking Glass folder: platform/ and database/), @NAME@ and the extra paths. Started by its path unit when Settings writes data/update/request.json; a run still busy makes the next
 # one wait. It runs as the installation's user, never root: it may change the code, the libraries and the backups of
 # this installation and nothing else on the computer.
 [Service]
 Type=oneshot
 User=@USER@
 WorkingDirectory=@PROJECT@
+# compiled Python: kept in this unit's own folder on /run (a tmpfs), made empty at every start and removed at
+# every stop; Python never reads a compiled file beside the code (deploy/stale_files.py COMPILED_WHY). The
+# commands run with -I (which ignores the environment) are given the same folder with -X pycache_prefix.
+RuntimeDirectory=%N-pycache
+RuntimeDirectoryMode=0700
+Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache
+# the start check and every tool print file names in one known encoding, whatever the system's locale
+Environment=LANG=C.UTF-8
+# the web service's start check, with the same Python as the update: any symbolic link or second name of a code file in
+# the platform's folder, and the update is skipped with one line in the journal (verify_install.py --links-only, exit 4)
+ExecCondition=/usr/bin/python3 -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform
+# its own sandbox checked from inside, before each run (sandbox_selfcheck.py: data/sandbox_selfcheck.json and the
+# administrators' bell; "-": the update goes on whatever it finds, at most a few seconds)
+ExecStartPre=-/usr/bin/python3 -I -X pycache_prefix=%t/%N-pycache @PROJECT@/sandbox_selfcheck.py run --kind update
 ExecStart=/usr/bin/python3 @PROJECT@/deploy/update_run.py
 TimeoutStartSec=2h
 UMask=0022
@@ -20,8 +34,29 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+# the home folders: an empty read-only folder in their place; only the Looking Glass folder is bound back in (it changes
+# the code, the libraries and the backups there) and the certificate files .env names (the extra lines just below). Nothing else of the
+# user's home is read: git gets a home of its own (StateDirectory, /var/lib/@NAME@: an empty ~/.gitconfig, no
+# credentials, the pip cache and the local copy of the library files), no global or system git configuration and no
+# login prompt. Updates come from the public repository over HTTPS and its signing keys from GitHub; a repository that
+# asks for a login stops the update with one plain message (deploy/update_run.py NEEDS_LOGIN), never a look in the home.
+ProtectHome=tmpfs
+BindPaths=@ROOT@
+@HOME_NEEDS@
+StateDirectory=@NAME@
+StateDirectoryMode=0700
+Environment=HOME=%S/@NAME@ XDG_CONFIG_HOME=%S/@NAME@/.config XDG_CACHE_HOME=%S/@NAME@/.cache
+# the local copy of the library files (deploy/safe_libraries.py), moved there once by deploy/library_copy.py
+Environment=LG_LIBRARIES_DIR=%S/@NAME@/libraries
+Environment=GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true
 ReadWritePaths=@ROOT@
+# The update helper may change the code (the whole folder above, for git) but, of data/, only data/update/: its
+# state, its audit entries (queued for the web service, which alone writes the audit chain: audit_queue.py), the
+# backup's status and its own start check. Everything else in data/ is read-only to it: the accounts (users.json),
+# the sessions (sessions.json), the findings, the settings, the audit log and its archives, the signing key's folder.
+# So an update run can change the code the service runs next, but not the records the service keeps.
+ReadOnlyPaths=@PROJECT@/data
+ReadWritePaths=-@PROJECT@/data/update
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -37,3 +72,12 @@ RestrictRealtime=true
 ProtectClock=true
 ProtectKernelLogs=true
 ProtectHostname=true
+# the system calls of an ordinary service only (systemd's @system-service set: enough for git, pip, ssh-keygen, the
+# backup and systemctl); anything else answers "not permitted"
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# the user's SSH keys stay out of reach (it fetches over https); "-": no error where the folder does not exist
+InaccessiblePaths=-@HOME@/.ssh
+# the database pipeline's .env, env_backups/ and secrets/ stay out of reach too: the update installs code, never reads
+# them (deploy/service_unit.py fills this in with the pipeline's folder on this computer, or a comment)
+@PIPELINE_SECRETS_HIDDEN@

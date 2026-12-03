@@ -36,10 +36,11 @@ import threading
 import time
 import urllib.parse
 
-from flask import Response, g, jsonify, request
+from flask import Response, g, jsonify
 
 import beacon_decode as B
 import ip_find
+import reqjson
 
 # decoding requests go to their own repository, apart from the platform, and only through GitHub's private reporting
 # (only the sender and the maintainer see a report; public issues there are switched off): the user, 2026-11-16
@@ -67,7 +68,7 @@ def family_key(path, param, shp):
 _ENCODED = re.compile(r"[A-Za-z0-9+/%=_-]{16,}")      # a value that looks encoded (as beacon_decode's prefilter)
 
 # The path of a request, as it goes out: its shape only (security review of b556cf7). A path segment can name the
-# device ("/u/MINISTRY-PC01/bot.php"), its user ("/reg/john.mensah@ministry.gov.gh/x") or its address ("/41-66-1-2/x"),
+# device ("/u/MINISTRY-PC01/bot.php"), its user ("/reg/someone@ministry.example.org/x") or its address ("/192-0-2-2/x"),
 # and the undecoded value is never in the path (beacon_decode only takes query values). So a segment is kept only when
 # it reads like a plain path word or a file name (api, v1, getTask, Panel, gate.php); everything else is folded.
 # Best effort, not a guarantee: a name that is itself a plain word (jmensah, Administrator) reads like a path word and
@@ -79,15 +80,23 @@ _SAFE_SEGMENT = re.compile(
     r"(?:_[a-z]{1,24}){0,3}"
     rf"(?:\.(?:{_FILE_EXT}))?")
 _DASHED_ADDRESS = re.compile(r"\d{1,3}(?:[-_]\d{1,3}){3}")
-_EMAIL = re.compile(r"[^@/\s]+@[\w-]+(?:\.[\w-]+)+")
+# the parts of an e-mail address, each bounded (a local part of 64 characters at most, as mail allows), and asked only of
+# a segment that holds an "@": the search stays linear in the segment's length
+_EMAIL = re.compile(r"[^@/\s]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,10}")
 _FOLDED = {"<n>", "<long>", "<seg>", "<address>", "<email>", "<value>"}
+SEGMENT_MAX = 256          # a longer path segment reads <long> before anything else is asked of it
+LINE_MAX = B.MAX_URL       # characters of a request line or path considered (beacon_decode looks at no longer line)
 
 
 def _segment_shape(seg):
     if seg in _FOLDED or not seg:
         return seg
+    if len(seg) > SEGMENT_MAX * 3:                 # long even before %-decoding: folded at once
+        return "<long>"
     plain = urllib.parse.unquote(seg)
-    if _EMAIL.search(plain):
+    if len(plain) > SEGMENT_MAX:
+        return "<long>"
+    if "@" in plain and _EMAIL.search(plain):
         return "<email>"
     if _DASHED_ADDRESS.search(plain) or ip_find.sub(plain, lambda _a: "\0") != plain:
         return "<address>"
@@ -103,7 +112,7 @@ def path_shape(path):
     stay; numbers read <n>, long tokens <long>, addresses <address> (dotted or dashed), e-mail addresses <email>, any
     other segment <seg>. ";" parameters keep their names (when plain) and lose their values, as query parameters do."""
     out = []
-    for seg in str(path or "").split("/"):
+    for seg in str(path or "")[:LINE_MAX].split("/"):
         name, semi, params = seg.partition(";")
         shaped = _segment_shape(name)
         if semi:
@@ -121,12 +130,12 @@ def request_line(url, keep=None, value=None):
     """The request as it goes to the Looking Glass creator: the method, the path and the parameter NAMES as the sinkhole
     recorded them, with only the undecoded value (the parameter `keep`, its longest copy if the name repeats) as it is.
     Every other parameter's value reads <value>, because a bot's own parameters can carry the device's address or
-    machine name ("ip=41.66.1.2&host=MINISTRY-PC01", the reviewer, 2026-11-16); any address left anywhere reads
+    machine name ("ip=192.0.2.2&host=MINISTRY-PC01", the reviewer, 2026-11-16); any address left anywhere reads
     <address>; an absolute URL loses its host. The shapes handled: "&" or ";" between parameters, raw spaces inside the
     query (the kept value ends at the first one), a target without a leading "/", a repeated name (the copy that looks
     encoded is kept) (security reviews of bc92a26 and 84bfb69).
-    "GET http://c2.example/p?ip=1.2.3.4&k=QUJD HTTP/1.1", keep "k" -> "GET /p?ip=<value>&k=QUJD HTTP/1.1"."""
-    toks = str(url or "").split()
+    "GET http://c2.example/p?ip=192.0.2.4&k=QUJD HTTP/1.1", keep "k" -> "GET /p?ip=<value>&k=QUJD HTTP/1.1"."""
+    toks = str(url or "")[:LINE_MAX].split()
     if not toks:
         return ""
     method = toks[0] if len(toks) > 1 and re.fullmatch(r"[A-Za-z]{3,10}", toks[0]) else ""
@@ -174,7 +183,7 @@ def request_line(url, keep=None, value=None):
 def shape_line(line):
     """A request line already made by request_line, with its path folded again by path_shape: lines an administrator
     approved before paths were folded leave in their folded form (never more than the approval showed)."""
-    toks = str(line or "").split(" ")
+    toks = str(line or "")[:LINE_MAX].split(" ")
     method = toks[0] if len(toks) > 1 and re.fullmatch(r"[A-Za-z]{3,10}", toks[0]) else ""
     proto = toks[-1] if len(toks) > 1 and re.fullmatch(r"HTTP/\d(?:\.\d)?", toks[-1], re.I) else ""
     target = " ".join(toks[(1 if method else 0):(len(toks) - 1 if proto else len(toks))])
@@ -249,7 +258,7 @@ class Unknown:
             if self.cache["key"] == key and time.time() - self.cache["at"] < 3600:
                 return self.cache["data"]
         labels = self.ctx["labels"]()
-        fam = {}
+        fam, any_skipped = {}, False
         for d in days:
             day = d.start.date().isoformat()
             for e in d.events:
@@ -257,7 +266,11 @@ class Unknown:
                 if "=" not in url or len(url) < B.MIN_BLOB:
                     continue
                 host = (e.get("http_host") or "").lower() or None
-                for u in B.sendable(url, host):          # with known families not decoded yet (2026-11-16)
+                # under the index budget sendable() uses, so a line it skipped (budget spent) is known here
+                with B.index_scope():
+                    found = B.sendable(url, host)
+                    any_skipped = any_skipped or B.skipped(url)
+                for u in found:                          # with known families not decoded yet (2026-11-16)
                     k = family_key(u["path"], u["param"], u["shape"])
                     f = fam.get(k)
                     if f is None:
@@ -292,8 +305,9 @@ class Unknown:
                         "names": [n for n, _ in f["names"].most_common(5) if n], "reports": [r for r, _ in f["reports"].most_common()],
                         "days": sorted(f["days"]), "_requests": f["requests"]})
         out.sort(key=lambda x: (-x["devices"], -x["records"]))
-        with self.lock:
-            self.cache.update(key=key, at=time.time(), data=out)
+        if not any_skipped:                              # lines skipped (busy): not kept, a later look counts them
+            with self.lock:
+                self.cache.update(key=key, at=time.time(), data=out)
         return out
 
     def listing(self):
@@ -383,7 +397,7 @@ def install(app, ctx):
             return jsonify(error="Requests Looking Glass could not decode are for analysts and admins."), 403
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         state = b.get("state")
         if state not in ("asked", "approved", "rejected", "sent", "dismissed", "open"):
             return jsonify(error="asked, approved, rejected, sent, dismissed or open"), 400

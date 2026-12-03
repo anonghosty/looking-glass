@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Report downloads (PDF + CSV in a ZIP, or PDF alone) of both platforms and the Executive portal, against the
 platform's own lists and against MongoDB. Each download is an audit-log entry of the automation account (filtered as a
 self-test on the Admin page). Usage: tests/check_reports.py"""
@@ -17,7 +17,9 @@ from dotenv import load_dotenv
 from pymongo import MongoClient
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))
-db = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)), username=os.environ.get("MONGO_USER"),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+db = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER"),
                  password=os.environ.get("MONGO_PASSWORD"), authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"))[os.environ["MONGO_DB"]]
 
 
@@ -64,8 +66,15 @@ S_LABEL = {r["name"]: r["label"] for r in svf["reports"]}
 SEV = L.services(db, list(S_LABEL), S_LABEL, START)
 print(f"Day {DAY}: {len(EV):,} communications and {len(SEV):,} services records in MongoDB")
 
+SEED = "needs loaded report data: load a day's reports, or the made-up demo data (tests/ci_seed.py)"
+if not EV or not SEV:
+    print(f"FAIL the day {DAY} has {len(EV):,} communications and {len(SEV):,} services records: {SEED}")
+    sys.exit(1)
 print("\n1. Network communications: analysis reports (ZIP = PDF + complete CSV list)")
 stats = api("/api/stats", [("at", AT)])
+if not stats.get("infection") or not stats.get("source"):
+    print(f"FAIL the platform's statistics for {DAY} list no infection or report: {SEED}")
+    sys.exit(1)
 top_inf = stats["infection"][0]["value"]; top_src = stats["source"][0]["value"]
 cases = [("infection", top_inf, "hosts", len({e["src_ip"] for e in EV if e["infection"] == top_inf and e["src_ip"]}), "source hosts"),
          ("source", top_src, "hosts", len({e["src_ip"] for e in EV if e["source"] == top_src and e["src_ip"]}), "source hosts"),
@@ -93,6 +102,9 @@ except urllib.error.HTTPError as e:
 
 print("\n2. Services: analysis reports")
 sst = api("/api/svc/stats", [("at", AT)])
+if not (sst.get("breakdowns") or {}).get("family"):
+    print(f"FAIL the services statistics for {DAY} list no family: {SEED}")
+    sys.exit(1)
 fam0 = sst["breakdowns"]["family"][0]["value"]; iss0 = sst["breakdowns"]["issue"][0]["value"] if sst["breakdowns"]["issue"] else None
 scases = [([("family", fam0)], "hosts", len({e["ip"] for e in SEV if e["family"] == fam0}), "hosts"),
           ([], "vulnerable", len({e["ip"] for e in SEV if e["issues"]}), "hosts with an issue"),

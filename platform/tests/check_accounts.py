@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Accounts (the user, 2026-11-19), with a scratch folder and made-up names; the installation's accounts are never
 changed (the full sign-up through a link is in security_testing/security_retest.py, with its temporary accounts):
 1. one-time sign-up links (invites.py): only a hash kept, once, expiring, revocable, at most 50 open; never for a role

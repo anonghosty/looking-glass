@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A certificate bought for a domain: checked, then installed for Looking Glass (review follow-up item 5, 2026-11-15).
@@ -40,6 +40,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 PEM_RX = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----")
 WARN_DAYS = 30
+# the key strength floor, the same for the HTTPS certificate and a MongoDB's (deploy/mongo_tls_check.py)
+MIN_RSA_BITS = 2048
+MIN_EC_BITS = 256
+
+
+def key_too_weak(is_ec, bits):
+    """True when a key is under the floor: EC under MIN_EC_BITS, any other kind under MIN_RSA_BITS."""
+    return bits < (MIN_EC_BITS if is_ec else MIN_RSA_BITS)
 
 
 def _openssl(*args, data=None):
@@ -162,8 +170,9 @@ def check(domain, cert_path, key_path, chain_path=None, ca_bundle=None):
         info["key"] = f"{'EC' if is_ec else 'RSA'} {bits} bits" if bits else "unknown"
         if rc:
             problems.append("the key file cannot be read as a private key")
-        elif (is_ec and bits < 256) or (not is_ec and bits < 2048):
-            problems.append(f"the key is too weak ({info['key']}): RSA 2048 bits or more, or EC 256 bits or more")
+        elif key_too_weak(is_ec, bits):
+            problems.append(f"the key is too weak ({info['key']}): RSA {MIN_RSA_BITS} bits or more, or EC {MIN_EC_BITS} "
+                            "bits or more")
         rc1, kp, _ = _openssl("pkey", "-in", key_path, "-pubout")
         rc2, cp, _ = _openssl("x509", "-noout", "-pubkey", data=leaf.encode())
         if rc1 == 0 and rc2 == 0 and kp.strip() != cp.strip():

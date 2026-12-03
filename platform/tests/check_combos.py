@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Combination codes and the analyst's combination search (combos.py), end to end, in-process, on throwaway files
 (the real data/combo_codes.json and data/notes.json are never touched):
 
@@ -115,6 +115,10 @@ try:
     ok("record_items gives exactly the combinations Intel gathered counts, for every name and report", not diff and have, f"{len(have)} name/report pairs; differ: {diff[:2]}")
 
     print("Codes")
+    if not any(k[0] == "infections" and reps for k, reps in data["by"].items()):
+        print("FAIL Intel gathered holds no infection combination: needs loaded report data: load a day's reports, or "
+              "the made-up demo data (tests/ci_seed.py)")
+        sys.exit(1)
     # the name with the most combinations, and one with a cross-report pattern
     best = max(((k, len(slot["combos"])) for k, reps in data["by"].items() if k[0] == "infections" for slot in reps.values()), key=lambda x: x[1])[0]
     gat = A.INTEL.gathered(*best)
@@ -152,7 +156,13 @@ try:
        f"found {s.get('devices')}, Intel gathered {c0['hosts']}")
     ok("…and the records with a device are at most the records counted", s.get("records", 0) <= c0["count"] and s.get("records", 0) >= c0["hosts"],
        f"{s.get('records')} of {c0['count']}")
-    ok("the repeating devices agree too", s.get("repeat") == c0["repeat_hosts"], f"{s.get('repeat')} vs {c0['repeat_hosts']}")
+    # Intel gathered counts devices with more than one record; the search splits them (2026-11-30): repeating = on more
+    # than one day, the rest = several records on one day (ports or reports). Together they are the same devices
+    ok("the devices with more than one record agree too (repeating over days + several records on one day)",
+       s.get("repeat", 0) + s.get("same_day", 0) == c0["repeat_hosts"],
+       f"{s.get('repeat')} + {s.get('same_day')} vs {c0['repeat_hosts']}")
+    ok("…and in the days in memory (one day), none of them is called repeating", len(s.get("per_day") or []) > 1 or s.get("repeat") == 0,
+       f"repeat {s.get('repeat')} on {len(s.get('per_day') or [])} day(s)")
     xa = s.get("across") or {}
     ok("the devices are followed into the name's other reports (cross-report patterns, each with an LG-X code)",
        "patterns" in xa and all(re.match(r"^LG-X-[0-9A-F]{8}$", p["code"]) for p in xa["patterns"]),
@@ -183,12 +193,15 @@ try:
     devs = zf.read(next(n for n in names if n.endswith("_devices.csv"))).decode("utf-8-sig").splitlines()
     recs = zf.read(next(n for n in names if n.endswith("_records.csv"))).decode("utf-8-sig").splitlines()
     ok("one CSV row per device, one per record", len(devs) - 1 == s["devices"] and len(recs) - 1 == s["records"], f"{len(devs) - 1} / {len(recs) - 1}")
-    ok("stable column names for enrichment (source_ip …, combination_code)", recs[0].startswith("time,source_ip,") and recs[0].endswith("combination_code"))
+    # every field is quoted (csvsafe): the headers are compared as parsed rows
+    rh, dh = next(csv.reader([recs[0]])), next(csv.reader([devs[0]]))
+    inner = lambda h, c: c in h[1:-1]                                         # noqa: E731  (neither first nor last)
+    ok("stable column names for enrichment (source_ip …, combination_code)", rh[:2] == ["time", "source_ip"] and rh[-1] == "combination_code", rh)
     # the values the pattern analysis groups by, and Shadowserver's own mapping, before the code (export_fields.py)
-    ok("…the pattern columns are there, before the code", all(f",{c}," in recs[0] for c in ("brute_force_username", "ssh_client", "request_pattern", "shadowserver_attack")), recs[0])
+    ok("…the pattern columns are there, before the code", all(inner(rh, c) for c in ("brute_force_username", "ssh_client", "request_pattern", "shadowserver_attack")), recs[0])
     ok("…and in the devices CSV, the file an advisory sends (one cell per kind, each device's values)",
-       all(f",{c}," in devs[0] for c in ("brute_force_username", "ssh_client", "request_pattern", "shadowserver_attack"))
-       and devs[0].endswith("combination_code,cross_report_code"), devs[0])
+       all(inner(dh, c) for c in ("brute_force_username", "ssh_client", "request_pattern", "shadowserver_attack"))
+       and dh[-2:] == ["combination_code", "cross_report_code"], devs[0])
     ok("no cell starts like a spreadsheet formula", not any(re.search(r'(^|,)"?[=+@]', line) for line in devs[1:] + recs[1:]))
     # after a restart (the search gone from memory) the copy on disk is served only if the review gate allows it NOW
     # (review 2026-11-13: the flag kept with it was a snapshot)
@@ -218,7 +231,7 @@ try:
     code_n, zn = call(f"/api/combos/search/{d['id']}/download?network={urllib.parse.quote(na.get('label', ''))}", ANALYST, raw=True)
     zfn = zipfile.ZipFile(io.BytesIO(zn))
     dn = zfn.read(next(n for n in zfn.namelist() if n.endswith("_devices.csv"))).decode("utf-8-sig").splitlines()
-    hdr = dn[0].split(",")
+    hdr = next(csv.reader([dn[0]]))
     nets_in = {next(csv.reader([line]))[hdr.index("network")] for line in dn[1:]}
     ok("a report for one network provider holds only its devices, as many as listed for it", code_n == 200 and nets_in == {na.get("label")}
        and len(dn) - 1 == na.get("devices"), f"{na.get('label')}: {len(dn) - 1} devices · files {', '.join(n.split('_')[-1] for n in zfn.namelist())}")

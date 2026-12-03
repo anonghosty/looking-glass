@@ -89,6 +89,7 @@ nav:
   - Running it:
       - Operations: OPERATIONS.md
       - Technical reference: TECHNICAL_REFERENCE.md
+      - Troubleshooting: TROUBLESHOOTING.md
   - Security:
       - For reviewers: REVIEWERS.md
       - Architecture and threat model: ARCHITECTURE.md

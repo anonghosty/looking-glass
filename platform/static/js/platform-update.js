@@ -61,7 +61,9 @@
     const row = el("div", "up-actions");
     const can = D.release_install && D.helper && !D.busy;
     const check = btn("Check for an update", "", () => ask({ kind: "check" }, check)); check.disabled = !can;
-    row.append(check);
+    // the installed code against the signed release, by the update helper (2026-12-02): shows drift, changes nothing
+    const verify = btn("Verify against the signed release", "", () => ask({ kind: "verify" }, verify)); verify.disabled = !can;
+    row.append(check, verify);
     const newest = s.kind === "check" && s.state === "checked" && (s.newer || []).length ? s.newer[s.newer.length - 1] : "";
     if (newest) {
       const go = btn(`Update to ${newest}`, "primary", () => ask({ kind: "update", tag: newest }, go)); go.disabled = !can;

@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the project's contributors */
+/* The live password strength meter (templates/_pw.html meter(), static/js/auth-card.js), one style for every page
+   that sets a password: sign-up, reset, the expired-password change and Your account (moved out of auth.css, 2026-12-02) */
+.pw-meter { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+.pw-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; width: 92px; flex: none; }
+.pw-bar i { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); transition: background .25s ease; }
+.pw-meter[data-score="1"] .pw-bar i:nth-child(-n+1) { background: #e5484d; }
+.pw-meter[data-score="2"] .pw-bar i:nth-child(-n+2) { background: #f76b15; }
+.pw-meter[data-score="3"] .pw-bar i:nth-child(-n+3) { background: #f5b54a; }
+.pw-meter[data-score="4"] .pw-bar i, .pw-meter[data-score="5"] .pw-bar i { background: #2bb07f; }
+.pw-rules { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; font-size: 11px; color: #7f8292; }
+.pw-rules li { display: inline-flex; align-items: center; gap: 4px; }
+.pw-rules li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.18); transition: background .2s ease; }
+.pw-rules li.ok { color: #b7f0d6; } .pw-rules li.ok::before { background: #2bb07f; }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """RULE (the user, 2026-11-19): a MITRE ATT&CK technique or mitigation is never listed twice, anywhere. "Duplicates
 need to be checked and guarded": the same technique from several reports, categories or CVEs is one entry with every
 reason; each mitigation is once, grouped by its code. Checked on made-up mappings, no database, wherever techniques are

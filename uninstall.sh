@@ -21,9 +21,14 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DB_DIR="$ROOT/database"
 PF_DIR="$ROOT/platform"
+# LG_PYX / LG_PYX_OTHER: the folder for compiled Python of a python -I run (platform/deploy/pycache.sh)
+# shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
+if [ -f "$PF_DIR/deploy/pycache.sh" ]; then . "$PF_DIR/deploy/pycache.sh"
+else LG_PYX=pycache_prefix=/dev/null/looking-glass-no-pycache; LG_PYX_OTHER=$LG_PYX; fi
 # where the installer puts things (overridable only so the test can point at a scratch folder)
 SYSTEMD_DIR="${LG_UNINSTALL_SYSTEMD_DIR:-/etc/systemd/system}"
 ETC_LG="${LG_UNINSTALL_ETC_DIR:-/etc/looking-glass}"
+ETC_CA="${LG_UNINSTALL_CA_COPY_DIR:-/etc/looking-glass-ca}"   # the certificates-only copy (deploy/service_unit.py ca-copy)
 BIN_LINK="${LG_UNINSTALL_BIN:-/usr/local/bin/shadowserver}"
 MAN_PAGE="${LG_UNINSTALL_MAN:-/usr/local/share/man/man1/shadowserver.1}"
 COMPLETION="${LG_UNINSTALL_COMPLETION:-/etc/bash_completion.d/shadowserver}"
@@ -209,6 +214,12 @@ for u in "${UNITS[@]}"; do
   done_ "$u stopped, disabled and removed"
 done
 [ ${#UNITS[@]} -gt 0 ] && { do_ sudo systemctl daemon-reload || true; } || skip "none for this folder"
+# the certificates-only copy of MONGO_TLS_CA_FILE the units bound (only its two files, then the folder if empty)
+if [ -d "$ETC_CA" ]; then
+  do_ sudo rm -f "$ETC_CA/mongo_ca.pem" "$ETC_CA/mongo_ca.json"
+  do_ sudo rmdir "$ETC_CA" 2>/dev/null || true
+  done_ "$ETC_CA (the certificates-only copy of the MongoDB CA file) removed"
+fi
 # Caddy in front (deploy/caddy_front.sh): only the configuration and certificate copy Looking Glass wrote
 if [ $CADDY_OURS = 1 ] && [ -f "$ROOT/platform/deploy/caddy_front.sh" ]; then
   do_ sudo bash "$ROOT/platform/deploy/caddy_front.sh" remove || true
@@ -246,7 +257,9 @@ fi
 # a pipeline run that is going on right now: let it finish rather than cut it off mid-load. A run holds the lock
 # run.sh takes (.pipeline.lock): its command line names the script by a relative path, so matching the full path never
 # found it (review 2026-11-13). Its processes are this folder's when their working folder is this folder.
-pipeline_running() { [ -f "$DB_DIR/.pipeline.lock" ] && ! flock -n "$DB_DIR/.pipeline.lock" true 2>/dev/null; }
+# (shared/.pipeline.lock since the pipeline's shared/ folder; .pipeline.lock in the folder itself before)
+pipeline_running() { local l; for l in "$DB_DIR/shared/.pipeline.lock" "$DB_DIR/.pipeline.lock"; do
+  [ -f "$l" ] && ! flock -n "$l" true 2>/dev/null && return 0; done; return 1; }
 pipeline_pids() {
   local p
   for p in $(pgrep -f "shadowserver_pipeline.py" 2>/dev/null); do
@@ -261,7 +274,7 @@ if [ $DRY = 0 ] && { pipeline_running || [ -n "$(pipeline_pids)" ]; }; then
     sleep 5
     # the run's wrapper (run.sh) holds the lock: while anything still holds it, nothing below is touched (review
     # 2026-11-13: the database and the folder could be deleted under a run that was still going)
-    pipeline_running && die "a pipeline run still holds $DB_DIR/.pipeline.lock: the database and files were NOT touched. Stop it (or wait), then run this again."
+    pipeline_running && die "a pipeline run still holds the run lock in $DB_DIR: the database and files were NOT touched. Stop it (or wait), then run this again."
     skip "it did not finish: stopped"
   fi
 fi
@@ -288,7 +301,7 @@ if [ $RM_DB = 1 ]; then
   if [ $DRY = 1 ]; then say "  would delete the database '$MONGO_DB', the accounts lookingglass_pipeline (admin) and lookingglass_ro ($MONGO_DB) and the role lookingglass_pipeline_on_$MONGO_DB (admin)"
   else
     [ -s "$ADMIN_ENV" ] || die "no MongoDB administrator account found ($ETC_LG/mongo-admin.env or database/.env): the database was NOT deleted."
-    LGU_ENV="$ADMIN_ENV" LGU_DB="$MONGO_DB" LGU_HOST="$MONGO_HOST" LGU_PORT="$MONGO_PORT" "$PY" -I - <<'EOF' || die "deleting the database failed (see above); nothing else was removed after this point."
+    LGU_ENV="$ADMIN_ENV" LGU_DB="$MONGO_DB" LGU_HOST="$MONGO_HOST" LGU_PORT="$MONGO_PORT" "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - <<'EOF' || die "deleting the database failed (see above); nothing else was removed after this point."
 import os
 from pymongo import MongoClient
 from pymongo.errors import OperationFailure

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Services on the researchers' Definitions page (services_kb.py) and their pattern fields (svc_patterns.py), offline,
@@ -39,12 +39,13 @@ def ok(label, cond, info=""):
 
 TMP = tempfile.mkdtemp(prefix="lg-cov-skb-")
 os.makedirs(os.path.join(TMP, "data"))
-with open(os.path.join(TMP, "data", "pattern_fields.json"), "w") as f:
+os.makedirs(os.path.join(TMP, "reference"))           # the shipped pattern fields and product rules (part of the code)
+with open(os.path.join(TMP, "reference", "pattern_fields.json"), "w") as f:
     json.dump({"reports": {"scan_rdp": [{"field": "rdp_protocol", "kind": "exact", "label": "RDP protocol"},
                                         {"field": "hostname", "kind": "exact"}, {"field": "bad", "kind": "nonsense"}]},
                "all_reports": [{"field": "tag", "kind": "tags", "label": "Tag"}],
                "never": ["hostname"], "never_patterns": ["^ip"], "noise": ["port"]}, f)
-with open(os.path.join(TMP, "data", "product_rules.json"), "w") as f:
+with open(os.path.join(TMP, "reference", "product_rules.json"), "w") as f:
     json.dump({"rules": [{"contains": "MikroTik", "product": "RouterOS", "version": True},
                          {"contains": "ExampleSSH", "product": "", "version": False}]}, f)
 PAT = SP.Patterns(TMP)

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The Overview of every role (overview.py, _portal_cards.html, _page_nav.html), in-process: each built-in role opens an
 Overview whose buttons are its own pages, Findings among them for every role; the roles that see the platforms are sent
 to the platforms' overview; every page header has the Overview icon and Findings; the restricted roles' path lists let
@@ -63,19 +63,19 @@ for role in ("researcher", "management", "advisor"):
     html = render("overview.html", role)
     cards = set(re.findall(r'class="portal-card pc-\w+" href="([^"]+)"', html))
     ok(f"{role}: opens /overview, with {', '.join(sorted(WANT[role]))}", st == 200 and WANT[role] <= cards, ", ".join(sorted(cards)))
-    ok(f"{role}: no platform button it cannot open", not ({"/", "/services"} & cards) and ("/management" not in cards or role == "management"))
+    ok(f"{role}: no platform button it cannot open", not ({"/network-communications", "/publicly-accessible-services", "/services"} & cards) and ("/management" not in cards or role == "management"))
     ok(f"{role}: /overview is on its allowed paths", "/overview".startswith({"researcher": auth.DEFINITIONS_PATHS, "management": auth.MANAGEMENT_PATHS,
                                                                               "advisor": auth.ADVISORY_PATHS}[role]))
 for role in ("analyst", "external", "admin"):
     st, loc = view(role)
-    ok(f"{role}: sent to the platforms' overview", st in (301, 302) and loc.endswith("/?intro=1"), f"{st} {loc}")
+    ok(f"{role}: sent to the platforms' overview (\"/\")", st in (301, 302) and __import__("urllib.parse").parse.urlsplit(loc).path == "/" and not __import__("urllib.parse").parse.urlsplit(loc).query, f"{st} {loc}")
 print("Every header has the Overview icon, and Findings for the roles that work the findings (r90: not external, not the auditor)")
 for role in ROLES:
     nav = render("_page_nav.html", role, nav_here="x", nav_go=False)
     ov = re.search(r'href="([^"]+)"[^>]*aria-label="Overview"', nav)
     findings = finding_rules.is_team(lambda p, r=role: p in ROLES[r])
     ok(f"{role}: Overview icon → {ov.group(1) if ov else '-'}, Findings icon {'shown' if findings else 'not shown'}",
-       ov and ov.group(1) == ("/?intro=1" if "view" in ROLES[role] else "/overview") and ('aria-label="Findings"' in nav) == findings)
+       ov and ov.group(1) == "/" and ('aria-label="Findings"' in nav) == findings)
     ok(f"{role}: Findings {'shown' if findings else 'not shown'} as a card on the Overview, the same rule",
        ('class="portal-card pc-findings"' in render("_portal_cards.html", role, portal_skip=[])) == findings)
 ok("external and the auditor get no Findings (never in a channel)", not finding_rules.is_team(lambda p: p in ROLES["external"])

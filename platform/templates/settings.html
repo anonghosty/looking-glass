@@ -89,6 +89,9 @@
         <button type="button" data-mode="some" aria-pressed="false">Only selected networks and address ranges</button>
       </div>
       <div class="st-preview" id="scopeSummary" role="status"></div>
+      {% if scope_note %}<p class="st-hint" id="scopeNote">{{ scope_note }}</p>{% endif %}
+      {# AS numbers only: the ranges they announce (read only) and the ranges added here (asn_prefixes.py, asn-ranges.js) #}
+      {% if "settings" in lg_perms %}<div id="asnRanges" class="st-preview" hidden></div>{% endif %}
     </section>
 
     {# the researchers' work (definitions, Intel gathered, notes, network names) is a page of its own: /definitions,
@@ -159,6 +162,38 @@
         you then get the command that moves it to a quarantine folder on the server (never deleted). Both need your password
         and are in the audit log. This compares with the list on this server; the command below compares with the signed release.</p>
       <div id="ciBody"><div class="st-loading">Reading the last code check…</div></div>
+    </section>
+    {% endif %}
+
+    {# the systemd unit files against this release's: a guided step for the administrator (unit_check.py,
+       deploy/service_unit.py check --all / install --all) #}
+    {% if "settings" in lg_perms and lg_units is defined %}{% set u = lg_units() %}
+    <section class="st-card un-card" id="cardUnits">
+      <h2>Service files <span class="st-for">the systemd units on this server</span></h2>
+      <p class="st-hint">Looking Glass runs as systemd services: the web service, the unusual-activity and connectors workers
+        with their timers, and the update helper. Their files are written from this release's templates, but an update
+        cannot copy them into the system (that needs your sudo password), so after an update a unit file can be out of
+        date and this release's protections do not apply to it yet.</p>
+      {% if u.out_of_date %}
+      <p class="st-hint"><b>{{ u.not_active }}</b></p>
+      <p class="st-hint"><b>Out of date:</b> {{ u.out_of_date | join(", ") }} (checked {{ u.at }}).</p>
+      <p class="st-hint">What this release changes in them, among others:</p>
+      <ul class="st-hint">{% for c in u.changes %}<li>{{ c }}</li>{% endfor %}</ul>
+      <ol class="st-hint">
+        <li>On the server, open a terminal as the account that owns the installation, in the platform's folder.</li>
+        <li>Run <span class="mono">{{ u.command }}</span>. It shows every change first, asks once for your sudo password,
+          keeps the old files in <span class="mono">backups/service-&lt;time&gt;/</span>, reloads systemd and restarts what
+          changed. Nothing happens if you answer anything but yes.</li>
+        <li>Then run <span class="mono">deploy/service_unit.py health</span>: every unit should say ok. A unit that says
+          ERROR "skipped due to exec condition" was refused by its start check; docs/TROUBLESHOOTING.md says what to do.</li>
+      </ol>
+      <p class="st-hint">This card and the bell clear once the command has run.</p>
+      {% elif u.present %}
+      <p class="st-hint">Every Looking Glass unit file is this release's (checked {{ u.at }}). After the next update this is checked again.</p>
+      {% else %}
+      <p class="st-hint">Not checked yet on this server. On the server, in the platform's folder, run
+        <span class="mono">{{ u.check }}</span>: it compares every unit file with this release's and changes nothing.</p>
+      {% endif %}
     </section>
     {% endif %}
 
@@ -310,11 +345,13 @@
   {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/quarterly.js') }}"></script>
   {# before pipeline-settings.js: it reads #not-loaded before that script sets the address to the tab it shows #}
   <script src="{{ url_for('static', filename='js/reports-not-loaded.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pipeline-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='js/password-policy.js') }}"></script>
   <script src="{{ url_for('static', filename='js/code-integrity.js') }}"></script>
   <script src="{{ url_for('static', filename='js/task-monitor.js') }}"></script>
   <script src="{{ url_for('static', filename='js/config-page.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/asn-ranges.js') }}"></script>
 <script src="{{ url_for('static', filename='js/connectors-admin.js') }}"></script>
 <script src="{{ url_for('static', filename='js/platform-update.js') }}"></script>{% endif %}
 </body>

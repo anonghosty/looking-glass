@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Unit tests of the masking (privacy.py) and the roles (auth.Roles). No database, no server, no live files: the
 AS-number registry and the roles file are temporary copies with invented values (documentation ranges and AS64500+).
 
@@ -86,6 +86,10 @@ try:
           "http_url": "http://198.51.100.23/x", "http_host": "203.0.113.9", "http_referer": "", "http_agent": "curl 198.51.100.23",
           "ssl_servername": "", "detail": "seen from 203.0.113.9", "filename": "", "src_city": "Example City",
           "extras": {"banner": "login 198.51.100.23", "count": 3, "url_scheme": "http via gw.example.net"}}
+    # (a place is kept when the geocoder confirmed it: here a made-up one, registered as confirmed; tests/confirmed_places)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import confirmed_places
+    confirmed_places.confirm(["Example City"])
     mv = P.mask_event(ev, R)
     blob = json.dumps(mv)
     ok("no real address anywhere in the masked event", "198.51.100.23" not in blob and "203.0.113.9" not in blob, blob[:120])
@@ -93,7 +97,13 @@ try:
     ok("ASNs and names become aliases", mv["src_asn"] == mv["src_asn_name"] == "Telco 1" and mv["dst_asn"] == "Institution 1")
     ok("host and machine names hidden", mv["src_hostname"] == mv["dst_hostname"] == mv["machine_name"] == "hidden")
     ok("extras: a field not on the allowlist is hidden and counted", "banner" not in mv["extras"] and mv["extras_hidden"] == 1)
-    ok("extras: allowed text masked for hosts, numbers kept", mv["extras"]["url_scheme"] == "http via <host>" and mv["extras"]["count"] == 3)
+    # (free text goes to researchers only; every other masked viewer gets "hidden": privacy.free_text)
+    # url_scheme and count are NEVER-MASK fields (field_classes.py): shown as reported unless they hold an address or an
+    # e-mail address (the maintainer's rule; a dotted name is shown)
+    ok("extras: NEVER-MASK fields as reported, numbers kept", mv["extras"]["url_scheme"] == "http via gw.example.net"
+       and mv["extras"]["count"] == 3, mv["extras"])
+    mv2 = P.mask_event(dict(ev, extras={"url_scheme": "http via 198.51.100.24"}), R)
+    ok("extras: an address in a NEVER-MASK field hidden", mv2["extras"]["url_scheme"] == "hidden", mv2["extras"])
     ok("location kept, marked as demo", mv["src_city"] == "Example City" and mv["demo"] is True)
     ok("the original event is not changed", ev["src_ip"] == "198.51.100.23" and ev["extras"]["banner"] == "login 198.51.100.23")
 

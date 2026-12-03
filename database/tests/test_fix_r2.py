@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The pipeline fixes of the second code review of the report pipeline (r2, 2026-11-28). Each check fails on the code
@@ -346,12 +346,13 @@ def t_r2_4():
         os.makedirs(os.path.join(d, ".venv", "bin"))
         fake = os.path.join(d, ".venv", "bin", "python")
         with open(fake, "w", encoding="utf-8") as fh:
-            fh.write('#!/bin/bash\necho "fd=${LG_RUN_LOCK_FD:-unset}"\necho "mode=$(stat -c %a .pipeline.lock)"\n'
+            fh.write('#!/bin/bash\necho "fd=${LG_RUN_LOCK_FD:-unset}"\necho "mode=$(stat -c %a shared/.pipeline.lock)"\n'
                      'grep -E "^flags:" /proc/$$/fdinfo/9\n')
         os.chmod(fake, 0o755)
-        if pre is not None:
-            open(os.path.join(d, ".pipeline.lock"), "w").close()
-            os.chmod(os.path.join(d, ".pipeline.lock"), pre)
+        if pre is not None:                           # the run lock is in shared/ (shared_files.py)
+            os.makedirs(os.path.join(d, "shared"), exist_ok=True)
+            open(os.path.join(d, "shared", ".pipeline.lock"), "w").close()
+            os.chmod(os.path.join(d, "shared", ".pipeline.lock"), pre)
         r = subprocess.run(["bash", os.path.join(d, "run.sh"), "--stage", "load"], capture_output=True, text=True,
                            timeout=60, cwd=d)
         out = r.stdout + r.stderr
@@ -368,7 +369,8 @@ def t_r2_4():
                r.returncode == 0 and "mode=644" in out, out[-300:])
     d = tmpdir("r2-4-run-link")
     shutil.copy(os.path.join(HERE, "run.sh"), os.path.join(d, "run.sh"))
-    os.symlink(os.path.join(d, "elsewhere"), os.path.join(d, ".pipeline.lock"))
+    os.makedirs(os.path.join(d, "shared"))
+    os.symlink(os.path.join(d, "elsewhere"), os.path.join(d, "shared", ".pipeline.lock"))
     r = subprocess.run(["bash", os.path.join(d, "run.sh")], capture_output=True, text=True, timeout=60, cwd=d)
     ok("...run.sh refuses a symbolic link in the lock's place (and makes nothing through it)",
        r.returncode != 0 and not os.path.exists(os.path.join(d, "elsewhere")), (r.stdout + r.stderr)[-200:])
@@ -394,7 +396,8 @@ def t_r2_4_status():
         os.makedirs(os.path.join(proj, "bin"))
         shutil.copy(shadowserver_cmd(), os.path.join(proj, "bin", "shadowserver"))
         open(os.path.join(proj, "shadowserver_pipeline.py"), "w").close()
-        lock = os.path.join(proj, ".pipeline.lock")
+        os.makedirs(os.path.join(proj, "shared"), exist_ok=True)
+        lock = os.path.join(proj, "shared", ".pipeline.lock")          # the run lock is in shared/ (shared_files.py)
         holder = prepare(lock)
         try:
             r = subprocess.run(["bash", os.path.join(proj, "bin", "shadowserver"), "status"], capture_output=True,

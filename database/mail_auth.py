@@ -21,7 +21,8 @@ check runs) (not_from_expected), no report is taken from it, its links are never
 recorded by name, size and SHA-256. Mail From the expected domain whose only valid signature is another domain's (a
 gateway or forwarder signed it again after changing it; the user, 2026-11-29) is an ordinary "other" result, recorded
 as re-signed (resigned()). Every mail's algorithm and key size are recorded, a weak one (rsa-sha1, or an RSA key under
-1024 bits) said so (weak). The quarantine keeps the files QUARANTINE_KEEP_DAYS (10) days, then purges them; the
+1024 bits) said so (weak); neither is ever accepted as valid (RFC 8301), nor is a signature past its x= expiry time,
+and a pass needs From and Subject signed (MUST_SIGN). The quarantine keeps the files QUARANTINE_KEEP_DAYS (10) days, then purges them; the
 record stays (purge_quarantine). A quarantined message's attachments are kept in its folder's files/ subfolder, so no
 attachment name can stand for the folder's own meta.json or an administrator's RELEASE (review 2026-11-29).
 
@@ -44,11 +45,16 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 RESULTS = ("pass", "other", "fail", "none", "temperror", "permerror")
 # headers that decide who sent a report and how its parts are read: never more copies than the signature covers
 GUARDED = ("from", "content-type", "content-transfer-encoding", "mime-version")
+# headers a pass needs signed (in h=): From (RFC 6376 5.4) and Subject (2026-11-30). Content-Type is not among them:
+# Shadowserver's own h= does not list it (date:from:to:subject:list-*), so requiring it would fail every genuine
+# report; an unsigned Content-Type may appear only once (GUARDED)
+MUST_SIGN = ("from", "subject")
 
 
 def _fields(head: bytes):
@@ -209,6 +215,7 @@ class Checker:
         self.timeout = timeout
         self._resolver = resolver
         self.via = {}                                     # how each key was found: "system DNS" or "HTTPS via 1.1.1.1"
+        self.clock = time.time                            # seconds since 1970 (UTC), for the x= expiry; a test sets it
 
     def _lookup(self, name: str):
         """(TXT record, how it was found). The system's resolver first; when it does not answer (a network that drops
@@ -280,6 +287,15 @@ class Checker:
                 if key is not None:
                     self.last_key = (a, getattr(key, "key_size", 0))
             return "permerror", d, s, f"unsupported algorithm {a or '(none)'}"
+        # x= (RFC 6376 3.5): a signature past its expiry time vouches for nothing (2026-11-30)
+        if "x" in t:
+            if not re.fullmatch(r"\d{1,12}", t["x"]):
+                return "permerror", d, s, "unreadable x= tag"
+            if re.fullmatch(r"\d{1,12}", t.get("t", "")) and int(t["x"]) < int(t["t"]):
+                return "permerror", d, s, "the signature expires (x=) before it was made (t=)"
+            if self.clock() > int(t["x"]):
+                stamp = dt.datetime.fromtimestamp(min(int(t["x"]), 253402300799), dt.timezone.utc)
+                return "fail", d, s, f"the signature expired on {stamp:%Y-%m-%d %H:%M} UTC (x= tag)"
         hc, _, bc = (t.get("c") or "simple/simple").lower().partition("/")
         bc = bc or "simple"
         cb = _canon_body(body, bc)
@@ -311,6 +327,10 @@ class Checker:
         if err:
             return err[0], d, s, err[1]
         self.last_key = (a, getattr(key, "key_size", 256 if a == "ed25519-sha256" else 0))
+        # RFC 8301 3.2: a signature made with an RSA key under 1024 bits is not accepted as valid (2026-11-30: it was
+        # verified and only recorded as weak)
+        if a.startswith("rsa") and 0 < self.last_key[1] < WEAK_BITS:
+            return "permerror", d, s, f"an RSA key of {self.last_key[1]} bits, under {WEAK_BITS} (RFC 8301): not accepted"
         try:
             sig = base64.b64decode(t["b"])
             if a == "ed25519-sha256":
@@ -365,7 +385,7 @@ class Checker:
                 # Content-Type over the signed one, review 2026-11-13) passed while the parser read the attacker's. More
                 # copies than the signature covers are refused; a header it does not cover may appear only once.
                 extra = [g for g in GUARDED if names.count(g) > max(h.count(g), 1)]
-                results.append(r + (self.last_key, "from" in h, extra))
+                results.append(r + (self.last_key, "from" in h, extra, [x for x in MUST_SIGN if x not in h]))
             good = [r for r in results if r[0] == "ok"]
             mine = [r for r in good if r[1] == self.expect or r[1].endswith("." + self.expect)]
             # a pass vouches for who SENT it: exactly one From header, signed (in h=), from the signer's domain
@@ -378,10 +398,13 @@ class Checker:
                     why_not = ("the message has %d From headers" % len(froms) if len(froms) != 1 else
                                "the From header is not signed" if not any(r[5] for r in mine) else
                                f"From ({out['from_domain'] or 'none'}) does not match the signer ({mine[0][1]})")
-                elif not [r for r in ok_from if not r[6]]:
+                elif not [r for r in ok_from if not r[7]]:
+                    why_not = ("its " + ", ".join(h.title() for h in ok_from[0][7]) + " header is not signed (not in "
+                               "the signature's h= list)")
+                elif not [r for r in ok_from if not r[7] and not r[6]]:
                     why_not = ("it has more " + ", ".join(ok_from[0][6]) + " headers than the signature covers "
                                "(a header added on the way, which the pipeline would read first)")
-                mine = [r for r in ok_from if not r[6]]
+                mine = [r for r in ok_from if not r[6] and not r[7]]
             if mine:
                 out.update(result="pass", signer=mine[0][1], selector=mine[0][2], alg=mine[0][4][0], bits=mine[0][4][1])
             elif why_not:

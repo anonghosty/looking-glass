@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """RULE (the user, r90): each destination is offered once per page, per role. Static, no database:
@@ -160,7 +160,7 @@ for mod in ("findings_live.py", "finding_watch.py", "beacon_findings.py"):
 
 print("5. The other single ways")
 for role in ROLES:
-    want = "/?intro=1" if "view" in ROLES[role] else "/overview"
+    want = "/"
     ok(f"denied.html, {role}: Back to the overview -> {want}", f'href="{want}"><span>Back to the overview' in render("denied.html", role))
 st = render("settings.html", "admin", nav_go=True)
 ok("settings.html: no Open Definitions card (the header's Definitions button is the way)", "Open Definitions" not in st
@@ -174,7 +174,7 @@ ok("app.js: no handler on the removed logo button or the intro's Settings button
 print("6. External accounts: only the two platforms and Abused or Compromised are offered (r90, external_access.py)")
 # by page (a ?query or #part is the same page); Your account too: on a public installation an external account
 # registers its passkeys like everyone else (external_access.ACCOUNT, 2026-11-24)
-EXT_OK = {"/", "/services", "/intelligence", "/overview", "/account"}
+EXT_OK = {"/", "/network-communications", "/publicly-accessible-services", "/intelligence", "/overview", "/account"}
 for name in ("index.html", "services.html", "intelligence.html"):
     html = render(name, "external")
     offered = sorted({re.split(r"[?#]", t)[0] for t in targets(html)} - EXT_OK - {""})

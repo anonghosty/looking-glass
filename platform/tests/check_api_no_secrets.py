@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """No answer of the app gives away a secret (API leaks), for every role and signed out.
@@ -23,7 +23,6 @@ os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # called in-process (proxy_guard.py)
 # run on its own too: without it the fresh check refuses the exports and reveal=1 answers, which are then never
 # searched for secrets (review 2026-11-29); check_stepup.py tests that gate
-os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402
@@ -31,6 +30,8 @@ import lg_inproc  # noqa: E402
 lg_inproc.platform_copy("lg-api-secrets")          # the app runs on a copy of data/, never the live one
 DATA_BEFORE = lg_inproc.data_snapshot()
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import pipeline_link  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402

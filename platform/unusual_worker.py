@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Unusual activity's worker (the user, 2026-11-24, decision 2a): a separate process run by its own systemd timer
@@ -91,11 +91,9 @@ def count_day(db, cols, day, settings, cap_devices, deadline):
 
 
 def run(base_dir=HERE, now=None, log=print):
-    from dotenv import dotenv_values
-    for k, v in dotenv_values(os.path.join(base_dir, ".env")).items():
-        if v is not None:
-            os.environ.setdefault(k, v)
-    import connectors_worker as cw                       # report_collections and day_signature: one shared version
+    import config_page                                  # .env as the service reads it, never a key folder
+    config_page.load_env_file(os.path.join(base_dir, ".env"))
+    import connectors_worker as cw                      # report_collections and day_signature: one shared version
     import db_connect
     import unusual_detect as pd
     from pymongo import MongoClient

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The documentation screenshots and the page files each one shows (docs/media/screens/manifest.json).
@@ -35,7 +35,8 @@ FIX = "python3 tools/screens_manifest.py --update"
 
 # the address each screenshot is taken on and the template that address draws
 ROUTES = {
-    "/login": "login.html", "/": "index.html", "/services": "services.html", "/admin": "admin.html",
+    "/login": "login.html", "/": "index.html", "/network-communications": "index.html",
+    "/publicly-accessible-services": "services.html", "/admin": "admin.html",
     "/audit": "audit.html", "/settings": "settings.html", "/findings": "findings.html", "/overview": "overview.html",
     "/management": "management.html", "/review/": "review.html", "/definitions": "definitions.html",
     "/intel/": "acode.html", "/combinations": "combinations.html", "/intelligence": "intelligence.html",
@@ -45,10 +46,12 @@ ROUTES = {
 SCREENS = {
     "00-login.png": "/login",
     "10-overview.png": "/", "12-overview-glossary.png": "/", "12-overview-reports.png": "/",
-    "20-comms-map.png": "/", "21-comms-insight.png": "/", "22-comms-insight-drill.png": "/", "23-comms-event.png": "/",
-    "26-comms-demo.png": "/", "56-peace-of-mind.png": "/", "70-mobile-map.png": "/",
-    "30-services.png": "/services", "31-services-view-kenya-regions.png": "/services", "32-services-insight.png": "/services",
-    "33-services-host.png": "/services", "33-services-host-analysis.png": "/services",
+    "20-comms-map.png": "/network-communications", "21-comms-insight.png": "/network-communications",
+    "22-comms-insight-drill.png": "/network-communications", "23-comms-event.png": "/network-communications",
+    "26-comms-demo.png": "/network-communications", "56-peace-of-mind.png": "/", "70-mobile-map.png": "/network-communications",
+    "30-services.png": "/publicly-accessible-services", "31-services-view-kenya-regions.png": "/publicly-accessible-services",
+    "32-services-insight.png": "/publicly-accessible-services", "33-services-host.png": "/publicly-accessible-services",
+    "33-services-host-analysis.png": "/publicly-accessible-services",
     "50-admin-users.png": "/admin", "53-admin-roles.png": "/admin",
     "51-admin-sessions.png": "/audit", "52-admin-audit.png": "/audit", "55-audit-sessions.png": "/audit", "57-audit-cis.png": "/audit",
     "60-settings.png": "/settings", "60b-settings-quarterly.png": "/settings",
@@ -64,7 +67,7 @@ SCREENS = {
     "68-combinations.png": "/combinations",
     "90-abused-compromised.png": "/intelligence", "91-abused-records.png": "/intelligence",
     "72-advisory.png": "/advisory/", "74-advisor-dashboard.png": "/advisory", "75-advisor-quarterly.png": "/advisory",
-    "80-external-masked.png": "/", "81-external-event.png": "/",
+    "80-external-masked.png": "/network-communications", "81-external-event.png": "/network-communications",
     # not pages: the advisory PDF's first page, and the guided installer in a terminal
     "73-advisory-report.png": ["platform/advisory_pdf.py", "platform/executive_pdf.py"],
     "95-guided-installer.png": ["install.sh", "installer_anim.py"],

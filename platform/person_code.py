@@ -39,6 +39,12 @@ _state = {"dir": os.environ.get("LG_PERSON_CODE_DIR") or os.path.join(os.path.di
           "key": None}
 
 
+class KeyDamaged(RuntimeError):
+    """data/person_code.key is not a valid key (shorter than MIN_KEY, or unreadable): no code can be made. A
+    RuntimeError, as before; the routes that take a person's code answer it in words (findings.recipient: 503,
+    api_errors.py for the rest of /api/), never a 500."""
+
+
 def configure(data_dir):
     """Where the key is kept (tests use a temporary folder)."""
     _state["dir"], _state["key"] = data_dir, None
@@ -69,10 +75,13 @@ def _key():
                 os.unlink(tmp)
             if made:
                 _record_made()
-        with open(path, "rb") as fh:
-            key = fh.read()
+        try:
+            with open(path, "rb") as fh:
+                key = fh.read()
+        except OSError as e:                   # unreadable (a folder in its place, no permission)
+            raise KeyDamaged(f"{path} cannot be read ({type(e).__name__}): replace it and restart Looking Glass") from e
         if len(key) < MIN_KEY:                 # an empty or cut file (a write cut short): never hash with a weak key
-            raise RuntimeError(f"{path} is not a valid key: remove it and restart Looking Glass (map pins are cleared)")
+            raise KeyDamaged(f"{path} is not a valid key: remove it and restart Looking Glass (map pins are cleared)")
         if not os.path.exists(os.path.join(_state["dir"], MADE_FILE)):
             _write_json(MADE_FILE, {"first": round(time.time(), 3)})   # a key from before the record existed
         _state["key"] = key

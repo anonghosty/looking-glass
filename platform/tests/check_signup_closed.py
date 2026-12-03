@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Sign-up closed (REGISTRATION=0, the installer's default since 2026-11-28): people are refused, the installation's
@@ -81,7 +81,7 @@ try:
     ok("the reserved prefix with a wrong key: 403, closed", r.status_code == 403, r.status_code)
     r = post(auth.TEST_PREFIX + "x", key=AKEY, far=True)
     # refused with 403 either way: "closed" here, or "Forbidden" earlier where ACCESS_MODE=local refuses other computers
-    # at the front door (lg-test); never a 200 (the authenticator step) or a 400 (the name rule)
+    # at the front door (a test system); never a 200 (the authenticator step) or a 400 (the name rule)
     t_ = r.get_data(as_text=True)
     ok("the reserved prefix with the key from another computer: 403 (closed, or refused at the front door)",
        r.status_code == 403 and ("Registration is closed" in t_ or "Forbidden" in t_) and "secret=" not in t_, r.status_code)

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The quarterly purge end to end: the platform (quarterly.py) makes the report and writes the permit, the database
@@ -177,7 +177,10 @@ def setup(root):
     os.makedirs(os.path.join(data, "advisories", "files", "ADV-2026-001"))
 
     def J(name, obj):
-        with open(os.path.join(data, name), "w", encoding="utf-8") as fh:
+        # the shipped reference files live in reference/ (part of the code), the rest in data/
+        d = os.path.join(base, "reference") if name in ("infections.json", "report_impact.json") else data
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
             json.dump(obj, fh)
     J("asns.json", {"asns": {"64500": {"name": "Example Net A"}, "64501": {"name": "Example Net B"},
                              "64502": {"name": "Example Net C"}, "64503": {"name": "Example Net D"}}})
@@ -240,6 +243,11 @@ def purged_bell(base, now):
 
 
 def pipeline(base, pipe, day, at):
+    # the server's own confirmation of the permit the platform wrote (what ./confirm_purge.sh <quarter> does on the
+    # pipeline account), so the run decides on the permit alone; no permit, no confirmation
+    due = qp.due_quarter(day)
+    raw = qp.read_permit_raw(os.path.join(base, "data"), qp.quarter_name(*due))[0] if due else b""
+    raw and qp.write_server_confirmation(pipe, due, raw, "pipeline")
     return qp.run(DB, os.path.join(base, "data"), pipe, plog, today=day, now=ts(at))
 
 
@@ -260,8 +268,9 @@ from dotenv import dotenv_values  # noqa: E402
 _env = dotenv_values(os.path.join(PLATFORM, ".env"))
 # the environment first, as load_dotenv gives the other database tests: a throwaway MongoDB on its own port (the CI
 # rehearsal, the local suite) is named there, and the .env's database is never tried with its administrator
-client = _throwaway_mongo.client(os.environ.get("MONGO_HOST") or _env.get("MONGO_HOST") or "127.0.0.1",
-                                 os.environ.get("MONGO_PORT") or _env.get("MONGO_PORT") or 27017)
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = _throwaway_mongo.client(*_DB)
 if client is None:
     print("\nSKIPPED: no account here may create a throwaway database (run tests/run_admin_db_tests.sh, or set LG_MONGO_ADMIN_FILE)")
     done(1 if fails else 77)            # 77: skipped (run_all_checks.sh); the CI database job counts it as a failure

@@ -13,7 +13,7 @@ MONGO_MODE=local
 MONGO_PORT=27017
 MONGO_ADMIN_USER=shadowserver_admin
 # empty = generate a strong random password (running the installer again: empty = use the one kept in
-# /etc/looking-glass/mongo-admin.env, or database/.env.before-pipeline-account or database/.env)
+# /etc/looking-glass/mongo-admin.env, or database/env_backups/.env.before-pipeline-account or database/.env)
 MONGO_ADMIN_PASSWORD=
 MONGO_AUTH_SOURCE=admin
 MONGO_DB=shadowserver
@@ -23,6 +23,8 @@ MONGO_DB=shadowserver
 # TLS to that server (recommended); the CA that signed its certificate, empty = a CA this computer already trusts
 #MONGO_TLS_ON=yes
 #MONGO_TLS_CA_FILE=/etc/ssl/certs/my-internal-ca.pem
+# only when that MongoDB requires client certificates: the client certificate and its key in one PEM file (mode 600)
+#MONGO_TLS_CERT_KEY_FILE=/etc/looking-glass/mongo-client.pem
 # without TLS: yes only on a link you trust (a direct cable or an isolated network between the two servers)
 #MONGO_PLAINTEXT=no
 # when the database there is not a Looking Glass database: newdb (a new one there, named in MONGO_DB) | local | retry
@@ -72,6 +74,8 @@ COUNTRY=GH
 #CONTINENT=Africa
 MAPBOX_TOKEN=
 MALPEDIA_TOKEN=
+# optional: a free NVD API key (50 CVE look-ups per 30 s instead of 5): https://nvd.nist.gov/developers/request-an-api-key
+NVD_API_KEY=
 # local | private | public
 ACCESS_MODE=local
 # private only: allowed addresses and ranges

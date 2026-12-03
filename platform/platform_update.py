@@ -20,6 +20,7 @@ Installed from features.py."""
 import json
 import os
 import re
+import reqjson
 import time
 
 TAG_RE = re.compile(r"\Av[0-9][0-9A-Za-z._-]{0,40}\Z")      # as deploy/verify_install.py
@@ -113,10 +114,10 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not fresh():
             return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         kind, tag = str(b.get("kind") or ""), str(b.get("tag") or "").strip()
-        if kind not in ("check", "update"):
-            return jsonify(error="Choose Check for an update, or Update."), 400
+        if kind not in ("check", "update", "verify"):
+            return jsonify(error="Choose Check for an update, Verify, or Update."), 400
         if kind == "update" and not TAG_RE.match(tag):
             return jsonify(error="Check for an update first, then choose the release."), 400
         v = view()
@@ -129,15 +130,18 @@ def install(app, ctx):
         if v["busy"]:
             return jsonify(error="An update run is busy: its steps are shown below."), 409
         who = people_name(me()) or "an administrator"
-        req = {"kind": kind, "tag": tag if kind == "update" else "", "by": who, "at": round(time.time(), 3)}
+        # the request's id: in this service's update_requested entry and in every entry of the run it starts (queued by
+        # the update helper), so an auditor ties "who asked" to "what was done"
+        rid = os.urandom(8).hex()
+        req = {"kind": kind, "tag": tag if kind == "update" else "", "by": who, "at": round(time.time(), 3), "rid": rid}
         os.makedirs(state, mode=0o700, exist_ok=True)
         tmp = f"{request_file}.{os.getpid()}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(req, fh)
         os.replace(tmp, request_file)
-        audit.add("update_requested" if kind == "update" else "update_check_requested", user=me(),
-                  target=req["tag"], detail="Settings → Update")
+        audit.add({"update": "update_requested", "verify": "update_verify_requested"}.get(kind, "update_check_requested"), user=me(),
+                  target=req["tag"], detail=f"Settings → Update · request {rid}")
         return jsonify(view())
 
     return {"view": view}

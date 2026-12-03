@@ -12,11 +12,11 @@
 {%- set _ext = lg_external is defined and lg_external(lg_perms) -%}{#- external accounts: the platforms and Abused or Compromised only (external_access.py) -#}
 {%- set _findings = not lg_peace and lg_findings_team(lg_perms) -%}{#- the roles that work the findings, the one rule of finding_rules.is_team (r90: not external, not the auditor) -#}
 {%- set _items = [
-  ("overview", true, "/?intro=1" if "view" in lg_perms else "/overview", "Overview", "Back to the overview: your pages",
+  ("overview", true, "/", "Overview", "Back to the overview: your pages",
    "M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z"),
-  ("map", "view" in lg_perms and not lg_peace, "/", "Network communications", "Network communications: infections and attacks on the map",
+  ("map", "view" in lg_perms and not lg_peace, "/network-communications", "Network communications", "Network communications: infections and attacks on the map",
    "M3 12h4l3-8 4 16 3-8h4"),
-  ("services", "view" in lg_perms and not lg_peace, "/services", "Publicly accessible services", "Publicly accessible / vulnerable services",
+  ("services", "view" in lg_perms and not lg_peace, "/publicly-accessible-services", "Publicly accessible services", "Publicly accessible / vulnerable services",
    "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"),
   ("definitions", _defs, "/definitions", "Definitions", "Definitions, Intel gathered, researchers' notes and network names",
    "M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zM21 21l-4.3-4.3M7.5 10.5h6M10.5 7.5v6"),

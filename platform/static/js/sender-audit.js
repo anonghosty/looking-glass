@@ -102,7 +102,7 @@
       b.addEventListener("click", async () => {
         qmsg.textContent = "";
         // through the platform's one download helper (LGLoader.download, r89), never a plain link
-        const res = await window.LGLoader.download(`/api/audit/sender/quarantine.${kind}?${per}`,
+        const res = await window.LGLoader.download(`/api/audit/sender/quarantine.${encodeURIComponent(kind)}?${per}`,
           { button: b, busy: "Preparing the file…", name: `sender_quarantine.${kind}` });
         qmsg.textContent = res.ok ? `Downloaded ${res.name}.` : (res.message || "The file could not be prepared.");
       });

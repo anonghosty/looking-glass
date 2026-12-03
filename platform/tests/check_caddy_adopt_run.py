@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """deploy/caddy_front.sh adopt RUN end to end, offline and without root, on a made-up machine (2026-11-26: a check of
@@ -57,7 +57,9 @@ case "$1" in
   restart) [ -n "${FAIL_RESTART:-}" ] && [ "$2" = "$FAIL_RESTART" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac''',
-    "runuser": r'''while [ "$1" != "--" ]; do shift; done; shift; exec "$@"''',
+    # runuser: records the call, then runs it as "the installation's user" (LG_STUB_AS_OWNER: the python3 stand-in
+    # below then leaves the user as it is)
+    "runuser": r'''echo "runuser $*" >> "$T/calls.log"; while [ "$1" != "--" ]; do shift; done; shift; export LG_STUB_AS_OWNER=1; exec "$@"''',
     "ss": "exit 0",
     "curl": r'''echo "curl $*" >> "$T/calls.log"; exit 0''',
     "caddy": r'''case "$1" in version) echo "v2.11.9 test" ;; esac; exit 0''',
@@ -80,7 +82,7 @@ def make_cert(d, san, ca=False):
     run = lambda *a: subprocess.run(a, cwd=d, capture_output=True, text=True, check=True)  # noqa: E731
     if not ca:
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem",
-            "-days", "2", "-subj", "/CN=lg-test", "-addext", f"subjectAltName={san}")
+            "-days", "2", "-subj", "/CN=lg-example.test", "-addext", f"subjectAltName={san}")
         return
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
         "-subj", "/CN=Made-up CA")
@@ -108,7 +110,7 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
         shutil.copy(os.path.join(PF, "deploy", f), os.path.join(P, "deploy"))
     # the platform's whole virtual environment, not its python alone: a python linked by itself into a folder without
     # pyvenv.cfg runs as the bare system Python, without the platform's packages (2026-11-26: passed here, where the
-    # system Python happens to have them, and failed 13 of 19 on lg-test, a clean installation like a customer's)
+    # system Python happens to have them, and failed 13 of 19 on a test system, a clean installation like a customer's)
     venv = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
     os.symlink(os.path.realpath(venv) if os.path.isfile(os.path.join(venv, "pyvenv.cfg")) else venv, os.path.join(P, ".venv"))
     with open(os.path.join(P, ".env"), "w") as f:
@@ -141,6 +143,17 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
         with open(p, "w") as f:
             f.write("#!/bin/bash\n" + body + "\n")
         os.chmod(p, 0o755)
+    # python3 as the script runs it: as ROOT (adopt runs under sudo), so deploy/service_unit.py sees euid 0 and refuses
+    # as it does on a server (staging 3, 2026-12-02: "Refused: run it as the installation's user", adopt stopped);
+    # through runuser (as_owner) it runs as the installation's user. A stand-in: euid 0 told to Python, nothing more.
+    os.makedirs(os.path.join(T, "rootsite"))
+    with open(os.path.join(T, "rootsite", "sitecustomize.py"), "w") as f:
+        f.write("import os\nos.geteuid = lambda: 0    # the stand-in for a run as root (tests/check_caddy_adopt_run.py)\n")
+    with open(os.path.join(T, "stub", "python3"), "w") as f:
+        f.write("#!/bin/bash\n"
+                '[ "${LG_STUB_AS_OWNER:-}" = 1 ] || export PYTHONPATH="$T/rootsite${PYTHONPATH:+:$PYTHONPATH}"\n'
+                f'exec {sys.executable!r} "$@"\n')
+    os.chmod(os.path.join(T, "stub", "python3"), 0o755)
     return T, P, script, unit
 
 
@@ -169,6 +182,10 @@ def main():
         env1, unit1 = read(os.path.join(P, ".env")), read(unit)
         ok("it says DONE and exits 0", rc == 0 and "DONE: Caddy answers on port 8443" in out, out[-800:])
         ok("…Looking Glass now listens on 127.0.0.1 only", "--bind 127.0.0.1:50" in (unit1 or ""), unit1)
+        ok("…the service file is rendered by deploy/service_unit.py as the installation's user (runuser), never as "
+           "root, which it refuses (staging 3: adopt stopped at 'the service file could not be written')",
+           re.search(r"^runuser -u \S+ -- python3 .*deploy/service_unit\.py render ", read(os.path.join(T, "calls.log")) or "", re.M)
+           and "Refused: run it as the installation's user" not in out, (read(os.path.join(T, "calls.log")) or "")[-600:])
         ok("…TRUST_PROXY=1 and LG_PORT in .env", "TRUST_PROXY=1" in env1 and re.search(r"^LG_PORT=50\d\d$", env1, re.M), env1)
         ok("…Caddy's site file written (Looking Glass's mark, the internal name)",
            "Managed by Looking Glass" in (read(os.path.join(T, "etc", "caddy", "Caddyfile")) or "")

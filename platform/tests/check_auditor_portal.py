@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The auditor role and the Audit portal (audit_portal.py, audit_chain.py, audit_report.py), in-process, on a
@@ -101,7 +101,12 @@ try:
             ok(f"the page has the {tab} tab", False)
     ok("every tab is on the page (overview, 7 kinds of event, access review, signed in now, evidence)", all(f'data-tab="{t}"' in page for t in ("overview", "auth", "accounts", "sessions", "config", "data", "workflow", "system", "access", "live", "evidence")))
     ok("its loading line", "st-loading" in page)
-    for path in ("/", "/services", "/findings", "/definitions", "/management", "/settings"):
+    # "/" is the auditor's Overview (the maintainer, 2026-12-03: "overview is fine they can select account and audit
+    # portal"); the platforms by their addresses still send the auditor to the portal
+    r = c.get("/", headers=H)
+    ok("/ is the auditor's Overview (overview.html, with the greeting), never a platform page",
+       r.status_code == 200 and "lg-greet" in r.get_data(as_text=True) and 'data-mode="' not in r.get_data(as_text=True), r.status_code)
+    for path in ("/network-communications", "/publicly-accessible-services", "/services", "/findings", "/definitions", "/management", "/settings"):
         r = c.get(path, headers=H)
         if not (r.status_code in (301, 302) and r.headers.get("Location", "").endswith("/audit")):
             ok(f"{path} sends the auditor to the Audit portal", False, f"{r.status_code} {r.headers.get('Location')}")
@@ -657,7 +662,12 @@ try:
     # as the page's evidence export asks: every entry, self-test ones marked (the made-up accounts' names are the checks')
     r = c.get(f"/api/audit/export.csv?tab=all&selftests=1&{P}", headers=H)
     body = r.get_data(as_text=True)
-    ok("CSV for the period", r.status_code == 200 and body.lstrip("﻿").startswith("time_utc,tab,event,by") and "attachment" in r.headers.get("Content-Disposition", ""))
+    # every field is quoted in every CSV handed out (csvsafe.writer, QUOTE_ALL): the header is read as CSV, not as text
+    # (_csv: imported above, in this same block)
+    head = next(_csv.reader(io.StringIO(body.lstrip("﻿"))), [])
+    ok("CSV for the period", r.status_code == 200 and head[:4] == ["time_utc", "tab", "event", "by"]
+       and body.lstrip("﻿").startswith('"time_utc","tab","event","by"') and "attachment" in r.headers.get("Content-Disposition", ""),
+       head[:5])
     ok("…formula-safe", "'=1+1" in body and ",=1+1" not in body)
     r = c.get(f"/api/audit/export.csv?tab=auth&{P}", headers=H)
     ok("…one tab: its name in the file name", r.status_code == 200 and "audit_auth_" in r.headers.get("Content-Disposition", ""))

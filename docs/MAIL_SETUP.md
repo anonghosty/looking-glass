@@ -126,20 +126,8 @@ IMAP_VERIFY_TLS=true               # false only for a server with a self-signed 
 .venv/bin/python shadowserver_pipeline.py --test-mail     # logs in and counts the last day's messages
 shadowserver check                                       # the whole setup, including the mailbox
 ```
-Typical answers and what to do:
-
-| Message | Fix |
-|---|---|
-| `login refused ... (Gmail needs an app password ...)` | use an app password (A), not the account password |
-| `Microsoft refused the app ... Value, not its Secret ID` | copy the secret's Value again |
-| `... the client secret has expired` | create a new secret (C3) and update `MS_CLIENT_SECRET` |
-| `... Mail.Read and grant admin consent` | C2, including *Grant admin consent* |
-| `... a Conditional Access policy of your tenant blocks this app` (AADSTS53003) | ask the Entra admin to exclude the app from the policy (Conditional Access for workload identities) or to allow this server's public address |
-| `... this app has no client secret` (AADSTS700026) | C3: create a client secret |
-| `... the tenant ID is wrong` | check `MS_TENANT_ID`: the Directory (tenant) ID, or the organisation's domain |
-| `... no app with this client ID in this tenant` | check `MS_CLIENT_ID` (C1) and that tenant and app belong together |
-| `Google refused ... domain-wide delegation is missing` | B4 (and wait a few minutes) |
-| `certificate of <server> is not trusted` | the server's certificate is self-signed: `IMAP_VERIFY_TLS=false` |
+What each answer means when something is wrong, and what to do:
+[TROUBLESHOOTING.md, The mailbox check](TROUBLESHOOTING.md#the-mailbox-check).
 
 ## How often it runs
 

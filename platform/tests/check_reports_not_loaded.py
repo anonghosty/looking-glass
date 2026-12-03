@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Settings → Workers → Reports not loaded (reports_not_loaded.py; the user's live test, 2026-11-29: the bell said
@@ -39,6 +39,8 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 PLAT = lg_inproc.platform_copy("lg-test-reports-not-loaded")   # every write lands in a temporary copy of the platform
 os.environ.setdefault("LG_QUIET", "1")
@@ -62,7 +64,7 @@ pipe = os.path.join(root, "database")
 data = os.path.join(pipe, "reports")
 os.makedirs(data)
 open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
-open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={data}\n")
+open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={data}\n"); lg_web_copy.write(pipe)
 os.environ["PIPELINE_DIR"] = pipe
 CONTENT_MARKER = "lg-check-CONTENT-never-read"
 ATT, UNZ, SRT = (os.path.join(data, n) for n in ("attachments_backup", "unzipped_backup", "sorting_backup"))
@@ -227,6 +229,15 @@ try:
     ok("an analyst: 403, no list", r.status_code == 403 and "groups" not in (r.get_json(silent=True) or {}), r.status_code)
     r = get("signed out", "/api/admin/reports-not-loaded")
     ok("a visitor not signed in: no list", r.status_code != 200 and b"ex_tld" not in r.get_data(), r.status_code)
+    # over HTTPS only the __Host- cookie opens a session (auth.cookie_name): the plain lg_session cookie of the same
+    # administrator's session is refused there (lg_inproc.accounts sets both names on its clients)
+    _tok = cl["admin"][0].get_cookie("__Host-lg_session")
+    _plain = A.app.test_client()
+    if _tok is not None:
+        _plain.set_cookie("lg_session", _tok.value)
+    r = _plain.get("/api/admin/reports-not-loaded", base_url="https://localhost", headers=H)
+    ok("over HTTPS the plain lg_session cookie is refused (401), the same session's __Host- cookie works",
+       _tok is not None and r.status_code == 401 and b"ex_tld" not in r.get_data(), r.status_code)
     r = get("admin", "/api/admin/reports-not-loaded")
     d = r.get_json(silent=True) or {}
     ok("an administrator: 200 with the groups", r.status_code == 200 and d.get("total") == 4 and len(d.get("groups") or []) == 3,

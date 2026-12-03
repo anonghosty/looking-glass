@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A made-up week of reports for the checks that need report data (the GitHub checks' throwaway MongoDB; review of
@@ -39,7 +39,9 @@ def main():
     if os.environ.get("LG_CI_SEED") != "1":                 # never by accident on an installation
         print("REFUSED: ci_seed.py writes made-up reports; it runs only with LG_CI_SEED=1 (the GitHub checks set it)")
         return 2
-    client = _throwaway_mongo.client(os.environ.get("MONGO_HOST", "127.0.0.1"), os.environ.get("MONGO_PORT", 27017))
+    import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+    _DB = db_target.mongo()
+    client = _throwaway_mongo.client(*_DB)
     if client is None:
         print("SKIPPED: no MongoDB account that may write (tests/_throwaway_mongo.py)")
         return 77

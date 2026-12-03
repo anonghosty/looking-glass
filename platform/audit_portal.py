@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import Response, g, jsonify, render_template, request
 
+import audit_queue
 import control_map
 import csvsafe
 import data_access
@@ -44,7 +45,8 @@ for _tab, _events in {
              "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict"),
     "accounts": ("registered", "user_approve", "user_role", "user_revoke", "user_restore", "user_reset_mfa", "user_delete",
                  "user_allow_reset", "roles_changed", "login_unlocked"),
-    "sessions": ("kicked", "session_misuse", "user_kick"),
+    "sessions": ("kicked", "session_misuse", "user_kick", "dbsc_registered", "dbsc_refused", "dbsc_bound_missing",
+                 "dbsc_address_moved"),
     "config": ("settings_changed", "networks_identify", "network_edited", "network_type_added", "definition_saved",
                "peace_of_mind", "organisation_set", "cache_cleared", "cache_time_changed"),
     "data": ("report_pdf", "combo_export", "combo_search", "advisory_download", "advisory_export", "advisory_report", "audit_export",
@@ -60,7 +62,9 @@ LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked":
          "login_unlocked": "Sign-in lock lifted by an admin",
          "cache_cleared": "Kept answers cleared (task monitor)", "cache_time_changed": "How long answers are kept changed (task monitor)",
          "logout": "Signed out", "registered": "Account registered", "mfa_enrolled": "Authenticator set up",
-         "recovery_code_used": "Recovery code used", "session_misuse": "Session misuse", "kicked": "Session ended by an admin",
+         "recovery_code_used": "Recovery code used", "session_misuse": "Session misuse", "dbsc_registered": "Session tied to the device",
+         "dbsc_refused": "Device proof refused", "dbsc_bound_missing": "Request without the device's proof",
+         "dbsc_address_moved": "Device-bound session moved address", "kicked": "Session ended by an admin",
          "user_kick": "Sessions ended by an admin", "user_approve": "Account approved", "user_role": "Role changed",
          "user_revoke": "Account revoked", "user_restore": "Account restored", "user_reset_mfa": "Authenticator reset",
          "user_delete": "Account deleted", "user_allow_reset": "Password reset allowed", "roles_changed": "Role permissions changed",
@@ -105,7 +109,45 @@ LABEL["code_integrity_quarantine_decided"] = "Code file marked not ours (to move
 TAB_OF["code_integrity_quarantine_decided"] = "config"
 LABEL["code_integrity_removed"] = "Code file marked not ours has left the code folder"
 TAB_OF["code_integrity_removed"] = "system"
+LABEL["update_verify_requested"] = "Asked to verify the installed code against the signed release (Settings → Update)"
+TAB_OF["update_verify_requested"] = "system"
+# Your account -> Password (own_password.py, 2026-12-02)
+LABEL["password_changed_self"] = "Changed own password (Your account)"
+TAB_OF["password_changed_self"] = "accounts"
+LABEL["password_change_failed"] = "Own password change refused (wrong current password)"
+TAB_OF["password_change_failed"] = "auth"
+# keep all changed files at once, and approvals that end (2026-12-02)
+LABEL["code_integrity_approved_batch"] = "Changed code files kept as ours, all at once (one decision)"
+TAB_OF["code_integrity_approved_batch"] = "system"
+LABEL["code_integrity_approval_dropped"] = "Code files kept as ours are as the release ships them again (approval ended)"
+TAB_OF["code_integrity_approval_dropped"] = "system"
+LABEL["code_integrity_approvals_cleared"] = "Code files kept as ours: every approval cleared at a release install"
+TAB_OF["code_integrity_approvals_cleared"] = "system"
 LABEL["code_integrity_password_failed"], TAB_OF["code_integrity_password_failed"] = "Code check: wrong password", "config"
+# a "send to" recipient the server refused (another role, a disabled account, an unknown code, an administrator in
+# Peace of mind), and Peace of mind refused while the administrator holds open findings (findings.py, peace.py)
+LABEL["recipient_refused"], TAB_OF["recipient_refused"] = "Recipient refused (not one who does that job now)", "auth"
+LABEL["peace_refused"], TAB_OF["peace_refused"] = "Peace of mind refused: open findings to hand on first", "config"
+# compiled Python beside the code (a start outside the service unit): one summary entry with the count, never one per file
+LABEL["code_integrity_compiled"] = "Compiled Python beside the code (one entry: the count and the first paths)"
+TAB_OF["code_integrity_compiled"] = "system"
+# a region map rebuilt on the server (manage/fetch_world_boundaries.py, deploy/stale_files.py): recorded by the tool, then
+# accepted by the daily code check, or not accepted with why
+LABEL["code_integrity_local_recorded"] = "Region map rebuilt on the server, recorded"
+TAB_OF["code_integrity_local_recorded"] = "config"
+LABEL["code_integrity_local_accepted"] = "Region map rebuilt on the server, accepted by the code check"
+TAB_OF["code_integrity_local_accepted"] = "system"
+LABEL["code_integrity_local_ignored"] = "Region map record not accepted by the code check"
+TAB_OF["code_integrity_local_ignored"] = "system"
+# wrong authenticator codes counted per account from every address (auth.Throttle), the allowed reset they cancel,
+# and permissions taken off a custom role at start because they belong to one role only
+for _e, _l, _t in (("wrong_codes_reported", "Wrong authenticator codes shown at sign-in", "auth"),
+                   ("login_code_locked", "Authenticator codes locked (wrong codes from any address)", "auth"),
+                   ("reset_code_locked", "Reset codes locked (wrong codes from any address)", "auth"),
+                   ("reset_allowance_cancelled", "Allowed password reset cancelled (wrong codes)", "accounts"),
+                   ("mfa_enrol_refused", "Authenticator set-up refused (set up meanwhile)", "auth"),
+                   ("role_permission_removed", "Permission taken off a role (one role only)", "accounts")):
+    LABEL[_e], TAB_OF[_e] = _l, _t
 LABEL["audit_sealed"] = "Entries before the chain sealed"
 TAB_OF["audit_sealed"] = "system"
 LABEL["audit_archive_removed"] = "Old audit archive removed by the retention"
@@ -171,6 +213,73 @@ for _e, _l, _t in (("passkeys_reset", "Passkeys reset by an admin", "accounts"),
                    ("invite_revoked", "Sign-up link revoked", "accounts"),
                    ("invite_used", "Sign-up link used", "accounts")):
     LABEL[_e], TAB_OF[_e] = _l, _t
+# every other event the platform writes (tests/check_audit_event_labels.py: each one needs a name and a tab)
+for _e, _l, _t in (
+        # step-up confirmation and passkeys (stepup.py)
+        ("stepup_asked", "Confirmation asked before an action", "auth"),
+        ("stepup_ok", "Confirmation given (code or passkey)", "auth"),
+        ("stepup_failed", "Confirmation failed (wrong code or passkey)", "auth"),
+        ("stepup_used", "Confirmation used for an action", "auth"),
+        ("passkey_added", "Passkey added", "accounts"),
+        ("passkey_removed", "Passkey removed", "accounts"),
+        ("passkey_add_failed", "Passkey not added (failed)", "accounts"),
+        ("passkeys_enrolled", "Passkeys registered: the account is open", "accounts"),
+        ("person_code_key_new", "New key for the people codes made", "system"),
+        # connectors (connectors.py, connectors_worker.py)
+        ("connector_tested", "Connector target tested", "config"),
+        ("connector_saved", "Connector target added", "config"),
+        ("connector_scope", "Connector: what is sent changed", "config"),
+        ("connector_tlp", "Connector: TLP changed", "config"),
+        ("connector_on", "Connector turned on", "config"),
+        ("connector_off", "Connector turned off", "config"),
+        ("connector_key", "Connector key replaced", "config"),
+        ("connector_deleted", "Connector target removed", "config"),
+        ("connector_sent", "Connector: day sent", "data"),
+        ("connector_failed", "Connector: send failed", "system"),
+        ("connector_refused", "Connector: objects refused by the platform", "system"),
+        ("connector_paused", "Connector paused", "system"),
+        ("connector_revoked", "Connector: purged devices revoked there too", "system"),
+        # Settings: configuration, update, patterns and rules
+        ("config_changed", "Configuration setting changed", "config"),
+        ("service_restarted", "Restart asked for (configuration)", "config"),
+        ("update_requested", "Update asked for", "config"),
+        ("update_check_requested", "Check for a newer release asked for", "config"),
+        ("update_done", "Updated to a new release", "system"),
+        ("update_failed", "Update not done (failed)", "system"),
+        ("update_rolled_back", "Update rolled back", "system"),
+        ("update_checked", "Checked for a newer release", "system"),
+        ("reference_copy_changed", "Changed reference files kept aside by the update", "system"),
+        # daily checks (deploy/mongo_tls_check.py, pipeline_secrets.py)
+        ("mongo_plaintext_allowed", "Database connection set to unencrypted (allowed in the platform's .env)", "config"),
+        ("mongo_tls_findings", "Database connection check: new findings", "system"),
+        ("pipeline_secret_file", "Secret found in a pipeline file the web service can read", "system"),
+        ("pattern_fields_set", "Pattern fields set for a service", "config"),
+        ("pattern_fields_reset", "Pattern fields back to the shipped ones", "config"),
+        ("product_rule_added", "Product rule added", "config"),
+        ("severity_rated", "Severity rated for a name", "config"),
+        ("networks_lookup", "Networks looked up by AS number", "config"),
+        # names, ATT&CK and beacons
+        ("name_sources_refresh_started", "MISP Galaxy / ATT&CK refresh started", "system"),
+        ("name_sources_refreshed", "MISP Galaxy / ATT&CK refreshed", "system"),
+        ("name_sources_refresh_failed", "MISP Galaxy / ATT&CK refresh failed", "system"),
+        ("attack_version_update", "New ATT&CK version", "system"),
+        ("attack_ctid_trust", "CVE to ATT&CK mappings trusted or not", "config"),
+        ("attack_mapping_reviewed", "ATT&CK mapping reviewed", "workflow"),
+        ("advisory_attack_confirm", "Advisory: ATT&CK technique confirmed", "workflow"),
+        ("advisory_attack_remove", "Advisory: ATT&CK technique removed", "workflow"),
+        ("advisory_attack_restore", "Advisory: ATT&CK technique restored", "workflow"),
+        ("beacon_family_state", "Undecoded request family decided", "workflow"),
+        ("unusual_confirmed", "Unusual change confirmed", "workflow"),
+        ("unusual_dismissed", "Unusual change dismissed", "workflow"),
+        ("unusual_untracked", "Unusual change no longer followed", "workflow"),
+        # host-level data shown (Abused or Compromised, combinations)
+        ("intelligence_reveal", "Leaked accounts shown unmasked", "data"),
+        ("intelligence_host", "Host looked up in the Intelligence reports", "data"),
+        ("combo_enrich", "Combination devices enriched", "data")):
+    LABEL.setdefault(_e, _l)
+    TAB_OF.setdefault(_e, _t)
+# host-level data shown, not downloaded: on the data tab, never counted as exports
+DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich"))
 # "locked", not "unlocked": an admin lifting a lock is not an alert (audit 2026-11-27)
 ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict")
 PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user_restore", "user_delete", "user_reset_mfa",
@@ -178,7 +287,9 @@ PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user
               "pipeline_unlock", "pipeline_settings_saved", "pipeline_apikey_saved", "sender_release",
               "pipeline_change_requested", "pipeline_request_applied", "password_policy_changed", "password_change_forced",
               "login_unlocked", "cache_time_changed",
-              "passkeys_reset", "signin_check_changed", "invite_made", "invite_revoked"}
+              "passkeys_reset", "signin_check_changed", "invite_made", "invite_revoked", "role_permission_removed",
+              "config_changed", "service_restarted", "update_requested", "connector_saved", "connector_on",
+              "connector_key", "connector_deleted", "passkey_added", "passkey_removed"}
 MAX_DAYS = 800
 
 
@@ -338,7 +449,11 @@ def install(app, ctx):
         out = {"t": r.get("t"), "when": _when(r.get("t")), "event": e, "label": LABEL.get(e, e.replace("_", " ").capitalize()),
                "tab": TAB_OF.get(e, "system"), "user": r.get("user", ""), "target": r.get("target", ""),
                "user_label": label(r.get("user", "")), "target_label": label(r.get("target", "")),
-               "ip": r.get("ip", ""), "location": r.get("location", ""), "ua": r.get("ua", ""), "detail": pretty(e, r.get("detail", "")),
+               "ip": r.get("ip", ""), "location": r.get("location", ""), "ua": r.get("ua", ""),
+               # an entry the update helper queued and the service added later says when it was recorded, in every
+               # view and export made from this (the list, the CSV, the proof package's CSV, the evidence PDF)
+               "detail": pretty(e, r.get("detail", "")) + audit_queue.recorded_note(r),
+               "recorded": r.get("appended_at") if r.get("via") == "update queue" else None,
                "detail_logged": r.get("detail", ""),
                "selftest": st, "alert": bool(ALERT.search(e)), "privileged": e in PRIVILEGED, "chained": "prev" in r}
         return out
@@ -484,12 +599,12 @@ def install(app, ctx):
                     slot["locked"] += 1
                 if e in PRIVILEGED:
                     slot["changes"] += 1
-                if r["tab"] == "data" and e != "data_viewed":          # views are counted apart (data_access.py)
+                if r["tab"] == "data" and e not in DATA_VIEWS:         # views are counted apart (data_access.py)
                     slot["exports"] += 1
             if e in ("login_failed", "login_refused", "login_locked"):
                 fail_ip[(r["ip"], r["location"])] += 1
                 fail_ip_day[(r["ip"], day)] += 1
-            if r["tab"] == "data" and e != "data_viewed":
+            if r["tab"] == "data" and e not in DATA_VIEWS:
                 export_by[r["user_label"] or r["user"]] += 1
         ok_n, fail_n = by["login"], by["login_failed"] + by["login_refused"]
         tabs = collections.Counter(r["tab"] for r in rows)

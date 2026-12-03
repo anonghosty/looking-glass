@@ -507,7 +507,11 @@ def api_insight():
     company = lambda a: _A.asn_registry.company(a, demo)
 
     labels = {s["name"]: s["label"] for s in _A.registry.get()}
-    mt = _A.mask_text if demo else (lambda s: s)
+    import privacy
+
+    def ft(kind):
+        """A field's values as this viewer may see them (privacy.free_text), as they are without masking."""
+        return (lambda s: privacy.free_text(s, kind)) if demo else None
     # each list with what it leaves out (analytics_api._breakdown): totals = every different value, others = events with
     # a value outside the rows (the "Other" row), unrecorded = events without one. Short lists (attack types,
     # severities) are never cut. Nothing goes missing without saying so (2026-11-26).
@@ -519,23 +523,30 @@ def api_insight():
         "src_city": (8, None, None),
         "src_asn": (8, None, company),          # grouped by company (or alias)
         # grouped by the real value, shown masked in demo mode (the value becomes an opaque reference below)
-        "http_host": (8, mt, None),
+        "http_host": (8, ft("http_host"), None),
         "dst_ip": (8, mip, None),
         "dst_geo": (8, None, None),
         "dst_asn": (8, None, company),
         "dst_port": (8, None, None),
-        "http_agent": (5, mt, None),
+        "http_agent": (5, ft("http_agent"), None),
         "severity": (None, None, None),
         "tag": (6, None, None),
     }
     breakdowns, meta = {}, {}
     for k, (top_n, lbl_fn, key_fn) in plan.items():
         breakdowns[k], meta[k] = _breakdown(ev, k, top_n, lbl_fn, key_fn)
-    breakdowns["request"], meta["request"] = _breakdown(ev, "request", 6, mt, count=paths)
+    breakdowns["request"], meta["request"] = _breakdown(ev, "request", 6, ft("request"), count=paths)
     if demo:
         for key in _A.REF_KINDS:
             for r in breakdowns.get(key, []):
                 r["value"] = _A.host_refs.ref(r["value"])
+        # report text in the other lists as an event shows it to a masked viewer (privacy._kept): a host, address or
+        # e-mail written in a threat name, tag, place, port or severity is masked
+        for key in ("infection", "src_city", "dst_geo", "dst_port", "severity", "tag"):
+            for r in breakdowns.get(key, []):
+                r["value"] = r["label"] = privacy.kept_value(key, r["value"])
+        for h in top_hosts:
+            h["city"] = privacy.kept_value("src_city", h["city"])
     for r in breakdowns["dst_port"]:
         r["value"] = str(r["value"])
     breakdowns = {k: v for k, v in breakdowns.items() if v and not (k == kind)}
@@ -602,8 +613,15 @@ def api_insight():
         if kind != "http_host" and hosts_n > 1:
             insights.append(f"{hosts_n:,} different C2 / sinkhole domains were contacted.")
 
+    shown_value = value
+    if demo:                # report text as an event shows it to a masked viewer (privacy.kept_value)
+        severity = [dict(r, value=privacy.kept_value("severity", r["value"])) for r in severity]
+        for h in top_hosts:
+            h["infections"] = [privacy.kept_value("infection", x) for x in h["infections"]]
+        if kind in privacy.REPORT_TEXT_KEEP or kind in privacy.PORT_FIELDS:
+            shown_value = privacy.kept_value(kind, value)
     return _A.jsonify(
-        kind=kind, kind_label=_A.INSIGHT_KINDS[kind], value=value, as_of=_A.iso(rn),
+        kind=kind, kind_label=_A.INSIGHT_KINDS[kind], value=shown_value, as_of=_A.iso(rn),
         # not rounded: a share rounded to 4 places read "0%" for 1 of 43,281 (2026-11-26)
         total=n, share=n / max(1, len(sofar)), all_total=len(sofar),
         # an empty value is not a network or an address (review 2026-11-13: both counts included it)
@@ -648,7 +666,8 @@ def _value_label(kind, value, demo, labels):
     if kind == "dst_ip":
         return _A.mask_ip(value) if demo else value
     if kind in ("http_host", "http_agent", "request"):
-        return _A.mask_text(value) if demo else value
+        import privacy
+        return privacy.free_text(value, kind) if demo else value
     if kind == "dst_port":
         return f"Port {value}"
     return None   # route / dst_place: the browser writes them with full country names

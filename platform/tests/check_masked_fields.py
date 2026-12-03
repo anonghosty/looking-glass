@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Masked viewers (the external role, demo mode, any account without 'unmasked') see only allowlisted report fields
@@ -49,8 +49,14 @@ ok("the hidden fields are counted", hidden == len(LEAKED), str(hidden))
 print("\n2. Services: technical fields stay, masked")
 ok("versions, ciphers and capability flags shown", shown.get("ssl_version") == "TLSv1.2" and shown.get("selected_cipher") == "aes128-ctr"
    and shown.get("client_ssl") == "1" and shown.get("available_kex") == "curve25519-sha256")
-ok("a host name inside an allowed field is masked", shown.get("product") == "RouterOS 6.49 at <host>", str(shown.get("product")))
-ok("dates in allowed fields are masked", shown.get("build_date") == "<date>")
+# (free text, such as a product line, goes to researchers only, masked by the rules; every other masked viewer gets
+# "hidden": privacy.free_text, the maintainer's decision of 2026-12-01)
+RESEARCHER = {"perms": {"definitions", "networks"}, "role": "researcher"}
+rshown = M.service_extras(SAFE, RESEARCHER)[0]
+ok("a host name inside an allowed field is masked (researchers); free text hidden for the others",
+   rshown.get("product") == "RouterOS 6.49 at <host>" and shown.get("product") == "hidden", (rshown.get("product"), shown.get("product")))
+ok("dates in allowed fields: as written for researchers (the maintainer, 2026-12-02), hidden for the others",
+   rshown.get("build_date") == "2026-01-02" and shown.get("build_date") == "hidden", (rshown.get("build_date"), shown.get("build_date")))
 ok("numbers stay numbers", shown.get("rsa_length") == 2048)
 ok("nothing to hide gives an empty result", M.service_extras({}) == ({}, 0) and M.service_extras(None) == ({}, 0))
 
@@ -67,7 +73,8 @@ ok("user names, passwords, banners, commands, cookies, paths hidden",
 ok("no host name or secret in the shown fields", not re.search(r"(?i)bank\.example|admin123|j\.mensah|203\.0\.113", eb), eb)
 ok("counts, schemes, malware names kept", mv["extras"].get("count") == 4 and mv["extras"].get("url_scheme") == "https" and mv["extras"].get("family") == "mirai")
 ok("a malware sample hash is kept whole (Malpedia look-up)", mv["extras"].get("md5") == "d41d8cd98f00b204e9800998ecf8427e")
-ok("a host name in a hash field is still masked", M.event_extras({"md5": HOST})[0]["md5"] == "<host>")
+ok("a host name in a hash field is still masked (researchers) or hidden",
+   M.event_extras({"md5": HOST}, RESEARCHER)[0]["md5"] == "<host>" and M.event_extras({"md5": HOST})[0]["md5"] == "hidden")
 ok("hidden fields counted", mv["extras_hidden"] == 8, str(mv["extras_hidden"]))
 
 print("\n4. The services platform uses the allowlist for masked viewers")

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The pipeline fixes of the whole-codebase audit, batch 12 (2026-11-27). Each check fails on the code before the fix.
@@ -324,6 +324,8 @@ def t_12_3():
                    "generated_at": "2027-01-01T00:10:00+00:00"}, fh)
     with open(os.path.join(data, "quarterly", qp.CONFIRM_FILE), "w", encoding="utf-8") as fh:
         json.dump({"enabled": True}, fh)
+    with open(os.path.join(data, "quarterly", "2026Q4", "purge_permit.json"), "rb") as fh:
+        qp.write_server_confirmation(base, (2026, 4), fh.read(), "pipeline")      # confirmed on the server
     lock = os.path.join(root, ".pipeline.lock")
     open(lock, "w").close()
     old_rows = [{"filename": "2026-12-01-scan_a-kenya-geo.csv"}, {"filename": "2026-12-02-scan_a-kenya-geo.csv"}]

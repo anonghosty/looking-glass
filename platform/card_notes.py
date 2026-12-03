@@ -37,7 +37,31 @@ _R = _Recorder()
 
 def _noted(card, section, name):
     n = vars(_A).get("NOTES")
-    return n.attach(card, section, name) if n else card
+    return _A._defined_text_shown(n.attach(card, section, name) if n else card, name)
+
+
+# the free text this site's researchers wrote on a card: a definition's description and text (curated), the note on
+# a CVE. Viewers who do not see hosts get it masked (findings.mask_text, the rule of findings.shown); a source's own
+# text (Malpedia, MISP Galaxy, ATT&CK, NVD) is served as it is.
+_DEFINED_FIELDS = ("description", "text")
+
+
+def _defined_text_shown(card, name):
+    if not isinstance(card, dict):
+        return card
+    import findings as _findings
+    if _findings.viewer_sees_hosts():
+        return card
+    keep = [str(name or ""), str(card.get("title") or ""), str(card.get("name") or "")]
+    mode = _findings.masked_mode()                     # masked by the rules, or hidden (findings.staff_text_mode)
+    out = dict(card)                                   # never the cached card itself
+    if out.get("curated"):
+        for k in _DEFINED_FIELDS:
+            if isinstance(out.get(k), str):
+                out[k] = _findings.staff_text(out[k], keep, mode=mode)
+    if isinstance(out.get("note"), str):
+        out["note"] = _findings.staff_text(out["note"], keep, mode=mode)
+    return out
 
 
 def mp_resolve(name):  # noqa: F811

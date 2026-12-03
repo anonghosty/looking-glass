@@ -50,6 +50,25 @@ def grace_days():
 EXPIRABLE = {"new", "management", "researcher", "analyst"}
 
 
+def watch_keep():
+    """Findings whose reported days / repeats are kept worked out in memory (FINDING_WATCH_KEEP, default 20000)."""
+    try:
+        return max(100, int(os.environ.get("FINDING_WATCH_KEEP", "20000") or 20000))
+    except ValueError:
+        return 20000
+
+
+def keep_result(cache, fid, value, cap=None):
+    """Under the caller's lock: one finding's result kept; past the cap the results worked out longest ago go first
+    (a finding asked again is worked out again, the page says "counting" meanwhile)."""
+    cap = cap or watch_keep()
+    cache.pop(fid, None)
+    cache[fid] = value
+    if len(cache) > cap:
+        for k in sorted(cache, key=lambda k: cache[k].get("at", 0))[:len(cache) - cap + cap // 10]:
+            cache.pop(k, None)
+
+
 def install(app, ctx):
     """ctx: findings (Findings), book (combination codes), acodes, labels(), svc_matcher(entry), comms_matcher(entry),
     stores {"comms","services"}, replay_now(), network(asn), has_perm(p), logger."""
@@ -138,7 +157,7 @@ def install(app, ctx):
                 if x:
                     res = compute(x)
                     with lock:
-                        cache[fid] = {"key": key_of(x), "at": time.time(), "result": res}
+                        keep_result(cache, fid, {"key": key_of(x), "at": time.time(), "result": res})
                     if res.get("reported_last"):
                         # last seen: the latest report while it still shows the devices, else the last reported day
                         seen = res["latest"] if res.get("again") else res["reported_last"]
@@ -147,7 +166,7 @@ def install(app, ctx):
                 if log:
                     log.exception("finding %s: reported days / repeats not worked out", fid)
                 with lock:
-                    cache[fid] = {"key": None, "at": time.time(), "result": {"state": "error"}}
+                    keep_result(cache, fid, {"key": None, "at": time.time(), "result": {"state": "error"}})
             finally:
                 with lock:
                     queued.discard(fid)

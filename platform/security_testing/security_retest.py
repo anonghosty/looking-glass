@@ -2,15 +2,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Checks the protections in docs/SECURITY.md, the login, MFA and session protections, against the running
 service. It creates two temporary accounts (lg-selftest-admin, lg-selftest-viewer) with random passwords and
 authenticator secrets that are never printed, and removes them at the end. The only setting it saves is the current
 one, unchanged.
 
-Usage: .venv/bin/python security_testing/security_retest.py   (from the project folder, on the server)
+Usage: LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py   (from the project folder, on the server)
+   or: .venv/bin/python security_testing/security_retest.py --live
 """
-import html as html_mod                 # "html" is the pages' text further down
+# The switch comes first, before any port, key or file is read and before any request: without it, nothing else runs.
+import os as _gate_os  # noqa: E402
+import sys as _gate_sys  # noqa: E402
+if _gate_os.environ.get("LG_LIVE_RETEST") != "1" and "--live" not in _gate_sys.argv[1:]:
+    print("REFUSED: the security self-test writes to the service it tests (self-test accounts, sign-ins, audit "
+          "entries). Set LG_LIVE_RETEST=1 (or pass --live) to run it on purpose. See docs/OPERATIONS.md.", flush=True)
+    _gate_sys.exit(3)
+import html as html_mod                # "html" is the pages' text further down
 import http.cookiejar
 import json
 import re
@@ -27,8 +35,48 @@ from auth import Users, new_recovery_codes, totp_at, totp_new_secret  # noqa: E4
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TLS = os.path.exists(os.path.join(ROOT, "data", "tls", "cert.pem"))
-sys.path.insert(0, os.path.join(ROOT, "tests"))
-from lgauth import PORT  # noqa: E402  this installation's port (LG_PORT in .env, default 5000)
+
+
+def _service_port():
+    """The port of the installation this runs on, as the service takes it: LG_PORT from the environment, then from
+    <platform>/.env, else the platform's own default (app.py: 5000). This checks the installation it runs on (a
+    live-server check, outside the test suite and its port rule: tests/db_target.py is never used here)."""
+    if (os.environ.get("LG_PORT") or "").strip():
+        return os.environ["LG_PORT"].strip()
+    try:
+        with open(os.path.join(ROOT, ".env"), encoding="utf-8") as fh:
+            for line in fh:
+                s = line.strip()
+                if s.startswith("LG_PORT="):
+                    return s.split("=", 1)[1].strip().strip("'\"") or "5000"
+    except OSError:
+        pass
+    return "5000"
+
+
+def _install_local_opener():
+    """Every urllib request of this script carries this installation's automation key (data/automation.key; the
+    service accepts it from this computer only), says it comes from this computer (X-Forwarded-For, for a service
+    behind a reverse proxy) and trusts the installation's own HTTPS certificate (data/tls/cert.pem)."""
+    import ssl
+    try:
+        with open(os.path.join(ROOT, "data", "automation.key")) as fh:
+            key = fh.read().strip()
+    except OSError:
+        key = ""
+    ctx = None
+    if TLS:
+        ctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem"))
+        ctx.check_hostname = False                  # the certificate may name the machine, not 127.0.0.1
+        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx)) if ctx else urllib.request.build_opener()
+    op.addheaders = ([("X-LG-Automation", key)] if key else []) + [("User-Agent", "LookingGlass-checks"),
+                                                                   ("X-Forwarded-For", "127.0.0.1")]
+    urllib.request.install_opener(op)
+
+
+PORT = _service_port()
+_install_local_opener()
 B = ("https" if TLS else "http") + f"://127.0.0.1:{PORT}"
 users = Users(os.path.join(ROOT, "data", "users.json"))
 
@@ -144,8 +192,7 @@ def _clear_login_counters():
     import json
     import urllib.error
     import urllib.request
-    import lgauth  # noqa: F401  the automation key and this installation's address
-    try:
+    try:                                   # the automation key: on every request (_install_local_opener)
         req = urllib.request.Request(f"{B}/api/selftest/reset-login-counters", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
         d = json.load(urllib.request.urlopen(req, timeout=30))  # nosec B310  # this installation's own address (B)
@@ -343,12 +390,29 @@ def passkey_answer(op, key):
     return key.get(json.loads(b))
 
 
+NOTICES = []   # the wrong-codes notices the sign-ins showed (this run's own wrong codes, typed on purpose above)
+
+
+def _past_notice(s, h, body):
+    """auth.py start_session(): when wrong authenticator codes were typed for the account since its last sign-in, the
+    sign-in answers 200 with the "Signed in" notice (NOTICE_PAGE: the session cookie set, a Continue link) instead of
+    the redirect. That is a sign-in that worked: taken as the redirect to its Continue link, as a person goes on.
+    (Base 96432aa had no notice; the retest's own deliberate wrong code then made every later sign-in "fail" with 200.)"""
+    if s == 200 and "<h1>Signed in</h1>" in (body or ""):
+        m = re.search(r'class="auth-btn" href="([^"]+)"', body)
+        if m:
+            NOTICES.append(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body.split('role="alert">', 1)[-1].split("</div>", 1)[0])).strip())
+            return 302, dict(h, Location=html_mod.unescape(m.group(1)))
+    return s, h
+
+
 def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
     op, jar = (op, None) if op else client()
     s1, h1, b1 = req(op, "/login", dict({"username": name, "password": pw, "next": nxt}, **({"remember": "1"} if remember else {})))
     if PUBLIC and code is None and s1 == 200 and 'name="step" value="passkey"' in b1 and PK.get(name):
         cred = passkey_answer(op, PK[name][0])
-        s2, h2, _ = req(op, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": nxt})
+        s2, h2, b2 = req(op, "/login", {"step": "passkey", "credential": json.dumps(cred or {}), "next": nxt})
+        s2, h2 = _past_notice(s2, h2, b2)
         if s2 == 302:
             OPS[id(op)] = (name, secret)
         return op, (s2, h2.get("Location", "")), h2
@@ -361,7 +425,8 @@ def login(name, pw, secret, op=None, code=None, nxt="/", remember=False):
             time.sleep(30 - time.time() % 30 + 0.5)          # (rechecked: a clock synced by NTP / WSL can step back)
             step = int(time.time() // 30)
         code = totp_at(secret, step)
-    s2, h2, _ = req(op, "/login", {"step": "mfa", "code": code, "next": nxt})
+    s2, h2, b2 = req(op, "/login", {"step": "mfa", "code": code, "next": nxt})
+    s2, h2 = _past_notice(s2, h2, b2)
     if fresh and s2 == 302:
         LAST[name] = step
     if s2 == 302:
@@ -407,6 +472,127 @@ def strong():
         if not re.search(r"(.)\1\1\1", mid) and not any(s in mid for s in ("1234", "2345", "3456", "4567", "5678", "6789", "0123")):
             return "Rt" + mid + "!9q"
 
+SELFTEST_PREFIX = "lg-selftest-"
+
+
+def remove_selftest_accounts():
+    """Every lg-selftest-* account removed, with its passkeys (this test's own names only). Run at the start, for what
+    a run that was stopped part way left (a kill skips the end), and at the end. Returns the names removed."""
+    users._load()
+    gone = [n for n in list(users.data.get("users", {})) if n.startswith(SELFTEST_PREFIX)]
+    for n in gone:
+        users.data["users"].pop(n, None)
+    if gone:
+        users.save()
+    try:
+        pks = _passkey_store()
+        for n in set(gone) | {ADMIN, VIEWER}:
+            pks.reset(n)
+    except Exception:  # noqa: BLE001, S110  (no passkey store here: nothing to remove)
+        pass
+    return gone
+
+
+def _stopped(signum, _frame):
+    """A stop (kill, the terminal closed): leave through the end below, which removes the temporary accounts."""
+    raise SystemExit(128 + signum)
+
+
+import signal  # noqa: E402
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_sig, _stopped)
+_left = remove_selftest_accounts()
+if _left:
+    print(f"Removed {len(_left)} temporary account(s) an earlier run left: {', '.join(sorted(_left))}")
+
+# What this run leaves in the installation's records, put back at its end (also when it is stopped):
+# - the sign-up link it makes (data/invites.json), the welcome records (data/greetings.json) and the guided-tour records
+#   (data/tour_seen.json) of its own temporary accounts: removed, exactly those this run made (an entry that was there
+#   when it started, an earlier run's, is left as it is: its clean-up is the administrator's);
+# - data/settings.json and data/roles.json: the run saves Settings with the same values (which still writes a new
+#   updated_at) and roles with one change it takes back; both files are put back byte for byte as they were.
+# The service has no route that removes these records, so the files are written here as the service writes them (the
+# whole file beside it, then renamed over it, owner-only), as remove_selftest_accounts() does for data/users.json.
+RUN_NAMES = (ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-inv", "lg-selftest-res", "lg-selftest-ext",
+             "lg-selftest-lock", "lg-selftest-dup", "lg-selftest-intruder")
+_DATA = os.path.join(ROOT, "data")
+
+
+def _json_of(name):
+    try:
+        with open(os.path.join(_DATA, name), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _bytes_of(name):
+    try:
+        with open(os.path.join(_DATA, name), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _write_whole(name, data, mode=0o600):
+    """data (bytes) as data/<name>: a new file beside it (never through a link), then renamed over it."""
+    path = os.path.join(_DATA, name)
+    tmp = os.path.join(_DATA, f".{name}.retest.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+class RunRecords:
+    """The records as they were when this run started; forget() removes what this run added."""
+    KEPT = ("settings.json", "roles.json")
+
+    def __init__(self):
+        self.greeted = set(_json_of("greetings.json"))
+        self.toured = set(_json_of("tour_seen.json"))
+        self.invites = set(_json_of("invites.json"))
+        self.kept = {}
+        for n in self.KEPT:
+            p = os.path.join(_DATA, n)
+            self.kept[n] = (_bytes_of(n), (os.stat(p).st_mode & 0o777) if os.path.exists(p) else 0o600)
+
+    def forget(self):
+        """{what: how many entries removed}, and whether settings.json and roles.json are as they were."""
+        out = {}
+        for name, before, mine in (("greetings.json", self.greeted, lambda k, v: k in RUN_NAMES),
+                                   ("tour_seen.json", self.toured, lambda k, v: k in RUN_NAMES),
+                                   ("invites.json", self.invites,
+                                    lambda k, v: isinstance(v, dict) and v.get("by") in RUN_NAMES)):
+            d = _json_of(name)
+            gone = [k for k, v in d.items() if k not in before and mine(k, v)]
+            if gone:
+                for k in gone:
+                    d.pop(k, None)
+                _write_whole(name, json.dumps(d).encode("utf-8"))
+            out[name] = len(gone)
+        same = True
+        for n, (raw, mode) in self.kept.items():
+            now = _bytes_of(n)
+            if now == raw:
+                continue
+            if raw is None:                            # the run made the file: it goes again
+                os.unlink(os.path.join(_DATA, n))
+            else:
+                _write_whole(n, raw, mode)
+            same = same and _bytes_of(n) == raw
+        out["settings and roles as before"] = same
+        return out
+
+
+_RUN = RunRecords()
+
 try:
     apw, asec, acodes = make_user(ADMIN, "admin")
     vpw, vsec, vcodes = make_user(VIEWER, "external")
@@ -418,7 +604,8 @@ try:
 
     print("Login required (report #1, and the new login page)")
     s, h, _ = req(anon, "/"); ok("page without login -> login page", s == 302 and "/login" in h.get("Location", ""), f"{s} {h.get('Location')}")
-    s, _, _ = req(anon, "/services?service=Block+List"); ok("services page without login -> redirect", s == 302)
+    s, _, _ = req(anon, "/publicly-accessible-services?service=Block+List"); ok("services page without login -> redirect", s == 302)
+    s, _, _ = req(anon, "/services?service=Block+List"); ok("the old services address without login -> redirect", s == 302)
     for p in ("/api/clock", "/api/svc/hosts.csv", "/api/svc/drill?metric=hosts&all=1", "/api/events", "/api/settings", "/api/asns"):
         s, _, _ = req(anon, p); ok(f"{p} without login -> 401", s == 401, str(s))
     for p in ("/login", "/healthz", "/static/css/app.css", "/static/css/auth.css"):
@@ -438,10 +625,10 @@ try:
     # a hostile next= is dropped: the sign-in lands on this site's own start (every role's Overview since 2026-11-14)
     # since 2026-11-19 through /welcome (the dive after signing in), which then opens next= on this site only
     ok("redirect after login stays on this site (no open redirect)", loc in ("/", B + "/", "/overview", B + "/overview",
-       "/welcome?next=/overview", B + "/welcome?next=/overview"), loc)
+       "/welcome?next=/overview", B + "/welcome?next=/overview", "/welcome?next=/", B + "/welcome?next=/"), loc)
     for hostile in ("//evil.example/x", "https://evil.example/", "/\\evil.example"):
         sw, _, bw = req(op, "/welcome?next=" + urllib.parse.quote(hostile, safe=""))
-        ok(f"/welcome refuses next={hostile} (opens the Overview)", sw == 200 and 'data-next="/overview"' in bw and "evil" not in bw, str(sw))
+        ok(f"/welcome refuses next={hostile} (opens the Overview)", sw == 200 and 'data-next="/"' in bw and "evil" not in bw, str(sw))   # "/" is the Overview (2026-12-02)
     cookie = h.get("Set-Cookie", "")
     ok("session cookie HttpOnly, SameSite=Strict, Path=/", "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Path=/" in cookie, cookie.split(";")[0][:20] + "…")
     if TLS:
@@ -665,7 +852,7 @@ try:
     s, _, _ = req(nop, "/api/svc/drill?metric=hosts&all=1"); ok("external: complete lists refused", s == 403, str(s))
     s, _, _ = req(nop, "/api/malpedia?field=infection&value=mirai"); ok("external: Malpedia refused", s == 403, str(s))
     s, _, _ = req(nop, "/admin"); ok("external: admin page refused", s == 403, str(s))
-    _, _, home = req(nop, "/"); _, _, svc_page = req(nop, "/services")
+    _, _, home = req(nop, "/network-communications"); _, _, svc_page = req(nop, "/publicly-accessible-services")
     ok("external: pages carry no demo controls (data-masked)", 'data-masked="1"' in home and 'data-masked="1"' in svc_page)
     ok("external: the server tells the map that masking is enforced", json.loads(req(nop, "/api/clock")[2]).get("demo_forced") is True)
     s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "role", "role": "analyst"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
@@ -673,7 +860,7 @@ try:
     s, _, _ = req(nop, "/api/clock"); ok("role change ends the account's sessions", s == 401, str(s))
     nop, (s, _), _ = login("lg-selftest-new", npw, nsec)
     ev3 = events(nop, "/api/svc/events?latest=1&limit=50")
-    _, _, home2 = req(nop, "/")
+    _, _, home2 = req(nop, "/network-communications")
     ok("analyst: no masking flag, Demo switch available", 'data-masked' not in home2 and 'id="btnDemo"' in home2 and json.loads(req(nop, "/api/clock")[2]).get("demo_forced") is False)
     s, _, b_ = req(nop, "/api/svc/hosts.csv", stepup=False)
     ok("a high-value action (a complete export) is refused until the person confirms it is them (stepup.py)",
@@ -817,7 +1004,7 @@ try:
               "/api/svc/drill?metric=hosts", "/api/insight", "/api/combos/search"):
         s, _, _ = req(rop, p); ok(f"researcher: host-level {p.split('?')[0]} refused", s in (403, 405), str(s))
     try:
-        names = list(json.load(open(os.path.join(ROOT, "data", "service_reports.json"))).get("reports") or {})
+        names = list(json.load(open(os.path.join(ROOT, "reference", "service_reports.json"))).get("reports") or {})
     except (OSError, ValueError):
         names = []
     probed = False
@@ -887,16 +1074,23 @@ except Stop as why:
     fails += 1
     print(f"\nSTOPPED: {why}")
 finally:
-    users._load()
-    for n in (ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-res", "lg-selftest-ext", "lg-selftest-inv"):
-        users.data["users"].pop(n, None)
-    users.save()
+    for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(_sig, signal.SIG_IGN)         # the clean-up itself is never cut short
+    _gone = remove_selftest_accounts()             # every lg-selftest-* account, with its passkeys
     _pks = _passkey_store()
-    for n in (ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-res", "lg-selftest-ext", "lg-selftest-inv"):
+    for n in set(_gone) | {ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-res", "lg-selftest-ext", "lg-selftest-inv"}:
         _pks.reset(n)                               # the temporary accounts' passkeys go with them
     if PUBLIC:
         print(f"temporary passkeys removed: {not any(_pks.count(n) for n in (ADMIN, VIEWER, 'lg-selftest-new', 'lg-selftest-res', 'lg-selftest-ext'))}")
-    print(f"\ntemporary accounts removed: {not any(n in users.all() for n in (ADMIN, VIEWER, 'lg-selftest-res', 'lg-selftest-ext'))}")
+    print(f"\ntemporary accounts removed: {not any(n.startswith(SELFTEST_PREFIX) for n in users.all())}")
+    try:
+        _f = _RUN.forget()                         # this run's invite, welcome and tour records; settings and roles
+        print(f"this run's records removed: sign-up links {_f['invites.json']}, welcome records {_f['greetings.json']}, "
+              f"tour records {_f['tour_seen.json']}; settings.json and roles.json as before: "
+              f"{_f['settings and roles as before']}")
+    except OSError as _e:
+        print(f"WARNING: this run's records could not all be removed ({type(_e).__name__}: {_e}); look at data/ "
+              "(invites.json, greetings.json, tour_seen.json, settings.json, roles.json)")
 _code, _line = verdict(fails, SKIPS)
 print("\n" + _line)
 sys.exit(_code)

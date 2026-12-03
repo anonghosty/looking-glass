@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Executive portal against MongoDB: figures, filters, every day of the 7-day baseline, every grade, and the clickable
 "Top findings" combinations. Read-only (no report downloads). Usage: tests/verify_management.py
 Regions, networks and sectors are bucketed by the one counting rule (counting_keys.py through tests/mongo_derive.Keys):
@@ -31,7 +31,9 @@ from dotenv import load_dotenv
 from pymongo import MongoClient
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))
-db = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)), username=os.environ.get("MONGO_USER"),
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+db = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER"),
                  password=os.environ.get("MONGO_PASSWORD"), authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"))[os.environ["MONGO_DB"]]
 
 

@@ -705,8 +705,7 @@
   "open_to_any_signed_in": false,
   "opened_by": [],
   "roles": [
-   "admin",
-   "analyst"
+   "admin"
   ]
  },
  "GET /api/insight": {
@@ -1271,6 +1270,13 @@
    "admin"
   ]
  },
+ "GET /api/settings/asn-ranges": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
  "GET /api/settings/public": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -1510,13 +1516,10 @@
  },
  "GET /api/unusual": {
   "open_to_any_signed_in": false,
-  "opened_by": [
-   "definitions"
-  ],
+  "opened_by": [],
   "roles": [
    "admin",
-   "analyst",
-   "researcher"
+   "analyst"
   ]
  },
  "GET /api/unusual/<tid>/devices": {
@@ -1614,6 +1617,25 @@
    "management"
   ]
  },
+ "GET /network-communications": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "definitions",
+   "management",
+   "networks",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
  "GET /organisation/logo": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -1625,6 +1647,25 @@
   ]
  },
  "GET /overview": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "definitions",
+   "management",
+   "networks",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
+ "GET /publicly-accessible-services": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "advisory",
@@ -1703,12 +1744,45 @@
  "GET /welcome": {
   "open_to_any_signed_in": false,
   "opened_by": [
+   "advisory",
+   "definitions",
+   "management",
+   "networks",
    "view"
   ],
   "roles": [
    "admin",
+   "advisor",
    "analyst",
-   "external"
+   "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
+ "POST /api/account/password": {
+  "open_to_any_signed_in": true,
+  "opened_by": [
+   "advisory",
+   "audit",
+   "definitions",
+   "export",
+   "malpedia",
+   "management",
+   "networks",
+   "settings",
+   "unmasked",
+   "users",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
+   "management",
+   "researcher"
   ]
  },
  "POST /api/admin/code-check/approve": {
@@ -1720,7 +1794,34 @@
    "admin"
   ]
  },
+ "POST /api/admin/code-check/approve-all": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/admin/code-check/quarantine": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/code-check/quarantine-all": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/code-check/run": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "settings"
@@ -2079,7 +2180,56 @@
    "admin",
    "advisor",
    "analyst",
+   "management",
+   "researcher"
+  ]
+ },
+ "POST /api/dbsc/refresh": {
+  "open_to_any_signed_in": true,
+  "opened_by": [
+   "advisory",
+   "audit",
+   "definitions",
+   "export",
+   "malpedia",
+   "management",
+   "networks",
+   "settings",
+   "unmasked",
+   "users",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
    "auditor",
+   "external",
+   "management",
+   "researcher"
+  ]
+ },
+ "POST /api/dbsc/start": {
+  "open_to_any_signed_in": true,
+  "opened_by": [
+   "advisory",
+   "audit",
+   "definitions",
+   "export",
+   "malpedia",
+   "management",
+   "networks",
+   "settings",
+   "unmasked",
+   "users",
+   "view"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "auditor",
+   "external",
    "management",
    "researcher"
   ]
@@ -2497,6 +2647,13 @@
    "admin"
   ]
  },
+ "POST /api/settings/asn-ranges": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/settings/region-matches": {
   "open_to_any_signed_in": false,
   "opened_by": [],
@@ -2627,5 +2784,43 @@
    "admin",
    "analyst"
   ]
+ },
+ "__fingerprint__": {
+  "covers": [
+   "auth.ADVISORY_PATHS",
+   "auth.AUDITOR_PERMS",
+   "auth.AUDITOR_ROLE",
+   "auth.AUDIT_PATHS",
+   "auth.CHECK_PREFIX",
+   "auth.DEFAULT_ROLES",
+   "auth.DEFINITIONS_PATHS",
+   "auth.EXCLUSIVE_PERMS",
+   "auth.EXPORT_PATHS",
+   "auth.FIXED_ROLES",
+   "auth.LOWEST_ROLE",
+   "auth.MANAGEMENT_ONLY",
+   "auth.MANAGEMENT_PATHS",
+   "auth.OWN_PATHS",
+   "auth.PEACE_CLOSED",
+   "auth.PEACE_PATHS",
+   "auth.PEACE_PERMS",
+   "auth.PERMS",
+   "auth.PUBLIC_PATHS",
+   "auth.PUBLIC_STATIC",
+   "auth.ROUTE_CHECKS_PATHS",
+   "auth.TEST_PREFIX",
+   "code:auth.before_request._require_login",
+   "code:auth.path_in",
+   "external_access.ACCOUNT",
+   "external_access.ACCOUNT_RX",
+   "external_access.ALLOWED",
+   "external_access.COMMON_API",
+   "external_access.EXTERNAL_PERMS",
+   "external_access.INTELLIGENCE_API",
+   "external_access.MAP_API",
+   "external_access.PAGES",
+   "external_access.SERVICES_API"
+  ],
+  "sha256": "0148d0bff0294ccf203a802924c7de00e927fac93d893ca71e2fe135e5105c06"
  }
 }

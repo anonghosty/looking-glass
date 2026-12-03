@@ -31,7 +31,8 @@
   const general = () => [...document.querySelectorAll("#stMain > .st-card, #stMain > .st-access")].filter((x) => !panes().some((p) => p === x || p.contains(x)));
   let loaded = false;
   function show(which) {
-    if (!PANES[which] && which !== "general") which = "general";
+    // only a pane this page has (its own key, and the element is on the page); anything else shows General
+    if (!(typeof which === "string" && Object.prototype.hasOwnProperty.call(PANES, which) && PANES[which])) which = "general";
     for (const b of tabs) b.setAttribute("aria-selected", String(b.dataset.stTab === which));
     for (const c of general()) c.classList.toggle("st-tab-off", which !== "general");
     for (const [k, p] of Object.entries(PANES)) if (p) p.hidden = which !== k;
@@ -261,13 +262,8 @@
       ? `Key and secret saved (never shown again). Last checked ${a.checked_at || "not yet"}${a.checked_at ? `: ${a.ok ? "accepted" : "NOT accepted"}${a.message ? ` (${a.message})` : ""}` : ""}.`
       : "No key saved. Shadowserver gives each organisation an API key and a secret for its report API.";
     c.append(st);
-    const acts = el("div", "wk-acts");
-    if (a.key_set) {
-      const chk = el("button", "pill-btn", "Check with Shadowserver now"); chk.type = "button";
-      chk.addEventListener("click", async () => { chk.disabled = true; try { const d = await api("/api/pipeline/apikey/check", {}); say(d.ok ? d.message : `Not accepted: ${window.LGLoader.errorText(d, true)}`, !d.ok); await load(true); } catch (e) { say(window.LGLoader.errorText(e, true), true); chk.disabled = false; } });
-      acts.append(chk);
-    }
-    c.append(acts);
+    // the saved key stays with the pipeline (the web app does not hold it), so there is no check from here
+    if (a.key_set) c.append(el("p", "muted", "The pipeline checks the saved key each time it uses it."));
     if (locked) { c.append(el("p", "muted", "Edit (with your password) to enter or replace the key.")); return; }
     const f = el("form", "wk-api"); f.autocomplete = "off";
     const k = el("input", "wk-in mono"); k.placeholder = "API key"; k.autocomplete = "off"; k.spellcheck = false;
@@ -431,10 +427,23 @@
       if (!chosen.length) return;
       if (!S.unlocked) { say("Edit (with your password) first, then process.", true); askPassword(); return; }
       const odd = chosen.some((h) => (h.names || []).some((n) => !n.shadowserver));
-      const list = chosen.map((h) => `• ${names(h)}  (${h.result}: ${h.reason})`).join("\n");
-      if (!confirm(`Process ${chosen.length === 1 ? "this held-back report" : `these ${chosen.length} held-back reports`}?\n\n${list}\n\n`
-        + (odd ? "Some files do NOT have Shadowserver report names.\n\n" : "")
-        + "They are loaded like any other at the pipeline's next run. Process only reports you know are genuine.")) return;
+      // the page's own dialog (confirm-list.js): the warning first, then one row per file name, each cut to
+      // NAME_MAX characters (saying how many more), and the count
+      const NAME_MAX = 120;
+      const cut = (s) => { s = String(s ?? ""); return s.length > NAME_MAX ? `${s.slice(0, NAME_MAX)} [${s.length - NAME_MAX} more characters]` : s; };
+      const rows = [];
+      for (const h of chosen) {
+        const why = cut(`${h.result}: ${h.reason}`);
+        const files = (h.names || []).length ? h.names : [{ file: `${h.files} file(s)`, shadowserver: true }];
+        for (const n of files) rows.push({ title: cut(n.file), sub: n.shadowserver ? why : `NOT a Shadowserver report name · ${why}` });
+      }
+      const yes = await window.LGConfirmList.open({
+        title: `Process ${chosen.length === 1 ? "this held-back report" : `these ${chosen.length} held-back reports`}?`,
+        intro: (odd ? "Some files do NOT have Shadowserver report names: check those e-mails first. " : "")
+          + "They are loaded like any other at the pipeline's next run. Process only reports you know are genuine.",
+        rows, confirm: "Process",
+      });
+      if (!yes) return;
       go.disabled = true;
       try { const r = await api("/api/pipeline/release", { ids: chosen.map((h) => h.id) }); say(r.note); loadHeld(); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); sync(); }
@@ -442,5 +451,15 @@
     t.append(tb); const wrap = el("div", "table-wrap"); wrap.append(t); c.append(wrap);
   }
 
-  show((location.hash || "").slice(1) || "general");          // #workers, #monitor (the bell's alerts link here) or General
+  // #workers, #monitor (the bell's alerts link here) or General. Once the whole page has loaded (2026-12-02, found on
+  // live): the panes' scripts come after this one (settings.html), and shown earlier they missed lg:settings-tab, so a
+  // reload on #update, #monitor, #config or #connectors stayed at "Loading" for ever
+  // a hash that names a card on General (#cardCode: the bell's pipeline-secret alerts) shows General and scrolls to it
+  const first = () => {
+    const h = (location.hash || "").slice(1);
+    show(h || "general");
+    const card = h && !Object.prototype.hasOwnProperty.call(PANES, h) ? document.getElementById(h) : null;
+    if (card) setTimeout(() => card.scrollIntoView({ block: "start" }), 50);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", first); else setTimeout(first, 0);
 })();

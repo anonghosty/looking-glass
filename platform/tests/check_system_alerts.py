@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """System alerts in the admins' bell (system_alerts.py, notifications.py): restarts, a failed or missing pipeline run,
@@ -6,6 +6,8 @@ a low disk, a failed name refresh; admins only; cleared per person; a new event 
 breaks the bell. Throwaway folders only; no database. Run: .venv/bin/python tests/check_system_alerts.py"""
 import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 # the pipeline whose mail_auth.py / mail_sources.py are used: LG_TEST_PIPELINE_SRC (absolute, before the platform copy
 # changes the working folder), else the one beside the platform. Not found: SKIPPED (exit 77), a failure in a release
@@ -41,7 +43,7 @@ root = tempfile.mkdtemp(prefix="lg-sysalerts-")
 plat, pipe = os.path.join(root, "platform"), os.path.join(root, "database")
 os.makedirs(os.path.join(plat, "data")); os.makedirs(os.path.join(pipe, "reports"))
 open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
-open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n"); lg_web_copy.write(pipe)
 # the stand-in pipeline, named outright (review 2026-11-29: popping PIPELINE_DIR left find_dir to look beside the
 # platform copy, where nothing guarantees it is this one)
 keep_env = os.environ.get("PIPELINE_DIR")
@@ -75,7 +77,7 @@ try:
     base_env = open(penv_path).read()
 
     def with_pipe_env(extra):
-        open(penv_path, "w").write(base_env + extra)
+        open(penv_path, "w").write(base_env + extra); lg_web_copy.write(pipe)
         return [a for a in A.current(now) if a["key"].startswith("mail-tls-off")]
     ok("unset (the default): checked, no reminder", with_pipe_env("") == [] and A.mail_tls_off() is False)
     for v in ("true", "1", "yes", "on", "TRUE"):
@@ -113,13 +115,13 @@ try:
                 if A.mail_tls_off() != (not ms_._truthy(v)):
                     mism.append(v)
             ok("…'off' means exactly what it means to the pipeline (mail_sources._truthy), for every spelling", not mism, str(mism))
-            open(penv_path, "w").write(base_env)
+            open(penv_path, "w").write(base_env); lg_web_copy.write(pipe)
     else:
         not_here("the pipeline's mail_sources.py, to compare its own reading of IMAP_VERIFY_TLS")
     import task_monitor  # noqa: E402
     with_pipe_env("IMAP_VERIFY_TLS=false\n")
     tm_off = task_monitor.snapshot({"alerts": A, "base_dir": plat}) if hasattr(task_monitor, "snapshot") else None
-    open(penv_path, "w").write(base_env)
+    open(penv_path, "w").write(base_env); lg_web_copy.write(pipe)
     tm_on = task_monitor.snapshot({"alerts": A, "base_dir": plat}) if hasattr(task_monitor, "snapshot") else None
     ok("Settings → Task monitor is told the same (one function): off, then on",
        tm_off is not None and tm_off["pipeline"]["mail_tls_off"] is True and tm_on["pipeline"]["mail_tls_off"] is False,
@@ -240,7 +242,7 @@ try:
             c.commit(); c.close()
 
         def sender(env_line):
-            open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n{env_line}\n")
+            open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n{env_line}\n"); lg_web_copy.write(pipe)
             return [a for a in A.current(time.time()) if a["key"].startswith("sender-")]
         mail_state([(b, "pass") for b in (6, 5, 4, 3)] + [(b, "temperror") for b in (2, 1, 0)])
         s = sender("MAIL_AUTH=log")
@@ -259,7 +261,7 @@ try:
             sender("MAIL_AUTH=log"); ok("a broken mail state: no crash", True)
         except Exception as e:  # noqa: BLE001
             ok("a broken mail state: no crash", False, repr(e))
-        open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+        open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n"); lg_web_copy.write(pipe)
 
     print("Re-signed reports (mail_auth.readiness \"resigned\", the user's decision 2026-11-29) and the expected signer")
     import pathlib
@@ -325,14 +327,14 @@ try:
             bad_ok = False
     ok("none, anything malformed, or a mail state that cannot be read: no alert, and the bell still answers", bad_ok)
     stub_mod.RES = {"count": 2, "signers": [{"signer": "fwd.example", "count": 2}]}
-    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\nMAIL_AUTH_DOMAIN= Example.ORG \n")
+    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\nMAIL_AUTH_DOMAIN= Example.ORG \n"); lg_web_copy.write(pipe)
     stub_mod.SEEN.clear()
     ex = resigned_alerts()
     # FAILS on the old code: readiness was called without the expected signer (the default shadowserver.org)
     ok("MAIL_AUTH_DOMAIN in the pipeline's .env is the signer readiness is asked about (trimmed, lower case)",
        stub_mod.SEEN and stub_mod.SEEN[-1] == "example.org" and ex and "from example.org were signed by fwd.example" in ex[0]["text"],
        f"{stub_mod.SEEN} {str(ex)[:200]}")
-    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n")
+    open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n"); lg_web_copy.write(pipe)
     open(stub, "w").write("def mode(env=None):\n    return 'log'\n"
                           "def readiness(db_path, days=7, now=None):\n"
                           "    return {'per_day': [], 'resigned': {'count': 1, 'signers': [{'signer': 'old.example', 'count': 1}]}}\n")

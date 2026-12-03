@@ -52,7 +52,35 @@ def api_kb_unresolved():
         _A._EV_OFFLINE.on = False
 
 
+DEF_TEXT = ("title", "type", "description", "text", "note", "summary")   # a definition's own words (staff-written)
+
+
 def _kb_unresolved(db_ok):
+    import findings
+    import privacy
+
+    def rows_shown(rows):
+        """The Definitions page's rows as this viewer gets them: as they are for viewers who see hosts; otherwise each
+        name the reports carry (and the family a look-up found) masked by the rules (privacy.kept_name), and a
+        definition's own words (title, type, description) through findings.staff_text (masked by the rules, or
+        hidden)."""
+        if findings.viewer_sees_hosts():
+            return rows
+        mode = findings.masked_mode()
+        out = []
+        for r in rows:
+            r = dict(r)
+            raw = r.get("name") if isinstance(r.get("name"), str) else ""
+            for f in ("name", "family_found"):
+                if isinstance(r.get(f), str):
+                    r[f] = privacy.kept_name(r[f])
+            keep = (raw,) if raw and r.get("name") == raw else ()
+            for f in DEF_TEXT:
+                if isinstance(r.get(f), str) and r[f]:
+                    r[f] = findings.staff_text(r[f], keep, mode=mode)
+            out.append(r)
+        return out
+
     names = _A._read_names()
     misses = {n: x for n, x in names.items() if not x.get("family")}
     kb, ev = _A.knowledge_base(), _A._name_evidence()
@@ -93,6 +121,7 @@ def _kb_unresolved(db_ok):
         desc = _A.cve_intel.known_description(name) if item["cve"] else ""
         item["description"] = desc if desc and desc != item["title"] else ("" if item["cve"] else e.get("description", ""))
         issues.append(item)
+    todo, done, new, every, issues = (rows_shown(x) for x in (todo, done, new, every, issues))
     return _A.jsonify(unresolved=todo, defined=done, unchecked=new, all=every, check=_A._AUTOCHECK, malpedia=_A.malpedia.enabled,
                    issues=issues, cve=_A.cve_intel.status(), database=db_ok,
                    database_note="" if db_ok else ("The report database cannot be read just now, so where and when each name "
@@ -135,7 +164,8 @@ def api_kb_check():
 
 @_R.route("/api/kb/entry", methods=["GET", "POST"])
 def api_kb_entry():
-    """GET ?name= : one name's definition. POST: an administrator defines or corrects a name (data/infections.json):
+    """GET ?name= : one name's definition. POST: an administrator defines or corrects a name (data/definitions.json, on top of
+    the shipped reference/infections.json):
     title, type, plain description, references (evidence, http/https links) and optionally the Malpedia family id."""
     if _A.request.method == "GET":
         if not _A._kb_allowed():
@@ -143,6 +173,12 @@ def api_kb_entry():
         n = (_A.request.args.get("name") or "").strip()
         e = (_A.issues_kb() if _A.request.args.get("section") == "issues" else _A.knowledge_base()).get(n.lower()) or {}
         others = _A.NAME_SOURCES.other_sources(n) if n and _A.request.args.get("section") != "issues" else []
+        import findings
+        if not findings.viewer_sees_hosts():
+            # a definition's own words are staff-written: masked by the rules for researchers (findings.staff_text);
+            # saving them back unchanged keeps the stored text (the POST below)
+            mode = findings.masked_mode()
+            e = dict(e, **{f: findings.staff_text(e.get(f) or "", (n,), mode=mode) for f in ("title", "type", "description")})
         return _A.jsonify(name=n, title=e.get("title", ""), type=e.get("type", ""), description=e.get("description", ""),
                        references=e.get("references", []), malpedia=e.get("malpedia", ""), updated=e.get("updated", ""),
                        by=_A._by(e), sources=others)       # the other sources' text and links, shown alongside the editor
@@ -151,7 +187,7 @@ def api_kb_entry():
     if not _A.AUTH["fresh"]():
         return _A.jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
     import json as _json, re as _re
-    b = _A.request.get_json(silent=True)
+    b = __import__("reqjson").parsed()
     if not isinstance(b, dict):
         return _A.jsonify(error="JSON expected"), 400
     section = "issues" if b.get("section") == "issues" else "infections"
@@ -164,8 +200,21 @@ def api_kb_entry():
             display = display.upper()
     elif not _re.fullmatch(r"[a-z0-9][a-z0-9 ._:-]{0,79}", name):
         return _A.jsonify(error="The name: letters, digits, dot, dash, underscore or space, up to 80 characters."), 400
+    import hostmask
+    if hostmask.host_shaped(display):
+        # a name defined here is listed as written on pages masked viewers see: it may never be a host's identity
+        return _A.jsonify(error="The name looks like an address, a host name, an e-mail address or a hardware address. "
+                                "Define the threat or issue by its own name (for example win.lumma), not a host's."), 400
     title, kind = str(b.get("title") or "").strip()[:120], str(b.get("type") or "").strip()[:80]
     desc = str(b.get("description") or "").strip()[:2000]
+    import findings
+    if not findings.viewer_sees_hosts():
+        # the editor got the stored words masked (GET above): sent back unchanged, the stored text is kept as written
+        mode = findings.masked_mode()
+        cur = (_A.issues_kb() if section == "issues" else _A.knowledge_base()).get(name) or {}
+        title, kind, desc = (
+            cur[f] if cur.get(f) and new == findings.staff_text(cur[f], (display,), mode=mode).strip()[:n] else new
+            for f, new, n in (("title", title, 120), ("type", kind, 80), ("description", desc, 2000)))
     refs = [str(u).strip() for u in (b.get("references") or []) if str(u).strip()][:12]
     bad = [u for u in refs if not _A._URL_RE.match(u)]
     if bad:
@@ -194,7 +243,7 @@ def api_kb_entry():
                 data = _json.load(f)
         except FileNotFoundError:
             data = {"about": "Definitions written on this site (Settings / Definitions page). Kept on upgrades; "
-                             "they take precedence over data/infections.json.", "infections": {}}
+                             "they take precedence over the shipped reference/infections.json.", "infections": {}}
         inf = data.setdefault(section, {})
         key = next((k for k in inf if k.lower() == name), display if section == "issues" else name)
         base = (_A.issues_kb() if section == "issues" else _A.knowledge_base()).get(name) or {}
@@ -216,9 +265,11 @@ def api_kb_entry():
                 m.pop(name)
                 _A._write_names(m)
     _A._kb["mtime"] = _A._ikb["mtime"] = None
-    _A.AUTH["audit"].add("definition_saved", user=(getattr(_A.g, "user", None) or {}).get("user", "token"),
+    who = getattr(_A.g, "user", None) or {}
+    _A.AUTH["audit"].add("definition_saved", user=who.get("user", "token"),
                       target=(f"issue:{display}" if section == "issues" else name),
-                      detail=f"{'malpedia ' + mp_id + ', ' if mp_id else ''}{len(refs)} reference(s)")
+                      detail=f"role {who.get('role') or 'unknown'}, "
+                             f"{'malpedia ' + mp_id + ', ' if mp_id else ''}{len(refs)} reference(s)")
     return _A.jsonify(saved=True, name=key)
 
 
@@ -228,8 +279,24 @@ def api_infections():
     out = {}
     import external_access
     outside = external_access.is_external(getattr(_A.g, "user", None) and _A.g.user.get("perms"))   # no staff names to externals
-    for k, v in _A.knowledge_base().items():
+    import findings
+    import hostmask
+    masked, shipped = _A.is_demo(), hostmask.shipped_names()
+    # a definition written on this site is staff-written text: as written for viewers who see hosts and advisors; masked
+    # by the rules for researchers and management; "hidden" for external accounts and demo mode (findings.staff_text,
+    # the one decision). The shipped definitions (reference/infections.json) are the release's own text.
+    mode = "plain" if findings.viewer_sees_hosts() else findings.masked_mode()
+    kb = _A.knowledge_base()
+    site = _A._kb.get("site") or {}
+    for k, v in kb.items():
+        if masked and k not in shipped and _A.mask_text(k) != k:
+            continue                    # a name defined on this site that the masker would change: not listed to
+                                        # masked viewers (only the shipped names are reviewed before a release)
         e = {f: x for f, x in v.items() if f not in ("curated_by", "curated_by_name")}
+        if mode != "plain":
+            for f in site.get(k, ()):
+                if f in DEF_TEXT and isinstance(e.get(f), str) and e[f]:
+                    e[f] = findings.staff_text(e[f], (k,), mode=mode)
         if v.get("curated_by") and not outside:
             e["by"] = _A._by(v)
         out[k] = e
@@ -238,12 +305,26 @@ def api_infections():
 
 @_R.route("/api/infections/missing")
 def api_infections_missing():
-    """Infections in the replay day that have no knowledge-base entry (or only a needs-review one)."""
+    """Infections in the replay day that have no knowledge-base entry (or only a needs-review one): the Definitions
+    work list, for admins only: _kb_allowed() also admits a researcher, but the path is in no portal list
+    (auth.DEFINITIONS_PATHS), so a researcher is refused before it; nothing on the pages calls it (as in 96432aa). A
+    viewer who does not see hosts gets each name masked by the rules (privacy.kept_name) and demo mode none of them."""
+    if not _A._kb_allowed():
+        return _A.jsonify(error="Definitions are for researchers and admins."), 403
+    import findings
+    import privacy
     kb = _A.knowledge_base()
     day = _A.store.get(_A.parse_iso(_A.request.args.get("at"), _A.replay_now()))
     seen = _A.Counter((e["infection"] or "unknown").lower() for e in day.events)
     missing = [{"infection": k, "count": n} for k, n in seen.most_common() if k not in kb]
     review = [{"infection": k, "count": n} for k, n in seen.most_common() if k in kb and kb[k].get("status") != "reviewed"]
+    if not findings.viewer_sees_hosts():
+        if findings.staff_text_mode() == "hidden":       # demo mode: the counts only
+            missing = [{"infection": privacy.HIDDEN, "count": x["count"]} for x in missing]
+            review = [{"infection": privacy.HIDDEN, "count": x["count"]} for x in review]
+        else:
+            missing = privacy.kept_names_in(missing, names=("infection",))
+            review = privacy.kept_names_in(review, names=("infection",))
     return _A.jsonify(day=day.start.date().isoformat(), seen=len(seen), missing=missing, needs_review=review)
 
 

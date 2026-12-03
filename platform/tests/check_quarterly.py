@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The quarterly report (quarterly.py, quarterly_pdf.py) against data whose answers are known in advance, its guards
@@ -28,6 +28,11 @@ sys.path.insert(0, PLATFORM)
 sys.path.insert(0, HERE)
 import quarterly as qq  # noqa: E402
 import services  # noqa: E402
+# the made-up places are registered as confirmed (tests/confirmed_places, as the geocoder would), so the
+# quarterly report's masked readers may see them (quarterly.shown_kept)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import confirmed_places  # noqa: E402
+confirmed_places.confirm(["Nairobi", "Mombasa"], cc="KE")
 
 checks, fails = 0, []
 
@@ -38,6 +43,16 @@ def ok(label, cond, info=""):
     if not cond:
         fails.append(label)
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""))
+
+
+def rows_of(text):
+    """The rows of a CSV's text (every field is quoted, csvsafe): compared as parsed rows, never as raw text."""
+    return list(csv.reader(io.StringIO(text, newline="")))
+
+
+def has_row(text, *start):
+    """True when a row of the CSV starts with these cells."""
+    return any(r[:len(start)] == list(start) for r in rows_of(text))
 
 
 def ts(s):
@@ -151,11 +166,15 @@ os.makedirs(os.path.join(base, "data", "advisories", "files", "ADV-2026-001"))
 
 
 def J(name, obj):
-    with open(os.path.join(base, "data", name), "w", encoding="utf-8") as fh:
+    # the shipped reference files live in reference/ (part of the code), the rest in data/
+    sub = "reference" if name in ("infections.json", "report_impact.json", "report_map_snapshot.json") else "data"
+    os.makedirs(os.path.join(base, sub), exist_ok=True)
+    with open(os.path.join(base, sub, name), "w", encoding="utf-8") as fh:
         json.dump(obj, fh)
 
 
-J("asns.json", {"asns": {"64500": {"name": "Example Net A"}, "64501": {"name": "Example Net B"}, "64502": {"name": "Example Net C"},
+J("asns.json", {"asns": {"64500": {"name": "Example Net A"}, "64501": {"name": "Example Net B"},
+                         "64502": {"name": '=HYPERLINK("http://example.invalid") Net C'},
                          "64503": {"name": "Example Net D"}}})
 J("infections.json", {"infections": {"andromeda": {"title": "Andromeda (Gamarue)"}, "examplebot": {"title": "Examplebot (Example family)"}}})
 LONG = ("The example transport protocol with certain example extensions, found in Example before 9.6 and other products, "
@@ -191,7 +210,7 @@ items = {
           "history": [H("management", "2026-11-10 09:00:00"), H("closed", "2026-12-20 09:00:00", kind="expired", user="looking-glass",
                                                                  comment="Time to act expired")]},
     # opened after the quarter ended and still open: not one of the quarter's open cases (a quarter made again later
-    # counted it; Q3/Q4 test on lg-test, 2026-11-21)
+    # counted it; Q3/Q4 test on a test system, 2026-11-21)
     "6": {"id": "6", "title": "Opened next quarter", "network": "Example Net A", "status": "management",
           "at": ts("2027-01-02 09:00:00"), "user": "a.researcher", "history": [H("management", "2027-01-02 09:00:00")]},
 }
@@ -220,8 +239,9 @@ from dotenv import dotenv_values  # noqa: E402
 _env = dotenv_values(os.path.join(PLATFORM, ".env"))
 # the environment first, as load_dotenv gives the other database tests: a throwaway MongoDB on its own port (the CI
 # rehearsal, the local suite) is named there, and the .env's database is never tried with its administrator
-client = _throwaway_mongo.client(os.environ.get("MONGO_HOST") or _env.get("MONGO_HOST") or "127.0.0.1",
-                                 os.environ.get("MONGO_PORT") or _env.get("MONGO_PORT") or 27017)
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+_DB = db_target.mongo()
+client = _throwaway_mongo.client(*_DB)
 if client is None:
     shutil.rmtree(base, ignore_errors=True)
     print("\nSKIPPED the database part: no account here may create a throwaway database "
@@ -260,7 +280,8 @@ try:
 
     def table(path):
         lines = open(path, encoding="utf-8").read().splitlines()
-        k = next(i for i, ln in enumerate(lines) if ln.startswith("quarter,") or ln.startswith("section,"))
+        # every field is quoted (csvsafe): the table's header is found by its parsed first field
+        k = next(i for i, ln in enumerate(lines) if (next(csv.reader([ln]), None) or [""])[0] in ("quarter", "section"))
         return lines[:k], list(csv.DictReader(lines[k:]))
     head, adv = table(files["advisor"])
     bad = []
@@ -353,12 +374,15 @@ try:
     ok("a CVE known only by a long description: its id and short name (\"Mallard attack\"), the full description in the CSV",
        m2 and m2[0]["issue or CVE"] == "CVE-2099-0002: Mallard attack" and m2[0]["CVE description"] == LONG, str(m2[:1]))
     texts = {os.path.basename(p): open(p, encoding="utf-8").read() for k, p in files.items() if not k.startswith("pdf")}
-    ok("every CSV says VALID on its first line", all(t.startswith("Report status,VALID") for t in texts.values()))
+    ok("every CSV says VALID on its first line", all((rows_of(t) or [[]])[0][:2] == ["Report status", "VALID"] for t in texts.values()))
     ok("no output CSV contains an IP address", not any(qq.ADDR_RE.search(t) for t in texts.values()))
     ok("no output names a manager or any account", not any(u in t for t in texts.values() for u in (MGR, "adv.otieno", "an.analyst", "a.researcher")))
     ok("no output cuts a text short (no \"…\")", not any("…" in t for t in texts.values()))
-    ok("a formula-like value from the data (a sector =HYPERLINK(...)) gets a leading apostrophe",
-       "'=HYPERLINK" in texts[os.path.basename(files["management"])])
+    ok("a formula-like value that is shown (a network named =HYPERLINK(...)) gets a leading apostrophe",
+       any("'=HYPERLINK" in t for t in texts.values()), [k for k, t in texts.items() if "HYPERLINK" in t])
+    ok("a formula-like report value (a sector =HYPERLINK(...)) is not shown as it is: hidden (quarterly.shown_kept)",
+       not any(re.search(r'(?<![\'\w])=HYPERLINK\("http://example\.invalid"\)\s*$', line)
+               for t in texts.values() for line in t.splitlines()))
     risky = [cell for t in texts.values() for row in csv.reader(io.StringIO(t)) for cell in row
              if cell[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"[+-]?\d+(?:[.,]\d+)*%?|-+", cell)]
     ok("no CSV cell starts with = + - @ (outside numbers)", not risky, str(risky[:3]))
@@ -414,7 +438,7 @@ try:
     st4, f4 = qq.publish(out3, copy.deepcopy(R), X, W, A, rws, G4, "bad run")
     firsts = [open(p, encoding="utf-8").readline() for k, p in f4.items() if not k.startswith("pdf")]
     ok("a failed guard marks the run NOT VALID on the first line of every CSV", st4[0] == "NOT VALID" and firsts
-       and all(ln.startswith("Report status,NOT VALID") for ln in firsts))
+       and all((rows_of(ln) or [[]])[0][:2] == ["Report status", "NOT VALID"] for ln in firsts))
     if have_pdf:
         ok("...and at the top of both PDFs", all("NOT VALID" in (pypdf.PdfReader(f4[k]).pages[0].extract_text() or "") for k in ("pdf_management", "pdf_advisor")))
     shutil.rmtree(out3, ignore_errors=True)
@@ -466,11 +490,11 @@ try:
        Rs["purge_all"] == R["purge_all"] and rws_s["purge"] == rws["purge"])
     texts_s = {k: open(p, encoding="utf-8").read() for k, p in f_s.items() if not k.startswith("pdf")}
     ok("...every CSV says what it was counted for",
-       all("Counted for,1 network and 1 address range (the constituency set in Settings)" in t for t in texts_s.values()))
+       all(has_row(t, "Counted for", "1 network and 1 address range (the constituency set in Settings)") for t in texts_s.values()))
     ok("...and the admin CSV says its rows and purge figures are all networks in the database",
        "all networks in the database, not only the constituency" in texts_s["admin"])
     ok("whole country: every CSV says \"Counted for: the whole country\"",
-       all("Counted for,the whole country" in open(p, encoding="utf-8").read() for k, p in files.items() if not k.startswith("pdf")))
+       all(has_row(open(p, encoding="utf-8").read(), "Counted for", "the whole country") for k, p in files.items() if not k.startswith("pdf")))
     if have_pdf:
         ms = " ".join(" ".join((p.extract_text() or "") for p in pypdf.PdfReader(f_s["pdf_management"]).pages).split())
         ok("...the PDFs say it too, and that the purge rows are all networks",
@@ -523,7 +547,7 @@ try:
        and not os.path.exists(os.path.join(qd, "purge_permit.json")), str(st0.get("no_permit_why")))
     adm0 = open(os.path.join(qd, qq.file_name("admin", "2026Q4")), encoding="utf-8").read()
     ok("...the admin CSV says the purge is off and nothing will be deleted",
-       "Quarterly purge,off," in adm0 and "nothing will be deleted" in adm0 and "Rows the purge would delete if turned on" in adm0)
+       any(r[:2] == ["Quarterly purge", "off"] and len(r) > 2 for r in rows_of(adm0)) and "nothing will be deleted" in adm0 and "Rows the purge would delete if turned on" in adm0)
     if have_pdf:
         ret = " ".join((p.extract_text() or "") for p in pypdf.PdfReader(os.path.join(qd, qq.file_name("pdf_management", "2026Q4"))).pages)
         adv = " ".join((p.extract_text() or "") for p in pypdf.PdfReader(os.path.join(qd, qq.file_name("pdf_advisor", "2026Q4"))).pages)
@@ -597,7 +621,7 @@ try:
     adm5 = open(f5["admin"], encoding="utf-8").read()
     ok("an unreadable collection is reported, never skipped silently", "scan_broken" in R5["failed"])
     ok("...it marks the run NOT VALID and is listed in the admin CSV",
-       st5[0] == "NOT VALID" and ",FAILED," in adm5 and "scan_broken" in adm5.splitlines()[0])
+       st5[0] == "NOT VALID" and any("FAILED" in r[1:-1] for r in rows_of(adm5)) and "scan_broken" in adm5.splitlines()[0])
     shutil.rmtree(out4, ignore_errors=True)
 finally:
     client.drop_database(DBN)

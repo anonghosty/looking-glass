@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Management decides which views an analyst's report carries (combo_review.py), end to end, in-process, on throwaway
 files (the real code book and findings are untouched): an analyst searches a researcher's code whose devices turn up in
 other reports; the download is locked; they tick across-report patterns and send them to a manager they name; the
@@ -110,7 +110,7 @@ try:
     pats = s["preview"]["cross"]
     tick = [pats[0]["code"]] + ([pats[1]["code"]] if len(pats) > 1 else [])
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": [], "title": "t", "to": f"{RUN}-management"})
-    ok("sending nothing ticked is refused", st == 400)
+    ok("sending nothing ticked (no organisation either) is refused, naming both choices", st == 400 and "organisation" in d.get("error", ""), d.get("error", ""))
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": tick, "title": "t"})
     ok("sending without the manager it goes to is refused", st == 400)
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", {"codes": tick, "title": "Same hosts, two reports", "text": "Worth the advisory?",
@@ -410,7 +410,7 @@ try:
             _cp.build = lambda d_, m_: (seen_c.append(d_), real_b(d_, m_))[1]
             # the preview loads the kept search's days again: a day not in memory comes from MongoDB, and a load that
             # fails (MongoDB busy) is a 409 "try again in a moment", by design. Its answer was not looked at, so on a busy
-            # machine (lg-demo's full suite, 2026-11-26) this check failed with no PDF built and nothing said why. Now:
+            # machine (a demo system's full suite, 2026-11-26) this check failed with no PDF built and nothing said why. Now:
             # asked again after a moment on that 409, and any other answer is shown.
             pst, perr = 0, ""
             try:
@@ -600,6 +600,17 @@ try:
     ok("…and the analyst's download opens again", st == 200)
     st, _ = call(f"/api/advisory/{fid4}", ADVISOR, **ADV)
     ok("…with no advisory to write", st in (404, 409))
+
+    print("One organisation alone, nothing else ticked (the owner, 2026-11-30)")
+    jidO, sO = search(code, user=f"{RUN}-org-analyst")
+    OA = dict(user=f"{RUN}-org-analyst")
+    netO = (sO.get("networks") or [{}])[0]
+    st, d = call(f"/api/combos/search/{jidO}/review", ANALYST, "POST", {"codes": [], "networks": [netO.get("network", "")],
+                                                                       "title": "One operator's devices", "to": f"{RUN}-management"}, **OA)
+    fO = F.get((d.get("finding") or "#0")[1:]) or {}
+    ok("an organisation alone is sent: the researcher's view of its devices only", st == 200 and d.get("network") == netO.get("network")
+       and fO.get("review", {}).get("researcher", {}).get("devices") == netO.get("devices") and not fO.get("review", {}).get("codes"),
+       f"{st} {d.get('error', '')}")
 
     print("Several organisations: a case with one sub-finding each")
     jid5, s5 = search(code, user=f"{RUN}-case-analyst")

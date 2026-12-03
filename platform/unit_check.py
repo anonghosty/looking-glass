@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+"""Looking Glass's systemd unit files (the web service, the unusual-activity and connectors workers with their timers,
+the update helper with its path unit) against the ones this release writes: the administrators' bell and the guided
+step in Settings → Service files.
+
+The service cannot compare them itself (it does not see the pipeline's folder, which a unit file names), so
+deploy/service_unit.py check --all, run by every update (deploy/update_libraries.sh) and by an administrator, writes what
+it found to data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command}. While any unit is out of
+date: one alert in the bell (Settings permission) naming them and the one command, deploy/service_unit.py install --all,
+which shows each change, asks once for sudo, keeps the old files, reloads systemd and restarts what changed. That run
+writes the file again, so the alert goes once the units are current. Nothing here runs a command or changes a unit.
+Installed from features.py: unit_check.install(app, ctx) (the Settings card's facts for settings.html).
+"""
+import hashlib
+import json
+import os
+import time
+
+STATE = "units_state.json"               # data/: written by deploy/service_unit.py check --all / install --all
+COMMAND = "deploy/service_unit.py install --all"
+# the one sentence the go-live, the alarm, the test plan, this bell and Settings → Service files all say (the lead,
+# 2026-12-01)
+NOT_ACTIVE = ("This release's sandbox, start-up link check and new units are not active on this server until you run "
+              f"{COMMAND} (it asks for your sudo password once)")
+CHANGES = ("the start check that runs before every start (deploy/verify_install.py --links-only)",
+           "the home folder hidden from the services except the installation (~/.ssh and the rest)",
+           "the database pipeline's .env, env_backups/ and secrets/ out of the services' reach")
+_UNIT_RE_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.@-")
+
+
+def state(base):
+    """The last check's facts: {at, out_of_date: [unit names], units: n, present}. A file that is a link, too large
+    or not of the expected shape counts as no check."""
+    path = os.path.join(base, "data", STATE)
+    empty = {"at": 0, "out_of_date": [], "units": 0, "present": False}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return empty
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            d = json.loads(fh.read(64 * 1024))
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(d, dict):
+        return empty
+    old = [str(u) for u in d.get("out_of_date") or [] if isinstance(u, str) and 0 < len(u) <= 120 and set(u) <= _UNIT_RE_OK]
+    try:
+        at = float(d.get("at") or 0)
+    except (TypeError, ValueError):
+        at = 0.0
+    units = d.get("units") if isinstance(d.get("units"), list) else []
+    return {"at": at, "out_of_date": old[:20], "units": len(units), "present": True}
+
+
+def bell(base, now=None):
+    """One alert while a unit is out of date, for system_alerts.Alerts (administrators only)."""
+    st = state(base)
+    if not st["out_of_date"]:
+        return []
+    names = ", ".join(st["out_of_date"])
+    # a new key every day (UTC) while they differ, so the alert comes back daily after it was read (team lead, 2026-12-01)
+    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
+    return [{"key": "units-out-of-date:" + hashlib.sha256(names.encode("utf-8")).hexdigest()[:16] + ":" + day, "problem": True,
+             "title": f"{len(st['out_of_date'])} Looking Glass service file{'s' if len(st['out_of_date']) != 1 else ''} out of date",
+             "text": (f"{NOT_ACTIVE}. Out of date: {names}. This release's protections ({'; '.join(CHANGES)}) apply only "
+                      "once they are copied again. On the server, in the platform's folder, as the installation's user "
+                      "(it shows each change first). Settings → Service files says more."),
+             "at": st["at"] or now or time.time(), "link": "/settings#cardUnits", "perms": ("settings",)}]
+
+
+def view(base):
+    """What Settings → Service files shows: the last check, the units out of date, the command, what changed."""
+    st = state(base)
+    return {"present": st["present"], "out_of_date": st["out_of_date"], "units": st["units"], "command": COMMAND,
+            "not_active": NOT_ACTIVE,
+            "check": "deploy/service_unit.py check --all", "changes": list(CHANGES),
+            "at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(st["at"])) if st["at"] else ""}
+
+
+def install(app, ctx):
+    """settings.html reads lg_units() (only inside the administrators' card); nothing else is added."""
+    base = ctx["base_dir"]
+
+    @app.context_processor
+    def _units():
+        return {"lg_units": lambda: view(base)}
+    return {"view": lambda: view(base)}

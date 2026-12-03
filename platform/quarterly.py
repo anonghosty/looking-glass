@@ -75,6 +75,7 @@ import counting_keys as _ck
 import csvsafe
 import job_schedule
 import netypes
+import reqjson
 import services
 import sources
 import special_reports
@@ -472,6 +473,23 @@ def collect_db(db, y, q, today, exclude=(), kev=None, light=False, scope=None):
     return R
 
 
+# who reads the quarterly report's report text: management (and advisors), masked viewers without free text
+_Q_VIEWER = {"perms": frozenset({"management"}), "role": "management", "demo": False}
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
+_Q_KEEP = {"Not given", "Unknown region", "Unknown network", "unknown", ""}
+
+
+def shown_kept(field, v):
+    """A report value of a kept field as the quarterly report's readers get it (privacy.kept_value for management): a
+    shipped threat or issue name, a confirmed place, a known industry as written; any other value "hidden"; the
+    report's own words for none (Not given, Unknown region) as they are. Anything that is not text is kept."""
+    if not isinstance(v, str) or v in _Q_KEEP or v == _ck.UNKNOWN_REGION:
+        return v
+    import privacy
+    out = privacy.kept_value(field, v, _Q_VIEWER)
+    return out if isinstance(out, str) else privacy.HIDDEN
+
+
 def _add(R, name, e, k, n, day, region, sector, mi, kev, infection, light):
     m = k.get("m")
     asn, h = norm_asn(k.get("a")), hkey(k.get("h"))
@@ -489,16 +507,19 @@ def _add(R, name, e, k, n, day, region, sector, mi, kev, infection, light):
         R["last_seen"][h] = day
     if light:
         return
-    rg = region_label(region)
+    # the report's own text (places, Shadowserver's industry, threat and issue names) as the reports' masked readers get
+    # it (shown_kept: the quarterly report goes to management and advisors)
+    rg = shown_kept("src_region", region_label(region))
     # Shadowserver's own sector column: "Industry (Shadowserver)" (the user, 2026-11-26). The report's Sectors are the
     # network types of the hosts' networks, worked out in figures() from net_hosts (counting_keys.sector_of), as on
     # every page
-    sc = _ck.industry_of(sector) or "Not given"
+    sc = shown_kept("src_sector", _ck.industry_of(sector) or "Not given")
     R["region"][rg].add(h); R["region_recs"][rg] += n
     R.setdefault("industry", collections.defaultdict(set))[sc].add(h)
     R.setdefault("industry_recs", collections.Counter())[sc] += n
     if infection:
         inf = infection_key(k, name, e["kind"])        # named readably when the report is put together (infection_name)
+        inf = inf if inf.startswith(TAG_KEY) else shown_kept("infection", inf)
         R["inf_hosts"][inf].add(h); R["inf_recs"][inf] += n
     if e["kind"] == "service":
         doc = {"tag": k.get("t"), "ssl_poodle": k.get("p"), "freak_vulnerable": k.get("fr"), "cert_expired": k.get("ce"),
@@ -506,6 +527,7 @@ def _add(R, name, e, k, n, day, region, sector, mi, kev, infection, light):
         rec = services.normalise_service(doc, {"family": e["family"], "name": name, "label": e["label"]})
         hit = False
         for iss in rec["issues"]:
+            iss = iss if _CVE_ID.match(str(iss)) else shown_kept("tag", iss)
             R["issue_hosts"][(asn, iss)].add(h); R["issue_recs"][(asn, iss)] += n
             if iss in kev:
                 R["cve_hosts"][iss].add(h); R["kev_cves"].add(iss); hit = True
@@ -565,10 +587,15 @@ def workflow(base, y, q, last_seen, title_of=lambda k: k, F=None):
                     h = dq[-1]
                     W["reviews"] += 1
                     W["decision_counts"][h["decision"]] += 1
-                    W["decisions"].append({"finding": f"#{x['id']}", "title": no_addresses(x.get("title")),
+                    # staff-written text (the finding's title, the decision's reason): masked by the rules
+                    # (findings.staff_text, as management reads it on the portal), the finding's own name kept
+                    keep = [x.get("name") or "", x.get("network") or ""]
+                    W["decisions"].append({"finding": f"#{x['id']}",
+                                           "title": findings.staff_text(no_addresses(x.get("title") or ""), keep, mode="masked"),
                                            "organisation": no_addresses(x.get("network") or (x.get("review") or {}).get("network") or ""),
                                            "decision": "approved" if h["decision"] == "accepted" else "rejected",
-                                           "date": day(h["at"]), "reason": no_addresses(h.get("comment") or "")})
+                                           "date": day(h["at"]),
+                                           "reason": findings.staff_text(no_addresses(h.get("comment") or ""), keep, mode="masked")})
                 elif not dec and x["status"] == "management":
                     W["reviews"] += 1
                     W["decision_counts"]["waiting"] += 1
@@ -621,7 +648,7 @@ def workflow(base, y, q, last_seen, title_of=lambda k: k, F=None):
         A["orgs"][org]["still_seen"] += sum(1 for h in devs if last_seen.get(h, "") > first_send)
     for x in items.values():
         # like "Still open": only findings opened before the quarter ended (a quarter made again later must not count
-        # cases opened after it; Q3/Q4 test on lg-test, 2026-11-21)
+        # cases opened after it; Q3/Q4 test on a test system, 2026-11-21)
         opened = x.get("at")
         if (x.get("kind") != "case" and x["status"] in findings.OPEN and x.get("network")
                 and opened is not None and opened < t_hi):
@@ -886,15 +913,18 @@ def figures(R, PS, base, today, cv=None):
 
 
 def _infection_titles(base):
-    """{name in lower case: readable title}, as the platform's knowledge base names infections: data/infections.json
-    (shipped) with this site's own definitions (data/definitions.json) on top (app.knowledge_base)."""
+    """{name in lower case: readable title}, as the platform's knowledge base names infections:
+    reference/infections.json (shipped with the code) with this site's own definitions (data/definitions.json) on top
+    (app.knowledge_base); this site's by the platform's one rule, so a name set aside is never a title
+    (reference_data.site_section)."""
+    import reference_data
     out = {}
-    for fn in ("infections.json", "definitions.json"):
-        try:
-            with open(os.path.join(base, "data", fn), encoding="utf-8") as f:
-                d = json.load(f).get("infections") or {}
-        except (OSError, ValueError, AttributeError):
-            continue
+    try:
+        with open(reference_data.path(base, "infections.json"), encoding="utf-8") as f:
+            shipped = json.load(f).get("infections") or {}
+    except (OSError, ValueError, AttributeError):
+        shipped = {}
+    for d in (shipped if isinstance(shipped, dict) else {}, reference_data.site_section(base, "infections")):
         for k, v in d.items():
             if isinstance(v, dict) and (v.get("title") or k.lower() not in out):
                 out[k.lower()] = str(v.get("title") or out.get(k.lower()) or k)
@@ -1333,38 +1363,80 @@ def publish(out, R, X, W, A, rows, G, made, prev_hosts=()):
 
 # ------------------------------------------------------------------ kept quarters (data/quarterly)
 def pipeline_purge(base):
-    """The pipeline's own record of its purges (<its DATA_DIR>/quarterly_purge_status.json), read only; {} if none."""
+    """The pipeline's own record of its purges (shared/quarterly_purge_status.json, which the pipeline copies from its
+    DATA_DIR after each run), read only; {} if none."""
     try:
         import pipeline_link
         pdir = pipeline_link.find_dir(base)
-        dd = pipeline_link.data_dir(pdir) if pdir else None
-        return (read_json(os.path.join(str(dd), "quarterly_purge_status.json")) or {}) if dd else {}
+        return pipeline_link.purge_status(pdir) if pdir else {}     # shared/quarterly_purge_status.json
     except Exception:                  # noqa: BLE001
         return {}
+
+
+def waits_text(last):
+    """The sentence for a purge the pipeline holds until its server confirms it (its record says waits_for_server), or
+    "". The command is made here from the quarter's name, never taken from the record."""
+    q = str((last or {}).get("quarter") or "")
+    if not (last or {}).get("waits_for_server") or not re.fullmatch(r"\d{4}Q[1-4]", q):
+        return ""
+    return f"The purge waits for confirmation on the server: run ./confirm_purge.sh {q} on the pipeline account."
+
+
+# one lock for the kept quarters' files in this process: every write of a status (and the other JSON files there), the
+# swap of a quarter's folder for its new one, and the reading of the list of quarters. A reader never sees a quarter
+# between its old folder and its new one, nor a status half written by another thread.
+_STATUS_LOCK = threading.RLock()
+
+
+def read_status(path, tries=5, wait=0.02):
+    """A status file (or any kept JSON file), read again a few times when it cannot be read while it is there, or while
+    its folder is briefly away (a quarter made again by another process); None when it is not there."""
+    for n in range(tries):
+        st = read_json(path)
+        if st is not None:
+            return st
+        if not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
+            return None                     # the folder is there without the file: nothing to wait for
+        if n + 1 < tries:
+            time.sleep(wait)
+    return None
 
 
 def quarters(base):
     """Every kept quarter, newest first: [(quarter, status dict)]."""
     top = os.path.join(base, "data", "quarterly")
     out = []
-    try:
-        names = os.listdir(top)
-    except OSError:
-        return out
-    for n in names:
-        if Q_RE.match(n) and not os.path.islink(os.path.join(top, n)):
-            st = read_json(os.path.join(top, n, "status.json"))
-            if st:
-                out.append((n, st))
+    with _STATUS_LOCK:
+        try:
+            names = os.listdir(top)
+        except OSError:
+            return out
+        for n in names:
+            if Q_RE.match(n) and not os.path.islink(os.path.join(top, n)):
+                st = read_status(os.path.join(top, n, "status.json"))
+                if st:
+                    out.append((n, st))
     return sorted(out, key=lambda x: x[0], reverse=True)
 
 
+def _kept(base, quarter):
+    """The quarter has a status file (asked under _STATUS_LOCK: never between its old folder and its new one)."""
+    with _STATUS_LOCK:
+        return os.path.exists(os.path.join(quarter_dir(base, quarter), "status.json"))
+
+
 def _write_json(path, obj):
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, indent=1, default=str)
-    os.replace(tmp, path)
+    """Written whole or not at all: a temporary file of this thread's own (two threads of one process never share one),
+    then os.replace, under _STATUS_LOCK."""
+    import secrets
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp"
+    with _STATUS_LOCK:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=1, default=str)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
 
 
 # ------------------------------------------------------------------ the purge's switch and the permit's rule
@@ -1563,28 +1635,29 @@ def sync_permits(base, on, today):
     permit is written when the rule allows it (VALID, made before its purge day, the day not passed). Each kept quarter's
     status.json says why it has no permit. A quarter already purged is left as it is. Returns [(quarter, what)]."""
     done = []
-    for i, (qn, st) in enumerate(quarters(base)):
-        d = quarter_dir(base, qn)
-        p = os.path.join(d, "purge_permit.json")
-        if os.path.exists(os.path.join(d, "purge_result.json")):
-            if os.path.lexists(p):
+    with _STATUS_LOCK:                     # a quarter made at the same moment never has its new status overwritten
+        for i, (qn, st) in enumerate(quarters(base)):
+            d = quarter_dir(base, qn)
+            p = os.path.join(d, "purge_permit.json")
+            if os.path.exists(os.path.join(d, "purge_result.json")):
+                if os.path.lexists(p):
+                    os.remove(p)
+                continue
+            pday, made = _day(st.get("purge_day")), _day(st.get("generated_at"))
+            if pday is None or made is None:
+                permit, why = False, WHY_INVALID
+            else:
+                permit, why = permit_rule(bool(st.get("valid")), made, pday, on, today)
+            if permit and i:
+                permit, why = False, WHY_NOT_NEWEST
+            if permit:
+                _write_json(p, permit_doc(st))
+                done.append((qn, "purge permit written"))
+            elif os.path.lexists(p):
                 os.remove(p)
-            continue
-        pday, made = _day(st.get("purge_day")), _day(st.get("generated_at"))
-        if pday is None or made is None:
-            permit, why = False, WHY_INVALID
-        else:
-            permit, why = permit_rule(bool(st.get("valid")), made, pday, on, today)
-        if permit and i:
-            permit, why = False, WHY_NOT_NEWEST
-        if permit:
-            _write_json(p, permit_doc(st))
-            done.append((qn, "purge permit written"))
-        elif os.path.lexists(p):
-            os.remove(p)
-            done.append((qn, "purge permit removed"))
-        if (bool(st.get("permit")), st.get("no_permit_why", ""), st.get("purge_on")) != (permit, why, on):
-            _write_json(os.path.join(d, "status.json"), dict(st, permit=permit, no_permit_why=why, purge_on=on))
+                done.append((qn, "purge permit removed"))
+            if (bool(st.get("permit")), st.get("no_permit_why", ""), st.get("purge_on")) != (permit, why, on):
+                _write_json(os.path.join(d, "status.json"), dict(st, permit=permit, no_permit_why=why, purge_on=on))
     return done
 
 
@@ -1680,16 +1753,17 @@ def build(db, base, quarter, made, today=None, now=None, exclude=(), F=None, sco
         if permit:
             _write_json(os.path.join(tmp, "purge_permit.json"), permit_doc(st))
         old = None
-        if os.path.isdir(final):
-            keep = os.path.join(final, "purge_result.json")
-            if os.path.exists(keep):                     # the purge's record stays with its quarter
-                shutil.copy2(keep, os.path.join(tmp, "purge_result.json"))
-            old = f"{final}.old-{int(now)}"
-            os.replace(final, old)
-        os.replace(tmp, final)
-        os.chmod(final, 0o700)
-        for n in os.listdir(final):                      # owner-only, like the platform's other data files
-            os.chmod(os.path.join(final, n), 0o600)
+        for n in os.listdir(tmp):                        # owner-only, like the platform's other data files
+            os.chmod(os.path.join(tmp, n), 0o600)
+        with _STATUS_LOCK:                               # the old folder out and the new one in, as one step for readers
+            if os.path.isdir(final):
+                keep = os.path.join(final, "purge_result.json")
+                if os.path.exists(keep):                 # the purge's record stays with its quarter
+                    shutil.copy2(keep, os.path.join(tmp, "purge_result.json"))     # its owner-only mode with it
+                old = f"{final}.old-{int(now)}"
+                os.replace(final, old)
+            os.replace(tmp, final)
+            os.chmod(final, 0o700)
         if old:
             shutil.rmtree(old, ignore_errors=True)
         return st
@@ -1764,6 +1838,13 @@ def bell(base, now=None):
                 when = datetime.fromisoformat(str(last.get("at"))).timestamp()
             except (TypeError, ValueError, OverflowError, OSError):
                 when = now - now % 86400               # no readable time: 00:00 UTC of the day (system_alerts.day_start)
+            wait = waits_text(last)
+            if wait:                                   # allowed here, and waiting for the server's own confirmation
+                out.append({"key": f"quarterly-purge-waits:{lq}", "problem": True,
+                            "title": f"The {lq} purge waits for confirmation on the server",
+                            "text": f"{wait} Nothing is deleted until then. See Settings → Quarterly.",
+                            "at": when, "link": "/settings#quarterly", "perms": ("settings",)})
+                return out
             out.append({"key": f"quarterly-purge-refused:{lq}:{last.get('why', '')[:60]}", "problem": True,
                         "title": f"The {lq} purge did not run",
                         "text": f"the database pipeline says: {last.get('why', '')}. Nothing was deleted. See Settings → Quarterly.",
@@ -1850,7 +1931,9 @@ def install(app, ctx):
                              + ("" if st["valid"] else f" · {st['why'][:200]}"))
             return st
         except Exception as exc:
-            busy["error"] = str(exc) if isinstance(exc, Refused) else f"it could not be made ({type(exc).__name__}); the service log says more"
+            import quarterly_pdf               # its page limit says itself what happened (quarterly_pdf.PageLimit)
+            busy["error"] = str(exc) if isinstance(exc, (Refused, quarterly_pdf.PageLimit)) else \
+                f"it could not be made ({type(exc).__name__}); the service log says more"
             if log and not isinstance(exc, Refused):
                 log.exception("quarterly report %s failed", quarter)
             raise
@@ -1890,7 +1973,7 @@ def install(app, ctx):
         since = state()["since"]
         quarter = make_due(today)
         hi = quarter_range(*parse_quarter(quarter))[1] if quarter else None
-        if quarter and hi.isoformat() > since and not os.path.exists(os.path.join(quarter_dir(base, quarter), "status.json")):
+        if quarter and hi.isoformat() > since and not _kept(base, quarter):
             try:
                 make_now(quarter, "made automatically after the quarter ended", SYSTEM_USER)
             except Waiting:
@@ -1981,7 +2064,8 @@ def install(app, ctx):
             return jsonify(error="No such file."), 404
         if not may_download(kind, audience, role(), hp):
             return jsonify(error=REFUSE[audience]), 403
-        st = read_json(os.path.join(quarter_dir(base, quarter), "status.json")) or {}
+        with _STATUS_LOCK:
+            st = read_status(os.path.join(quarter_dir(base, quarter), "status.json")) or {}
         f = (st.get("files") or {}).get(kind)
         if not f:
             return jsonify(error="No such file."), 404
@@ -2053,7 +2137,9 @@ def install(app, ctx):
                        oldest_day=od.isoformat() if od else "", making=busy["quarter"], error=busy["error"],
                        pipeline={"found": bool(ps), "purged_before": ps.get("purged_before", ""),
                                  "last": {k: (ps.get("last") or {}).get(k) for k in ("quarter", "at", "outcome", "why",
-                                                                                      "purge_day", "cutoff", "rows_deleted")}},
+                                                                                      "purge_day", "cutoff", "rows_deleted")},
+                                 # a purge held until the pipeline's server confirms it: the command, in plain words
+                                 "waits": waits_text(ps.get("last") or {})},
                        rules={"working_days": WORKING_DAYS, "keep_days": KEEP_DAYS}, purge=purge_view(today))
 
     def purge_view(today=None):
@@ -2080,7 +2166,7 @@ def install(app, ctx):
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
         if not all(k in ctx for k in ("users", "throttle", "client")):
             return jsonify(error="This needs a signed-in administrator's own password."), 403
-        body = request.get_json(silent=True) or {}
+        body = reqjson.obj()
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
             return jsonify(error="Say whether to turn the quarterly purge on or off."), 400
@@ -2137,7 +2223,7 @@ def install(app, ctx):
             return jsonify(error=REFUSE["admin"]), 403
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
-        quarter = str((request.get_json(silent=True) or {}).get("quarter") or "").strip().upper()
+        quarter = str((reqjson.obj()).get("quarter") or "").strip().upper()
         if not Q_RE.match(quarter):
             return jsonify(error="Choose a quarter, like 2026Q4."), 400
         y, q = parse_quarter(quarter)

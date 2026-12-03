@@ -25,8 +25,10 @@ longer matches and is not applied. Unconfirmed requests are refused after CONFIR
 sender check lowered (Block -> Record only -> Off), a different expected signer, the mail server's certificate check
 turned off, the API given up for the mailbox (api -> email), an unzip limit loosened (more unpacked size, ratio or
 files, less disk space kept free), the quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are
-purged sooner), a new Shadowserver API key, and releasing a held-back report. Tightening, folders
-and performance are applied at the next run as before. A malformed request is never shown as a change nor
+purged sooner), a new Shadowserver API key, and releasing a held-back report. A change that would stop reports
+loading also waits: a different mailbox folder or label, and an unzip limit set to less than a tenth of its default
+(Disk space kept free: more than ten times its default). Every change is judged on the value validate() returns,
+the value that is written. Other tightening and performance are applied at the next run as before. A malformed request is never shown as a change nor
 confirmable, and every field printed from a request (screen or log) has its control codes removed (clean()), so a
 forged file cannot redraw the confirmation screen.
 """
@@ -43,6 +45,22 @@ from pathlib import Path
 
 DOMAIN_RX = re.compile(r"^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 FOLDER_RX = re.compile(r"^[^\x00-\x1f\"\\]{1,120}$")
+# Ponytail review, 2026-11-30: every control character and every other line break (\x1c-\x1e, \x85, U+2028, U+2029,
+# the characters str.splitlines() also splits at) is refused in a value written to .env (was: only \n and \r)
+LINE_BREAK_RX = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+RAW_MAX = 200                # longest value a request may give for one setting (spaces around it included)
+
+
+def env_lines(text):
+    """The lines of a .env file: split at \\n only, a trailing \\r dropped. Ponytail review, 2026-11-30 (was:
+    str.splitlines(), which also splits at U+2028, U+2029, \\x85 and \\x1c-\\x1e, so one value could read back as
+    a second KEY=VALUE line)."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
 KEY_RX = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 API_KEYS = ("SHADOWSERVER_API_KEY", "SHADOWSERVER_API_SECRET")
 REQ_ID_RX = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$")
@@ -120,12 +138,26 @@ def validate(values, provider):
             errors.append(f"{k} cannot be set here")
             continue
         kind, lo, hi, label = f[3], f[5], f[6], f[2]
-        v = str(v if v is not None else "").strip()
-        if "\n" in v or "\r" in v:
-            errors.append(f"{label}: one line only")
+        raw = str(v if v is not None else "")
+        # Ponytail review, 2026-11-30: no control character and no other line break, for every kind (was: only \n
+        # and \r refused, so a folder holding U+2028 passed and read back from .env as a second line). Checked on the
+        # value as given, before strip(), and the value as given is at most RAW_MAX characters: what is judged and
+        # shown is the value that is written (2026-11-30)
+        if LINE_BREAK_RX.search(raw):
+            errors.append(f"{label}: one line only, no control characters")
+            continue
+        if len(raw) > RAW_MAX:
+            errors.append(f"{label}: at most {RAW_MAX} characters")
+            continue
+        v = raw.strip()
+        # the .env readers take the quotes off a value wrapped in them ('off' reads as off): a value that starts or
+        # ends with a quote is refused for every field, so what is judged is what is read back. A quote inside a
+        # folder name (Shadowserver's reports) stays allowed: it is read back as written.
+        if v[:1] in ("'", '"') or v[-1:] in ("'", '"'):
+            errors.append(f"{label}: without quotes around it")
             continue
         if kind == "int":
-            if not re.fullmatch(r"\d{1,9}", v) or not (lo <= int(v) <= hi):
+            if not re.fullmatch(r"[0-9]{1,9}", v) or not (lo <= int(v) <= hi):
                 errors.append(f"{label}: a whole number from {lo:,} to {hi:,}")
                 continue
             v = str(int(v))
@@ -225,6 +257,37 @@ def eff_keep(v):
     return n if KEEP_DAYS_RANGE[0] <= n <= KEEP_DAYS_RANGE[1] else KEEP_DAYS_DEFAULT
 
 
+STOP_FACTOR = 10             # an unzip limit under a tenth of its default (kept free: over ten times) waits
+FOLDER_KEYS = ("IMAP_FOLDER", "GMAIL_LABEL", "MS_FOLDER")
+
+
+def same_folder(a, b):
+    """The same mailbox folder: exact text, except INBOX, which every mail server matches in any case."""
+    a, b = str(a or ""), str(b or "")
+    return a == b or (a.lower() == "inbox" and b.lower() == "inbox")
+
+
+def written_values(vals):
+    """{key: the value the pipeline would write} for a request's settings: what validate() returns for each key
+    (checked for its own provider, so a key for another provider is still judged). A value validate() refuses is
+    kept whole and stripped (never cut short), so it is judged as the pipeline's own modules would read it; such a
+    request is refused before anything is written all the same (problems())."""
+    out = {}
+    for k, v in vals.items():
+        f = SPEC.get(k)
+        if not f:
+            continue
+        ok_vals = validate({k: v}, f[8])[0]
+        if k in ok_vals:
+            out[k] = ok_vals[k]
+            continue
+        s = str(v if v is not None else "").strip()
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+            s = s[1:-1]           # as the .env readers read it back ('off' is off)
+        out[k] = s
+    return out
+
+
 def weakens(req, env):
     """Why this request would make the pipeline less strict (empty: it may be applied without confirmation).
     env: the pipeline's current .env values. Compared by what each value MEANS to the pipeline, not as text."""
@@ -236,14 +299,15 @@ def weakens(req, env):
     if kind != "settings":
         return []
     out = []
-    vals = req.get("values") if isinstance(req.get("values"), dict) else {}
-    new = lambda k: clean(vals[k], 80)
+    vals = written_values(req.get("values") if isinstance(req.get("values"), dict) else {})
+    new = lambda k: vals[k]
     if "MAIL_AUTH" in vals:
         a, b = eff_auth(env.get("MAIL_AUTH")), eff_auth(new("MAIL_AUTH"))
         if MAIL_AUTH_RANK[b] < MAIL_AUTH_RANK[a]:
             out.append(f"the sender check lowered: {a} → {b}")
     if "MAIL_AUTH_DOMAIN" in vals and eff_domain(new("MAIL_AUTH_DOMAIN")) != eff_domain(env.get("MAIL_AUTH_DOMAIN")):
-        out.append(f"a different expected signer: {eff_domain(env.get('MAIL_AUTH_DOMAIN'))} → {eff_domain(new('MAIL_AUTH_DOMAIN'))}")
+        out.append(f"a different expected signer: {clean(eff_domain(env.get('MAIL_AUTH_DOMAIN')), 120)} → "
+                   f"{clean(eff_domain(new('MAIL_AUTH_DOMAIN')), 120)}")
     if "IMAP_VERIFY_TLS" in vals and eff_tls(env.get("IMAP_VERIFY_TLS")) and not eff_tls(new("IMAP_VERIFY_TLS")):
         out.append("the mail server's certificate check turned off")
     if "REPORT_SOURCE" in vals and eff_source(env.get("REPORT_SOURCE")) == "api" and eff_source(new("REPORT_SOURCE")) == "email":
@@ -253,6 +317,15 @@ def weakens(req, env):
             a, b = eff_zip(k, env.get(k)), eff_zip(k, new(k))
             if b > a if k in ZIP_HIGHER_IS_LOOSER else b < a:
                 out.append(f"an unzip limit loosened: {k} {a:g} → {b:g}")
+            elif b != a and (b < ZIP_DEFAULTS[k][0] / STOP_FACTOR if k in ZIP_HIGHER_IS_LOOSER
+                             else b > ZIP_DEFAULTS[k][0] * STOP_FACTOR):
+                out.append(f"an unzip limit set so far from its default that it would stop reports loading: "
+                           f"{k} {a:g} → {b:g} (default {ZIP_DEFAULTS[k][0]:g})")
+    # the mailbox folder or label decides which mail is read at all: another folder would stop reports loading
+    for k in FOLDER_KEYS:
+        if k in vals and not same_folder(vals[k], env.get(k) or SPEC[k][4]):
+            out.append(f"a different mailbox folder, which would stop reports loading if the reports are not there: "
+                       f"{k} {clean(env.get(k) or SPEC[k][4], 120)} → {clean(vals[k], 120)}")
     # a shorter keep time purges quarantined mail (the evidence, and held-back reports not yet released) sooner: a
     # forged request could otherwise wipe the quarantine at the next run (2026-11-29)
     # The pipeline reads its .env with os.environ.setdefault (load_env_file), so a value set in the environment wins
@@ -296,7 +369,7 @@ def valid_api(key, secret):
 def read_env(path):
     out = {}
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = env_lines(Path(path).read_text(encoding="utf-8"))     # Ponytail review, 2026-11-30 (was: splitlines())
     except OSError:
         return out
     for ln in lines:
@@ -315,9 +388,11 @@ def write_env(path, updates):
     it was. Written to a temporary file and moved over, keeping the file's mode (600)."""
     path = Path(path)
     for k, v in updates.items():
-        if not KEY_RX.match(k) or "\n" in str(v) or "\r" in str(v):
+        # Ponytail review, 2026-11-30: any control character or line break refused (was: only \n and \r)
+        if not KEY_RX.match(k) or LINE_BREAK_RX.search(str(v)):
             raise ValueError(f"refused: {k}")
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    # Ponytail review, 2026-11-30: split at \n only (was: splitlines())
+    lines = env_lines(path.read_text(encoding="utf-8")) if path.exists() else []
     left, done, out = dict(updates), set(), []
     for ln in lines:
         m = re.match(r"^\s*([A-Z][A-Z0-9_]*)\s*=", ln)
@@ -343,6 +418,21 @@ def write_env(path, updates):
         except OSError:
             pass
         raise
+    _web_copy(path)
+
+
+def _web_copy(env_path):
+    """The settings for the web app (web_settings.json, without passwords, keys or accounts) written again after a
+    change to .env. web_settings.py is loaded by its path beside this file (confirm_request.sh runs python -I, so
+    this folder may not be on sys.path). Never raises: a change to .env never fails for it."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("web_settings", str(Path(__file__).resolve().parent / "web_settings.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.write_safely(env_path)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ------------------------------------------------------------------ requests (platform writes, pipeline applies)
@@ -512,7 +602,7 @@ def _write_result(done_fd, name, result):
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(result, fh)
     # the file's time from the fine clock: the filesystem stamps files at a coarse tick, so two results written within
-    # one tick tied and results() could name the older one the latest (lg-test, 2026-11-19)
+    # one tick tied and results() could name the older one the latest (a test system, 2026-11-19)
     now = time.time_ns()
     try:
         os.utime(tmp, ns=(now, now), dir_fd=done_fd)

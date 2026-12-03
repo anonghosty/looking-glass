@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Region maps for every country and territory in the world (ISO 3166-1, plus Kosovo), for Settings and the maps.
@@ -15,6 +15,9 @@ Region names are then matched to ISO 3166-2 and their aliases (manage/region_ali
 Usage: python3 manage/fetch_world_boundaries.py [--out DIR] [ISO2 ...]     (default: every country, into
        static/data/adm1). Standard library only; downloads from geoboundaries.org, github.com (geoBoundaries,
        Natural Earth) at build time. Nothing is fetched while Looking Glass runs.
+The region maps are checked by the daily code check like the code. After writing into the platform's own
+static/data/adm1, this records the SHA-256 of every map it wrote in <platform>/.local_fingerprints and in the audit log
+(deploy/stale_files.py, record_tool_run), so the check accepts the rebuilt maps; Settings → Code check lists them.
 """
 import json
 import os
@@ -236,6 +239,8 @@ def main(argv):
         index = json.load(open(idx_path, encoding="utf-8"))
         shrink_all(sorted(index["countries"]), index)
         json.dump(index, open(idx_path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+        record_rebuilt(["index.json"] + [f"{c}.json" for c in index["countries"]
+                                         if os.path.exists(os.path.join(OUT, f"{c}.json"))])
         return 0
     want = {a.upper() for a in argv}
     os.makedirs(OUT, exist_ok=True)
@@ -304,7 +309,20 @@ def main(argv):
                 print(f"  {iso2}: aliases not added ({type(e).__name__}: {e})")
     shrink_all([iso2 for iso2, *_ in tasks], index)
     json.dump(index, open(idx_path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    record_rebuilt(["index.json"] + [f"{iso2}.json" for iso2, *_ in tasks if os.path.exists(os.path.join(OUT, f"{iso2}.json"))])
     return 0 if not failed else 1
+
+
+def record_rebuilt(names, tool="fetch_world_boundaries"):
+    """After writing: the SHA-256 of each map written (file names in OUT) into the platform's local record
+    (.local_fingerprints, deploy/stale_files.py), so the daily code check accepts them, and into the audit log. Only
+    when OUT is the platform's own static/data/adm1. Returns the number of files newly recorded."""
+    import importlib.util
+    platform = os.path.dirname(HERE)
+    spec = importlib.util.spec_from_file_location("lg_stale_files_maps", os.path.join(platform, "deploy", "stale_files.py"))
+    sf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sf)
+    return sf.record_tool_run(platform, OUT, names, tool)
 
 
 def merge_duplicates(path):

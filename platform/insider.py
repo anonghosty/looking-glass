@@ -23,7 +23,10 @@
 * Copies recorded: at most COPY_PER_MINUTE a minute per person (a flood would fill the disk and the audit log, and could
   make a line "common" so a trace leaves it out). A line counts as common by how many PEOPLE's seals hold it, never by
   how many seals: one person copying the same rows again and again cannot hide them. Seals past the retention are
-  removed every day (not only at start), and a trace reads the seals file one line at a time.
+  removed every day (not only at start), and a trace reads the seals file one line at a time. Per person and 24 hours
+  at most COPY_PER_DAY copies and COPY_CHARS_PER_DAY characters; one copy carries at most TEXT_MAX characters, of
+  which the first COPY_SEAL_CHARS are fingerprinted line by line (COPY_ITEMS_MAX at most) and the rest as one
+  fingerprint ("rest"). Accounts whose pages have no copy button (auditors, external accounts) record no copied text.
 * A person's own recovery codes are recorded as copied, without any fingerprint (they are the person's secret).
 * Every page header names the person signed in by their registered full name (template value lg_name).
 
@@ -33,6 +36,7 @@ copy or file at SEAL_ITEMS_MAX (the whole text or file is always fingerprinted, 
 out); seals older than the audit log's retention (AUDIT_RETENTION_DAYS) are removed.
 Installed from features.py: insider.install(app, ctx).
 """
+import csv
 import hashlib
 import hmac
 import io
@@ -50,8 +54,29 @@ from flask import g, jsonify, request
 import ip_find
 import reqjson
 
+def _env_int(name, default, lo):
+    try:
+        return max(lo, int(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
 SEAL_ITEMS_MAX = 50000          # lines + addresses kept per copy or file (the whole is always sealed)
-TEXT_MAX = 5_000_000            # characters a copy may carry to be recorded
+# a copy: at most TEXT_MAX characters are recorded (more: refused, "download it instead"); its first COPY_SEAL_CHARS
+# characters are fingerprinted line by line and address by address (COPY_ITEMS_MAX at most), the rest as one
+# fingerprint of its own. The whole text is always fingerprinted. The longest copy a page makes is a combination's
+# addresses, one per line (combos-enrich.js): 200,000 characters hold about 12,000 IPv4 or 5,000 IPv6 addresses
+TEXT_MAX = _env_int("COPY_TEXT_MAX", 2_000_000, 10_000)
+COPY_SEAL_CHARS = _env_int("COPY_SEAL_CHARS", 200_000, 1_000)
+COPY_ITEMS_MAX = _env_int("COPY_ITEMS_MAX", 20000, 100)
+# copies recorded per person in 24 hours: how many, and how many characters in all (generous: a busy analyst copies a
+# few hundred a day)
+COPY_PER_DAY = _env_int("COPY_PER_DAY", 2000, 10)
+COPY_CHARS_PER_DAY = _env_int("COPY_CHARS_PER_DAY", 50_000_000, 100_000)
+# roles whose pages have no copy button: the Audit portal (auditors) and the external accounts' three masked pages
+# (the Copy JSON button is hidden for them; auth.py's gate refuses them this route already). Their own secrets (a
+# recovery code, a sign-up link) are still recorded: nothing of them is kept
+NO_COPY_ROLES = ("auditor",)
 TRACE_MAX_BYTES = 25_000_000    # a file or text given to Trace a leak
 ZIP_UNPACK_MAX = TRACE_MAX_BYTES * 4   # bytes unpacked from one ZIP at most, all its files together (a zip bomb)
 TRACE_PER_MINUTE = 5
@@ -67,7 +92,7 @@ TRACE_PER_DAY = 100
 TRACE_MAX_ITEMS = 1000          # lines, and addresses, a trace compares one by one (more: the exact text or file only)
 TRACE_MIN_SHARE = 0.5           # a seal is reported when it holds at least this share of what was given (or all of it)
 COPY_PER_MINUTE = 30            # copies recorded per person a minute
-BODY_LIMITS = {"/api/copy/record": 12_000_000, "/api/audit/trace": TRACE_MAX_BYTES + 1_000_000}
+BODY_LIMITS = {"/api/copy/record": 2 * TEXT_MAX + 100_000, "/api/audit/trace": TRACE_MAX_BYTES + 1_000_000}
 COMMON_SHARE = 0.2              # a line held by more than this share of the PEOPLE with seals does not count as a match
 PRUNE_EVERY = 86400             # seals past the retention removed once a day
 # the checks' own names in seals (lg-selftest-*, lg-test-*, and the made-up names earlier checks used: lgsu-admin,
@@ -119,11 +144,21 @@ class Sealer:
                 seen_a.add(ip); addrs.append(self.h("A", ip))
         return lines, addrs
 
-    def seal_text(self, text):
+    def seal_text(self, text, fine_max=None):
+        """The fingerprints of a text. fine_max (a copy): only its first fine_max characters (up to a line end) line by
+        line and address by address; the rest gets one fingerprint of its own ("rest"), and the seal says it was cut."""
         t = normal(text)
-        lines, addrs = self.items(t)
-        return {"whole": self.h("T", t), "lines": len(lines), "addresses": len(addrs), "items": (addrs + lines),
-                "line_items": lines, "addr_items": addrs}          # kept apart for a trace only (never written)
+        head, rest = t, ""
+        if fine_max and len(t) > fine_max:
+            cut = t.rfind("\n", 0, fine_max + 1)
+            cut = cut if cut > 0 else fine_max
+            head, rest = t[:cut], t[cut:].strip()
+        lines, addrs = self.items(head)
+        out = {"whole": self.h("T", t), "lines": len(lines), "addresses": len(addrs), "items": (addrs + lines),
+               "line_items": lines, "addr_items": addrs}           # kept apart for a trace only (never written)
+        if rest:
+            out.update(rest=self.h("T", rest), cut=True)
+        return out
 
     def seal_file(self, data, name=""):
         """A downloaded file: its SHA-256, and its text's (a ZIP: each file's) fingerprints."""
@@ -162,12 +197,12 @@ class Sealer:
             out.setdefault("wholes", []).append(s["whole"])
         return out
 
-    def write(self, entry):
+    def write(self, entry, items_max=SEAL_ITEMS_MAX):
         """Append one seal (fail closed: raises OSError when it cannot be written)."""
         items = list(dict.fromkeys(entry.pop("items", [])))
         entry["items_total"] = len(items)
-        entry["items"] = items[:SEAL_ITEMS_MAX]
-        entry["cut"] = len(items) > SEAL_ITEMS_MAX
+        entry["items"] = items[:items_max]
+        entry["cut"] = bool(entry.get("cut")) or len(items) > items_max
         line = json.dumps(entry, separators=(",", ":")) + "\n"
         with self.lock:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -283,7 +318,7 @@ class Sealer:
         for s in self.all():                                 # pass 2: the matches
             if (s.get("user") or "") in skip:
                 continue
-            exact = s.get("whole") in q_whole or bool(set(s.get("wholes") or []) & q_whole) \
+            exact = s.get("whole") in q_whole or bool(set(s.get("wholes") or []) & q_whole) or s.get("rest") in q_whole \
                 or s.get("sha256") in q_sha or any(x.get("sha256") in q_sha for x in s.get("files") or [])
             its = s.get("items") or []
             hit_l = sum(1 for i in its if i in g_lines) if g_lines else 0
@@ -328,12 +363,12 @@ def _rows(text):
     return bom, list(csv.reader(io.StringIO(body, newline=""))), nl
 
 
-def _text(bom, rows, nl):
+def _text(bom, rows, nl, quoting=None):
     # through csvsafe like every CSV the server writes (check_csv_safety): the cells came from csvsafe already, so it
     # leaves them as they were, and a cell that would run as a formula never leaves here
     import csvsafe
     buf = io.StringIO()
-    csvsafe.writer(buf, lineterminator=nl).writerows(rows)
+    csvsafe.writer(buf, lineterminator=nl, **({"quoting": quoting} if quoting is not None else {})).writerows(rows)
     return bom + buf.getvalue()
 
 
@@ -351,7 +386,7 @@ def _unstamp(text):
     for r, head in _sections(rows):        # as stamp_csv wrote it: blank rows were left as they are
         blank = not r or not any(c.strip() for c in r)
         out.append(r if blank or (head and tuple(r[-2:]) != STAMP_COLS) else r[:-2])
-    return _text(bom, out, nl)
+    return _text(bom, out, nl, quoting=csv.QUOTE_MINIMAL)
 
 
 def _sections(rows):
@@ -376,7 +411,7 @@ def stamp_csv(data, who, when):
     except UnicodeDecodeError:
         return data
     head = text[:800].lstrip("﻿")
-    if head.startswith("Downloaded,") or "\nDownloaded," in head:
+    if re.match(r'"?Downloaded"?,', head) or re.search(r'\n"?Downloaded"?,', head):
         return data
     try:
         bom, rows, nl = _rows(text)
@@ -431,6 +466,46 @@ def load_key(base_dir):
             pass
     with open(p) as fh:
         return fh.read().strip().encode()
+
+
+LIMIT_KEEP_S = 86400              # the longest window a person's times are counted over (a day's traces)
+# entries one limit book (copies a minute, copies a day, traces a minute and a day) keeps at most: COPY_LIMIT_PEOPLE_MAX
+# in .env. A book holds only signed-in accounts that copied or traced in the last day, so an installation reaches it
+# only with more accounts than that at work in one day; past it the entries whose newest time is oldest are let go
+# first, down to nine tenths of it
+LIMIT_PEOPLE_MAX = _env_int("COPY_LIMIT_PEOPLE_MAX", 10000, 100)
+
+
+def _newest(v):
+    """The newest time in a book entry: a list of times, or of (time, characters)."""
+    return max((x[0] if isinstance(x, tuple) else x for x in v), default=0.0)
+
+
+def trim_book(book, u, now):
+    """Under the caller's lock, after u's entry was written. Past 64 entries, the ones with no time in the last
+    LIMIT_KEEP_S seconds are let go (every window is at most that long, so nothing a limit counts is lost); past
+    LIMIT_PEOPLE_MAX entries, the ones whose newest time is oldest, down to nine tenths of it. u's own entry stays."""
+    if len(book) > 64:
+        for k in [k for k, v in book.items() if k != u and now - _newest(v) >= LIMIT_KEEP_S]:
+            book.pop(k, None)
+    if len(book) > LIMIT_PEOPLE_MAX:
+        target = LIMIT_PEOPLE_MAX - LIMIT_PEOPLE_MAX // 10
+        for k in sorted((k for k in book if k != u), key=lambda k: _newest(book[k]))[:len(book) - target]:
+            book.pop(k, None)
+
+
+def count_in_window(book, u, per, window, now=None):
+    """Under the caller's lock: True when u already made `per` requests in the last `window` seconds; else counts this
+    one. The book stays within its bounds (trim_book): at most `per` times per entry, at most LIMIT_PEOPLE_MAX entries,
+    none idle for a day."""
+    now = time.time() if now is None else now
+    recent = [t for t in book.get(u, []) if now - t < window]
+    if len(recent) >= per:
+        book[u] = recent
+        return True
+    book[u] = recent + [now]
+    trim_book(book, u, now)
+    return False
 
 
 def install(app, ctx):
@@ -494,13 +569,38 @@ def install(app, ctx):
 
     def over(book, u, per, window):
         """True when u already made `per` requests in the last `window` seconds; else counts this one."""
+        with limits_lock:
+            return count_in_window(book, u, per, window)
+
+    day_book = {}                                      # user -> [(time, characters)] of the copies in the last 24 hours
+
+    def over_day(u, chars):
+        """The plain reason when u's copies in the last 24 hours would pass COPY_PER_DAY or COPY_CHARS_PER_DAY with
+        this one; else "" and this one is counted."""
         now = time.time()
         with limits_lock:
-            recent = [t for t in book.get(u, []) if now - t < window]
-            if len(recent) >= per:
-                book[u] = recent
-                return True
-            book[u] = recent + [now]
+            recent = [x for x in day_book.get(u, []) if now - x[0] < 86400]
+            if len(recent) >= COPY_PER_DAY:
+                day_book[u] = recent
+                return f"At most {COPY_PER_DAY:,} copies a day per person: download the list instead, or copy again tomorrow."
+            if sum(c for _t, c in recent) + chars > COPY_CHARS_PER_DAY:
+                day_book[u] = recent
+                return (f"At most {COPY_CHARS_PER_DAY:,} characters copied a day per person: download the list instead, "
+                        "or copy again tomorrow.")
+            day_book[u] = recent + [(now, chars)]
+            trim_book(day_book, u, now)                # people with no copy in 24 hours are forgotten; a cap in all
+            return ""
+
+    def no_copy_button():
+        """The signed-in account's pages have no copy button: an auditor (the Audit portal), or an external account
+        (exactly 'view': the masked pages hide Copy JSON)."""
+        user = getattr(g, "user", None) or {}
+        if user.get("role") in NO_COPY_ROLES:
+            return True
+        try:
+            import external_access
+            return external_access.is_external(user.get("perms"))
+        except ImportError:
             return False
 
     prune_now()
@@ -529,16 +629,24 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         # a limit per person: a flood would fill the disk and the audit log, and could make lines "common" so that a trace
         # leaves them out (external review, 2026-11-19); the page copies nothing when it is refused (fail closed)
-        if over(copied, u, COPY_PER_MINUTE, 60):
-            return jsonify(error=f"At most {COPY_PER_MINUTE} copies a minute: wait a moment, or download the list instead."), 429
-        prune_daily()
         b = reqjson.body()
         kind = str(b.get("kind") or "text")
         if kind not in KINDS:
             kind = "text"
+        if kind not in SECRET_KINDS and no_copy_button():
+            return jsonify(error="Your pages have no copy buttons, so nothing is copied here."), 403
+        if over(copied, u, COPY_PER_MINUTE, 60):
+            return jsonify(error=f"At most {COPY_PER_MINUTE} copies a minute: wait a moment, or download the list instead."), 429
+        text = b.get("text")
+        size = len(text) if isinstance(text, str) and kind not in SECRET_KINDS else 0
+        if size > TEXT_MAX:
+            return jsonify(error=f"Too much to copy at once (more than {TEXT_MAX:,} characters): download it instead."), 413
+        why = over_day(u, size)
+        if why:
+            return jsonify(error=why), 429
+        prune_daily()
         what = re.sub(r"[\x00-\x1f]", " ", str(b.get("what") or KINDS[kind]))[:160]
         page = re.sub(r"[\x00-\x1f]", " ", str(b.get("page") or ""))[:60]
-        text = b.get("text")
         entry = {"id": _hid(), "t": round(time.time(), 3), "user": u, "kind": "copy", "what": what, "page": page}
         if kind in SECRET_KINDS:
             detail = f"{what} · not fingerprinted (a secret)"
@@ -546,17 +654,18 @@ def install(app, ctx):
         else:
             if not isinstance(text, str) or not text.strip():
                 return jsonify(error="Nothing to copy."), 400
-            if len(text) > TEXT_MAX:
-                return jsonify(error="Too much to copy at once: download it instead."), 413
-            s = sealer.seal_text(text)
+            s = sealer.seal_text(text, fine_max=COPY_SEAL_CHARS)
             entry.update(whole=s["whole"], lines=s["lines"], addresses=s["addresses"], items=s["items"])
+            if s.get("rest"):
+                entry.update(rest=s["rest"], cut=True)
             try:
-                sealer.write(entry)
+                sealer.write(entry, items_max=COPY_ITEMS_MAX)
             except OSError:
                 return jsonify(error="The copy could not be recorded, so nothing was copied."), 503
             sid = entry["id"]
             detail = f"{s['lines']:,} line{'s' if s['lines'] != 1 else ''}, {s['addresses']:,} address{'es' if s['addresses'] != 1 else ''}" \
-                     + (f" · {page}" if page else "") + f" · seal {sid}"
+                     + (f" · lines and addresses of its first {COPY_SEAL_CHARS:,} characters, the rest as one fingerprint"
+                        if s.get("rest") else "") + (f" · {page}" if page else "") + f" · seal {sid}"
         audit.add("copied", user=u, target=what, detail=detail)
         return jsonify(ok=True, id=sid)
 

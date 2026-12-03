@@ -43,6 +43,42 @@ the others with the reason. When you edit `.env` by hand, follow the same rules.
 
 New report types that Shadowserver starts sending are picked up by themselves within about 15 seconds.
 
+**MongoDB on another computer.** `MONGO_TLS`, `MONGO_TLS_CA_FILE`, `MONGO_TLS_CERT_KEY_FILE` and
+`MONGO_ALLOW_PLAINTEXT` are read from `.env` only: the Configuration page, Settings → Workers and the pipeline's
+settings cannot set them. The rules, checked at installation, before every update, on every pipeline run and once a
+day:
+
+- The server's certificate must verify against `MONGO_TLS_CA_FILE`, name `MONGO_HOST` in its subjectAltName (an IP
+  entry for an address, a DNS entry for a name) and be within its dates. Its key should be RSA 2048 bits or more, EC
+  P-256 or stronger (P-384, P-521), Ed25519 or Ed448; RSA under 2048 bits, EC P-192 or P-224, and DSA are weak.
+- `MONGO_TLS_CA_FILE` holds one or more PEM certificates and no private key (it is public). If it holds a key anyway,
+  Looking Glass warns every day and the services read a copy holding only the certificates, which
+  `deploy/service_unit.py install --all` writes as root to `/etc/looking-glass-ca/mongo_ca.pem`. A change to the
+  original file is reported but not copied until you run `install --all` again; `uninstall.sh` removes the copy.
+- `MONGO_TLS_CERT_KEY_FILE`, only when MongoDB requires client certificates: one PEM file with this computer's client
+  certificate and its own private key, without a passphrase, mode 600, owned by the user the service runs as;
+  otherwise it is not used.
+- `MONGO_ALLOW_PLAINTEXT=1` is recorded in the audit log and warned about in the bell every day.
+
+What stops and what warns, message by message: [TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate).
+How to make the certificate: [INSTALLATION.md](INSTALLATION.md#mongodb-on-another-computer-the-certificate).
+
+## The report feed
+
+Once a day, after 06:30 GMT, Looking Glass reads the report feed (the list of Shadowserver report types and what each
+report page says) and its signature. The feed is signed; the public key that checks it is in the code
+(`platform/report_map.py`), so it changes only with a release.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `REPORT_MAP_FEED_URL` | the repository's `feed` branch | where the feed is read from (`report_feed.json`); the signature is read from the same address with `.sig` added. Only `https://` addresses are used. Changing the address never changes which key is trusted |
+| `REPORT_MAP_FETCH` | `1` | `0`: no outside access; the copy shipped with the release is used |
+
+Every release ships a copy of the feed (`platform/data/report_feed.json`, its SHA-256 in the code). It is used at
+first start and whenever no newer feed can be taken, also without a network. OpenSSH 8.1 or later is needed
+(`ssh-keygen` checks the signature); the guided installer checks this. When a feed is refused:
+[TROUBLESHOOTING.md, The report feed](TROUBLESHOOTING.md#the-report-feed).
+
 ## Map and look-ups
 
 | Setting | Default | Meaning |
@@ -85,10 +121,20 @@ of …"), then replays the whole day from 00:00 to 24:00. Details: [TECHNICAL_RE
 | `INVITE_HOURS` | `72` | how long a sign-up link from Add a person works (1 to 720 hours); it works once either way |
 | `SESSION_IDLE_MINUTES` | `60` | a normal session ends after this many minutes without use |
 | `SESSION_MAX_HOURS` | `12` | and after this many hours in any case. "Stay signed in" sessions last up to 5 days (fixed) |
+| `DBSC` | `on` | device-bound sessions: `on` offers them to browsers that support them (Chrome on Windows with a TPM); `off` never does, and sessions already bound become ordinary ones at the next start. Other browsers are not affected either way. A device-bound session is served only with its fresh bound cookie, from the address it was bound at, on every page and API except the two device-binding routes and sign-out |
+| `DBSC_REQUIRE_ROLES` | (empty) | roles that may only use a device-bound session, for example `admin`. Empty: none. Those accounts then cannot be used from phones or computers without a TPM |
+| `DBSC_BOUND_MINUTES` | `10` | how long the bound cookie of a device-bound session lasts before the browser renews it with its key (5 to 30) |
 | `TRUST_PROXY` | `0` | `1` when a reverse proxy on the same computer does HTTPS (Caddy, nginx): the client address and https come from its headers. The proxy must send `X-Forwarded-For`; direct requests without it are refused (except `/healthz`) |
 | `ALLOW_INSECURE_REMOTE_LOGIN` | `0` | `1` lets other computers sign in over plain HTTP. Only in a closed lab: passwords cross the network readable |
 | `PUBLIC_DEMO` | `0` | `1` masks everything for everyone (public screens): no IP addresses, network names or host names |
 | `CSP_REPORT_ONLY` | `0` | diagnostics: `1` makes the browser report, not block, what the Content-Security-Policy forbids |
+| `LOGIN_ACCOUNT_FAILS`, `LOGIN_ACCOUNT_LOCK_MIN` | `5`, `15` | wrong tries for one account from one address before it is locked (3 to 20), and for how many minutes (5 to 240) |
+| `LOGIN_ADDRESS_FAILS`, `LOGIN_ADDRESS_WINDOW_MIN` | `20`, `60` | failures from one address within the window (minutes, 15 to 1440) before the whole address is locked (10 to 500). Raise it when many people sign in from one public address (an office, a partner behind one gateway) |
+| `LOGIN_CODE_FAILS`, `LOGIN_CODE_WINDOW_MIN` | `10`, `60` | wrong authenticator codes for one account, from every address together, within the window (minutes, 15 to 1440) before that account's authenticator step is locked (5 to 50). The password reset page counts its own codes the same way, apart |
+
+The sign-in locks are kept across restarts (`data/login_counters.json`); administrators see and can lift them on
+Admin → Locked sign-ins. The bounds keep guessing slow: a value outside them is taken as the nearest bound. Settings → Configuration
+shows these with the `.env` line to change.
 
 What each protection does: [../docs/SECURITY.md](SECURITY.md).
 
@@ -128,6 +174,7 @@ by `PLATFORM_DIR` in the pipeline's `.env`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `PIPELINE_DIR` | empty | the pipeline's folder, when it is not beside the platform. On another computer: leave empty, its settings stay in its own `.env` |
+| `PLATFORM_DIR` (pipeline `.env`) | empty | the platform's folder, for the pipeline. Empty: the platform's folder beside the pipeline (above). Set it when the platform is elsewhere, or to name it explicitly |
 | `SHADOWSERVER_API_URL` | `https://transform.shadowserver.org/api2/` | Shadowserver's report API, used to check an API key before it is saved. Must start with `https://`; a redirect away from https is refused |
 
 The pipeline's sender check is set in the pipeline's `.env` (or Settings → Workers): `MAIL_AUTH` = `log` (record each
@@ -186,7 +233,8 @@ Nothing to set in `.env`. The quarterly purge is off until an administrator turn
 their own password; kept in `data/quarterly/purge_confirmed.json`). The timing is fixed on purpose, so no one (an
 administrator, a stolen session, a changed `.env`) can make the raw rows go sooner: once the purge is on, 15 working
 days (Monday to Friday) after a quarter ends, it runs on the next working day and deletes the raw report rows older
-than 31 days. Public holidays are not counted. The quarterly report
+than 31 days, once a person has also confirmed that quarter on the server (`./confirm_purge.sh <quarter>` in the
+database folder, on the pipeline's account). Public holidays are not counted. The quarterly report
 uses `EXCLUDE_COLLECTIONS` like the platforms, and finds the pipeline by `PIPELINE_DIR` like Settings → Workers.
 How it works and what to do when a report is NOT VALID: [OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
 
@@ -228,6 +276,9 @@ Set these to what your own audits and laws require; the defaults suit a yearly I
 | `FINDING_GRACE_DAYS` | `7` | a finding is never closed this way sooner than this many days after it was opened (a review of older records) |
 | `DATA_ACCESS_LOG` | `1` | `0` stops logging views of host-level data (one host's activity, host lists, record details, analyses) in the audit log; downloads (host lists, drill-down lists, reports) are always logged. Off, CIS safeguard 3.14 shows as "related", not backed |
 | `COPY_SEAL_KEY` | empty | the secret key that seals every copy and download (keyed fingerprints, for Trace a leak). Empty: Looking Glass makes one at the first start in `data/copy_seal.key` (owner-only) and uses it. Keep the key with your backups: seals made with a lost key can no longer be traced. Never shown anywhere |
+| `COPY_TEXT_MAX` | `2000000` | the most characters one copy with a copy button may carry; more: download it instead |
+| `COPY_SEAL_CHARS`, `COPY_ITEMS_MAX` | `200000`, `20000` | of one copy, this many first characters are fingerprinted line by line and address by address (the rest as one), and at most this many lines and addresses |
+| `COPY_PER_DAY`, `COPY_CHARS_PER_DAY` | `2000`, `50000000` | per person and 24 hours: the most copies, and the most characters copied in all |
 | `SMALL_TRACE_ALERT` | `20` | Trace a leak searches of at most 3 lines each that one person may run within 24 hours before the administrators get an alert in the bell (and again at every further this many); at least 2. Only the person and the times are kept (`data/trace_watch.json`) |
 | `AUDIT_REVIEW_DAYS` | `7` | control check LG-13 (NIST AU-6): the review interval the check names (integrity check or evidence export). 7 is CIS's figure (weekly, safeguard 8.11); above it, 8.11 shows as "related", not backed |
 
@@ -239,7 +290,7 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 |---|---|---|
 | `REF_SECRET` | random at each start | secret for the short host references shown instead of addresses when masked. Set a long random value (`openssl rand -hex 32`) to keep references the same across restarts |
 | `DAY_RELOAD_SECONDS` | `600` | how often a loaded day is checked against MongoDB; it is kept, with every answer worked out from it, while the database holds the same rows |
-| `DAY_MAX_AGE_SECONDS` | `3600` | a loaded day is read again in full at least this often, even with the same rows |
+| `DAY_MAX_AGE_SECONDS` | `3600` | a loaded day is read again in full at least this often, even with the same rows. A day without events (its report not in yet) is checked every minute and loaded as soon as MongoDB holds rows for it; while the counts stay the same it is not loaded again |
 | `SETTLE_MAX_SECONDS` | `120` | new rows are loaded once their counts stop changing (two checks in a row), or at least this often while a pipeline run keeps adding them; only the reports that changed are read again |
 | `COUNT_EVERY_SECONDS` | `600` | with the pipeline's marks (`lg_load_stamps`), the 15-second check counts every report's rows only when a mark moved, or at least this often |
 | `MGMT_PAST_RECORDS` | `3000000` | records of past days the Executive portal keeps in memory for its 7-day baselines (roughly 200 to 300 MB per million); above it, older days are loaded from MongoDB when needed |
@@ -251,23 +302,49 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 | `ANALYST_DAY_KEEP_S` | `300` | seconds such a day is kept (30 to 3600) |
 | `NAME_LEVELS_DELAY_S` | `120` | seconds after a start before every report's records are read once (only their infection, issues, tags and severity, in batches with pauses) to learn each name's criticality for the PDFs' References section and every name for the severity map; it runs once per installation (`data/name_levels.done` marks it done), the day loads keep it current after that; `0` = never |
 | `ANALYST_WARM_DELAY_S` | `30` | seconds after a start before the device counts of every open finding's analyst code are worked out in the background (both viewer levels, kept apart), so the Findings page does not wait for them; `0` = never ahead |
-| `BEACON_KEEP_MAX` | `200000` | decoded beacon answers (format, operator, version, OS family only) kept in `data/beacon_summaries.json` so a restart does not decode the day's request lines again; about 170 bytes each in memory. Raise it for a country with many check-ins a day |
+| `BEACON_KEEP_MAX` | `200000` | decoded beacon answers (format, operator, version, OS family only) kept in `data/beacon_summaries.json` so a restart does not decode the day's request lines again; about 220 bytes each in memory. Past it the answers asked for longest ago are let go (decoded again when their request line turns up). Raise it for a country with many check-ins a day |
+| `BEACON_KEEP_DAYS` | `120` | days a kept beacon answer stays without being asked for; after that it is let go, in memory and in the file (its request line is in no day the platform still reads). At least `1` |
 | `SLOW_REQUEST_S` | `2` | a request taking longer than this many seconds is listed in Settings → Task monitor |
-
-Every setting in this table except `REF_SECRET`, `HSTS_*`, `BACKUP_PUBLIC_KEY` and `FALLBACK_SCAN`, and also
-`REPLAY_OFFSET_HOURS`, `REPORT_SETTLE_SECONDS`, `MAX_EVENTS_PER_POLL`, `EXEC_BASELINE_*`, `SPIKE_*`, `FINDING_*` and
-`PIPELINE_STALE_HOURS`, can be changed on **Settings → Configuration** too (the page allows at least 1 for the
-`HEAVY_*` limits: "no limit" is set in `.env` only).
+| `COMBO_HELD_MAX` | `100000` | combination codes counted on a page but not recorded, kept in memory so the same combination gets the same code; past it the oldest are let go (given again, a combination gets the same code, as after a restart). A code of its own (two combinations on one code's hash) is kept longest, and let go only when such codes alone pass the cap. A code let go was never recorded, so looking it up says the code is unknown, as before. Recorded codes are not affected |
+| `COPY_LIMIT_PEOPLE_MAX` | `10000` | people the copy and Trace a leak limits (copies a minute and a day, traces a minute and a day) keep count of at once; people with no copy or trace in the last day are let go anyway. Past it the people whose last copy or trace is oldest are let go first, so their counts start again. Only signed-in accounts are counted: set it above the number of accounts that copy or trace in one day. At least `100` |
+| `AUDIT_CACHE_ARCHIVES` | `60` | archived audit files kept read in memory (the newest ones); an older archive is read from its file again when needed. `0` keeps none |
+| `GEO_CACHE_MAX` | `200000` | places (country, region, city) kept in memory and in `data/geocache.json`; past it the places looked up longest ago are let go and looked up again when they turn up |
+| `FINDING_WATCH_KEEP` | `20000` | findings whose reported days and repeats are kept worked out in memory; past it the oldest results are let go and worked out again when asked |
+| `TASK_MONITOR_USERS_MAX` | `5000` | accounts Settings → Task monitor counts at once; accounts with nothing in the last 15 minutes are let go anyway |
+| `CACHE_TTL_S` | `180` | a few heavy read-only answers (Definitions lists, Intel summary and leads, ATT&CK) are kept this many seconds and worked out one at a time; any change starts afresh. `0` = off. Settings → Task monitor keeps its own choice, which wins |
+| `BEACON_DECODE_REQUEST_BUDGET` | `1` | seconds of beacon decoding one page request may spend on request lines not decoded before (0.05 to 5). Once spent, the rest wait for a later look, and the page says "decoding skipped (busy)" |
+| `BEACON_DECODE_INDEX_BUDGET` | `30` | seconds of decoding one count of the day's request lines may spend (Intel gathered, the beacon labels; 1 to 300) |
+| `LOOKUP_JOBS_PER_USER`, `LOOKUP_JOBS_TOTAL` | `20`, `500` | look-up jobs kept in memory, per person and for everyone together; the oldest finished go first |
+| `CVE_CACHE_MAX_ENTRIES`, `CVE_CACHE_MAX_BYTES` | `50000`, `200000000` | the CVE cache (`data/cve_cache.json`): the most records per source, and its largest size in bytes; the oldest go first |
+| `QUARTERLY_PDF_MAX_PAGES` | `600` | the most pages one quarterly PDF may have; a report that would need more is not made and says so |
+| `EXEC_BASELINE_MAX` | `5000` | the most day summaries the Executive portal's baselines keep (in `data/mgmt_baseline.json`; the newest kept, none older than 30 days) |
+| `SPIKE_COMPLETE_SHARE` | `0.8` | a day still arriving is not compared for the spike notice while it holds fewer than this share of the reports the day before had |
 | `HSTS_MAX_AGE` | `31536000` | Strict-Transport-Security on answers over HTTPS, in seconds (`0` tells browsers to forget it); `HSTS_INCLUDE_SUBDOMAINS=1`, `HSTS_PRELOAD=1` only when every name under the domain is on HTTPS for good |
 | `BACKUP_PUBLIC_KEY` | `data/backup_public_key` | the public key backups are encrypted to (an age recipient or a GnuPG public key; [OPERATIONS.md](OPERATIONS.md#backups)) |
 | `FALLBACK_SCAN` | `0` | `1` loads reports without a `filename` index by `extracted_date`, which has no index: **every row of the report is read** for each day. Leave it off; create the `filename` index instead ([OPERATIONS.md](OPERATIONS.md)) |
+| `LG_PORT` | the port you selected | the port the service listens on (`<your port>` in these guides). Set by the installer's **Port** question or `deploy/install.sh --port`; the security self-test reads it. The test suite runs only on a test system and refuses 5000 and 5001 on a machine not marked as one ([OPERATIONS.md, Two switches for the test suite](OPERATIONS.md#two-switches-for-the-test-suite)) |
+| `LG_CITY_GUARD_MAX` | `2000` | a test-system setting, read only by `tests/check_field_classes.py`: the most distinct values a city field (`src_city`, `city`, `dst_city`) may hold before the data check flags it as not place-shaped. Raise it for a constituency with very many towns. A serving installation does not read it |
+| `PORT` | the port you choose | port for `python app.py` (development only) |
+
+**Which of these Settings → Configuration can change.** The tuning settings: `REPLAY_OFFSET_HOURS`,
+`REPORT_SETTLE_SECONDS`, `MAX_EVENTS_PER_POLL`, `DAY_RELOAD_SECONDS`, `DAY_MAX_AGE_SECONDS`, `SETTLE_MAX_SECONDS`,
+`COUNT_EVERY_SECONDS`, `REGISTRY_REFRESH_SECONDS`, `BEACON_KEEP_MAX`, `ANALYST_DAY_KEEP`, `ANALYST_DAY_KEEP_S`,
+`NAME_LEVELS_DELAY_S`, `ANALYST_WARM_DELAY_S`, `MGMT_PAST_RECORDS`, `EXEC_BASELINE_WORKERS`, `EXEC_BASELINE_QUEUE`,
+`HEAVY_*`, `SLOW_REQUEST_S`, `FINDING_ACT_DAYS`, `FINDING_GRACE_DAYS`, `SPIKE_RATIO`, `SPIKE_MIN_EVENTS`,
+`SPIKE_CACHE_SECONDS` and `PIPELINE_STALE_HOURS` (the page allows at least 1 for the `HEAVY_*` limits: "no limit" is
+set in `.env` only). `HSTS_*`, `FALLBACK_SCAN` and `LG_PORT` are shown there with the `.env` line to change. Every other
+setting in this table is set in `.env` only.
+
+**Switches of the checks.** The suite's own switches (for example a folder of its own for a key it makes) are read
+only by the checks; a serving installation ignores them, and they are not settings. `LG_STEPUP_TESTS_OFF` is no longer
+read at all: an older `.env` line with it does nothing and can be deleted. Every setting that loosens a check is
+listed, with what it loosens, who can set it and its guard, in one place: `tests/check_loosening_switches.py`; a new
+setting of that kind fails the checks until it is listed there.
 
 **Memory.** Up to four days are held per platform (the day before, the replay day, the next, and the target). A full
 reload builds the new copy beside the old one, so memory briefly rises by about one day's size; reloading only the
 reports that changed keeps that small. Roughly 1 GB of web-service memory per million records held, plus the Executive
 portal's past records above.
-| `LG_PORT` | the port you selected | the port the service listens on (`<your port>` in these guides). Set by the installer's **Port** question or `deploy/install.sh --port`; the checks read it |
-| `PORT` | the port you choose | port for `python app.py` (development only) |
 
 ## Files in `data/`
 
@@ -313,3 +390,19 @@ Created and kept by the service; private to its user and never committed:
 Shipped with the code (curated reference data, replaced by updates): `infections.json` (what each infection is and
 what to do about it, with evidence), `issues.json` (the services issues that are not CVEs) and `service_reports.json`
 (plain-language definitions of every Shadowserver report).
+
+### AS numbers only: the address ranges of your networks
+
+When the Constituency lists AS numbers and no address ranges, Settings, Constituency (administrators, the settings
+permission) shows, per AS number, the ranges it announces (read only, from the address ranges table carried in the
+signed daily report feed), and a field "Add a range we use that isn't announced". A range must be at least /8 (IPv4)
+or /19 (IPv6). Adding or removing one is a Settings change: it asks you to confirm who you are again, and it is
+written to the audit log with who, when and a short fingerprint of the range (shown next to each added range on the
+card, so you can match an audit line to it), not the range itself. The added ranges are kept on the server in
+`data/asn_ranges_added.json` and are not sent anywhere.
+
+In this release numbers and status codes in report text (a bare decimal such as 3221225985, a code such as
+0xC0000201) are shown as they are in every mode, AS numbers only included, so these ranges do not change what is
+masked ([SECURITY.md, Numbers in report text](SECURITY.md#numbers-in-report-text)). Settings no longer shows a note
+about them. When the Constituency lists address ranges, those ranges decide what belongs to the constituency, as
+before.

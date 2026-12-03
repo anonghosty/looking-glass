@@ -12,7 +12,7 @@ Management sends a decided finding to an advisor (findings.py: status "With the 
    a light markup, **bold**, "- " bullets, "1. " numbers, kept as text and drawn in the PDF);
 4. generates the report: the advisory's pages (organisation name and logo from Settings, organisation.py; the
    organisation's affected IP addresses, CVEs, issues and categories, only what holds something; the reports with
-   their impact flags, data/report_impact.json; the Description with "See Technical Details for the definitions of the
+   their impact flags, reference/report_impact.json; the Description with "See Technical Details for the definitions of the
    highlighted …"; the Recommended Actions; "See below for further insight into the activity"), then the analyst's
    report on that organisation's devices only, unchanged, with its definitions under Technical Details, then
    Shadowserver Report References (advisory_pdf.py). Each generated report is kept and listed with its download;
@@ -36,11 +36,14 @@ import time
 from flask import Response, g, jsonify, render_template, request
 
 import advisory_attack
+import data_access              # names_masked: addresses, e-mail and host names in audit details as fingerprints
 import finding_rules
 import issue_tags
+import reqjson
 import tlp
 from organisation import BRANDS, LOOKS      # the advisory PDF's looks and page names (the advisor chooses per advisory)
 import filesig  # noqa: E402
+import reference_data  # noqa: E402  (the shipped reference files: platform/reference/)
 
 SCHEMA, VERSION = "looking-glass/advisory", 2
 MAX_TEXT, MAX_SUBJECT, MAX_RECIPIENTS, MAX_RECIPIENT = 6000, 200, 30, 120
@@ -58,6 +61,16 @@ def _now():
 
 def _day(t):
     return time.strftime("%Y-%m-%d", time.gmtime(t)) if t else ""
+
+
+def finding_text(x, text):
+    """A finding's free text (its title) as this viewer gets it: as typed for viewers who see hosts and for the advisor
+    (findings.masked_mode "plain", as before this update: the maintainer, 2026-12-02), else masked by the rules or
+    hidden (findings.staff_text, the rule of findings.shown), the finding's own name and network kept."""
+    import findings as _findings
+    if _findings.viewer_sees_hosts():
+        return text
+    return _findings.staff_text(text, [x.get("name") or "", x.get("network") or ""], mode=_findings.masked_mode())
 
 
 STATUS_LABEL = {"draft": "Draft", "drafted": "Drafted", "sent": "Sent"}    # being written · ready to go out · sent
@@ -186,11 +199,10 @@ class Store:
                     raise Changed()
                 adv["rev"] = int(adv.get("rev") or 0) + 1
             path = os.path.join(self.dir, f"{adv['ref']}.json")
-            tmp = path + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(adv, fh, indent=1, ensure_ascii=False)
-            os.replace(tmp, path)
+            # the text is made in full before anything is written (findings.write_json): text that cannot be
+            # encoded leaves the stored advisory as it was
+            import findings as _findings
+            _findings.write_json(path, adv)
             return adv
 
     def file_path(self, ref, n):
@@ -233,7 +245,7 @@ class Impact:
         self._c = {}
 
     def _json(self, name):
-        p = os.path.join(self.base, "data", name)
+        p = reference_data.path(self.base, name)          # shipped with the code (platform/reference/), never data/
         try:
             m = filesig.sig(p)
         except OSError:
@@ -279,7 +291,7 @@ class Impact:
         return ((self._json("report_impact.json").get("flags") or {}).get(name)) or None
 
     def summary(self, reps, title_of=lambda k: k):
-        """(reports, impact) for {report key: (entry, note)}: each report with its impact flags, and the impact list —
+        """(reports, impact) for {report key: (entry, note)}: each report with its impact flags, and the impact list:
         every flag once, the most severe first, with the reports that carry it. One rule for the advisory and the
         analysts' combination / analyst code PDF (the user, 2026-11-19)."""
         reports, by_flag = [], collections.OrderedDict()
@@ -423,7 +435,7 @@ def install(app, ctx):
         key = tuple(sorted(days_of))
         if key not in memo:
             # the days in memory only: opening an advisory never loads a day, nor sends its places to the map geocoder
-            # (lg-test, 2026-11-18: "nothing left the server" caught api.mapbox.com)
+            # (a test system, 2026-11-18: "nothing left the server" caught api.mapbox.com)
             memo[key] = book.device_flags(k["entry"].get("section"), days_of, k.get("report_day"), k.get("flags"), load=False)
         return memo[key]
 
@@ -595,7 +607,9 @@ def install(app, ctx):
         return ctx["org"].get()["name"] or "Looking Glass"
 
     def data_title(x, auto):
-        name = auto["entry_name"] or x["title"]
+        # the finding's title is staff-written: as the viewer gets it (finding_text), also in the file names built
+        # from it (the advisor: as typed)
+        name = auto["entry_name"] or finding_text(x, x["title"])
         if name and not CVE_RX.fullmatch(name):
             name = ctx["title_of"](name) or name
         return f"{name} across reports" if auto["across"] else name
@@ -603,8 +617,33 @@ def install(app, ctx):
     def file_base(x, auto, network):
         return "_".join([slug(org(), 40), slug(network or "All-networks", 50), slug(data_title(x, auto), 60), time.strftime("%Y%m%d", time.gmtime())])
 
+    # an advisory's own words (staff-written): what the JSON answers give a viewer who does not see hosts
+    ADV_TEXT = (("subject", "subject"), ("description", "description"), ("recommended_actions", "actions"))
+
+    def served(v, x, auto=None):
+        """The advisory view v as a JSON answer gives it: as written for viewers who see hosts and for the advisor
+        (findings.masked_mode "plain", as before this update: the maintainer, 2026-12-02); otherwise its subject,
+        description and recommended actions through findings.staff_text (masked by the rules, or hidden), the finding's
+        name and network kept. The PDF for the organisation is made from the stored text, never from this."""
+        import findings as _findings
+        if _findings.viewer_sees_hosts():
+            return v
+        mode = _findings.masked_mode()
+        if mode == "plain":
+            return v
+        keep = [x.get("name") or "", x.get("network") or ""]
+        return dict(v, **{k: _findings.staff_text(v.get(k) or "", keep, mode=mode) for k, _ in ADV_TEXT})
+
+    def unchanged_or(new, stored, x, norm):
+        """The advisor's text to save: the stored text when the page sent back exactly what it was given (the masked
+        form of the stored text, norm: how the field is tidied when saved), so opening and saving an advisory never
+        replaces its text with the masked one."""
+        if stored and new == norm(served({"subject": stored}, x)["subject"]):
+            return stored
+        return new
+
     def blank(x, user, network):
-        return {"finding": x["id"], "network": network, "ref": None, "subject": x["title"], "description": "", "actions": "",
+        return {"finding": x["id"], "network": network, "ref": None, "subject": finding_text(x, x["title"]), "description": "", "actions": "",
                 "recipients": [network] if network else [], "tlp": tlp.DEFAULT, "status": "draft", "created": _now(), "updated": _now(), "by": user,
                 "sends": [], "reports": [], "source": (x.get("review") or {}).get("source") or ((x.get("codes") or [None])[0]),
                 "decision": (x.get("review") or {}).get("decision") or "", "history": [{"at": _now(), "user": user, "what": "created"}],
@@ -637,7 +676,7 @@ def install(app, ctx):
                "tlp": lv["key"], "tlp_short": lv["short"], "tlp_text": lv["text"],
                "network": adv.get("network", ALL), "status": adv["status"], "status_label": STATUS_LABEL.get(adv["status"], adv["status"]),
                "created": _day(adv["created"]), "updated": _day(adv["updated"]), "by": name_of(adv["by"]),
-               "finding": f"#{x['id']}", "finding_title": x["title"], "source_code": adv.get("source") or "",
+               "finding": f"#{x['id']}", "finding_title": finding_text(x, x["title"]), "source_code": adv.get("source") or "",
                "decision": {"both": "The researcher's view and the analyst's across-report views",
                             "researcher": "The researcher's view",
                             "analyst": "The analyst's view: the devices behind what the analyst drilled down to"}.get(adv.get("decision"), ""),
@@ -813,14 +852,16 @@ def install(app, ctx):
             if dec and first and first >= dec:
                 lead.append((first - dec) / 86400)
         row = lambda a: {"ref": a["ref"], "finding": f"#{a['finding']}", "fid": a["finding"], "network": a.get("network", ALL) or "All networks",
-                         "subject": a["subject"], "tlp": a.get("tlp") or tlp.DEFAULT, "status": a["status"], "status_label": STATUS_LABEL.get(a["status"], a["status"]),
+                         "subject": served({"subject": a["subject"], "network": a.get("network", ALL)},
+                                           F.get(a["finding"]) or {})["subject"],
+                         "tlp": a.get("tlp") or tlp.DEFAULT, "status": a["status"], "status_label": STATUS_LABEL.get(a["status"], a["status"]),
                          "updated": _day(a["updated"]), "by": name_of(a["by"]), "recipients": a.get("recipients") or [],
                          "reports": len(a.get("reports") or []), "sent": _day(max((s["at"] for s in a.get("sends") or []), default=0))}
 
         def fin(x):
             nets = networks_of(x) if x["status"] == "advisor" else []
             done = {a.get("network", ALL) for a in by_f.get(x["id"], []) if a["status"] == "sent"}
-            return {"fid": x["id"], "number": f"#{x['id']}", "title": x["title"], "status_label": F.shown(x)["status_label"],
+            return {"fid": x["id"], "number": f"#{x['id']}", "title": finding_text(x, x["title"]), "status_label": F.shown(x)["status_label"],
                     "since": _day(x["history"][-1]["at"]), "assignee": name_of(x["assignee"]) if x.get("assignee") else "",
                     "networks": len(nets), "sent_networks": len(done & {p["network"] for p in nets}) if nets else len(done),
                     "drafts": sum(1 for a in by_f.get(x["id"], []) if a["status"] == "draft"),
@@ -888,7 +929,7 @@ def install(app, ctx):
             return jsonify(error="That network is not in this finding."), 404
         adv = store.of(x["id"], network) or blank(x, me()[0], network)
         auto = auto_of(x, network)
-        return jsonify(advisory=view(adv, x, auto, with_devices=True), saved=bool(adv.get("ref")), has_report=kept(x),
+        return jsonify(advisory=served(view(adv, x, auto, with_devices=True), x), saved=bool(adv.get("ref")), has_report=kept(x),
                        file_base=file_base(x, auto, network), devices_total=len(auto["devices"]))
 
     @app.route("/api/advisory/<fid>/net", methods=["POST"])
@@ -899,7 +940,7 @@ def install(app, ctx):
         x, bad = open_finding(fid, write=True)
         if bad:
             return bad
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         network = network_arg(x, b.get("network"))
         if network is None:
             return jsonify(error="Choose the organisation (network) the advisory goes to."), 400
@@ -928,8 +969,14 @@ def install(app, ctx):
         if not level:
             return jsonify(error="Choose a TLP level: TLP:RED, TLP:AMBER+STRICT, TLP:AMBER, TLP:GREEN or TLP:CLEAR."), 400
         heading = re.sub(r"\s+", " ", str(b.get("heading") or "")).strip()[:MAX_SUBJECT]
-        adv.update(heading=heading, tlp=level["key"], subject=subject, description=str(b.get("description") or "").replace("\r", "").strip()[:MAX_TEXT],
-                   actions=str(b.get("actions") or "").replace("\r", "").strip()[:MAX_TEXT], recipients=rec, updated=_now())
+        tidy_subject = lambda s: re.sub(r"\s+", " ", str(s or "")).strip()[:MAX_SUBJECT]       # noqa: E731
+        tidy_text = lambda s: str(s or "").replace("\r", "").strip()[:MAX_TEXT]               # noqa: E731
+        # text the page got masked and sent back unchanged keeps the stored text (unchanged_or)
+        subject = unchanged_or(subject, adv.get("subject"), x, tidy_subject)
+        description = unchanged_or(tidy_text(b.get("description")), adv.get("description"), x, tidy_text)
+        actions = unchanged_or(tidy_text(b.get("actions")), adv.get("actions"), x, tidy_text)
+        adv.update(heading=heading, tlp=level["key"], subject=subject, description=description,
+                   actions=actions, recipients=rec, updated=_now())
         if "insights" in b:                          # Add insights: the analysis pages after the advisory, or not
             was = insights_of(adv)
             adv["insights"] = bool(b.get("insights"))
@@ -960,8 +1007,9 @@ def install(app, ctx):
             adv = store.save(adv, create=create)
         except Changed:
             return jsonify(error=CHANGED), 409
-        ctx["audit"].add("advisory_saved", user=user, target=adv["ref"], detail=f"finding #{x['id']} · {network or 'all networks'}")
-        return jsonify(ok=True, advisory=view(adv, x, with_devices=True), saved=True)
+        ctx["audit"].add("advisory_saved", user=user, target=adv["ref"],
+                         detail=data_access.names_masked(f"finding #{x['id']} · {network or 'all networks'}"))
+        return jsonify(ok=True, advisory=served(view(adv, x, with_devices=True), x), saved=True)
 
     def build(x, adv, network, as_pdf_only=False, preview=False):
         """(file name, bytes, pdf name, pdf bytes) of the organisation's report; (None, error). preview: the advisor's
@@ -981,6 +1029,10 @@ def install(app, ctx):
     def _build(x, adv, network, as_pdf_only=False, preview=False):
         auto = auto_of(x, network)
         v = view(adv, x, auto)
+        if preview:
+            # the preview is read in the browser: the advisory's own words as this viewer gets them (served); the
+            # generated report, the file that goes to the organisation, is made from the stored text
+            v = served(v, x, auto)
         has_report = kept(x)
         a = pdf_input(v, auto, has_report)
         if preview:
@@ -1019,7 +1071,7 @@ def install(app, ctx):
         return (None, None, f"{base}.pdf", pbytes), ""
 
     def export_of(adv, x):
-        v = view(adv, x)
+        v = served(view(adv, x), x)          # the advisory's own words as this viewer gets them (served)
         return {"schema": SCHEMA, "version": VERSION, "reference": v["ref"], "exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "tlp": {"level": v["tlp"], "meaning": v["tlp_text"], "standard": "TLP 2.0 (FIRST)", "url": tlp.URL},
                 **{k: v[k] for k in ("organisation", "title", "subject", "network", "data_title", "status", "created", "updated", "by",
@@ -1059,7 +1111,7 @@ def install(app, ctx):
         x, bad = open_finding(fid, write=True)
         if bad:
             return bad
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         network = network_arg(x, b.get("network"))
         if network is None:
             return jsonify(error="Choose the organisation (network) the advisory goes to."), 400
@@ -1113,8 +1165,9 @@ def install(app, ctx):
         for r in old:
             if r["n"] not in sent_files:
                 store.drop_file(adv["ref"], r["n"])
-        ctx["audit"].add("advisory_report", user=user, target=adv["ref"], detail=f"{network or 'all networks'} · {name}")
-        return jsonify(ok=True, advisory=view(adv, x, with_devices=True), file={"n": n, "name": name})
+        ctx["audit"].add("advisory_report", user=user, target=adv["ref"],
+                         detail=data_access.names_masked(f"{network or 'all networks'} · {name}"))
+        return jsonify(ok=True, advisory=served(view(adv, x, with_devices=True), x), file={"n": n, "name": name})
 
     @app.route("/advisory/<fid>/file/<ref>/<n>")
     def advisory_file(fid, ref, n):
@@ -1131,7 +1184,7 @@ def install(app, ctx):
                 data = fh.read()
         except (OSError, ValueError):
             return jsonify(error="The file is no longer kept here."), 404
-        ctx["audit"].add("advisory_download", user=me()[0], target=ref, detail=rec["name"])
+        ctx["audit"].add("advisory_download", user=me()[0], target=ref, detail=data_access.names_masked(rec["name"]))
         return Response(data, mimetype="application/pdf" if rec.get("pdf") else "application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{rec["name"]}"', "Cache-Control": "no-store"})
 
@@ -1145,7 +1198,7 @@ def install(app, ctx):
         x, bad = open_finding(fid, write=True)
         if bad:
             return bad
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         network = network_arg(x, b.get("network"))
         adv = store.of(x["id"], network) if network is not None else None
         if not adv:
@@ -1164,8 +1217,9 @@ def install(app, ctx):
             except Changed:
                 return jsonify(error=CHANGED), 409
             for k in done:                              # one audit entry per technique, as a single confirm
-                ctx["audit"].add("advisory_attack_confirm", user=user, target=adv["ref"] or f"finding #{x['id']}", detail=k[:120] + " (confirm all)")
-            return jsonify(ok=True, confirmed=len(done), advisory=view(adv, x, with_devices=True))
+                ctx["audit"].add("advisory_attack_confirm", user=user, target=adv["ref"] or f"finding #{x['id']}",
+                                 detail=data_access.names_masked(k[:120] + " (confirm all)"))
+            return jsonify(ok=True, confirmed=len(done), advisory=served(view(adv, x, with_devices=True), x))
         e = advisory_attack.decide(adv, attack_of(adv, auto_of(x, network)), b.get("key"), b.get("action"))
         if e:
             return jsonify(error=e), 400
@@ -1176,8 +1230,9 @@ def install(app, ctx):
             store.save(adv)
         except Changed:
             return jsonify(error=CHANGED), 409
-        ctx["audit"].add("advisory_attack_" + b["action"], user=user, target=adv["ref"] or f"finding #{x['id']}", detail=b["key"][:120])
-        return jsonify(ok=True, advisory=view(adv, x, with_devices=True))
+        ctx["audit"].add("advisory_attack_" + b["action"], user=user, target=adv["ref"] or f"finding #{x['id']}",
+                         detail=data_access.names_masked(b["key"][:120]))
+        return jsonify(ok=True, advisory=served(view(adv, x, with_devices=True), x))
 
     @app.route("/api/advisory/<fid>/send", methods=["POST"])
     def api_advisory_send(fid):
@@ -1189,7 +1244,7 @@ def install(app, ctx):
         x, bad = open_finding(fid, write=True, resend=True)
         if bad:
             return bad
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         network = network_arg(x, b.get("network"))
         adv = store.of(x["id"], network) if network is not None else None
         if not adv:
@@ -1228,8 +1283,9 @@ def install(app, ctx):
             return jsonify(error=CHANGED), 409
         F.advisory_sent(x["id"], f"Advisory {adv['ref']} ({network or 'all networks'}, {adv.get('tlp') or tlp.DEFAULT}) sent to {', '.join(rec)}.",
                         all_sent(x), user, role)
-        ctx["audit"].add("advisory_sent", user=user, target=adv["ref"], detail=f"finding #{x['id']} · {network} · to {len(rec)} recipient(s)")
-        return jsonify(ok=True, advisory=view(adv, F.get(x["id"]), with_devices=True))
+        ctx["audit"].add("advisory_sent", user=user, target=adv["ref"],
+                         detail=data_access.names_masked(f"finding #{x['id']} · {network} · to {len(rec)} recipient(s)"))
+        return jsonify(ok=True, advisory=served(view(adv, F.get(x["id"]), with_devices=True), x))
 
     @app.route("/api/advisory/<fid>/export")
     def api_advisory_export(fid):
@@ -1257,7 +1313,7 @@ def install(app, ctx):
         x, bad = open_finding(fid, write=True)
         if bad:
             return bad
-        b = request.get_json(silent=True) or {}
+        b = reqjson.obj()
         network = network_arg(x, b.get("network"))
         adv = store.of(x["id"], network) if network is not None else None
         if not adv:
@@ -1279,8 +1335,9 @@ def install(app, ctx):
             store.save(adv)
         except Changed:
             return jsonify(error=CHANGED), 409
-        ctx["audit"].add("advisory_drafted", user=user, target=adv["ref"], detail=f"finding #{x['id']} · {network or 'all networks'}")
-        return jsonify(ok=True, advisory=view(adv, x, with_devices=True))
+        ctx["audit"].add("advisory_drafted", user=user, target=adv["ref"],
+                         detail=data_access.names_masked(f"finding #{x['id']} · {network or 'all networks'}"))
+        return jsonify(ok=True, advisory=served(view(adv, x, with_devices=True), x))
 
     def advisories_of(fid):
         """A finding's advisories for the Findings page: reference, organisation, state, recipients, TLP, the last report."""

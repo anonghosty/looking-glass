@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """One rule for the buckets every page counts in (count audit round 2, 2026-11-26: counting_keys.py), on made-up rows,
@@ -18,6 +18,7 @@ of the installation touched:
 6. The quarterly report's own query: a row in two files of one day counts once (throwaway database, else skipped).
 Run: .venv/bin/python tests/check_count_keys.py"""
 import collections
+import copy
 import json
 import os
 import re
@@ -83,6 +84,8 @@ A.asn_registry.mtime, A.asn_registry.asns = None, {}
 CK.configure(country=lambda: "KE", adm1_dir=ADM1, data_dir=DATA, country_names=lambda cc: ["Kenya", "KENYA"],
              registry=A.asn_registry, type_labels=lambda: netypes.labels(DATA))
 REG = A.asn_registry
+# a region is a NEVER-MASK field (field_classes.py): the quarterly report's masked readers see it as reported, with no
+# geocoder confirmation (hidden only when it holds an address or an e-mail address)
 H, H0, HT = "192.0.2.77", "192.0.2.78", "192.0.2.79"     # the host; a host without a network or region; a target host
 START = datetime(2026, 11, 19, tzinfo=timezone.utc)
 
@@ -209,6 +212,7 @@ try:
          "sector_recs": collections.Counter(), "inf_hosts": collections.defaultdict(set), "inf_recs": collections.Counter(),
          "issue_hosts": collections.defaultdict(set), "issue_recs": collections.Counter(), "kev_hosts": set(), "kev_recs": 0,
          "cve_hosts": collections.defaultdict(set), "kev_cves": set(), "rep_out": collections.Counter()}
+    R_EMPTY = copy.deepcopy(R)
     mi = {m: i for i, m in enumerate(R["months"])}
     e_ = R["reports"]["scan_http"]
     for k, n, reg_, sec in (({"m": "2026-07", "a": "64501", "h": H}, 1, "MURANG'A", "Communications"),
@@ -222,6 +226,17 @@ try:
        row(X["industries"], "Communications") and not row(X["sectors"], "Communications"), X["industries"])
     ok("...Murang'a one region (both spellings), KENYA Unknown region",
        (row(X["regions"], WANT["region"]) or {}).get("records") == 2 and row(X["regions"], CK.UNKNOWN_REGION), X["regions"])
+    R2 = copy.deepcopy(R_EMPTY)
+    QY._add(R2, "scan_http", e_, {"m": "2026-07", "a": "64501", "h": H}, 1, "2026-07-05", "UPPER HILLS", "Communications",
+            mi, {}, False, False)
+    X2 = QY.figures(R2, None, TMP, date(2026, 10, 5))
+    ok("...a region no geocoder confirmed is shown as reported to the quarterly report's readers (Upper Hills)",
+       [r["label"] for r in X2["regions"]] == ["Upper Hills"], X2["regions"])
+    R3 = copy.deepcopy(R_EMPTY)
+    QY._add(R3, "scan_http", e_, {"m": "2026-07", "a": "64501", "h": H}, 1, "2026-07-05", "192.0.2.44", "Communications",
+            mi, {}, False, False)
+    X3 = QY.figures(R3, None, TMP, date(2026, 10, 5))
+    ok("...an address in the region field is 'hidden' to them", [r["label"] for r in X3["regions"]] == ["hidden"], X3["regions"])
     ok("...Example Telecom one network; the quarter counts 1 network (it counted 3 AS numbers with unknown)",
        (row(X["networks"], WANT["network"]) or {}).get("unique") == 1 and X["totals"]["quarter"]["networks"] == 1
        and X["unknown_network"]["records"] == 1, (X["networks"], X["totals"]["quarter"]))
@@ -413,15 +428,34 @@ except Exception as exc:                                   # noqa: BLE001
 
 # ---------------------------------------------------------------------- 6. the quarterly query (throwaway database)
 print("6. The quarterly report's query: a row in two files of one day counts once")
-client = None
-try:
-    import _throwaway_mongo  # noqa: E402
-    from dotenv import dotenv_values  # noqa: E402
-    _env = dotenv_values(os.path.join(PLATFORM, ".env"))
-    client = _throwaway_mongo.client(_env.get("MONGO_HOST") or "127.0.0.1", _env.get("MONGO_PORT") or 27017)
-except Exception:                                          # noqa: BLE001
-    client = None
-if client is None:
+import _throwaway_mongo  # noqa: E402
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+
+
+def throwaway_client(get, where):
+    """(client, refusal): only "nothing given" (get() gives None) is a skip; a refusal of the given throwaway
+    (_throwaway_mongo.ThrowawayRefused) is a failure, said in one line."""
+    if where is None:                       # MONGO_HOST and MONGO_PORT not set: no throwaway database here
+        return None, ""
+    try:
+        return get(*where), ""
+    except _throwaway_mongo.ThrowawayRefused as exc:
+        return None, f"ThrowawayRefused: {exc}"
+
+
+def _refusing(host, port):                  # a stand-in for _throwaway_mongo.client: the given throwaway refuses
+    raise _throwaway_mongo.ThrowawayRefused(f"the throwaway MongoDB {host}:{port} refused the sign-in (a stand-in)")
+
+
+_c, _why = throwaway_client(_refusing, ("127.0.0.1", 1))
+ok("a refused throwaway (a stand-in raising ThrowawayRefused) is a failure, not a skip",
+   _c is None and _why.startswith("ThrowawayRefused:"), _why)
+_c, _why = throwaway_client(lambda host, port: None, ("127.0.0.1", 1))
+ok("...and nothing given (client() is None) is a skip, not a failure", _c is None and _why == "", _why)
+client, refused = throwaway_client(_throwaway_mongo.client, db_target.mongo(need=False))
+if refused:
+    ok("the given throwaway database could be used", False, refused)
+elif client is None:
     print("  skipped: no account here may create a throwaway database (tests/run_admin_db_tests.sh)")
 else:
     DBN = f"lg_count_keys_test_{secrets.token_hex(4)}"

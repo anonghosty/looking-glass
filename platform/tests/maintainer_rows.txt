@@ -60,6 +60,12 @@ check_stale_files.py
 check_platform_update.py
 check_code_integrity.py
 
+# real system units: installed with deploy/service_unit.py install into /etc/systemd/system and probed, as root on the
+# release run's test machine (as root, LG_PROBE_USER=csirt); not root or no system manager = FAIL
+check_unit_sandbox_probe.py     # every unit's sandbox and its own self-check, the CA copy, the update helper
+check_unit_skipped.py           # a start refused by the start check: inactive, NRestarts=0, health and reload say ERROR
+check_feed_verify_sandbox.py    # the report feed's signature check inside the web unit's sandbox
+
 # every route with bad input, on a copy of the platform and its data (heavy; a copy of the platform's folder)
 check_every_route.py
 
@@ -82,3 +88,13 @@ check_fix_r1.py                 # the review's platform fixes (temporary git rep
 check_fix_r3.py                 # the review's installer fixes (installer functions with stand-ins)
 check_fix_r4.py                 # the review's sign-in and audit fixes
 check_fix_lead.py               # the follow-ups: names, notes, sign-out, preview watermark (pypdfium2)
+
+# the prod update's page-script checks (1 Dec): they run the pages' own scripts under Node (an installation has no Node)
+check_connector_key_field.py    # Settings, Connectors: the new key in a password field
+check_copy_plain_text.py        # the copy buttons put plain text on the clipboard
+check_csv_list_separators.py    # CSV cells stay text whatever the list separator
+check_held_release_dialog.py    # Settings, Workers: processing held-back reports
+check_js_link_schemes.py        # links built from data open only http(s)
+check_map_pins_storage.py       # the map's pinned events in the browser's storage
+check_map_tooltip_text.py       # the map's hover text as text
+check_settings_tab_storage.py   # Settings tabs and the remembered platform take only known values

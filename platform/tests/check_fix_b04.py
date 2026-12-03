@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The whole-codebase audit's batch 04 fixes (2026-11-27), as behaviour, on made-up data in temporary folders only:
@@ -91,6 +91,7 @@ try:
         err = f'Good "git" signature with ED25519 key {VI.KEY_FINGERPRINT}' if "verify-tag" in args else ""
         return types.SimpleNamespace(returncode=0, stdout=out, stderr=err)
     VI.git = fake_git
+    VI.tag_name_ok = lambda repo, tag: True         # the stand-in tag names itself (tests/check_update_state_files.py checks the rule)
     real_cmd = UR.Run.cmd
     calls, plan = [], {}
 

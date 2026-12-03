@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Audit 2026-11-27, batch 06, kept fixed (in-process, temporary folders, made-up data):
@@ -225,7 +225,7 @@ ok("...it names the person code", p6.get("by_name") == CODE and p6.get("by") == 
 print("6-7 notifications: the whole comment")
 import notifications  # noqa: E402
 
-LONG = " ".join(f"word{k}" for k in range(120))
+LONG = " ".join(f"word {k}" for k in range(120))
 
 
 class _F:

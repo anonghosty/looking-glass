@@ -25,7 +25,10 @@ def install(app, ctx):
 
     def _limits():
         return {"account_fails": throttle.account_fails, "account_minutes": throttle.account_window // 60,
-                "address_fails": throttle.address_fails, "address_minutes": throttle.address_window // 60}
+                "address_fails": throttle.address_fails, "address_minutes": throttle.address_window // 60,
+                # wrong authenticator codes for one account from every address (LOGIN_CODE_FAILS / _WINDOW_MIN)
+                "code_fails": getattr(throttle, "code_fails", None),
+                "code_minutes": (throttle.code_window // 60) if getattr(throttle, "code_window", None) else None}
 
     @app.route("/api/admin/lockouts")
     def api_admin_lockouts():

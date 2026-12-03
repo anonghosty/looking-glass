@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The Looking Glass service file: written from deploy/looking-glass.service.template, and kept up to date.
@@ -17,13 +17,30 @@ out of date until it is copied again; this script says so and does it, with sudo
         write the new service file (same user, folder and address as the installed one), keep a copy of the old one
         in backups/, then copy it in with sudo, reload systemd and restart the service. It shows what changes and
         asks first (--yes: do not ask)
+  deploy/service_unit.py check --all [--name NAME]
+        every Looking Glass unit installed here: the web service, the unusual-activity and connectors workers with
+        their timers, the update helper with its path unit; exit 0 only when every one was compared and is up to
+        date, 3 when any is out of date, 4 when none is installed here, 5 when any was not compared (it runs another
+        folder, or deploy/install.sh did not write it): not confirmed. Writes what it found to
+        data/units_state.json (the administrators' bell and Settings read it)
+  deploy/service_unit.py install --all [--name NAME] [--yes] [--dry-run]
+        rewrite every out-of-date unit of those at once: shows each change, asks once, keeps the old files in
+        backups/service-<time>/, then ONE sudo: copies them in, reloads systemd, restarts the web service (when its
+        file changed) and the timers and path unit that changed (a worker's own .service is used at its next run;
+        the update helper is never started by this). --dry-run shows the changes and stops (nothing written)
+  deploy/service_unit.py health [--name NAME]
+        the state of every Looking Glass unit installed here: a unit whose start check refused it (systemd: "Skipped
+        due to 'exec-condition'", ConditionResult=no) is an ERROR, with the checker's line from the journal; a failed
+        unit is an ERROR; exit 5 when there is an ERROR, else 0
 
 NAME is LG_SERVICE from .env, else looking-glass. Your own additions made with `sudo systemctl edit NAME` live in
 /etc/systemd/system/NAME.service.d/ and are kept: only NAME.service itself is replaced.
 """
 import difflib
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess  # nosec B404  # fixed commands only (systemd-analyze, sudo install, systemctl), no shell
 import sys
@@ -35,9 +52,367 @@ TEMPLATE = os.path.join(HERE, "looking-glass.service.template")
 SYSTEMD_DIR = os.environ.get("LG_SYSTEMD_DIR") or "/etc/systemd/system"   # another folder only in the checks
 
 
-def render(template_text, user, project, bind):
+def home_of(user):
+    """The user's home folder (the passwd entry), else /home/<user>: the service file hides its .ssh from the service."""
+    import pwd
+    try:
+        home = pwd.getpwnam(user).pw_dir
+    except KeyError:
+        home = ""
+    if not home or not home.startswith("/") or any(c.isspace() or c in "|\\" for c in home):
+        home = f"/home/{user}"
+    return home.rstrip("/") or "/"
+
+
+NO_PIPELINE = "# (no database pipeline on this computer)"
+
+
+def pipeline_dir(project):
+    """The database pipeline's folder for the platform in `project`, as the platform finds it (pipeline_link.find_dir):
+    PIPELINE_DIR in the platform's .env, else ../database or ../shadowserver, the first holding shadowserver_pipeline.py.
+    None when there is none on this computer."""
+    named = ""
+    try:
+        with open(os.path.join(project, ".env"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("PIPELINE_DIR="):
+                    named = named or line.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    parent = os.path.dirname(os.path.abspath(project))
+    for c in ([os.path.expanduser(named)] if named else []) + [os.path.join(parent, n) for n in ("database", "shadowserver")]:
+        if c and os.path.isfile(os.path.join(c, "shadowserver_pipeline.py")):
+            return os.path.realpath(c)
+    return None
+
+
+def _unit_path(p, what):
+    """p when a unit file can carry it as a path (absolute, no space, quote, backslash, %, | or :), else ValueError."""
+    if not p or not os.path.isabs(p) or any(c.isspace() or c in "|\\\"'%:;" for c in p):
+        raise ValueError(f"{what} holds a character a service file cannot carry: {p!r}")
+    return p.rstrip("/") or "/"
+
+
+def pipeline_secrets_line(pdir):
+    """The unit's lines for the database pipeline's folder, or a comment when there is no pipeline here: nothing of it
+    is visible but shared/ (an empty read-only folder in its place, TemporaryFileSystem=, and shared/ bound back in
+    read-only, as a folder so a file renamed into it shows at once; "-": no error before the pipeline made it), and
+    .env, env_backups/ and secrets/ named as hidden too. (InaccessiblePaths= on the folder would not do: its mode 000
+    keeps shared/ below it out of reach as well.) Never an empty InaccessiblePaths= (that would clear the list above)."""
+    if not pdir:
+        return NO_PIPELINE
+    pdir = _unit_path(pdir, "the pipeline's folder")
+    return "\n".join((f"TemporaryFileSystem={pdir}:ro",
+                      f"BindReadOnlyPaths=-{pdir}/shared",
+                      # .env, the copies of it (env_backups/) and secrets/ (the Gmail service account's key, install.sh)
+                      f"InaccessiblePaths=-{pdir}/.env -{pdir}/env_backups -{pdir}/secrets"))
+
+
+def pipeline_hidden_line(pdir):
+    """The update helper's line for the database pipeline's folder: .env, env_backups/ and secrets/ hidden (the helper
+    installs code in the Looking Glass folder and reads none of them), or a comment when there is no pipeline here."""
+    if not pdir:
+        return NO_PIPELINE
+    pdir = _unit_path(pdir, "the pipeline's folder")
+    return f"InaccessiblePaths=-{pdir}/.env -{pdir}/env_backups -{pdir}/secrets"
+
+
+NO_HOME_NEEDS = "# (nothing else of the home folders is needed here)"
+CA_KEYS = ("MONGO_TLS_CA_FILE", "CONNECTOR_CA_FILE")         # public: never a private key in them
+KEY_KEYS = ("MONGO_TLS_CERT_KEY_FILE",)                     # the client certificate and its key: owner only (600)
+# every unit rendered here connects to MongoDB (the web service, the two workers, the update's backup)
+
+
+def env_values(project, keys):
+    """{KEY: value} of the platform's .env for these keys (the last line of each; quotes taken off)."""
+    out = {}
+    try:
+        with open(os.path.join(project, ".env"), encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.partition("=")
+                if k.strip() in keys:
+                    out[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return out
+
+
+PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+
+# MONGO_TLS_CA_FILE holding a private key: the units bind a certificates-only copy over that path instead, so the key
+# never reaches a unit. The copy is written only by "ca-copy", run as root in the sudo step of install / install --all,
+# into a folder of root's (755; the file 644), outside every folder a unit may write. Its own folder, not
+# /etc/looking-glass: that one is 700 (mongo-admin.env), and the pipeline and the checks read the copy to compare it.
+CA_COPY_DIR = os.environ.get("LG_CA_COPY_DIR") or "/etc/looking-glass-ca"   # another folder only in the checks
+CA_COPY_NAME, CA_COPY_META = "mongo_ca.pem", "mongo_ca.json"
+CA_COPY_MAX = 1024 * 1024                    # the source is read up to 1 MiB; a larger file is refused
+CA_COPY = object()                           # ca_file_ok's answer: bind the copy over this path
+PEM_CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\r?\n((?:[A-Za-z0-9+/=]{1,76}\r?\n){1,4000})-----END CERTIFICATE-----")
+
+
+def ca_copy_path():
+    return os.path.join(CA_COPY_DIR, CA_COPY_NAME)
+
+
+def _der_items(der, start, end):
+    """[(tag, content start, content end)] of the DER items between start and end; ValueError when malformed."""
+    out, i = [], start
+    while i < end:
+        if i + 2 > end:
+            raise ValueError("truncated")
+        tag, n = der[i], der[i + 1]
+        i += 2
+        if n & 0x80:
+            k = n & 0x7F
+            if not 1 <= k <= 4 or i + k > end:
+                raise ValueError("length")
+            n = int.from_bytes(der[i:i + k], "big")
+            i += k
+        if i + n > end:
+            raise ValueError("length")
+        out.append((tag, i, i + n))
+        i += n
+    return out
+
+
+def cert_only(data):
+    """The certificate blocks of data, and nothing else: a strict PEM scan (BEGIN/END CERTIFICATE, base64 lines only),
+    each block decoded and its DER checked to have a certificate's shape (a SEQUENCE of a SEQUENCE, a SEQUENCE and a
+    BIT STRING: a key never does), then written again from the DER (64-character lines). Nothing is run. ValueError
+    when there is no such block or one is malformed."""
+    import base64
+    import ssl
+    out = []
+    for m in PEM_CERT.finditer(data):
+        try:
+            der = base64.b64decode(b"".join(m.group(1).split()), validate=True)
+            top = _der_items(der, 0, len(der))
+            if len(top) != 1 or top[0][0] != 0x30:
+                raise ValueError("not one SEQUENCE")
+            parts = _der_items(der, top[0][1], top[0][2])
+            if [t for t, _s, _e in parts] != [0x30, 0x30, 0x03]:
+                raise ValueError("not a certificate")
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"a CERTIFICATE block is not a certificate ({e})") from None
+        out.append(ssl.DER_cert_to_PEM_cert(der))
+    if not out:
+        raise ValueError("no certificate block (BEGIN CERTIFICATE) in it")
+    return "".join(out).encode("ascii")
+
+
+def read_ca_source(path):
+    """The bytes of a CA file for the copy: opened without following a link (O_NOFOLLOW) and without waiting on a pipe
+    (O_NONBLOCK), a regular file only, at most CA_COPY_MAX bytes. ValueError otherwise."""
+    import stat as st_
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except OSError as e:
+        raise ValueError(f"{path} cannot be opened as a file ({e.strerror}; a symbolic link is not followed)") from None
+    try:
+        s = os.fstat(fd)
+        if not st_.S_ISREG(s.st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        if s.st_size > CA_COPY_MAX:
+            raise ValueError(f"{path} is larger than {CA_COPY_MAX} bytes")
+        data = b""
+        while len(data) <= CA_COPY_MAX:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data += chunk
+        if len(data) > CA_COPY_MAX:
+            raise ValueError(f"{path} is larger than {CA_COPY_MAX} bytes")
+        return data
+    finally:
+        os.close(fd)
+
+
+def place_ca_copy(src, folder=None):
+    """As root (the sudo step): the certificates-only copy of src into folder/mongo_ca.pem (root's, 644), written whole
+    (a new file beside it, renamed over it: a link there is replaced, never followed), with mongo_ca.json (the source
+    and the copy's SHA-256). The folder is made root's and 755 when missing; one that is a link, not root's (when run as
+    root) or writable by others is refused. Returns the copy's path; ValueError when refused (nothing written)."""
+    import hashlib
+    import stat as st_
+    folder = folder or CA_COPY_DIR
+    body = cert_only(read_ca_source(src))
+    if os.path.lexists(folder):
+        s = os.lstat(folder)
+        if not st_.S_ISDIR(s.st_mode):
+            raise ValueError(f"{folder} is not a folder (a link is not followed)")
+        if (os.geteuid() == 0 and s.st_uid != 0) or s.st_mode & 0o022:
+            raise ValueError(f"{folder} must be root's and writable by root alone")
+    else:
+        os.mkdir(folder, 0o755)
+        os.chmod(folder, 0o755)  # nosec B103: public certificates only; the units must read it
+    meta = json.dumps({"source": src, "sha256": hashlib.sha256(body).hexdigest(), "at": round(time.time())}).encode()
+    for name, data in ((CA_COPY_NAME, body), (CA_COPY_META, meta)):
+        tmp = os.path.join(folder, f".{name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        try:
+            os.write(fd, data)
+            os.fchmod(fd, 0o644)
+            if os.geteuid() == 0:
+                os.fchown(fd, 0, 0)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, os.path.join(folder, name))
+    return os.path.join(folder, CA_COPY_NAME)
+
+
+def remove_ca_copy(folder=None):
+    folder = folder or CA_COPY_DIR
+    for name in (CA_COPY_NAME, CA_COPY_META):
+        try:
+            os.unlink(os.path.join(folder, name))
+        except FileNotFoundError:
+            pass
+
+
+def ca_copy_source(project, user):
+    """MONGO_TLS_CA_FILE when it holds a private key (the units then bind the copy over it), else None."""
+    v = env_values(project, ("MONGO_TLS_CA_FILE",)).get("MONGO_TLS_CA_FILE") or ""
+    if v == "~" or v.startswith("~/"):
+        v = home_of(user) + v[1:]
+    if not v or not os.path.isabs(v):
+        return None
+    v = os.path.normpath(v)
+    try:
+        return v if ca_file_ok(v, "MONGO_TLS_CA_FILE", copy_ok=True) is CA_COPY else None
+    except ValueError:
+        return None
+
+
+def ca_copy_steps(project, user):
+    """The sudo step's commands for the copy: [] when nothing changes. Written again when the source's certificates
+    differ from the copy; removed when MONGO_TLS_CA_FILE no longer holds a key. Only here: a source changed later is
+    said by the checks (mongo_tls_check.py), never copied again without this step."""
+    src = ca_copy_source(project, user)
+    def me():
+        # run as root (sudo): python -I with no folder for compiled Python (stale_files.isolated(), the one definition)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lg_stale_files_su", os.path.join(HERE, "stale_files.py"))
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        return sf.isolated(sys.executable if os.path.isabs(sys.executable or "") else "/usr/bin/python3",
+                           os.path.abspath(__file__), other_account=True)
+    if src:
+        try:
+            want = cert_only(read_ca_source(src))
+        except ValueError:
+            want = None
+        try:
+            with open(ca_copy_path(), "rb") as f:
+                have = f.read()
+        except OSError:
+            have = None
+        return [] if want is not None and want == have else [me() + ["ca-copy", src]]
+    return [me() + ["ca-copy", "--remove"]] if os.path.lexists(ca_copy_path()) else []
+
+
+def audit_key_steps(project, user):
+    """The sudo step's command that moves the audit signing key from data/audit_signing/ to /etc/looking-glass-audit
+    (audit_key_place.py: root:<the user's group>, 0640, the same key), or [] when it is moved or there is none."""
+    import grp
+    import pwd
+    try:
+        group = grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name if user else ""
+    except KeyError:
+        group = ""
+    if not group:
+        return []
+    sys.path.insert(0, project)
+    try:
+        import audit_key_place
+    except ImportError:                       # a platform folder without it (a partial copy): nothing to move
+        return []
+    finally:
+        sys.path.remove(project)
+    step = audit_key_place.move_step(os.path.join(project, "data"), group)
+    return [step] if step else []
+
+
+def ca_file_ok(path, key, copy_ok=False):
+    """path, when it may be bound into a unit as the certificate authority file KEY names: exactly that file, never a
+    folder, and never a file that holds a private key (a CA file holds certificates only). ValueError otherwise, so the
+    unit is not written and not installed. A file that is not there yet is bound with "-" (no error when missing).
+    copy_ok (MONGO_TLS_CA_FILE): a file holding a key is not refused; CA_COPY is returned, and the unit binds the
+    certificates-only copy over that path (the bell and the checks say how to split the file)."""
+    if os.path.isdir(path):
+        raise ValueError(f"{key} names a folder ({path}): name the certificate file itself; only that file is made "
+                         "visible to the service")
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(4 * 1024 * 1024)
+    except FileNotFoundError:
+        return path
+    except OSError as e:
+        raise ValueError(f"{key} ({path}) cannot be read ({e.strerror}): nothing written") from None
+    if PRIVATE_KEY_MARK.search(data):
+        if copy_ok:
+            return CA_COPY
+        raise ValueError(f"{key} ({path}) holds a private key: a certificate authority file holds certificates only. "
+                         "Name a file with the CA certificate alone; the unit was not written")
+    return path
+
+
+def key_file_ok(path, key, user):
+    """path, when it may be bound into a unit as the client certificate and key KEY names (MongoDB asking for client
+    certificates): exactly that file, never a folder, owned by the service's user and readable by it alone (no group or
+    other bit: 600 or 400). ValueError otherwise, so the unit is not written and not installed. A file not there yet is
+    bound with "-". (Ownership and mode only: the certificate checks themselves belong to deploy/mongo_tls_check.py.)"""
+    import pwd
+    if os.path.isdir(path):
+        raise ValueError(f"{key} names a folder ({path}): name the certificate and key file itself")
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return path
+    except OSError as e:
+        raise ValueError(f"{key} ({path}) cannot be looked at ({e.strerror}): nothing written") from None
+    try:
+        uid = pwd.getpwnam(user).pw_uid
+    except KeyError:
+        raise ValueError(f"{key} ({path}): the service's user {user!r} is not known here, so the file's owner cannot be "
+                         "checked: nothing written") from None
+    if st.st_uid != uid:
+        raise ValueError(f"{key} ({path}) belongs to another user: it must belong to {user}, the service's user "
+                         f"(chown {user}: {path}); nothing written")
+    if st.st_mode & 0o077:
+        raise ValueError(f"{key} ({path}) is readable by others (mode {oct(st.st_mode & 0o777)[2:]}): it holds a private "
+                         f"key, make it 600 (chmod 600 {path}); nothing written")
+    return path
+
+
+def home_needs(project, user, unit="web"):
+    """The unit's lines for what it reads beside its own folder, each named: the certificate authority files named
+    in .env (MONGO_TLS_CA_FILE, CONNECTOR_CA_FILE: public certificates; exactly those files, never their folders,
+    read-only, "-": no error when missing; a file holding a private key is refused, ca_file_ok) and the client
+    certificate and key MONGO_TLS_CERT_KEY_FILE (exactly that file, refused unless the service's user owns it with mode
+    600, key_file_ok). A comment when there is nothing. (unit: which unit asks; the same list for all of them today.)"""
+    home = home_of(user)
+    vals = env_values(project, CA_KEYS + KEY_KEYS)
+    lines = []
+    for k in CA_KEYS + KEY_KEYS:
+        v = vals.get(k) or ""
+        if v == "~" or v.startswith("~/"):              # the unit's user's home, also when this runs with sudo
+            v = home + v[1:]
+        if v and os.path.isabs(v):
+            v = os.path.normpath(v)
+            v2 = ca_file_ok(v, k, copy_ok=(k == "MONGO_TLS_CA_FILE")) if k in CA_KEYS else key_file_ok(v, k, user)
+            if v2 is CA_COPY:
+                # the certificates-only copy over the original path (no "-": a unit never starts with the original)
+                lines.append(f"BindReadOnlyPaths={_unit_path(ca_copy_path(), 'the copy')}:{_unit_path(v, k)}")
+            else:
+                lines.append(f"BindReadOnlyPaths=-{_unit_path(v2, k)}")
+    return "\n".join(dict.fromkeys(lines)) or NO_HOME_NEEDS
+
+
+def render(template_text, user, project, bind, pdir=None):
     """The service file for this user, folder and address. A port under 1024 (443 for a domain with its certificate)
-    gets the one capability needed to listen on it, CAP_NET_BIND_SERVICE, and nothing else."""
+    gets the one capability needed to listen on it, CAP_NET_BIND_SERVICE, and nothing else. pdir: the database
+    pipeline's folder (default: pipeline_dir(project)), whose .env the service may not read."""
     for name, value in (("user", user), ("project", project), ("bind", bind)):
         if not value or "\n" in value or "|" in value:
             raise ValueError(f"{name} is empty or holds a character a service file cannot carry: {value!r}")
@@ -46,11 +421,39 @@ def render(template_text, user, project, bind):
     # the template's licence lines (SPDX, r91) are for the source file only: the written service file stays as before,
     # so an installed one is not reported out of date for a comment
     template_text = re.sub(r"(?m)^# SPDX-[A-Za-z]+(?:-[A-Za-z]+)*:.*\n", "", template_text)
-    text = template_text.replace("@USER@", user).replace("@PROJECT@", project).replace("@BIND@", bind)
+    secrets_line = pipeline_secrets_line(pipeline_dir(project) if pdir is None else (pdir or None))
+    text = template_text.replace("@USER@", user).replace("@PROJECT@", project).replace("@BIND@", bind) \
+        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
+        .replace("@HOME_NEEDS@", home_needs(project, user, "web"))
     if int(bind.rsplit(":", 1)[1]) < 1024:
         text = re.sub(r"(?m)^CapabilityBoundingSet=$", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", text)
         text = re.sub(r"(?m)^AmbientCapabilities=$", "AmbientCapabilities=CAP_NET_BIND_SERVICE", text)
     return text
+
+
+HELPER_TEMPLATES = {"connectors": "looking-glass-connectors", "unusual": "looking-glass-unusual",
+                    "update": "looking-glass-update"}
+
+
+def render_unit(template_text, kind, user, project, root=None, name=None, pdir=None):
+    """The connectors', unusual-activity or update helper's unit file (deploy/connectors_timer.sh, unusual_timer.sh and
+    update_helper.sh write them with this): @USER@, @PROJECT@, @HOME@, @ROOT@ (the Looking Glass folder: platform/
+    and database/), @NAME@ (the unit's name), @PIPELINE_SECRETS@ and @HOME_NEEDS@ filled in as for the web service.
+    The licence lines of the template are left out."""
+    for what, value in (("user", user), ("project", project), ("root", root or project), ("name", name or "x")):
+        if not value or "\n" in value or "|" in value:
+            raise ValueError(f"{what} is empty or holds a character a service file cannot carry: {value!r}")
+    if not re.fullmatch(r"[A-Za-z0-9_.@-]+", name or "x"):
+        raise ValueError(f"not a unit name: {name!r}")
+    project = _unit_path(project, "the platform's folder")
+    template_text = re.sub(r"(?m)^# SPDX-[A-Za-z]+(?:-[A-Za-z]+)*:.*\n", "", template_text)
+    the_pdir = pipeline_dir(project) if pdir is None else (pdir or None)
+    secrets_line = pipeline_secrets_line(the_pdir)
+    template_text = template_text.replace("@PIPELINE_SECRETS_HIDDEN@", pipeline_hidden_line(the_pdir))
+    return template_text.replace("@USER@", user).replace("@PROJECT@", project) \
+        .replace("@ROOT@", _unit_path(root or project, "the Looking Glass folder")).replace("@NAME@", name or "") \
+        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
+        .replace("@HOME_NEEDS@", home_needs(project, user, kind))
 
 
 def directives(text, section="Service"):
@@ -137,7 +540,157 @@ def cmd_check(name):
 
 def run(cmd):
     print("  $ " + " ".join(cmd), flush=True)
+    if ROOT_PIPE and cmd[:1] == [SUDO]:              # --as-user: the root parent runs the sudo step itself
+        return ask_root(cmd[1:])
     return subprocess.run(cmd, check=False).returncode  # nosec B603  # fixed argument lists
+
+
+# ------------------------------------------------------------------------------------------------ --as-user
+# The maintainer's test machines run this as root for their real-unit probes (tests/_system_units.py). As root it
+# goes on only with --as-user NAME, NAME being the owner of the project folder (never root): everything it does runs
+# in a child that has dropped to that user for good (initgroups, setgid, setuid), so every file it writes is that
+# user's; the root parent only runs the steps the child would have run with sudo (as_root_refusal() checks each: the
+# unit files installed, systemd reloaded, units restarted, the CA copy and the audit key move), with the same arguments.
+ROOT_PIPE = []                                       # in the child: [requests to the parent, answers from it]
+SUDO = "sudo"                                        # the word a sudo step starts with (run() hands it to the parent)
+
+
+def ask_root(step):
+    """In the --as-user child: the parent runs this sudo step; its exit code."""
+    req, resp = ROOT_PIPE
+    req.write(json.dumps(step) + "\n")
+    req.flush()
+    line = resp.readline()
+    try:
+        return int(line.strip())
+    except ValueError:
+        return 1
+
+
+UNIT_FILE_RE = re.compile(r"[A-Za-z0-9_.@-]{1,200}\.(service|timer|path)")
+
+
+def as_root_refusal(step, project=None):
+    """'' when the --as-user parent may run this step as root: exactly one of the steps the sudo path runs, else why
+    not. install -m 644 <a file in deploy/> <a unit file in the systemd folder>; systemctl daemon-reload; systemctl
+    restart <units>; this file's ca-copy and audit_key_place.py's move, run with python -I."""
+    project = os.path.abspath(project or PROJECT)
+    if not isinstance(step, list) or not step or not all(isinstance(a, str) for a in step):
+        return "not a list of words"
+    if step[0] == "install":
+        if len(step) != 5 or step[1:3] != ["-m", "644"]:
+            return "install takes -m 644 SOURCE TARGET only"
+        src, dst = os.path.realpath(step[3]), step[4]
+        if os.path.dirname(src) != os.path.realpath(HERE) or not UNIT_FILE_RE.fullmatch(os.path.basename(src)):
+            return f"the source is not a unit file in {HERE}"
+        if os.path.dirname(os.path.abspath(dst)) != os.path.abspath(SYSTEMD_DIR) \
+                or not UNIT_FILE_RE.fullmatch(os.path.basename(dst)):
+            return f"the target is not a unit file in {SYSTEMD_DIR}"
+        return ""
+    if step == ["systemctl", "daemon-reload"]:
+        return ""
+    if step[:2] == ["systemctl", "restart"] and len(step) > 2:
+        return "" if all(UNIT_FILE_RE.fullmatch(u) or re.fullmatch(r"[A-Za-z0-9_.@-]{1,200}", u) for u in step[2:]) \
+            else "not a unit name"
+    if len(step) >= 6 and step[1:3] == ["-I", "-X"] and step[3].startswith("pycache_prefix=") \
+            and step[0] in (sys.executable, "/usr/bin/python3"):
+        script, rest = os.path.abspath(step[4]), step[5:]
+        if script == os.path.abspath(__file__) and rest[:1] == ["ca-copy"] and len(rest) == 2:
+            return ""
+        if script == os.path.join(project, "audit_key_place.py") and rest[:1] == ["move"] and len(rest) == 3:
+            return ""
+    return "not one of the steps the sudo path runs"
+
+
+def as_user_refusal(argv):
+    """'' when root may go on with --as-user NAME (NAME owns the project folder and is not root); else why not. One
+    stat of the project folder, nothing else."""
+    import pwd
+    name = argv[argv.index("--as-user") + 1] if "--as-user" in argv and argv.index("--as-user") + 1 < len(argv) else ""
+    if not name or name.startswith("-"):
+        return "--as-user needs the name of the installation's user"
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        return f"no user {name!r} here"
+    if pw.pw_uid == 0:
+        return "--as-user names root: run it as the installation's user"
+    try:
+        owner = os.stat(PROJECT).st_uid
+    except OSError as e:
+        return f"the project folder cannot be read ({e.strerror})"
+    if owner != pw.pw_uid:
+        return f"{name} does not own {PROJECT}: --as-user names the installation's user, the folder's owner"
+    return ""
+
+
+def drop_to(name):
+    """In the child: initgroups, setgid, setuid, in that order, for good; then proves root cannot come back. Exits
+    the child (70/71) when any of it fails."""
+    import pwd
+    pw = pwd.getpwnam(name)
+    try:
+        os.initgroups(name, pw.pw_gid)
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+    except OSError:
+        os._exit(70)
+    try:
+        os.setuid(0)
+        os._exit(71)                                 # root came back: never go on
+    except PermissionError:
+        pass
+    if 0 in (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) or 0 in os.getgroups():
+        os._exit(71)
+    os.environ.update(HOME=pw.pw_dir, USER=name, LOGNAME=name)
+
+
+def root_as_user(argv):
+    """As root with --as-user NAME: the command runs in a child dropped to NAME; this process runs only the sudo
+    steps the child asks for (as_root_refusal() checks each). Returns the child's exit code."""
+    why = as_user_refusal(argv)
+    if why:
+        print(f"Refused: {why}.")
+        return 2
+    name = argv[argv.index("--as-user") + 1]
+    rest = [a for i, a in enumerate(argv) if a != "--as-user" and (i == 0 or argv[i - 1] != "--as-user")]
+    sys.dont_write_bytecode = True                   # root writes no compiled file anywhere
+    req_r, req_w = os.pipe()
+    resp_r, resp_w = os.pipe()
+    sys.stdout.flush()
+    pid = os.fork()
+    if pid == 0:                                     # the child: NAME for good, then the command as that user
+        os.close(req_r)
+        os.close(resp_w)
+        drop_to(name)
+        ROOT_PIPE[:] = [os.fdopen(req_w, "w", encoding="utf-8"), os.fdopen(resp_r, encoding="utf-8")]
+        try:
+            rc = main(rest)
+        except ValueError as e:
+            print(f"Not written, nothing installed: {e}")
+            rc = 1
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+        sys.stdout.flush()
+        os._exit(rc if isinstance(rc, int) else 1)
+    os.close(req_w)
+    os.close(resp_r)
+    with os.fdopen(req_r, encoding="utf-8") as rf, os.fdopen(resp_w, "w", encoding="utf-8") as wf:
+        for line in rf:
+            try:
+                step = json.loads(line)
+            except ValueError:
+                step = None
+            why = as_root_refusal(step)
+            if why:
+                print(f"Refused as root: {why}: {line.strip()[:200]}", flush=True)
+                rc = 2
+            else:
+                rc = subprocess.run(step, check=False).returncode  # nosec B603  # checked by as_root_refusal
+            wf.write(f"{rc}\n")
+            wf.flush()
+    _pid, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
 
 
 def cmd_install(name, yes):
@@ -171,8 +724,11 @@ def cmd_install(name, yes):
     with open(os.path.join(keep, f"{name}.service"), "w", encoding="utf-8") as f:
         f.write(cur)
     print(f"The old file is kept in {keep}/{name}.service")
-    for cmd in (["sudo", "install", "-m", "644", out, msg], ["sudo", "systemctl", "daemon-reload"],
-                ["sudo", "systemctl", "restart", name]):
+    user = (installed_values(cur) or ("",))[0]
+    for cmd in ([["sudo"] + s for s in audit_key_steps(PROJECT, user) + ca_copy_steps(PROJECT, user)]
+                # the audit signing key out of data/ (audit_key_place.py); the CA copy before the file that binds it
+                + [["sudo", "install", "-m", "644", out, msg], ["sudo", "systemctl", "daemon-reload"],
+                   ["sudo", "systemctl", "restart", name]]):
         if run(cmd) != 0:
             print(f"Stopped at that step. To go back: sudo install -m 644 {keep}/{name}.service {msg} && "
                   f"sudo systemctl daemon-reload && sudo systemctl restart {name}")
@@ -182,15 +738,308 @@ def cmd_install(name, yes):
         if subprocess.run(["systemctl", "is-active", "--quiet", name], check=False).returncode == 0:  # nosec B603 B607
             print(f"{name} runs with the new service file. Check: systemctl status {name} --no-pager")
             return 0
+    level, words = unit_health(f"{name}.service")
+    if level == "ERROR":
+        print(f"ERROR: {name}.service {words}")
     print(f"{name} did not start. See: journalctl -u {name} -n 50\nTo go back: sudo install -m 644 "
           f"{keep}/{name}.service {msg} && sudo systemctl daemon-reload && sudo systemctl restart {name}")
     return 1
+
+
+# ------------------------------------------------------------------------------------------------ every unit at once
+STATE_FILE = os.path.join(PROJECT, "data", "units_state.json")       # check --all writes it; the bell reads it
+# (kind, suffix of the unit's name, the unit files of that kind); "web" is the service of render() above
+UNIT_KINDS = (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")),
+              ("connectors", "-connectors", ("service", "timer")), ("update", "-update", ("service", "path")))
+WHAT_CHANGED = ("the start check before every start (ExecCondition: deploy/verify_install.py --links-only)",
+                "the home folder hidden but the installation (~/.ssh and the rest out of reach)",
+                "the database pipeline's .env, env_backups/ and secrets/ out of reach")
+
+
+def _systemctl():
+    """systemctl for the system's units (LG_SYSTEMD_USER=1: the user's own manager, only in the checks)."""
+    return ["systemctl", "--user"] if os.environ.get("LG_SYSTEMD_USER") == "1" else ["systemctl"]
+
+
+def _helper_root(project):
+    """The Looking Glass folder for the update helper (update_helper.sh): the parent when the pipeline is beside."""
+    parent = os.path.dirname(project)
+    return parent if os.path.isfile(os.path.join(parent, "database", "shadowserver_pipeline.py")) else project
+
+
+def compare_all(name):
+    """Every Looking Glass unit file installed here, against this release: [{unit, path, kind, part, state ('same',
+    'old', 'none'), cur, new, msg}]. A unit not installed is left out; one that runs another folder is 'none'."""
+    out = []
+    for kind, suffix, parts in UNIT_KINDS:
+        unit_name = f"{name}{suffix}"
+        if kind == "web":
+            state, cur, new, msg = compare(name)
+            if state == "none" and not cur:
+                continue
+            out.append({"unit": f"{unit_name}.service", "path": os.path.join(SYSTEMD_DIR, f"{unit_name}.service"),
+                        "kind": kind, "part": "service", "state": state, "cur": cur, "new": new, "msg": msg})
+            continue
+        svc_path = os.path.join(SYSTEMD_DIR, f"{unit_name}.service")
+        try:
+            with open(svc_path, encoding="utf-8") as f:
+                svc_text = f.read()
+        except OSError:
+            svc_text = ""
+        d = directives(svc_text)
+        user = (d.get("User") or [""])[-1]
+        wd = (d.get("WorkingDirectory") or [""])[-1].rstrip("/")
+        for part in parts:
+            path = os.path.join(SYSTEMD_DIR, f"{unit_name}.{part}")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    cur = f.read()
+            except OSError:
+                continue
+            row = {"unit": f"{unit_name}.{part}", "path": path, "kind": kind, "part": part, "cur": cur, "new": ""}
+            if not user or not wd or os.path.realpath(wd) != os.path.realpath(PROJECT):
+                row.update(state="none", msg=f"{path} does not run this folder ({PROJECT}): not compared.")
+                out.append(row)
+                continue
+            with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
+                new = render_unit(f.read(), kind, user, PROJECT,
+                                  _helper_root(PROJECT) if kind == "update" else None, unit_name)
+            same = [ln.rstrip() for ln in cur.strip().splitlines()] == [ln.rstrip() for ln in new.strip().splitlines()]
+            row.update(state="same" if same else "old", new=new, msg=path)
+            out.append(row)
+    return out
+
+
+def write_state(rows, now=None):
+    """data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command} (no unit text). Written
+    whole (a new file beside it, renamed over it), never through a link."""
+    d = os.path.dirname(STATE_FILE)
+    if not os.path.isdir(d) or os.path.islink(d):
+        return False
+    body = {"at": round(now or time.time()), "units": [{"unit": r["unit"], "state": r["state"]} for r in rows],
+            "out_of_date": [r["unit"] for r in rows if r["state"] == "old"],
+            "command": "deploy/service_unit.py install --all"}
+    tmp = f"{STATE_FILE}.{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(body, f, indent=1)
+        os.replace(tmp, STATE_FILE)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def cmd_check_all(name):
+    rows = compare_all(name)
+    write_state(rows)
+    if not rows:
+        print("No Looking Glass unit is installed here (a developer copy, or another computer runs the service).")
+        return 4
+    old = [r for r in rows if r["state"] == "old"]
+    same = [r for r in rows if r["state"] == "same"]
+    none = [r for r in rows if r["state"] not in ("old", "same")]
+    for r in rows:
+        print(f"  {r['unit']:<40} {'OUT OF DATE' if r['state'] == 'old' else 'up to date' if r['state'] == 'same' else 'not compared: ' + r['msg']}")
+    if not old and none:
+        # "up to date" is said only of what was compared: a unit not compared (it runs another folder, or was not
+        # written by deploy/install.sh) leaves this check unconfirmed (exit 5), and nothing compared at all says so
+        print(("Nothing was compared: " if not same else f"{len(same)} unit file(s) up to date, but ")
+              + f"{len(none)} Looking Glass unit file(s) here were not compared (named above). Not confirmed: look at "
+              "each (systemctl cat <unit>), then deploy/service_unit.py install --all from this folder.")
+        return 5
+    if not old:
+        print("Every Looking Glass unit is up to date.")
+        return 0
+    for r in old:
+        sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
+                                                   f"installed {r['unit']}", f"this release {r['unit']}"))
+    print(f"\n{len(old)} unit file(s) out of date. This release's protections apply only once they are copied again.\n"
+          "To update them all at once (shows the changes, asks once for your sudo password, keeps the old files):\n"
+          f"    deploy/service_unit.py install --all{'' if name == 'looking-glass' else ' --name ' + name}")
+    return 3
+
+
+def unit_health(unit):
+    """(level 'ok' | 'ERROR' | 'note', words) for one installed unit, from systemctl show (and the journal)."""
+    keys = ("LoadState", "ActiveState", "SubState", "Result", "NRestarts", "ConditionResult")
+    try:
+        r = subprocess.run(_systemctl() + ["show", unit, "-p", ",".join(keys)], capture_output=True, text=True,  # nosec B603 B607
+                           timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "note", f"systemctl could not be asked ({type(e).__name__})"
+    v = dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
+    if v.get("LoadState") not in ("loaded",):
+        return "note", f"not installed here ({v.get('LoadState') or 'unknown'})"
+    if v.get("ConditionResult") == "no" and v.get("ActiveState") != "active":
+        line = ""
+        try:
+            j = subprocess.run((["journalctl", "--user"] if os.environ.get("LG_SYSTEMD_USER") == "1" else ["journalctl"])  # nosec B603 B607
+                               + ["-u", unit, "-n", "50", "--no-pager", "-o", "cat"], capture_output=True, text=True,
+                               timeout=30, check=False)
+            hits = [ln for ln in j.stdout.splitlines() if ln.startswith("Looking Glass not started")]
+            line = hits[-1] if hits else ""
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return "ERROR", ("skipped due to exec condition: its start check refused it (systemd: \"Skipped due to "
+                         "'exec-condition'\", NRestarts=" + v.get("NRestarts", "?") + ")"
+                         + (f". The check said: {line}" if line else ". See: journalctl -u " + unit + " -n 20")
+                         + ". docs/TROUBLESHOOTING.md, 'skipped due to exec condition'")
+    if v.get("ActiveState") == "failed" or v.get("Result") not in ("success", "", None):
+        return "ERROR", f"{v.get('ActiveState')} ({v.get('Result')}); see journalctl -u {unit} -n 50"
+    return "ok", f"{v.get('ActiveState')} ({v.get('SubState')})"
+
+
+def cmd_health(name):
+    units = [f"{name}{suffix}.service" for _k, suffix, _p in UNIT_KINDS]
+    errors = 0
+    for unit in units:
+        level, words = unit_health(unit)
+        if level == "note" and words.startswith("not installed"):
+            continue
+        errors += level == "ERROR"
+        print(f"  {level:<6} {unit}: {words}")
+    return 5 if errors else 0
+
+
+def _restart_list(changed, name):
+    """What install --all restarts: the web service when its file changed; a changed timer or path unit (never a
+    worker's or the update helper's .service: the next run uses it, and the update must not start by itself)."""
+    out = []
+    for r in changed:
+        if r["kind"] == "web":
+            out.append(f"{name}.service")
+        elif r["part"] in ("timer", "path"):
+            out.append(r["unit"])
+    return out
+
+
+def _service_user(rows):
+    """The user the installed web service runs as (its User=), else this user."""
+    for r in rows:
+        if r.get("kind") == "web":
+            u = (directives(r.get("cur") or "").get("User") or [""])[-1]
+            if u:
+                return u
+    import pwd
+    return pwd.getpwuid(os.geteuid()).pw_name
+
+
+def cmd_install_all(name, yes, dry_run=False):
+    sudo_sh = ["sudo", "/bin/sh", "-c"]       # the one sudo of install --all (each run of it asks once)
+    rows = compare_all(name)
+    if not rows:
+        print("Nothing installed to update: no Looking Glass unit here.\nA first installation: deploy/install.sh "
+              "(docs/INSTALLATION.md).")
+        return 4
+    changed = [r for r in rows if r["state"] == "old"]
+    for r in rows:
+        if r["state"] == "none":
+            print(f"Not compared: {r['msg']}")
+    # the certificates-only copy of a MONGO_TLS_CA_FILE that holds a key: written (or removed) in the same one sudo,
+    # also when every unit is up to date but the file's certificates changed
+    copy = ca_copy_steps(PROJECT, _service_user(rows))
+    keymove = audit_key_steps(PROJECT, _service_user(rows))       # the audit signing key out of data/, same sudo
+    if keymove:
+        print("The audit signing key moves out of data/ as root (the same key; the service reads it, cannot change "
+              "it): " + " ".join(keymove[0][-2:]) + ".")
+    if not changed and not copy and not keymove:
+        write_state(rows)
+        print("Every Looking Glass unit is up to date; nothing to do.")
+        return 0
+    if copy:
+        print("The certificates-only copy of MONGO_TLS_CA_FILE is written again (or removed) as root: "
+              + "; ".join(" ".join(s[-2:]) for s in copy) + ".")
+    print("What this release changes in the units (among others): " + "; ".join(WHAT_CHANGED) + ".\n")
+    for r in changed:
+        sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
+                                                   f"installed {r['unit']}", f"this release {r['unit']}"))
+    restart = _restart_list(changed, name)
+    print(f"\nTo be replaced: {', '.join(r['unit'] for r in changed)}.\nThen: systemctl daemon-reload"
+          + (f"; systemctl restart {' '.join(restart)}" if restart else "") + ".")
+    if dry_run:
+        print("Dry run: nothing was written or changed.")
+        return 3
+    staged = []
+    for r in changed:
+        out = os.path.join(HERE, r["unit"])
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(r["new"])
+        os.chmod(out, 0o644)
+        staged.append((out, r["path"]))
+        if r["part"] == "service" and shutil.which("systemd-analyze"):
+            v = subprocess.run(["systemd-analyze", "verify", out], capture_output=True, text=True, check=False)  # nosec B603 B607
+            problems = [ln for ln in (v.stdout + v.stderr).splitlines() if ln.strip() and "Failed to" in ln]
+            if problems:
+                print(f"systemd-analyze found a problem in the new {r['unit']}; nothing was changed:\n  " + "\n  ".join(problems))
+                return 1
+    if not yes:
+        if not sys.stdin.isatty():
+            print("Not asked on a terminal: run it again with --yes to go ahead. Nothing was changed.")
+            return 1
+        if input(f"\nReplace these {len(changed)} file(s) and restart as shown? Type yes: ").strip().lower() != "yes":
+            print("Nothing was changed.")
+            return 1
+    keep = os.path.join(PROJECT, "backups", "service-" + time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(keep, mode=0o700, exist_ok=True)
+    for r in changed:
+        with open(os.path.join(keep, r["unit"]), "w", encoding="utf-8") as f:
+            f.write(r["cur"])
+    print(f"The old files are kept in {keep}/")
+    # ONE sudo for every step (one password prompt); each argument quoted, no value from outside this folder's files
+    steps = list(copy) + keymove                              # the CA copy first: the new units bind it
+    steps += [["install", "-m", "644", src, dst] for src, dst in staged] + [["systemctl", "daemon-reload"]]
+    steps += [["systemctl", "restart", u] for u in restart]
+    script = " && ".join(" ".join(shlex.quote(a) for a in s) for s in steps)
+    if ROOT_PIPE:                                    # --as-user: the root parent runs each step, checked one by one
+        failed = False
+        for s in steps:
+            print(f"  $ {SUDO} " + " ".join(shlex.quote(a) for a in s), flush=True)
+            if ask_root(s) != 0:
+                failed = True
+                break
+    else:
+        failed = run(sudo_sh + [script]) != 0
+    if failed:
+        back = " && ".join(f"sudo install -m 644 {shlex.quote(os.path.join(keep, r['unit']))} {shlex.quote(r['path'])}"
+                           for r in changed)
+        print(f"Stopped. To go back: {back} && sudo systemctl daemon-reload"
+              + (f" && sudo systemctl restart {' '.join(restart)}" if restart else ""))
+        return 1
+    write_state(compare_all(name))
+    if f"{name}.service" in restart:
+        for _ in range(20):
+            time.sleep(1)
+            if subprocess.run(_systemctl() + ["is-active", "--quiet", name], check=False).returncode == 0:  # nosec B603 B607
+                break
+        level, words = unit_health(f"{name}.service")
+        if level != "ok":
+            print(f"{level}: {name}.service {words}")
+            return 1
+    print("Every Looking Glass unit now has this release's file. Check: deploy/service_unit.py health")
+    return 0
 
 
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
+    # never as root (the lead, 2026-12-01): run as the installation's user, it asks for sudo itself; only ca-copy, the
+    # step its own sudo runs, is root's. --as-user NAME: the maintainer's test machines (root_as_user)
+    if os.geteuid() == 0 and argv[0] != "ca-copy":
+        if "--as-user" in argv:
+            return root_as_user(argv)
+        print("Refused: run it as the installation's user; it asks for your sudo password once. This release's sandbox, "
+              "start-up link check and new units are not active on this server until you run deploy/service_unit.py "
+              "install --all (it asks for your sudo password once)")
+        return 2
+    if "--as-user" in argv:
+        print("Refused: --as-user is for a run as root only; as the installation's user, leave it out.")
+        return 2
 
     def opt(flag, default=None):
         return argv[argv.index(flag) + 1] if flag in argv and argv.index(flag) + 1 < len(argv) else default
@@ -208,17 +1057,58 @@ def main(argv):
         else:
             sys.stdout.write(text)
         return 0
+    if argv[0] == "render-unit":
+        # render-unit --kind connectors|unusual|update --part service|timer|path --user U --project DIR [--root DIR]
+        #             [--name NAME] --out FILE: a helper's unit file (the .timer and .path files have no placeholder
+        #             but @USER@, @PROJECT@ and @NAME@)
+        kind, part = opt("--kind"), opt("--part") or "service"
+        user, project, out = opt("--user"), opt("--project"), opt("--out")
+        if kind not in HELPER_TEMPLATES or part not in ("service", "timer", "path") or not (user and project and out):
+            print("render-unit needs --kind connectors|unusual|update, --user, --project and --out (--part service|timer|path)")
+            return 2
+        with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
+            text = render_unit(f.read(), kind, user, project.rstrip("/"), opt("--root"), opt("--name"))
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(out, 0o644)
+        return 0
+    if argv[0] == "ca-copy":
+        # ca-copy SOURCE | --remove (as root, from the sudo step of install / install --all and the installer): the
+        # certificates-only copy of a MONGO_TLS_CA_FILE that holds a private key (place_ca_copy)
+        if len(argv) != 2:
+            print("ca-copy needs the CA file, or --remove")
+            return 2
+        if argv[1] == "--remove":
+            remove_ca_copy()
+            print(f"the certificates-only copy {ca_copy_path()} removed (MONGO_TLS_CA_FILE holds no key now)")
+            return 0
+        try:
+            dst = place_ca_copy(os.path.normpath(argv[1]))
+        except (ValueError, OSError) as e:
+            print(f"REFUSED: the certificates-only copy of {argv[1]} was not written: {e}")
+            return 1
+        print(f"{dst}: the certificates of {argv[1]} without its private key; the units bind it over that path. "
+              f"Split {argv[1]} (certificates only) and run deploy/service_unit.py install --all again.")
+        return 0
     name = opt("--name") or service_name()
     if not re.fullmatch(r"[A-Za-z0-9_.@-]+", name):
         print(f"not a service name: {name!r}")
         return 2
     if argv[0] == "check":
-        return cmd_check(name)
+        return cmd_check_all(name) if "--all" in argv else cmd_check(name)
     if argv[0] == "install":
+        if "--all" in argv:
+            return cmd_install_all(name, "--yes" in argv, "--dry-run" in argv)
         return cmd_install(name, "--yes" in argv)
+    if argv[0] == "health":
+        return cmd_health(name)
     print(f"unknown command {argv[0]} (deploy/service_unit.py --help)")
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ValueError as _e:             # a value a unit file must not carry (a CA file with a private key, a folder...)
+        print(f"Not written, nothing installed: {_e}")
+        sys.exit(1)

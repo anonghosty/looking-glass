@@ -85,17 +85,47 @@ def _combo_pdf(spec):
     return reports_pdf.build(spec)
 
 
-def _people_of(kind):
-    """The active accounts that do a job, by what their role may do (roles are configurable): managers (management),
-    researchers (definitions), analysts (see addresses and export). Names only, for the "send to" lists."""
-    need = {"management": {"management"}, "researcher": {"definitions"}, "analyst": {"unmasked", "export"}, "advisor": {"advisory"}}[kind]
-    out = []
+# What each "send to" list needs of a role (its permissions, as in 96432aa; custom roles too, the user 2026-12-01:
+# "Yes, as today"): managers, researchers, analysts, advisors
+JOB_NEEDS = {"management": {"management"}, "researcher": {"definitions"}, "analyst": {"unmasked", "export"},
+             "advisor": {"advisory"}}
+
+
+def _role_does(role, kind):
+    """Does an account of this role do that job, by its role's permissions (the lists and the server's check share it)?"""
+    return JOB_NEEDS[kind] <= set(_A.AUTH["roles"].perms(role or ""))
+
+
+def _in_peace(name, u):
+    """An account whose role holds 'users' (an administrator; a custom role, should one ever hold it) and that ticked
+    Peace of mind has stepped out of the work (its permissions are cut to auth.PEACE_PERMS): never a recipient."""
+    if "users" not in set(_A.AUTH["roles"].perms((u or {}).get("role") or "")):
+        return False
+    try:
+        return bool(_A.auth.PEACE["of"](name))
+    except Exception:                                   # noqa: BLE001  (peace.py not installed: nobody is in it)
+        return False
+
+
+def _candidates(kind):
     for name, u in _A.AUTH["users"].all().items():
         if (u or {}).get("status") != "active" or name.startswith(_A.auth.TEST_PREFIX):
             continue
-        if need <= set(_A.AUTH["roles"].perms(u.get("role") or "")):
-            out.append({"user": name, "name": _A.people.name(name), "role": u.get("role") or ""})
+        if _role_does(u.get("role") or "", kind):
+            yield name, u
+
+
+def _people_of(kind):
+    """The active accounts that do a job (JOB_NEEDS, _role_does), less the administrators in Peace of mind. Names only,
+    for the "send to" lists; the server's check of a recipient (findings.recipient) takes the same list, at send time."""
+    out = [{"user": name, "name": _A.people.name(name), "role": u.get("role") or ""}
+           for name, u in _candidates(kind) if not _in_peace(name, u)]
     return sorted(out, key=lambda p: p["name"].lower())
+
+
+def _stepped_out(kind):
+    """The administrators who would do that job but are in Peace of mind (named in the refusal, never listed)."""
+    return [{"user": name, "role": u.get("role") or ""} for name, u in _candidates(kind) if _in_peace(name, u)]
 
 
 def _day_for(platform, iso):

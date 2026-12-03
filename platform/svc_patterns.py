@@ -3,12 +3,12 @@
 """Pattern fields of the publicly accessible / vulnerable services reports: which fields of a report make patterns for
 researchers, and what each record gives (used by services_intel.py).
 
-* data/pattern_fields.json (shipped, replaced by updates): per report the identity fields that cluster hosts in a way
+* reference/pattern_fields.json (shipped with the code, replaced by updates): per report the identity fields that cluster hosts in a way
   that means something, chosen from the reports' own values; the tag field for every report; fields that are never pattern fields
   (they name or locate a host).
 * data/pattern_fields_local.json (this site, kept on updates): a researcher's own choice per report (signed, dated);
   it replaces the shipped one for that report.
-* data/product_rules.json + data/product_rules_local.json: how to read a product and its version out of a response.
+* reference/product_rules.json + data/product_rules_local.json: how to read a product and its version out of a response.
 
 kinds: exact (the value as it is), template (text with what names a host masked: hostmask.py; a hex / binary response
 stays as it is), product (product + version by the rules; nothing when no rule matches), tags (the tag field as a set,
@@ -23,6 +23,7 @@ import threading
 import time
 
 import hostmask
+import reference_data
 from report_map import sibling
 import filesig  # noqa: E402
 
@@ -73,8 +74,11 @@ def field_value(e, field):
 class Patterns:
     def __init__(self, base_dir):
         d = os.path.join(base_dir, "data")
-        self.paths = {"fields": os.path.join(d, "pattern_fields.json"), "local": os.path.join(d, "pattern_fields_local.json"),
-                      "rules": os.path.join(d, "product_rules.json"), "rules_local": os.path.join(d, "product_rules_local.json")}
+        # the shipped choices from reference/ (part of the code), this site's own from data/
+        self.paths = {"fields": reference_data.path(base_dir, "pattern_fields.json"),
+                      "local": os.path.join(d, "pattern_fields_local.json"),
+                      "rules": reference_data.path(base_dir, "product_rules.json"),
+                      "rules_local": os.path.join(d, "product_rules_local.json")}
         self.lock = threading.Lock()
         self._c = {}
 

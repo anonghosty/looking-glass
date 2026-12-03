@@ -10,6 +10,8 @@
 #   deploy/update_helper.sh check      look for a newer release now, as Settings' Check button does
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d '"'"'"' ')"; name="${name:-looking-glass}-update"
 unit_dir=/etc/systemd/system
 root="$project"
@@ -19,11 +21,26 @@ case "${1:-}" in
     # the installation's user: the folder's owner, also when this runs with sudo (the run is never root)
     user="$(stat -c %U "$project")"
     [ "$user" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+    home="$(getent passwd "$user" | cut -d: -f6)"; home="${home:-/home/$user}"
+    case "$home" in /*) ;; *) echo "The home folder of $user could not be read."; exit 1 ;; esac
+    # the unit files from their templates (deploy/service_unit.py render-unit: the home hidden but the Looking Glass
+    # folder, git with a home of its own and no login), always as the installation's user: service_unit.py refuses root,
+    # and the installer runs this script with sudo (P02-1; as library_copy.py below)
+    as_user=(); pyx="$LG_PYX"
+    if [ "$(id -u)" = 0 ]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
     for x in service path; do
-      sed -e "s|@USER@|$user|g" -e "s|@PROJECT@|$project|g" -e "s|@ROOT@|$root|g" -e "s|@NAME@|$name|g" -e '/^# SPDX-/d' \
-        "$project/deploy/looking-glass-update.$x.template" > "$project/deploy/$name.$x"
-      chmod 644 "$project/deploy/$name.$x"
+      "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" render-unit --kind update --part "$x" --user "$user" --project "$project" \
+        --root "$root" --name "$name" --out "$project/deploy/$name.$x"
     done
+    # the local copy of the library files moves once from the home folder into the update helper's own folder, which
+    # it can write (/var/lib/<name>; it sees nothing of the home): deploy/library_copy.py, said here and in
+    # data/update/library_copy.log, a note left behind; an update works with either one empty
+    state="/var/lib/$name"
+    sudo install -d -m 700 -o "$user" -g "$(id -gn "$user")" "$state" \
+      && mkdir -p "$project/data/update" \
+      && { if [ "$(id -u)" = 0 ]; then sudo -u "$user" python3 -I -X "$LG_PYX_OTHER" "$project/deploy/library_copy.py" --from "$home/looking-glass/libraries" --to "$state/libraries" --log "$project/data/update/library_copy.log"
+           else python3 -I -X "$LG_PYX" "$project/deploy/library_copy.py" --from "$home/looking-glass/libraries" --to "$state/libraries" --log "$project/data/update/library_copy.log"; fi; } \
+      || echo "NOTE: the local copy of the library files was not moved (see above); updates take the libraries from their sources."
     mkdir -p "$project/data/update" && chmod 700 "$project/data/update" && chown "$user:" "$project/data/update" "$project/deploy/$name.service" "$project/deploy/$name.path" 2>/dev/null || true
     sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
     sudo install -m 644 "$project/deploy/$name.path" "$unit_dir/$name.path"
@@ -35,6 +52,7 @@ case "${1:-}" in
     if [ -f "$unit_dir/$name.path" ]; then
       systemctl status "$name.path" --no-pager -n 0 2>/dev/null | head -3 || true
       systemctl status "$name.service" --no-pager -n 8 2>/dev/null | tail -9 || true
+      python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" health | grep -F "$name.service" || true   # a skipped run is an ERROR
     else
       echo "Not installed: deploy/update_helper.sh install"
     fi

@@ -157,7 +157,7 @@
         const b = el("button", primary ? "pill-btn primary" : "pill-btn", label); b.type = "button"; b.dataset.fk = `tech|${t.key}|${action}`;
         b.addEventListener("click", async () => {
           if (BUSY) return; BUSY = true; b.disabled = true; window.LGLoader?.busy("Saving");
-          try { const d = await post(`/api/advisory/${fid}/attack`, { network: tnet, key: t.key, action }); if (tseq !== SEQ) return; there.advisory = d.advisory; draw(); }
+          try { const d = await post(`/api/advisory/${encodeURIComponent(fid)}/attack`, { network: tnet, key: t.key, action }); if (tseq !== SEQ) return; there.advisory = d.advisory; draw(); }
           catch (e) { b.disabled = false; acts.append(el("span", "av-err", window.LGLoader.errorText(e, true))); }
           finally { BUSY = false; window.LGLoader?.ready(); }
         });
@@ -174,7 +174,7 @@
         const b = el("button", "pill-btn", parts.length > 1 || (t.parts || []).length > 1 ? `Undo (${src || p.key})` : "Undo"); b.type = "button"; b.dataset.fk = `undo|${p.key}`;
         b.addEventListener("click", async () => {
           if (BUSY) return; BUSY = true; b.disabled = true;
-          try { const d = await post(`/api/advisory/${fid}/attack`, { network: tnet, key: p.key, action: "restore" }); if (tseq !== SEQ) return; there.advisory = d.advisory; draw(); }
+          try { const d = await post(`/api/advisory/${encodeURIComponent(fid)}/attack`, { network: tnet, key: p.key, action: "restore" }); if (tseq !== SEQ) return; there.advisory = d.advisory; draw(); }
           catch (e) { b.disabled = false; acts.append(el("span", "av-err", window.LGLoader.errorText(e, true))); } finally { BUSY = false; }
         });
         acts.append(b);
@@ -207,7 +207,7 @@
           if (!go) return;
           BUSY = true; all.disabled = true; window.LGLoader?.busy("Confirming the mappings");
           try {
-            const d = await post(`/api/advisory/${fid}/attack`, { network: anet, action: "confirm_all", keys });
+            const d = await post(`/api/advisory/${encodeURIComponent(fid)}/attack`, { network: anet, action: "confirm_all", keys });
             if (aseq !== SEQ) return;
             ahere.advisory = d.advisory; draw();
           } catch (e) { all.disabled = false; w.append(el("span", "av-err", ` ${window.LGLoader.errorText(e, true)}`)); }
@@ -503,7 +503,7 @@
       });
       tlpPick.append(b);
     }
-    const tlpLink = el("a", null, "TLP 2.0 by FIRST"); tlpLink.href = IDX.tlp_url || "https://www.first.org/tlp/"; tlpLink.target = "_blank"; tlpLink.rel = "noopener noreferrer";
+    const tlpLink = ext(httpUrl(IDX.tlp_url) ? IDX.tlp_url : "https://www.first.org/tlp/", "TLP 2.0 by FIRST");
     tlpNote.append(document.createTextNode("How far the recipients may pass it on: printed at the top and bottom of every page of the report and kept in its JSON. "
       + "This advisory lists the organisation's IP addresses, so TLP:AMBER (its organisation and clients) or stricter is usual. The colours follow "), tlpLink, document.createTextNode("."));
     tlpBox.append(el("span", "av-field-h", "Traffic Light Protocol (TLP)"), tlpNote, tlpPick);
@@ -546,7 +546,7 @@
     const body = () => ({ network: net, rev: here.advisory.rev, tlp: tlpVal, heading, subject: subj.value, description: desc.value, actions: act.value, recipients: rec.value,
                           look: look.value, brand: brand.value,
                           ...(D.has_report ? { insights: ins.checked } : {}) });
-    const save = async () => { const d = await post(`/api/advisory/${fid}/net`, body()); here.advisory = d.advisory; here.saved = true; return d; };
+    const save = async () => { const d = await post(`/api/advisory/${encodeURIComponent(fid)}/net`, body()); here.advisory = d.advisory; here.saved = true; return d; };
     // one action at a time; the page is drawn again only if this organisation is still the one shown
     const run = async (button, work) => {
       if (BUSY) return;
@@ -581,7 +581,7 @@
         say("Saving and generating the report…");
         run(gen, async () => {
           window.LGLoader?.busy(`Generating the report for ${net || "all networks"}`);
-          try { await save(); const d = await post(`/api/advisory/${fid}/generate`, { network: net }); here.advisory = d.advisory; return `Generated ${d.file.name}.`; }
+          try { await save(); const d = await post(`/api/advisory/${encodeURIComponent(fid)}/generate`, { network: net }); here.advisory = d.advisory; return `Generated ${d.file.name}.`; }
           finally { window.LGLoader?.ready(); }
         });
       });
@@ -591,7 +591,7 @@
       // a button through the platform's one download helper (LGLoader.download, r89), never a plain link
       const js = el("button", "pill-btn", "Export JSON"); js.type = "button"; js.dataset.fk = "export"; js.title = "The advisory as a JSON file (no address in it), for other tools";
       js.addEventListener("click", async () => {
-        const res = await window.LGLoader.download(`/api/advisory/${fid}/export?${q(NET)}`, { button: js, name: "advisory.json" });
+        const res = await window.LGLoader.download(`/api/advisory/${encodeURIComponent(fid)}/export?${q(NET)}`, { button: js, name: "advisory.json" });
         if (!res.ok && res.message) say(res.message, true);
       });
       bar.append(js);
@@ -636,7 +636,7 @@
         : a.report_stale ? "Generate the report again first: the advisory was changed after it was generated"
         : "The advisory is finished: its text and its report. It is then marked as sent on the Findings page.";
       dr.addEventListener("click", () => run(dr, async () => {
-        await save(); const d = await post(`/api/advisory/${fid}/drafted`, { network: net }); here.advisory = d.advisory;
+        await save(); const d = await post(`/api/advisory/${encodeURIComponent(fid)}/drafted`, { network: net }); here.advisory = d.advisory;
         return "Marked as drafted: mark it as sent on the Findings page once it has gone out.";
       }));
       sb.append(dr);

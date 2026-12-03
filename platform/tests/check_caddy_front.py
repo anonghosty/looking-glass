@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Caddy in front of a public installation (deploy/caddy_front.sh), checked without Caddy or root (as on GitHub):
@@ -122,7 +122,7 @@ ok("…a local installation (this computer only): no reminder",
 pub = system_alerts.Alerts(bd, env={"ACCESS_MODE": "public"})._no_caddy_internal(time.time())
 ok("…a public installation without Caddy (an office network from before the internal choice): reminded too, with the command",
    pub and pub[0]["title"] == "This installation has no Caddy in front" and "caddy_front.sh adopt" in pub[0]["text"], pub)
-# adopt: an installation already running (the end-to-end proof is big_release/caddy_adopt_proof.sh on lg-test)
+# adopt: an installation already running (the end-to-end proof is big_release/caddy_adopt_proof.sh on a test system)
 src = open(os.path.join(ROOT, "deploy", "caddy_front.sh"), encoding="utf-8").read()
 # 2026-11-26: setup, sync, update and adopt's Caddy step run in in_step (a snapshot of our files, put back on failure);
 # what they do is RUN by tests/check_caddy_paths_run.py and tests/check_caddy_adopt_run.py

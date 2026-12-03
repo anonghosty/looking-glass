@@ -158,15 +158,7 @@ out** tab.
 Before each run the checks run again, without a test object. A target whose checks fail, or that failed three runs
 in a row, is **paused**: nothing is sent, Settings → Connectors says why in plain words, and the administrators'
 bell rings (*Connector paused: Lab MISP (MISP)*, with the reason). Fix the cause on the platform, then turn the
-target on again.
-
-| The message says (in short) | What to do |
-|---|---|
-| the certificate is not trusted | add your authority's certificate to `CONNECTOR_CA_FILE`, then `deploy/reload.sh` |
-| the collection is not known, or its ingester is stopped | OpenCTI: Data → Ingestion → TAXII Push, check the id and start the ingester |
-| the key was refused | issue a new key on the platform and use **New key** on the target |
-| more rights than Looking Glass needs | MISP: give the user the custom role above |
-| the tlp taxonomy is not enabled | MISP: Event Actions → Taxonomies, enable tlp |
+target on again. What each message means and what to do: [TROUBLESHOOTING.md, Connectors](TROUBLESHOOTING.md#connectors).
 
 ## Keys
 
@@ -174,3 +166,7 @@ The key is entered once on the page, tested, and stored encrypted in `data/conne
 again, sent back to a page or written to a log. To keep it outside Looking Glass's data instead, put it in `.env` as
 `LG_TARGET_<ID>_KEY` (the exact name is on the target's card), then `deploy/reload.sh`: a key there is used in place
 of the stored one. To replace a key, use **New key** on the target: the new one is tested before it is kept.
+
+A stored key works only for the target's address it was stored for: when the address changes, the card asks for the
+key again ("This target has no usable key: enter it again"). Keys stored by a release before this one are asked for
+once more after the update.

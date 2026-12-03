@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The service can read its code but never change it (code integrity, layer 1).
@@ -61,12 +61,13 @@ INVENTORY = {
     "address_blocks.py::remember": (2, "data: constituency_blocks.json beside data/settings.json"),
     "advisory.py::Store.drop_file": (1, "data: data/advisories/files/"),
     "advisory.py::Store.keep_file": (2, "data: data/advisories/files/"),
-    "advisory.py::Store.save": (3, "data: data/advisories/"),
+    "advisory.py::Store.save": (1, "data: data/advisories/ (the folder; the file through findings.write_json)"),
     "advisory.py::install._build": (1, "memory: the ZIP mailed to the organisation"),
     "app.py::<module>": (1, "data: the shipped geocache.json copied to data/geocache.json once"),
     # moved out of app.py unchanged (2026-11-24): the same writes, in their new modules
     "lookup_jobs.py::_autocheck": (1, "data: data/.malpedia_check.lock"),
     "infection_kb.py::_cve_loop": (1, "data: data/.cve_check.lock"),
+    "infection_kb.py::_usable": (3, "data: data/definitions_flagged.json (beside data/definitions.json) and its .tmp"),
     "report_downloads.py::_report_response": (1, "memory: the report download"),
     "lookup_jobs.py::_write_names": (2, "data: data/malpedia_names.json"),
     "name_definitions.py::api_kb_entry": (2, "data: data/definitions.json"),
@@ -92,6 +93,12 @@ INVENTORY = {
     "audit_checkpoint.py::Signer.sign": (3, "data: the .sig beside the checkpoint in data/audit_checkpoints/"),
     "audit_checkpoint.py::copy_out": (1, "copy: AUDIT_CHECKPOINT_COPY_DIR"),
     "audit_checkpoint.py::verify_file": (3, "tmp: the allowed-signers file; ssh-keygen -Y verify only reads"),
+    # moving the audit signing key: only from its own command line, as root in the install step's sudo (never the
+    # service, which only reads the key and asks where it is)
+    "audit_queue.py::_remember": (2, "data: data/audit_queue_done.json (the queue ids already added to the chain)"),
+    "audit_queue.py::_state_fd": (1, "data: data/update/, made when missing (the update helper's queue)"),
+    "audit_key_place.py::_write": (2, "cli: /etc/looking-glass-audit, as root in the install step (audit_key_place.py move)"),
+    "audit_key_place.py::move": (4, "cli: /etc/looking-glass-audit, and the key's removal from data/audit_signing/, as root in the install step"),
     "audit_portal.py::install.ntp_synchronised": (1, "runs: timedatectl show, read only"),
     "audit_proof.py::build": (3, "tmp: a private temporary folder, then the ZIP in memory"),
     "audit_proof.py::install.api_audit_continuity": (1, "data: data/audit.log.lock"),
@@ -106,18 +113,31 @@ INVENTORY = {
     "beacon_keep.py::SummaryStore.flush": (3, "data: data/beacon_summaries.json"),
     "beacon_unknown.py::Unknown.set_state": (3, "data: data/beacon_unknown.json"),
     "combo_review.py::install.keep_search": (3, "data: data/review_searches/"),
-    "combos.py::CodeBook._save": (2, "data: data/combo_codes.json"),
     "combos.py::install._sweep": (1, "data: data/combo_exports/"),
     "combos.py::install.package": (3, "data: data/combo_exports/ (and a ZIP in memory)"),
     "config_page.py::_save": (2, "data: data/configuration.json"),
+    "asn_prefixes.py::_write_private": (4, "data: data/asn_prefixes.json, data/asn_ranges_added.json (a temporary file of its own beside each, then replaced; owner-only)"),
     # the approved-features release (2026-11-24): connector targets, their encrypted keys, passkeys
     "connectors.py::Targets.save": (2, "data: data/connectors.json"),
     "connectors.py::Vault._save": (2, "data: data/connector_keys.enc"),
     "passkeys.py::Store._save": (2, "data: data/passkeys.json"),
     "unusual.py::Decisions.save": (3, "data: data/unusual/decisions.json"),
     "code_integrity.py::_write_json": (3, "data: data/code_integrity.json, data/code_approved.json"),
+    "code_integrity.py::write_compiled_list": (3, "data: data/code_check_lists/ (os.makedirs: the folder itself, 0700; "
+                                                  "os.open: its .compiled-<sha>.txt.<pid>.<random>.tmp, 0600, O_EXCL, "
+                                                  "never through a link; os.replace: that file renamed to "
+                                                  "data/code_check_lists/compiled-<sha>.txt)"),
+    # the sandbox self-check (each service at its start): its record in data/ only; and the one file it tries to make
+    # in the code folder, which the sandbox refuses on purpose (removed at once where it was not refused)
+    "sandbox_selfcheck.py::record": (5, "data: data/sandbox_selfcheck.json (data/update/ for the update helper, made when "
+                                        "missing), its .lock and its .tmp beside it (owner-only)"),
+    "sandbox_selfcheck.py::try_create": (2, "refused: a new file in the code folder, which the sandbox refuses (the check's own item)"),
+    "served_build.py::_write_private": (3, "data: data/served_build.json, data/admin_db_tests.json (a temporary file of its own beside each, then replaced; owner-only)"),
+    "pipeline_secrets.py::_write_json": (3, "data: data/pipeline_secrets.json"),
     "cves.py::CveIntel._save": (2, "data: data/cve_cache.json"),
-    "findings.py::Findings._save": (2, "data: data/findings.json"),
+    # one writer for the JSON files of findings, notes, the code book and the advisories (CodeBook._save,
+    # Findings._save, Notes._save and advisory Store.save call it): a temporary file beside the target, then replaced
+    "findings.py::write_json": (3, "data: data/findings.json, data/notes.json, data/combo_codes.json, data/advisories/"),
     "first_run.py::SetupCode.discard": (1, "data: data/setup_code"),
     "first_run.py::SetupCode.sync": (1, "data: data/setup_code"),
     "geo.py::Geocoder.flush": (2, "data: data/geocache.json"),
@@ -145,7 +165,6 @@ INVENTORY = {
     "net_drift.py::cert_addresses": (1, "runs: openssl x509, read only"),
     "net_drift.py::own_addresses": (1, "runs: hostname -I, read only"),
     "netypes.py::add": (2, "data: data/network_types.json"),
-    "notes.py::Notes._save": (2, "data: data/notes.json"),
     "notifications.py::Seen.clear": (3, "data: data/notifications.json"),
     "organisation.py::Organisation.save": (3, "data: data/organisation.json"),
     "password_policy.py::Policy._save": (2, "data: data/password_policy.json"),
@@ -166,9 +185,13 @@ INVENTORY = {
     "quarterly_pdf.py::write_advisor": (1, "data: the folder publish() writes in data/quarterly/"),
     "quarterly_pdf.py::write_management": (1, "data: the folder publish() writes in data/quarterly/"),
     "region_matches.py::Matches.set": (2, "data: data/region_matches.json"),
-    "report_map.py::FeedBuilder.schema": (2, "cli: the private feed builder (report_map.py --build-feed), never the service"),
-    "report_map.py::ReportMap.loop": (1, "data: data/.report_map.lock"),
-    "report_map.py::_write": (3, "data: data/report_map*.json (the feed builder's own folder when run by hand)"),
+    "report_map.py::ReportMap.loop":(1, "data: data/.report_map.lock"),
+    "report_map.py::ReportMap._write_state": (3, "data: data/report_feed_state.json (a new 0600 file renamed into place)"),
+    "report_map.py::_new_private": (1, "tmp: the signers and signature files in _tmp_dir's folder (or the state file in data/)"),
+    "report_map.py::_run_bounded": (1, "runs: ssh -V and ssh-keygen -Y verify, read only"),
+    "report_map.py::_tmp_dir": (3, "tmp: a private temporary folder (0700), never under data/ or the pipeline's folder"),
+    "report_map.py::verify_feed": (1, "tmp: removes the folder _tmp_dir made"),
+    "report_map.py::_write": (3, "data: data/report_map*.json and data/shadowserver_reports.json"),
     "response_cache.py::save_ttl": (2, "data: data/performance.json"),
     "schedule.py::ReplaySchedule._save": (2, "data: data/schedule.json"),
     "security.py::_own_names": (1, "runs: hostname -I, read only"),
@@ -332,7 +355,9 @@ d = service_unit.directives(tmpl)
 one = lambda k: (d.get(k) or [""])[-1]        # noqa: E731
 ok("the service runs as the installing user, in the installed folder", one("User") == "@USER@" and one("WorkingDirectory") == "@PROJECT@")
 ok("ProtectSystem=strict (the whole file system read-only for the service)", one("ProtectSystem") == "strict")
-ok("ProtectHome=read-only (home folders read-only, a folder there still readable)", one("ProtectHome") == "read-only")
+ok("ProtectHome=tmpfs (nothing of the home folders but what is bound back), the folder bound back read-only, data/ writable",
+   one("ProtectHome") == "tmpfs" and "@PROJECT@" in service_unit.paths_of(d, "BindReadOnlyPaths")
+   and service_unit.paths_of(d, "BindPaths") == ["@PROJECT@/data"])
 ok("ReadOnlyPaths= names the installed folder (read-only even if ProtectSystem changes)",
    "@PROJECT@" in service_unit.paths_of(d, "ReadOnlyPaths"))
 ok(f"ReadWritePaths= is exactly {', '.join(WRITABLE)}", sorted(service_unit.paths_of(d, "ReadWritePaths")) == sorted(WRITABLE),
@@ -419,15 +444,19 @@ def install_with_fakes(old_text, answer_yes=True):
         now = open(unit, encoding="utf-8").read()
         kept = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(proj, "backups")) for f in fs]
         kept_text = open(kept[0], encoding="utf-8").read() if kept else ""
-        return p.returncode, p.stdout + p.stderr, calls, now.replace(proj, ROOT), kept_text.replace(proj, ROOT)
+        # what this release writes for THAT folder: the service file depends on the folder's surroundings too (the
+        # database pipeline beside it, whose .env the unit hides), and the temporary copy has no pipeline beside it
+        want = service_unit.render(tmpl, "csirt", proj, "127.0.0.1:5000")
+        return (p.returncode, p.stdout + p.stderr, calls, now.replace(proj, ROOT), kept_text.replace(proj, ROOT),
+                want.replace(proj, ROOT))
 
 
-rc, out, calls, now, kept = install_with_fakes(older)
-ok("install: replaces the old service file with this release's, keeps the old one in backups/",
-   rc == 0 and now == current and kept == older, out[-300:])
+rc, out, calls, now, kept, want = install_with_fakes(older)
+ok("install: replaces the old service file with this release's for that folder, keeps the old one in backups/",
+   rc == 0 and now == want and kept == older, (out[-300:], [ln for ln in now.splitlines() if ln not in want.splitlines()]))
 ok("install: then reloads systemd and restarts that service (and nothing else)",
    calls.count("sudo ") == 3 and "sudo systemctl daemon-reload" in calls and "sudo systemctl restart lgcheck" in calls, calls)
-rc, out, calls, now, kept = install_with_fakes(older, answer_yes=False)
+rc, out, calls, now, kept, _want = install_with_fakes(older, answer_yes=False)
 ok("install: not on a terminal and without --yes it changes nothing", rc == 1 and now == older and not calls and not kept, out[-200:])
 inst = open(os.path.join(ROOT, "deploy", "install.sh"), encoding="utf-8").read()
 upd = open(os.path.join(ROOT, "deploy", "update_libraries.sh"), encoding="utf-8").read()
@@ -435,7 +464,18 @@ ok("deploy/install.sh writes the service file with it (one place)", "deploy/serv
 ok("deploy/update_libraries.sh checks the installed copy after an update, without sudo",
    "deploy/service_unit.py check" in upd and "sudo" not in upd.split("deploy/service_unit.py check")[1].split("\n")[0])
 su = open(os.path.join(ROOT, "deploy", "service_unit.py"), encoding="utf-8").read()
-ok("only 'install' uses sudo, and asks first unless --yes", su.count('"sudo"') == 3 and "Type yes" in su and "--yes" in su)
+_sudo_in = {}
+for _fn in [n for n in ast.walk(ast.parse(su)) if isinstance(n, ast.FunctionDef)]:
+    _n = sum(1 for c in ast.walk(_fn) if isinstance(c, ast.Constant) and c.value == "sudo")
+    if _n:
+        _sudo_in[_fn.name] = _n
+# install: three sudo steps, and a fourth for the certificates-only copy of a MONGO_TLS_CA_FILE that holds a private
+# key (service_unit.py ca-copy, written as root before the unit that binds it; only when needed); install --all: ONE
+# sudo for every unit and that copy (one password prompt); nothing else uses sudo
+ok("only 'install' and 'install --all' use sudo (install --all: one sudo), each asks first unless --yes",
+   # 6: the five steps' words and SUDO (module level), the word --as-user hands to its root part (as_root_refusal)
+   _sudo_in == {"cmd_install": 4, "cmd_install_all": 1} and su.count('"sudo"') == 6 and su.count("Type yes") == 2
+   and "--yes" in su, _sudo_in)
 
 # -------------------------------------------------------------------------------------------------- 3. write inventory
 print("3. Every write in the code the service runs goes to data/ (or a temporary file)")

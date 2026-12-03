@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """No page or answer holds a sign-in name (person_code.py): a sign-in name is half of what signs someone in.
@@ -39,6 +39,8 @@ if _real_pipe:
 os.environ["PIPELINE_DIR"] = str(PIPE)
 pipeline_link.find_dir = lambda base_dir: PIPE.resolve() if (PIPE / "shadowserver_pipeline.py").exists() else None
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import person_code  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
@@ -94,6 +96,8 @@ def answer_text(r):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for n in z.namelist():
                 b = z.read(n)
+                if n.lower().endswith(".csv") and b.count(b"\n") > 1:
+                    READ["csv_rows"] = READ.get("csv_rows", 0) + 1     # a CSV member with records in it was read
                 out += [n, _pdf_text(b) if b[:5] == b"%PDF-" else b.decode("utf-8", "replace")]
         return "\n".join(out)
     if mt.startswith("text/") or "json" in mt or "javascript" in mt or "csv" in mt:
@@ -315,6 +319,37 @@ with real_open(notes_file, "w", encoding="utf-8") as fh:
     json.dump({"infections": {"lg-check-family": [{"id": "abc123abc123", "text": "A colleague's note.", "user": f"{TAG}0b",
                                                     "role": "researcher", "name": "Person AB", "at": 1.0, "date": "2026-11-25"}]}}, fh)
 A.NOTES.path, A.NOTES.mtime = notes_file, None
+# the reports' downloads (ZIP: PDF and CSV) from made-up records of the replay day, held in memory, so they are built
+# and read without a database (both platforms' day stores answer with these days)
+import sources  # noqa: E402
+from datetime import timedelta  # noqa: E402
+_d0 = A.day_start(A.replay_now())
+_evs = []
+for _i in range(12):
+    _t = _d0 + timedelta(minutes=5 + 7 * _i)
+    _e = {f: "" for f in sources.STD_FIELDS}
+    _e.update(id=f"event4_sinkhole_http:{_i:04x}", source="event4_sinkhole_http", source_label="Sinkhole HTTP",
+              attack_class="Botnet C2", infection="lg-check-family", family="lg-check-family", tag="botnet",
+              severity="high", protocol="tcp", src_ip=f"192.0.2.{20 + _i}", src_port=40000 + _i, src_asn="64500",
+              src_geo="GH", src_region="Greater Accra", src_city="Accra", dst_ip="198.51.100.9", dst_port=80,
+              dst_asn="64511", dst_geo="US", timestamp=_t.isoformat(), extracted_date=_t.isoformat(), _t=_t.timestamp(),
+              filename=f"{_d0.date()}-event4_sinkhole_http-made-up.csv", extras={})
+    _evs.append(_e)
+_DAY = A.Day(_d0, _evs)
+A.store.get = lambda *a, **k: _DAY
+try:
+    import services as _SV  # noqa: E402
+    _svs = [{"id": f"s{_i}", "ip": f"192.0.2.{60 + _i}", "asn": "64500", "region": "Greater Accra", "city": "Accra",
+             "geo": "GH", "service": "Accessible HTTP", "report": "scan_http", "family": "Exposed service", "issues": [],
+             "tags": ["http"], "severity": "medium", "sector": "Communications", "vendor": "", "device_type": "",
+             "_t": (_d0 + timedelta(minutes=9 + _i)).timestamp(), "port": 80, "protocol": "tcp", "vulnerable": False,
+             "product": "", "version": "", "hostname": "", "naics": "", "ip_ref": A.host_refs.ref(f"192.0.2.{60 + _i}"),
+             "extracted_date": (_d0 + timedelta(minutes=9 + _i)).isoformat(),
+             "timestamp": (_d0 + timedelta(minutes=9 + _i)).isoformat()} for _i in range(8)]
+    _SDAY = _SV.Day(_d0, _svs)
+    A.svc["store"].get = lambda *a, **k: _SDAY
+except Exception as _exc:                           # noqa: BLE001  (said below: the services ZIP is then not read)
+    print(f"   the services platform's made-up day could not be made: {type(_exc).__name__}: {_exc}")
 extra = [f"/api/findings/people?kind={k}" for k in ("management", "researcher", "analyst", "advisor")] + \
         ["/api/notes?section=infections&name=lg-check-family"] + \
         [p + q for p in ("/api/insight/report?all=1&kind=infection&value=lg-check-family&metric=hosts", "/api/svc/report?all=1&metric=hosts")
@@ -342,6 +377,8 @@ print(f"   not read (an error without the reports database or a refused write): 
 ok("...including PDF and ZIP answers, read as their own text (so the downloads are checked too)" if MAINT else
    "...including the ZIP answers' text files (the PDFs' own text: in the maintainer's suite)",
    READ["pdf"] > 0 and READ["zip"] > 0 and (PDFIUM is not None or not MAINT), READ)
+ok("...and a ZIP's CSV member with made-up records in it was opened and scanned (no database needed)",
+   READ.get("csv_rows", 0) > 0, READ)
 
 print("3. The page sources")
 tdir = os.path.join(os.path.dirname(HERE), "templates")

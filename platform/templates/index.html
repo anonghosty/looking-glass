@@ -7,6 +7,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0d">
   <meta name="csrf-token" content="{{ lg_csrf }}">
+  {#- right after signing in: black before the first paint, the page fades in (arrive-fade.js, 2026-12-02) -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
   <title>Looking Glass · Threat replay map</title>
   <meta name="description" content="Looking Glass: replay of yesterday's Shadowserver threat reports on a map.">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
@@ -20,7 +22,7 @@
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
   <script src="{{ url_for('static', filename='js/display.js') }}"></script>
 </head>
-<body data-user="{{ lg_me }}"{% if "unmasked" not in lg_perms %} data-masked="1"{% endif %}{% if "export" in lg_perms %} data-export="1"{% endif %}{% if "malpedia" in lg_perms %} data-lookups="1"{% endif %}>
+<body data-mode="{{ page_mode or 'overview' }}" data-user="{{ lg_me }}"{% if "unmasked" not in lg_perms %} data-masked="1"{% endif %}{% if "export" in lg_perms %} data-export="1"{% endif %}{% if "malpedia" in lg_perms %} data-lookups="1"{% endif %}>
   <!-- ===================== Intro ===================== -->
   <section class="intro" id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle">
     <!-- Top left: display quality (small). Top right: the account button (Log out); under it, what both platforms are
@@ -128,7 +130,7 @@
               <small class="pc-live pc-spike" data-spike="comms" role="status" hidden></small></span>
             <span class="it-badge on pc-badge" id="trackCommsBadge">Available</span>
           </button>
-          <a class="portal-card pc-services" id="btnServices" href="/services"{% if lg_peace %} hidden{% endif %}>
+          <a class="portal-card pc-services" id="btnServices" href="/publicly-accessible-services"{% if lg_peace %} hidden{% endif %}>
             <span class="pc-ic"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg></span>
             <span class="pc-body"><b>Publicly accessible / vulnerable services</b>
               <small>What anyone on the internet can reach in the constituency, and what is vulnerable.</small>
@@ -139,7 +141,7 @@
         </div>        {#- demo mode is switched on inside each platform (its Demo button); app.js still binds these, so they stay, hidden -#}
         <div class="pc-demo" hidden><span>Explore in demo mode (network names, AS numbers and addresses concealed):</span>
           <button type="button" class="intro-alt" id="btnExploreDemo">Network communications</button>
-          <a class="intro-alt" id="btnServicesDemo" href="/services?demo=1">Publicly accessible services</a></div>
+          <a class="intro-alt" id="btnServicesDemo" href="/publicly-accessible-services?demo=1">Publicly accessible services</a></div>
         {% set portal_skip = ["map", "services"] %}{% include "_portal_cards.html" %}
       </div>      <div class="intro-foot"><a class="intro-docs" href="https://looking-glass-gh.readthedocs.io/" target="_blank" rel="noopener">Documentation <span aria-hidden="true">↗</span></a></div>
     </div>

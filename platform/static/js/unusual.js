@@ -61,7 +61,7 @@
     btn.disabled = true;
     box.replaceChildren(el("p", "pt-empty", "Finding the devices…"));
     try {
-      const d = await call(`/api/unusual/${c.id}/devices`);
+      const d = await call(`/api/unusual/${encodeURIComponent(c.id)}/devices`);
       box.replaceChildren();
       if (!d.devices.length) { box.append(el("p", "pt-empty", "No device of the constituency on that day any more.")); return; }
       const t = el("table");
@@ -115,7 +115,7 @@
         u.type = "button";
         u.addEventListener("click", async () => {
           if (!window.confirm(`Stop watching "${c.name}"? It can be suggested again.`)) return;
-          try { await call(`/api/unusual/${c.id}/untrack`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/untrack`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
         });
         act.append(u);
       } else {
@@ -124,13 +124,13 @@
         ok.addEventListener("click", async () => {
           const name = window.prompt("A name for this thread, as your team will call it:", c.report_names?.join(" + ") || "");
           if (!name) return;
-          try { await call(`/api/unusual/${c.id}/confirm`, { name }); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/confirm`, { name }); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
         });
         const no = el("button", "pill-btn", "Dismiss");
         no.type = "button";
         no.addEventListener("click", async () => {
           if (!window.confirm("Dismiss it? This thread stays quiet for 30 days, unless it doubles.")) return;
-          try { await call(`/api/unusual/${c.id}/dismiss`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/dismiss`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
         });
         act.append(ok, no);
       }

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Four administrator tools on small throwaway Flask apps, with made-up stand-ins and a temporary folder (r91 coverage):
@@ -12,12 +12,14 @@
   the performance sampler skipping a reading that fails and stopping when nobody looks
 - Settings → Workers (pipeline_settings.py): the Shadowserver API call (https only, a redirect away from https, a
   refusal with and without its reason, unreachable), ping; with no pipeline beside the platform: said so; with a
-  made-up older pipeline: its settings, nothing changed, the API key checked and refused, the held-back reports
+  made-up older pipeline: its settings, nothing changed, the saved API key not checked from the web app, the held-back reports
   without readable names, no 7-day sender view, one release request per report; the unlock and its expiry
 No server, no database, nothing of the installation touched. Run: .venv/bin/python tests/check_cov_admin_tools.py"""
 import base64, json, logging, os, shutil, sys, tempfile, time, types, urllib.error, urllib.request
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 os.environ.setdefault("LG_QUIET", "1")
 from flask import Flask, g  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
@@ -361,7 +363,7 @@ try:
         pdir = Path(tmp) / "pipe"
         (pdir / "quarantine").mkdir(parents=True)
         (pdir / "shadowserver_pipeline.py").write_text("# made-up pipeline for the check\n")
-        (pdir / ".env").write_text("MAIL_PROVIDER=imap\nSHADOWSERVER_API_KEY=made-up-key\nSHADOWSERVER_API_SECRET=made-up-secret\nREPORT_SOURCE=mail\n")
+        (pdir / ".env").write_text("MAIL_PROVIDER=imap\nSHADOWSERVER_API_KEY=made-up-key\nSHADOWSERVER_API_SECRET=made-up-secret\nREPORT_SOURCE=mail\n"); lg_web_copy.write(pdir)
         (pdir / "worker_settings.py").write_text('''
 GROUPS = [("mail", "Mail")]
 FIELDS = [("REPORT_SOURCE", "mail", "Reports from", "choice", "mail", ("mail", "api"), None, "help", None),
@@ -427,8 +429,9 @@ def mode(env):
            r.status_code == 200 and r.json["changed"] == ["MAX_FILES"] and r.json["confirm"] is False)
         answers[:] = [b'{"pong": false}']
         r = c.post("/api/pipeline/apikey/check", json={})
-        ok("checking the saved key: refused by Shadowserver, the state saved", r.status_code == 200 and r.json["ok"] is False
-           and json.load(open(os.path.join(tmp, "data", "pipeline_api.json")))["ok"] is False)
+        ok("checking the saved key: not from the web app, which does not hold it (409, said plainly; Shadowserver not called)",
+           r.status_code == 409 and r.json["ok"] is False and "only the pipeline holds it" in r.json.get("error", "")
+           , f"{r.status_code} {r.json}")
         c.post("/api/pipeline/unlock", json={"password": PW})
         ok("a new key left empty: 400", c.post("/api/pipeline/apikey", json={"key": "", "secret": ""}).status_code == 400)
         answers[:] = [urllib.error.URLError("x")]

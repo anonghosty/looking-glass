@@ -5,12 +5,27 @@ Description=Looking Glass connectors: send the analysis to your own OpenCTI and 
 After=network-online.target
 Wants=network-online.target
 
-# Template: deploy/connectors_timer.sh fills in @USER@ and @PROJECT@. Started every 15 minutes by its timer; a run that
+# Template: deploy/service_unit.py render-unit (run by deploy/connectors_timer.sh) fills in @USER@, @PROJECT@,
+# the pipeline's lines and the extra paths. Started every 15 minutes by its timer; a run that
 # is still busy makes the next one wait (systemd does not start a oneshot service twice).
 [Service]
 Type=oneshot
 User=@USER@
 WorkingDirectory=@PROJECT@
+# compiled Python: kept in this unit's own folder on /run (a tmpfs), made empty at every start and removed at
+# every stop; Python never reads a compiled file beside the code (deploy/stale_files.py COMPILED_WHY). The
+# commands run with -I (which ignores the environment) are given the same folder with -X pycache_prefix.
+RuntimeDirectory=%N-pycache
+RuntimeDirectoryMode=0700
+Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache
+# the start check and every tool print file names in one known encoding, whatever the system's locale
+Environment=LANG=C.UTF-8
+# the web service's start check: any symbolic link or second name of a code file in the platform's folder, and this
+# run is skipped with one line in the journal (deploy/verify_install.py --links-only, exit 4)
+ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform
+# its own sandbox checked from inside, before each run (sandbox_selfcheck.py: data/sandbox_selfcheck.json and the
+# administrators' bell; "-": the run goes on whatever it finds, at most a few seconds)
+ExecStartPre=-@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/sandbox_selfcheck.py run --kind connectors
 ExecStart=@PROJECT@/.venv/bin/python @PROJECT@/connectors_worker.py
 TimeoutStartSec=50min
 UMask=0077
@@ -19,7 +34,12 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+# the home folders: an empty read-only folder in their place; only the platform's folder is bound back in (read-only,
+# data/ writable), the pipeline's shared/ (the pipeline's lines below) and the certificate files .env names (the extra lines just below)
+ProtectHome=tmpfs
+BindReadOnlyPaths=@PROJECT@
+BindPaths=@PROJECT@/data
+@HOME_NEEDS@
 ReadOnlyPaths=@PROJECT@
 ReadWritePaths=@PROJECT@/data
 NoExecPaths=@PROJECT@/data
@@ -41,3 +61,5 @@ ProtectHostname=true
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
+# the database pipeline's folder: nothing of it but shared/ (deploy/service_unit.py, as for the web service)
+@PIPELINE_SECRETS@

@@ -8,7 +8,7 @@ with its IPv4 twin (Accessible RDP = scan_rdp + scan6_rdp). For each one:
 
 * what Shadowserver says: its title, severity and page, and what the report feed knows about that page (last updated,
   its fields; the description text only when the feed carries it: Shadowserver's wording, attributed);
-* what Looking Glass says: the definition and "why it matters" of data/service_reports.json;
+* what Looking Glass says: the definition and "why it matters" of reference/service_reports.json;
 * what the reports show here, over the services days in memory: hosts and records (counts only), and on those hosts
   the products, devices and versions, ports, severities, and the issues (CVEs, with CISA KEV / CVSS / EPSS, and the
   other tags), which link to the Issues section;
@@ -28,14 +28,18 @@ import time
 
 from flask import jsonify, request
 
+import privacy
+import reqjson
 from report_map import sibling
 from services import banner_mask
 from services_intel import ISSUE, SINK
+from small_codes import viewer_sees_hosts
 from svc_patterns import MIN_HOSTS
 
 CACHE_SECONDS = 60             # kept for older callers; the cache now follows the days in memory (MAX_AGE_SECONDS)
 MAX_AGE_SECONDS = 3600
 TOP = 12
+BANNER_LISTS = ("products", "devices", "versions")     # values read from the hosts' own banners
 _STATS = {"at": 0.0, "data": None, "days": []}
 _LOCK = threading.Lock()
 
@@ -66,7 +70,9 @@ def _stats(store, load_day=None):
                 if x is None:
                     x = acc[r] = {"records": 0, "hosts": set(), "products": collections.Counter(), "devices": collections.Counter(),
                                   "versions": collections.Counter(), "ports": collections.Counter(), "severity": collections.Counter(),
-                                  "issues": collections.defaultdict(set), "tags": collections.Counter(), "per_day": collections.Counter()}
+                                  "issues": collections.defaultdict(set), "tags": collections.Counter(), "per_day": collections.Counter(),
+                                  # the hosts behind each banner value (products, devices, versions): counted, never sent
+                                  "vh": {k: collections.defaultdict(set) for k in BANNER_LISTS}}
                 ip = e.get("ip")
                 x["records"] += 1
                 x["hosts"].add(ip)
@@ -75,11 +81,15 @@ def _stats(store, load_day=None):
                 prod, vend, dtype, ver = (banner_mask(e.get(k) or "") for k in ("product", "vendor", "device_type", "version"))
                 if prod:
                     x["products"][prod] += 1
+                    x["vh"]["products"][prod].add(ip)
                 dev = " ".join(v for v in (vend, dtype) if v)
                 if dev:
                     x["devices"][dev] += 1
+                    x["vh"]["devices"][dev].add(ip)
                 if ver:
-                    x["versions"][f"{prod or vend or ''} {ver}".strip()] += 1
+                    vv = f"{prod or vend or ''} {ver}".strip()
+                    x["versions"][vv] += 1
+                    x["vh"]["versions"][vv].add(ip)
                 if e.get("port"):
                     x["ports"][f"{e['port']}/{(e.get('protocol') or '').lower() or '?'}"] += 1
                 x["severity"][e.get("severity") or "unrated"] += 1
@@ -99,17 +109,23 @@ def _stats(store, load_day=None):
                       "versions": x["versions"].most_common(), "ports": x["ports"].most_common(),
                       "severity": dict(x["severity"]), "tags": x["tags"].most_common(),
                       "issues": sorted(((i, len(h)) for i, h in x["issues"].items()), key=lambda t: -t[1]),
-                      "per_day": dict(x["per_day"])}
+                      "per_day": dict(x["per_day"]),
+                      "value_hosts": {k: {v: len(h - {"", None}) for v, h in vh.items()} for k, vh in x["vh"].items()}}
         if out:                                            # an empty answer is never kept: the day may still be loading
             _STATS.update(at=time.time(), data=out, days=days, key=key)
         return out, days
 
 
-def _merge(parts):
+def _merge(parts, full=True):
     """The aggregates of a report and its IPv6 twin, added up (hosts are counted per report: a host on both counts twice).
-    Each list is cut to its top TOP (issues 200); totals holds how many distinct values each list has in all."""
-    out = {"records": 0, "hosts": 0, "severity": collections.Counter(), "per_day": collections.Counter(), "totals": {}}
+    Each list is cut to its top TOP (issues 200); totals holds how many distinct values each list has in all.
+    full=False (a viewer who does not see hosts, small_codes.viewer_sees_hosts): a banner value (product, device,
+    version) is listed only when MIN_HOSTS hosts or more carry it, as everywhere else on the researchers' pages; the
+    others are counted in held, never named."""
+    out = {"records": 0, "hosts": 0, "severity": collections.Counter(), "per_day": collections.Counter(), "totals": {},
+           "held": {}}
     lists = {k: collections.Counter() for k in ("products", "devices", "versions", "ports", "tags", "issues")}
+    vhosts = {k: collections.Counter() for k in BANNER_LISTS}
     for p in parts:
         if not p:
             continue
@@ -117,6 +133,14 @@ def _merge(parts):
         out["severity"].update(p["severity"]); out["per_day"].update(p["per_day"])
         for k in lists:
             lists[k].update(dict(p[k]))
+        for k in BANNER_LISTS:
+            vhosts[k].update((p.get("value_hosts") or {}).get(k) or {})
+    if not full:
+        for k in BANNER_LISTS:
+            small = [v for v in lists[k] if vhosts[k].get(v, 0) < MIN_HOSTS]
+            for v in small:
+                del lists[k][v]
+            out["held"][k] = len(small)
     for k, c in lists.items():
         out[k] = c.most_common(TOP if k != "issues" else 200)
         out["totals"][k] = len(c)
@@ -249,9 +273,10 @@ def install(app, ctx):
         except Exception:                                  # noqa: BLE001  (the list still shows without them)
             sdata = None
         rows = []
+        full = viewer_sees_hosts()
         for base, g in groups.items():
             e = g["entry"]
-            agg = _merge([stats.get(n) for n in g["names"]])
+            agg = _merge([stats.get(n) for n in g["names"]], full)
             info = ctx["report_info"](base) or {}
             notes = ctx["notes"].list("services", base)
             pf = page_facts(g["names"])
@@ -281,9 +306,21 @@ def install(app, ctx):
         rows.sort(key=lambda r: (order.index(r["group"]) if r["group"] in order else 99, -r["hosts"], r["title"]))
         st = rmap.get().get("status") or {}
         events, events_n = events_for(groups)
+        if not full:            # the names the reports carry (infections, issues and tags) masked by the rules
+            for r in rows:      # (the report's own name stays: the page asks for the report by it)
+                r["issues"] = privacy.kept_names_in(r["issues"], names=("name",))
+                r["infections"] = privacy.kept_names_in(r["infections"], names=("name",))
         return jsonify(groups=order, reports=rows, days=days, events=events, totals={"events": events_n},
                        status={"source": st.get("source"), "schema_commit": str(st.get("schema_commit", ""))[:7],
-                               "feed_checked": st.get("feed_checked", ""), "feed_error": st.get("feed_error", ""),
+                               "feed_checked": st.get("feed_checked", ""),
+                               # a refused download (report_map.update_feed) shows as the warning too, with which map
+                               # is shown meanwhile
+                               "feed_error": st.get("feed_error", "") or (
+                                   f"a downloaded feed was refused ({st['feed_refused']}); the map shown is "
+                                   + ("this release's copy" if st.get("feed_source") == "shipped copy"
+                                      else "the last feed taken") if st.get("feed_refused") else ""),
+                               # no signed feed published yet: a calm note, not a warning
+                               "feed_info": st.get("feed_info", "") if not st.get("feed_refused") else "",
                                "text_included": bool(rmap.descriptions().get("text_included"))})
 
     @app.route("/api/kb/service")
@@ -297,11 +334,22 @@ def install(app, ctx):
         if not g:
             return jsonify(error="No such services report."), 404
         stats, days = _stats(ctx["svc_store"], ctx.get("load_day"))
-        agg = _merge([stats.get(n) for n in g["names"]])
+        full = viewer_sees_hosts()
+        agg = _merge([stats.get(n) for n in g["names"]], full)
         info = ctx["report_info"](base) or {}
         e = g["entry"]
         issues = [issue_row(i, h) for i, h in agg["issues"]]
         issues.sort(key=lambda r: (not r.get("exploited"), -(r.get("cvss") or 0), -r["hosts"]))
+        if not full:
+            # what the reports carry, as names and counts: severities, tags, issues, products, devices and versions
+            # masked by the rules (privacy.kept_name)
+            shown = privacy.kept_names_in({"severity": agg["severity"], "tags": agg["tags"], "issues": issues,
+                                           "products": agg["products"], "devices": agg["devices"],
+                                           "versions": agg["versions"]},
+                                          names=("name",), maps=("severity",),
+                                          pairs=("tags", "products", "devices", "versions"))
+            agg = dict(agg, **{k: shown[k] for k in ("severity", "tags", "products", "devices", "versions")})
+            issues = shown["issues"]
         return jsonify(
             name=base, names=sorted(g["names"]), title=re.sub(r"^IPv6 ", "", e.get("title") or base), group=e.get("group", ""),
             severity=e.get("severity", ""), url=e.get("url", ""), classification=f"{e.get('taxonomy') or '?'} / {e.get('type') or '?'}",
@@ -313,6 +361,8 @@ def install(app, ctx):
             # the full count of each top list (products, devices, versions, ports, tags, issues): the window says
             # "Top 12 of 40" beside a cut list (2026-11-26: no word that it was cut)
             totals=dict(agg["totals"]),
+            # banner values fewer than min_hosts hosts carry: counted, not named (viewers who do not see hosts)
+            held=dict(agg["held"]), min_hosts=MIN_HOSTS,
             notes=ctx["notes"].list("services", base), pattern_asks=pattern_asks(base, g["names"], agg["hosts"]))
 
     # ---------------- phase 2b: patterns, across reports, sinkholes; the pattern fields and product rules
@@ -328,7 +378,10 @@ def install(app, ctx):
         base = _base_or_404((request.args.get("name") or "").strip()[:80])
         if not base or not sintel:
             return jsonify(error="No such services report."), 404
-        return jsonify(sintel.gathered(base))
+        out = sintel.gathered(base)
+        if not viewer_sees_hosts():            # the infection and issue names masked by the rules (privacy.kept_name)
+            out = privacy.kept_names_in(out, names=("name",))
+        return jsonify(out)
 
     @app.route("/api/kb/service/fields", methods=["GET", "POST"])
     def api_kb_service_fields():
@@ -348,7 +401,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can choose pattern fields."), 403
         if ctx.get("fresh") and not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}               # a list or a number as the body: a 400 below, not an error 500
         base = _base_or_404(str(b.get("name") or "").strip()[:80])
         if not base or not pat:
@@ -397,7 +450,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and admins can add product rules."), 403
         if ctx.get("fresh") and not ctx["fresh"]():
             return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}
         user = (ctx["user"]() or {}).get("user", "") if ctx.get("user") else ""
         try:

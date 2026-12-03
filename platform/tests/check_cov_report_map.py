@@ -1,24 +1,27 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The report map (report_map.py) beyond tests/check_report_map.py: its command line, the background loop, the shipped
-snapshot, downloads that are too big or refused, and the feed builder's failure paths. Offline: every request is
+snapshot, downloads that are too big or refused, files missing or broken. Offline: every request is
 answered here with made-up report types (sample_*), and every file goes to a temporary folder (the command line is
 pointed there), never this installation's data/.
 - a download larger than the limit is refused; 304 is "unchanged"; any other HTTP error is raised
-- a schema or feed that is too small, of another format, or not from a real commit is refused and the last good copy kept
-- report pages: unchanged (304), changed (counted), unreadable (retried later, error kept)
+- a feed that is too small or of another format is refused and the last good copy kept
 - the command line: --update, --arrivals (the database's unknown collections placed and flagged), --snapshot, the
-  summary; --build-feed and --pages-only need --state; nothing to commit is exit 3
+  summary; --pin-feed only points to tools/pin_feed.py (exit 2); an option that is not one of these is a usage error
 - the loop reads the feed and the database, survives an error, and waits ARRIVALS_EVERY between rounds
+An installation takes only the feed its release pins (report_map.FEED_SHA256; tests/check_feed_pin.py): each served
+feed is pinned here first.
 No database needed. Run: .venv/bin/python tests/check_cov_report_map.py"""
 import contextlib
+import hashlib
 import io
 import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,14 +42,17 @@ def ok(label, cond, info=""):
 
 TMP = tempfile.mkdtemp(prefix="lg-cov-rmap-")
 BASE = os.path.join(TMP, "platform")
+# the shipped rules and snapshot: reference/ (part of the code) when the release has it, else data/
+SHIP = "reference" if os.path.isfile(os.path.join(HERE, "reference", "report_map_rules.json")) else "data"
 os.makedirs(os.path.join(BASE, "data"))
-shutil.copy(os.path.join(HERE, "data", "report_map_rules.json"), os.path.join(BASE, "data", "report_map_rules.json"))
+os.makedirs(os.path.join(BASE, SHIP), exist_ok=True)
+shutil.copy(os.path.join(HERE, SHIP, "report_map_rules.json"), os.path.join(BASE, SHIP, "report_map_rules.json"))
 N = RM.MIN_REPORTS + 5
 FACTS = {f"sample_{i}": {"taxonomy": "vulnerable", "type": "vulnerable-system", "fields": ["ip", "port", "tag"], "name": f"Sample {i}",
                          "url": f"{RM.SS_BASE}sample-{i}/", "title": f"Sample report {i}", "severity": "medium"} for i in range(N)}
 SNAP = {"status": {"schema_commit": "1" * 40}, "facts": FACTS, "reports": RM.build(FACTS, {}),
         "events": [{"at": "2026-11-17T00:00:00Z", "text": "New report type: Sample 0"}]}
-with open(os.path.join(BASE, "data", "report_map_snapshot.json"), "w") as f:
+with open(os.path.join(BASE, SHIP, "report_map_snapshot.json"), "w") as f:
     json.dump(SNAP, f)
 
 
@@ -99,29 +105,15 @@ except urllib.error.HTTPError as e:
     ok("another HTTP error is raised", e.code == 404)
 ok("a header found whatever its case", RM._h({"etag": "v"}, "ETag") == "v" and RM._h(None, "x") == "")
 
-print("Schema checks")
-ok("reports.json with too few report types: refused", any("expected at least" in p for p in RM.check_schema({"a": {}}, {})))
-few_fields = {f"r{i}": {"fields": []} for i in range(N)}
-ok("…enough types but too few with a field list: refused", any("too few report types with a field list" in p for p in RM.check_schema(few_fields, {})))
-ok("…types.md too short: refused", any("types.md has 0" in p for p in RM.check_schema({f"r{i}": {"fields": ["ip"]} for i in range(N)}, {})))
-ok("schema facts skip what is not a report type", RM.schema_facts({"Bad Key!": {}, "x": "not a dict", "ok_one": {"fields": ["ip"]}}, {}) .keys() == {"ok_one"})
-ok("a page without its content block: nothing", RM.parse_page("<h1>X</h1><p>no content</p>") is None)
-page = ('<h1>HIGH: Sample</h1><div class="content"><p>Description last updated: 2026-01-02</p><p>Default severity level: High</p>'
-        '<p>Filename(s): sample_one, sample_two.</p><p>What it is.</p><p>What it is.</p><p>You can learn more about the report here.</p>'
-        '<p>You can learn more about the report here.</p><p>Intro<ul><li>x</li></ul></p><li>One item</li>'
-        '<h3>Lonely</h3><p>Severity levels are described here.</p><h3>Next</h3><p>Under next.</p></div><div class="fields-list"><div class="name">ip</div>'
-        '<div class="description">The address</div><div class="name">bad name!</div><div class="description">x</div>'
-        '<h2>Sample</h2><div class="name">later</div><div class="description">not a field</div></div>')
-p = RM.parse_page(page)
-ok("a page: its title without the severity, date, severity, file names", p["title"] == "Sample" and p["last_updated"] == "2026-01-02"
-   and p["severity"] == "high" and p["filenames"] == ["sample_one", "sample_two"], str(p))
-ok("…the same line twice kept once, a standard note once, a heading with nothing under it dropped",
-   [b["text"] for b in p["blocks"]].count("What it is.") == 1 and len(p["notes"]) == 2 and not any(b["text"] == "Lonely" for b in p["blocks"]), str(p))
-ok("…a list item marked, the fields before the sample only, odd names left out", "• One item" in p["description"] and p["fields"] == {"ip": "The address"}, str(p["fields"]))
-
-print("The feed builder's failure paths")
-st = os.path.join(TMP, "state")
-fb = RM.FeedBuilder(os.path.join(TMP, "out"), st)
+print("The facts in a feed")
+ok("a feed's facts with too few report types: refused", any("expected at least" in p for p in RM.check_facts({"a": {}})))
+ok("…enough types but too few with a field list: refused",
+   any("expected at least" in p for p in RM.check_facts({f"r{i}": {"fields": []} for i in range(N)})))
+ok("…not a dict: refused", any("0 report types" in p for p in RM.check_facts(["x"])))
+ok("…enough types with fields: fine", RM.check_facts(FACTS) == [])
+ok("a feed body that is not JSON: refused with the reason", RM.parse_feed(b"{not json")[1][0].startswith("the feed is not JSON"))
+ok("…of another format: refused", "feed format 7" in RM.parse_feed(json.dumps({"format": 7}).encode())[1][0])
+ok("…of this format with good facts: read", RM.parse_feed(json.dumps({"format": RM.FEED_FORMAT, "facts": FACTS}).encode())[1] == [])
 log = []
 
 
@@ -130,44 +122,7 @@ class Log:
         log.append(a)
 
 
-fb.log = Log()
-ROUTES[RM.SITEMAP] = Resp(b"<loc>https://www.example.org/posts-page-1.xml</loc>")
-ROUTES["https://www.example.org/posts-page-1.xml"] = Resp(b"<loc>https://www.example.org/other/</loc><lastmod>2026-01-01</lastmod>")
-RM.time.sleep = lambda s: None
-ok("a sitemap without report pages: none, logged, weekly reading", fb.sitemap() is None and log and "weekly" in log[-1][0])
-ROUTES[RM.API_COMMIT] = Resp(b"not-a-sha")
-try:
-    fb.schema()
-    ok("an odd answer for the latest commit, nothing cached: raised", False)
-except ValueError as e:
-    ok("an odd answer for the latest commit, nothing cached: raised", "unexpected answer" in str(e))
-ok("…and the error kept in the status", "schema_error" in json.load(open(os.path.join(st, "status.json"))))
-sha = "a" * 40
-ROUTES[RM.API_COMMIT] = Resp(sha.encode())
-ROUTES[RM.RAW.format(sha=sha, file="reports.json")] = Resp(b"{}")
-ROUTES[RM.RAW.format(sha=sha, file="types.md")] = Resp(b"")
-try:
-    fb.schema()
-    ok("a schema that is too small is refused", False)
-except ValueError as e:
-    ok("a schema that is too small is refused", "expected at least" in str(e))
-ok("the hourly run without a schema: says the daily run fetches it", "no schema downloaded yet" in fb.pages_only())
-os.makedirs(os.path.join(st, "schema"), exist_ok=True)
-json.dump({"a": {}}, open(os.path.join(st, "schema", "reports.json"), "w"))
-open(os.path.join(st, "schema", "types.md"), "w").write("")
-ok("…with an unusable schema: fetched again by the daily run", "not usable" in fb.pages_only())
 U = [f["url"] for f in FACTS.values()][:3]
-store = {U[0]: {"checked": "2000-01-01T00:00:00Z", "last_modified": "Mon", "hash": "old"},
-         U[1]: {"checked": "2000-01-01T00:00:00Z", "hash": "old"}, U[2]: {}}
-json.dump(store, open(os.path.join(st, "pages.json"), "w"))
-ROUTES[U[0]] = urllib.error.HTTPError(U[0], 304, "Not Modified", {}, None)
-ROUTES[U[1]] = Resp(page.encode(), headers={"Last-Modified": "Tue"})
-ROUTES[U[2]] = Resp(b"<html>nothing here</html>")
-three = {k: v for k, v in FACTS.items() if v["url"] in U}
-got, summary = fb.pages(three, limit=10, delay=0, dates={fb._key(U[1]): "2026-11-01"})
-ok("pages: unchanged (304), changed, unreadable", "3 read" in summary and "1 changed" in summary and "1 failed" in summary, summary)
-ok("…the changed page's sitemap date kept; the unreadable one's error kept, due again", got[U[1]].get("lastmod") == "2026-11-01"
-   and "no description" in got[U[2]].get("error", "") and "lastmod" not in got[U[2]])
 
 print("An installation's map: files missing or broken")
 rm = RM.ReportMap(BASE)
@@ -187,9 +142,50 @@ rm2 = RM.ReportMap(BASE, collections=lambda: ["sample_1"], fields_of=lambda n: [
 ok("every collection known: said so", rm2.check_arrivals() == "every report collection is in the map")
 rm3 = RM.ReportMap(BASE, logger=Log(), feed_url="https://feed.example.org/feed.json")
 ROUTES["https://feed.example.org/feed.json"] = Resp(json.dumps({"format": 99}).encode())
+
+
+def _run(args):
+    """A program with an argument list, its own process group and a hard timeout (the group is stopped then)."""
+    import signal
+    import subprocess
+    p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                         start_new_session=True, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    try:
+        p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+
+
+# a throwaway feed signing key, made here for this run only (the signature rules: tests/check_feed_signed.py)
+KEY = os.path.join(TMP, "throwaway_feed_key")
+_run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "throwaway", "-f", KEY])
+_pub = open(KEY + ".pub").read().split()
+import base64  # noqa: E402
+RM.FEED_SIGNERS = ((f"{_pub[0]} {_pub[1]}", "SHA256:" + base64.b64encode(
+    hashlib.sha256(base64.b64decode(_pub[1])).digest()).decode().rstrip("=")),)
+
+
+def pin_to(body, url=None):
+    """The release vouches for this feed (report_map.FEED_SHA256, set here in this process only), and it is served
+    signed with the throwaway key at url + .sig."""
+    RM.FEED_SHA256 = hashlib.sha256(body).hexdigest()
+    f = os.path.join(TMP, "signing", "report_feed.json")
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    for x in (f, f + ".sig"):
+        if os.path.exists(x):
+            os.unlink(x)
+    open(f, "wb").write(body)
+    _run(["/usr/bin/ssh-keygen", "-Y", "sign", "-q", "-n", RM.FEED_SIG_NAMESPACE, "-f", KEY, f])
+    ROUTES[(url or RM.FEED_URL) + ".sig"] = Resp(open(f + ".sig", "rb").read())
+
+
+pin_to(json.dumps({"format": 99}).encode(), "https://feed.example.org/feed.json")
 out = rm3.update_feed(force=True)
-ok("a feed of another format: not read, last good copy kept, logged", "feed format 99" in out and "last good copy kept" in out)
-ok("…the error in the map's status (the map written from the snapshot first)", "feed_error" in rm3.get()["status"] and os.path.exists(rm3.paths["map"]))
+ok("a feed of another format (signed): not read, the current map kept, logged", "feed format 99" in out
+   and "the current map is kept" in out, out)
+ok("…the reason in the map's status (the map written from the snapshot first)",
+   "feed format 99" in str(rm3.get()["status"].get("feed_refused")) and os.path.exists(rm3.paths["map"]))
 ok("read again within the day: not asked again", "already read" in rm3.update_feed())
 
 print("The command line (pointed at the temporary folder)")
@@ -212,12 +208,14 @@ def cli(*args):
 
 
 code, out = cli("--snapshot")
-snap = json.load(open(os.path.join(BASE, "data", "report_map_snapshot.json")))
+snap = json.load(open(os.path.join(BASE, SHIP, "report_map_snapshot.json")))
 ok("--snapshot writes the shipped snapshot (no description text), and the summary", code == 0 and f"snapshot: {N} report types" in out
    and snap["events"] == [] and "_about" in snap, out[:200])
 FEED = {"format": RM.FEED_FORMAT, "schema_commit": "b" * 40, "built": "2026-11-17", "text_included": False, "facts": FACTS,
-        "pages": {U[0]: {"title": "Sample", "hash": "h2"}}}
+        "pages": {U[0]: {"title": "Sample", "hash": "h2"}}, "serial": RM.SHIPPED_FEED_SERIAL + 1,
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 ROUTES[RM.FEED_URL] = Resp(json.dumps(FEED).encode(), headers={"ETag": "etag-1"})
+pin_to(json.dumps(FEED).encode())
 os.environ.pop("REPORT_MAP_FEED_URL", None)
 
 
@@ -256,23 +254,10 @@ m["status"]["feed_checked"] = "2000-01-01T00:00:00Z"
 json.dump(m, open(os.path.join(BASE, "data", "report_map.json"), "w"))
 code, out = cli("--update")
 ok("--update the next day, feed unchanged (304)", "feed unchanged" in out, out[:200])
-for args, what in ((("--build-feed", os.path.join(TMP, "o")), "--build-feed without --state"),
-                   (("--build-feed", os.path.join(TMP, "o"), "--pages-only"), "--pages-only without --state")):
-    code, out = cli(*args)
-    ok(f"{what}: refused (usage error)", code == 2)
-code, out = cli("--build-feed", os.path.join(TMP, "o"), "--state", os.path.join(TMP, "st2"), "--pages-only")
-ok("--pages-only: the hourly run, nothing to commit (exit 3)", code == 3 and "no schema downloaded yet" in out, out)
-types_md = "\n".join(f"| sample_{i} | [Sample report {i}]({RM.SS_BASE}sample-{i}/) | medium |" for i in range(N))
-reports = {f"sample_{i}": {"classification.taxonomy": "vulnerable", "classification.type": "vulnerable-system", "fields": ["ip", "port"]}
-           for i in range(N)}
-sha = "c" * 40
-ROUTES[RM.API_COMMIT] = Resp(sha.encode())
-ROUTES[RM.RAW.format(sha=sha, file="reports.json")] = Resp(json.dumps(reports).encode())
-ROUTES[RM.RAW.format(sha=sha, file="types.md")] = Resp(types_md.encode())
-code, out = cli("--build-feed", os.path.join(TMP, "o"), "--state", os.path.join(TMP, "st2"), "--pages", "0")
-ok("--build-feed: the schema downloaded, the feed written (exit 0)", code == 0 and "feed written" in out, out)
-code, out = cli("--build-feed", os.path.join(TMP, "o"), "--state", os.path.join(TMP, "st2"), "--pages", "0")
-ok("…again with nothing new: nothing to commit (exit 3)", code == 3 and "feed unchanged" in out, out)
+code, out = cli("--pin-feed", os.path.join(TMP, "x.json"))
+ok("--pin-feed: points to tools/pin_feed.py, pins nothing (exit 2)", code == 2 and "tools/pin_feed.py" in out, out)
+code, out = cli("--no-such-option")
+ok("an option the installation does not have: a usage error (exit 2)", code == 2)
 RM.__file__ = real_file
 
 print("The background loop")

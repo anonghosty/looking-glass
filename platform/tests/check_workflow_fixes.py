@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Five workflow fixes from the external review (2026-11-12), each tried the way it went wrong. Nothing real is touched:
@@ -22,7 +22,11 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"                    # the app is called in-process (proxy_guard.py)
 os.environ["REGISTRATION"] = "1"                   # sign-up open for this check only
+# the step-up confirmation before high-value changes is tested by check_stepup.py and check_stepup_order.py; here it is
+# taken as confirmed, also when this check runs on its own (as check_csrf_routes.py and check_request_bodies.py do)
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import advisory as AV  # noqa: E402
 import auth  # noqa: E402
 

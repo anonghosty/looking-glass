@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """Intel gathered (intel.py): researchers and admins get the indicators and leads, other roles are refused, and no
 answer holds a constituent address (a source address of the communications or a services host).
 Usage: tests/check_intel.py      (the app in-process; nothing is written)"""

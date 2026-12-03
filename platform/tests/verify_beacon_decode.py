@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
-''''exec "$(dirname -- "$0")/../.venv/bin/python" "$0" "$@" # '''
+''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 """The decoder against this installation's own latest report day (the user, 2026-11-16: "recheck the decoded, add a
 check for that"). Counts only, never a value: how many CLogin check-ins decode and how many do not, and that every one
 that decodes passes the recheck (its field names are the format's and its fixed-shape values have their shape). Also
@@ -20,7 +20,9 @@ import beacon_decode as B  # noqa: E402
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
 try:
-    c = MongoClient(host=os.environ["MONGO_HOST"], port=int(os.environ.get("MONGO_PORT", 27017)), username=os.environ.get("MONGO_USER"),
+    import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+    _DB = db_target.mongo()
+    c = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER"),
                     password=os.environ.get("MONGO_PASSWORD"), authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"),
                     serverSelectionTimeoutMS=8000)
     db = c[os.environ["MONGO_DB"]]
@@ -69,6 +71,8 @@ for col in cols:
 if not n:
     print(f"SKIPPED: no CLogin requests on {day.date()}"); sys.exit(77)
 print(f"CLogin requests on {day.date()}: {n}; decoded {ok_n} ({ok_n / n:.1%}); not decoded {n - ok_n}")
+if not ok_n:            # no decoded check-in: the two checks below would look at nothing (not a pass)
+    print(f"SKIPPED: none of the {n} CLogin requests on {day.date()} decoded, so no decoded check-in was checked"); sys.exit(77)
 print(f"  {'ok  ' if not bad else 'FAIL'} every decoded check-in passes the recheck  [{bad} do not]")
 print(f"  {'ok  ' if not noted else 'FAIL'} every instruction-like value carries its note  [{noted} without]")
 sys.exit(1 if bad or noted else 0)

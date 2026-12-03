@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Three things a masked or signed-out viewer must never get (reviewers' findings, production release 2026-11-26), on
@@ -33,7 +33,6 @@ PLAT = lg_inproc.platform_copy("lg-test-masked-detail-intel-signout")   # every 
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
-os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 
 checks, fails = 0, []
 
@@ -65,6 +64,10 @@ DATE = re.compile(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|
 MARK = "lakeside"          # every made-up constituent name: host names, certificate names, organisations
 
 import app as A  # noqa: E402
+
+import stepup  # noqa: E402
+
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import madeup_days as M  # noqa: E402
 

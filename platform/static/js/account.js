@@ -92,5 +92,29 @@
     } finally { b.disabled = false; }
   });
 
+  // Your password (own_password.py, 2026-12-02): the current password, then the fresh check (loader.js asks for it),
+  // then every session ends: the page goes to the sign-in page. The fields are emptied whatever the answer.
+  const pwForm = $("pwForm");
+  if (pwForm) {
+    pwForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const cur = $("pwCur"), n1 = $("pwNew"), n2 = $("pwNew2"), go = $("pwGo"), bad = $("pwError"), done = $("pwDone");
+      bad.textContent = ""; done.textContent = "";
+      if (n1.value !== n2.value) { bad.textContent = "The two new passwords differ."; return; }
+      if (n1.value === cur.value) { bad.textContent = "The new password is your current one: choose another."; return; }
+      go.disabled = true;
+      try {
+        const d = await call("/api/account/password", { password: cur.value, new: n1.value, new2: n2.value });
+        cur.value = n1.value = n2.value = "";
+        done.textContent = d.message || "Password changed.";
+        setTimeout(() => { const to = d.signin || "/login"; if (window.LGLoader) window.LGLoader.go(to); else location.href = to; }, 2500);
+      } catch (e) {
+        cur.value = "";
+        bad.textContent = window.LGLoader ? window.LGLoader.errorText(e, true) : "Could not change the password.";
+        go.disabled = false;
+      }
+    });
+  }
+
   window.LGLoader?.wait(load(), "Loading your passkeys");
 })();

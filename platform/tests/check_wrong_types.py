@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Values of the wrong kind are refused, never a 500 (review 2026-11-13): a role sent as a list or a number, a time
@@ -48,9 +48,17 @@ try:
         ok(f"/api/svc/events?{q}: not a 500", st != 500 and st < 500 or st == 503, str(st))
     print("A role of the wrong kind, on an account that does not even need to exist")
     target = next(iter(n for n in users.all() if not n.startswith((auth.TEST_PREFIX, auth.CHECK_PREFIX))), "nobody")
+    # an account change asks for the fresh check first (stepup.py, every time), before its body is read: refused 403
+    # whatever the body holds. The body's own refusal is checked with the gate off for this app (the harness call)
+    import stepup  # noqa: E402
+    r = c.post(f"/api/admin/users/{target}", json={"action": "role", "role": 5}, headers=H)
+    ok("without the fresh check: asked for it first (403), the body not read", r.status_code == 403
+       and bool((r.get_json(silent=True) or {}).get("stepup")), str(r.status_code))
+    stepup.harness_off()
     for role in (["admin"], 5, {"r": 1}, None):
         st = c.post(f"/api/admin/users/{target}", json={"action": "role", "role": role}, headers=H).status_code
         ok(f"role={role!r}: refused (400), never a 500", st in (400, 404), str(st))
+    stepup.harness_off(False)
     print("A new address of this machine (a network change) is answered without a restart; any other name is not")
     import security  # noqa: E402
     real_names, real_every = security._own_names, security.NAMES_REFRESH

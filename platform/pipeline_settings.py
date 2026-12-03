@@ -27,6 +27,11 @@ unlock, request (old → new value), API key, release and result is in the audit
 The Shadowserver API key and secret: write-only. Shadowserver checks them first (test/ping and reports/subscribed,
 signed with the secret as Shadowserver's API requires); only accepted ones become a request. The request file holds them
 (mode 600, in a folder only this account can open) until the pipeline applies it and deletes it; results never hold them.
+
+The current values come from the pipeline's settings for the web app (web_settings.json, through pipeline_link.settings),
+which hold no password, API key or secret, or database account; the pipeline's .env is never read here. A saved API key
+is known only as "set" (the pipeline checks it when it uses it). Before the pipeline wrote that copy (its first run
+after an update), the page says so (pipeline_link.NOT_WRITTEN) and nothing can be requested.
 """
 import hashlib
 import hmac
@@ -51,6 +56,9 @@ RESULTS_SENT = 50              # the pipeline's newest done requests sent to the
 API_URL = os.environ.get("SHADOWSERVER_API_URL", "https://transform.shadowserver.org/api2/")
 API_KEYS = ("SHADOWSERVER_API_KEY", "SHADOWSERVER_API_SECRET")
 NOT_HERE = "The database pipeline is not on this computer: its settings are in its own .env."
+NOT_WRITTEN = pipeline_link.NOT_WRITTEN
+KEY_HELD_BY_PIPELINE = ("The saved key is not checked from the web app: only the pipeline holds it. The pipeline's next "
+                        "run that fetches from the API says in its log whether Shadowserver accepted it.")
 UNSAFE = "cannot be released: its attachments use a name the quarantine reserves"
 GONE = "cannot be released: none of its files is in quarantine"
 
@@ -221,7 +229,14 @@ def install(app, ctx):
     def waiting_list(ws, d, env):
         base = os.path.realpath(os.path.expanduser(env.get("DATA_DIR") or str(d)))    # the pipeline's DATA_DIR, as it uses it
         try:
-            return ws.pending(ddir(), env, base)
+            ids = pipeline_link.confirmed_ids(d)          # shared/: the confirmations the pipeline listed
+            if ids is None:
+                return ws.pending(ddir(), env, base)
+            rows = ws.pending(ddir(), env, None)
+            for r in rows:
+                if "confirmed" in r:
+                    r["confirmed"] = str(r.get("id") or "") in ids
+            return rows
         except TypeError:                                   # an older pipeline: no confirmation step
             return ws.pending(ddir())
 
@@ -246,7 +261,9 @@ def install(app, ctx):
         if not ws:
             return jsonify(found=False, message=NOT_HERE)
         log_results(ws)
-        env = pipeline_link.read_env(d / ".env")
+        if not pipeline_link.has_settings(d):
+            return jsonify(found=False, message=NOT_WRITTEN, not_written=True, pipeline_dir=str(d))
+        env = pipeline_link.settings(d)
         provider = (env.get("MAIL_PROVIDER") or "imap").lower()
         waiting = waiting_list(ws, d, env)
         key_waiting = any(r.get("kind") == "apikey" for r in waiting)
@@ -262,7 +279,7 @@ def install(app, ctx):
                                for f in ws.FIELDS if not f[8] or f[8] == provider],
                        pending=_named(waiting), results=_named(ws.results(ddir(), limit=RESULTS_SENT)), pipeline_dir=str(d),
                        totals={"results": results_total(ws)},
-                       api={"key_set": bool(env.get(API_KEYS[0]) and env.get(API_KEYS[1])), "key_waiting": key_waiting,
+                       api={"key_set": pipeline_link.api_key_set(d), "key_waiting": key_waiting,
                             "checked_at": st.get("checked_at"), "ok": st.get("ok"), "message": st.get("message", "")})
 
     @app.route("/api/pipeline/unlock", methods=["POST"])
@@ -295,12 +312,14 @@ def install(app, ctx):
         d, ws = pipe()
         if not ws:
             return jsonify(error=NOT_HERE), 404
-        env = pipeline_link.read_env(d / ".env")
+        if not pipeline_link.has_settings(d):
+            return jsonify(error=NOT_WRITTEN), 409
+        env = pipeline_link.settings(d)
         provider = (env.get("MAIL_PROVIDER") or "imap").lower()
         clean, errors = ws.validate(reqjson.body().get("values"), provider)
         if errors:
             return jsonify(error="; ".join(errors)), 400
-        key_ok = (env.get(API_KEYS[0]) and env.get(API_KEYS[1])) or any(r.get("kind") == "apikey" for r in ws.pending(ddir()))
+        key_ok = pipeline_link.api_key_set(d) or any(r.get("kind") == "apikey" for r in ws.pending(ddir()))
         if clean.get("REPORT_SOURCE") == "api" and not key_ok:
             return jsonify(error="Save the Shadowserver API key (below) before choosing the API: Shadowserver checks it first."), 400
         changed = {k: v for k, v in clean.items() if env.get(k, ws.SPEC[k][4]) != v}
@@ -343,14 +362,13 @@ def install(app, ctx):
         if bad:
             return bad
         d, _ = pipe()
-        env = pipeline_link.read_env(d / ".env") if d else {}
-        if not (env.get(API_KEYS[0]) and env.get(API_KEYS[1])):
+        if d and not pipeline_link.has_settings(d):
+            return jsonify(error=NOT_WRITTEN), 409
+        if not (d and pipeline_link.api_key_set(d)):
             return jsonify(error="No API key saved yet (one waiting for the pipeline's next run is checked then)."), 404
-        ok, msg = ping(env[API_KEYS[0]], env[API_KEYS[1]])
-        now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-        save_api_state({"checked_at": now, "ok": ok, "message": msg})
-        audit.add("pipeline_apikey_checked", user=me()[0], detail=f"saved Shadowserver API key: {'accepted' if ok else 'refused'} ({msg})"[:300])
-        return jsonify(ok=ok, message=msg, checked_at=now)
+        # the key and secret stay in the pipeline's .env, which the web app does not read: the pipeline checks the key
+        # each time it uses it. The check made when the key was entered is what the page shows (pipeline_api.json).
+        return jsonify(ok=False, held_by_pipeline=True, error=KEY_HELD_BY_PIPELINE), 409
 
     @app.route("/api/pipeline/held")
     def api_pipeline_held():
@@ -361,6 +379,9 @@ def install(app, ctx):
         ma = pipeline_link.mail_auth(d)
         if not ma:
             return jsonify(held=[])
+        if not pipeline_link.has_settings(d):         # where the quarantine is (DATA_DIR) comes with the copy
+            return jsonify(held=[], message=NOT_WRITTEN, not_written=True)
+        penv = pipeline_link.settings(d)
         asked = set()
         for r in (ws.pending(ddir()) if ws else []):
             if r.get("kind") == "release":
@@ -376,8 +397,8 @@ def install(app, ctx):
         import sender_audit
         # the hint told who signed it and the signer expected (MAIL_AUTH_DOMAIN as the pipeline reads it), review
         # 2026-11-29: without them, mail signed by another domain only could be told "tell Shadowserver"
-        expect = sender_audit.expected_domain(pipeline_link.read_env(d / ".env"), ws)
-        for q, m in ma.held(pipeline_link.data_dir(d)):
+        expect = sender_audit.expected_domain(penv, ws)
+        for q, m in pipeline_link.held(d, ma):
             bad = unsafe_of(ma, m)
             out.append({"unsafe": bad[:50], "cannot_release": UNSAFE if bad else GONE if gone_of(m) else "",
                         "id": q.name, "at": m.get("at"),
@@ -388,7 +409,7 @@ def install(app, ctx):
                         # the report files by their Shadowserver names (the user, 2026-11-15), flagged when not one
                         "names": [report_files.parse(n, labels) for n in (m.get("files") or [])[:200]],
                         "release_asked": (q / ma.RELEASE_FILE).exists() or q.name in asked})
-        return jsonify(held=out, mode=ma.mode(pipeline_link.read_env(d / ".env")))
+        return jsonify(held=out, mode=ma.mode(penv))
 
     @app.route("/api/pipeline/sender-week")
     def api_pipeline_sender_week():
@@ -400,10 +421,12 @@ def install(app, ctx):
         ma = pipeline_link.mail_auth(d)
         if not (ma and hasattr(ma, "readiness")):
             return jsonify(found=False)
+        if not pipeline_link.has_settings(d):
+            return jsonify(found=False, message=NOT_WRITTEN, not_written=True)
         import sender_audit
-        penv = pipeline_link.read_env(d / ".env")
+        penv = pipeline_link.settings(d)
         expect = sender_audit.expected_domain(penv, ws)   # the signer the pipeline expects (MAIL_AUTH_DOMAIN), review 2026-11-29
-        week = dict(sender_audit.week_of(ma, pipeline_link.data_dir(d) / ".mail_state.sqlite", expect) or {})
+        week = dict(sender_audit.week_of(ma, pipeline_link.mail_state_path(d), expect) or {})
         mode = ma.mode(penv)
         if isinstance(week.get("not_ours"), dict):
             # how many of them were quarantined (readiness "quarantined"; a pipeline without it: all of them); the
@@ -424,11 +447,13 @@ def install(app, ctx):
             return bad
         d, ws = pipe()
         ma = pipeline_link.mail_auth(d)
+        if d and ma and not pipeline_link.has_settings(d):
+            return jsonify(error=NOT_WRITTEN), 409
         body = reqjson.body()
         # one report ("id") or several chosen on the page ("ids", the user 2026-11-15: one by one, or all)
         raw = body.get("ids") if isinstance(body.get("ids"), list) else [body.get("id")]
         ids = list(dict.fromkeys(str(x or "") for x in raw))
-        held_now = {q.name: m for q, m in (ma.held(pipeline_link.data_dir(d)) if ma else [])}
+        held_now = {q.name: m for q, m in (pipeline_link.held(d, ma) if ma else [])}
         if not (ws and ids and len(ids) <= 500 and all(re.fullmatch(r"[0-9a-f]{20}", i) and i in held_now for i in ids)):
             return jsonify(error="No such held-back report." if len(ids) < 2 else
                            "One of the chosen reports is no longer held back: reload the list and choose again."), 404

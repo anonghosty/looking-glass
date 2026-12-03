@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The PDFs' References section and the advisory preview's marks (the user, 2026-11-18), with made-up names and links
@@ -118,9 +118,9 @@ ok("a name whose days have left memory keeps its level (remembered: names and le
    g_r[0]["level"] == "critical" and known.get("m0yv") == "critical" and all(isinstance(v, str) for v in known.values()), str(known)[:120])
 R.remember({"m0yv": "low"})
 ok("…the most severe ever seen is kept (a later 'low' does not lower it)", json.load(open(R.KNOWN["path"])).get("m0yv") == "critical")
-tmp = tempfile.mkdtemp(); os.makedirs(os.path.join(tmp, "data"))
+tmp = tempfile.mkdtemp(); os.makedirs(os.path.join(tmp, "data")); os.makedirs(os.path.join(tmp, "reference"))
 json.dump({"reports": {"event4_sinkhole": {"title": "Sinkhole Events", "url": "https://www.shadowserver.org/x/sinkhole-events-report/",
-                                           "severity": "critical"}}}, open(os.path.join(tmp, "data", "report_map_snapshot.json"), "w"))
+                                           "severity": "critical"}}}, open(os.path.join(tmp, "reference", "report_map_snapshot.json"), "w"))
 ok("a report is known by its page, whatever name the PDF gives it (2026-11-18: 'Sinkhole Events Report' read not rated)",
    R.severity_by_url("https://www.shadowserver.org/x/sinkhole-events-report", tmp) == "critical"
    and R.severity_by_url("https://example.org/other", tmp) == "")

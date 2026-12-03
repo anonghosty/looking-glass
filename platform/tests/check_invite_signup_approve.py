@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Accounts through the real routes (reviewers' findings, production release 2026-11-26), in-process on made-up
@@ -31,8 +31,9 @@ PLAT = lg_inproc.platform_copy("lg-test-invite-signup-approve")   # every write 
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
-os.environ["LG_STEPUP_TESTS_OFF"] = "1"          # the step-up gate is tested on its own (tests/check_stepup.py)
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import invites as INV  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402

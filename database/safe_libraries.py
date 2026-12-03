@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """safe_libraries.py: Looking Glass's Python libraries, installed only when every file matches the lock.
@@ -525,6 +525,20 @@ def switch(venv, new):
     os.replace(tmp, venv)
 
 
+def switch_to(venv, new):
+    """`switch`: make venv use a PREPARED environment. new must be a real folder directly in .venvs beside venv, made by
+    `prepare` (its lock stamp present); then the one atomic rename of switch()."""
+    venv, new = os.path.abspath(venv), os.path.abspath(new)
+    keep_dir = os.path.join(os.path.dirname(venv), ".venvs")
+    if os.path.dirname(new) != keep_dir or os.path.islink(new) or not os.path.isdir(new) \
+            or not os.path.isfile(os.path.join(new, LOCK_STAMP)) or os.path.islink(keep_dir):
+        raise Stop(f"Not switched: {new} is not an environment `prepare` made in {keep_dir}. Nothing was changed.")
+    switch(venv, new)
+    prune_venvs(keep_dir, os.path.basename(venv), new)
+    say(f"switched: {os.path.basename(venv)} now uses .venvs/{os.path.basename(new)}")
+    return OK
+
+
 def prune_venvs(keep_dir, name, current):
     mine = sorted((d for d in os.listdir(keep_dir) if d.startswith(name.lstrip(".") + "-")),
                   key=lambda d: os.path.getmtime(os.path.join(keep_dir, d)), reverse=True)
@@ -542,6 +556,9 @@ def install(a):
     if venv and not a.force and os.path.exists(os.path.join(venv, LOCK_STAMP)):
         if open(os.path.join(venv, LOCK_STAMP), encoding="utf-8").read().strip() == digest:
             say(f"{a.part}: already installed from this {lock_name} (nothing to do; --force installs again)")
+            if getattr(a, "prepare_only", False) and a.out:
+                with open(a.out, "w", encoding="utf-8") as f:
+                    f.write("")                      # nothing prepared: nothing to switch
             return OK
     folder = os.path.dirname(os.path.abspath(a.lock))
     release = a.release or release_of(folder)
@@ -591,6 +608,15 @@ def install(a):
                 raise Stop(f"The new environment cannot load {', '.join(mods)} ({r.stderr.strip()[-200:]}). Nothing was changed.")
         with open(os.path.join(new, LOCK_STAMP), "w", encoding="utf-8") as f:
             f.write(digest + "\n")
+        if getattr(a, "prepare_only", False):
+            # prepare (2026-12-01): built and checked beside the running one, NOT switched; `switch` does that later
+            if a.out:
+                with open(a.out, "w", encoding="utf-8") as f:
+                    f.write(new + "\n")
+            say(f"{a.part}: prepared .venvs/{os.path.basename(new)} (checked, not in use: `switch` makes "
+                f"{os.path.basename(venv)} use it)")
+            new = None                               # kept for the switch: never removed below
+            return FLAGGED if events else OK
         switch(venv, new)
         outcome = "installed with a matching file from another source"
         prune_venvs(keep_dir, os.path.basename(venv), new)
@@ -618,13 +644,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     cm = sub.add_parser("check-machine")
-    for p in (cm, sub.add_parser("install"), sub.add_parser("fetch")):
+    for p in (cm, sub.add_parser("install"), sub.add_parser("fetch"), sub.add_parser("prepare")):
         p.add_argument("--python", help="the Python that will run Looking Glass (default: python3)")
         # simulating another computer: only the checks use these (tests/check_installer_supply.py)
         p.add_argument("--os-release", default="/etc/os-release", help=argparse.SUPPRESS)
         p.add_argument("--python-version", help=argparse.SUPPRESS)
         p.add_argument("--machine", help=argparse.SUPPRESS)
-    for name in ("install", "fetch"):
+    for name in ("install", "fetch", "prepare"):
         p = sub.choices[name]
         p.add_argument("--lock", required=True)
         p.add_argument("--part", default="platform", choices=("platform", "database", "docs", "checker"))
@@ -634,8 +660,13 @@ def main(argv=None):
         p.add_argument("--local-dir", help="the local copy (default: LG_LIBRARIES_DIR, else ~/looking-glass/libraries)")
         p.add_argument("--force", action="store_true", help="install again even when the environment has this lock")
         p.add_argument("--no-local-copy", action="store_true", help=argparse.SUPPRESS)
-    sub.choices["install"].add_argument("--venv", required=True)
-    sub.choices["install"].add_argument("--import", dest="imports", help="modules the new environment must load, a,b,c")
+    for name in ("install", "prepare"):
+        sub.choices[name].add_argument("--venv", required=True)
+        sub.choices[name].add_argument("--import", dest="imports", help="modules the new environment must load, a,b,c")
+    sub.choices["prepare"].add_argument("--out", help="write the prepared folder's path here ('' when nothing to do)")
+    sw = sub.add_parser("switch")
+    sw.add_argument("--venv", required=True)
+    sw.add_argument("--to", required=True, help="the folder `prepare` made in .venvs")
     sub.choices["fetch"].add_argument("--dir", required=True, help="the folder the checked files go to")
     cl = sub.add_parser("check-lock")
     cl.add_argument("--lock", required=True)
@@ -652,12 +683,16 @@ def main(argv=None):
             v, m = check_machine(a.python or shutil.which("python3") or sys.executable, a.os_release, a.python_version, a.machine)
             say(f"This computer is supported: {os_release(a.os_release).get('PRETTY_NAME', 'Ubuntu')}, Python {v}, {m}.")
             return OK
+        if a.cmd == "switch":
+            return switch_to(a.venv, a.to)
         LOG["file"] = a.log
         a.report_dir = a.report_dir or os.path.dirname(os.path.abspath(a.lock))
         if a.cmd == "fetch":
             a.venv, a.imports = None, ""
         else:
             a.dir = None
+        a.prepare_only = a.cmd == "prepare"
+        a.out = getattr(a, "out", None)
         return install(a)
     except Stop as e:
         say(str(e), err=True)

@@ -234,8 +234,11 @@ def install(app, audit, allowed, deny, who, to_csv=None):
             os.close(lock_fd)
         e = r["earlier"]
         user, _ = who()
+        import audit_queue
+        # the entry at the earlier head was queued by the update helper: when it was recorded, beside its own time
+        note = audit_queue.recorded_note({"via": e.get("via"), "t": e.get("t"), "appended_at": e.get("recorded")})
         audit.add("audit_verified", user=user, target="continuity",
                   detail=f"earlier head {e['hash']}" + (f"@{e['entry_given']}" if e["entry_given"] else "")
-                         + (f" · found at entry {e['entry']}" if e["found"] else " · NOT FOUND") + (" · proven" if e["proven"] else ""))
-        return jsonify(earlier=dict(e, when=audit_verifier.when(e.get("t"))), chain_ok=r["ok"], head=r["head"], head_entry=r["head_entry"],
+                         + (f" · found at entry {e['entry']}{note}" if e["found"] else " · NOT FOUND") + (" · proven" if e["proven"] else ""))
+        return jsonify(earlier=dict(e, when=audit_verifier.when(e.get("t")) + note), chain_ok=r["ok"], head=r["head"], head_entry=r["head_entry"],
                        brk=r["break"])

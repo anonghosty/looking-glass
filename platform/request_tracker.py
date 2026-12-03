@@ -12,12 +12,18 @@ install(app) is called twice: start() before the other modules (it times the who
 check (it knows the account then).
 """
 import itertools
+import os
 import threading
 import time
 from collections import defaultdict, deque
 
 WINDOW_S = 15 * 60
 MAX_PER_USER = 2000
+try:
+    MAX_USERS = max(10, int(os.environ.get("TASK_MONITOR_USERS_MAX", "5000") or 5000))   # accounts counted at most
+except ValueError:
+    MAX_USERS = 5000
+_SWEPT = {"at": 0.0}
 _LOCK = threading.Lock()
 _IDS = itertools.count(1)
 RUNNING = {}                                   # id -> {route, method, user, role, t0, cpu0, thread}
@@ -64,11 +70,27 @@ def install_start(app):
             while d and (now - d[0][0] > WINDOW_S or len(d) > MAX_PER_USER):
                 d.popleft()
             META[user] = {"role": (u.get("role") if isinstance(u, dict) else "") or r["role"]}
+            if len(DONE) > MAX_USERS or now - _SWEPT["at"] > 60:
+                sweep(now)
 
     @app.after_request
     def _rt_status(resp):
         g._rt_status = resp.status_code
         return resp
+
+
+def sweep(now=None):
+    """Under _LOCK: accounts with nothing in the last WINDOW_S are let go (users() shows them no more anyway); past
+    MAX_USERS accounts (TASK_MONITOR_USERS_MAX), the ones quiet longest go first."""
+    now = now or time.time()
+    _SWEPT["at"] = now
+    for user in [k for k, d in DONE.items() if not d or now - d[-1][0] > WINDOW_S]:
+        DONE.pop(user, None)
+        META.pop(user, None)
+    if len(DONE) > MAX_USERS:
+        for user in sorted(DONE, key=lambda k: DONE[k][-1][0])[:len(DONE) - MAX_USERS + MAX_USERS // 10]:
+            DONE.pop(user, None)
+            META.pop(user, None)
 
 
 def install_tag(app):

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Review of the installer and scripts, 2026-11-28 (round 3), checked by RUNNING the functions and scripts in temporary
@@ -215,6 +215,12 @@ try:
         for d in ("db", "pf"):
             write(os.path.join(t, d, ".env"), "OLD=1\n")
             write(os.path.join(t, d, ".env.example"), "EXAMPLE=1\n")
+        # the write steps keep the earlier .env with env_backups.py --keep: the installation's own copies, as placed
+        for src, dst in ((os.path.join(ROOT, "..", "database", "env_backups.py"), os.path.join(t, "db", "env_backups.py")),
+                         (os.path.join(ROOT, "deploy", "env_backups.py"), os.path.join(t, "pf", "deploy", "env_backups.py"))):
+            if os.path.isfile(src):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy(src, dst)
         defaults = {n: "x" for n in names}
         defaults.update({"M_PROVIDER": "imap", "MONGO_MODE": "local", "IMAP_FOLDER": "INBOX", **vals})
         # the installer runs under set -Eeuo pipefail: so does this (an unset variable is a failure here too)
@@ -335,7 +341,8 @@ try:
 
     # ------------------------------------------------------------------------------------------------ r3-2
     print("r3-2  uninstall --remove-database: the pipeline's role too")
-    drop = heredoc(UNINST, '"$PY" -I - <<')
+    # python -I with its folder for compiled Python (-X, tests/check_isolated_python.py), the step itself unchanged
+    drop = heredoc(UNINST, '"$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - <<')
     ok("uninstall.sh's database step is there", bool(drop))
 
     def uninstall_db(fail):

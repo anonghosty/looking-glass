@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The whole-codebase audit's batch 08 findings (2026-11-27), each kept fixed:
@@ -13,7 +13,8 @@
        stepup, task_monitor, tour_prefs, unusual);
   8-9  services_intel.patterns_of never serves one list's result for another list given the same id();
   8-10 tools/discover.py writes data/discovery.json, masked and owner-only, never into the code folder;
-  8-11 tools/check_reports.py and tools/malpedia_check.py use this installation's port (lgauth.BASE), not :5000;
+  8-11 tools/check_reports.py and tools/malpedia_check.py ask this installation's own service only (tools/local_service.py:
+       127.0.0.1 and its port), never an address of their own or the tests' helpers; a copy that asks another host fails;
   8-12 the administrators' bell and the task monitor name people by full name or person code; bell keys hold the code;
   8-13 timezones' world table is published whole (a request during the first read saw it empty).
 In-process, made-up data in temporary folders, no database, no network, no running service.
@@ -429,11 +430,47 @@ if os.path.exists(out):
     ok("...the layout is still there (field names, the src/dst fields)", '"src_ip"' in body and '"srcdst"' in body)
 
 # --------------------------------------------------------------------------------------------- 8-11
-print("8-11. the tools that call the service use this installation's port")
+print("8-11. the tools that call the service ask this installation's own service, never another address")
+
+
+def asks_only_own(src):
+    """[problem] of a tool's source: it must take its address from tools/local_service.py (BASE =
+    local_service.base(): 127.0.0.1 and this installation's port), write no address of its own (no "<scheme>://" text
+    anywhere) and open nothing but BASE + a path; and it must not use the tests' helpers (lgauth, db_target)."""
+    import ast
+    import re
+    tree = ast.parse(src)
+    out = []
+    if not any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BASE" for t in n.targets)
+               and "local_service.base()" in ast.unparse(n.value) for n in tree.body):
+        out.append("no BASE = local_service.base()")
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and "://" in n.value:
+            out.append(f"an address of its own: {n.value[:60]!r}")
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            names = {a.name for a in n.names} | ({n.module} if isinstance(n, ast.ImportFrom) and n.module else set())
+            if names & {"lgauth", "db_target"}:
+                out.append(f"uses the tests' helpers: {sorted(names & {'lgauth', 'db_target'})}")
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in ("urlopen", "Request"):
+            first = ast.unparse(n.args[0]) if n.args else ""
+            if not re.match(r"^\(?BASE \+ ", first) and first not in ("req", "r"):
+                out.append(f"opens something not BASE + a path: {first[:60]}")
+    return out
+
+
 for script in ("check_reports.py", "malpedia_check.py"):
     src = open(os.path.join(ROOT, "tools", script), encoding="utf-8").read()
-    ok(f"{script}: no fixed 127.0.0.1:5000, the address from lgauth.BASE (source check: it needs the running service)",
-       "127.0.0.1:5000" not in src and "lgauth.BASE" in src)
+    ok(f"{script}: asks this installation's own service only (BASE = local_service.base(), BASE + a path), no address "
+       "of its own, not the tests' helpers", not asks_only_own(src), asks_only_own(src))
+    planted = src.replace("BASE + ", '"http://lg.example.org:5000" + ', 1)
+    ok(f"...and the rule catches it: a copy of {script} that asks another host fails it",
+       any("an address of its own" in p or "not BASE" in p for p in asks_only_own(planted)), asks_only_own(planted))
+try:
+    ls_src = open(os.path.join(ROOT, "tools", "local_service.py"), encoding="utf-8").read()
+except OSError:
+    ls_src = ""
+ok("tools/local_service.py asks this computer only (127.0.0.1) and imports neither lgauth nor db_target",
+   'f"://127.0.0.1:{port()}"' in ls_src and "lgauth" not in ls_src and "import db_target" not in ls_src)
 
 # --------------------------------------------------------------------------------------------- 8-12
 print("8-12. the administrators' bell and the task monitor never show a sign-in name")

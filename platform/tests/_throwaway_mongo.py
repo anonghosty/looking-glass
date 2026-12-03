@@ -1,70 +1,98 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A MongoDB client that may create a throwaway database, for the tests that need one (test_new_collections.py,
-test_new_service_collections.py), or None.
+test_new_service_collections.py, ci_seed.py and others), or None.
 
-On a hardened installation no everyday account may: the platform's is read-only and the pipeline's may only write its
-own database, and the administrator account is in /etc/looking-glass/mongo-admin.env, readable only by root
-(database/store_mongo_admin.sh). So the candidates, in order:
-  1. the file named by LG_MONGO_ADMIN_FILE (tests/run_admin_db_tests.sh reads the root-only file with sudo once, asking
-     for the password, and hands it over this way);
-  2. the root-only file itself, when sudo works without a password;
-  3. the platform's .env, the pipeline's .env, and an administrator copy left in the pipeline folder (older set-ups).
-The pipeline folder is ../database in a release install, ../shadowserver in a development copy. The first account that
-can create and drop a database is used; its password never leaves this process.
+The administrator account comes ONLY from the file named by LG_MONGO_ADMIN_FILE, handed over by the runner that
+started the throwaway server (its own one-run administrator). Nothing else is ever read for it: not the installation's
+.env files, not an administrator copy, not the installation's root-only administrator file (a LG_MONGO_ADMIN_FILE that
+names it, or any file under /etc/looking-glass/, is refused). The server is LG_THROWAWAY_MONGO=host:port when given,
+else the host and port the caller passes.
+  * LG_MONGO_ADMIN_FILE not given: None (the caller skips);
+  * refused (the installation's own administrator file), unreadable, without an account, a refused sign-in, no answer,
+    or an account that may not create a database: ThrowawayRefused is raised, a failure, never a skip or a pass.
 """
-import io
 import os
-import subprocess
 
 from dotenv import dotenv_values
 from pymongo import MongoClient
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = os.path.dirname(HERE)
-ETC = "/etc/looking-glass/mongo-admin.env"
+INSTALL_DIR = os.path.join(os.sep, "etc", "looking-glass")       # the installation's own root-only files
+ADMIN_NAME = "mongo-admin.env"                                     # the installation's administrator file's name
 
 
-def _creds(e):
-    if e.get("MONGO_USER") and e.get("MONGO_PASSWORD"):
-        return dict(username=e["MONGO_USER"], password=e["MONGO_PASSWORD"], authSource=e.get("MONGO_AUTH_SOURCE") or "admin")
-    return None
+class ThrowawayRefused(RuntimeError):
+    """The given throwaway cannot be used: a failure of the test that asked."""
+
+
+def admin_file_problem(path):
+    """"" when path may be read as the throwaway's administrator file, else why not."""
+    real = os.path.realpath(path)
+    if real == INSTALL_DIR or real.startswith(INSTALL_DIR + os.sep) or os.path.abspath(path).startswith(INSTALL_DIR + os.sep):
+        return f"LG_MONGO_ADMIN_FILE {path} is in {INSTALL_DIR}: the installation's own files are never read by a test"
+    if os.path.basename(real) == ADMIN_NAME or os.path.basename(path) == ADMIN_NAME:
+        return f"LG_MONGO_ADMIN_FILE {path} is named {ADMIN_NAME}: the installation's administrator file is never read by a test"
+    if not os.path.isfile(path):
+        return f"LG_MONGO_ADMIN_FILE {path} is not a readable file"
+    return ""
+
+
+def _creds():
+    given = (os.environ.get("LG_MONGO_ADMIN_FILE") or "").strip()
+    if not given:
+        return None
+    why = admin_file_problem(given)
+    if why:
+        raise ThrowawayRefused(why)
+    e = dotenv_values(given)
+    if not (e.get("MONGO_USER") and e.get("MONGO_PASSWORD")):
+        raise ThrowawayRefused(f"LG_MONGO_ADMIN_FILE {given} names no MONGO_USER and MONGO_PASSWORD")
+    return dict(username=e["MONGO_USER"], password=e["MONGO_PASSWORD"], authSource=e.get("MONGO_AUTH_SOURCE") or "admin")
 
 
 def _candidates():
-    given = os.environ.get("LG_MONGO_ADMIN_FILE")
-    if given and os.path.isfile(given):
-        yield _creds(dotenv_values(given))
-    try:
-        r = subprocess.run(["sudo", "-n", "cat", ETC], capture_output=True, text=True, timeout=10)
-        if r.returncode == 0:
-            yield _creds(dotenv_values(stream=io.StringIO(r.stdout)))
-    except (OSError, subprocess.SubprocessError):
-        pass
-    files = [os.path.join(PLATFORM, ".env")]
-    for d in ("database", "shadowserver"):
-        base = os.path.join(os.path.dirname(PLATFORM), d)
-        files += [os.path.join(base, ".env"), os.path.join(base, ".env.before-pipeline-account")]
-    for f in files:
-        if os.path.isfile(f):
-            yield _creds(dotenv_values(f))
+    """The administrator accounts to try (check_planted_route_walk.py walks them): only LG_MONGO_ADMIN_FILE's."""
+    creds = _creds()
+    if creds:
+        yield creds
 
 
-def client(host, port):
+def may_create(c):
+    """True when the account may create and drop any database. Asked of the server (connectionStatus with its
+    privileges, a read): nothing is written to find out, so no server, the configured one included, gets a database
+    for the question."""
+    info = c.admin.command("connectionStatus", showPrivileges=True).get("authInfo") or {}
+    if not info.get("authenticatedUsers"):          # signed in as nobody: only a server without access control allows it
+        opts = c.admin.command("getCmdLineOpts").get("parsed") or {}
+        return (opts.get("security") or {}).get("authorization") != "enabled" and not (opts.get("security") or {}).get("keyFile")
+    for p in info.get("authenticatedUserPrivileges") or []:
+        r = p.get("resource") or {}
+        if r.get("anyResource") or (r.get("db") == "" and r.get("collection") == ""):
+            if {"insert", "dropDatabase"} <= set(p.get("actions") or ()):
+                return True
+    return False
+
+
+def client(host, port, factory=None):
+    """The throwaway's client (see above). factory: a stand-in for MongoClient (tests)."""
     # LG_THROWAWAY_MONGO=host:port: a throwaway MongoDB started for these tests alone (its own port and folder, with its
-    # administrator in LG_MONGO_ADMIN_FILE), so the tests run where no account of the installation's own server may
-    # create a database, and that server is never asked (the local release suite, 2026-11-26: "we do not skip")
+    # administrator in LG_MONGO_ADMIN_FILE), so the installation's own server is never asked
+    creds = _creds()
+    if creds is None:
+        return None
     given = os.environ.get("LG_THROWAWAY_MONGO", "")
     if given:
         host, _, port = given.rpartition(":")
-    for creds in _candidates():
-        if not creds:
-            continue
-        c = MongoClient(host=host, port=int(port), serverSelectionTimeoutMS=8000, **creds)
-        try:
-            c["lg_write_probe"]["probe"].insert_one({"probe": 1})
-            c.drop_database("lg_write_probe")
-            return c
-        except Exception:  # noqa: BLE001  (not allowed, or not reachable: try the next one)
-            c.close()
-    return None
+    c = (factory or MongoClient)(host=host, port=int(port), serverSelectionTimeoutMS=8000, **creds)
+    try:
+        allowed = may_create(c)
+    except Exception as exc:  # noqa: BLE001  (a refused sign-in or no answer: a failure)
+        c.close()
+        raise ThrowawayRefused(f"the throwaway MongoDB {host}:{port} refused the sign-in or did not answer "
+                               f"({type(exc).__name__})") from None
+    if not allowed:
+        c.close()
+        raise ThrowawayRefused(f"the account in LG_MONGO_ADMIN_FILE may not create a database on {host}:{port}")
+    return c

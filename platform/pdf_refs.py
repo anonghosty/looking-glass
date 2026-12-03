@@ -18,6 +18,7 @@ import tempfile
 import threading
 
 import filesig  # noqa: E402
+import reference_data  # noqa: E402  (the shipped reference files: platform/reference/)
 
 try:
     import fcntl
@@ -110,6 +111,15 @@ def groups(explained, record_levels=None, reports=(), shown=REFS_SHOWN):
     shown: links listed per name (each PDF keeps the number it showed before: 6 on the cards, 10 in the analysis report)."""
     record_levels = record_levels or {}
     named = []
+    # prod experimental (Ponytail review, 2026-11-28): all_levels() worked out once per PDF, and only when a name needs it
+    # (was: once per name, each time re-reading data/name_levels.json and re-walking every day in memory)
+    known = []
+
+    def known_levels():
+        if not known:
+            known.append(all_levels())
+        return known[0]
+
     for i, (name, x_) in enumerate(explained or []):
         refs = refs_of(x_ or {})
         if not refs:
@@ -125,7 +135,7 @@ def groups(explained, record_levels=None, reports=(), shown=REFS_SHOWN):
         else:
             # the PDF's own records first; else the days in memory of both platforms (a name its devices showed in
             # another report, a review kept before severities were kept): the same rule, never an invented level
-            lv = level(record_levels.get(name)) or level(all_levels().get(name))
+            lv = level(record_levels.get(name)) or level(known_levels().get(name))
             if not lv:
                 # a name no record rates: a researcher's rating from the severity map (severity_map.py), said as such
                 lv = researcher_level(name)
@@ -140,6 +150,26 @@ def groups(explained, record_levels=None, reports=(), shown=REFS_SHOWN):
     reps = [({"title": str(r.get("title") or ""), "url": r.get("url") or "", "level": level(r.get("severity")),
               "where": str(r.get("where") or "")}, i)
             for i, r in enumerate(reports or []) if r.get("url")]
+    # prod experimental (Ponytail review, 2026-11-30): reports that share one shadowserver.org page are one entry, the
+    # page once with every report name it covers, the most severe level and each "where" once (was: "IPv6 Sinkhole
+    # Events" and "Sinkhole Events" each printed the same page and the same line, a reference listed twice)
+    by_url, merged = {}, []
+    for r, i in reps:
+        u = r["url"].rstrip("/")
+        g = by_url.get(u)
+        if g is None:
+            by_url[u] = g = (dict(r, titles=[r["title"]], wheres=[r["where"]] if r["where"] else []), i)
+            merged.append(g)
+            continue
+        if r["title"] and r["title"] not in g[0]["titles"]:
+            g[0]["titles"].append(r["title"])
+        if r["where"] and r["where"] not in g[0]["wheres"]:
+            g[0]["wheres"].append(r["where"])
+        g[0]["level"] = highest([g[0]["level"], r["level"]])
+    reps = []
+    for r, i in merged:
+        titles, wheres = r.pop("titles"), r.pop("wheres")
+        reps.append((dict(r, title=", ".join(t for t in titles if t), where=" · ".join(wheres)), i))
     if reps:
         items = [r for r, _ in sorted(reps, key=lambda t: _order(t[0]["level"], False, t[1]))]
         out.append({"kind": "reports", "title": "Shadowserver reports", "level": "", "flags": [], "refs": [], "more": 0,
@@ -152,7 +182,7 @@ _SNAP = {}
 
 
 def _snapshot(base_dir):
-    p = os.path.join(base_dir, "data", "report_map_snapshot.json")
+    p = reference_data.path(base_dir, "report_map_snapshot.json")
     try:
         m = filesig.sig(p)
     except OSError:
@@ -213,7 +243,13 @@ def draw(doc, gs, intro, title="References"):
 
     def heading(text, lv, flags, size=10.5):
         nonlocal y
-        need(30)
+        # prod experimental (Ponytail review, 2026-11-30): a long heading (one page's several report names) wraps, its
+        # flags after its last line (was: one line, which a long list of names would run off the page)
+        lines = simpleSplit(doc.s(text), doc.F["b"], size, W - 2 * M - 160) or [text]
+        need(30 + 14 * (len(lines) - 1))
+        for ln in lines[:-1]:
+            doc.text(M, y - 11, ln, size, TXT, True); y -= 14
+        text = lines[-1]
         doc.text(M, y - 11, text, size, TXT, True)
         x = M + doc.c.stringWidth(doc.s(text), doc.F["b"], size) + 10
         x = doc.pill(x, y - 10, WORD[lv].upper(), colour.get(lv, SLATE), 7.2)

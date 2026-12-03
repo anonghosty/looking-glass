@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The full counts the server sends beside a cut list, and a share sent as a raw fraction (2026-11-26: "nothing goes
@@ -26,6 +26,8 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 from flask import Flask, g  # noqa: E402
@@ -222,7 +224,7 @@ else:
     pipe.mkdir()
     shutil.copy(src / "worker_settings.py", pipe / "worker_settings.py")
     (pipe / "shadowserver_pipeline.py").write_text("# stand-in\n")
-    (pipe / ".env").write_text("MAIL_PROVIDER=imap\nWORKERS=6\n")
+    (pipe / ".env").write_text("MAIL_PROVIDER=imap\nWORKERS=6\n"); lg_web_copy.write(pipe)
     plat = TMP / "platform-data"
     done = plat / "pipeline_requests" / "done"
     done.mkdir(parents=True)

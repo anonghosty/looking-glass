@@ -28,7 +28,10 @@ EXTERNAL_PERMS = frozenset({"view"})
 
 # the pages (GET): the map with its Overview, the services platform, Abused or Compromised; /overview sends a
 # platform account to the map's Overview; /welcome is the page right after signing in
-PAGES = frozenset({"/", "/services", "/intelligence", "/overview", "/welcome"})
+# "/" is the Overview and the two platforms have their own addresses (2026-12-02); /services, the old address, stays so
+# its redirect is answered, not refused
+PAGES = frozenset({"/", "/network-communications", "/publicly-accessible-services", "/services", "/intelligence",
+                   "/overview", "/welcome"})
 
 # what every signed-in account needs on those pages: its own details, the tour's memory, the bell
 COMMON_API = frozenset({"/api/me", "/api/tour", "/api/notifications", "/api/notifications/clear",
@@ -52,7 +55,11 @@ INTELLIGENCE_API = frozenset({"/api/intelligence", "/api/intelligence/report", "
 # every account's own passkeys and the fresh check before a high-value action (stepup.py, 2026-11-24): on a public
 # installation an external account registers its passkeys like everyone else; the check itself opens nothing
 ACCOUNT = frozenset({"/account", "/api/passkeys", "/api/passkeys/options", "/api/stepup/status", "/api/stepup/code",
-                     "/api/stepup/passkey/options", "/api/stepup/passkey"})
+                     "/api/stepup/passkey/options", "/api/stepup/passkey",
+                     "/api/dbsc/start", "/api/dbsc/refresh",    # a device-bound session (dbsc.py), every account
+                     # their own password (own_password.py: the session's own account only; the maintainer, 2026-12-02:
+                     # "Yes, allow it"); it opens nothing else
+                     "/api/account/password"})
 # its own passkeys by id: rename or remove (exactly this shape)
 ACCOUNT_RX = re.compile(r"/api/passkeys/[A-Za-z0-9_-]{1,16}/(rename|remove)\Z")
 

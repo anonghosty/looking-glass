@@ -15,5 +15,6 @@ backups/
 *.partial/
 .mail_state.sqlite*
 secrets/
+env_backups/
 .env.*
 !.env.example

@@ -204,7 +204,8 @@ A report's own fields (the "specific fields" in a details window) are shown to m
 allowlist of technical details (protocol, software, versions, ciphers, capability flags; `masked_fields.py`), and even
 those values have host names, addresses, e-mail addresses, dates and long IDs masked. Every other field is hidden:
 system and workstation names, DNS and LDAP names, MAC addresses, user names, descriptions, locations, keys,
-fingerprints, serials and banners. A field a report adds later stays hidden until it is added to the allowlist.
+fingerprints, serials and banners. A field a report adds later stays hidden until it is added to the allowlist. How
+each report field is treated, class by class: [Report fields: three classes](#report-fields-three-classes).
 Everything is enforced on the server: an external account gets masked data even if the address asks for `demo=0`, and exports,
 Malpedia, Settings and the admin APIs answer 403 without the permission.
 
@@ -218,9 +219,10 @@ so they get the threat data itself; what they never get is who the constituents 
   agents, DNS look-ups and SNI values in Intel gathered; patterns, including those only one or a few hosts carry. IP
   addresses inside these values are masked (in Intel gathered's threat values as `x.161.x.34`, found by the one
   address finder every masker shares, `ip_find.py`); nothing else in them is removed, because it is the intelligence
-  the research depends on. **The one exception: the C2 host itself** (a sinkhole report's contacted host, `http_host`)
-  is shown as reported, an IP address too, because researchers need the C2 servers for their analysis; a C2 server is
-  the threat's side, never a constituent's host. (A Spam URL record has no C2: its constituent is the spam relay
+  the research depends on. **The one exception: the C2 domain itself** (the contacted host, `http_host`, in the
+  sinkhole and event report types listed under [Report fields](#report-fields-three-classes)) is shown as reported,
+  because researchers need the C2 servers for their analysis; a C2 server is the threat's side, never a constituent's
+  host. A value that is or holds an address is not shown, and in every other report type `http_host` stays masked. (A Spam URL record has no C2: its constituent is the spam relay
   that sent the message, and the host of a link in the spam is a "Spam link host", masked when it is in the
   constituency.) Management sees no C2 host: it decides on numbers, so the
   Executive portal lists each C2 / sinkhole domain by its name, so the executive can tell what the devices call; a C2 host that is, or holds, an IP address is never shown and reads "IP address 1, 2…", also when the name spells the address (ec2-203-0-113-7.compute.amazonaws.com, an IPv6 address with dashes, a decimal or hex number) (decided 2026-11-13; before, every domain was numbered, which made no sense to the executives). A pattern fewer than 5 hosts carry is shown
@@ -296,7 +298,9 @@ cannot redraw the screen to look harmless; what is shown is read once and is exa
 web app's request folder is trusted: it and its `done/` are never followed through a symlink, a request must be a
 plain file, results carry a fixed list of fields and are never named after an id a refused file claims (so a forged
 "result" cannot become a confirmation), and each change is judged by what its value means to the pipeline. So a bug in the web app or a takeover of its account cannot use
-this route to switch the pipeline's checks off or reach the mailbox password.
+this route to switch the pipeline's checks off or reach the mailbox password. Every value must be one line, with no
+control characters (refused otherwise, at the request and again by the pipeline), and the pipeline and the platform
+read `.env` strictly line by line, so a value can never read back as a second setting.
 
 ### Connectors (Settings → Connectors)
 Outbound only, to the CSIRT's own OpenCTI or MISP. Only administrators set one up, every change asks for a passkey or
@@ -327,6 +331,17 @@ to the internet), passkeys are required on top of it (above).
   - `Path=/`.
   - Over HTTPS: `Secure` and the `__Host-` prefix.
 - **Bound to the device.** A session works only from the address and browser it was created on. Any other use ends the session for everyone holding it, and is logged as "Session of NAME ended: used from another …".
+- **Device-bound sessions (DBSC).** Where the browser supports it (Chrome on Windows with a security chip, the TPM),
+  the session is also tied to a key the browser makes for it and keeps in that chip, where it cannot be copied off
+  the computer. Looking Glass keeps only the public half, with the session; no e-mail and no certificate is involved.
+  Every request then needs a short-lived bound cookie (10 minutes by default) that names the address it was issued
+  to, and only the browser holding the key can renew it, by signing a fresh challenge. A stolen session cookie is
+  refused even from the same address (an office network or the same Wi-Fi), and a renewal signed with any other key
+  is refused and written down. When such a session moves to another address (Wi-Fi to mobile data), the device's
+  signature carries it over and the move is written down; without it, the request is refused. Browsers without DBSC,
+  phones included, keep the binding described just above, unchanged. Limits: malware running on the person's own
+  computer can still act through their browser, and the standard is an early draft (W3C, November 2026).
+  Settings: `DBSC`, `DBSC_REQUIRE_ROLES`, `DBSC_BOUND_MINUTES` ([Configuration](CONFIGURATION.md)).
 - **Timeouts:** a normal session is a browser-session cookie (gone when the browser closes) that ends after
   `SESSION_IDLE_MINUTES` without use (default 60) and after `SESSION_MAX_HOURS` (default 12).
 - **Stay signed in for 5 days** (checkbox on the sign-in form): a 5-day cookie, capped at 5 days whatever the settings.
@@ -413,16 +428,20 @@ Do this on every installation (details in [INSTALLATION.md](INSTALLATION.md)):
 
 After installing or updating, check that every protection is in place on your own server:
 ```bash
-.venv/bin/python security_testing/security_retest.py
-bash tests/run_all_checks.sh
+LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
+../database/check.sh
 ```
-- The first checks the protections against the running service (sign-in, MFA, sessions, roles and permissions,
-  administration, the audit log, password reset, request and browser protections). It uses two temporary accounts
-  with random secrets and removes them afterwards. It leaves about 10 failed sign-ins from this computer in the
-  lockout counter, so leave a few minutes before running it again.
-- The second checks the configuration, the data and each part of the platform.
-- Both reach the API with the local automation key (`data/automation.key`, mode 600, accepted from this computer only).
-- The installer runs both at the end of an installation when you ask it to.
+- The first is the security self-test: it checks the protections against the running service (sign-in, MFA, sessions,
+  roles and permissions, administration, the audit log, password reset, request and browser protections). It creates
+  and removes its own self-test accounts, signs in and out, and writes audit entries; it changes none of your data. It
+  leaves about 10 failed sign-ins from this computer in the lockout counter, so leave a few minutes before running it
+  again. It reaches the API with the local automation key (`data/automation.key`, mode 600, accepted from this
+  computer only). It refuses to run without `LG_LIVE_RETEST=1`, so no stray run or other tool can start it by
+  accident. The go-live check runs it after each update with the maintainer's approval, as a named step, and sets the
+  switch for it.
+- The second checks the pipeline's setup (MongoDB, its sign-in and indexes, the data folders, the mailbox), read only.
+- The full test suite (`tests/run_all_checks.sh`) runs only on a test system with made-up data, never on your live
+  server ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation)).
 
 **Logs:**
 ```bash
@@ -460,3 +479,147 @@ Please give us the time above before disclosing it yourself.
 
 Reporters are credited by the name or handle they choose, in the release's CHANGELOG entry and in the security
 advisory, unless they ask not to be. Reports that turn out not to be vulnerabilities are answered too, but not listed.
+
+### Report fields: three classes
+
+Every field a Shadowserver report carries is in one of three classes (`field_classes.py`; the list with each field's
+value source is checked by `tests/check_never_mask.py` and, against the demo data, `tests/check_field_classes.py`).
+The class decides what a masked viewer (researchers, advisors, management, external accounts, demo mode) sees:
+
+- **NEVER-MASK: shown as reported.** Fields whose values are a closed vocabulary or the geolocation and routing of the
+  address, never text a device sends. A value is hidden only when it is literally an address (every spelling the masker
+  knows) or an e-mail address, never because it is dotted, hyphenated or unfamiliar. Shape rules on top: in a port
+  field anything that is not 1 to 5 digits is hidden; in an AS number field anything that is not digits; in a country
+  field anything that is not two letters; in a NAICS field anything that is not digits. The fields, by group:
+  - **places and sectors:** country, region and city of the source and the destination, sector, device sector and
+    NAICS code;
+  - **threat names and tags:** infection, family, tag, severity, the report's own source and feed names, the
+    application and device type labels;
+  - **protocol and certificate flags and codes:** the protocol, the ciphers, versions, algorithms and the yes/no flags a
+    service answers with, certificate validity, length and self-signed flags, status and error codes, message and
+    packet types;
+  - **ports and AS numbers:** every port field and every AS number field;
+  - **CVE and ATT&CK ids:** vulnerability ids, classes, scores and severities, ATT&CK tactic and technique ids.
+- **HOST-IDENTITY: masked as a whole.** Fields that name one host or device: host names, URLs, certificate subjects,
+  hardware addresses, banners, accounts and the like. The whole value is masked for every masked viewer.
+- **FREE-TEXT: masked by the rules.** Everything else a report writes in its own words. For researchers the rules mask
+  addresses in every spelling, host names after a host word, numbered and fully qualified names, e-mail addresses and
+  IDs, and leave the rest; plain machine names written in such text (for example FINANCE-WS or reception) are shown to
+  researchers by design (the maintainer's decision), since they say how critical a device is without saying where it
+  is. Free-text names are researcher-only: for advisors, management, external accounts and demo mode, report free
+  text is hidden.
+
+**The C2 domain, per report type (the maintainer's decision).** In the sinkhole and event report types whose
+`http_host` is the domain a bot asked for (`event4_sinkhole_http`, `event4_sinkhole_http_referer`,
+`event4_microsoft_sinkhole_http`, `event6_sinkhole_http`, `event6_sinkhole_http_referer`) it is shown as reported to
+researchers and management, unless it is or holds an address. In demo mode it is masked for every account,
+management and admins too. In every other report type it is HOST-IDENTITY and masked. A new report type is masked
+until it is listed.
+
+**Staff text (the maintainer's decision).** Text people write in Looking Glass (notes, notification texts, finding
+titles, texts and replies, advisories) is shown as typed to roles that see hosts and to advisors, masked by the rules
+for researchers and management, and hidden for external accounts and demo mode (`findings.staff_text_mode`).
+
+**Known limits.** A dotted name in a never-mask field is shown, as is a machine-name-shaped value or a plain word
+there: the rule hides only addresses and e-mail addresses in these fields. An address written as a bare decimal number
+or a 0x code is not detected in this release ([Numbers in report text](#numbers-in-report-text)).
+
+**What a masked viewer never sees in a never-mask field.** A value is hidden when it holds:
+- an address in any spelling the masker knows (dotted, dashed, IPv6, IPv4-mapped), including a reverse-lookup name
+  (a documentation address written backwards with .in-addr.arpa after it, or a name ending in .ip6.arpa) and an IPv6 address written with dashes
+  (2001-db8--7);
+- a hardware address: six pairs (00:1a:2b:3c:4d:5e), dotted groups (001a.2b3c.4d5e) or six short groups
+  (0:1a:2b:3c:4d:5e);
+- an e-mail address in any form: an @ (or a full-width one) followed by a name, so user@localhost, user@example and
+  addresses in any script are hidden too.
+
+**Accepted limits: these are shown as reported.**
+- Twelve hex digits with no separator, or as two groups of six (001a2b-3c4d5e): read as an id, not a hardware address.
+- 32 hex digits: read as an MD5 hash, not an IPv6 address.
+- Two or three dotted numbers (192.519, 192.0.519): read as a version; every HTTP version and server version looks
+  like this (1.1, 2.0, 10.0.19045).
+
+**The data guard.** `tests/check_field_classes.py` and `tests/check_never_mask.py` check the database itself. They
+fail the day a never-mask field (nested values included) holds twelve hex digits, 32 hex digits, an address, an
+e-mail address or a dotted name, and no field named for a hash or a fingerprint may be a never-mask field. The city
+fields (`src_city`, `city`, `dst_city`) are shown as reported and checked too: a value that is an address, an e-mail
+address, a dotted host name with a real top-level domain (pc17.example.org) or holds a digit (pc17, FILESRV01) fails,
+while real place names with dots or hyphens pass (Washington D.C., St.Petersburg, Sekondi-Takoradi, Aix-en-Provence);
+so does a city field with more distinct values than `LG_CITY_GUARD_MAX` (default 2,000,
+[CONFIGURATION.md](CONFIGURATION.md#advanced)).
+- **Two modes.** On the frozen demo data these checks are hard: a finding fails them. On any other database they only
+  report: one line says "data guard: report-only, database is not the frozen demo, N trips", and the findings are
+  counted per field and shape, never a value. The made-up test records and planted cases inside the checks fail
+  everywhere.
+- **Release runs** set `LG_DATA_GUARD_REQUIRE=hard`: a check that did not run hard (the database was not the frozen
+  demo) then fails instead of reporting.
+- **The results files.** `LG_DATA_GUARD_OUT` is a folder, not a file (the suite's output folder). Each data check
+  writes its counts (field, shape, count; never a value) to its own file `data_guard_<check>.json` inside it, for
+  example `data_guard_check_field_classes.json`. Without `LG_DATA_GUARD_OUT`, the files go to the system's temporary
+  folder; never to `data/`.
+- **The bell.** When the go-live check finds a never-mask field holding address- or e-mail-shaped values, it writes
+  its report to `data/data_guard_report.json`, and administrators (permission *settings*) get one HIGH bell item per
+  field: "A never-mask field holds address- or e-mail-shaped values (N in field). They are hidden from masked roles,
+  but the field should be reviewed." It names the field and the count, never a value, and is not shown in demo mode.
+  An administrator can dismiss it from the bell for their own account only (not audited, like every system alert); it
+  comes back if a later data check reports something different for that field.
+
+### Numbers in report text
+
+Bare numbers are not read as addresses (the maintainer's decision for this release). A decimal number (an uptime, a
+byte count, a time) or a 32-bit hexadecimal number (a Windows status code such as 0xC0000201) in report text is shown
+as it is, in every mode, unless it stands in a host's place (after `://`, after `@`, after `host=` and the like) or in
+a field that holds one host. The evidence: a sample of the newest records of every report type held no such number
+that was an address, while many such numbers were times, counters and sizes that the earlier rule hid. Dotted IPv4
+addresses, IPv6 addresses in every spelling, IPv4-mapped addresses, hardware (MAC) addresses and e-mail addresses stay
+masked as before. A data check (`tests/check_bare_numbers.py`) compares the numbers in report text with the addresses
+the same reports hold, and fails if one ever matches.
+
+### AS-number-only mode: the address ranges
+
+In AS-number-only mode, numbers and status codes are masked only where they are in every mode: in a host's place or in
+a field that holds one host ([Numbers in report text](#numbers-in-report-text)). The ranges your AS numbers announce
+and the ranges you add on Settings are kept and shown to administrators, and do not change what is masked in this
+release.
+
+The address ranges table comes only from the signed report feed (the same signature, serial and date checks as the
+rest of the feed) or from the copy shipped with the release, which the release's code pins by its SHA-256. Its shape
+is checked before use: valid AS numbers, prefixes in canonical form no shorter than /8 (IPv4) or /19 (IPv6), at most
+32,768 prefixes per AS number, 170,000 prefixes and 3,000,000 bytes in all, which fits inside the feed's 4,000,000-byte
+cap. The table has its own age limit of 14 days. Only the entries for your own AS numbers are used, and only to decide
+masking: the table is never shown to a masked viewer, written to a log or included in an export, and no network
+alias depends on it. Installations make no outside contact for it.
+
+### Signed report feed
+
+A downloaded report feed is taken only when all of these hold; otherwise the map in use stays and the administrators'
+bell says why:
+
+- its signature (`ssh-keygen -Y verify`, namespace `lg-report-feed`) is good for a public key listed in the code;
+- its serial is higher than the one in use (never lower than the serial of the copy shipped with the release);
+- its generated time is no more than 10 minutes in the future, no more than 90 days old, and not earlier than the
+  feed in use.
+
+The signature is checked over the exact bytes before anything in the feed is read. The list of trusted keys is part
+of the code: nothing in `data/` is read as a key. The feed signing key signs feeds only; a release or tag signed with
+it is refused by the code check and the update. A key change ships in a release that lists both keys for a while; a
+key removed from the code is refused after the update. Settings: [CONFIGURATION.md, The report feed](CONFIGURATION.md#the-report-feed).
+
+### The sandbox self-check
+
+Every Looking Glass service checks its own sandbox from inside, each time it starts: the web service, the
+unusual-activity worker, the connectors worker and the update helper. Each one tries to:
+
+- list the home folder's `.ssh` folder;
+- open a file of the home folder for reading (`.profile`, `.bashrc`, `.bash_history`);
+- open the database pipeline's `.env` for reading, and list its `env_backups/` and `secrets/` folders;
+- create a file in the platform's code folder (not the update helper, whose task is to install the code).
+
+Each attempt must be refused. A file is only opened and closed again, a folder is only opened as a folder: nothing is
+read, and nothing found is written down but the item's name and the error's name. The result goes to
+`data/sandbox_selfcheck.json` (readable by the service's user only), one entry per service, with the time, the unit's
+name and the build it ran. So on every start each service proves that it cannot read the home's secrets or the
+pipeline's secrets and cannot change its own code. The check takes at most a few seconds and never holds up the start.
+
+When an attempt is not refused, administrators see it in the bell, with what could be reached and the fix. The update
+helper's unit also hides the pipeline's `.env`, `env_backups/` and `secrets/` (it installs code and reads none of them).

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """update_run.py: Settings → Update, done on the server by Looking Glass's own user (never root).
@@ -8,7 +8,10 @@ data/update/request.json, and this runs as its own service, started by a path un
 (deploy/update_helper.sh install, once, with sudo). Every step goes to data/update/log.jsonl and data/update/status.json,
 so the page shows it live and the log survives the restart.
 
-A request is {"kind": "check"} or {"kind": "update", "tag": "vYYYY.MM.DD[.N]", "by": "<full name>", "at": <time>}.
+A request is {"kind": "check"} or {"kind": "update", "tag": "vYYYY.MM.DD[.N]", "by": "<full name>", "at": <time>},
+or {"kind": "selfcheck", "by": "<plain name>", "at": <time>} (golive_live.sh --after-units: the unit's ExecStartPre
+runs the sandbox self-check, then this only logs it; never the update lock, at most one per 10 minutes, nothing
+updated). Each kind has exactly its shape (SHAPES); anything else is refused and logged.
   check    lists the release tags on GitHub (git ls-remote) and says whether a newer one is out
   update   backup (manage/backup.sh), fetch the tag, check its signature against the maintainer's published key (the
            fingerprint in deploy/verify_install.py), move the code to it (fast-forward on the branch, else the tag),
@@ -20,11 +23,13 @@ ask, never choose what runs. A request older than 15 minutes is ignored. One run
 Run by hand (as the installation's user): deploy/update_run.py            take a waiting request
                                           deploy/update_run.py --check    the check, without Settings
 It needs Python's standard library, git and ssh-keygen (as deploy/verify_install.py)."""
+import errno
 import fcntl
 import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,44 +45,147 @@ STATE = os.path.join(PROJECT, "data", "update")
 REQUEST, STATUS, LOG, LOCK = (os.path.join(STATE, n) for n in ("request.json", "status.json", "log.jsonl", "lock"))
 MAX_AGE = 15 * 60
 KEEP_LOG_LINES = 2000
+MAX_REQUEST = 64 * 1024
 TIMEOUTS = {"backup": 1800, "libraries": 2400, "reload": 300, "git": 300}
+VERSION_RE = re.compile(r"\Av(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,3}))?\Z")
+# the name of the person who asked, as the log and the page show it: letters, digits, spaces and . ' - only
+BY_DROP = re.compile(r"[^\w .'-]|_")
+
+
+class StateRefused(Exception):
+    """data/update or a file in it is not what this run writes (a link, not a plain file, not this user's): nothing is
+    read or written there."""
 
 
 def version_key(tag):
     """v2026.11.25.2 -> (2026, 11, 25, 2); anything else sorts first."""
-    m = re.fullmatch(r"v(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,3}))?", tag or "")
+    m = VERSION_RE.match(tag or "")
     return tuple(int(x or 0) for x in m.groups()) if m else (0, 0, 0, 0)
 
 
+def clean_by(by):
+    """The requester's display name as it is logged: letters, digits, spaces and . ' - (everything else dropped),
+    spaces run together, at most 120 characters."""
+    return " ".join(BY_DROP.sub("", str(by or "")).split())[:120]
+
+
+def clean_tag(tag):
+    """The release named in a request, only when it has the release pattern (vYYYY.MM.DD or vYYYY.MM.DD.N); else ''."""
+    tag = str(tag or "")
+    return tag if VERSION_RE.match(tag) and VI.TAG_RE.match(tag) else ""
+
+
+# ---- the state folder: data/update must be a real folder of this user; every file in it is opened through the
+# folder's own descriptor without following a link (O_NOFOLLOW), and must be a plain file with one name (a hard link to
+# a file elsewhere in the installation is refused too). Nothing is ever written outside data/update, except the copies
+# set_aside_reference() keeps in data/legacy-reference-<date>/ (opened the same way, never through a link).
+def state_dir(create=True):
+    """A descriptor of data/update (the caller closes it). Refused when it is a link or not this user's folder."""
+    if create and not os.path.lexists(STATE):
+        os.makedirs(os.path.dirname(STATE), mode=0o700, exist_ok=True)
+        try:
+            os.mkdir(STATE, 0o700)
+        except FileExistsError:
+            pass
+    st = os.lstat(STATE)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise StateRefused(f"{STATE} is not a folder of this user (a link, or another kind of file): nothing done there")
+    fd = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    st2 = os.fstat(fd)
+    if (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino):
+        os.close(fd)
+        raise StateRefused(f"{STATE} changed while it was opened: nothing done there")
+    return fd
+
+
+def open_state(dfd, name, flags, mode=0o600):
+    """One file of data/update, never through a link; a plain file of this user with one name, else StateRefused."""
+    try:
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode, dir_fd=dfd)
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.EMLINK):
+            raise StateRefused(f"data/update/{name} is a link: refused") from None
+        if e.errno in (errno.ENXIO, errno.ENODEV, errno.EISDIR):     # a pipe, a device or a folder at the name
+            raise StateRefused(f"data/update/{name} is not a plain file: refused") from None
+        raise
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+        os.close(fd)
+        raise StateRefused(f"data/update/{name} is not a plain file of this user with one name: refused")
+    if flags & os.O_ACCMODE != os.O_RDONLY:
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+    return fd
+
+
+def read_state(name, limit=None):
+    """The text of a file in data/update ('' when there is none)."""
+    dfd = state_dir()
+    try:
+        try:
+            fd = open_state(dfd, name, os.O_RDONLY)
+        except FileNotFoundError:
+            return ""
+        with os.fdopen(fd, "rb") as fh:
+            return fh.read(limit if limit is not None else -1).decode("utf-8", "replace")
+    finally:
+        os.close(dfd)
+
+
+def replace_state(name, text):
+    """Write a file of data/update whole: a new private file beside it, then renamed over it (a link at the name is
+    replaced, never followed)."""
+    dfd = state_dir()
+    try:
+        tmp = f"{name}.{os.getpid()}.tmp"
+        try:
+            os.unlink(tmp, dir_fd=dfd)
+        except FileNotFoundError:
+            pass
+        fd = open_state(dfd, tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    finally:
+        os.close(dfd)
+
+
+def append_state(name, text):
+    dfd = state_dir()
+    try:
+        fd = open_state(dfd, name, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(text)
+    finally:
+        os.close(dfd)
+
+
 class Run:
-    def __init__(self, kind, tag="", by=""):
-        self.kind, self.tag, self.by = kind, tag, by
-        self.status = {"state": "running", "kind": kind, "tag": tag, "by": by, "started": round(time.time(), 3),
+    def __init__(self, kind, tag="", by="", rid=""):
+        self.kind, self.tag, self.by = kind, clean_tag(tag), clean_by(by)
+        # the request's id (Settings wrote it with its update_requested entry): every entry of this run names it
+        self.rid = rid if isinstance(rid, str) and re.fullmatch(r"[0-9a-f]{16}", rid) else ""
+        self.status = {"state": "running", "kind": kind, "tag": self.tag, "by": self.by, "started": round(time.time(), 3),
                        "ended": None, "step": "", "installed": "", "result": ""}
         self.killed = False
-        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        os.close(state_dir())
 
     # ---- what the page shows
     def say(self, msg, step=None, level="info"):
         if step:
             self.status["step"] = step
         line = {"t": round(time.time(), 3), "step": self.status["step"], "level": level, "msg": str(msg)[:2000]}
-        with open(LOG, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        append_state(os.path.basename(LOG), json.dumps(line, ensure_ascii=False) + "\n")
         self.save()
         print(f"[{line['step']}] {line['msg']}", flush=True)
 
     def save(self):
-        tmp = f"{STATUS}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.status, fh)
-        os.replace(tmp, STATUS)
+        replace_state(os.path.basename(STATUS), json.dumps(self.status))
 
     def finish(self, state, result):
         self.status.update(state=state, result=result, ended=round(time.time(), 3))
         self.say(result, level="ok" if state == "done" else "bad")
         audit({"done": "update_done", "failed": "update_failed", "rolled_back": "update_rolled_back",
-               "checked": "update_checked"}.get(state, "update_" + state), self.by, self.tag, result)
+               "checked": "update_checked"}.get(state, "update_" + state), self.by, self.tag, result, self.rid)
 
     # ---- running commands, every line of their output in the log
     def cmd(self, args, cwd=PROJECT, timeout=300, quiet=False):
@@ -124,22 +232,66 @@ class Run:
         return rc, "\n".join(out)
 
 
-def audit(event, by, tag, detail):
-    """The run in the audit log (the chain the service writes), with the platform's own Python."""
+def audit(event, by, tag, detail, rid=""):
+    """The run in the audit log: queued in data/update/audit_queue.jsonl (audit_queue.py), which the web service adds
+    to the chain keeping the time it happened (this unit cannot write data/audit.log). Without audit_queue.py (the code was
+    rolled back to a release that has none) the entry is added to the chain directly, as that release did."""
+    text = ((f"{detail} (asked by {by})" if by else detail)[:460] + (f" · request {rid}" if rid else ""))[:500]
+    try:
+        if PROJECT not in sys.path:
+            sys.path.insert(0, PROJECT)
+        import audit_queue
+        if audit_queue.enqueue(os.path.join(PROJECT, "data"), "update", event, tag or "", text):
+            return
+    except ImportError:
+        pass
     py = os.path.join(PROJECT, ".venv", "bin", "python")
     code = ("import os,sys,time;sys.path.insert(0,sys.argv[1]);import audit_chain;"
             "audit_chain.Chain(os.path.join(sys.argv[1],'data','audit.log')).append({'t':round(time.time(),3),"
             "'event':sys.argv[2],'user':'Settings → Update','target':sys.argv[3],'detail':sys.argv[4]})")
     try:
-        subprocess.run([py if os.path.exists(py) else sys.executable, "-c", code, PROJECT, event, tag or "",
-                        (f"{detail} (asked by {by})" if by else detail)[:500]], timeout=60, capture_output=True)
+        subprocess.run([py if os.path.exists(py) else sys.executable, "-c", code, PROJECT, event, tag or "", text],
+                       timeout=60, capture_output=True)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+AUDIT_BLOCKED = ("Not updated: this update's audit entries could not be recorded (data/update/audit_queue.jsonl is "
+                 "full or cannot be written), and Looking Glass never changes its code without recording it. Nothing "
+                 "was changed. The web service empties the queue every minute; if this stays, look at what fills "
+                 "data/update/audit_queue.jsonl (the audit log's 'audit_queue_refused' entries say), then ask again.")
+
+
+def audit_ready(run):
+    """Before anything changes: the queue has room for this run's entries and takes its first one (update_started).
+    Otherwise the update is refused (the same rule as a failing audit log: no change without its record), said on
+    the page (status.json: audit_blocked, the administrators' bell), in data/update/log.jsonl and in the unit's
+    journal. True when the run may go on."""
+    data = os.path.join(PROJECT, "data")
+    try:
+        if PROJECT not in sys.path:
+            sys.path.insert(0, PROJECT)
+        import audit_queue
+    except ImportError:
+        return True                              # a release without the queue writes the chain directly
+    text = f"update to {run.tag} started" + (f" (asked by {run.by})" if run.by else "") + (f" · request {run.rid}" if run.rid else "")
+    if audit_queue.room(data) >= audit_queue.RUN_ROOM and audit_queue.enqueue(data, "update", "update_started", run.tag, text):
+        return True
+    run.status["audit_blocked"] = True
+    run.finish("failed", AUDIT_BLOCKED)
+    return False
 
 
 def git_top():
     r = VI.git(["-C", PROJECT, "rev-parse", "--show-toplevel"], timeout=30)
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def nearest_tag(top):
+    """The newest release tag the installed commit contains (git describe, read locally), or ''."""
+    r = VI.git(["-C", top, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], timeout=30)
+    t = r.stdout.strip() if r.returncode == 0 else ""
+    return t if VERSION_RE.match(t) else ""
 
 
 def dirty(top):
@@ -167,6 +319,176 @@ def remove_added_untracked(top, prev, new):
     return n
 
 
+# ---- reference files earlier releases kept in data/: they are code now (platform/reference/, reference_data.py), and
+# the copies in data/ are never read. Before the code moves, each one still in data/ is copied, as it is, into
+# data/legacy-reference-<date>/ with a one-line README; one that differs from the fingerprint its release shipped
+# (someone changed it here) is named in the log, the run's status and the audit log, and data/update/reference.json
+# (the bell, system_alerts.py). A changed copy that git tracks is then put back to the release's own (git checkout),
+# so the update can go on; the copy kept is the changed one. Nothing is deleted here: the code move itself removes the
+# tracked files the new release no longer has, and a copy git does not track is moved (renamed) into the folder.
+REFERENCE_MOVED = ("attack_rules.json", "infections.json", "issues.json", "pattern_fields.json", "product_rules.json",
+                   "report_impact.json", "report_map_rules.json", "report_map_snapshot.json", "service_reports.json")
+LEGACY_README = ("Copies of reference files an earlier Looking Glass release kept in data/. The release now ships them "
+                 "in platform/reference/ and never reads these; your own definitions belong in data/definitions.json "
+                 "(Settings / Definitions).\n")
+REFERENCE_STATE = "reference.json"
+_FILE_MAX = 32 * 1024 * 1024
+
+
+def _open_dir_at(dfd, name, create=False):
+    """A descriptor of the folder <dfd>/<name>, never through a link, a folder of this user; created (0700) when asked."""
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=dfd)
+        except FileExistsError:
+            pass
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dfd)
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        os.close(fd)
+        raise StateRefused(f"{name} is not a folder of this user: refused")
+    return fd
+
+
+def _read_at(dfd, name):
+    """(bytes, inode) of a plain file <dfd>/<name> with one name, never through a link; None when it is not one."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > _FILE_MAX:
+            return None
+        return fh.read(_FILE_MAX + 1), st
+
+
+def _write_new_at(dfd, name, data):
+    """Write a new file <dfd>/<name> (never over an existing one, never through a link); its name, which gets a
+    number when the name is taken."""
+    base, n = name, 1
+    while True:
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            break
+        except FileExistsError:
+            n += 1
+            name = f"{base}.{n}"
+            if n > 99:
+                raise
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    return name
+
+
+def set_aside_reference(run, top, project=None, now=None):
+    """Keep every reference file an earlier release left in <platform>/data (see REFERENCE_MOVED above). Returns
+    {"kept": [names], "changed": [names], "restored": [names], "links": [names], "folder": "data/legacy-reference-<date>"};
+    never raises for one file (said in the log)."""
+    import hashlib
+    project = project or PROJECT
+    out = {"kept": [], "changed": [], "restored": [], "links": [], "folder": ""}
+    data = os.path.join(project, "data")
+    present = [n for n in REFERENCE_MOVED if os.path.lexists(os.path.join(data, n))]
+    if not present:
+        return out
+    sys.path.insert(0, HERE)
+    import stale_files as SF  # noqa: E402  (the release's fingerprint list)
+    try:
+        shipped = SF.read_fingerprints(project) or {}
+    except Exception:                                   # noqa: BLE001 (no list to compare with: every copy is "changed")
+        shipped = {}
+    day = time.strftime("%Y%m%d", time.gmtime(now if now is not None else time.time()))
+    folder = f"legacy-reference-{day}"
+    out["folder"] = f"data/{folder}"
+    pfd = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        dfd = _open_dir_at(pfd, "data")
+    finally:
+        os.close(pfd)
+    try:
+        lfd = _open_dir_at(dfd, folder, create=True)
+        try:
+            if not os.path.lexists(os.path.join(data, folder, "README.txt")):
+                _write_new_at(lfd, "README.txt", LEGACY_README.encode("utf-8"))
+            for n in present:
+                if os.path.islink(os.path.join(data, n)):
+                    out["links"].append(n)
+                    run.say(f"data/{n} is a link: left where it is; it is never read (the release's copy is reference/{n})",
+                            level="bad")
+                    continue
+                got = _read_at(dfd, n)
+                if got is None:
+                    run.say(f"data/{n} is not a plain file with one name: left where it is; it is never read", level="bad")
+                    continue
+                body, _st = got
+                kept_as = _write_new_at(lfd, n, body)
+                out["kept"].append(n)
+                if hashlib.sha256(body).hexdigest() != shipped.get(f"data/{n}"):
+                    out["changed"].append(n)
+                    run.say(f"data/{n} differs from the copy its release shipped: someone changed it here. Kept as "
+                            f"data/{folder}/{kept_as}; it is not read. Move what you added into data/definitions.json "
+                            "(Settings / Definitions) or pattern and product rules (Settings).", level="bad")
+                rel = os.path.relpath(os.path.join(data, n), top)
+                tracked = VI.git(["-C", top, "ls-files", "--error-unmatch", "--", rel], timeout=30).returncode == 0
+                if tracked:
+                    if VI.git(["-C", top, "diff", "--quiet", "--", rel], timeout=30).returncode != 0:
+                        rc, _ = run.cmd(["git", "-C", top, "checkout", "-q", "--", rel], quiet=True)
+                        if rc == 0:
+                            out["restored"].append(n)
+                else:
+                    os.unlink(n, dir_fd=dfd)            # the copy is in the folder: moved, not lost
+        finally:
+            os.close(lfd)
+    finally:
+        os.close(dfd)
+    run.say(f"{len(out['kept'])} reference file(s) of an earlier release kept in {out['folder']} (never read: the "
+            "release ships them in reference/)", step="prepare")
+    run.status["reference_set_aside"] = out
+    if out["changed"]:
+        audit("reference_copy_changed", run.by, run.tag,
+              f"changed here before the update, kept in {out['folder']}: {', '.join(out['changed'])}", run.rid)
+    try:
+        replace_state(REFERENCE_STATE, json.dumps(dict(out, at=round(time.time(), 3))))
+    except (OSError, StateRefused):
+        pass
+    return out
+
+
+def incoming_refusals(top, ref):
+    """[(part, folder, rel, why)]: what the start check of the release at ref (a signed tag, already fetched) would
+    refuse in this installation's folders: stale_files.start_refusals() with that release's .release_files and
+    .release_files_history (read from git, nothing changed here). The platform's folder, and the pipeline's when it is
+    beside it in the checkout (database/)."""
+    sys.path.insert(0, HERE)
+    import stale_files as SF  # noqa: E402
+    out = []
+    for part, folder in (("platform", PROJECT), ("database", os.path.join(top, "database"))):
+        if not os.path.isdir(folder) or os.path.islink(folder):
+            continue
+        sub = os.path.relpath(folder, top).replace(os.sep, "/")
+        incoming = set()
+        for name in (SF.LIST_NAME, SF.HISTORY_NAME):
+            r = VI.git(["-C", top, "show", f"{ref}:{sub}/{name}"], timeout=TIMEOUTS["git"])
+            if not r.returncode:
+                incoming |= SF.parse_list(r.stdout, f"{sub}/{name}") or set()   # ListRefused: the update stops
+        if not incoming:
+            continue                    # a release without lists: its start check refuses nothing (lists_match)
+        refuse = SF.start_refusals(folder, part, incoming=incoming)[0]
+        out += [(part, folder, rel, why) for rel, why in refuse]
+    return out
+
+
+def refusal_text(bad, tag):
+    """The one message for an update refused by incoming_refusals(): each entry and the command that moves it aside."""
+    tool = os.path.join(HERE, "verify_install.py")
+    lines = [f"{part}/{rel}: {why}. Move it aside with: python3 {tool} --folder {folder} --part {part} --quarantine {rel}"
+             for part, folder, rel, why in bad]
+    return (f"Not updated: {tag} would not start here, because of what Python would import from the top of the code "
+            f"folders: " + " | ".join(lines) + ". Nothing was changed; move each aside (or out of the folder), then "
+            "update again.")
+
+
 def preflight(run):
     """The repository folder, or None (said why). Only an installation from a release is updated here."""
     if not os.path.isfile(os.path.join(PROJECT, ".release_fingerprints")):
@@ -180,9 +502,48 @@ def preflight(run):
     return top
 
 
+def mongo_tls_gate(run, env_path=None, connect_to=None):
+    """The certificate rules for a MongoDB on another computer (deploy/mongo_tls_check.py), read from the platform's
+    .env: a rule not met refuses the update, with its fix; a certificate that expires within 30 days is said. True:
+    go on."""
+    try:
+        import mongo_tls_check as MT
+        env = MT.read_env(env_path or os.path.join(PROJECT, ".env"))
+        res = MT.check(env.get, connect_to=connect_to)
+    except Exception as e:  # noqa: BLE001  a check that cannot run refuses, saying why
+        run.finish("failed", f"Not updated: the MongoDB certificate check could not run ({type(e).__name__}: {e}). Run "
+                             "deploy/mongo_tls_check.py on the server to see why.")
+        return False
+    for w in res["warnings"]:
+        run.say(f"MongoDB certificate (a warning; the update goes on): {w['text']}. Fix: {w['fix']}", step="prepare",
+                level="bad")
+    if res["problems"]:
+        run.finish("failed", "Not updated: the MongoDB certificate rules are not met. "
+                   + " ".join(f"{p['text']}. Fix: {p['fix']}" for p in res["problems"])
+                   + " (docs: Troubleshooting, MongoDB certificate)")
+        return False
+    return True
+
+
+# git asked for a login: the update helper's unit gives git no credentials, no ~/.gitconfig and no prompt
+# (deploy/looking-glass-update.service.template: HOME in its own state folder, GIT_CONFIG_GLOBAL=/dev/null,
+# GIT_CONFIG_NOSYSTEM=1, GIT_TERMINAL_PROMPT=0), so a repository that needs one cannot be read from here
+NEEDS_LOGIN = ("Not updated: updates come from the public repository; this folder's remote needs a login. The update "
+               "helper never reads a login from your home folder (docs: Troubleshooting, the update needs a login).")
+LOGIN_RX = re.compile(r"(?i)could not read (username|password)|authentication failed|terminal prompts disabled|"
+                      r"requested url returned error: (401|403)|invalid username or password|credential")
+
+
+def needs_login(text):
+    return bool(LOGIN_RX.search(text or ""))
+
+
 def remote_tags(run):
     r = VI.git(["ls-remote", "--tags", "--refs", VI.REPO], timeout=TIMEOUTS["git"])
     if r.returncode:
+        if needs_login(r.stderr):
+            run.status["needs_login"] = True
+            raise RuntimeError(NEEDS_LOGIN)
         raise RuntimeError(f"GitHub could not be reached: {r.stderr.strip()[:300] or 'no answer'}")
     tags = [ln.split("refs/tags/", 1)[1] for ln in r.stdout.splitlines() if "refs/tags/" in ln]
     return sorted((t for t in tags if VI.TAG_RE.match(t) and version_key(t) > (0,)), key=version_key)
@@ -210,6 +571,8 @@ def update(run):
     top = preflight(run)
     if not top:
         return 1
+    if not mongo_tls_gate(run):          # the certificate rules of a MongoDB on another computer, before any change
+        return 1
     tag = run.tag
     if not VI.TAG_RE.match(tag or ""):
         run.finish("failed", "Not updated: no release was named.")
@@ -220,13 +583,35 @@ def update(run):
     try:
         tags = remote_tags(run)
     except RuntimeError as e:
-        run.finish("failed", f"Not updated: {e}")
+        run.finish("failed", str(e) if run.status.get("needs_login") else f"Not updated: {e}")
         return 1
     if tag not in tags:
         run.finish("failed", f"Not updated: {tag} is not a release on GitHub.")
         return 1
     if version_key(tag) <= version_key(installed):
         run.finish("failed", f"Not updated: {tag} is not newer than the installed {installed}.")
+        return 1
+    # an installed commit without its own tag: the nearest release tag before it is the floor (never older code)
+    floor = installed or nearest_tag(top)
+    if floor and version_key(tag) <= version_key(floor):
+        run.finish("failed", f"Not updated: {tag} is not newer than {floor}, the release this code is built on.")
+        return 1
+    try:
+        set_aside_reference(run, top)
+    except OSError as e:
+        import errno
+        if e.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+            run.finish("failed", f"Not updated: the reference files in data/ could not be kept aside ({type(e).__name__}: "
+                                 f"{str(e)[:160]}). Nothing was changed.")
+            return 1
+        # data/ is read-only for this unit (it may write data/update/ only): the old copies stay where they are; they
+        # are never read (the release ships them in reference/)
+        run.say(f"the reference files an earlier release left in data/ were not moved aside: data/ is read-only for "
+                f"the update helper ({type(e).__name__}). They stay where they are and are never read; the update goes on.",
+                level="bad")
+    except StateRefused as e:
+        run.finish("failed", f"Not updated: the reference files in data/ could not be kept aside ({type(e).__name__}: "
+                             f"{str(e)[:160]}). Nothing was changed.")
         return 1
     rc, out = run.cmd(["git", "-C", top, "status", "--porcelain", "--untracked-files=no"], quiet=True)
     if rc or out.strip():
@@ -243,8 +628,12 @@ def update(run):
         return 1
 
     run.say(f"fetching {tag} and checking its signature", step="signature")
-    rc, _ = run.cmd(["git", "-C", top, "fetch", "-q", "--no-tags", VI.REPO, f"refs/tags/{tag}:refs/tags/{tag}"],
-                    timeout=TIMEOUTS["git"])
+    rc, out = run.cmd(["git", "-C", top, "fetch", "-q", "--no-tags", VI.REPO, f"refs/tags/{tag}:refs/tags/{tag}"],
+                      timeout=TIMEOUTS["git"])
+    if rc and needs_login(out):
+        run.status["needs_login"] = True
+        run.finish("failed", NEEDS_LOGIN + " Nothing was changed.")
+        return 1
     if rc:
         run.finish("failed", f"Not updated: {tag} could not be fetched. Nothing was changed.")
         return 1
@@ -266,7 +655,27 @@ def update(run):
             run.finish("failed", f"Not updated: the signature of {tag} is NOT good. Nothing was changed. "
                                  "Tell the maintainer (SECURITY.md).")
             return 1
+        # the signature covers the name inside the tag object: it must be the release asked for (a signed tag of an
+        # older release under a new name is not that release)
+        if not VI.tag_name_ok(top, tag):
+            run.finish("failed", f"Not updated: the signed tag behind {tag} names another release "
+                                 f"({VI.tag_object_name(top, tag)[:60] or 'none'}). Nothing was changed. "
+                                 "Tell the maintainer (SECURITY.md).")
+            return 1
     run.say(f"signature: good, made with the key {VI.KEY_FINGERPRINT}")
+
+    # what the new release's start check would refuse (an entry at the top of the code folders that the INCOMING release
+    # does not ship and Python would import): refused here, before the code moves, so no one is left with a stopped
+    # service (stale_files.start_refusals, the one definition)
+    try:
+        bad = incoming_refusals(top, f"refs/tags/{tag}")
+    except Exception as e:                      # noqa: BLE001  (the lists of the release could not be read: no update)
+        run.finish("failed", f"Not updated: the release's file lists could not be read ({type(e).__name__}: "
+                             f"{str(e)[:160]}). Nothing was changed.")
+        return 1
+    if bad:
+        run.finish("failed", refusal_text(bad, tag))
+        return 1
 
     # the tree checked clean again just before the code moves: the backup can take up to 30 minutes, and an edit made
     # meanwhile must never be thrown away by a roll back's reset --hard (re-review of r1-2, 2026-11-28)
@@ -374,56 +783,192 @@ def update(run):
     return 0
 
 
+# ---- the request's shape, per kind: the keys it MUST have and the keys it MAY have; any other key, kind or type is
+# refused (team lead and reviewer, 2026-12-01). "selfcheck" (golive_live.sh --after-units) asks for nothing but this
+# start: the unit's ExecStartPre has run the sandbox self-check (sandbox_selfcheck.py run --kind update) before this
+# program; no field of it is used as a path, tag, command or name, and it never takes the update lock.
+SHAPES = {"check": ({"kind", "at"}, {"by", "tag", "rid"}),
+          "verify": ({"kind", "at"}, {"by", "tag", "rid"}),       # the installed code against the signed release
+          "update": ({"kind", "at", "tag"}, {"by", "rid"}),
+          "selfcheck": ({"kind", "at", "by"}, set())}
+SELFCHECK_EVERY = 10 * 60          # at most one self-check request answered per 10 minutes; more are dropped and logged
+SELFCHECK_LAST = "selfcheck_last"
+
+
+def parse_request(text):
+    """(request, '') for a request of exactly its kind's shape, else (None, why). Never raises."""
+    if len(text.encode("utf-8", "replace")) > MAX_REQUEST:
+        return None, "larger than a request can be"
+    try:
+        req = json.loads(text or "null")
+    except ValueError:
+        return None, "not JSON"
+    if not isinstance(req, dict):
+        return None, "not an object"
+    kind = req.get("kind")
+    if not isinstance(kind, str) or kind not in SHAPES:
+        return None, f"an unknown kind ({str(kind)[:20]!r})"
+    need, may = SHAPES[kind]
+    keys = set(req)
+    if not need <= keys or keys - need - may:
+        return None, f"a {kind} request of another shape (keys {sorted(keys)[:8]})"
+    at = req.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return None, "no time"
+    if time.time() - at > MAX_AGE or at > time.time() + 60:
+        return None, "older than 15 minutes, or from the future"
+    for k in ("tag", "by"):
+        if k in req and not isinstance(req[k], str):
+            return None, f"{k} is not text"
+    if kind == "selfcheck" and (not req["by"] or clean_by(req["by"]) != req["by"]):
+        return None, "a self-check request whose name is not a plain name (letters, digits, spaces and . ' - only)"
+    return req, ""
+
+
 def take():
-    """The waiting request (removed, so it runs once), or None."""
+    """The waiting request (removed, so it runs once), or None; a refused one is logged with why."""
+    name = os.path.basename(REQUEST)
     try:
-        with open(REQUEST, encoding="utf-8") as fh:
-            req = json.load(fh)
-    except (OSError, ValueError):
-        req = None
+        text = read_state(name, MAX_REQUEST + 1)
+    except (OSError, StateRefused):
+        text = None
     try:
-        os.remove(REQUEST)
-    except OSError:
+        dfd = state_dir()
+        try:
+            os.unlink(name, dir_fd=dfd)               # the name itself (a link at it goes, its target stays)
+        finally:
+            os.close(dfd)
+    except (OSError, StateRefused):
         pass
-    if not isinstance(req, dict) or req.get("kind") not in ("check", "update"):
+    if not text:
         return None
-    if time.time() - float(req.get("at") or 0) > MAX_AGE:
-        return None
+    req, why = parse_request(text)
+    if req is None:
+        note(f"a request refused: {why}")
     return req
+
+
+def peek_kind():
+    """The kind of the waiting request, read (not removed), or ''."""
+    try:
+        req, _ = parse_request(read_state(os.path.basename(REQUEST), MAX_REQUEST + 1))
+    except (OSError, StateRefused):
+        return ""
+    return req["kind"] if req else ""
+
+
+def note(msg, level="note"):
+    """One line in data/update/log.jsonl, without touching status.json (a self-check or a refusal is no update run)."""
+    try:
+        append_state(os.path.basename(LOG), json.dumps({"t": round(time.time(), 3), "step": "request", "level": level,
+                                                        "msg": str(msg)[:500]}, ensure_ascii=False) + "\n")
+    except (OSError, StateRefused):
+        pass
+    print(msg, flush=True)
+
+
+def selfcheck(req):
+    """A self-check request: the unit's ExecStartPre has already run the sandbox self-check; nothing else is done. At
+    most one per SELFCHECK_EVERY is answered; another is dropped and logged. The update lock is never taken."""
+    now = time.time()
+    try:
+        last = float(read_state(SELFCHECK_LAST, 64).strip() or 0)
+    except (OSError, ValueError, StateRefused):
+        last = 0.0
+    if now - last < SELFCHECK_EVERY:
+        note(f"a self-check request (asked by {req['by']}) dropped: one is answered at most every "
+             f"{SELFCHECK_EVERY // 60} minutes")
+        return 0
+    try:
+        replace_state(SELFCHECK_LAST, f"{now:.3f}\n")
+    except (OSError, StateRefused) as e:
+        print(f"Not run: {e}")
+        return 3
+    note(f"self-check request (asked by {req['by']}): the update helper's sandbox self-check ran at this start; "
+         "nothing was updated")
+    return 0
 
 
 def trim_log():
     try:
-        with open(LOG, encoding="utf-8") as fh:
-            lines = fh.readlines()
+        lines = read_state(os.path.basename(LOG)).splitlines(True)
         if len(lines) > KEEP_LOG_LINES:
-            with open(LOG, "w", encoding="utf-8") as fh:
-                fh.writelines(lines[-KEEP_LOG_LINES:])
-    except OSError:
+            replace_state(os.path.basename(LOG), "".join(lines[-KEEP_LOG_LINES:]))
+    except (OSError, StateRefused):
         pass
+
+
+def verify(run):
+    """Settings -> Update -> Verify (the maintainer, 2026-12-02; the architect's design: run here, in the update
+    helper's own unit with git prepared, never in the web service): deploy/verify_install.py --fetch, which fetches the
+    release's signed tag, checks the maintainer's signature (the key pinned in verify_install.py) and compares every
+    code file. It shows drift: run by this installation's own copy, it is not a clean bill for a server someone
+    already controls. Every line of its output in the run's log; the result in status.json and the audit queue."""
+    rc, out = run.cmd([sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
+                       os.path.join(HERE, "verify_install.py"), "--fetch"], timeout=600)
+    last = [ln for ln in (out or "").splitlines() if ln.strip()][-1:] or [""]
+    if rc == 0:
+        run.finish("done", "Verified: every code file is as the signed release shipped it.")
+        return 0
+    run.finish("failed", f"Not as the signed release shipped it, or not checked: {last[0][:300]}")
+    return 1
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    os.makedirs(STATE, mode=0o700, exist_ok=True)
-    with open(LOCK, "w") as lk:
+    # a self-check request never takes the update lock (a busy update is not held up, nor holds it up)
+    pre = None
+    if argv[:1] != ["--check"] and peek_kind() == "selfcheck":
+        pre = take()
+        if pre and pre["kind"] == "selfcheck":
+            return selfcheck(pre)
+        if not pre:
+            return 0
+        # replaced by another request in between: that one is handled as usual below (under the lock)
+    try:
+        dfd = state_dir()
+        try:
+            # the lock file is opened without truncating it (and never through a link)
+            lfd = open_state(dfd, os.path.basename(LOCK), os.O_RDWR | os.O_CREAT)
+        finally:
+            os.close(dfd)
+    except (OSError, StateRefused) as e:
+        print(f"Not run: {e}")
+        return 3
+    with os.fdopen(lfd, "r+") as lk:
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("another update run is busy")
             return 2
-        req = {"kind": "check", "at": time.time()} if argv[:1] == ["--check"] else take()
+        req = {"kind": "check", "at": time.time()} if argv[:1] == ["--check"] else (pre or take())
         if not req:
             print("no request waiting")
             return 0
+        if req["kind"] == "selfcheck":                # it arrived in between: answered without the update lock
+            fcntl.flock(lk, fcntl.LOCK_UN)
+            return selfcheck(req)
         trim_log()
-        run = Run(req["kind"], str(req.get("tag") or "")[:40], str(req.get("by") or "")[:120])
-        run.say(f"{'Checking for a newer release' if run.kind == 'check' else 'Update to ' + run.tag} "
-                f"(asked by {run.by or 'the server'})", step="start")
         try:
-            return check(run) if run.kind == "check" else update(run)
+            run = Run(req["kind"], str(req.get("tag") or "")[:40], str(req.get("by") or "")[:200], req.get("rid") or "")
+        except (OSError, StateRefused) as e:
+            print(f"Not run: {e}")
+            return 3
+        try:
+            run.say(f"{'Checking for a newer release' if run.kind == 'check' else 'Checking the installed code against the signed release' if run.kind == 'verify' else 'Update to ' + run.tag} "
+                    f"(asked by {run.by or 'the server'})", step="start")
+            if run.kind == "update" and not audit_ready(run):
+                return 1
+            return check(run) if run.kind == "check" else verify(run) if run.kind == "verify" else update(run)
+        except StateRefused as e:               # the state folder itself: nothing more can be written there
+            print(f"Stopped: {e}")
+            return 3
         except Exception as e:                  # noqa: BLE001 (said on the page, never a silent stop)
-            run.finish("failed", f"Stopped by an error: {type(e).__name__}: {str(e)[:300]}")
+            try:
+                run.finish("failed", f"Stopped by an error: {type(e).__name__}: {str(e)[:300]}")
+            except StateRefused as e2:
+                print(f"Stopped: {e2}")
+                return 3
             return 1
 
 

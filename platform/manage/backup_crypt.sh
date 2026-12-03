@@ -8,20 +8,31 @@
 # the server itself if it is broken into, cannot read a backup. Two kinds of key are accepted:
 #   age (https://age-encryption.org): a file with one or more recipients "age1..." (age-keygen -y your-key.txt);
 #   GnuPG: an exported public key ("-----BEGIN PGP PUBLIC KEY BLOCK-----", gpg --export --armor YOU > key.asc).
-# Where: BACKUP_PUBLIC_KEY in .env (a path), else data/backup_public_key.
+# Where: BACKUP_PUBLIC_KEY in .env (a path), else backup_public_key at the top of the platform folder, beside .env: a
+# place the service can read but never write (its whole folder is read-only for it but data/). deploy/update_libraries.sh
+# moves a key an earlier release kept in data/backup_public_key there, once; data/ itself is never read for it.
 #
 # bc_pubkey PROJECT          -> the public key file, or nothing
+# bc_old_key PROJECT         -> data/backup_public_key when one is there (no longer read: said by backup.sh)
 # bc_kind FILE               -> age | gpg | unknown
 # bc_encrypt KEYFILE         stdin -> stdout, encrypted to the key (refuses an unknown key)
 # bc_decrypt FILE IDENTITY   -> the archive (gzip tar) on stdout: IDENTITY is your age key file, or your GnuPG secret
 #                               key (exported, --armor); a key with a passphrase asks for it on the terminal
 # bc_ext KIND                -> .age | .gpg
+_pc="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../deploy/pycache.sh"   # no compiled Python beside the code
+# shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
+if [ -f "$_pc" ]; then . "$_pc"
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 bc_pubkey() {
   local project="$1" p=""
   p="$(grep -E '^BACKUP_PUBLIC_KEY=' "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'" )"
   [ -n "$p" ] && [ "${p:0:1}" != "/" ] && p="$project/$p"
-  [ -z "$p" ] && p="$project/data/backup_public_key"
+  [ -z "$p" ] && p="$project/backup_public_key"
   [ -s "$p" ] && echo "$p"
+}
+bc_old_key() {
+  [ -e "$1/data/backup_public_key" ] || [ -L "$1/data/backup_public_key" ] || return 1
+  echo "$1/data/backup_public_key"
 }
 # bc_clean FILE -> a private temporary copy of a key file as plain UTF-8 lines: a key saved on Windows may start with a
 # byte-order mark, be UTF-16 (PowerShell 5's ">" and Out-File) and end its lines with CR LF; age refuses all of that

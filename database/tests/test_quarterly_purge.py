@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The quarterly purge (quarterly_purge.py): its dates, the permit's checks, and a purge of made-up rows in a throwaway
@@ -213,6 +213,8 @@ try:
         json.dump(good, fh)
     with open(os.path.join(bz_data, "quarterly", qp.CONFIRM_FILE), "w", encoding="utf-8") as fh:
         fh.write('{"enabled": true, "by": "ada.admin"}')
+    with open(os.path.join(bz_data, "quarterly", "2026Q4", "purge_permit.json"), "rb") as fh:
+        qp.write_server_confirmation(bz_base, (2026, 4), fh.read(), "pipeline")      # confirmed on the server
     plock = os.path.join(bz_data, "quarterly", qp.PLATFORM_LOCK)
     making = hold(plock)                       # the platform making a report holds data/quarterly/.lock exclusive
     counted.lines.clear()
@@ -250,16 +252,15 @@ finally:
     shutil.rmtree(bz, ignore_errors=True)
 
 # ------------------------------------------------------------------ the database part
+# only the throwaway given explicitly (test_report_names.throwaway_db: LG_THROWAWAY_MONGO and LG_MONGO_ADMIN_FILE);
+# not given: skipped (77); a live port: refused (3); a refused sign-in or no answer: FAILED (1), never a pass
+import test_report_names as trn  # noqa: E402
 try:
-    import test_report_names as trn
     s0, client = trn.throwaway_db()
-except Exception:  # noqa: BLE001
-    client = None
-if not client:
-    print("\nSKIPPED the database part: MongoDB not reachable, or no account here may create a throwaway database "
-          "(run the platform's tests/run_admin_db_tests.sh, or set LG_MONGO_ADMIN_FILE)")
+except trn.NotUsable as n:
+    print("\n" + n.why)
     print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
-    sys.exit(1 if fails else 0)
+    sys.exit(1 if fails and n.code == trn.SKIP_EXIT else n.code)
 
 DBN = f"lg_test_purge_{uuid.uuid4().hex[:8]}"
 tmp = tempfile.mkdtemp(prefix="lg-purge-")
@@ -345,6 +346,11 @@ try:
     ok("a permit reached through a symbolic link is not read: refused", r.get("outcome") == "refused" and unchanged(), str(r))
     os.remove(os.path.join(plat_data, "quarterly", "2026Q4")); os.remove(os.path.join(plat_data, "quarterly", "2026Q9"))
     shutil.move(os.path.join(link, "2026Q4"), os.path.join(plat_data, "quarterly", "2026Q4"))
+    r = qp.run(db, plat_data, base, log, today=D(2027, 1, 22))
+    ok("everything in order but not confirmed on the server (confirm_purge.sh): refused, nothing deleted",
+       r.get("outcome") == "refused" and r.get("waits_for_server") and unchanged(), str(r))
+    with open(os.path.join(plat_data, "quarterly", "2026Q4", "purge_permit.json"), "rb") as fh:
+        qp.write_server_confirmation(base, (2026, 4), fh.read(), "pipeline")
 
     making = hold(os.path.join(plat_data, "quarterly", qp.PLATFORM_LOCK))
     try:

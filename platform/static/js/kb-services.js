@@ -10,6 +10,8 @@
   if (!$("cardSvc")) return;
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  // a link only to an http(s) address: anything else stays plain text
+  const httpUrl = (u) => { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } };
   const pill = (text, kind) => el("span", `dz-pill ${kind || ""}`, text);
   const SEV = { critical: "bad", high: "warn", medium: "info", low: "", info: "" };
   const SHORT = { "Known vulnerability": "Known vulnerability", "Should not be open to the internet (remote access, databases, management)": "Should not be open",
@@ -38,6 +40,7 @@
     const stat = $("svcStatus");
     stat.className = `dz-status ${s.feed_error ? "warn" : "ok"}`;
     stat.textContent = s.feed_error ? `Report feed not read (last good copy in use): ${s.feed_error}`
+      : s.feed_info ? `${s.feed_info} (schema ${s.schema_commit})`
       : s.source === "updated here" ? `Report feed read ${String(s.feed_checked).replace("T", " ").replace("Z", " UTC")} · Shadowserver schema ${s.schema_commit}`
       : `Using the report map shipped with Looking Glass (schema ${s.schema_commit}); the daily report feed has not been read yet.`;
     render();
@@ -175,7 +178,7 @@
       const what = el("td", "dz-def svc-def");
       what.append(el("span", null, x.def || "—"));
       const src = el("small", "svc-src");
-      if (x.url) { const a = el("a", null, "Shadowserver's page ↗"); a.href = x.url; a.target = "_blank"; a.rel = "noopener"; src.append(a); }
+      if (httpUrl(x.url)) { const a = el("a", null, "Shadowserver's page ↗"); a.href = x.url; a.target = "_blank"; a.rel = "noopener"; src.append(a); }
       if (x.page?.last_updated) src.append(document.createTextNode(` · updated ${x.page.last_updated}`));
       if (x.notes) src.append(document.createTextNode(` · ${x.notes} note${x.notes === 1 ? "" : "s"}`));
       what.append(src);
@@ -246,7 +249,7 @@
     } else {
       ss.append(el("p", "muted", "Shadowserver describes this report on its own page" + (p.last_updated ? ` (last updated ${p.last_updated})` : "") + "."));
     }
-    if (d.url) { const a = el("a", "lg-btn sm", "Read it on shadowserver.org ↗"); a.href = d.url; a.target = "_blank"; a.rel = "noopener"; ss.append(a); }
+    if (httpUrl(d.url)) { const a = el("a", "lg-btn sm", "Read it on shadowserver.org ↗"); a.href = d.url; a.target = "_blank"; a.rel = "noopener"; ss.append(a); }
     if (p.field_names?.length) {
       const f = el("div", "svc-fields"); f.append(el("span", "muted", `Its fields (${p.field_names.length}): `));
       for (const n of p.field_names) { const c = el("code", null, n); if (p.fields?.[n]) c.title = p.fields[n]; f.append(c); }

@@ -24,10 +24,11 @@ import re
 import threading
 import time
 
-from flask import g, jsonify, request
+from flask import g, jsonify
 
 import pdf_refs
 import people
+import reqjson
 import filesig  # noqa: E402
 
 CVE_RX = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
@@ -122,6 +123,12 @@ def install(app, ctx):
         return build_rows(pdf_refs.all_levels(), pdf_refs.all_kinds(), ratings.all(), ctx.get("people_name"))
 
     def payload(rs):
+        import small_codes
+        if not small_codes.viewer_sees_hosts():
+            # the names as the reports carry them, masked by the rules (privacy.kept_name) for viewers who do not
+            # see hosts
+            import privacy
+            rs = privacy.kept_names_in(rs, names=("name",))
         return {"rows": rs, "levels": list(pdf_refs.LEVELS),
                 "counts": {"not_rated": sum(1 for r in rs if not r["source"]),
                            "shadowserver": sum(1 for r in rs if r["source"] == "shadowserver"),
@@ -141,7 +148,7 @@ def install(app, ctx):
             return jsonify(error="Only researchers and administrators rate names."), 403
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
-        b = request.get_json(silent=True)
+        b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}               # a list as the body: a 400 below, not an error 500
         name, level = str(b.get("name") or "").strip(), str(b.get("level") or "").strip().lower()
         if not NAME_RX.match(name) or CVE_RX.match(name):

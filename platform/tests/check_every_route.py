@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Every route survives bad input (a crash, a traceback, a reflected script or a stalled answer on any of them fails).
@@ -44,8 +44,9 @@ os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 # the step-up gate (tested in tests/check_stepup.py) would answer high-value POSTs with 403 {"stepup": ...} before the
 # route reads its body: off here, also when run on its own, so the bad bodies reach the routes
-os.environ.setdefault("LG_STEPUP_TESTS_OFF", "1")
 import app as A  # noqa: E402
+import stepup  # noqa: E402
+stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 from flask import got_request_exception  # noqa: E402
 
@@ -216,7 +217,7 @@ def check(m, rule, who, label, c, csrf, url, body, sent_xss):
         if r.status_code == 503 and "report database cannot be read" in text:
             stats["db"] += 1
         elif r.status_code == 503 and "json" in ctype and re.search(r'"error"\s*:\s*"[^"]*\bnot set up\b', text):
-            # an outside service this installation was not given (2026-11-26, lg-test: no MALPEDIA_TOKEN): the route
+            # an outside service this installation was not given (2026-11-26, a test system: no MALPEDIA_TOKEN): the route
             # says so in words, as designed; any other 503 still fails
             stats["not set up"] = stats.get("not set up", 0) + 1
         elif (exc is not None and from_guard(exc)) or (exc is None and len(G.refused) > n_ref):
