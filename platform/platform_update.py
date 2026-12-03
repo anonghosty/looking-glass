@@ -140,8 +140,13 @@ def install(app, ctx):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(req, fh)
         os.replace(tmp, request_file)
-        audit.add({"update": "update_requested", "verify": "update_verify_requested"}.get(kind, "update_check_requested"), user=me(),
-                  target=req["tag"], detail=f"Settings → Update · request {rid}")
+        where = f"Settings → Update · request {rid}"
+        if kind == "update":
+            audit.add("update_requested", user=me(), target=req["tag"], detail=where)
+        elif kind == "verify":
+            audit.add("update_verify_requested", user=me(), target=req["tag"], detail=where)
+        else:
+            audit.add("update_check_requested", user=me(), target=req["tag"], detail=where)
         return jsonify(view())
 
     return {"view": view}

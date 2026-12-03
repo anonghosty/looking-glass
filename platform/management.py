@@ -129,7 +129,9 @@ def _spelled_address(name):
     n = name.strip().lower().rstrip(".")
     if _DASHED_V4.search(n):
         return True
-    if re.fullmatch(r"\d{1,10}", n) and int(n) <= 0xFFFFFFFF or re.fullmatch(r"0x[0-9a-f]{1,8}", n):
+    # a decimal number is an address only from 1.0.0.0 (16777216) up: below that it is a count, a day or a share in a
+    # sentence ("over the last 30 days"), never a usable address (3 Dec: the Advisor's key findings showed <address>)
+    if re.fullmatch(r"\d{8,10}", n) and 0x01000000 <= int(n) <= 0xFFFFFFFF or re.fullmatch(r"0x[0-9a-f]{1,8}", n):
         return True
     for label in n.split("."):
         if label.count("-") >= 2 and re.fullmatch(r"[0-9a-f-]+", label):
