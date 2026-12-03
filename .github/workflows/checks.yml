@@ -224,6 +224,9 @@ jobs:
                    check_caddy_paths_run check_installer_caddy_db check_masked_detail_intel_signout check_invite_signup_approve check_facets_bruteforce check_advisory_look_research_scope check_ports_index_old_review check_attack_mergeout_parity check_copy_fail_closed check_welcome_next check_loader_retry check_services_withchosen check_every_route \
                    check_fix_b01 check_fix_b02 check_fix_b03 check_fix_b04 check_fix_b05 check_fix_b06 check_fix_b07 check_fix_b08 check_fix_b09 check_fix_b10 check_fix_b11 check_fix_b13 check_fix_b14 check_fix_b15 check_fix_lead check_fix_r1 check_fix_r3 check_fix_r4 check_signup_names check_signup_closed check_signup_conflicts_admin check_reserved_prefix check_left_no_trace_cases check_trace_guard_full_run check_test_names check_lg_inproc check_trace_skips_checks \
                    check_staff_text_roles check_advisory_text_roles; do
+            # the cut-off (the maintainer, 3 Dec): from check_venv_links to the end of this step the checks run on the
+            # test systems only (platform/tests/run_all_checks.sh); GitHub's runner is not laid out like a server
+            if [ "$t" = check_venv_links ]; then echo "cut-off: check_venv_links and every platform check after it run on the test systems (run_all_checks.sh)"; exit 0; fi
             echo "::group::$t"; python tests/$t.py; echo "::endgroup::"
           done
           # the module part only: the filter and who sees it need the platform (run_all_checks.sh on the server)
