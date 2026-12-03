@@ -197,6 +197,10 @@ jobs:
       # MongoDB or the service (exit 77): they run on a test system, in platform/tests/run_all_checks.sh.
       # check_derived_ranges is not here: it has a timing limit (4 ms per event) that a shared runner cannot promise; it
       # runs in run_all_checks.sh, on the release run's test machine, where timing rows run alone (2 Dec).
+      # the runner as a server is: GitHub's image lets every account write folders under /usr/share and the Python
+      # tool cache, which the start's link and certificate checks rightly refuse on a server (3 Dec)
+      - name: Folders as on a server (none every account may write)
+        run: sudo find /usr/share "$RUNNER_TOOL_CACHE" -xdev -type d -perm -0002 ! -perm -1000 -exec chmod o-w {} +
       - name: Platform checks
         working-directory: platform
         env:
