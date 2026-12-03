@@ -509,8 +509,8 @@ try:
          lambda: link(os.path.join(plat, "data", "pkg"), os.path.join(plat, "json")), "writable place"),
         ("a folder link at the top named like a platform module (auth -> data/pkg)", "platform", "auth",
          lambda: link(os.path.join(plat, "data", "pkg"), os.path.join(plat, "auth")), "writable place"),
-        ("a file link with an unusual ending at the top (notes.txt -> /usr/share)", "platform", "notes.txt",
-         lambda: link("/usr/share", os.path.join(plat, "notes.txt")), "symbolic link"),
+        ("a file link with an unusual ending at the top (notes.txt -> /etc; GitHub's runner lets every account write /usr/share)", "platform", "notes.txt",
+         lambda: link("/etc", os.path.join(plat, "notes.txt")), "symbolic link"),
         # (a link INSIDE data/ is reported and the start goes on: tests/check_data_folder_links.py)
         ("a folder link at the top of database/ (evilpkg -> data/pkg)", "database", "evilpkg",
          lambda: link(os.path.join(db, "data", "pkg"), os.path.join(db, "evilpkg")), "writable place"),
