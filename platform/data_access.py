@@ -67,7 +67,7 @@ NAME_KEYS = re.compile(r"(?i)(^|_)(network|net|org|organi[sz]ation|owner|provide
                        r"constituent|host|hostname|host_name|domain|fqdn|sni|rdns|ptr|server|http_host|cn|subject|issuer|"
                        r"e?mail|sender|recipient|contact|url|uri|referer|whois)s?($|_)")
 # a host name or domain inside any value (labels joined by dots, ending in a letter top-level label), and e-mail
-_DNS_NAME = re.compile(r"(?i)(?<![\w.-])(?:[\w-]+@)?(?:[a-z0-9_](?:[a-z0-9_-]{0,62})\.)+(?:xn--[a-z0-9-]{1,59}|[a-z]{2,63})\.?(?![\w-])")
+_DNS_NAME = re.compile(r"(?i)(?<![\w.-])(?:[\w-]{1,64}@)?(?:[a-z0-9_](?:[a-z0-9_-]{0,62})\.){1,127}(?:xn--[a-z0-9-]{1,59}|[a-z]{2,63})\.?(?![\w-])")
 _EMAIL = re.compile(r"(?i)[^\s@,;]{1,64}@[^\s@,;]{1,255}")
 
 
@@ -83,7 +83,7 @@ def name_print(name):
 
 def _names_out(key, v):
     """v with every host, domain, e-mail and organisation name as its fingerprint (host references stay as they are)."""
-    if NAME_KEYS.search(key or "") and v and not re.fullmatch(r"(host \S+[ ,]*)+", v):
+    if NAME_KEYS.search(key or "") and v and not re.fullmatch(r"host [^\s,]+(?:[ ,]+host [^\s,]+)*[ ,]*", v):
         return f"name {name_print(v)}"
     v = _EMAIL.sub(lambda m: f"name {name_print(m.group(0))}", v)
     return _DNS_NAME.sub(_dns_print, v)
@@ -158,7 +158,7 @@ class DataAccessLog:
                 v = ip_find.sub(_cut(v, SHOWN_MAX), lambda ip: f"host {self.host_ref(ip)}")
                 name = ip_find.sub(_cut(k, 30), lambda ip: "host")
                 name = _EMAIL.sub("name", _DNS_NAME.sub("name", name))       # a name typed as a parameter name
-                if NAME_KEYS.search(k or "") and not re.fullmatch(r"(host \S+[ ,]*)+", v):
+                if NAME_KEYS.search(k or "") and not re.fullmatch(r"host [^\s,]+(?:[ ,]+host [^\s,]+)*[ ,]*", v):
                     v = f"name {name_print(whole)}"     # the whole value (up to 300 characters), not the cut one
                 else:
                     v = _names_out("", v)

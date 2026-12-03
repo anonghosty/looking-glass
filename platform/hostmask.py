@@ -490,7 +490,7 @@ com net org info biz gov edu mil int arpa io co app dev xyz online site top club
 live pro name mobi asia tel travel jobs museum aero coop cat africa global link click download zip mov
 example test invalid localhost local lan home corp internal intranet onion
 """.split())
-_DOTTED = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+_DOTTED = re.compile(r"(?<![\w-])[\w-]{1,253}(?:\.[\w-]{1,253}){1,127}")
 _COLON_HW = MASKS[[m[1] for m in MASKS].index("<ip>")][0]
 
 

@@ -29,7 +29,7 @@ _V4 = re.compile(r"(?<!\d)(?<!\d\.)((?:0*\d{1,3}\.){3}0*\d{1,3})(?!\d)(?!\.\d)")
 # IPv4 written with dashes or underscores instead of dots (192-0-2-2, ip_192_0_2_2, ec2-192-0-2-2.example.net): the
 # same separator three times, not glued to another digit, not one piece of a longer dashed number (1-2-3-4-5; a word
 # that ends in a digit before it is no number: ec2-192-0-2-2 is an address, _dashed_ok)
-_V4_DASHED = re.compile(r"(?<!\d)(0*\d{1,3})([-_])(0*\d{1,3})\2(0*\d{1,3})\2(0*\d{1,3})(?!\d)(?![-_]\d)")
+_V4_DASHED = re.compile(r"(?<!\d)(0{0,6}\d{1,3})([-_])(0{0,6}\d{1,3})\2(0{0,6}\d{1,3})\2(0{0,6}\d{1,3})(?!\d)(?![-_]\d)")
 _NUMBER_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9])\d+[-_]$")
 # Spellings read as the character they stand for before the search, so every masker sees the address inside them:
 # percent-encoding (%2E, %3A, also encoded again as %252E) and the usual defanged dots and colons ([.], (.), {.},
@@ -337,7 +337,7 @@ LOOSE_FIRST_MIN = 100
 _V4_PARTIAL = re.compile(r"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:(\.(?:\*|[xX])(?![\w])|/(\d{1,2})(?!\d))"
                          r"|(?![\w])(?!\.\w))")
 _PARTIAL_VERSION_BEFORE = re.compile(
-    r"(?:[A-Za-z][\w.+-]*/|(?<![A-Za-z0-9_])(?:version|ver|build|release|revision|rev|firmware|fw|v)\.?[ \t]*[:=]?[ \t]*)$",
+    r"(?:[A-Za-z][\w.+-]{0,40}/|(?<![A-Za-z0-9_])(?:version|ver|build|release|revision|rev|firmware|fw|v)\.?[ \t]{0,40}[:=]?[ \t]{0,40})$",
     re.I)
 
 
