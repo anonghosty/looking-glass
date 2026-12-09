@@ -22,8 +22,6 @@ body{margin:0;color:var(--text);font:15px/1.6 var(--font);background:var(--bg);-
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .wrap{max-width:1200px;margin:0 auto;padding:0 32px}
-.label{font:500 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;display:flex;align-items:center;gap:10px}
-.label::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)}
 /* header bar: like the app's HUD */
 .hud{position:sticky;top:0;z-index:10;height:56px;background:rgba(11,11,13,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
 .hud .wrap{height:100%;display:flex;align-items:center;gap:12px}
@@ -135,7 +133,6 @@ footer .brand img{width:22px;height:22px}
 <main>
 <section>
   <div class="wrap">
-    <p class="label">The platform</p>
     <h2>A folder of zipped CSV files is not a picture.</h2>
     <p class="intro">The <a href="https://www.shadowserver.org/">Shadowserver Foundation</a> sends free daily reports to over 201 national
     CSIRTs in 176 countries, in more than 80 report types. A national CSIRT can receive well over a hundred report e-mails
@@ -152,7 +149,6 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
-    <p class="label">How it works</p>
     <h2>From the reports in your mailbox to advisories that go out.</h2>
     <p class="intro">One pipeline and one web platform, on one server you control. Self-hosted: your reports stay in your installation. This page sets no cookies and loads nothing from other sites.</p>
     <div class="steps">
@@ -166,7 +162,6 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
-    <p class="label">Capabilities</p>
     <h2>Everything a CSIRT does with the reports, in one place.</h2>
     <p class="intro">Every figure, region and row opens an analysis, and every finding is handed on to a named person. The screenshots show demonstration data.</p>
     <div class="features">
@@ -188,7 +183,6 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
-    <p class="label">Roles</p>
     <h2>Each person sees what their role needs, and no more.</h2>
     <p class="intro">Every role has an Overview. Administrators can build custom roles from the other permissions.</p>
     <div class="roles">
@@ -207,7 +201,6 @@ footer .brand img{width:22px;height:22px}
 <section>
   <div class="wrap two">
     <div>
-      <p class="label">The story behind it</p>
       <h2>The devices that kept calling.</h2>
       <p class="intro" style="margin-bottom:0">Botnets get taken down; the infected devices don't get cleaned. They keep calling, now to a sinkhole,
       and Shadowserver reports those calls to national CSIRTs every day. A 4:54 film, narrated, with captions; it opens on YouTube.</p>
@@ -218,7 +211,6 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
-    <p class="label">Security</p>
     <h2>Built to be checked.</h2>
     <p class="intro">Found a vulnerability? Report it privately through
     <a href="https://github.com/anonghosty/looking-glass/security/advisories/new">GitHub private vulnerability reporting</a>
@@ -233,7 +225,6 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
-    <p class="label">Get started</p>
     <h2>Read, install, review.</h2>
     <p class="intro">Ubuntu 24.04 or later, at least 6 GB RAM, and your Shadowserver API key or the mailbox that receives your reports.</p>
     <ul class="links">
