@@ -22,6 +22,7 @@ body{margin:0;color:var(--text);font:15px/1.6 var(--font);background:var(--bg);-
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+.eyebrow{margin:0 0 12px;font-size:12px;font-weight:600;color:var(--accent);letter-spacing:.06em;text-transform:uppercase}
 /* header bar: like the app's HUD */
 .hud{position:sticky;top:0;z-index:10;height:56px;background:rgba(11,11,13,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
 .hud .wrap{height:100%;display:flex;align-items:center;gap:12px}
@@ -51,7 +52,7 @@ h1 span{background:linear-gradient(90deg,#8fb4ff,#9e8cfc);-webkit-background-cli
 .facts b{color:var(--text);font-weight:600;margin-right:4px}
 .stage{position:relative;aspect-ratio:1/1;width:100%;max-width:600px;justify-self:center}
 .stage::before{content:"";position:absolute;inset:7%;border-radius:50%;box-shadow:0 0 120px 10px rgba(91,141,239,.16);pointer-events:none}
-.stage canvas{position:relative;display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab;opacity:0;transition:opacity .9s}
+.stage canvas{position:relative;display:block;width:100%;height:100%;cursor:grab;opacity:0;transition:opacity .9s}
 .stage.ready canvas{opacity:1}
 .stage.no-webgl{display:none}
 /* sections */
@@ -95,6 +96,16 @@ h2{font-size:clamp(1.6rem,2.8vw,2.1rem);line-height:1.15;font-weight:650;letter-
 .links a{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);color:var(--text);font-weight:500}
 .links a:hover{border-color:var(--accent);text-decoration:none}
 .links a::after{content:"→";color:var(--accent)}
+.zoomable{cursor:zoom-in;position:relative}
+.zoomable:hover img{opacity:.92}
+.zoomable:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+html.viewing{overflow:hidden}
+.viewer{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:56px 24px 28px;background:rgba(6,6,8,.92);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:zoom-out}
+.viewer[hidden]{display:none}
+.viewer img{max-width:min(1400px,100%);max-height:calc(100vh - 130px);width:auto;height:auto;border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6)}
+.viewer p{margin:0;color:var(--text-2);font-size:14px;text-align:center}
+.viewer-close{position:absolute;top:14px;right:18px;width:40px;height:40px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-solid);color:var(--text);font:400 24px/1 var(--font);cursor:pointer}
+.viewer-close:hover{border-color:var(--accent)}
 footer{padding:40px 0 56px;color:var(--muted);font-size:13px}
 footer .wrap{display:grid;gap:6px}
 footer .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:600;font-size:14px;margin-bottom:8px}
@@ -133,6 +144,7 @@ footer .brand img{width:22px;height:22px}
 <main>
 <section>
   <div class="wrap">
+    <p class="eyebrow">The platform</p>
     <h2>A folder of zipped CSV files is not a picture.</h2>
     <p class="intro">The <a href="https://www.shadowserver.org/">Shadowserver Foundation</a> sends free daily reports to over 201 national
     CSIRTs in 176 countries, in more than 80 report types. A national CSIRT can receive well over a hundred report e-mails
@@ -149,6 +161,7 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
+    <p class="eyebrow">How it works</p>
     <h2>From the reports in your mailbox to advisories that go out.</h2>
     <p class="intro">One pipeline and one web platform, on one server you control. Self-hosted: your reports stay in your installation. This page sets no cookies and loads nothing from other sites.</p>
     <div class="steps">
@@ -162,8 +175,9 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
+    <p class="eyebrow">Capabilities</p>
     <h2>Everything a CSIRT does with the reports, in one place.</h2>
-    <p class="intro">Every figure, region and row opens an analysis, and every finding is handed on to a named person. The screenshots show demonstration data.</p>
+    <p class="intro">Every figure, region and row opens an analysis, and every finding is handed on to a named person. The screenshots show demonstration data; click one to see it full size.</p>
     <div class="features">
       <div class="panel feature"><div class="shot"><img src="img/services.jpg" width="1400" height="788" alt="Publicly accessible and vulnerable services" loading="lazy"></div>
         <div class="t"><h3>Exposed and vulnerable services</h3><p>What anyone on the internet can reach in your constituency, by service, region, network and issue.</p></div></div>
@@ -183,6 +197,7 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
+    <p class="eyebrow">Roles</p>
     <h2>Each person sees what their role needs, and no more.</h2>
     <p class="intro">Every role has an Overview. Administrators can build custom roles from the other permissions.</p>
     <div class="roles">
@@ -201,6 +216,7 @@ footer .brand img{width:22px;height:22px}
 <section>
   <div class="wrap two">
     <div>
+      <p class="eyebrow">The story behind it</p>
       <h2>The devices that kept calling.</h2>
       <p class="intro" style="margin-bottom:0">Botnets get taken down; the infected devices don't get cleaned. They keep calling, now to a sinkhole,
       and Shadowserver reports those calls to national CSIRTs every day. A 4:54 film, narrated, with captions; it opens on YouTube.</p>
@@ -211,6 +227,7 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
+    <p class="eyebrow">Security</p>
     <h2>Built to be checked.</h2>
     <p class="intro">Found a vulnerability? Report it privately through
     <a href="https://github.com/anonghosty/looking-glass/security/advisories/new">GitHub private vulnerability reporting</a>
@@ -225,6 +242,7 @@ footer .brand img{width:22px;height:22px}
 
 <section>
   <div class="wrap">
+    <p class="eyebrow">Get started</p>
     <h2>Read, install, review.</h2>
     <p class="intro">Ubuntu 24.04 or later, at least 6 GB RAM, and your Shadowserver API key or the mailbox that receives your reports.</p>
     <ul class="links">
@@ -248,5 +266,6 @@ footer .brand img{width:22px;height:22px}
   </div>
 </footer>
 <script src="globe.js"></script>
+<script src="view.js"></script>
 </body>
 </html>
