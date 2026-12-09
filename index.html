@@ -9,6 +9,17 @@
 <meta name="description" content="Free and open-source platform that turns a national CSIRT's daily Shadowserver reports into one place to see, follow up and act.">
 <link rel="canonical" href="https://looking-glass.p-lg.org/">
 <link rel="icon" href="logo-mark.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://looking-glass.p-lg.org/">
+<meta property="og:site_name" content="Looking Glass">
+<meta property="og:title" content="Looking Glass: Shadowserver reports, replayed for CSIRTs">
+<meta property="og:description" content="Free and open-source platform that turns a national CSIRT's daily Shadowserver reports into one place to see, follow up and act.">
+<meta property="og:image" content="https://looking-glass.p-lg.org/img/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Looking Glass: the threat map replaying a day of Shadowserver events (dummy data)">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 @font-face{font-family:"Inter";src:url(fonts/ui.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Geist Mono";src:url(fonts/mono.woff2) format("woff2");font-weight:100 900;font-display:swap}
@@ -88,7 +99,7 @@ h2{font-size:clamp(1.6rem,2.8vw,2.1rem);line-height:1.15;font-weight:650;letter-
 .film{display:block;position:relative;border:1px solid var(--border-strong);border-radius:12px;overflow:hidden}
 .film img{display:block;width:100%;height:auto}
 .film span{position:absolute;left:16px;bottom:16px;background:rgba(11,11,13,.88);border:1px solid var(--border-strong);padding:9px 14px;border-radius:8px;color:var(--text);font-weight:600;font-size:14px}
-.trust{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.trust{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 .trust .panel{padding:20px}
 .trust h3{margin:0 0 6px;font-size:15px;font-weight:600}
 .trust p{margin:0;color:var(--muted);font-size:14px}
@@ -235,7 +246,8 @@ footer .brand img{width:22px;height:22px}
     <div class="trust">
       <div class="panel"><h3>Passkeys and two-factor sign-in</h3><p>A password and a code from an authenticator app, or a passkey (Windows Hello, a phone or a security key) where administrators choose it. New accounts wait for an administrator's approval.</p></div>
       <div class="panel"><h3>Tamper-evident audit log</h3><p>An auditor role that reads the log, the sessions and the control checks, and changes nothing.</p></div>
-      <div class="panel"><h3>Open to review</h3><p>All code is public under AGPL-3.0, with a <a href="https://docs.p-lg.org/SECURITY/">security policy</a>, a <a href="https://docs.p-lg.org/REVIEWERS/">guide for reviewers</a>, an SPDX SBOM with the <a href="https://github.com/anonghosty/looking-glass/releases">release</a>, every release tag signed (<a href="https://docs.p-lg.org/INSTALLATION/#checking-a-releases-signature">how to check it</a>), and an <a href="https://www.bestpractices.dev/projects/16699">OpenSSF Best Practices entry</a>.</p></div>
+      <div class="panel"><h3>Signed releases and SBOM</h3><p>Every <a href="https://github.com/anonghosty/looking-glass/releases">release</a> and the <a href="https://github.com/anonghosty/looking-glass/blob/main/looking-glass-sbom.spdx.json">current code</a> carry an SPDX SBOM listing every library with its exact version and hash, checked against the locked requirements. Every release tag is signed (<a href="https://docs.p-lg.org/INSTALLATION/#checking-a-releases-signature">how to check it</a>).</p></div>
+      <div class="panel"><h3>Open to review</h3><p>All code is public under AGPL-3.0, with a <a href="https://docs.p-lg.org/SECURITY/">security policy</a>, a <a href="https://docs.p-lg.org/REVIEWERS/">guide for reviewers</a> and an <a href="https://www.bestpractices.dev/projects/16699">OpenSSF Best Practices entry</a>.</p></div>
     </div>
   </div>
 </section>
