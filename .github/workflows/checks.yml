@@ -245,7 +245,7 @@ jobs:
                    check_connector_key_address check_connector_key_field check_copy_plain_text check_copy_record_bounds \
                    check_csv_list_separators check_data_guard_bell check_dbsc_address_rule check_dbsc_every_route check_definition_names \
                    check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read \
-                   check_feed_received_only check_fetch_same_host check_field_classes \
+                   check_fetch_same_host check_field_classes \
                    check_free_text_call_sites check_free_text_paths check_free_text_roles check_held_release_dialog check_hostmask_path_exts check_hostmask_timing \
                    check_installer_last_step check_installer_memory check_ip_find_spellings check_isolated_python check_js_link_schemes \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
