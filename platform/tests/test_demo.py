@@ -197,16 +197,23 @@ def _held_tpl(name):
 tm.app.jinja_env.loader = jinja2.ChoiceLoader([jinja2.FunctionLoader(_held_tpl), tm.app.jinja_env.loader])
 if getattr(tm.app.jinja_env, "cache", None) is not None:
     tm.app.jinja_env.cache.clear()
-with tm.app.test_request_context("/"):
-    pages = {}
-    for role, perms in (("analyst", {"view", "unmasked", "export", "malpedia"}), ("external", {"view"})):
-        g.user = {"user": f"{RUN}-{role}", "role": role, "perms": perms, "csrf": None}
-        r = tm.app.view_functions[tm.app.url_map.bind("localhost").match("/")[0]]()
-        pages[role] = (r if isinstance(r, str) else r.get_data(as_text=True))
+# the map is /network-communications and "/" is the Overview for every role (overview.py, n21): both rendered, per role
+pages, ovpages = {}, {}
+for role, perms in (("analyst", {"view", "unmasked", "export", "malpedia"}), ("external", {"view"})):
+    for path, into in (("/network-communications", pages), ("/", ovpages)):
+        with tm.app.test_request_context(path):
+            g.user = {"user": f"{RUN}-{role}", "role": role, "perms": perms, "csrf": None}
+            r = tm.app.view_functions[tm.app.url_map.bind("localhost").match(path)[0]]()
+            into[role] = (r if isinstance(r, str) else r.get_data(as_text=True))
 import person_code  # noqa: E402
 ok("the map page names its account by its code, never its sign-in name (pins are stored per account; person_code.py)",
    f'data-user="{person_code.code(ANALYST)}"' in pages["analyst"] and f'data-user="{ANALYST}"' not in pages["analyst"])
 ok("a masked account's page is marked masked (it stores no pins)", 'data-masked="1"' in pages["external"] and 'data-masked="1"' not in pages["analyst"])
+# the Overview keeps nothing per account in the browser (no pins; the tour's memory is the server's, tour_prefs.py), so
+# it carries no account attribute at all, and no sign-in name anywhere in the page, for an unmasked and a masked role
+ok("the Overview names no account: no sign-in name, no data-user, no data-masked (analyst and external)",
+   all(f"{RUN}-{role}" not in ovpages[role] and "data-user=" not in ovpages[role] and "data-masked=" not in ovpages[role]
+       and "ov-page" in ovpages[role] for role in ("analyst", "external")))
 js = PH.page_src("app.js")
 auth_js = PH.page_src("auth-card.js")
 LS_JS = r"""

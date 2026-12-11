@@ -4,6 +4,8 @@
 """The installer's animated logo (tools/release_root/installer_anim.py, 2026-11-14), run in a pseudo-terminal as a
 person would see it: the splash draws the logo and ends by itself, the progress screen follows its status file and
 gives the terminal back when told STOP, and install.sh only animates for a person at a real terminal.
+2026-12-08 (the maintainer via the lead): the logo is small and centred, and the progress screen has a Details box
+with the newest lines of the log as they are written, as plain text (escape sequences and control characters removed).
 Run: .venv/bin/python tests/check_installer_anim.py"""
 import fcntl
 import os
@@ -93,6 +95,39 @@ ok("…the logo animates (more than one frame drawn)", len(re.findall(r"\x1b\[4;
 open(st, "w").write("1\nx\n")
 secs, rc, out = run_in_pty(["progress", st], cols=80, rows=24, during=(0.8, lambda: open(st, "w").write("STOP\n")))
 ok("a standard 80 x 24 terminal: still the logo, smaller", rc == 0 and "▀" in out)
+
+print("Small, centred logo and the Details box")
+secs, rc, out = run_in_pty(["splash"], cols=100, rows=36)
+heads = [(int(a), int(b)) for a, b in re.findall(r"\x1b\[(\d+);(\d+)H(?:\x1b\[0m)?(?:\x1b\[[0-9;]*m)*[▀▄ ]", out)]
+logo_rows = sorted({a for a, b in heads})
+ok("the splash logo is small: at most 12 rows and 24 columns", heads and len(logo_rows) <= 12
+   and all(b == (100 - 24) // 2 + 1 for a, b in heads), (logo_rows[:3], sorted({b for a, b in heads})[:3]))
+ok("…and centred top to bottom", heads and abs((logo_rows[0] - 1) - (36 - logo_rows[-1] - 4)) <= 3, logo_rows)
+fd, lg = tempfile.mkstemp(prefix="lg-anim-log-")
+os.close(fd)
+with open(lg, "w", encoding="utf-8") as fh:
+    fh.write("10:00:01 == [14%] Installing the database pipeline\n"
+             "10:00:02 \x1b]0;pwned-title\x07colour \x1b[5;31mred\x1b[0m line\n"
+             "10:00:03 Unpacking 50%\r10:00:03 Unpacking 100% done\n"
+             "10:00:04 bell\x07 and backspace\x08 removed\n"
+             "10:00:05 " + "x" * 300 + "\n")
+open(st, "w").write("14\nInstalling the database pipeline\n")
+secs, rc, out = run_in_pty(["progress", st, lg], cols=100, rows=36,
+                           during=(1.0, lambda: open(lg, "a").write("10:00:06 a line written while it shows\n")),
+                           limit=3.0)
+open(st, "w").write("STOP\n")
+ok("the progress screen has a Details box with the log's newest lines", "Details" in out and "Installing the database pipeline" in out
+   and "Unpacking 100% done" in out)
+ok("…and new lines of the log appear while it shows", "a line written while it shows" in out)
+ok("…as plain text: a title, blink or colour code from the log is not passed to the terminal",
+   "pwned-title" not in out and "\x1b]0;" not in out and "\x1b[5;31m" not in out and "colour red line" in out)
+ok("…a line that redraws itself shows its last state, control characters removed", "Unpacking 50%" not in out
+   and "bell and backspace removed" in out)
+ok("…a line wider than the box is cut to fit", "x" * 80 + "…" in out and "x" * 120 not in out)
+open(st, "w").write("14\nx\n")
+secs, rc, out = run_in_pty(["progress", st, lg], cols=80, rows=24, during=(0.8, lambda: open(st, "w").write("STOP\n")))
+ok("80 x 24: the logo, the bar and the Details box all fit", rc == 0 and "▀" in out and "Details" in out and "14%" in out)
+os.remove(lg)
 
 print("install.sh animates only for a person at a real terminal")
 src = open(INSTALL, encoding="utf-8").read()

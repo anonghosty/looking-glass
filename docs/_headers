@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# Response headers for the documentation site on Cloudflare Pages (MkDocs copies this file to the top of the built
+# site). Read the Docs ignores it. Every source the policy allows, and why:
+#   'self'                            the site's own pages, styles, scripts, images, search index and search worker
+#   script-src 'unsafe-inline'        the Material theme's small inline scripts in every page (its settings, the colour
+#                                     scheme); their text differs with the page's depth, so no fixed hash fits all
+#   https://unpkg.com                 the Material theme loads the Mermaid diagram library from there (pages with
+#                                     a ```mermaid block), and a ResizeObserver stand-in for old browsers
+#   style-src 'unsafe-inline'         style attributes the theme and the Mermaid diagrams set
+#   https://fonts.googleapis.com      the theme's font settings (Inter, Geist Mono: theme.font in mkdocs.yml)
+#   https://fonts.gstatic.com         the font files themselves
+#   img-src data:                     the theme's icons, drawn as data: images in its styles
+#   https://www.bestpractices.dev     the OpenSSF Best Practices badge on the home page
+#   https://api.github.com            the theme's repository box (stars and forks of anonghosty/looking-glass)
+#   https://www.youtube-nocookie.com  the films: the player (docs/assets/javascripts/films.js) loads only on play
+# This is not a strict CSP. With 'unsafe-inline' and https://unpkg.com allowed for scripts it does not stop an
+# injected script; what it does is limit frames (YouTube's privacy-enhanced player only), connections (the site and
+# api.github.com), form targets (the site) and who may frame the site (no one).
+# Making it stricter: serve Mermaid from the site instead of unpkg.com. Put mermaid.min.js (the version Material asks
+# for, mermaid@11) under docs/assets/javascripts/vendor/ and list it first under extra_javascript in mkdocs.yml; the
+# theme then finds Mermaid already loaded and fetches nothing, and https://unpkg.com can go. The inline scripts still
+# need 'unsafe-inline' or one hash per page depth.
+# Testing: a change to these headers is first opened on a Cloudflare Pages branch preview, through a pull request,
+# before docs.p-l-g.org moves to it; never on main first.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://www.bestpractices.dev; connect-src 'self' https://api.github.com; frame-src https://www.youtube-nocookie.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), autoplay=(self "https://www.youtube-nocookie.com"), encrypted-media=(self "https://www.youtube-nocookie.com"), fullscreen=(self "https://www.youtube-nocookie.com"), picture-in-picture=(self "https://www.youtube-nocookie.com")

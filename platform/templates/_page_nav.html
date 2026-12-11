@@ -3,48 +3,90 @@
 <script src="{{ url_for('static', filename='js/lg-copy.js') }}"></script>
 <script src="{{ url_for('static', filename='js/header-tips.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/tour.js') }}" defer></script>
-{#- The header buttons of the pages beside the two platforms (Definitions, Findings, Combinations, analyst codes, Settings,
-    Admin): icon buttons like the platforms', their names in the tooltip, Log out last with its label.
-    Set before including: nav_here (this page: definitions | findings | combinations | unusual | acode | settings | admin), and
-    nav_go (true on pages that guard unsaved changes: buttons with data-go instead of links). -#}
+{#- The header buttons of the pages beside the two platforms (Research, the page at /definitions: patterns_spec.md
+    :180, QUESTIONS.md 3; its address is kept so older links work; Findings, Combinations, analyst codes, Settings,
+    Security, Admin): grouped menus (the lead's queue, item 8 phase 1, 2026-12-08): Today, Monitor, Research, Reports,
+    Investigate (Combinations), Findings, Your account, then Settings (the gear: Settings, Security, Admin, Audit portal;
+    n8b), and Log out last with its label. n8d (the user, 2026-12-08): "research should come before reports", and
+    Combinations and Findings after Reports; the platforms' headers (index.html, services.html) follow the same order.
+    A menu lists only the pages this role opens (the same conditions as before: no page is added or taken away, apart
+    from Security wherever Settings is); a menu with one page left is that page's plain button, as before. The menu is
+    a <details> (it opens with a click, Enter or Space, no script needed); header-tips.js closes the others, and closes
+    it on Escape or a click elsewhere.
+    Set before including: nav_here (this page: definitions | findings | combinations | unusual | acode | settings |
+    security | admin ...), and nav_go (true on pages that guard unsaved changes: buttons with data-go instead of links). -#}
 {%- set _defs = ("settings" in lg_perms or "definitions" in lg_perms) and not lg_peace -%}
 {%- set _analyst = "unmasked" in lg_perms and "export" in lg_perms -%}
 {%- set _ext = lg_external is defined and lg_external(lg_perms) -%}{#- external accounts: the platforms and Abused or Compromised only (external_access.py) -#}
 {%- set _findings = not lg_peace and lg_findings_team(lg_perms) -%}{#- the roles that work the findings, the one rule of finding_rules.is_team (r90: not external, not the auditor) -#}
-{%- set _items = [
-  ("overview", true, "/", "Overview", "Back to the overview: your pages",
+{%- set _gear = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" -%}
+{#- each page: (key, shown, address, name, tooltip, icon) -#}
+{%- set _items = {
+  "overview": ("overview", true, "/", "Overview", "Back to the overview: your pages",
    "M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z"),
-  ("map", "view" in lg_perms and not lg_peace, "/network-communications", "Network communications", "Network communications: infections and attacks on the map",
+  "map": ("map", "view" in lg_perms and not lg_peace, "/network-communications", "Network communications", "Network communications: infections and attacks on the map",
    "M3 12h4l3-8 4 16 3-8h4"),
-  ("services", "view" in lg_perms and not lg_peace, "/publicly-accessible-services", "Publicly accessible services", "Publicly accessible / vulnerable services",
+  "services": ("services", "view" in lg_perms and not lg_peace, "/publicly-accessible-services", "Publicly accessible services", "Publicly accessible / vulnerable services",
    "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"),
-  ("definitions", _defs, "/definitions", "Definitions", "Definitions, Intel gathered, researchers' notes and network names",
-   "M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zM21 21l-4.3-4.3M7.5 10.5h6M10.5 7.5v6"),
-  ("combinations", _analyst, "/combinations", "Combinations", "Combination search: paste a combination code (LG-C-…, LG-X-…) to get exactly those devices, as PDF + CSV",
-   "M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.8 5.8M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"),
-  ("unusual", "unmasked" in lg_perms and not lg_peace, "/unusual", "Unusual activity", "Unusual activity: networks and reports well above their own normal on the latest report day, suggested for your team to confirm or dismiss",
-   "M3 17l5-5 4 4 8-8M15 8h5v5"),
-  ("intelligence", (lg_role in ("analyst", "admin") and _analyst or _ext) and not lg_peace, "/intelligence", "Abused or Compromised", "Abused or Compromised: compromised sites and devices, block lists, leaked accounts (Shadowserver's Intelligence reports), today against the week",
+  "intelligence": ("intelligence", (lg_role in ("analyst", "admin") and _analyst or _ext) and not lg_peace, "/intelligence", "Abused or Compromised", "Abused or Compromised: compromised sites and devices, block lists, leaked accounts (Shadowserver's Intelligence reports), today against the week",
    "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"),
-  ("findings", _findings, "/findings", "Findings", "Findings: researchers' notes the team follows up, from the first look to the advisory",
+  "unusual": ("unusual", "unmasked" in lg_perms and not lg_peace, "/unusual", "Unusual activity", "Unusual activity: networks and reports well above their own normal on the latest report day, suggested for your team to confirm or dismiss",
+   "M3 17l5-5 4 4 8-8M15 8h5v5"),
+  "combinations": ("combinations", _analyst, "/combinations", "Combinations", "Combination search: paste a combination code (LG-C-…, LG-X-…) to get exactly those devices, as PDF + CSV",
+   "M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.8 5.8M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"),
+  "findings": ("findings", _findings, "/findings", "Findings", "Findings: researchers' notes the team follows up, from the first look to the advisory",
    "M5 21V4h11l-1.5 4L16 12H5M5 12"),
-  ("advisory", "advisory" in lg_perms, "/advisory", "Advisory", "The advisory portal: advisories written and sent, to whom, and the findings waiting",
+  "advisory": ("advisory", "advisory" in lg_perms, "/advisory", "Advisory", "The advisory portal: advisories written and sent, to whom, and the findings waiting",
    "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"),
-  ("executive", "management" in lg_perms, "/management", "Executive", "The management portal (Executive): aggregated dashboard and executive reports",
+  "executive": ("executive", "management" in lg_perms, "/management", "Executive", "The management portal (Executive): aggregated dashboard and executive reports",
    "M4 20V10M10 20V4M16 20v-7M22 20H2"),
-  ("audit", "audit" in lg_perms, "/audit", "Audit portal", "The Audit portal: the audit log by tab, the dashboard and control checks, access review, integrity and evidence exports",
-   "M8 4h8l3 3v13H5V4h3zM9 10h6M9 14h6M9 18h4"),
-  ("admin", "users" in lg_perms, "/admin", "Admin", "Users, sessions, roles and Peace of mind",
+  "definitions": ("definitions", _defs, "/definitions", "Research", "Research: definitions, Intel gathered, organisational patterns, researchers' notes and network names",
+   "M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zM21 21l-4.3-4.3M7.5 10.5h6M10.5 7.5v6"),
+  "security": ("security", "settings" in lg_perms, "/security", "Security", "Security: the sign-in check, the sign-in page name, the password policy, the code check and the service files",
+   "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9.5 11V9.5a2.5 2.5 0 0 1 5 0V11M9 11h6v5H9z"),
+  "settings": ("settings", "settings" in lg_perms, "/settings", "Settings", "Settings for both platforms: country and constituency", _gear),
+  "admin": ("admin", "users" in lg_perms, "/admin", "Admin", "Users, sessions, roles and Peace of mind",
    "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9 12l2 2 4-4"),
-  ("account", true, "/account", "Your account", "Your account: your passkeys, and how this site checks it is you",
+  "audit": ("audit", "audit" in lg_perms, "/audit", "Audit portal", "The Audit portal: the audit log by tab, the dashboard and control checks, access review, integrity and evidence exports",
+   "M8 4h8l3 3v13H5V4h3zM9 10h6M9 14h6M9 18h4"),
+  "account": ("account", true, "/account", "Your account", "Your account: your passkeys, and how this site checks it is you",
    "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"),
-  ("settings", "settings" in lg_perms, "/settings", "Settings", "Settings for both platforms: country and constituency",
-   "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"),
-] -%}
+} -%}
+{#- the groups, in order: (key, name, tooltip, pages) -#}
+{%- set _groups = [
+  ("today", "Today", "Today: the overview", ["overview"]),
+  ("monitor", "Monitor", "Monitor: the two platforms, Abused or Compromised and Unusual activity", ["map", "services", "intelligence", "unusual"]),
+  ("research", "Research", "Research", ["definitions"]),
+  ("reports", "Reports", "Reports: the advisory portal and the Executive portal", ["advisory", "executive"]),
+  ("investigate", "Investigate", "Investigate: combination search", ["combinations"]),
+  ("findings", "Findings", "Findings", ["findings"]),
+  ("account", "Your account", "Your account", ["account"]),
+  ("settings", "Settings", "Settings and administration: Settings, Security, Admin and the Audit portal", ["settings", "security", "admin", "audit"]),
+] -%}{#- Settings last, before Log out (as before: the header ends with Settings, then Log out). The gear holds the
+    administration pages together (n8b, 2026-12-08: Security belongs under Settings, as the Audit portal
+    does): Security and the Audit portal have no header button of their own any more -#}
+{%- macro _entry(it, cls, go) -%}
+{%- set key, ok, href, name, tip, d = it -%}
+{% if go %}<button type="button" class="{{ cls }}" data-go="{{ href }}" title="{{ tip }}" aria-label="{{ name }}">{% else %}<a class="{{ cls }}" href="{{ href }}" title="{{ tip }}" aria-label="{{ name }}">{% endif %}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="{{ d }}"/></svg><span>{{ name }}</span>{% if go %}</button>{% else %}</a>{% endif %}
+{%- endmacro -%}
 {#- Settings, then Log out, close the header (the bell, notifications.js, goes before Settings). On the Overview itself
     the header has no page buttons: its "Your pages" cards offer each page once (r90) -#}
-{%- for key, ok, href, name, tip, d in _items if ok and key != nav_here and nav_here != "overview" %}
-      {% if nav_go %}<button type="button" class="demo-btn nav-ic" data-go="{{ href }}" title="{{ tip }}" aria-label="{{ name }}">{% else %}<a class="demo-btn nav-ic" href="{{ href }}" title="{{ tip }}" aria-label="{{ name }}">{% endif %}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="{{ d }}"/></svg><span>{{ name }}</span>{% if nav_go %}</button>{% else %}</a>{% endif %}
+{%- if nav_here != "overview" %}
+{%- for gkey, gname, gtip, keys in _groups %}
+{%- set _in = [] -%}
+{%- for k in keys if _items[k][1] and k != nav_here %}{% set _ = _in.append(_items[k]) %}{% endfor -%}
+{%- if _in|length == 1 %}
+      {{ _entry(_in[0], "demo-btn nav-ic", nav_go) }}
+{%- elif _in|length > 1 %}
+      <details class="nav-menu nav-menu-{{ gkey }}"><summary class="demo-btn nav-ic nav-menu-btn" title="{{ gtip }}" aria-label="{{ gname }}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="{{ _gear if gkey == "settings" else _in[0][5] }}"/></svg><span>{{ gname }}</span><svg class="nav-menu-caret" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg></summary>
+        <div class="nav-menu-list">
+        {%- for it in _in %}
+          {{ _entry(it, "nav-menu-item", nav_go) }}
+        {%- endfor %}
+        </div>
+      </details>
+{%- endif %}
 {%- endfor %}
+{%- endif %}
       <form method="post" action="/logout" class="account-form"><input type="hidden" name="csrf_token" value="{{ lg_csrf }}"><button type="submit" class="demo-btn account-btn" title="Logged in as {{ lg_name }} ({{ lg_role_name }}). Click to log out." aria-label="Log out">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg><span class="acct-name">Log out</span></button></form>

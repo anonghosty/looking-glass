@@ -44,8 +44,8 @@ for _tab, _events in {
     "auth": ("login", "login_failed", "login_locked", "login_refused", "logout", "mfa_enrolled", "recovery_code_used",
              "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict"),
     "accounts": ("registered", "user_approve", "user_role", "user_revoke", "user_restore", "user_reset_mfa", "user_delete",
-                 "user_allow_reset", "roles_changed", "login_unlocked"),
-    "sessions": ("kicked", "session_misuse", "user_kick", "dbsc_registered", "dbsc_refused", "dbsc_bound_missing",
+                 "user_allow_reset", "roles_changed", "login_unlocked", "deleted_emails_purged"),
+    "sessions": ("kicked", "session_misuse", "session_expired", "user_kick", "dbsc_registered", "dbsc_refused", "dbsc_bound_missing",
                  "dbsc_address_moved"),
     "config": ("settings_changed", "networks_identify", "network_edited", "network_type_added", "definition_saved",
                "peace_of_mind", "organisation_set", "cache_cleared", "cache_time_changed"),
@@ -62,12 +62,14 @@ LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked":
          "login_unlocked": "Sign-in lock lifted by an admin",
          "cache_cleared": "Kept answers cleared (task monitor)", "cache_time_changed": "How long answers are kept changed (task monitor)",
          "logout": "Signed out", "registered": "Account registered", "mfa_enrolled": "Authenticator set up",
-         "recovery_code_used": "Recovery code used", "session_misuse": "Session misuse", "dbsc_registered": "Session tied to the device",
+         "recovery_code_used": "Recovery code used", "session_misuse": "Session misuse",
+         "session_expired": "Session timed out (idle or maximum age)","dbsc_registered": "Session tied to the device",
          "dbsc_refused": "Device proof refused", "dbsc_bound_missing": "Request without the device's proof",
          "dbsc_address_moved": "Device-bound session moved address", "kicked": "Session ended by an admin",
          "user_kick": "Sessions ended by an admin", "user_approve": "Account approved", "user_role": "Role changed",
-         "user_revoke": "Account revoked", "user_restore": "Account restored", "user_reset_mfa": "Authenticator reset",
-         "user_delete": "Account deleted", "user_allow_reset": "Password reset allowed", "roles_changed": "Role permissions changed",
+         "user_revoke": "Account disabled", "user_restore": "Account enabled", "user_reset_mfa": "Authenticator reset",
+         "user_delete": "Account deleted",
+         "deleted_emails_purged": "Deleted accounts' e-mail hashes past their keeping time removed", "user_allow_reset": "Password reset allowed", "roles_changed": "Role permissions changed",
          "settings_changed": "Settings changed", "register_limited": "Registration limit reached",
          "register_conflict": "Sign-up with a name or e-mail address already in use (no account made)",
          "setup_code_wrong": "Wrong setup code (first administrator)", "reset_requested": "Password reset requested",
@@ -86,6 +88,11 @@ LABEL["data_viewed"] = "Host-level data viewed"          # data_access.py (CIS 3
 LABEL["data_exported"] = "Host list downloaded"
 # the Abused or Compromised portal's CSV (intelligence.py): a download, so in "Data access and exports" (r89)
 LABEL["intelligence_export"], TAB_OF["intelligence_export"] = "Abused or Compromised records downloaded", "data"
+# the Sign-up conflicts tab shows what was typed (signup_conflicts_audit.py, AUDIT_TAB_AMENDMENT_1): each view is one
+# entry (how many rows, never a value), and entries past SIGNUP_CONFLICT_KEEP_DAYS or beyond the newest 200 removed is
+# one entry (the counts). No "conflict" in its name, so ALERT below does not mark a routine removal (answer 4, 12-09)
+LABEL["signup_values_viewed"], TAB_OF["signup_values_viewed"] = "Sign-ups that made no account viewed, with what was typed", "data"
+LABEL["signup_entries_purged"], TAB_OF["signup_entries_purged"] = "Sign-up conflict entries removed (past their keeping time or beyond the newest 200)", "accounts"
 # copies recorded before they happen, and the leak traces (insider.py, 2026-11-19): who, what, how many, never the text
 LABEL["copied"], TAB_OF["copied"] = "Copied", "copies"
 LABEL["leak_traced"], TAB_OF["leak_traced"] = "Leak traced", "copies"
@@ -107,6 +114,10 @@ LABEL["code_integrity_finding"], TAB_OF["code_integrity_finding"] = "Code file n
 LABEL["code_integrity_approved"], TAB_OF["code_integrity_approved"] = "Code file kept as ours", "config"
 LABEL["code_integrity_quarantine_decided"] = "Code file marked not ours (to move to quarantine)"
 TAB_OF["code_integrity_quarantine_decided"] = "config"
+LABEL["code_integrity_quarantine_undone"] = "Code file's \"not ours\" taken back before it was moved"
+TAB_OF["code_integrity_quarantine_undone"] = "config"
+LABEL["code_integrity_decision_dropped"] = "Code file's \"not ours\" dropped: the file changed since it was marked"
+TAB_OF["code_integrity_decision_dropped"] = "config"
 LABEL["code_integrity_removed"] = "Code file marked not ours has left the code folder"
 TAB_OF["code_integrity_removed"] = "system"
 LABEL["update_verify_requested"] = "Asked to verify the installed code against the signed release (Settings → Update)"
@@ -119,6 +130,8 @@ TAB_OF["password_change_failed"] = "auth"
 # keep all changed files at once, and approvals that end (2026-12-02)
 LABEL["code_integrity_approved_batch"] = "Changed code files kept as ours, all at once (one decision)"
 TAB_OF["code_integrity_approved_batch"] = "system"
+LABEL["code_integrity_quarantine_batch"] = "Compiled files marked to move, all at once (one decision)"
+TAB_OF["code_integrity_quarantine_batch"] = "system"
 LABEL["code_integrity_approval_dropped"] = "Code files kept as ours are as the release ships them again (approval ended)"
 TAB_OF["code_integrity_approval_dropped"] = "system"
 LABEL["code_integrity_approvals_cleared"] = "Code files kept as ours: every approval cleared at a release install"
@@ -190,6 +203,7 @@ for _e, _l, _t in (("password_policy_changed", "Password policy changed", "confi
                    ("password_change_forced", "Every account must choose a new password", "config"),
                    ("password_policy_refused", "Password policy: wrong password", "config"),
                    ("password_expired", "Password expired at sign-in", "auth"),
+                   ("password_ok", "Password accepted at sign-in", "auth"),
                    ("password_changed", "New password after expiry", "auth")):
     LABEL[_e], TAB_OF[_e] = _l, _t
 # The NIST SP 800-53 Rev. 5 controls the checks support, with their official titles (Release 5.2.0, read from NIST's
@@ -205,10 +219,12 @@ NIST = {"AC-2": "Account Management", "AC-2(3)": "Disable Accounts", "AC-2(7)": 
         "IA-2(1)": "Multi-factor Authentication to Privileged Accounts",
         "IA-2(2)": "Multi-factor Authentication to Non-privileged Accounts", "SC-8": "Transmission Confidentiality and Integrity",
         "SC-8(1)": "Cryptographic Protection", "SC-23": "Session Authenticity"}
-# an administrator's account and sign-in changes made in their own modules (stepup.py, signin_check.py, invites.py):
+# an administrator's account and sign-in changes made in their own modules (stepup.py, signin_check.py, signin_name.py,
+# invites.py):
 # named, on their tab, and counted as privileged (audit 2026-11-27: they were "System" and not counted)
 for _e, _l, _t in (("passkeys_reset", "Passkeys reset by an admin", "accounts"),
                    ("signin_check_changed", "Sign-in check changed", "config"),
+                   ("signin_name_set", "Sign-in page name set", "config"),
                    ("invite_made", "Sign-up link made", "accounts"),
                    ("invite_revoked", "Sign-up link revoked", "accounts"),
                    ("invite_used", "Sign-up link used", "accounts")):
@@ -248,6 +264,7 @@ for _e, _l, _t in (
         ("update_failed", "Update not done (failed)", "system"),
         ("update_rolled_back", "Update rolled back", "system"),
         ("update_checked", "Checked for a newer release", "system"),
+        ("update_adopted", "An installation from a release file made a git checkout of its release", "system"),
         ("reference_copy_changed", "Changed reference files kept aside by the update", "system"),
         # daily checks (deploy/mongo_tls_check.py, pipeline_secrets.py)
         ("mongo_plaintext_allowed", "Database connection set to unencrypted (allowed in the platform's .env)", "config"),
@@ -272,6 +289,8 @@ for _e, _l, _t in (
         ("unusual_confirmed", "Unusual change confirmed", "workflow"),
         ("unusual_dismissed", "Unusual change dismissed", "workflow"),
         ("unusual_untracked", "Unusual change no longer followed", "workflow"),
+        # P2: organisational patterns or Looking Glass asks saved as a CSV, counts only (hostpat.py, hostpat_more.py)
+        ("pattern_export", "Organisational patterns downloaded (counts)", "data"),
         # host-level data shown (Abused or Compromised, combinations)
         ("intelligence_reveal", "Leaked accounts shown unmasked", "data"),
         ("intelligence_host", "Host looked up in the Intelligence reports", "data"),
@@ -279,7 +298,7 @@ for _e, _l, _t in (
     LABEL.setdefault(_e, _l)
     TAB_OF.setdefault(_e, _t)
 # host-level data shown, not downloaded: on the data tab, never counted as exports
-DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich"))
+DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich", "signup_values_viewed"))
 # "locked", not "unlocked": an admin lifting a lock is not an alert (audit 2026-11-27)
 ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict")
 PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user_restore", "user_delete", "user_reset_mfa",
@@ -287,7 +306,7 @@ PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user
               "pipeline_unlock", "pipeline_settings_saved", "pipeline_apikey_saved", "sender_release",
               "pipeline_change_requested", "pipeline_request_applied", "password_policy_changed", "password_change_forced",
               "login_unlocked", "cache_time_changed",
-              "passkeys_reset", "signin_check_changed", "invite_made", "invite_revoked", "role_permission_removed",
+              "passkeys_reset", "signin_check_changed", "signin_name_set", "invite_made", "invite_revoked", "role_permission_removed",
               "config_changed", "service_restarted", "update_requested", "connector_saved", "connector_on",
               "connector_key", "connector_deleted", "passkey_added", "passkey_removed"}
 MAX_DAYS = 800

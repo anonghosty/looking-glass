@@ -215,6 +215,16 @@
     for (const f of (st.fields || []).filter((x) => x.values)) kpi(fmt(f.values), `${f.label}${f.values === 1 ? "" : "s"}`.replace(/ss$/, "s"));
     pane.append(kpis);
     if (d.total) pane.append(el("div", "i-kpi-hint", "Click a value below to narrow the records to it; click Records or Hosts for the list."));
+    // lgolink3d D2 (the lead, 2026-12-10): the three pattern tiles scoped to this report, drawn after the panel (their
+    // own request; pattern-table.js, analysts and administrators only); a report without addresses never is in a pattern
+    if (window.LGPatternTable?.tiles) {
+      if (d.no_ip) pane.append(el("p", "it-range it-nopat", "This report has no addresses, so it is never part of a pattern."));
+      else {
+        const pdrill = el("section", "m-sec i-drill"); pdrill.hidden = true;
+        pane.append(pdrill);
+        window.LGPatternTable.tiles(kpis, pdrill, { report: view.name });
+      }
+    }
     // key findings, in words, from the breakdowns
     if (d.total) {
       const f = el("section", "m-sec"); f.append(el("h3", null, "Key findings"));
@@ -366,7 +376,7 @@
     box = el("aside", "it-host"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", `What ${ip} carries`);
     const head = el("header"); head.append(el("b", null, ip));
     const shut = () => { box.remove(); from?.focus(); if (hostKey === onKey) { document.removeEventListener("keydown", onKey); hostKey = null; } };
-    const onKey = (e) => { if (e.key === "Escape") shut(); };
+    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); shut(); } };
     const x = el("button", "lg-btn sm", "Close"); x.type = "button"; x.addEventListener("click", shut);
     head.append(x); box.append(head, el("div", "st-loading", "Following this host through the week's reports…"));
     document.body.append(box); x.focus();

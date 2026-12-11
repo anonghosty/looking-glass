@@ -126,9 +126,17 @@ print("…downloads stay logged when the views are not (DATA_ACCESS_LOG=0)")
 da = open(os.path.join(PLAT, "data_access.py"), encoding="utf-8").read()
 ok("data_access.py: a download (data_exported) is written before the DATA_ACCESS_LOG switch is asked",
    re.search(r'if event != "data_exported" and not enabled\(\)', da) is not None and "if not enabled() or" not in da)
-ok("the services host list and both drill-down CSVs are logged as exports",
+ok("the services host list, both drill-down CSVs, the organisational patterns' CSVs (P2) and the analysis window's "
+   "pattern lists and reports (lgolink3d) are logged as exports",
    data_access.SENSITIVE.get("/api/svc/hosts.csv", ("",))[0] == "data_exported"
-   and set(data_access.DOWNLOADS) == {"/api/insight/drill", "/api/svc/drill"})
+   and set(data_access.DOWNLOADS) == {"/api/insight/drill", "/api/svc/drill", "/api/intel/patterns", "/api/intel/patterns/<pid>",
+                                      "/api/intel/patterns/<pid>/hosts", "/api/intel/pattern-pairs/hosts",
+                                      "/api/intel/patterns/<code>/table", "/api/intel/pattern-pairs/table",
+                                      "/api/intel/pattern-lists/<tab>"}
+   and set(data_access.DOWNLOADS) <= set(data_access.SENSITIVE)
+   and all(data_access.SENSITIVE.get(r, ("",))[0] == "data_exported"
+           for r in ("/api/intel/patterns/<code>/table/report", "/api/intel/pattern-pairs/table/report",
+                     "/api/intel/pattern-lists/<tab>/report")))
 
 print("…the heavy-request limits know every path of a limited route")
 app_src = open(os.path.join(PLAT, "app.py"), encoding="utf-8").read()

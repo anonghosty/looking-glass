@@ -7,18 +7,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0d">
   <meta name="csrf-token" content="{{ lg_csrf }}">
-  {#- right after signing in: black before the first paint, the page fades in (arrive-fade.js, 2026-12-02) -#}
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
   <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
   <title>Looking Glass · Overview</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/overview.css') }}" rel="stylesheet">
 </head>
-<body class="settings-page ov-page">
+{#- The Overview of every role, one layout (the user, 2026-12-09: "the layout of the researcher it is the correct layout
+    and it was supposed to be done same for admin and other roles"). No map is loaded under it: the map is its own page,
+    Network Communications. Roles that see the platforms ('view') also get the day's figures, the reports monitored and
+    the Glossary (overview-platforms.js fills them from /api/overview, counts only, as the map page's Overview did). -#}
+{%- set ov_platforms = "view" in lg_perms -%}
+<body class="settings-page ov-page"{% if ov_platforms %} data-platforms="1"{% endif %}>
   <header class="hud">
     <div class="hud-left">
       <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
@@ -30,23 +33,95 @@
   </header>
   <main class="st-main ov-main">
     <section class="ov-hero">
-      <img class="ov-logo" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="64" height="64">
-      <div class="ov-kicker">Shadowserver threat intelligence</div>
+      {#- the drawing logo (app.css .intro-logo / il-*): held still while the loading cover is up, drawn as it fades -#}
+      <svg class="intro-logo" viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="il-arc" x1="8" y1="18" x2="20" y2="11" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5b8def"/><stop offset="1" stop-color="#e5484d"/></linearGradient>
+          <clipPath id="il-lens"><circle cx="14" cy="14" r="8.9"/></clipPath>
+        </defs>
+        <circle class="il-glass" cx="14" cy="14" r="8.9" fill="#141417"/>
+        <g class="il-grid" clip-path="url(#il-lens)" fill="none" stroke="#ededef" stroke-opacity=".18" stroke-width=".8">
+          <ellipse cx="14" cy="14" rx="9" ry="3.4"/><ellipse cx="14" cy="14" rx="3.6" ry="9"/>
+        </g>
+        <path class="il-arc" d="M8.4 18.2 Q12.4 6.6 19.4 11.6" fill="none" stroke="url(#il-arc)" stroke-width="1.7" stroke-linecap="round" pathLength="100"/>
+        <circle class="il-src" cx="8.4" cy="18.2" r="1.5" fill="#5b8def"/>
+        <circle class="il-ring" cx="19.4" cy="11.6" r="2.7" fill="none" stroke="#e5484d" stroke-width=".8"/>
+        <circle class="il-hit" cx="19.4" cy="11.6" r="1.5" fill="#e5484d"/>
+        <circle class="il-rim" cx="14" cy="14" r="10" fill="none" stroke="#ededef" stroke-width="2" pathLength="100"/>
+        <path class="il-handle" d="M21.4 21.4 L27.6 27.6" stroke="#ededef" stroke-width="3" stroke-linecap="round" pathLength="100"/>
+      </svg>
+      <div class="ov-kicker" id="introKicker">Shadowserver threat intelligence</div>
 {%- set gr = lg_greeting() -%}
-      <h1 class="lg-greet">{{ gr[0] }}<span class="lg-greet-name">{{ gr[1] }}</span>{% if "Looking Glass" in gr[2] %}{{ gr[2].split("Looking Glass")[0] }}<span>Looking Glass</span>{{ gr[2].split("Looking Glass")[1] }}{% else %}{{ gr[2] }}{% endif %}</h1>
+      <h1 class="lg-greet" id="introTitle">{{ gr[0] }}<span class="lg-greet-name">{{ gr[1] }}</span>{% if "Looking Glass" in gr[2] %}{{ gr[2].split("Looking Glass")[0] }}<span>Looking Glass</span>{{ gr[2].split("Looking Glass")[1] }}{% else %}{{ gr[2] }}{% endif %}</h1>
       {# the user's wording (2026-11-18): the Overview, not the sign-in page, says it (insider.py) #}
       <p class="ov-record" role="note">Everything you view, copy or export on Looking Glass is recorded under your name.</p>
+      {% if ov_platforms %}<p class="ov-scope intro-scope" id="introScope"></p>{% endif %}
     </section>
+{%- if ov_platforms %}
+    <section class="ov-day" aria-label="The report day">
+      <div class="intro-tabs" role="tablist" aria-label="Overview sections">
+        <button role="tab" aria-selected="true" data-itab="overview">Overview</button>
+        <button role="tab" aria-selected="false" data-itab="glossary"{% if lg_peace %} hidden{% endif %}>Glossary</button>
+      </div>
+      <div class="intro-pane" id="introOverview">
+        <div class="intro-stats" id="introStats"></div>
+        <div class="intro-grid">
+          <div class="intro-card">
+            <div class="ic-head"><h2 id="introDayTitle">Yesterday at a glance</h2><span class="muted mono" id="introPeak"></span></div>
+            <canvas id="introTimeline" height="70"></canvas>
+            <div class="tl-axis mono"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+            <div class="sevbar intro-classbar" id="introClassBar"></div>
+            <div class="sevlegend" id="introClassLegend"></div>
+          </div>
+          <div class="intro-card">
+            <div class="ic-head"><h2 id="introReportsTitle">Reports monitored</h2><span class="muted" id="introReportsSub"></span></div>
+            <ul class="intro-reports" id="introReports"></ul>
+            <div class="intro-unsupported" id="introUnsupported" hidden></div>
+          </div>
+        </div>
+        <div class="intro-card intro-svc-card">
+          <div class="ic-head"><h2 id="introSvcTitle">Publicly accessible / vulnerable services reports</h2><span class="muted" id="introSvcSub"></span></div>
+          <ul class="intro-reports intro-svc-reports" id="introSvcReports" tabindex="0" data-lg-scroll aria-label="Services reports"></ul>
+          <div class="intro-unsupported" id="introSvcUnsupported" hidden></div>
+        </div>
+        {# Shadowserver's one-off Special Reports (special_reports.py): listed apart, never replayed nor counted #}
+        <div class="intro-card intro-special-card" id="introSpecialCard" hidden>
+          <div class="ic-head"><h2 id="introSpecialTitle">Special reports</h2><span class="muted" id="introSpecialSub"></span></div>
+          <p class="muted ov-special-note">One-off datasets Shadowserver shares outside the daily reports
+            (a campaign's victims, a historical botnet, a new exposure), dated the day they were shared and often with a
+            placeholder time. They are kept out of the replay, the day's totals and the Executive 7-day comparison, so they
+            never show as a false spike.</p>
+          <ul class="intro-reports" id="introSpecial"></ul>
+        </div>
+      </div>
+      <div class="intro-pane" id="introGlossary" hidden>
+        <div class="gl-top">
+          <input type="search" class="search gl-search" id="glSearch" placeholder="Search the glossary, for example median, sinkhole, demo" autocomplete="off">
+          <span class="muted" id="glCount"></span>
+        </div>
+        <div class="gl-groups" id="glGroups"></div>
+        <p class="gl-hint">This glossary covers both platforms: reported network communications and publicly accessible / vulnerable services, with a link to each report's page on shadowserver.org.
+          Each platform's own Glossary button shows only its terms and reports. Tip: on a platform, hover over any label with a dotted underline to see its explanation.</p>
+      </div>
+    </section>
+{%- endif %}
     <section class="ov-yours">
       <h2>Your pages</h2>
-      {% if lg_peace %}<p class="ov-sub ov-peace">Peace of mind is on: Admin, the audit log and Settings only, and no findings notifications. Turn it off on the Admin page.</p>
+      {% if lg_peace and ov_platforms %}<p class="ov-sub ov-peace">Peace of mind is on: Admin, the audit log, Settings and this Overview, to keep an eye on the reports and the database. Turn it off on the Admin page.</p>
+      {% elif lg_peace %}<p class="ov-sub ov-peace">Peace of mind is on: Admin, the audit log and Settings only, and no findings notifications. Turn it off on the Admin page.</p>
       {% else %}<p class="ov-sub">What your role ({{ lg_role_name }}) opens. The bell at the top tells you what changed in the findings you take part in.</p>{% endif %}
       {% set portal_skip = [] %}{% include "_portal_cards.html" %}
     </section>
     <p class="ov-foot"><a href="https://looking-glass-gh.readthedocs.io/" target="_blank" rel="noopener noreferrer">Documentation ↗</a></p>
   </main>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
+{%- if ov_platforms %}
+  <script src="{{ url_for('static', filename='js/glossary.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/localtime.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/overview-platforms.js') }}"></script>
+{%- endif %}
   <script src="{{ url_for('static', filename='js/overview.js') }}"></script>
   <script src="{{ url_for('static', filename='js/portal-intel.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/spike-notice.js') }}" defer></script>

@@ -39,6 +39,15 @@ os.environ.pop("LG_STEPUP_TESTS_OFF", None)            # this check tests the ga
 os.environ["ACCESS_MODE"] = "local"
 os.environ.pop("VIEWER_NETWORKS", None)
 os.environ["SLOW_REQUEST_S"] = "0"     # the slow-request log (data/slow_requests.jsonl) off: a check's requests stay out of it
+# the sign-in check starts at its default (code for an internal installation): an administrator's choice copied with
+# the platform's data (data/signin_check.json, "passkey" on a site that chose passkeys) made the internal-installation
+# checks below meet passkeys instead (2026-12-08: 10 of them failed on such a site); SIGNIN_CHECK in the environment
+# would win over the default, so it goes too
+os.environ.pop("SIGNIN_CHECK", None)
+try:
+    os.remove(os.path.join(PLAT, "data", "signin_check.json"))
+except FileNotFoundError:
+    pass
 
 import cbor2  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
@@ -354,9 +363,22 @@ bell.clear(OTHER, [n["id"] for n in bell.for_user(OTHER) if n["id"].startswith("
 ok("…cleared from the bell like any other notification", not [n for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-")])
 # signing in with a passkey
 print("== signing in on a public installation: password, then passkey")
+def step_of(data):
+    """The sign-in page's step: the card's data-view (as check_fix_b13.py) and the step forms rendered. Never a plain
+    search for 'data-v="mfa"': the page carries auth.css whole (signin_assets.py, since 2026-12-08), whose selectors
+    name every step, so that text is on every sign-in page."""
+    import re
+    card = re.search(rb'<div class="auth-card" id="authCard" data-view="([a-z]+)"', data)
+    forms = {m.decode() for m in re.findall(rb'<form class="auth-view" data-v="([a-z]+)"', data)}
+    return (card.group(1).decode() if card else None), forms
+
+
 c = A.app.test_client()
 r = c.post("/login", data={"username": OTHER, "password": PW}, headers={"User-Agent": UA})
-ok("name and password: the passkey step (no authenticator code)", r.status_code == 200 and b'data-v="passkey"' in r.data and b'data-v="mfa"' not in r.data, r.status_code)
+pk_page = r.data
+ok("name and password: the passkey step (no authenticator code)", r.status_code == 200
+   and step_of(r.data)[0] == "passkey" and "passkey" in step_of(r.data)[1] and "mfa" not in step_of(r.data)[1],
+   (r.status_code, step_of(r.data)))
 o = c.post("/login/passkey-options", headers={"User-Agent": UA}).get_json() or {}
 ok("…the step's challenge", bool(o.get("challenge")) and o.get("rpId") == RP, o)
 r = c.post("/login", data={"step": "passkey", "credential": json.dumps(keys[1].get(o))}, headers={"User-Agent": UA})
@@ -370,7 +392,12 @@ r = c2.post("/login", data={"step": "passkey", "credential": json.dumps(cred)}, 
 ok("…a passkey that is not this person's: refused", r.status_code == 401, r.status_code)
 c3 = A.app.test_client()
 r = c3.post("/login", data={"username": ADMIN, "password": PW}, headers={"User-Agent": UA})
-ok("a person without passkeys signs in with the authenticator code (then registers them)", b'data-v="mfa"' in r.data, r.status_code)
+ok("a person without passkeys signs in with the authenticator code (then registers them)",
+   r.status_code == 200 and step_of(r.data)[0] == "mfa" and "mfa" in step_of(r.data)[1]
+   and "passkey" not in step_of(r.data)[1], (r.status_code, step_of(r.data)))
+ok("…the step test tells the two apart: the passkey page above is not the code step, though its inlined style "
+   "names data-v=\"mfa\" (the old plain search took it for the code step)",
+   step_of(pk_page)[0] != "mfa" and "mfa" not in step_of(pk_page)[1] and b'data-v="mfa"' in pk_page, step_of(pk_page))
 
 # ---------------- 5. the administrator's reset
 print("== an administrator's passkey reset")

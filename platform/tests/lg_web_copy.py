@@ -11,6 +11,11 @@ from pathlib import Path
 
 _BASE = Path(__file__).resolve().parent.parent
 _mod = None
+# n12 (ISSUES.md 2026-12-08, check_system_alerts exit 1): with no pipeline beside the platform the first write() ended
+# the check in an uncaught FileNotFoundError traceback, not a check row. Now one clear failed row and exit 1, the same
+# for every check that uses this file (the check's own finally blocks still run: SystemExit is not an Exception)
+NO_PIPELINE = ("no pipeline folder with web_settings.py beside the platform (database/ or shadowserver/), "
+               "or LG_TEST_PIPELINE_SRC")
 
 
 def _source():
@@ -19,7 +24,8 @@ def _source():
     for c in cands:
         if (c / "web_settings.py").exists():
             return c / "web_settings.py"
-    raise FileNotFoundError("database/web_settings.py is not beside the platform")
+    print(f"  FAIL {NO_PIPELINE}  [looked in: {', '.join(str(c) for c in cands)}]", flush=True)
+    raise SystemExit(1)
 
 
 def module():

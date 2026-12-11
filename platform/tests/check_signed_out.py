@@ -206,11 +206,59 @@ class InlineScripts(HTMLParser):
 _ip = InlineScripts()
 _ip.feed(body)
 blobs = _ip.found
+# the sign-in pages carry the platform's own style, scripts and globe outline in the page (signin_assets.py, anti-
+# fingerprinting A, 2026-12-08). A script that is, apart from the installation's names, one the build makes from the
+# shipped files, the style likewise, and an outline block equal to static/data/land-110m.json are the platform's code
+# and map, not data: they are set aside, and everything else on the page is checked as before
+import json as _json  # noqa: E402
+import signin_assets as _SA  # noqa: E402
+_built = _SA.build(ROOT, b"\0" * 32)
+_norm = lambda s: re.sub(r"\bk[0-9a-f]{7}\b", "k", s).strip()  # noqa: E731
+_code = {_norm(t) for t in _built["js"].values()}
+_land = _json.load(open(os.path.join(ROOT, "static", _SA.LAND), encoding="utf-8"))
+
+
+def _ours(b):
+    if _norm(b) in _code:
+        return True
+    try:
+        return _json.loads(b) == _land
+    except ValueError:
+        return False
+
+
+ours = [b for b in blobs if _ours(b)]
+blobs = [b for b in blobs if not _ours(b)]
+rest = body
+for b in ours:
+    rest = rest.replace(b, "")
+_st = re.search(r"<style>(.*?)</style>", rest, re.S)
+# the page's one <style> (check_signin_inline: exactly one) is the built CSS followed by the template's own fixed rules
+# (templates/auth_base.html, rows 27d/27e: the view transition, the card's and the QR's rules), read here from the
+# shipped template, its {{ sn("...") }} names as this installation's k-names. Both are the platform's code; anything
+# else in the style (a figure, a value) keeps it from being set aside, and the rows below then judge it (suitefix).
+_tpl = open(os.path.join(ROOT, "templates", "auth_base.html"), encoding="utf-8").read()
+_tail_m = re.search(r"<style>\{\{ signin_css\(\) \}\}(.*?)</style>", _tpl, re.S)
+_tail = re.sub(r"\{\{ sn\(\"[^\"]+\"\) \}\}", "k0000000", _tail_m.group(1)) if _tail_m else None
+
+
+def _style_ours(s):
+    return _tail is not None and _norm(s) == _norm(_built["css"] + _tail)
+
+
+ok("the template's own style rules are found after signin_css() (templates/auth_base.html)", _tail is not None)
+ok("…a style with anything added (a planted figure) is NOT taken for the platform's own",
+   _tail is not None and not _style_ours(_built["css"] + _tail + "\n.x::after { content: '58,516'; }")
+   and not _style_ours(_built["css"] + "\n.x { color: red; }" + _tail))
+if _st and _style_ours(_st.group(1)):
+    rest = rest.replace(_st.group(1), "")
+ok("…its scripts are the platform's own as built from the shipped files, its style too, and the globe's outline is "
+   "the shipped file", len(ours) >= 4 and _st is not None and "<style></style>" in rest, (len(ours), _st is not None))
 data_blobs = [b.strip()[:80] for b in blobs if re.search(r"[\[{]\s*\"[^\"]+\"\s*:|JSON\.parse|\b[A-Z_]{4,}\s*=", b)]
 ok("no data in it (no embedded data objects or figures in its scripts)", not data_blobs, data_blobs[:3])
-ok("…and no data scripts in its own files", not re.search(r'type=["\']application/(ld\+)?json', body))
+ok("…and no data scripts in its own files", not re.search(r'type=["\']application/(ld\+)?json["\'][^>]*>(?!</script>)', rest))
 # counts look like 58,516 or 1234 (the password rules' "123" hint and "12+ characters" are not figures)
-figures = [n for n in re.findall(r">[^<]*?\b(\d{1,3}(?:,\d{3})+|\d{4,})\b[^<]*<", body)]
+figures = [n for n in re.findall(r">[^<]*?\b(\d{1,3}(?:,\d{3})+|\d{4,})\b[^<]*<", rest)]
 ok("no figures in its text (counts of four digits or more)", not figures, figures[:6])
 cookies = [c for k, c in h.items() if k.lower() == "set-cookie"]
 ok("no session cookie before signing in", not any(re.search(r"(lg_session|__Host-lg)=", c) for c in cookies), cookies)

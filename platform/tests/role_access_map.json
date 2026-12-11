@@ -224,6 +224,15 @@
    "admin"
   ]
  },
+ "GET /api/admin/signin-name": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "GET /api/admin/signup-conflicts": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -466,6 +475,14 @@
    "auditor"
   ]
  },
+ "GET /api/audit/signup-conflicts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "auditor"
+  ]
+ },
  "GET /api/audit/verify": {
   "open_to_any_signed_in": false,
   "opened_by": [],
@@ -578,6 +595,17 @@
    "admin"
   ]
  },
+ "GET /api/day/updates": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "management"
+  ]
+ },
  "GET /api/diagnostics": {
   "open_to_any_signed_in": false,
   "opened_by": [],
@@ -632,6 +660,36 @@
    "admin",
    "advisor",
    "analyst"
+  ]
+ },
+ "GET /api/findings/<fid>/pattern": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "definitions",
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "management",
+   "researcher"
+  ]
+ },
+ "GET /api/findings/patterns": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "advisory",
+   "definitions",
+   "management"
+  ],
+  "roles": [
+   "admin",
+   "advisor",
+   "analyst",
+   "management",
+   "researcher"
   ]
  },
  "GET /api/findings/people": {
@@ -799,6 +857,155 @@
   ],
   "roles": [
    "admin",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/pattern-lists/<tab>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/pattern-lists/<tab>/report": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/pattern-lists/counts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/pattern-pairs/counts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/pattern-pairs/hosts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/pattern-pairs/table": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/pattern-pairs/table/report": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/patterns": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/patterns/<code>/table": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/patterns/<code>/table/report": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/patterns/<pid>": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/patterns/<pid>/across": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/patterns/<pid>/hosts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin",
+   "analyst"
+  ]
+ },
+ "GET /api/intel/patterns/<pid>/intel": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/patterns/asks": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
+   "researcher"
+  ]
+ },
+ "GET /api/intel/patterns/counts": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "definitions"
+  ],
+  "roles": [
+   "admin",
+   "analyst",
    "researcher"
   ]
  },
@@ -1114,6 +1321,13 @@
    "external",
    "management",
    "researcher"
+  ]
+ },
+ "GET /api/ops/status": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
   ]
  },
  "GET /api/organisation": {
@@ -1701,6 +1915,13 @@
    "admin"
   ]
  },
+ "GET /security": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
  "GET /services": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -1803,6 +2024,15 @@
    "admin"
   ]
  },
+ "POST /api/admin/code-check/mark-compiled": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/admin/code-check/quarantine": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -1822,6 +2052,15 @@
   ]
  },
  "POST /api/admin/code-check/run": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/code-check/undo-quarantine": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "settings"
@@ -1921,6 +2160,15 @@
   ]
  },
  "POST /api/admin/signin-check": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "settings"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/signin-name": {
   "open_to_any_signed_in": false,
   "opened_by": [
    "settings"
@@ -2821,6 +3069,6 @@
    "external_access.PAGES",
    "external_access.SERVICES_API"
   ],
-  "sha256": "0148d0bff0294ccf203a802924c7de00e927fac93d893ca71e2fe135e5105c06"
+  "sha256": "00a163a4991298a8e3b26b3180e5d0762fee557a35a1b9f7177cf880013818d6"
  }
 }

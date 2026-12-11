@@ -1,0 +1,119 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{# the sign-in card: included by login.html, and rendered alone for the sign-in page's script (auth.page in swap
+   mode, ISSUES row 27): one copy of the markup, so the page's card and the JSON's card are the same bytes -#}
+{% from "_pw.html" import pw -%}
+<div class="auth-card" id="authCard" data-view="{{ view }}">
+  {% if error %}<div class="auth-alert err" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="auth-alert ok" role="status">{{ notice }}</div>{% endif %}
+  {% if not tls %}<div class="auth-alert err" role="alert">This connection is not encrypted. Open this site over HTTPS from this computer.</div>{% endif %}
+
+  {# choice #}
+  <section class="auth-view" data-v="choice">
+    {% if no_admin %}
+      {% if registration %}
+      <h1>Welcome</h1>
+      <p class="auth-sub">Set up the administrator account. You need the one-time setup code from the server.</p>
+      <button type="button" class="auth-btn" data-go="/register"><span>Let's get started</span></button>
+      {% else %}
+      <h1>Not set up yet</h1>
+      <p class="auth-sub">An administrator must create the first account on the server (manage/manage_users.py).</p>
+      {% endif %}
+    {% else %}
+      <h1>Welcome</h1>
+      <p class="auth-sub">Sign in to your account, or request access.</p>
+      <button type="button" class="auth-btn" data-show="signin"><span>Sign in</span></button>
+      {# every control turns the card in place: data-show to a view already in the card, data-go to another sign-in
+         page's card fetched and turned in (auth-card.js; ISSUES row 27c) #}
+      {% if registration %}<button type="button" class="auth-btn ghost" data-go="/register"><span>Create an account</span></button>{% endif %}
+      <div class="auth-links"><button type="button" class="auth-link" data-go="/forgot">Forgot password?</button></div>
+    {% endif %}
+  </section>
+
+  {# sign in #}
+  {% if not no_admin %}
+  <form class="auth-view" data-v="signin" method="post" action="/login" autocomplete="on">
+    <h1>Sign in</h1>
+    <div class="fl"><input id="s-user" name="username" placeholder=" " autocomplete="username" required maxlength="40" value="{{ username or '' }}"><label for="s-user">User name</label></div>
+    {{ pw("s-pw", "password", "Password", "current-password") }}
+    <label class="auth-check"><input type="checkbox" name="remember" value="1"><span>Stay signed in</span></label>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="auth-btn" type="submit"><span>Continue</span></button>
+    {# Back is a card button and turns the card in place from the markup already here (auth-card.js; ISSUES row 27b) #}
+    <button type="button" class="auth-btn ghost" data-show="choice"><span>Back</span></button>
+    <div class="auth-links"><button type="button" class="auth-link" data-go="/forgot">Forgot password?</button></div>
+  </form>
+  {% endif %}
+
+  {# create an account: on /register only (anti-fingerprinting C, 2026-12-08: the sign-in page carried this whole form,
+     a set of fields that named the product) #}
+  {% if registration and view == "register" %}
+  <form class="auth-view" data-v="register" method="post" action="/register" autocomplete="off">
+    <h1>{% if no_admin %}Administrator account{% else %}Create an account{% endif %}</h1>
+    {# a one-time sign-up link from an administrator (Admin page, Add a person; invites.py) #}
+    {% if invite %}<input type="hidden" name="invite" value="{{ invite }}">
+    <p class="auth-sub">An administrator invited you: your account is ready to use as soon as you finish.</p>{% endif %}
+    <ol class="auth-steps" aria-label="Steps"><li class="on">Details</li><li>Authenticator</li><li>Recovery codes</li></ol>
+    {% if no_admin %}
+    <p class="auth-sub">First, the setup code: on the server, run <code>cat data/setup_code</code> in the platform
+      folder (the installer showed the command). It proves you can reach the server itself, and works once.</p>
+    <div class="fl wide"><input id="r-setup" name="setup_code" placeholder=" " autocomplete="off" required maxlength="40"
+      spellcheck="false" autocapitalize="characters"><label for="r-setup">Setup code (XXXX-XXXX-XXXX-XXXX)</label></div>
+    {% endif %}
+    <div class="auth-grid">
+      <div class="fl"><input id="r-name" name="full_name" placeholder=" " autocomplete="name" required minlength="2" maxlength="100" data-person="Full name" value="{{ form.full_name or '' }}"><label for="r-name">Full name</label></div>
+      <div class="fl"><input id="r-org" name="organisation" placeholder=" " autocomplete="organization" required minlength="2" maxlength="100" data-person="Organisation" value="{{ form.organisation or '' }}"><label for="r-org">Organisation</label></div>
+      <div class="fl"><input id="r-mail" name="email" type="email" placeholder=" " autocomplete="email" required maxlength="254" data-email spellcheck="false" autocapitalize="off" value="{{ form.email or '' }}"><label for="r-mail">Email</label></div>
+      <div class="fl sel"><select id="r-country" name="country" class="{{ sn('lg-enhance') }}" required>{% set sel = form.country or default_country %}{% for code, cname in countries %}<option value="{{ code }}"{% if code == sel %} selected{% endif %}>{{ cname }}</option>{% endfor %}</select><label for="r-country">Country</label></div>
+      <div class="fl wide"><input id="r-user" name="username" placeholder=" " autocomplete="username" required minlength="2" maxlength="40" pattern="[A-Za-z0-9._][A-Za-z0-9._\-]{1,39}" title="2-40 letters, digits, dot, dash or underscore, not starting with a dash" value="{{ form.username or '' }}"><label for="r-user">User name (to sign in)</label></div>
+      <div class="wide">{{ pw("r-pw", "password", "Password", "new-password", meter=True, minlength=12) }}</div>
+      <div class="wide">{{ pw("r-pw2", "password2", "Repeat password", "new-password", match="r-pw", minlength=12) }}</div>
+    </div>
+    <button class="auth-btn" type="submit"><span>Continue</span></button>
+    {% if not no_admin %}<button type="button" class="auth-btn ghost" data-show="choice"><span>Back</span></button>{% endif %}
+  </form>
+  {% endif %}
+
+  {# second step: authenticator code #}
+  {% if view == "mfa" %}
+  <form class="auth-view" data-v="mfa" method="post" action="/login" autocomplete="off">
+    <h1>Verify it's you</h1>
+    <p class="auth-sub">Enter the code from your authenticator app.</p>
+    <div class="fl"><input id="m-code" name="code" placeholder=" " inputmode="numeric" autocomplete="one-time-code" required maxlength="14"><label for="m-code">Authentication code</label></div>
+    <input type="hidden" name="step" value="mfa">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="auth-btn" type="submit"><span>Verify</span></button>
+    <p class="auth-hint">Lost your phone? Enter one of your recovery codes instead.</p>
+    <button type="button" class="auth-btn ghost" data-show="signin"><span>Back</span></button>
+  </form>
+  {% endif %}
+
+  {# second step on a public installation: a passkey instead of the code (stepup.py, passkeys.py) #}
+  {% if view == "passkey" %}
+  <form class="auth-view" data-v="passkey" method="post" action="/login" autocomplete="off" id="pkForm">
+    <h1>Verify it's you</h1>
+    <p class="auth-sub">Use your passkey: this computer's sign-in (fingerprint, face or PIN), your phone, or your security key.</p>
+    <input type="hidden" name="step" value="passkey">
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="credential" id="pkCredential" value="">
+    <button class="auth-btn" type="button" id="pkGo"><span>Use your passkey</span></button>
+    <div class="auth-alert err" id="pkErr" role="alert" hidden></div>
+    <p class="auth-hint">Lost every passkey? An administrator can reset them; you then sign in with your authenticator code and register new ones.</p>
+    <button type="button" class="auth-btn ghost" data-show="signin"><span>Back</span></button>
+  </form>
+  {% endif %}
+
+  {# the password expired (password_policy.py): a new one before the session opens; no second sign-in #}
+  {% if view == "expired" %}
+  <form class="auth-view" data-v="expired" method="post" action="/login" autocomplete="off">
+    <h1>Your password has expired</h1>
+    <p class="auth-sub">{{ reason or "Your password has expired." }} Choose a new one to continue: you go straight in afterwards.</p>
+    <div class="wide">{{ pw("x-pw", "password", "New password", "new-password", meter=True, minlength=12) }}</div>
+    <div class="wide">{{ pw("x-pw2", "password2", "Repeat the new password", "new-password", match="x-pw", minlength=12) }}</div>
+    <input type="hidden" name="step" value="expired">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="auth-btn" type="submit"><span>Save and continue</span></button>
+    <p class="auth-hint">It cannot be the password that expired. Your other open sessions end when it is saved.</p>
+  </form>
+  {% endif %}
+</div>

@@ -92,29 +92,45 @@ def verifier_sha256():
     return hashlib.sha256(open(os.path.join(HERE, "audit_verifier.py"), "rb").read()).hexdigest()
 
 
+def read_locked(chain, read):
+    """read() under the log's lock, READ ONLY (suitefix2 2026-12-10): the lock file is opened read-only and held SHARED
+    (audit_chain.Chain._read_under_shared_lock, as verify()); writers hold it exclusive, so a write in progress is still
+    waited for, and a read never creates or writes the lock file. With no lock file yet, the read is done once more
+    under the lock if a first write made it meanwhile (as verify())."""
+    out = None
+    for _ in range(2):
+        had_lock, out = chain._read_under_shared_lock(read)
+        if had_lock or not os.path.exists(chain.path + ".lock"):
+            break
+    return out
+
+
 def snapshot(chain, dest):
-    """Copy the log's files into dest/ at one moment: under the same lock every writer takes."""
-    import fcntl
+    """Copy the log's files into dest/ at one moment: under the log's lock, shared and read-only (read_locked)."""
+    def copy():
+        if os.path.isdir(dest):                       # a second try (read_locked): start from an empty copy
+            shutil.rmtree(dest)
+        _copy_log(chain, dest)
+    read_locked(chain, copy)
+
+
+def _copy_log(chain, dest):
+    """The copy itself (the caller holds the log's lock)."""
     src = os.path.dirname(chain.path)
-    lock_fd = os.open(chain.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        os.makedirs(os.path.join(dest, "audit_archive"))
-        for name in ("audit.log", "audit.head", "audit.seal"):
-            p = os.path.join(src, name)
-            if os.path.exists(p):
-                shutil.copyfile(p, os.path.join(dest, name))
-        for p in chain.archives() + [os.path.join(chain.dir, "removed.jsonl"), os.path.join(chain.dir, "removed.recorded")]:
-            if os.path.exists(p):
-                shutil.copyfile(p, os.path.join(dest, "audit_archive", os.path.basename(p)))
-        # the signed checkpoints and their signatures (audit_checkpoint.py), checked by the verifier against the log
-        cks = sorted(glob.glob(os.path.join(src, "audit_checkpoints", "checkpoint-*.json*")))
-        if cks:
-            os.makedirs(os.path.join(dest, "audit_checkpoints"))
-            for p in cks:
-                shutil.copyfile(p, os.path.join(dest, "audit_checkpoints", os.path.basename(p)))
-    finally:
-        os.close(lock_fd)
+    os.makedirs(os.path.join(dest, "audit_archive"))
+    for name in ("audit.log", "audit.head", "audit.seal"):
+        p = os.path.join(src, name)
+        if os.path.exists(p):
+            shutil.copyfile(p, os.path.join(dest, name))
+    for p in chain.archives() + [os.path.join(chain.dir, "removed.jsonl"), os.path.join(chain.dir, "removed.recorded")]:
+        if os.path.exists(p):
+            shutil.copyfile(p, os.path.join(dest, "audit_archive", os.path.basename(p)))
+    # the signed checkpoints and their signatures (audit_checkpoint.py), checked by the verifier against the log
+    cks = sorted(glob.glob(os.path.join(src, "audit_checkpoints", "checkpoint-*.json*")))
+    if cks:
+        os.makedirs(os.path.join(dest, "audit_checkpoints"))
+        for p in cks:
+            shutil.copyfile(p, os.path.join(dest, "audit_checkpoints", os.path.basename(p)))
 
 
 def snapshot_records(log):
@@ -224,14 +240,9 @@ def install(app, audit, allowed, deny, who, to_csv=None):
             return jsonify(error="The earlier head: expected the 64-character head hash, optionally followed by @ "
                                  "and the entry number."), 400
         # under the log's lock, as the integrity check: a rotation or a retention run halfway through the read would
-        # otherwise show a break that is not there (review 2026-11-13)
-        import fcntl
-        lock_fd = os.open(audit.chain.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            r = audit_verifier.check(os.path.dirname(audit.chain.path), earlier)
-        finally:
-            os.close(lock_fd)
+        # otherwise show a break that is not there (review 2026-11-13); shared and read-only (read_locked), so the
+        # read itself creates and writes nothing; the audit_verified entry below goes through the normal writer
+        r = read_locked(audit.chain, lambda: audit_verifier.check(os.path.dirname(audit.chain.path), earlier))
         e = r["earlier"]
         user, _ = who()
         import audit_queue

@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* lgolink3d (PHASE 1 MOCK): the pattern's sections in the analysis window, a row of filter buttons in their own place
+   between the figures and the host table (static/js/pattern-table.js). The kind colours are the pattern card's
+   (.dz-pill bad / info / warn, settings.css); the pressed button is the one shown. */
+.pt-secbar { margin-bottom: 16px; }
+.pt-sechead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.pt-sechead h3 { margin: 0; }
+.pt-secrow { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.pt-secgrp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pt-seck { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #8b8d98); margin-right: 2px; }
+.pt-sec { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--border, #2e3036); background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.pt-sec b { font-weight: 600; font-variant-numeric: tabular-nums; opacity: .8; }
+.pt-sec:hover { border-color: var(--accent, #5b8def); }
+.pt-sec[aria-pressed="true"] { border-color: var(--accent, #5b8def); box-shadow: 0 0 0 2px var(--accent, #5b8def) inset; font-weight: 600; }
+.pt-sec.dz-pill { margin: 0; }
+/* intellink: a section with no host, greyed but readable (the muted text colour, no colour fill, a dashed edge) */
+.pt-sec.pt-sec-none, .pt-sec.pt-sec-none.dz-pill { cursor: not-allowed; color: var(--muted, #8b8d98); background: transparent;
+  border: 1px dashed var(--border, #2e3036); box-shadow: none; }
+.pt-sec.pt-sec-none:hover { border-color: var(--border, #2e3036); }
+.pt-acode { display: inline-flex; }
+/* Across reports: the combinations above the host table (a row filters the table) */
+.pt-combo-table tr.click { cursor: pointer; }
+.pt-combo-table tr.click:hover td { background: var(--hover, rgba(91, 141, 239, .08)); }
+.pt-combo-table tr.on td { box-shadow: 0 -2px 0 var(--accent, #5b8def) inset; font-weight: 600; }
+/* the pattern tiles of the map's All events window: their list and patterns in the window's drill panel (lgolink3d) */
+.pt-mhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+.pt-mtitle { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pt-mtitle .m-kicker { margin: 0; }
+.pt-list tr.click { cursor: pointer; }
+.pt-list tr.click:hover td { background: var(--hover, rgba(91, 141, 239, .08)); }
+.pt-orggraph .brk li.click { cursor: pointer; }

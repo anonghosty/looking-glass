@@ -141,7 +141,10 @@ globalThis.fetch = async (url) => { url = String(url); fetches.push(url);
 process.on("unhandledRejection", (e) => { console.error("unhandled:", e && e.stack || e); });
 const $ = (id) => document.getElementById(id);
 const txt = (n) => (n ? n.textContent : "");
-const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+// timers first: a page that starts from setTimeout(..., 0) (pipeline-settings.js shows its tab that way) runs before the
+// checks look; 30 setImmediate turns alone could all pass inside node's 1 ms timer floor (a flaky "the page runs")
+const flush = async () => { await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 const find = (root, f) => { const out = []; root._walk((c) => { if (f(c)) out.push(c); }); return out; };
 const button = (root, re) => find(root, (c) => c.tag === "button" && re.test(c.textContent))[0];
 """

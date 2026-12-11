@@ -562,20 +562,38 @@ class Chain:
             return None
 
     # ------------------------------------------------------------------ checking
+    def _read_under_shared_lock(self, read):
+        """(True, read()) under a SHARED lock on the log's lock file, opened READ-ONLY (never created here); (False,
+        read()) when the lock file does not exist yet. Writers (append, seal, record_retention_setting) hold it
+        exclusive, so a reader waits for a write in progress and never takes it for a break."""
+        import fcntl
+        try:
+            lock_fd = os.open(self.path + ".lock", os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False, read()
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_SH)
+            return True, read()
+        finally:
+            os.close(lock_fd)                 # releases the lock
+
     def verify(self):
         """Whether the log is whole, by the SAME code an auditor runs on a proof package (audit_verifier.check): one
         implementation, so the portal can never say "whole" where the independent check would not (external review,
         2026-11-12: the two disagreed about a deleted archive with crafted notes). Read under the log's own lock, so a
         write in progress is never taken for a break. Returns the portal's fields: ok, entries (kept), chained,
-        before_chain, first/last time, break, head, head_entry, seal, removals, the retention history, and so on."""
-        import fcntl
+        before_chain, first/last time, break, head, head_entry, seal, removals, the retention history, and so on.
+        READ ONLY (suitefix 2026-12-10): a check opens no file for writing and creates none. The lock file is opened
+        read-only and held SHARED (writers hold it exclusive, so a write in progress is still waited for); when there is
+        no lock file yet, no write has ever taken it: the log is read without one, and read once more under the lock if
+        a first write made the lock file meanwhile."""
         import audit_verifier
-        lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            r = audit_verifier.check(os.path.dirname(self.path), gap_days=int(_env_num("AUDIT_GAP_DAYS", 30)))
-        finally:
-            os.close(lock_fd)
+        r = None
+        for _ in range(2):
+            had_lock, r = self._read_under_shared_lock(
+                lambda: audit_verifier.check(os.path.dirname(self.path), gap_days=int(_env_num("AUDIT_GAP_DAYS", 30))))
+            if had_lock or not os.path.exists(self.path + ".lock"):
+                break
         return {"ok": r["ok"], "seal": r["seal"], "removals_recorded": r["removals_recorded"],
                 "removals_pending": r["removals_pending"], "removals": r["removals"], "removal_gaps": r["removal_gaps"],
                 "retention_history": r["retention_history"], "entries": r["kept"], "chained": r["chained"],

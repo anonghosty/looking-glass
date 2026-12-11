@@ -72,27 +72,58 @@ if not MODE:
     serial = os.environ.get("LG_PLANTED_SERIAL") == "1"     # one mode at a time (a machine short of memory)
     for m in MODES:
         procs[m] = (lambda m=m: subprocess.Popen([sys.executable, os.path.abspath(__file__)],
-                                                 env=dict(os.environ, LG_PLANTED_MODE=m),
+                                                 # each mode its own slot of a one-run account's databases
+                                                 env=dict(os.environ, LG_PLANTED_MODE=m,
+                                                          LG_THROWAWAY_SLOT=str(MODES.index(m))),
                                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
         if not serial:
             procs[m] = procs[m]()
-    rcs, tails = {}, {}
+    rcs, tails, OUTS = {}, {}, {}
     for m, p in procs.items():
         p = p() if serial else p
         try:
             out, _ = p.communicate(timeout=1700)
         except subprocess.TimeoutExpired:
-            p.kill()
-            out, _ = p.communicate()
+            p.terminate()                       # SIGTERM first: the mode exits through atexit and drops its database
+            try:
+                out, _ = p.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, _ = p.communicate()
             out += "\nFAIL the run took over 1,700 seconds"
         rcs[m] = p.returncode if p.returncode is not None else 1
         print(f"\n=================== constituency mode: {m} (exit {rcs[m]}) ===================")
         print(out.rstrip())
         tails[m] = [ln for ln in out.splitlines() if ln.startswith("RESULT ")]
+        OUTS[m] = out
     print("\n=================== summary ===================")
     for m in MODES:
         print(f"{m}: exit {rcs[m]}; " + ("; ".join(t[7:] for t in tails[m]) or "no result line"))
     print(f"total {time.time() - T0:.0f}s (the three modes run at the same time)")
+    # every mode's own throwaway database is gone (a mode killed after the 60 s grace could not drop its own): the
+    # names the modes made ("throwaway database <name>"), asked of the server with the same account the modes used
+    made = sorted({ln.split()[-1] for o in OUTS.values() for ln in o.splitlines() if ln.startswith("throwaway database ")})
+    if made:
+        try:
+            import _throwaway_mongo as _tm
+            import db_target as _dbt
+            from pymongo import MongoClient as _MC
+            _given = os.environ.get("LG_THROWAWAY_MONGO", "")
+            _h, _p = (_given.rpartition(":")[0], _given.rpartition(":")[2]) if _given else _dbt.mongo()
+            _cr = next((c for c in _tm._candidates() if c), None) or {}
+            _c = _MC(host=_h, port=int(_p), serverSelectionTimeoutMS=8000, **_cr)
+            _have = set(_c.list_database_names())
+            _c.close()
+            _left = [n for n in made if n in _have]
+        except Exception as exc:  # noqa: BLE001  (not asked = not proven: a failure)
+            _left = [f"(listDatabases failed: {type(exc).__name__})"]
+        print(f"throwaway databases made: {len(made)} ({', '.join(made)}); left behind: {len(_left)}"
+              + (f" {_left}" if _left else ""))
+        if _left:
+            print("FAIL a planted-walk database was left behind")
+            sys.exit(1)
+    else:
+        print("throwaway databases made: 0 (no mode reached the database)")
     if any(rc not in (0, 77) for rc in rcs.values()):
         sys.exit(1)
     if any(rc == 77 for rc in rcs.values()):
@@ -123,12 +154,14 @@ else:
     MH, MP = db_target.mongo()
 MP = int(MP)
 CREDS, mc = None, None
+# this mode's database: a one-run account's own name for its slot (tests/_throwaway_account.py), else a name of its own
+DBNAME = _throwaway_mongo.db_name(f"lg_test_planted_{MODE.replace('-', '_')}_", secrets.token_hex(4))
 for cand in _throwaway_mongo._candidates():
     if not cand:
         continue
     c = MongoClient(host=MH, port=MP, serverSelectionTimeoutMS=8000, **cand)
     try:
-        if _throwaway_mongo.may_create(c):          # asked of the server, nothing written (tests/_throwaway_mongo.py)
+        if _throwaway_mongo.may_create(c, DBNAME):  # asked of the server, nothing written (tests/_throwaway_mongo.py)
             CREDS, mc = cand, c
             break
     except Exception:  # noqa: BLE001  (not allowed or not reachable: the next one)
@@ -141,18 +174,36 @@ if mc is None:
         sys.exit(1)
     print("SKIPPED: no MongoDB account that may create a database")
     sys.exit(77)
-DBNAME = f"lg_test_planted_{MODE.replace('-', '_')}_{secrets.token_hex(4)}"
 db = mc[DBNAME]
+print(f"throwaway database {DBNAME}", flush=True)
+
+
+DROPPED = []
 
 
 def drop_db():
+    """Drops this run's throwaway database, says so ("dropped <name>"), then asks the server (listDatabases) whether
+    it is gone: the databases of this run left behind (a list; empty = none). Every way out goes through it: the end
+    (with a check row), atexit (an early stop or an uncaught error), SIGTERM (the parent's timeout: terminate first)."""
+    if DROPPED:
+        return DROPPED[0]
     try:
         mc.drop_database(DBNAME)
+        print(f"dropped {DBNAME}", flush=True)
     except Exception as exc:  # noqa: BLE001
-        print(f"note: the throwaway database {DBNAME} was not dropped ({type(exc).__name__})")
+        print(f"note: the throwaway database {DBNAME} was not dropped ({type(exc).__name__})", flush=True)
+    try:
+        left = [n for n in mc.list_database_names() if n == DBNAME]
+    except Exception as exc:  # noqa: BLE001
+        left = [f"{DBNAME} (listDatabases failed: {type(exc).__name__})"]
+    print(f"left behind: {len(left)}" + (f" {left}" if left else ""), flush=True)
+    DROPPED.append(left)
+    return left
 
 
 atexit.register(drop_db)                 # also when the set-up stops early (the end drops it itself: os._exit)
+import signal  # noqa: E402
+signal.signal(signal.SIGTERM, lambda *_a: sys.exit(1))    # the parent's timeout: exit through atexit, so it drops
 
 # ---------------------------------------------------------------------- the planted values (all made up)
 # event sources: documentation addresses of the constituency (AS64500, 192.0.2.0/24, 2001:db8::/32)
@@ -422,7 +473,10 @@ for back in [(today - QDAY).days] + list(range(9, -1, -1)):
                  "ip": SRCS[i % len(SRCS)], "port": port, "protocol": "tcp", "asn": 64500, "geo": "GH",
                  "region": "GREATER ACCRA", "city": "ACCRA", "hostname": HOSTV[i % 3], "naics": "517",
                  "sector": "Communications", "severity": "high" if i % 3 == 0 else "medium",
-                 "tag": rep.split("_")[1] + (";CVE-2021-44228;CVE-2024-3400" if i % 3 == 0 else ""),
+                 # the six beacon devices (SRCS[0..5]) carry CVE-2021-44228 too: an infection + CVE asks pair at the
+                 # floor (6 hosts), so the pair routes have a key the server lists (planted4: only 1 host, 404)
+                 "tag": rep.split("_")[1] + (";CVE-2021-44228;CVE-2024-3400" if i % 3 == 0
+                                             else ";CVE-2021-44228" if i < len(BEACON_LINES) else ""),
                  "http_host": HOSTV[(i + 1) % 3], "sysname": HOSTV[(i + 2) % 3], "netbios_name": HOSTV[i % 3],
                  "ssl_servername": HOSTV[(i + 1) % 3], "ssl_subject_common_name": HOST_FQDN,
                  "http_title": phrase(i), "server": phrase(i + 1), "http_server": phrase(i + 2),
@@ -431,7 +485,8 @@ for back in [(today - QDAY).days] + list(range(9, -1, -1)):
                  "banner": phrase(i + 7), "detail": phrase(i + 8)}
             if i % 4 == 0:
                 for j, f in enumerate(("city", "region", "sector", "tag", "severity")):
-                    d[f] = nm_phrase(i + 9 + j) if f != "tag" else rep.split("_")[1] + ";" + nm_phrase(i + 9 + j)
+                    d[f] = nm_phrase(i + 9 + j) if f != "tag" else (rep.split("_")[1] + ";" + nm_phrase(i + 9 + j)
+                                                                    + (";CVE-2021-44228" if i < len(BEACON_LINES) else ""))
             rows[rep].append(d)
     for i in range(12):
         t = at(i, 12)
@@ -638,6 +693,22 @@ try:
         _store.save(_a2)
 except Exception as exc:  # noqa: BLE001
     print(f"note: the advisory's staff text was not completed ({type(exc).__name__}: {exc})")
+
+# the organisational patterns of the seeded days, made by the platform's own worker (hostpat_worker.run, as its timer
+# runs it) into this copy's data/hostpat, so the pattern routes have a real pattern id, code, list and pair to serve
+# (suitefix2, the planted run of 2026-12-10: they were walked with "1" and an LG-A code, 404 to the administrator)
+HOSTPAT_RUN = ""
+try:
+    import datetime as _dtm
+    import hostpat_worker as _hpw
+    # (the throwaway database and its account: the environment set for the app above, MONGO_DB = DBNAME)
+    _day0 = A.day_start(A.replay_now())
+    _hpw.run(base_dir=PLAT, now=_day0 + _dtm.timedelta(days=1), log=lambda *a, **k: None)   # this run's copy only
+    _hd = os.path.join(PLAT, "data", "hostpat", "days")
+    HOSTPAT_RUN = ", ".join(sorted(os.listdir(_hd))) if os.path.isdir(_hd) else ""
+    print(f"   the pattern worker made the day results: {HOSTPAT_RUN or 'none'}")
+except Exception as exc:  # noqa: BLE001  (named below: the pattern routes then fail, never pass)
+    print(f"note: the pattern worker did not run ({type(exc).__name__}: {str(exc)[:200]})")
 
 ROLES = [r for r in ("admin", "analyst", "researcher", "management", "advisor", "external", "auditor")
          if r in lg_inproc.builtin_roles(auth)]
@@ -1054,10 +1125,124 @@ def call(role, method, rule, url, body=None):
     return st, b
 
 
+PATTERNS = {}
+RX_PID = re.compile(r"\bP-[0-9A-F]{10}\b")
+RX_PCODE = re.compile(r"\b(?:LG-O|LG-XO)-[0-9A-F]{8}\b")
+
+
+# an asks row's pair key, as hostpat_more.PAIR_KEY_RX takes it ("item|item", "ic:<inf>|<cve>", "kev:<cve>"); the
+# planted run of 2026-12-10 took the rows' "key" fields ("ind:0"), which are not pair keys (404 "No such pattern")
+RX_PAIR = re.compile(r"^(?:(?:ic|kev):)?(?:inf|rep|cve):[^\x00-\x1f|]{1,200}(?:\|(?:inf|rep|cve):[^\x00-\x1f|]{1,200})?$")
+
+
+def _pair_keys(ans):
+    """The asks pair keys the pair routes take (hostpat_more.pick_pair): a row of asks / known / important, of a pair
+    kind (pattern, infection_cve, kev), with hosts at the floor or more, the most hosts first. planted4 (2026-12-10)
+    took every key-shaped string: the analysts' answer also lists always-important rows UNDER the floor (asks_answer
+    does not cut them), and pick_pair answers those 404 "No such pair in the asks list." (hostpat_more.py:392-393)."""
+    floor = int((ans or {}).get("floor") or 5)
+    rows = [r for lst in ("asks", "known", "important") for r in ((ans or {}).get(lst) or [])
+            if isinstance(r, dict) and r.get("kind") in ("pattern", "infection_cve", "kev")
+            and isinstance(r.get("key"), str) and RX_PAIR.match(r["key"]) and int(r.get("hosts") or 0) >= floor]
+    return [r["key"] for r in sorted(rows, key=lambda r: -int(r.get("hosts") or 0))]
+
+
+def _items_in(obj, out):
+    """(pattern id, its first item) for every {"id": P-..., "items": [...]} in an answer: GET .../<pid>/intel asks
+    for ONE item of the pattern (hostpat_intel.py: 400 "Ask for one item of the pattern" without it)."""
+    if isinstance(obj, dict):
+        if isinstance(obj.get("id"), str) and RX_PID.fullmatch(obj["id"]) and obj.get("items"):
+            out.append((obj["id"], str(obj["items"][0])))
+        for v in obj.values():
+            _items_in(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _items_in(v, out)
+
+
+def pattern_ids():
+    """Once: the pattern ids, codes and asks pair keys the administrator's own answers name (read with the
+    administrator's client, outside the counts), and a team finding made from the first code (its review's source, as
+    combo_review records one), so GET /api/findings/<fid>/pattern has one."""
+    if PATTERNS:
+        return PATTERNS
+    c, _csrf = CL["admin"]
+    texts = []
+    for u in ("/api/intel/patterns", "/api/intel/pattern-lists/patterns", "/api/intel/pattern-lists/cross"):
+        r = c.open(u, headers={"User-Agent": UA})
+        texts.append(r.get_data().decode("utf-8", "replace") if r.status_code < 300 else "")
+    pairs = []
+    r = c.open("/api/intel/patterns/asks", headers={"User-Agent": UA})
+    if r.status_code < 300:
+        try:
+            pairs.extend(_pair_keys(json.loads(r.get_data())))
+        except ValueError:
+            pass
+    allt = "\n".join(texts)
+    items = []
+    for t in texts:
+        try:
+            _items_in(json.loads(t) if t else None, items)
+        except ValueError:
+            pass
+    # the pattern ids the pattern routes take: the latest day's patterns at the floor, most hosts first (planted5,
+    # 2026-12-10: the first ids in sort order were under the floor or not on the latest day: 404 "No such pattern in
+    # the kept days." / "No such pattern on that day.")
+    pids = []
+    try:
+        _pj = json.loads(texts[0]) if texts[0] else {}
+        _fl = int(_pj.get("floor") or 5)
+        pids = [p["id"] for p in sorted(((_pj.get("result") or {}).get("patterns") or []), key=lambda p: -int(p.get("n") or 0))
+                if isinstance(p, dict) and RX_PID.fullmatch(str(p.get("id") or "")) and int(p.get("n") or 0) >= _fl]
+    except (ValueError, TypeError, AttributeError):
+        pids = []
+    PATTERNS.update(pid=pids[:4], code=sorted(set(RX_PCODE.findall(allt)))[:4],
+                    pair=list(dict.fromkeys(pairs))[:4], fid="", item=list(dict.fromkeys(items))[:2])
+    if PATTERNS["code"]:
+        try:
+            with open(_fp, encoding="utf-8") as fh:
+                st = json.load(fh)
+            # the NEXT free id (the planted run of 2026-12-10 wrote over finding 3, the set-up's beacon finding)
+            nid = str(max([int(st.get("seq") or 0)] + [int(k) for k in st["items"] if str(k).isdigit()]) + 1)
+            fx = dict(st["items"]["1"], id=nid, note=f"n{nid}", title="Made from a pattern",
+                      review=dict(st["items"]["1"]["review"], source=PATTERNS["code"][0]))
+            st["items"][nid], st["seq"] = fx, int(nid)
+            with open(_fp, "w", encoding="utf-8") as fh:
+                json.dump(st, fh)
+            mt = time.time() + 10
+            os.utime(_fp, (mt, mt))
+            PATTERNS["fid"] = nid
+        except Exception as exc:  # noqa: BLE001
+            print(f"note: the finding made from a pattern was not seeded ({type(exc).__name__}: {exc})")
+    print(f"   pattern routes' values (from the worker's days {HOSTPAT_RUN or 'none'}): {len(PATTERNS['pid'])} pattern "
+          f"id(s), {len(PATTERNS['code'])} code(s) {PATTERNS['code'][:2]}, {len(PATTERNS['pair'])} asks pair(s), "
+          f"finding {PATTERNS['fid'] or 'none'}")
+    return PATTERNS
+
+
 def fills(role):
     """The routes the general walk cannot fill from the rule alone: their own query, a record id or an ask from this
     viewer's earlier answers, the seeded advisory file and quarterly report, and a combination search run to its end."""
     hv = HARV.get(role, {"svc_id": [], "match": [], "jid": []})
+    # the organisational pattern routes (suitefix2): a real pattern id, LG-O / LG-XO code, list tab and asks pair from
+    # the worker's day results above, as the administrator's answers name them; the finding made from a pattern
+    pt = pattern_ids()
+    for pid in pt["pid"][:2]:
+        for sub in ("", "/hosts", "/across"):
+            call(role, "GET", f"/api/intel/patterns/<pid>{sub}", f"/api/intel/patterns/{pid}{sub}")
+    for pid, item in pt["item"]:                                 # one item of the pattern, as it lists it
+        call(role, "GET", "/api/intel/patterns/<pid>/intel", f"/api/intel/patterns/{pid}/intel?{urlencode({'item': item})}")
+    for code in pt["code"][:2]:
+        for sub in ("/table", "/table/report"):
+            call(role, "GET", f"/api/intel/patterns/<code>{sub}", f"/api/intel/patterns/{code}{sub}")
+    for tab in ("patterns", "shared", "cross"):                  # hostpat_table.LIST_TABS
+        for sub in ("", "/report"):
+            call(role, "GET", f"/api/intel/pattern-lists/<tab>{sub}", f"/api/intel/pattern-lists/{tab}{sub}")
+    for key in pt["pair"][:2]:
+        for path in ("/api/intel/pattern-pairs/table", "/api/intel/pattern-pairs/table/report", "/api/intel/pattern-pairs/hosts"):
+            call(role, "GET", path, f"{path}?{urlencode({'key': key})}")
+    if pt["fid"]:
+        call(role, "GET", "/api/findings/<fid>/pattern", f"/api/findings/{pt['fid']}/pattern")
     # the beacons: the code of the selection, the finding's beacons (counts; records for those who see hosts), the decoder
     call(role, "GET", "/api/beacon/code", f"/api/beacon/code?{urlencode({'name': BEACON_NAME})}")
     call(role, "GET", "/api/beacon/code", f"/api/beacon/code?{urlencode({'name': BEACON_NAME, 'format': 'clogin'})}")
@@ -1167,6 +1352,17 @@ if MODE == "ranges":
     # (HTML pages are templates that load their data with the APIs above; they are read all the same)
     print(f"     planted values in the administrator's answers, by format: {dict(sorted(FORMAT_ADMIN.items()))}")
     no2 = sorted(p for p in WALKED if p not in OK2.get("admin", set()))
+    # the page's former address: a 302 to /publicly-accessible-services by design (services_api.py services_page_old)
+    if any(x.startswith("302 /services") for x in LAST_NO2.get("GET /services", [])):
+        NO2_REASON.setdefault("GET /services", "the page's former address: a 302 to /publicly-accessible-services by "
+                                               "design (services_api.py services_page_old), its new address is walked")
+    if not os.environ.get("MALPEDIA_TOKEN") and any(x.startswith("503 ") for x in LAST_NO2.get("GET /api/kb/malpedia-search", [])):
+        NO2_REASON.setdefault("GET /api/kb/malpedia-search", "503 by design when MALPEDIA_TOKEN is not set "
+                                                             "(name_definitions.py:137, :159): no Malpedia key on a test run")
+    pt = pattern_ids()
+    ok(f"the pattern routes have real values from the platform's own pattern worker ({len(pt['pid'])} id(s), "
+       f"{len(pt['code'])} code(s), {len(pt['pair'])} asks pair(s), finding {pt['fid'] or 'none'})",
+       pt["pid"] and pt["code"] and pt["pair"] and pt["fid"] and pt["item"], (HOSTPAT_RUN or "no day results", pt))
     if not HARVEST["code"]:
         for p in ("POST /api/combos/search", "GET /api/combos/search/<jid>", "GET /api/combos/search/<jid>/summary",
                   "GET /api/combos/search/<jid>/download"):
@@ -1291,10 +1487,40 @@ for (role, m, rule, cls, lab) in SHOWN_ROWS:
 print("   by viewer and class:")
 for (role, cls), rs in sorted(groups.items()):
     print(f"     {role} / {cls}: {len(rs)} route(s): {', '.join(sorted(rs)[:12])}{' ...' if len(rs) > 12 else ''}")
-ok(f"no address, host name, e-mail, ID, host-name field or constituency number reaches a masked viewer "
-   f"({len(other_rows)} rows)", not other_rows, sorted({f"{k[0]} {k[1]} {k[2]} {k[3]}" for k in other_rows})[:30])
-ok(f"no plain machine name in free text reaches a masked viewer other than researchers ({len(machine_rows)} rows)",
-   not machine_rows, sorted({f"{k[0]} {k[1]} {k[2]}" for k in machine_rows})[:30])
+# KNOWN (MASKFIX, the binned classes, next release; the user 2026-12-10: maskfix is off this release): the rows on the
+# routes listed in tests/planted_known_maskfix.json for this mode (viewer|method|route|class), each with one of that
+# route's spelling labels, still fail and are printed FAIL, marked KNOWN; they do not fail the run. Any other row (an
+# unlisted route, or a label the route does not list), or a listed route with no row (unless listed as optional),
+# fails the run as before (the coordinator 2026-12-10: "match KNOWN at the viewer|route|class level, with spelling
+# labels only").
+try:
+    with open(os.path.join(HERE, "planted_known_maskfix.json"), encoding="utf-8") as _fh:
+        _kdoc = json.load(_fh)
+    KNOWN_ROUTES = {k: set(v) for k, v in (_kdoc["routes"].get(MODE) or {}).items()}
+    KNOWN_OPTIONAL = set((_kdoc.get("optional") or {}).get(MODE) or [])
+except (OSError, ValueError, KeyError, AttributeError):
+    KNOWN_ROUTES, KNOWN_OPTIONAL = {}, set()
+KNOWN_FAILED = []
+_now = {k for k in list(other_rows) + list(machine_rows)}          # (viewer, method, route, class, label)
+_not_listed = sorted("|".join(k) for k in _now if k[4] not in KNOWN_ROUTES.get("|".join(k[:4]), ()))
+_now_routes = {"|".join(k[:4]) for k in _now}
+_not_seen = sorted(r for r in KNOWN_ROUTES if r not in _now_routes and r not in KNOWN_OPTIONAL)
+_known_exact = bool(KNOWN_ROUTES) and not _not_listed and not _not_seen
+for label, rows_, info in (
+        (f"no address, host name, e-mail, ID, host-name field or constituency number reaches a masked viewer "
+         f"({len(other_rows)} rows)", other_rows, sorted({f"{k[0]} {k[1]} {k[2]} {k[3]}" for k in other_rows})[:30]),
+        (f"no plain machine name in free text reaches a masked viewer other than researchers ({len(machine_rows)} rows)",
+         machine_rows, sorted({f"{k[0]} {k[1]} {k[2]}" for k in machine_rows})[:30])):
+    if rows_ and _known_exact:
+        checks += 1
+        KNOWN_FAILED.append(label)
+        print(f"  FAIL {label}  [KNOWN: MASKFIX, next release; all {len(rows_)} rows on the listed routes with "
+              f"their listed spellings (tests/planted_known_maskfix.json)]", flush=True)
+    else:
+        ok(label, not rows_, info)
+if KNOWN_ROUTES and not _known_exact:
+    ok(f"the KNOWN routes (MASKFIX, next release) are as listed ({len(KNOWN_ROUTES)} listed, {len(_now_routes)} now)",
+       False, {"not listed": _not_listed[:20], "listed, not seen": _not_seen[:20]})
 for who, rule_text in (("external", "none of it"), ("auditor", "none of it"), ("demo", "only 'hidden'")):
     rs = {k for k in staff_rows if k[0] == who}
     ok(f"staff-written text to {who}: {rule_text} ({len(rs)} rows)", not rs, sorted({f"{k[1]} {k[2]} {k[3]}" for k in rs})[:20])
@@ -1313,7 +1539,9 @@ if MODE != "asn-only":
        [w for w in want if w not in SHOWN_OUT])
 if ERR5:
     print(f"   server errors seen during the walk (their bodies were read too; check_every_route.py judges crashes): "
-          f"{', '.join(sorted(ERR5))}")
+          f"{', '.join(sorted(ERR5))}"
+          + ("; /api/kb/malpedia-search 503: by design without MALPEDIA_TOKEN (name_definitions.py:137, :159)"
+             if any("malpedia-search" in e for e in ERR5) and not os.environ.get("MALPEDIA_TOKEN") else ""))
 print(f"   C2 domains as reported (exempt) were seen by masked viewers on {len(C2_SEEN)} route/role pair(s)")
 print("   named exemptions:")
 for k, why in EXEMPT.items():
@@ -1326,11 +1554,14 @@ for n in live_notes:
     print("live " + n)
 ok(f"the live data/ is untouched ({len(live_after)} files compared)", not live_changed, live_changed[:10])
 socket.socket.connect, socket.socket.connect_ex = REAL_CONNECT, REAL_CONNECT_EX
-drop_db()
+_left = drop_db()
+ok(f"this run's throwaway database {DBNAME} is dropped (listDatabases: left behind {len(_left)})", not _left, _left)
 n_req = sum(v["requests"] for v in COV.values())
 print(f"RESULT mode {MODE}: {len(rules)} routes, {len(WALKED)} route/method pairs walked for {len(COV)} viewers, "
       f"{n_req} answers read; {len(other_rows)} planted-value rows, {len(machine_rows)} machine-name rows, "
       f"{len(staff_rows)} staff-text rows; "
-      f"{checks - len(fails)}/{checks} checks passed; {time.time() - T0:.0f}s")
+      f"{checks - len(fails) - len(KNOWN_FAILED)}/{checks} checks passed"
+      + (f", {len(KNOWN_FAILED)} KNOWN failing exactly as listed (MASKFIX, next release)" if KNOWN_FAILED else "")
+      + f"; {time.time() - T0:.0f}s")
 sys.stdout.flush()
 G.real_exit(1 if fails else 0)

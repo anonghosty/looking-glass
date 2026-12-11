@@ -270,7 +270,7 @@ try:
     ok("the GitHub key list was never asked for (an allowed-signers file was given; no --fetch otherwise)", not KEYS_ASKED, KEYS_ASKED)
 
     # ================================================================================== C. the daily check
-    print("\nC. code_integrity.py: the daily check, the bell and Settings → Code check")
+    print("\nC. code_integrity.py: the daily check, the bell and Security → Code check")
     os.environ["PIPELINE_DIR"] = os.path.join(W, "no-pipeline")
     base = os.path.join(W, "lg", "platform")
     for r in SHIPPED:
@@ -353,8 +353,8 @@ try:
        [a[0] for a in AUDIT] == ["code_integrity_finding"] and AUDIT[0][2] == "platform/tools/evil.py"
        and SF.sha256_of(evil) in AUDIT[0][3] and AUDIT[0][1] == "looking-glass", AUDIT)
     b = {r: bell(r) for r in ROLES}
-    ok("...ONE bell item, for administrators only, naming the file and Settings → Code check",
-       len(b["admin"]) == 1 and "platform/tools/evil.py" in b["admin"][0]["text"] and b["admin"][0]["link"] == "/settings#cardCode"
+    ok("...ONE bell item, for administrators only, naming the file and Security → Code check",
+       len(b["admin"]) == 1 and "platform/tools/evil.py" in b["admin"][0]["text"] and b["admin"][0]["link"] == "/security#cardCode"
        and b["admin"][0]["waiting"] and not any(b[r] for r in ROLES if r != "admin"), b)
     put(base, "auth.py", "tampered = True\n")
     st = api["check"]()
@@ -391,9 +391,10 @@ try:
     src = open(CI.__file__, encoding="utf-8").read()
     posts = re.findall(r'@app\.route\("([^"]+)", methods=\["POST"\]\)\n    def (\w+)\(\):\n(.*?)\n\n', src, re.S)
     ok("every POST route of code_integrity.py goes through guard() (Settings permission, CSRF, fresh session)",
-       # 5: keep, quarantine, quarantine-all (all added files at once), run ("Check now") and approve-all (all changed
-       # files at once), the maintainer 2026-12-02
-       src.count('methods=["POST"]') == 5 and src.count("bad = guard(change=True)") == 5 and posts
+       # 6: keep, quarantine, quarantine-all (all added files at once), run ("Check now") and approve-all (all changed
+       # files at once), the maintainer 2026-12-02; undo-quarantine ("not ours" taken back), 2026-12-08; 7:
+       # mark-compiled (all compiled files at once, the user 2026-12-08, n15)
+       src.count('methods=["POST"]') == 7 and src.count("bad = guard(change=True)") == 7 and posts
        and all("guard(change=True)" in body for _p, _f, body in posts) and 'ctx["csrf_ok"]()' in src and "fresh" in src)
     ok("the one password re-check is password_policy.check_own_password", "check_own_password" in src and "check_password_hash" not in src)
 
@@ -503,7 +504,34 @@ try:
        and "cannot change its own code" in r.json["not_service"], fd)
     ok("...audited (code_integrity_quarantine_decided: who, the file, its SHA-256, the command)",
        [a[0] for a in AUDIT] == ["code_integrity_quarantine_decided"] and sha in AUDIT[0][3] and cmd in AUDIT[0][3], AUDIT)
-    ok("...the bell says it waits to be moved on the server", "wait" in bell("admin")[0]["text"] and "Settings → Code check" in bell("admin")[0]["text"])
+    ok("...the bell says it waits to be moved on the server", "wait" in bell("admin")[0]["text"] and "Security → Code check" in bell("admin")[0]["text"])
+    # "Not ours" pressed by mistake (the maintainer, 2026-12-08, on a file Python imports): taken back before the move
+    AUDIT.clear()
+    r = c.post("/api/admin/code-check/undo-quarantine", json={"key": "platform/static/js/drop.js", "password": "nope"}, headers=HDR)
+    ok("undo 'not ours' with a wrong password: refused, the decision stays",
+       r.status_code == 403 and "platform/static/js/drop.js" in (CI.state(base).get("decided") or {}))
+    ok("...the wrong password audited (code_integrity_password_failed)", [a[0] for a in AUDIT] == ["code_integrity_password_failed"], AUDIT)
+    AUDIT.clear()
+    r = c.post("/api/admin/code-check/undo-quarantine", json={"key": "platform/static/js/drop.js", "password": PASSWORD}, headers=HDR)
+    fd = next((f for f in (r.json or {}).get("findings", []) if f["key"] == "platform/static/js/drop.js"), {})
+    ok("undo with the password: 200, the decision gone, the file still listed (undecided) and untouched",
+       r.status_code == 200 and "platform/static/js/drop.js" not in (CI.state(base).get("decided") or {})
+       and fd and not fd.get("decided") and os.path.exists(drop), (r.status_code, fd))
+    ok("...audited (code_integrity_quarantine_undone: who took it back, who had marked it, the SHA-256)",
+       [a[0] for a in AUDIT] == ["code_integrity_quarantine_undone"] and sha in AUDIT[0][3] and "Ada Admin" in AUDIT[0][3], AUDIT)
+    r = c.post("/api/admin/code-check/undo-quarantine", json={"key": "platform/static/js/drop.js", "password": PASSWORD}, headers=HDR)
+    ok("...a second undo: 409, nothing marked", r.status_code == 409)
+    for role in ("analyst", "researcher", None):
+        h = dict(HDR)
+        if role:
+            h["X-Role"] = role
+        else:
+            h.pop("X-Role", None)
+        rr = c.post("/api/admin/code-check/undo-quarantine", json={"key": "platform/static/js/drop.js", "password": PASSWORD}, headers=h)
+        ok(f"...refused for {role or 'no role'} ({rr.status_code})", rr.status_code in (401, 403))
+    # marked again, so the move below runs as before
+    r = c.post("/api/admin/code-check/quarantine", json={"key": "platform/static/js/drop.js", "sha256": sha, "password": PASSWORD}, headers=HDR)
+    ok("...marked not ours again (200), for the move below", r.status_code == 200)
     # the administrator runs the command (here: the same tool, in-process)
     out_lines = []
     code_q = VI.quarantine(base, "platform", "static/js/drop.js", out=out_lines.append)
@@ -564,6 +592,186 @@ try:
            and [a[0] for a in AUDIT].count("code_integrity_removed") == 1, (runs[0], AUDIT))
     finally:
         PL.find_dir, PL.code_check, PL.shared_mode, CI.check = saved
+
+    # ---------------------------------------------------------------- the architect's review, 2026-12-08 (A to H), G
+    print("\n  the architect's Code check review (A to H) and live_edits/ADDED (G), 2026-12-08")
+    QUAR, APPR, ALL = "/api/admin/code-check/quarantine", "/api/admin/code-check/approve", "/api/admin/code-check/quarantine-all"
+
+    def view_now():
+        return c.get("/api/admin/code-check", headers={"X-Role": "admin"}).json or {}
+
+    def row(v, key):
+        return next((f for f in v.get("findings") or [] if f["key"] == key), {})
+    # E: a file kept as ours that changed again says so and leaves the kept list (tools/evil.py, kept above, changed since)
+    api["check"]()
+    v = view_now()
+    ev = row(v, "platform/tools/evil.py")
+    ok("E: a file kept as yours that changed again: 'Changed again since it was kept as yours', and not in the kept list",
+       ev.get("kept_before") and ev.get("kind_text", "").startswith("Changed again since it was kept as yours")
+       and "platform/tools/evil.py" not in {a["key"] for a in v.get("approved_list") or []}, (ev, v.get("approved_list")))
+    # C: keep on a row marked not ours takes the mark back; deploy/quarantine_run.py then moves nothing of it
+    mine = put(base, "tools/mine.py", "print('mine')\n")
+    api["check"]()
+    k_m = {"key": "platform/tools/mine.py", "sha256": SF.sha256_of(mine), "password": PASSWORD}
+    r = c.post(QUAR, json=k_m, headers=HDR)
+    ok("C: (marked not ours first)", r.status_code == 200 and "platform/tools/mine.py" in (CI.state(base).get("decided") or {}), r.status_code)
+    AUDIT.clear()
+    r = c.post(APPR, json=k_m, headers=HDR)
+    ok("C: keep on a marked row: 200, 'decided' has no key for it, said in the same audit entry",
+       r.status_code == 200 and "platform/tools/mine.py" not in (CI.state(base).get("decided") or {})
+       and [a[0] for a in AUDIT] == ["code_integrity_approved"] and "mark taken back" in AUDIT[0][3], (r.status_code, AUDIT))
+    import contextlib as _cl
+    import io as _io
+    _qspec = importlib.util.spec_from_file_location("lg_quarantine_run_ci", os.path.join(PLAT, "deploy", "quarantine_run.py"))
+    QR = importlib.util.module_from_spec(_qspec)
+    _qspec.loader.exec_module(QR)
+    QR.PLATFORM = base
+    with _cl.redirect_stdout(_io.StringIO()) as qout:
+        QR.main(["--dry-run"])
+    ok("C: …deploy/quarantine_run.py --dry-run would move nothing of it", "tools/mine.py" not in qout.getvalue(), qout.getvalue())
+    # F: a marked file that changes before it is moved loses its mark at the next check, audited once
+    later = put(base, "tools/later.py", "first\n")
+    api["check"]()
+    r = c.post(QUAR, json={"key": "platform/tools/later.py", "sha256": SF.sha256_of(later), "password": PASSWORD}, headers=HDR)
+    put(base, "tools/later.py", "second\n")
+    AUDIT.clear()
+    api["check"]()
+    ok("F: decide, change, check: 'decided' has no key for it, the drop audited once (code_integrity_decision_dropped)",
+       r.status_code == 200 and "platform/tools/later.py" not in (CI.state(base).get("decided") or {})
+       and [a[0] for a in AUDIT].count("code_integrity_decision_dropped") == 1, AUDIT)
+    AUDIT.clear()
+    api["check"]()
+    ok("F: …not again at the next check", "code_integrity_decision_dropped" not in [a[0] for a in AUDIT], AUDIT)
+    # B: "move all" leaves out a HIGH file that is not compiled; the compiled file and a plain added file are marked
+    put(base, "sneaky.py", "x = 1\n")
+    put(base, "__pycache__/sneaky.cpython-314.pyc", "made-up bytes\n")
+    put(base, "tools/plain.txt", "plain\n")
+    st = api["check"]()
+    by = {f["key"]: f for f in st["findings"]}
+    ok("B: (the test files: a HIGH .py at the top, a HIGH compiled file, a plain added file)",
+       by.get("platform/sneaky.py", {}).get("high") and CI.is_compiled(by.get("platform/__pycache__/sneaky.cpython-314.pyc", {}))
+       and "platform/tools/plain.txt" in by and not by["platform/tools/plain.txt"].get("high"), sorted(by))
+    r = c.post(ALL, json={"password": PASSWORD}, headers=HDR)
+    dec = CI.state(base).get("decided") or {}
+    ok("B: move all: the HIGH .py not decided; the .pyc and the plain added file decided",
+       r.status_code == 200 and "platform/sneaky.py" not in dec and "platform/__pycache__/sneaky.cpython-314.pyc" in dec
+       and "platform/tools/plain.txt" in dec, (r.status_code, sorted(dec)))
+    # D: the compiled row says it is compiled (its own words and button on the page)
+    v = view_now()
+    ok("D: the view sends compiled for the .pyc row, not for the HIGH .py row",
+       row(v, "platform/__pycache__/sneaky.cpython-314.pyc").get("compiled") is True and row(v, "platform/sneaky.py").get("compiled") is False)
+    # A: a wrong password answers 403 WITHOUT the list, so the page keeps its password window open with the refusal in it
+    r = c.post(QUAR, json={"key": "platform/sneaky.py", "sha256": by["platform/sneaky.py"]["sha256"], "password": "nope"}, headers=HDR)
+    ok("A: a wrong password (check_own_password): 403 and no list in the answer (the window stays open)",
+       r.status_code == 403 and "findings" not in (r.json or {}), r.json)
+    # G: live_edits/ADDED beside the installation, read-only for the service
+    added_file = CI.added_path(base)
+    ok("G: live_edits/ADDED is looked for beside the platform's folder (as deploy/quarantine_run.py keep_list)",
+       added_file == os.path.join(os.path.dirname(base), "live_edits", "ADDED") and QR.keep_list() == set())
+    os.makedirs(os.path.dirname(added_file), exist_ok=True)
+    with open(added_file, "w", encoding="utf-8") as fh:
+        fh.write("# added on this server for the next release\nplatform/sneaky.py   # a live edit\n")
+    v = view_now()
+    ok("G: listed: the HIGH row says listed; a row not listed does not", row(v, "platform/sneaky.py").get("listed") is True
+       and row(v, "platform/tools/evil.py").get("listed") is False)
+    ok("G: listing changes nothing else: the finding stays HIGH, on the list and in the bell",
+       row(v, "platform/sneaky.py").get("high") is True
+       and any("platform/sneaky.py" in a["text"] for a in bell("admin")), [a["text"][:120] for a in bell("admin")])
+    ok("G: one reader: quarantine_run.py keep_list and the page read the same list (deploy/stale_files.py read_added)",
+       QR.keep_list() == CI.added_list(base) == {"platform/sneaky.py"}
+       and "stale_files.read_added(" in open(os.path.join(PLAT, "deploy", "quarantine_run.py"), encoding="utf-8").read())
+    real_added = open(added_file, encoding="utf-8").read()
+    os.rename(added_file, added_file + ".real")
+    os.symlink(added_file + ".real", added_file)
+    ok("G: ADDED as a symbolic link: never read through it, nothing listed", SF.read_added(added_file) == set()
+       and CI.added_list(base) == set())
+    os.remove(added_file)
+    os.rename(added_file + ".real", added_file)
+    with open(added_file, "w", encoding="utf-8") as fh:
+        fh.write(real_added + "# " + "x" * (SF.ADDED_MAX + 10) + "\n")
+    ok("G: ADDED over its size cap (64 KB): nothing listed", SF.read_added(added_file) == set())
+    with open(added_file, "w", encoding="utf-8") as fh:
+        fh.write(real_added)
+    AUDIT.clear()
+    r = c.post(QUAR, json={"key": "platform/sneaky.py", "sha256": by["platform/sneaky.py"]["sha256"], "password": PASSWORD}, headers=HDR)
+    ok("G: a listed file cannot be marked not ours (409, nothing recorded, no password asked)",
+       r.status_code == 409 and "platform/sneaky.py" not in (CI.state(base).get("decided") or {}) and not AUDIT
+       and "live_edits/ADDED" in (r.json or {}).get("error", ""), (r.status_code, AUDIT))
+    # the lead, 2026-12-08: a listed file that is not HIGH reads the same on the page; the server refuses it the same way
+    nh = next((f for f in view_now()["findings"] if not f.get("high") and not f.get("decided") and f["kind"] != "link"
+               and f["key"] != "platform/sneaky.py"), None)
+    ok("G: there is a finding that is not HIGH to list (this check needs one)", nh is not None,
+       [(f["key"], f.get("high"), bool(f.get("decided"))) for f in view_now()["findings"]])
+    if nh:
+        with open(added_file, "a", encoding="utf-8") as fh:
+            fh.write(nh["key"] + "\n")
+        v = view_now()
+        ok("G: a listed file that is not HIGH: listed, still not HIGH (the page shows it as kept, no button)",
+           row(v, nh["key"]).get("listed") is True and row(v, nh["key"]).get("high") is False, row(v, nh["key"]))
+        AUDIT.clear()
+        r = c.post(QUAR, json={"key": nh["key"], "sha256": nh["sha256"], "password": PASSWORD}, headers=HDR)
+        ok("G: …and cannot be marked not ours either (409, nothing recorded)",
+           r.status_code == 409 and nh["key"] not in (CI.state(base).get("decided") or {}) and not AUDIT, (r.status_code, AUDIT))
+        with open(added_file, "w", encoding="utf-8") as fh:
+            fh.write(real_added)
+    ok("G: never in 'move all' (batch_movable), even when not HIGH",
+       not CI.batch_movable([{"key": "platform/tools/x.txt", "kind": "unknown"}], {"platform/tools/x.txt"})
+       and CI.batch_movable([{"key": "platform/tools/x.txt", "kind": "unknown"}], set()))
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        os.chmod(added_file, 0)
+        rv = c.get("/api/admin/code-check", headers={"X-Role": "admin"})
+        os.chmod(added_file, 0o644)
+        ok("G: ADDED unreadable: as without it, no error (200, nothing listed)",
+           rv.status_code == 200 and not any(f.get("listed") for f in rv.json["findings"]), rv.status_code)
+    os.remove(added_file)
+    v = view_now()
+    ok("G: no ADDED: as before (nothing listed)", not any(f.get("listed") for f in v["findings"]))
+    sys.path.insert(0, os.path.join(PLAT, "deploy"))
+    import service_unit as SU  # noqa: E402
+    import getpass  # noqa: E402
+    unit = SU.render(open(SU.TEMPLATE, encoding="utf-8").read(), getpass.getuser(), base, "127.0.0.1:5001", pdir="")
+    ok("G: the service file binds live_edits/ADDED in, that one file, read-only, '-' (no error when missing)",
+       "@ADDED_LIST@" not in unit
+       and [ln for ln in unit.splitlines() if "live_edits" in ln and not ln.startswith("#")] == [f"BindReadOnlyPaths=-{added_file}"],
+       [ln for ln in unit.splitlines() if "live_edits" in ln])
+    su_src = open(os.path.join(PLAT, "deploy", "service_unit.py"), encoding="utf-8").read()
+    ok("deploy/service_unit.py: no compiled file beside the code, set before any other import (as quarantine_run.py)",
+       re.search(r'"""\nimport sys\nsys\.dont_write_bytecode = True', su_src) is not None)
+    # H: shared mode, the pipeline's own published check: "keep" sticks; another SHA-256 lists it again; HIGH never kept
+    hkey, hsha, hsha2 = "database/secrets_gate.py", "cd" * 32, "ef" * 32
+    hfind = {"key": hkey, "part": "database", "rel": "secrets_gate.py", "kind": "changed", "sha256": hsha,
+             "expected": "12" * 32, "former": False}
+    hhigh = {"key": "database/evil_top.py", "part": "database", "rel": "evil_top.py", "kind": "unknown", "sha256": "34" * 32,
+             "expected": "", "former": False, "high": True, "why": "code at the top"}
+    pub = {"checked": True, "at": _t.time(), "files": 2, "findings": [hfind, hhigh]}
+    saved = (PL.find_dir, PL.code_check, PL.shared_mode)
+    try:
+        PL.find_dir = lambda b: os.path.join(W, "no-such-pipeline")
+        PL.shared_mode = lambda p: True
+        PL.code_check = lambda p: dict(pub, findings=[dict(f) for f in pub["findings"]])
+        api["check"]()
+        r = c.post(APPR, json={"key": hkey, "sha256": hsha, "password": PASSWORD}, headers=HDR)
+        ok("H: shared mode, keep a pipeline 'changed' finding: 200, and it is no longer in the view (no pipeline rerun)",
+           r.status_code == 200 and not row(r.json or {}, hkey) and not row(view_now(), hkey), (r.status_code, r.json))
+        pub["findings"] = [dict(hfind, sha256=hsha2), hhigh]
+        api["check"]()
+        ok("H: the pipeline publishes another SHA-256: listed again (changed again since kept)",
+           row(view_now(), hkey).get("sha256") == hsha2 and row(view_now(), hkey).get("kept_before"))
+        ap_ = CI.approved(base)
+        ap_["database/evil_top.py"] = "34" * 32                 # an approval written by hand
+        CI._write_json(os.path.join(base, "data", CI.APPROVED), ap_)
+        api["check"]()
+        ok("H: a HIGH pipeline finding with an approval written by hand: still listed", bool(row(view_now(), "database/evil_top.py")))
+    finally:
+        PL.find_dir, PL.code_check, PL.shared_mode = saved
+    for rel_ in ("tools/mine.py", "tools/later.py", "sneaky.py", "__pycache__/sneaky.cpython-314.pyc", "tools/plain.txt"):
+        os.remove(os.path.join(base, *rel_.split("/")))
+    os.rmdir(os.path.join(base, "__pycache__"))
+    ap_ = CI.approved(base)
+    for k_ in (hkey, "database/evil_top.py", "platform/tools/mine.py"):
+        ap_.pop(k_, None)
+    CI._write_json(os.path.join(base, "data", CI.APPROVED), ap_)
+    api["check"]()
     ok("--quarantine refuses a path outside the code folders, '..', a link, or a missing file (nothing moved)",
        all(VI.quarantine(base, "platform", p, out=lambda *_: None) == VI.NOT_CHECKED
            for p in ("data/issues.json", "../x.py", "tools/none.py", "/etc/passwd")))
@@ -624,10 +832,12 @@ try:
 
     print("\n  registered, labelled, on the page")
     import audit_portal  # noqa: E402
-    evs = ("code_integrity_finding", "code_integrity_approved", "code_integrity_quarantine_decided", "code_integrity_removed",
+    evs = ("code_integrity_finding", "code_integrity_approved", "code_integrity_quarantine_decided",
+           "code_integrity_quarantine_undone", "code_integrity_removed",
            "code_integrity_password_failed", "code_integrity_local_accepted", "code_integrity_local_ignored",
-           "code_integrity_compiled", "code_integrity_approved_batch", "code_integrity_approval_dropped",
-           "code_integrity_approvals_cleared")
+           "code_integrity_compiled", "code_integrity_approved_batch", "code_integrity_quarantine_batch",
+           "code_integrity_approval_dropped",
+           "code_integrity_approvals_cleared", "code_integrity_decision_dropped")
     ok("every audit event has a readable name and a tab in the Audit portal",
        all(e in audit_portal.LABEL and e in audit_portal.TAB_OF for e in evs) and set(re.findall(r'"(code_integrity_\w+)"', src)) <= set(evs))
     fsrc = open(os.path.join(PLAT, "features.py"), encoding="utf-8").read()
@@ -641,14 +851,47 @@ try:
         p = os.path.join(HELD, name + ".new") if HELD else ""
         q = p if p and os.path.exists(p) else os.path.join(PLAT, *sub.split("/"), name)
         return open(q, encoding="utf-8").read() if os.path.exists(q) else ""
-    html, js, tour = page_file("templates", "settings.html"), page_file("static/js", "code-integrity.js"), page_file("static/js", "tour.js")
+    html, js, tour = page_file("templates", "security.html"), page_file("static/js", "code-integrity.js"), page_file("static/js", "tour.js")
     card = html[html.find('id="cardCode"') - 200:html.find('id="cardCode"') + 1200] if 'id="cardCode"' in html else ""
-    ok("settings.html: the Code check card, for the Settings permission only, with its loading line, and its script",
+    ok("security.html: the Code check card, for the Settings permission only, with its loading line, and its script",
        card and '{% if "settings" in lg_perms %}' in card and "st-loading" in card and "js/code-integrity.js" in html)
     ok("code-integrity.js: both actions, the password asked, errors through LGLoader.errorText, no browser confirm()",
        "/api/admin/code-check/approve" in js and "/api/admin/code-check/quarantine" in js and "current-password" in js
        and "LGLoader.errorText(" in js and "confirm(" not in js and not re.search(r"\b[ex]\.message\b", js))
-    ok("the Settings tutorial has a Code check step", '["#cardCode",' in tour)
+    # the maintainer, 2026-12-08: "keep it" on a HIGH row seemed to do nothing (the server refuses it, by design)
+    ok("code-integrity.js: a HIGH row or a link has no keep button but a plain line (why, live_edits/ADDED, gone at the "
+       "next release)", "f.high || f.kind === \"link\"" in js and "ci-nokeep" in js and "live_edits/ADDED" in js
+       and "goes away when a release ships it" in js)
+    # the maintainer, 2026-12-08: "Not ours" pressed by mistake on a HIGH row (its only button)
+    ok("code-integrity.js: on a HIGH row the button says it moves an imported file, and its password dialog warns "
+       "(live_edits/ADDED, may stop Looking Glass starting)",
+       'f.high ? "Not ours: move this imported file out"' in js and "Move a file Python imports out of the code folder?" in js
+       and "do NOT go on" in js and "can stop Looking Glass from starting" in js)
+    ok("code-integrity.js: a row marked not ours has an Undo button that calls undo-quarantine with the password",
+       "Undo: don't move it" in js and "/api/admin/code-check/undo-quarantine" in js and 'act(f, "undo", undo)' in js)
+    # the architect's review, 2026-12-08
+    say_src = js[js.find("const say = "):js.find("const say = ") + 400]
+    ok("A: the status line comes right after 'Last checked', before the table; say() brings it into view and focuses it",
+       "body.append(state, msg)" in js and js.find("body.append(state, msg)") < js.find('el("table", "hosts ci-table")')
+       and "msg.scrollIntoView(" in say_src and "msg.focus(" in say_src, say_src)
+    sub = js[js.find('f.addEventListener("submit"'):js.find('f.addEventListener("submit"') + 700]
+    ok("A: a refusal without the list (a wrong password: 403) is shown inside the password window, which stays open",
+       "if (e.view) { close({ e }); return; }" in sub and "err.hidden = false" in sub and "inp.focus()" in sub
+       and 'err.setAttribute("role", "alert")' in js, sub)
+    ok("B: 'move all' leaves out HIGH files that are not compiled and listed files; its dialog lists every file",
+       "!(f.high && !f.compiled) && !f.listed" in js and "added.map((f) => `${f.key}  ${f.sha256}`)" in js
+       and '"/api/admin/code-check/quarantine-all", { password: pw, files:' in js)
+    comp = js[js.find("f.compiled\n              ?"):js.find("f.compiled\n              ?") + 120]
+    ok("D: a compiled row has its own words (no live_edits/ADDED) and its own button",
+       'f.compiled\n              ? "Compiled Python written by a start outside the service: move it"' in js and "ADDED" not in comp
+       and 'f.compiled ? "Move this compiled file out"' in js, comp)
+    ok("E: after any check the status line says how many more files it found; the refresh redraws when the list changed",
+       "more file${n === 1 ? \"\" : \"s\"} found by this check" in js and "left !== marked.length || more" in js)
+    ok("G: every listed row not as landed, HIGH or not: says so, 'kept until the next release', HIGH until it matches, and no button",
+       'if (f.listed && !f.decided) {' in js and 'acts.append(el("p", "ci-nokeep ci-listed", "Listed in ADDED, but not as it was landed '
+       '(no landed SHA-256 there, or the file changed since): kept until the next release, and HIGH until it matches again"));' in js
+       and "f.high && f.listed" not in js)
+    ok("the Security tutorial has a Code check step", '["#cardCode",' in tour[tour.find('"/security": ['):])
     ok("no outside connection was attempted in this whole check", not OUT, OUT)
 finally:
     for top, dirs, _files in os.walk(W):

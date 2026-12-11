@@ -23,12 +23,26 @@
     ui.btn.title = sel.title || `${sel.dataset.caption || sel.getAttribute("aria-label") || ""}${sel.dataset.caption || sel.getAttribute("aria-label") ? ": " : ""}${label(sel)}`;
   }
 
+  // n20c (the user: "the same timing everywhere"): the list fades out (app.css .lgs-closing, 120 ms). It is closed in
+  // meaning at once (aria-expanded, no focus, no clicks) and always removed: on animationend or by the timer. Each
+  // opening makes a new list, so a closing one can never be reused or left half-shown. Reduced motion or Lite display:
+  // removed at once.
+  const calm = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    || document.documentElement.classList.contains("lite");
+  function fadeOut(pop) {
+    if (calm()) { pop.remove(); return; }
+    pop.inert = true; pop.classList.add("lgs-closing");
+    const gone = () => pop.remove();
+    pop.addEventListener("animationend", gone, { once: true });
+    setTimeout(gone, 200);
+  }
   function close(focusBack) {
     if (!open) return;
     const { pop, sel } = open;
-    pop.remove(); sel._lgs.btn.setAttribute("aria-expanded", "false"); sel._lgs.wrap.classList.remove("open");
-    if (focusBack) sel._lgs.btn.focus();
     open = null;
+    sel._lgs.btn.setAttribute("aria-expanded", "false"); sel._lgs.wrap.classList.remove("open");
+    if (focusBack) sel._lgs.btn.focus();
+    fadeOut(pop);
   }
 
   function choose(sel, value) {

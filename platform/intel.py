@@ -22,10 +22,12 @@ API (researchers and admins, the Definitions permission): GET /api/intel?section
 GET /api/intel/leads. Installed from app.py: intel.install(app, ctx).
 """
 import collections
+import contextlib
 import hashlib
 import re
 import threading
 import time
+import types
 
 from flask import jsonify, request
 
@@ -107,7 +109,38 @@ THREAT_DOMAIN_KINDS = {"DNS lookup", "Spam link host"}
 CONSTITUENT_HOST_FIELDS = ("src_hostname", "machine_name", "x:hostname", "x:sysname", "x:netbios_name")
 CONSTITUENT_SVC_FIELDS = ("hostname", "http_host", "ssl_servername", "ssl_subject_common_name", "x:subject_common_name",
                           "x:hostname", "x:sysname")
-_CONSTITUENCY = {"names": frozenset()}
+_CONSTITUENCY = {"names": frozenset(), "built": False}
+_INSTANCE = {"intel": None}                   # the running Intel (install): ensure_constituency reads its days
+
+
+def ensure_constituency():
+    """The constituency's names, built once from every day in memory when no count has built them yet (an analyst code
+    opened after a start, before Intel gathered counted: its DNS lookups were checked against an empty list). The one
+    list _CONSTITUENCY; a count afterwards sets it from its own days, as before."""
+    if _CONSTITUENCY["built"] or _INSTANCE["intel"] is None:
+        return
+    comms, svc = _INSTANCE["intel"]._days("memory")
+    if not comms and not svc:                # no day loaded yet (warmup still running): not built, the next asks again
+        return
+    _CONSTITUENCY["names"] = constituency_names(comms, svc)
+    _CONSTITUENCY["built"] = True
+
+
+_REQUEST = threading.local()                 # names added for one request only (with_records), per thread
+
+
+@contextlib.contextmanager
+def with_records(records, svc=False):
+    """For this thread, while inside: the constituency's names also include those the given records name (an analyst
+    code's own days, which the last count may not have covered). The shared list is not changed."""
+    rs = [types.SimpleNamespace(events=list(records))]
+    extra = constituency_names([] if svc else rs, rs if svc else [])
+    prev = getattr(_REQUEST, "names", frozenset())
+    _REQUEST.names = prev | extra
+    try:
+        yield extra
+    finally:
+        _REQUEST.names = prev
 
 
 def _domain_of(name):
@@ -154,9 +187,10 @@ def constituency_name(s):
             return True
     except Exception:                                      # noqa: BLE001  (cannot be read: treated as the constituency's)
         return True
-    names = _CONSTITUENCY["names"]
+    # looked up in each set, never a union: a union copies the whole list on every call
+    names, extra = _CONSTITUENCY["names"], getattr(_REQUEST, "names", None)
     p = s.split(".")
-    return any(".".join(p[i:]) in names for i in range(len(p) - 1))
+    return any(x in names or (extra is not None and x in extra) for x in (".".join(p[i:]) for i in range(len(p) - 1)))
 # kinds whose values are shared by nature (common usernames, stock patterns, labels): shown, never a lead
 NO_LEADS = {"Family named by the report", "Application", "Product", "Associated tags", "Other CVEs on the same hosts",
             "Brute-force password", "Brute-force username", "Request pattern"}
@@ -189,6 +223,27 @@ def held(section, kind, c, slot, full):
     if section == "issues" or (kind in BEACON_KINDS and not full):
         return {v for v in c if len(slot["vh"].get((kind, v)) or ()) < MIN_HOSTS}
     return set()
+
+
+# lgolink3d, "Across reports" (svc_patterns.ACROSS_*; the user: "5 host rule for across reports should also be lifted
+# its across reports"): this module's kinds in the groups there. A host fingerprint and free text keep held()'s floor
+# while their constants say so; a decoded beacon's parts and every other services kind show at any count.
+ACROSS_HOST_FINGERPRINT_KINDS = frozenset({"Certificate SHA-256", "Web page hash"})
+ACROSS_FREE_TEXT_KINDS = frozenset({"Certificate name"})
+
+
+def held_across(section, kind, c, slot, full):
+    """held() for the Across reports' shared indicators (Intel._across): the values still held back there."""
+    import svc_patterns as SP
+    if kind in ACROSS_HOST_FINGERPRINT_KINDS:
+        lift = SP.ACROSS_SHOW_HOST_FINGERPRINTS
+    elif kind in ACROSS_FREE_TEXT_KINDS:
+        lift = SP.ACROSS_SHOW_FREE_TEXT
+    elif kind in BEACON_KINDS:
+        lift = SP.ACROSS_SHOW_BEACONS
+    else:
+        lift = SP.ACROSS_SHOW_VALUES
+    return set() if lift else held(section, kind, c, slot, full)
 
 
 def _values(e, key, kind, svc=False, raw=False):
@@ -365,6 +420,7 @@ class Intel:
         _refresh_inbound(self.ctx)                 # a report found since start-up
         # the constituency's own host names and domains in these days: a DNS lookup of one is masked (_values)
         _CONSTITUENCY["names"] = constituency_names(comms, svc)
+        _CONSTITUENCY["built"] = True
         # per value and per combination: records, and records per host (hosts are counted, never kept in an answer)
         by = collections.defaultdict(lambda: collections.defaultdict(lambda: {
             "records": 0, "kinds": collections.defaultdict(collections.Counter), "combos": collections.Counter(),
@@ -536,7 +592,7 @@ class Intel:
             for kind, c in slot["kinds"].items():
                 if kind == "Family named by the report":
                     continue
-                rare = held(key[0], kind, c, slot, full)
+                rare = held_across(key[0], kind, c, slot, full)
                 for v, n in c.items():
                     if _norm(v) == me:
                         continue
@@ -710,6 +766,7 @@ def install(app, ctx):
     """ctx: store, svc_store, labels() -> {collection: report name}, defined() -> {(section, name): title},
     allowed() -> may this request see the researchers' work; inbound() -> the names of the inbound reports."""
     intel = Intel(ctx)
+    _INSTANCE["intel"] = intel
     _refresh_inbound(ctx)
 
     @app.route("/api/intel")

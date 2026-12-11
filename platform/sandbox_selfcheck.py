@@ -31,7 +31,7 @@ there. Every check is time-boxed (TIME_BOX_S); the web service runs it beside it
 A failed item rings the administrators' bell (system_alerts.py, bell()) with the item and the fix:
 deploy/service_unit.py install --all.
 
-  python3 -I sandbox_selfcheck.py run --kind web|unusual|connectors|update      check, record, one line (exit 0)
+  python3 -I sandbox_selfcheck.py run --kind web|unusual|hostpat|connectors|update      check, record, one line (exit 0)
   python3 -I sandbox_selfcheck.py verify [--need KIND,KIND] [--since KIND=EPOCH] [--max-age KIND=SECONDS]
                                          [--build FINGERPRINT]
         0 when every needed kind has an entry whose items all passed (written at or after --since, younger than
@@ -47,8 +47,9 @@ import time
 
 NAME = "sandbox_selfcheck.json"
 VERSION = 1
-KINDS = ("web", "unusual", "connectors", "update")
-LABELS = {"web": "the web service", "unusual": "the unusual-activity worker", "connectors": "the connectors worker",
+KINDS = ("web", "unusual", "hostpat", "connectors", "update")
+LABELS = {"web": "the web service", "unusual": "the unusual-activity worker", "hostpat": "the organisational patterns worker",
+          "connectors": "the connectors worker",
           "update": "the update helper"}
 FIX = "deploy/service_unit.py install --all"
 TIME_BOX_S = 3.0

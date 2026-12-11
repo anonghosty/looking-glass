@@ -5,6 +5,7 @@
 confirmation. Runs against a scratch installation with stand-ins for sudo, systemctl and crontab: nothing on this
 computer is touched. No database needed."""
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -82,6 +83,142 @@ def setup(tmp, cmd_owner="self", mongo_conf=None):
 def run(root, env, *args):
     return subprocess.run(["bash", str(root / "uninstall.sh"), *args], env=env, cwd=root, stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=120)
+
+
+def run_tty(root, env, args, typed="", timeout=90):
+    """uninstall.sh in a terminal of its own (a pseudo-terminal): what is typed is sent at once (the terminal keeps it
+    until a question reads it). Returns (exit code, everything the terminal showed)."""
+    import pty
+    import select
+    m, s = pty.openpty()
+    p = subprocess.Popen(["bash", str(root / "uninstall.sh"), *args], env=env, cwd=root, stdin=s, stdout=s, stderr=s,
+                         start_new_session=True)
+    os.close(s)
+    if typed:
+        os.write(m, typed.encode())
+    out, end = b"", time.time() + timeout
+    while time.time() < end:
+        r, _, _ = select.select([m], [], [], 0.3)
+        if r:
+            try:
+                d = os.read(m, 65536)
+            except OSError:
+                break
+            if not d:
+                break
+            out += d
+        elif p.poll() is not None:
+            break
+    try:
+        p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait()
+    os.close(m)
+    return p.returncode, out.decode("utf-8", "replace")
+
+
+def dialog_stub(tmp, answers):
+    """A stand-in whiptail: logs how it was called (and whether install.sh's colours came with it) and gives the next
+    answer: for a yes/no window "yes" or "no", for a typing window the text ("<keep>": the Keep it button)."""
+    st = tmp / "stubs"
+    ans, calls = tmp / "whiptail.answers", tmp / "whiptail.calls"
+    ans.write_text("".join(a + "\n" for a in answers))
+    # one line per window (the window's text has line breaks: logged as " | ")
+    body = ('all="$*"; printf "%s\\n" "whiptail ${all//$\'\\n\'/ | } NEWT=${NEWT_COLORS:+set}" >> "@CALLS@"; '
+            'a=$(head -n1 "@ANS@"); sed -i 1d "@ANS@"; '
+            'case " $* " in *" --yesno "*) [ "$a" = yes ]; exit $? ;; '
+            '*" --inputbox "*) [ "$a" = "<keep>" ] && exit 1; printf "%s" "$a" >&2; exit 0 ;; esac; exit 0')
+    stub(st, "whiptail", body.replace("@CALLS@", str(calls)).replace("@ANS@", str(ans)))
+    return calls
+
+
+def outcome(tmp, root, cron):
+    """What is left after a run: the folder, the service's unit, the global command, the schedule."""
+    return (root.exists(), (tmp / "sys/systemd/looking-glass.service").exists(), (tmp / "sys/bin/shadowserver").exists(),
+            cron.read_text() if cron.exists() else "")
+
+
+def dialog_cases():
+    """Item 10 (2026-12-08): the questions in whiptail windows, as install.sh asks them, with the text questions kept
+    for no whiptail or no terminal. Run in a pseudo-terminal; TERM=dumb is the text path (whiptail needs a real one)."""
+    if not hasattr(os, "openpty"):
+        print("  FAIL  no pseudo-terminal here: the dialog cases could not run"); results.append(False); return
+    seen = {}
+    for how in ("text", "dialog"):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            calls = dialog_stub(tmp, ["yes", "looking-glass"])
+            env = dict(env, TERM="dumb" if how == "text" else "xterm")
+            rc, out = run_tty(root, env, ["--remove-files"], "yes\nlooking-glass\n" if how == "text" else "")
+            asked = calls.read_text() if calls.exists() else ""
+            seen[how] = (rc, outcome(tmp, root, cron))
+            if how == "text":
+                check("text questions (no whiptail window): Go ahead, then the folder's name typed: deleted", rc == 0
+                      and not root.exists() and not asked and "Go ahead? [no] yes/no" in out and "Type " in out, (rc, asked, out[-400:]))
+            else:
+                check("dialog: the plan in a window with Go ahead / Cancel (No the default), then the name typed in an "
+                      "input window, never a yes/no button: deleted", rc == 0 and not root.exists()
+                      and asked.count("--yesno") == 1 and "--yes-button Go ahead" in asked and "--defaultno" in asked
+                      and "--inputbox" in asked and "Delete for good" in asked, (rc, asked, out[-400:]))
+                check("…install.sh's look: its colours (NEWT_COLORS), the title line (--backtitle), sized windows",
+                      all("NEWT=set" in ln and "--backtitle Looking Glass uninstaller" in ln for ln in asked.splitlines())
+                      and bool(re.search(r" \d+ \d+ NEWT=", asked.splitlines()[0])), asked)
+                check("…the plan in the window has no colour codes", "\x1b[" not in asked.splitlines()[0], asked[:300])
+    check("the text and the dialog questions end the same (folder, service, command, schedule)",
+          seen.get("text") == seen.get("dialog"), seen)
+
+    for how in ("text", "dialog"):          # a mismatched word: the data stays, nothing at all is changed
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            before = cron.read_text()
+            dialog_stub(tmp, ["yes", "looking-glas"])
+            env = dict(env, TERM="dumb" if how == "text" else "xterm")
+            rc, out = run_tty(root, env, ["--remove-files"], "yes\nlooking-glas\n" if how == "text" else "")
+            check(f"{how}: a mismatched word keeps the folder and changes nothing (service, schedule, command stay)",
+                  rc != 0 and "not confirmed" in out and outcome(tmp, root, cron) == (True, True, True, before), (rc, out[-300:]))
+    for answers, label in ((["yes", "<keep>"], "Keep it in the typing window"), (["no"], "Cancel on the plan")):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            before = cron.read_text()
+            dialog_stub(tmp, answers)
+            rc, out = run_tty(root, dict(env, TERM="xterm"), ["--remove-files"])
+            check(f"dialog: {label} changes nothing", outcome(tmp, root, cron) == (True, True, True, before)
+                  and ((rc == 0 and "Nothing was changed" in out) if answers == ["no"] else rc != 0), (rc, out[-300:]))
+    with tempfile.TemporaryDirectory() as t:   # the database's and MongoDB's words are asked the same way
+        tmp = Path(t); root, env, cron, log = setup(tmp, mongo_conf="# Managed by @DB@/deploy.sh - edit .env\n"
+                                                                    "# Installed by deploy.sh: MongoDB came with Looking Glass on this computer\n")
+        calls = dialog_stub(tmp, ["yes", "shadowserver", "wrong"])
+        rc, out = run_tty(root, dict(env, TERM="xterm"), ["--remove-database", "--remove-mongodb"])
+        asked = calls.read_text() if calls.exists() else ""
+        check("dialog: the database's name and 'remove-mongodb' each typed in their own window; a wrong one stops "
+              "before anything is changed", asked.count("--inputbox") == 2 and rc != 0 and "MongoDB and all its databases kept" in out
+              and outcome(tmp, root, cron)[1] and (tmp / "sys/etc-lg/mongo-admin.env").exists(), (rc, asked, out[-300:]))
+    with tempfile.TemporaryDirectory() as t:   # --yes: no window, no terminal needed, as before
+        tmp = Path(t); root, env, cron, log = setup(tmp)
+        calls = dialog_stub(tmp, [])
+        r = run(root, dict(env, TERM="xterm"), "--yes")
+        check("--yes with no terminal (whiptail here too): runs, asks nothing, opens no window", r.returncode == 0
+              and not calls.exists() and not (tmp / "sys/systemd/looking-glass.service").exists(), (r.stdout + r.stderr)[-300:])
+    with tempfile.TemporaryDirectory() as t:   # --yes in a terminal: no Go ahead window; the typed word still needed
+        tmp = Path(t); root, env, cron, log = setup(tmp)
+        calls = dialog_stub(tmp, ["looking-glass"])
+        rc, out = run_tty(root, dict(env, TERM="xterm"), ["--yes", "--remove-files"])
+        asked = calls.read_text() if calls.exists() else ""
+        check("--yes in a terminal: no Go ahead window, the folder's name still typed (in a window)", rc == 0
+              and "--yesno" not in asked and asked.count("--inputbox") == 1 and not root.exists(), (rc, asked, out[-300:]))
+    with tempfile.TemporaryDirectory() as t:   # a dry run asks nothing and opens no window, terminal or not
+        tmp = Path(t); root, env, cron, log = setup(tmp)
+        calls = dialog_stub(tmp, [])
+        rc, out = run_tty(root, dict(env, TERM="xterm"), ["--dry-run", "--all"])
+        check("--dry-run in a terminal: no window, nothing changed", rc == 0 and not calls.exists() and root.exists()
+              and "Dry run finished" in out, (rc, out[-300:]))
+    with tempfile.TemporaryDirectory() as t:   # --i-understand-data-loss: no typing window, as no typed prompt before
+        tmp = Path(t); root, env, cron, log = setup(tmp)
+        calls = dialog_stub(tmp, ["yes"])
+        rc, out = run_tty(root, dict(env, TERM="xterm"), ["--remove-files", "--i-understand-data-loss"])
+        asked = calls.read_text() if calls.exists() else ""
+        check("--i-understand-data-loss in a terminal: the Go ahead window only, no typing window; deleted", rc == 0
+              and asked.count("--yesno") == 1 and "--inputbox" not in asked and not root.exists(), (rc, asked, out[-300:]))
 
 
 def real_database_case():
@@ -312,6 +449,8 @@ def main():
             except ProcessLookupError:
                 pass
             holder.wait()
+
+    dialog_cases()
 
     print(f"{sum(results)}/{len(results)} checks passed")
     return 0 if all(results) else 1

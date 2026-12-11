@@ -107,16 +107,28 @@ def _host_only(host):
 
 CSP = ("default-src 'self'; "
        # the outside scripts by their exact files, never a whole site (review 2026-11-13: unpkg and cdnjs serve any
-       # package): Mapbox GL (its own folder: it loads its plug-ins from there), deck.gl and the QR-code library of the
-       # authenticator set-up; each page tag also carries an integrity hash
-       "script-src 'self' 'nonce-{nonce}' https://api.mapbox.com/mapbox-gl-js/ https://unpkg.com/deck.gl@9.1.14/dist.min.js "
-       "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js; "
-       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.mapbox.com; "
-       "font-src 'self' data: https://fonts.gstatic.com; "
+       # package): Mapbox GL (its own folder: it loads its plug-ins from there) and deck.gl; each page tag also carries an
+       # integrity hash (the authenticator set-up's QR-code library is in its page since 2026-12-11: signin_assets.VENDOR)
+       "script-src 'self' 'nonce-{nonce}' https://api.mapbox.com/mapbox-gl-js/ https://unpkg.com/deck.gl@9.1.14/dist.min.js; "
+       "style-src 'self' 'unsafe-inline' https://api.mapbox.com; "
+       # the two typefaces come with Looking Glass (static/fonts, 2026-12-08: they were fetched from Google Fonts)
+       "font-src 'self' data:; "
        # flags come with Looking Glass (static/img/flags, 2026-11-27: they were fetched from flagcdn.com on every page)
        "img-src 'self' data: blob: https://api.mapbox.com https://*.tiles.mapbox.com; "
        "connect-src 'self' https://api.mapbox.com https://events.mapbox.com https://*.tiles.mapbox.com; "
        "worker-src 'self' blob:; child-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
+
+
+# the answers a browser renders as a document, where a policy acts: pages (error pages too), SVG and XML. A policy
+# on a redirect, JSON, a script, a style or an image protects nothing, and the same long header on every answer was
+# a stable signature of this platform (anti-fingerprinting D, 2026-12-08). Content-Security-Policy and
+# Permissions-Policy go on these only; the other headers stay on every answer.
+DOCUMENT_TYPES = frozenset(("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"))
+
+
+def is_document(resp):
+    """Does this answer render as a document (so a page policy acts on it)? Not a redirect."""
+    return (resp.mimetype or "") in DOCUMENT_TYPES and not 300 <= resp.status_code < 400
 
 
 def _own_names():
@@ -158,6 +170,10 @@ def install(app, logger=None):
     # behind a reverse proxy on this computer (Caddy / nginx doing HTTPS; docs/INSTALLATION.md): take the real client address,
     # scheme and host from its X-Forwarded-* headers, so address checks, session binding and Secure cookies still work.
     # Only with TRUST_PROXY=1, only from a proxy on this computer, and never without X-Forwarded-For (proxy_guard.py).
+    # HEAD answered exactly as GET, without the body (anti-fingerprinting B; head_as_get.py); inside the proxy guard,
+    # which stays the outermost wrapper (the method does not matter to it)
+    import head_as_get
+    head_as_get.install(app)
     import proxy_guard
     proxy_guard.install(app, os.environ.get("TRUST_PROXY") == "1")
 
@@ -213,6 +229,8 @@ def install(app, logger=None):
                 abort(403, description="Cross-site requests are not accepted.")
             if (fetch_site or "same-origin") not in ("same-origin", "none"):
                 abort(403, description="Cross-site requests are not accepted.")
+            # passed: the sign-in card in place (auth.swap_mode, ISSUES row 27) answers only requests that got here
+            g.origin_checked = True
             # every route takes a JSON object: an array (or a bare value) is refused here, once, instead of failing
             # inside a route with a 500 (external review, 2026-11-12)
             # every JSON body, a chunked one too (it has no Content-Length: review 2026-11-13, a chunked array reached a
@@ -257,12 +275,15 @@ def install(app, logger=None):
             csp = csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
         if request.path.startswith("/review/"):
             csp = csp.replace("child-src blob:;", "child-src blob:; frame-src 'self';")
-        h.setdefault(csp_header, csp)
+        doc = is_document(resp)
+        if doc:
+            h.setdefault(csp_header, csp)
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("X-Frame-Options", "SAMEORIGIN" if embed else "DENY")
         h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")   # Mapbox URL-restricted tokens need the origin
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+        if doc:
+            h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
         # other sites may not load this platform's pages, data or files into theirs, and no old plug-in cross-domain
         # policy is honoured (the 2026-11-17 pentest's two optional headers, added 2026-11-27)
         h.setdefault("Cross-Origin-Resource-Policy", "same-origin")

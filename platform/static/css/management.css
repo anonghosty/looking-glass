@@ -35,8 +35,8 @@ html:has(body.mg) { overflow: auto; height: auto; }
 
 .mg-main { position: relative; z-index: 1; max-width: 1440px; margin: 0 auto; padding: 26px clamp(16px, 3vw, 40px) 50px; }
 .mg-hero { display: grid; grid-template-columns: auto 1fr auto; gap: 24px; align-items: center; margin-bottom: 18px; }
-.mg-switch { display: inline-flex; padding: 5px; border-radius: 16px; background: rgba(255, 255, 255, .04); border: 1px solid var(--mg-card-b); gap: 4px; }
-.mg-switch button { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border: 0; border-radius: 12px; background: transparent; color: var(--mg-dim); cursor: pointer;
+.mg-switch { --sw-r: 16px; display: inline-flex; padding: 5px; border-radius: var(--sw-r); background: rgba(255, 255, 255, .04); border: 1px solid var(--mg-card-b); gap: 4px; }
+.mg-switch button { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border: 0; border-radius: calc(var(--sw-r) - 1px - 5px); background: transparent; color: var(--mg-dim); cursor: pointer;
   text-align: left; font: inherit; transition: background .2s, color .2s, box-shadow .2s; }
 .mg-switch button span { display: grid; } .mg-switch b { font-size: 14px; color: inherit; } .mg-switch small { font-size: 11.5px; color: var(--mg-mute); }
 .mg-switch button[aria-selected="true"] { background: linear-gradient(135deg, rgba(91, 141, 239, .28), rgba(139, 92, 246, .22)); color: #fff;
@@ -128,11 +128,11 @@ html:has(body.mg) { overflow: auto; height: auto; }
 .mg-donut-svg .slice:hover { transform: scale(1.04); }
 .mg-donut-svg .dc-big { fill: #fff; font: 800 19px Inter, sans-serif; } .mg-donut-svg .dc-small { fill: var(--mg-mute); font: 600 9.5px Inter, sans-serif; text-transform: uppercase; letter-spacing: .06em; }
 .mg-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.mg-legend button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 5px 7px; border: 0; border-radius: 8px;
+.mg-legend button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 5px 7px; border: 0; --lg-r: 8px; border-radius: var(--lg-r);
   background: none; color: #d6ddee; font: 500 12.5px Inter, sans-serif; cursor: pointer; text-align: left; }
 .mg-legend button:hover:not(:disabled) { background: rgba(255, 255, 255, .05); } .mg-legend button:disabled { cursor: default; }
 .mg-legend button.on { background: rgba(91, 141, 239, .14); }
-.mg-legend i { width: 10px; height: 10px; border-radius: 3px; } .mg-legend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mg-legend b { color: #fff; font-variant-numeric: tabular-nums; }
+.mg-legend i { width: 10px; height: 10px; border-radius: calc(var(--lg-r) / 2); } .mg-legend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mg-legend b { color: #fff; font-variant-numeric: tabular-nums; }
 
 .mg-rank { display: grid; gap: 4px; }
 .mg-rank-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 10px 10px; border-radius: 12px; transition: background .15s; }
@@ -236,10 +236,13 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: .55; transition: o
   line-height: 1.45; color: #e6ebf7; white-space: pre-line; font-variant-numeric: tabular-nums; }
 
 /* filters: one even grid of captioned dropdowns in a glass panel */
-.mg-filter-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; padding: 12px; border-radius: 16px;
+.mg-filter-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; padding: 12px; --fr-r: 16px; border-radius: var(--fr-r);
   background: rgba(18, 23, 38, .55); border: 1px solid var(--mg-card-b); backdrop-filter: blur(10px); }
 .lgs-mg-dd { width: 100%; }
 body.mg .lgs-btn { padding: 8px 12px 8px 14px; min-height: 50px; border-radius: 12px; border-color: rgba(120, 140, 190, .16); background: rgba(255, 255, 255, .03); }
+/* nested corners: a filter's button in the filter row's corner, 13px in (1px border, 12px padding): further in
+   than half the row's radius, so half the row's radius */
+body.mg .mg-filter-row .lgs-btn { border-radius: calc(var(--fr-r) / 2); }
 body.mg .lgs-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .06); border-color: rgba(139, 160, 255, .35); }
 body.mg .lgs-body small { color: #7d89a6; font-size: 9.8px; }
 body.mg .lgs-value { font-size: 13.5px; font-weight: 600; color: #eef2fb; }
@@ -407,7 +410,11 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: 1; }
   white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
 .mg-bar { align-items: center; }
 /* embedded in a review page (review.html): the portal's figures only, its header and platform switch left out */
-.mg-embed .mg-top, .mg-embed .mg-switch { display: none !important; }
+/* the review page's Executive keeps its platform switch (the user, 2026-12-11, /review/17: "the slider is not there");
+   the code is carried across the switch (management.js) */
+.mg-embed .mg-top { display: none !important; }
+/* a platform the review's drill-down has no devices on (management.js ALT) */
+.mg-switch button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Shadowserver's Intelligence reports, counts only (management.js intelligence(), 2026-11-14) */
 .mg-grid.mg-grid-intel { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }

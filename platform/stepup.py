@@ -72,6 +72,8 @@ RULES = [
     ({"POST"}, r"/api/account/password", None, "password", True),
     # how sign-in is checked (signin_check.py): with passkeys in force, going back to codes needs a passkey
     ({"POST"}, r"/api/admin/signin-check", None, "signin", True),
+    # the name the sign-in pages show (signin_name.py): what every visitor sees before sign-in, like the organisation
+    ({"POST"}, r"/api/admin/signin-name", None, "settings", False),
     # Settings -> Update (platform_update.py): installing a release; looking for one changes nothing and needs no check
     ({"POST"}, r"/api/admin/update", lambda: _json().get("kind") == "update", "update", True),
 ]
@@ -94,7 +96,7 @@ NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "
 NEEDS_PERMS = [
     (r"/api/admin/users/[^/]+(/passkeys/reset)?", ("users",)),
     (r"/api/admin/(roles|invites(/[^/]+/revoke)?|sessions/[^/]+/end|lockouts/unlock)", ("users",)),
-    (r"/api/admin/(config(/restart)?|signin-check|update|quarterly/purge)", ("settings",)),
+    (r"/api/admin/(config(/restart)?|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
     (r"/api/(pipeline/(apikey|settings|release)|organisation|password-policy(/force)?)", ("settings",)),
     (r"/api/connectors(/.*)?", ("settings",)),
     (r"/api/audit/trace", ("audit",)),

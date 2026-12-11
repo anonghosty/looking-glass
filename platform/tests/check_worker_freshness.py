@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""worker_freshness.py (the three workers' sandbox self-check after a restart, deadlines from their timers, the bell)
+"""worker_freshness.py (the workers' sandbox self-check after a restart, deadlines from their timers, the patterns
+worker's daily calendar timer, the not-installed note, the bell)
 and unit_check.bell() coming back daily while units differ (team lead, 2026-12-01). Temporary folders only.
 Run: .venv/bin/python tests/check_worker_freshness.py"""
 import json
@@ -77,8 +78,8 @@ with tempfile.TemporaryDirectory() as t:
     d2 = unit_check.bell(plat, now=since + 86400)
     ok("units out of date: one alert, the same key all day, a new key the next day (a daily bell)",
        len(d1) == 1 and d1[0]["key"] == d1b[0]["key"] and d1[0]["key"] != d2[0]["key"], (d1, d2))
-    ok("…it names the command deploy/service_unit.py install --all and links Settings → Service files",
-       "deploy/service_unit.py install --all" in d1[0]["text"] and d1[0]["link"] == "/settings#cardUnits")
+    ok("…it names the command deploy/service_unit.py install --all and links Security → Service files",
+       "deploy/service_unit.py install --all" in d1[0]["text"] and d1[0]["link"] == "/security#cardUnits")
     json.dump({"at": since, "out_of_date": [], "units": [{}]}, open(os.path.join(plat, "data", "units_state.json"), "w"))
     ok("…and none once they match", unit_check.bell(plat, now=since) == [])
 
@@ -107,6 +108,127 @@ try:
     ok("…but its ca-copy step (run by its own sudo) is not refused by that guard", "Refused: run it as" not in buf.getvalue())
 finally:
     os.geteuid = _real
+
+# (e) the patterns worker's daily calendar timer (the lead, 2026-12-09, P2 condition (e)): its deadline is the first
+# 06:00 UTC at or after the later of the restart and the timer's install, plus its RandomizedDelaySec, plus 10 minutes
+import calendar as _cal  # noqa: E402
+import datetime as _dt  # noqa: E402
+import re  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+
+def utc(s):
+    return float(_cal.timegm(_dt.datetime.strptime(s, "%Y-%m-%d %H:%M").timetuple()))
+
+
+PLAT_DIR = os.path.dirname(HERE)
+# since 2026-12-11 the shipped timer runs every hour (an interval, as the unusual worker's); an installation that has
+# not installed it yet keeps the daily calendar below, so the calendar rows stay, on that older timer's text
+NEW_TPL = open(os.path.join(PLAT_DIR, "deploy", "looking-glass-hostpat.timer.template"), encoding="utf-8").read()
+TPL = ("[Unit]\nDescription=Looking Glass organisational patterns: once a day\n\n[Timer]\nOnBootSec=15min\n"
+       "OnCalendar=*-*-* 06:00:00 UTC\nRandomizedDelaySec=1800\nPersistent=true\n")
+with tempfile.TemporaryDirectory() as t:
+    plat, units = os.path.join(t, "plat"), os.path.join(t, "units")
+    os.makedirs(os.path.join(plat, "data")); os.makedirs(units)
+    tf = os.path.join(units, "looking-glass-hostpat.timer")
+    open(tf, "w").write(NEW_TPL)
+    ok("the shipped timer template read as an interval of one hour (not a calendar)",
+       WF.interval_of(tf) == 3600 and WF.calendar_of(tf) is None, (WF.interval_of(tf), WF.calendar_of(tf)))
+    open(tf, "w").write(TPL)
+    os.utime(tf, (utc("2026-12-01 00:00"), utc("2026-12-01 00:00")))
+    c = WF.calendar_of(tf)
+    ok("the older daily timer read as a daily calendar: 06:00 UTC, up to 1800 s later; not an interval",
+       c is not None and c[:2] == (21600, 1800) and WF.interval_of(tf) is None, c)
+
+    def put(units_):
+        json.dump({"version": 1, "units": units_}, open(os.path.join(plat, "data", "sandbox_selfcheck.json"), "w"))
+
+    def entry(at, good=True):
+        return {"at": at, "ok": good, "items": [{"item": "home_ssh", "pass": good}]}
+
+    since = utc("2026-12-09 05:00")
+    put({"web": entry(since)})
+    st = WF.status(plat, since, now=since + 60, unit_dir=units)["hostpat"]
+    ok("restart at 05:00 UTC: the patterns worker is pending, due by 06:00 + 30 min + 10 min = 06:40 UTC",
+       st["state"] == "pending" and st["deadline"] == utc("2026-12-09 06:40"), st)
+    ok("POSITIVE: no sandbox check by 06:41 (the timer stopped): late, and the bell rings for it, once a day at 06:00",
+       WF.status(plat, since, now=utc("2026-12-09 06:41"), unit_dir=units)["hostpat"]["state"] == "late"
+       and any(x["key"] == f"worker-not-fresh:hostpat:{int(since)}" and "once a day at 06:00 UTC, plus up to 30 minutes"
+               in x["text"] and x["perms"] == ("settings",) and x["problem"]
+               for x in WF.bell(plat, now=utc("2026-12-09 06:41"), unit_dir=units)))
+    ok("NEGATIVE: at 06:39 still pending, no bell for it",
+       not any(x["key"].startswith("worker-not-fresh:hostpat") for x in WF.bell(plat, now=utc("2026-12-09 06:39"), unit_dir=units)))
+    put({"web": entry(since), "hostpat": entry(utc("2026-12-09 06:12"))})
+    ok("NEGATIVE: it ran at 06:12 and checked its sandbox: fresh, no bell even a day later",
+       WF.status(plat, since, now=utc("2026-12-10 09:00"), unit_dir=units)["hostpat"]["state"] == "fresh"
+       and not any(x["key"].startswith("worker-not-fresh:hostpat")
+                   for x in WF.bell(plat, now=utc("2026-12-10 09:00"), unit_dir=units)))
+    put({"web": entry(since)})
+    s2 = utc("2026-12-09 07:00")
+    ok("a restart after 06:00 UTC: due the next day, 06:40 UTC",
+       WF.status(plat, s2, now=s2, unit_dir=units)["hostpat"]["deadline"] == utc("2026-12-10 06:40"))
+    os.utime(tf, (utc("2026-12-09 08:00"), utc("2026-12-09 08:00")))
+    ok("installed at 08:00, after the 05:00 restart: due the next day (no late bell for the hours before its install)",
+       WF.status(plat, since, now=utc("2026-12-09 09:00"), unit_dir=units)["hostpat"]["deadline"] == utc("2026-12-10 06:40"))
+    real = WF.calendar_of
+    try:                                  # the rows above need the calendar: without it the stopped timer is never late
+        WF.calendar_of = lambda *_a: None
+        ok("NEGATIVE (the check catches its own removal): with no calendar reading, the patterns worker never turns late",
+           WF.status(plat, since, now=utc("2026-12-12 00:00"), unit_dir=units)["hostpat"]["state"] == "pending")
+    finally:
+        WF.calendar_of = real
+    os.remove(tf)
+    ok("timer not installed: no deadline, pending, no late bell (the not-installed note says it instead)",
+       WF.status(plat, since, now=utc("2026-12-12 00:00"), unit_dir=units)["hostpat"]["deadline"] is None)
+    for bad in ("Mon *-*-* 06:00:00", "*-*-* 25:00:00 UTC", "daily"):
+        open(tf, "w").write(f"[Timer]\nOnCalendar={bad}\n")
+        ok(f"…another calendar shape ({bad}) is not guessed: no deadline", WF.calendar_of(tf) is None)
+
+# the same next run as systemd computes, on this machine (measured on the test machine 2026-12-09: systemd-analyze gave
+# "Next elapse: Thu 2026-12-10 06:00:00 UTC" at 16:08Z)
+r = subprocess.run(["systemd-analyze", "calendar", "--iterations=1", "*-*-* 06:00:00 UTC"], capture_output=True,
+                   text=True, timeout=30, env={"TZ": "UTC", "LC_ALL": "C", "PATH": os.environ.get("PATH", "")})
+m = re.search(r"Next elapse:\s+\w+ (\d{4}-\d\d-\d\d \d\d:\d\d):\d\d UTC", r.stdout)
+now_ = time.time()
+ok("next_daily(06:00) = systemd-analyze calendar's next elapse on this machine",
+   m is not None and WF.next_daily(21600, now_) == utc(m.group(1)), (r.returncode, r.stdout[-200:], r.stderr[-200:]))
+
+# (b) a shipped worker that is not installed (the lead, 2026-12-09, P2 condition (b)): an administrators' note with
+# the one command; never for the web service or the connectors worker; quiet where the template is not shipped or the
+# web service is not run by systemd
+with tempfile.TemporaryDirectory() as t:
+    plat, units = os.path.join(t, "plat"), os.path.join(t, "units")
+    os.makedirs(os.path.join(plat, "data")); os.makedirs(os.path.join(plat, "deploy")); os.makedirs(units)
+    for k in ("", "-unusual", "-hostpat", "-connectors", "-update"):
+        open(os.path.join(plat, "deploy", f"looking-glass{k}.service.template"), "w").write("[Service]\n")
+    put_u = lambda *names: [open(os.path.join(units, n), "w").write("[Unit]\n") for n in names]  # noqa: E731
+    put_u("looking-glass-unusual.service", "looking-glass-unusual.timer")
+    ok("no note where the web service's own unit file is not installed (a development copy)",
+       WF.not_installed(plat, units) == [] and not any(x["key"].startswith("worker-not-installed")
+                                                     for x in WF.bell(plat, now=1.0, unit_dir=units)))
+    put_u("looking-glass.service")
+    b = [x for x in WF.bell(plat, now=1.0, unit_dir=units) if x["key"].startswith("worker-not-installed")]
+    ok("web unit installed, unusual installed: a note for the patterns worker and the update helper only "
+       "(never web, never connectors)", sorted(x["key"] for x in b)
+       == ["worker-not-installed:hostpat", "worker-not-installed:update"], [x["key"] for x in b])
+    hp_ = next((x for x in b if x["key"] == "worker-not-installed:hostpat"), {})
+    ok("…the patterns note: administrators only, for information, the one command and its status, the docs section",
+       hp_.get("perms") == ("settings",) and hp_.get("problem") is False
+       and "sudo deploy/hostpat_timer.sh install, then deploy/hostpat_timer.sh status" in hp_.get("text", "")
+       and "'A worker is not installed'" in hp_.get("text", "") and hp_.get("link") == "/settings#monitor", hp_)
+    ok("…the same key and time on every look (one note, not a new one each time)",
+       [(x["key"], x["at"]) for x in WF.bell(plat, now=5.0, unit_dir=units) if x["key"].startswith("worker-not-installed")]
+       == [(x["key"], x["at"]) for x in b])
+    put_u("looking-glass-hostpat.service")
+    ok("its service file without its timer is still not installed",
+       "hostpat" in [k for k, _u, _c in WF.not_installed(plat, units)])
+    put_u("looking-glass-hostpat.timer", "looking-glass-update.service", "looking-glass-update.path")
+    ok("NEGATIVE: all installed: no note", WF.not_installed(plat, units) == [])
+    for n in ("looking-glass-hostpat.service", "looking-glass-hostpat.timer"):
+        os.remove(os.path.join(units, n))
+    os.remove(os.path.join(plat, "deploy", "looking-glass-hostpat.service.template"))
+    ok("NEGATIVE: a release that does not ship the patterns worker: no note for it", WF.not_installed(plat, units) == [])
 
 src = open(os.path.join(os.path.dirname(HERE), "system_alerts.py"), encoding="utf-8").read()
 ok("system_alerts.py rings worker_freshness.bell()", "self._workers_fresh(now)" in src and "worker_freshness.bell(" in src)

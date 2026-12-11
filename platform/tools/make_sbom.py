@@ -11,7 +11,10 @@ Parts (components) and where their locks are, in a release (the GitHub repositor
     platform    platform/requirements.lock   / requirements.lock
     pipeline    database/requirements.lock   / $LG_PIPELINE_DIR (default ../shadowserver)/requirements.lock
     docs-site   docs/requirements.lock       / tools/release_root/docs/requirements.lock   (the documentation website)
-plus the GitHub Actions the checks workflow uses (.github/workflows/*.yml, each pinned to a commit).
+plus the GitHub Actions the checks workflow uses (.github/workflows/*.yml, each pinned to a commit), and the files the
+platform ships that come from elsewhere (BUNDLED: the two typefaces in platform/static/fonts and the QR code library in
+platform/static/js/vendor), each with its source,
+licence and sha256; the build stops if a shipped file's sha256 is not the one written here.
 
 A library is "direct" when its part's requirements.txt names it (or the lock says "via -r requirements.txt"),
 "indirect" otherwise; the lock's "# via" lines give which library needs it. The same files always give the same SBOM:
@@ -36,6 +39,28 @@ COMPONENT_TEXT = {
     "pipeline": "the database pipeline that loads the reports (database/)",
     "docs-site": "the documentation website, built by Read the Docs (docs/, mkdocs.yml); not installed on a server",
 }
+# files the platform ships that no lock holds (2026-12-08, anti-fingerprinting: the typefaces are no longer fetched from
+# Google Fonts). file: under the platform folder; sha256: of that file exactly as shipped (static/fonts/LICENSES.txt
+# gives the same values and both licence texts)
+BUNDLED = (
+    {"file": "static/fonts/ui.woff2", "name": "Inter", "version": "4.1", "license": "OFL-1.1",
+     "sha256": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3",
+     "download": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+     "purl": "pkg:github/rsms/inter@v4.1", "supplier": "Organization: The Inter Project Authors",
+     "from": "InterVariable.woff2 from the v4.1 release archive"},
+    {"file": "static/fonts/mono.woff2", "name": "Geist Mono", "version": "1.9.2", "license": "OFL-1.1",
+     "sha256": "5d93ee62680bbec1abc5405c2658311f9396f6f9a821ef8551ec463887e600d4",
+     "download": "https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-font-v1.9.2.zip",
+     "purl": "pkg:github/vercel/geist-font@v1.9.2", "supplier": "Organization: The Geist Project Authors",
+     "from": "GeistMono[wght].woff2 from the v1.9.2 release archive"},
+    {"file": "static/js/vendor/qrcode-generator-1.4.4.min.js", "name": "qrcode-generator", "version": "1.4.4",
+     "license": "MIT", "sha256": "164fc2c1c9eaf0a03aa8dfdb855e82e41a5c6922fbad8bb3238116207e26bef7",
+     "download": "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js",
+     "purl": "pkg:npm/qrcode-generator@1.4.4", "supplier": "Person: Kazuhiko Arase",
+     "from": "qrcode.min.js of the 1.4.4 release, the sha384 signin_assets.py pins",
+     "served": "inlined into the two-step set-up page, never served as a file before sign-in",
+     "licence_file": "static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt"},
+)
 HEAD_RX = re.compile(r"^## (.+?)\s*$", re.M)
 DATED_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?: \((\d+)\))?$")
 REQ_RX = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
@@ -67,7 +92,7 @@ def inputs(root, pipeline_dir=None):
         top = os.path.join(root, "tools", "release_root")
         dirs = {"platform": root, "pipeline": pipe, "docs-site": os.path.join(top, "docs")}
         layout = "development"
-    return {"layout": layout, "root": root,
+    return {"layout": layout, "root": root, "platform": dirs["platform"],
             "locks": {c: os.path.join(d, "requirements.lock") for c, d in dirs.items()},
             "reqs": {c: os.path.join(d, "requirements.txt") for c, d in dirs.items()},
             "changelog": os.path.join(top, "CHANGELOG.md"),
@@ -186,6 +211,13 @@ def build(inp, version=None, date=None):
         raw = open(inp["locks"][c], "rb").read()
         digest.update(c.encode() + b"\0" + raw + b"\0")
         locks[c] = parse_lock(raw.decode("utf-8"))
+    bundled = []
+    for b in BUNDLED:
+        raw = open(os.path.join(inp["platform"], b["file"]), "rb").read()
+        if hashlib.sha256(raw).hexdigest() != b["sha256"]:
+            raise ValueError(f"platform/{b['file']}: its sha256 is not the one in BUNDLED (tools/make_sbom.py)")
+        digest.update(b["file"].encode() + b"\0" + raw + b"\0")
+        bundled.append(b)
     for p in inp["workflows"]:
         digest.update(os.path.basename(p).encode() + b"\0" + open(p, "rb").read() + b"\0")
     root_id = spdx_id("Package", PROJECT)
@@ -220,6 +252,16 @@ def build(inp, version=None, date=None):
             for parent in needed_by:
                 rels.append({"spdxElementId": lib_ids[parent], "relationshipType": "DEPENDS_ON",
                              "relatedSpdxElement": lib_ids[key]})
+    for b in bundled:
+        bid = spdx_id("File", "platform", b["name"], b["version"])
+        packages.append(_package(bid, b["name"], b["version"], "FILE",
+                                 f"Shipped as platform/{b['file']} ({b['from']}); {b.get('served', 'served to signed-in users only')}. "
+                                 f"The checksum is the sha256 of the shipped file; "
+                                 f"{b.get('licence_file', 'static/fonts/LICENSES.txt')} holds the licence.",
+                                 purl=b["purl"], download=b["download"], checksums=[b["sha256"]],
+                                 license_declared=b["license"], supplier=b["supplier"]))
+        rels.append({"spdxElementId": spdx_id("Component", "platform"), "relationshipType": "CONTAINS",
+                     "relatedSpdxElement": bid})
     for (what, commit), tag in sorted(parse_actions(inp["workflows"]).items()):
         parts = what.split("/")
         owner_repo, sub = "/".join(parts[:2]), "/".join(parts[2:])

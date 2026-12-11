@@ -1,0 +1,56 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- Organisational patterns (the maintainer, 2026-12-08; P2): the day's figures as tabs (Looking Glass asks, the
+    patterns, known patterns, abnormal issue counts and, for analysts, the cross-organisation patterns), the list, then one
+    pattern's drill-down with tick boxes; for analysts on Unusual activity a row opens the analysis window instead
+    (static/js/pattern-table.js, hostpat_table.py; lgolink3d). Filled by static/js/org-patterns.js from
+    hostpat.py and hostpat_more.py, each role through the server's own masking: researchers counts only, analysts and
+    administrators in full. Hidden until the routes answer; hidden for a role they refuse. -#}
+    <section class="st-card dz op-card" id="cardPat"{% if pat_hosts %} data-hosts="1"{% endif %} hidden aria-labelledby="patH">
+      <header class="dz-head">
+        <div class="dz-icon dz-icon-inf" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M5 6h4v4H5zM15 6h4v4h-4zM10 15h4v4h-4zM9 8h6M7 10l4 5M17 10l-4 5"/></svg>
+        </div>
+        <div class="dz-title">
+          <h2 id="patH">Organisational patterns</h2>
+          <p class="dz-sub" id="patSub">Hosts that carry the same set of issues on one report day: their infections, the services reports they
+            are in and the CVEs in their records. A pattern keeps its code (LG-O-) on every day. Open one to see its issues, networks and
+            days; tick issues to narrow it to the hosts that carry all of them.</p>
+        </div>
+        <button class="lg-btn sm ghost op-dl" id="patDownload" type="button">Download this list (CSV)</button>
+      </header>
+      <div class="dz-stats op-stats" role="tablist" aria-label="Organisational patterns">
+        <button class="dz-stat info" type="button" role="tab" data-pat="asks" aria-selected="false" aria-controls="patAsksWrap"><b id="patN0">–</b><span>Looking Glass asks</span><em>issues seen together, well above their usual</em></button>
+        <button class="dz-stat" type="button" role="tab" data-pat="patterns" aria-selected="true" aria-controls="patListWrap"><b id="patN1">–</b><span>Organisational patterns</span><em>5 or more hosts of one organisation with the same issues</em></button>
+        <button class="dz-stat" type="button" role="tab" data-pat="known" aria-selected="false" aria-controls="patKnownWrap"><b id="patN3">–</b><span>Known patterns</span><em>issues that travel together, no change</em></button>
+        <button class="dz-stat warn" type="button" role="tab" data-pat="shared" aria-selected="false" aria-controls="patSharedWrap"><b id="patN2">–</b><span>Abnormal issue counts</span><em id="patN2Words">Infection names on one address, with its issues and CVEs</em></button>
+        <button class="dz-stat" type="button" role="tab" data-pat="cross" aria-selected="false" aria-controls="patCrossWrap" id="patCrossTab"><b id="patN4">–</b><span>Cross-organisation patterns</span><em>the same exact set in 2 or more organisations, at any count</em></button>
+      </div>
+      <div class="dz-toolbar">
+        <input type="search" class="dz-search" id="patSearch" placeholder="Search an issue, a code or a network" autocomplete="off" aria-label="Search the organisational patterns">
+        <span class="dz-status" id="patStatus" role="status"></span>
+      </div>
+      {#- lgolink3: ticks narrow the loaded rows at once (no request), filled by org-patterns.js drawFilter -#}
+      <div class="op-filter" id="patFilter" role="group" aria-label="Narrow to the rows with every ticked issue" hidden></div>
+      <div class="op-selbar" id="patSelBar" role="group" aria-label="The ticked rows" hidden>
+        <label class="check-row"><input type="checkbox" id="patSelAll" aria-label="Tick every row of this tab"><span>Select all</span></label>
+        <span class="op-seln" id="patSelN" role="status">0 selected</span>
+        <button class="lg-btn sm" type="button" id="patSelOpen" disabled>Open the pattern</button>
+        <button class="lg-btn sm ghost" type="button" id="patSelAcode" disabled>Make analyst code</button>
+        <span class="op-acode" id="patAbnSlot" hidden></span>
+        <button class="lg-btn sm ghost" type="button" id="patSelClear" disabled>Clear</button>
+      </div>
+      <div class="table-wrap dz-table" id="patListWrap"><table id="patTable"><thead><tr><th class="op-tick" id="patTickH" hidden></th><th>Pattern</th><th class="num" id="patCountH">Hosts</th><th>Organisations affected</th><th id="patDaysH">Days seen</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="op-kinds" id="patKinds" role="group" aria-label="Kind of ask" hidden>
+        <button class="lg-btn sm ghost" type="button" data-kind="" aria-pressed="true">Every kind <b>–</b></button>
+        <button class="lg-btn sm ghost" type="button" data-kind="indicator" aria-pressed="false" title="Intel gathered's indicators seen for two names or in two reports today">Indicators <b>–</b></button>
+        <button class="lg-btn sm ghost" type="button" data-kind="pattern" aria-pressed="false" title="Pairs of issues well above their usual, and what is always important when new">Organisational patterns <b>–</b></button>
+      </div>
+      <div class="table-wrap dz-table" id="patAsksWrap" hidden><table id="patAsks"><thead><tr><th class="op-tick" id="patAsksTickH" hidden></th><th>Seen together</th><th>Why Looking Glass asks</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div id="patAsksMore"></div>
+      <div class="table-wrap dz-table" id="patKnownWrap" hidden><table id="patKnown"><thead><tr><th class="op-tick" id="patKnownTickH" hidden></th><th>Seen together</th><th>In numbers</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table" id="patSharedWrap" hidden><table id="patShared"><thead><tr id="patSharedHead"><th>Network</th><th class="num">Abnormal issue counts</th></tr></thead><tbody></tbody></table></div>
+      <p class="st-hint op-note" id="patSharedNote" hidden></p>
+      <p class="st-hint op-note" id="patImportantNote" hidden></p>
+      <div class="op-drill" id="patDrill" hidden aria-live="polite"></div>
+    </section>

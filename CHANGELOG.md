@@ -5,8 +5,31 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
 [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update an installation, follow
 [Updating](docs/INSTALLATION.md#updating).
 
-## Unreleased
+## 2026-12-11
 - Security and reliability improvements.
+- **Nothing from an outside site before sign-in.** The two-step set-up page draws its QR code with qrcode-generator
+  1.4.4 shipped in the platform and checked against its pinned hash, no longer fetched from a public library site.
+- **Updates for installations from a release file.** Settings → Update and `deploy/update.sh` now update a server
+  installed from a release file too: the first update checks every file against the signed release and makes the
+  folder a git checkout of it, then updates it. A server on an older release installs this release by hand once
+  ([INSTALLATION.md](docs/INSTALLATION.md#updating-by-hand)).
+- **After updating:** `sudo platform/deploy/hostpat_timer.sh install` once, for the organisational patterns' daily
+  timer (new installations do this by themselves; an update cannot, as it needs your sudo password). Until it has run,
+  the Organisational patterns card says "No pattern day yet" ([TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#no-pattern-day-yet)).
+- **Cross-organisation patterns as a table.** For analysts, the Cross-organisation tab of the Organisational
+  patterns card is now one table with a row per pattern and network (Pattern code, Issues, Network, Hosts in this
+  network, Total hosts, Days seen), every network shown; its download gives the same rows. The pattern figures on
+  the map each open their own tab of the card.
+- **The bell names a worker that is not installed.** Administrators get a note when this release ships a worker (the
+  unusual-activity worker, the organisational patterns worker or the update helper) whose unit files are not on the
+  server, with the one command that installs it ([TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#a-worker-is-not-installed)).
+  The patterns worker is now watched after a restart like the others: if it has not run by its daily time (06:00 UTC,
+  plus up to 30 minutes, plus 10 minutes), the bell says so.
+- **Masked host labels were renewed.** Labels such as `Host 3f9a2c41b07e`, masked record references and "Unlisted network" names are new after this update; links and downloads made before it show the old ones, which no longer open.
+- **The auditor sees what was typed at sign-ups that made no account.** The Audit portal's Sign-up conflicts tab now
+  shows the full name, e-mail address and sign-in name typed, for 90 days by default (`SIGNUP_CONFLICT_KEEP_DAYS`, 7
+  to 400; the tab covers the same days); older entries are removed, once a day too, and backups made earlier still
+  hold them until those backups are removed. Each view of the tab is in the audit log.
 
 ### Added
 - **Change your own password** in Your account → Password, with the sign-up page's strength meter; your last five
@@ -17,6 +40,32 @@ Notable changes to Looking Glass, newest first. Releases are named by date: the 
   one command (`deploy/quarantine_run.py`) that moves every file marked not ours; moved files leave the list on their
   own.
 - **Sign-in:** the Overview fades in after the welcome animation, with no loading screen.
+
+### Changed
+- **One Overview for every role.** The Overview is its own page with the same layout for every role (the logo, the
+  greeting, Your pages); the map no longer loads behind it, so it opens and draws smoothly. Analysts, admins and
+  external accounts still see the day's figures, the reports and the Glossary on it; the map is on Network
+  communications.
+- **The Overview's logo is seen drawing.** It waits while the loading screen is up and starts drawing once the page
+  shows, on a refresh and on a return, instead of finishing unseen behind the loading screen.
+- **Page to page without a flicker:** opening another page, the loading logo stays on screen from the new page's
+  first moment and only fades out once the page is drawn; the page no longer shows briefly and then fades the logo
+  in again. Cards that are still loading show their own loading lines. The logo draws itself to the end before the
+  page changes, and on the new page it holds still until it fades out. A reload, a typed address or a link from
+  outside shows the loading screen too, with the logo drawing itself, and fades it out once the page is ready.
+  The map holds still while the logo draws on the way to another page, so the drawing stays smooth, and the
+  tutorial's "New here?" box no longer shows above the loading screen.
+
+### Fixed
+- **Settings read from `.env` in every start mode:** `GEO_CACHE_MAX`, `SETTLE_MAX_SECONDS`, `COUNT_EVERY_SECONDS` and
+  `DAY_MAX_AGE_SECONDS` kept their defaults when the app was started without the service's start file (for example
+  `python app.py`); they now take their `.env` value.
+- **Settings → Configuration says when its values are not in use:** if the values kept there could not be applied
+  (a failure at start, an unreadable `data/config.json`, or a start without the service's start file), the page shows
+  it at the top and the administrators' bell has an alert, instead of "applies after a restart".
+- **Escape closes one thing at a time:** with the notifications open on the Overview, Escape closed them and also left
+  the Overview for the map. Now Escape closes only the top-most open thing (the notifications, a header menu, a list,
+  a button's label, a window), and the next Escape the one under it.
 
 ## 2026-11-29
 ### Security

@@ -1966,6 +1966,35 @@ def install(app, ctx):
             took = True
         if took:                                      # rows were deleted: the oldest report day moved
             oldest(refresh=True)
+            # the same retention purge drops deleted accounts' e-mail hashes past DELETED_EMAIL_KEEP_MONTHS (n9b), with
+            # the same step and audit entry as an account's deletion (signup_conflicts.drop_expired)
+            # (never in the way of the purge's own record above: a failure is logged, and tried again at the next purge)
+            if hasattr(ctx.get("users"), "lock"):
+                import signup_conflicts
+                try:
+                    signup_conflicts.drop_expired(ctx["users"], audit, by=SYSTEM_USER)
+                except Exception:              # noqa: BLE001
+                    if log:
+                        log.exception("quarterly: deleted accounts' e-mail hashes past their time were not dropped")
+                # …and the sign-ups that made no account past SIGNUP_CONFLICT_KEEP_DAYS (what was typed, which the
+                # auditor sees: AUDIT_TAB_AMENDMENT_1), from data/signup_conflicts.json beside users.json, one audit
+                # entry with the count (signup_conflicts.drop_old; record() and the daily run in tick() drop them too).
+                # A try of its own (the user, 2026-12-09, answer 6): a failure of drop_expired never skips it
+                try:
+                    signup_conflicts.drop_old(os.path.dirname(ctx["users"].path), audit, by=SYSTEM_USER)
+                except Exception:              # noqa: BLE001
+                    if log:
+                        log.exception("quarterly: sign-up conflict entries past their time were not dropped")
+
+    # the daily removal of sign-up conflict entries past SIGNUP_CONFLICT_KEEP_DAYS (the user, 2026-12-09, answer 7):
+    # in this background check (every CHECK_EVERY seconds, purge on or off), at most once a day; no timer of its own
+    signup_daily = {"t": 0}
+
+    def drop_signups_daily(now):
+        if hasattr(ctx.get("users"), "lock"):
+            import signup_conflicts
+            signup_conflicts.drop_daily(os.path.dirname(ctx["users"].path), audit, signup_daily, by=SYSTEM_USER,
+                                        now=now, log=log)
 
     def tick(now=None):
         now = now or time.time()
@@ -1986,6 +2015,7 @@ def install(app, ctx):
                 os.path.lexists(os.path.join(quarter_dir(base, qn), "purge_permit.json")) for qn, _ in quarters(base)):
             sync_permits(base, False, today)          # off: no permit waits (one left from before r88 included)
         take_results()
+        drop_signups_daily(now)
         if now - float((read_json(state_path) or {}).get("oldest_checked_ts") or 0) > OLDEST_EVERY:
             oldest(refresh=True)                       # new reports loaded since: Make it again's list follows
 
@@ -2248,4 +2278,5 @@ def install(app, ctx):
         threading.Thread(target=run, daemon=True, name="quarterly-make").start()
         return jsonify(ok=True, making=quarter), 202
 
-    return {"tick": tick, "make": make_now, "busy": busy, "take_results": take_results}
+    return {"tick": tick, "make": make_now, "busy": busy, "take_results": take_results,
+            "drop_signups_daily": drop_signups_daily}

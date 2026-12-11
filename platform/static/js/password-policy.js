@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · Settings → Password policy (password_policy.py): passwords expire after N days, and a button that makes
+/* Looking Glass · Security → Password policy (password_policy.py): passwords expire after N days, and a button that makes
    every account choose a new password at its next sign-in. Both ask for the administrator's own password. */
 (() => {
   "use strict";
@@ -79,7 +79,7 @@
   api("/api/password-policy").then((d) => { P = d; draw(); }).catch((e) => body.replaceChildren(el("p", "fd-empty", window.LGLoader.errorText(e))));
 })();
 
-/* Settings → Sign-in check (signin_check.py, the user 2026-11-25): a passkey or the authenticator code, for sign-in and
+/* Security → Sign-in check (signin_check.py, the user 2026-11-25): a passkey or the authenticator code, for sign-in and
    for high-value actions. The server refuses passkeys unless this administrator is on the host name over HTTPS with their
    own passkeys, and asks every time for a confirmation (loader.js and lg-stepup.js show it). */
 (() => {
@@ -132,4 +132,60 @@
   }
 
   api().then((d) => { C = d; draw(); }).catch((e) => body.replaceChildren(el("p", "fd-empty", window.LGLoader.errorText(e))));
+})();
+
+/* Security → Sign-in page name (signin_name.py, the user 2026-12-08): the one name the sign-in pages show, empty for
+   none. The server checks the fresh sign-in and asks for a confirmation when needed (loader.js and lg-stepup.js). */
+(() => {
+  "use strict";
+  const body = document.getElementById("snBody");
+  if (!body) return;
+  const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+  const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
+  async function api(payload) {
+    const r = await fetch("/api/admin/signin-name", payload === undefined ? { cache: "no-store" } : { method: "POST",
+      credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: JSON.stringify(payload) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  }
+  let N = null;
+  const msg = el("p", "wk-msg muted"); msg.setAttribute("role", "status");
+  const say = (t, bad) => { msg.textContent = t || ""; msg.classList.toggle("bad", !!bad); };
+
+  function draw() {
+    body.replaceChildren();
+    const state = el("p", "pp-state", N.name ? `In use: "${N.name}".` : "In use: no name (the sign-in pages show only \"Sign in\").");
+    const lab = el("label", "st-field"); lab.append(el("span", null, `Sign-in page name (at most ${N.max} characters; empty for none)`));
+    const inp = el("input", "wk-in"); inp.type = "text"; inp.maxLength = N.max; inp.value = N.name; inp.autocomplete = "off";
+    lab.append(inp);
+    const save = el("button", "lg-btn primary", "Save the sign-in page name"); save.type = "button";
+    const acts = el("div", "wk-acts"); acts.append(save);
+    save.addEventListener("click", async () => {
+      const want = inp.value.replace(/\s+/g, " ").trim();
+      if (want === N.name) { say("Nothing to change."); return; }
+      if (/[<>]/.test(want)) { say("The name cannot contain < or >.", true); return; }
+      const sure = want
+        ? `Show "${want}" on the sign-in pages?\n\nEveryone who opens the sign-in page sees it, including internet scanners if the site is on the internet.`
+        : "Show no name on the sign-in pages?\n\nThey will show only \"Sign in\".";
+      if (!confirm(sure)) return;
+      save.disabled = true;
+      try { N = await api({ name: want }); draw(); say(N.name ? `Saved: the sign-in pages show "${N.name}".` : "Saved: the sign-in pages show no name."); }
+      catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }
+    });
+    body.append(state, lab, acts, msg);
+  }
+
+  api().then((d) => { N = d; draw(); }).catch((e) => body.replaceChildren(el("p", "fd-empty", window.LGLoader.errorText(e))));
+})();
+
+/* The Security page (security_page.py; item 8 phase 1, 2026-12-08): an address naming one of its cards (a bell link,
+   /security#cardCode) brings that card into view once the cards have drawn their first lines */
+(() => {
+  "use strict";
+  const h = (location.hash || "").slice(1);
+  if (location.pathname !== "/security" || !/^card[A-Za-z]+$/.test(h)) return;
+  const go = () => { const c = document.getElementById(h); if (c) c.scrollIntoView({ block: "start" }); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(go, 400));
+  else setTimeout(go, 400);
 })();

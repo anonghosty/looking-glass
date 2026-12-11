@@ -6,15 +6,20 @@
 
     installer_anim.py splash                    about 1.6 s: the arc draws itself, the ring pings, the name appears
     installer_anim.py progress STATUS [LOG]     the installation's progress screen until STATUS says STOP: the logo
-                                                animating, the current step and a bar. STATUS holds two lines,
-                                                "<percent>" and "<message>", rewritten by install.sh.
+                                                animating, the current step, a bar, and a Details box below them
+                                                with the newest lines of LOG as they are written (like Ubuntu's
+                                                installer). STATUS holds two lines, "<percent>" and "<message>",
+                                                rewritten by install.sh.
 
 Each character cell shows two pixels (half blocks). True colour when the terminal says so (COLORTERM), else the
 nearest of the 256 colours. Standard library only: it runs before anything else is installed. install.sh only calls it
 in a real terminal; LG_NO_ANIMATION=1 (or --no-animation) draws the logo once, still.
+The logo is kept small and centred (the maintainer via the lead, 2026-12-08: it looked huge). The Details box shows
+the log as text only: colour and cursor codes and other control characters in it are removed before it is drawn.
 """
 import math
 import os
+import re
 import shutil
 import signal
 import sys
@@ -23,8 +28,8 @@ import time
 
 TRUE = os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
 STILL = os.environ.get("LG_NO_ANIMATION") == "1"
-SIZE = 40                                   # logo pixels across (and down) on a tall terminal: 40 columns, 20 rows
-SIZES = (40, 30, 20)                        # smaller on smaller terminals (80 x 24 gets 30: 15 rows)
+SIZE = 24                                   # logo pixels across (and down) on a tall terminal: 24 columns, 12 rows
+SIZES = (24, 20, 16)                        # smaller on smaller terminals (80 x 24 gets 16: 8 rows)
 
 LENS, GLOBE, WHITE = (20, 20, 23), (58, 58, 63), (237, 237, 239)
 BLUE, RED, VIOLET, DIM = (91, 141, 239), (229, 72, 77), (180, 140, 255), (110, 110, 120)
@@ -168,7 +173,7 @@ def splash():
         return
     screen_on()
     try:
-        top, left = max(1, (lines - size // 2 - 4) // 2), (cols - size) // 2 + 1
+        top, left = max(1, (lines - size // 2 - 4) // 2 + 1), (cols - size) // 2 + 1     # centred both ways
         name, sub = "L O O K I N G   G L A S S", "Shadowserver threat replay for CSIRTs everywhere"
         t0 = time.time()
         while True:
@@ -201,44 +206,99 @@ def read_status(path):
         return 0, ""
 
 
+# escape sequences (CSI, OSC, and the two-character ones) that a command's output may carry into the log
+_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])")
+
+
+def clean_line(s):
+    """A log line as plain text for the Details box: a line that redraws itself (carriage returns) shows its last
+    state; escape sequences and every other control character are removed; tabs become spaces."""
+    s = s.rsplit("\r", 1)[-1]
+    s = _ESC.sub("", s).expandtabs(4)
+    return "".join(ch for ch in s if ch.isprintable())
+
+
+def log_tail(path, n, cache):
+    """The newest n non-empty lines of the log (its last 64 KB), read again only when the file changed."""
+    if not path or n <= 0:
+        return []
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    key = (st.st_size, st.st_mtime_ns)
+    if cache.get("key") != key:
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, st.st_size - 65536))
+                data = fh.read(65536)
+        except OSError:
+            return cache.get("lines", [])[-n:]
+        rows = [clean_line(x) for x in data.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")]
+        cache.update(key=key, lines=[x for x in rows if x.strip()][-200:])
+    return cache["lines"][-n:]
+
+
+def details_box(out, top, bottom, cols, lines_shown):
+    """The Details box: a frame from row top to row bottom, centred, the log's newest lines inside (cut to fit)."""
+    width = max(20, min(cols - 4, 110))
+    left = (cols - width) // 2 + 1
+    inner = width - 4
+    label = " Details "
+    frame = code((90, 80, 120))
+    out.append(f"\x1b[{top};{left}H\x1b[0m{frame}╭─{label}" + "─" * (width - len(label) - 3) + "╮\x1b[0m")
+    for i in range(bottom - top - 1):
+        text = lines_shown[i] if i < len(lines_shown) else ""
+        text = text if len(text) <= inner else text[:inner - 1] + "…"
+        out.append(f"\x1b[{top + 1 + i};{left}H\x1b[0m{frame}│\x1b[0m " + code(DIM) + text.ljust(inner)
+                   + f"\x1b[0m {frame}│\x1b[0m")
+    out.append(f"\x1b[{bottom};{left}H\x1b[0m{frame}╰" + "─" * (width - 2) + "╯\x1b[0m")
+
+
 def progress(path, logpath=""):
     parent = os.getppid()
     screen_on()
     signal.signal(signal.SIGINT, signal.SIG_IGN)          # Ctrl+C goes to the installer, which stops cleanly
     try:
-        t0, size, last = time.time(), None, None
+        t0, term, last, cache = time.time(), None, None, {}
         while True:
             pct, msg = read_status(path)
             if pct == "STOP" or os.getppid() != parent:
                 break
             cols, lines = shutil.get_terminal_size((80, 24))
-            if (cols, lines) != size:
-                size = (cols, lines)
+            if (cols, lines) != term:                     # resized: clear once, then draw at the new size
+                term = (cols, lines)
                 sys.stdout.write("\x1b[0m\x1b[2J")
             t = time.time() - t0
             out = []
             title = "Installing Looking Glass"
             text_at(out, 2, (cols - len(title)) // 2 + 1, title, VIOLET, True)
-            size = fit(cols, lines, 14)
+            size = fit(cols, lines, 16)
             if size:
                 draw_logo(out, 4, (cols - size) // 2 + 1, logo(1.0, t, size))
-            row = 4 if not size else size // 2 + 6
+            row = 4 if not size else size // 2 + 5
             width = max(20, min(cols - 8, 76))
-            wrapped = textwrap.wrap(msg or "Working...", width)[:3]
-            for i in range(3):
+            wrapped = textwrap.wrap(msg or "Working...", width)[:2]
+            for i in range(2):
                 line = wrapped[i] if i < len(wrapped) else ""
                 text_at(out, row + i, 1, " " * cols)
                 text_at(out, row + i, (cols - len(line)) // 2 + 1, line, WHITE)
             bar_w = width - 6
             filled = round(bar_w * (pct or 0) / 100)
             bar = code(VIOLET) + "█" * filled + code((50, 44, 66)) + "░" * (bar_w - filled)
-            text_at(out, row + 4, (cols - bar_w - 6) // 2 + 1, bar + f"\x1b[0m {pct or 0:3d}%")
+            text_at(out, row + 3, (cols - bar_w - 6) // 2 + 1, bar + f"\x1b[0m {pct or 0:3d}%")
+            top, bottom = row + 5, lines - (2 if logpath else 1)
+            shown = None
+            if logpath and bottom - top >= 3:             # room for the frame and at least two lines
+                shown = log_tail(logpath, bottom - top - 1, cache)
+                details_box(out, top, bottom, cols, shown)
             if logpath:
                 note = f"The full log: {logpath}"[:cols - 2]
-                text_at(out, min(lines - 1, row + 7), (cols - len(note)) // 2 + 1, note, DIM)
-            if (pct, msg, size) != last or not STILL:
+                text_at(out, lines, (cols - len(note)) // 2 + 1, note, DIM)
+            state = (pct, msg, size, term, tuple(shown or ()))
+            if state != last or not STILL:
                 sys.stdout.write("".join(out)); sys.stdout.flush()
-                last = (pct, msg, size)
+                last = state
             time.sleep(1 / 12)
     finally:
         screen_off()

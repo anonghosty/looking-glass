@@ -39,9 +39,37 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info and not cond else ""), flush=True)
 
 
+# n12 (ISSUES.md 2026-12-08): with no pipeline beside the platform, tests/lg_web_copy.py ended this check (and its other
+# users) in an uncaught FileNotFoundError traceback. Its own copy in a throwaway layout with no pipeline beside it:
+# one clear failed row, exit 1, no traceback; the same copy given a stand-in pipeline (LG_TEST_PIPELINE_SRC) writes
+print("No pipeline beside the platform (tests/lg_web_copy.py)")
+import subprocess  # noqa: E402
+_lay = tempfile.mkdtemp(prefix="lg-sysalerts-nopipe-")
+try:
+    os.makedirs(os.path.join(_lay, "platform", "tests")); os.makedirs(os.path.join(_lay, "pipe")); os.makedirs(os.path.join(_lay, "standin"))
+    shutil.copy2(lg_web_copy.__file__, os.path.join(_lay, "platform", "tests", "lg_web_copy.py"))
+    _code = ("import sys; sys.path.insert(0, sys.argv[1]); import lg_web_copy; lg_web_copy.write(sys.argv[2]); print('WROTE')")
+    _env = {k: v for k, v in os.environ.items() if k != "LG_TEST_PIPELINE_SRC"}
+    _r = subprocess.run([sys.executable, "-I", "-B", "-c", _code, os.path.join(_lay, "platform", "tests"), os.path.join(_lay, "pipe")],
+                        capture_output=True, text=True, timeout=60, env=_env, cwd=_lay)
+    ok("no pipeline folder: exit 1, one clear failed row naming database/, shadowserver/ and LG_TEST_PIPELINE_SRC, no traceback",
+       _r.returncode == 1 and "  FAIL no pipeline folder with web_settings.py beside the platform (database/ or shadowserver/), "
+       "or LG_TEST_PIPELINE_SRC" in _r.stdout and "Traceback" not in _r.stderr + _r.stdout and "WROTE" not in _r.stdout,
+       (_r.returncode, _r.stdout[-300:], _r.stderr[-300:]))
+    with open(os.path.join(_lay, "standin", "web_settings.py"), "w") as _fh:   # a stand-in pipeline writer (made up)
+        _fh.write("import json\nNAME = 'web_settings.json'\ndef build(env):\n    return {'stand_in': True}\n"
+                  "def write(env, d):\n    p = d / NAME\n    p.write_text(json.dumps(build({})))\n    return p\n")
+    _r = subprocess.run([sys.executable, "-I", "-B", "-c", _code, os.path.join(_lay, "platform", "tests"), os.path.join(_lay, "pipe")],
+                        capture_output=True, text=True, timeout=60, env=dict(_env, LG_TEST_PIPELINE_SRC=os.path.join(_lay, "standin")), cwd=_lay)
+    ok("…given a pipeline (LG_TEST_PIPELINE_SRC, a stand-in): it writes web_settings.json, exit 0",
+       _r.returncode == 0 and "WROTE" in _r.stdout and os.path.isfile(os.path.join(_lay, "pipe", "web_settings.json")),
+       (_r.returncode, _r.stdout[-300:], _r.stderr[-300:]))
+finally:
+    shutil.rmtree(_lay, ignore_errors=True)
+
 root = tempfile.mkdtemp(prefix="lg-sysalerts-")
 plat, pipe = os.path.join(root, "platform"), os.path.join(root, "database")
-os.makedirs(os.path.join(plat, "data")); os.makedirs(os.path.join(pipe, "reports"))
+os.makedirs(os.path.join(plat, "data"), mode=0o700); os.makedirs(os.path.join(pipe, "reports"))   # data/ 0700 as installed (row 34v)
 open(os.path.join(pipe, "shadowserver_pipeline.py"), "w").write("# stand-in\n")
 open(os.path.join(pipe, ".env"), "w").write(f"DATA_DIR={os.path.join(pipe, 'reports')}\n"); lg_web_copy.write(pipe)
 # the stand-in pipeline, named outright (review 2026-11-29: popping PIPELINE_DIR left find_dir to look beside the

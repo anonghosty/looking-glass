@@ -107,15 +107,29 @@ def valid(country, zone):
     return zone in choices(country) and _zone(zone) is not None
 
 
+# Zones made once per name (n18, 2026-12-08: the Settings answer listed every country's zones and ZoneInfo keeps only 8,
+# so each request read hundreds of zone files: 28 ms, and seconds while days loaded; 7 ms with this). Only zones that
+# exist are kept (a name that fails is tried again, never kept), at most _ZONES_MAX names. The names reaching here are
+# the fixed zone list's (valid() checks the list before _zone), the stored setting's, or UTC.
+_ZONES = {}
+_ZONES_MAX = 1024
+
+
 def _zone(name):
     if name == UTC_NAME:
         return timezone.utc
     if ZoneInfo is None:
         return None
+    z = _ZONES.get(name) if isinstance(name, str) else None
+    if z is not None:
+        return z
     try:
-        return ZoneInfo(name)
+        z = ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
+    if len(_ZONES) < _ZONES_MAX:
+        _ZONES[name] = z
+    return z
 
 
 def city(name):

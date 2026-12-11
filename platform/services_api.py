@@ -69,6 +69,7 @@ from services import (BANNER, banner_mask, EMPTY,FAMILIES, FILTER_KEYS, SEV_ORDE
 import facets as _facets  # noqa: E402  (drop-down counts that follow the other filters)
 import counting_keys as _ck  # noqa: E402  (one rule for regions and networks on every page: count audit round 2)
 import filesig  # noqa: E402
+import svc_onepass as _onepass  # noqa: E402  (the analysis's one pass over the records, svcwarm 2026-12-10)
 from shares import pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 
 import privacy as _privacy  # noqa: E402  (free_text, kept_value: what a masked viewer gets of a record's text)
@@ -374,8 +375,40 @@ def register(app, ctx):
     # lists short by nature: never cut (report families, severities, sectors, protocols, regions)
     UNCUT = ("family", "severity", "sector", "industry", "protocol", "region")
 
+    UNKNOWNS = {"network": _ck.UNKNOWN_NET, "region": _ck.UNKNOWN_REGION}
+
     def breakdowns(evs, demo, n=10, meta=None):
         """Every list of the analysis and the drop-downs; n=0: every value. meta (a dict): {list: what it leaves out}."""
+        spec = breakdown_spec(demo)
+        out = {}
+        for name, (key, label, drop) in spec.items():
+            m = {} if meta is not None else None
+            out[name] = top(evs, key, demo, 0 if name in UNCUT else n, label, drop, m, unknown=UNKNOWNS.get(name))
+            if m is not None:
+                meta[name] = m
+        return finish_lists(out, demo)
+
+    def breakdowns_onepass(t, evs, demo, n=10, meta=None):
+        """breakdowns() from the counts of one pass (svc_onepass.tally over breakdown_spec): the same answer."""
+        out = {}
+        for name, (_key, label, _drop) in breakdown_spec(demo).items():
+            m = {} if meta is not None else None
+            out[name] = _onepass.rows(t, name, evs, 0 if name in UNCUT else n, label, m, unknown=UNKNOWNS.get(name))
+            if m is not None:
+                meta[name] = m
+        return finish_lists(out, demo)
+
+    def finish_lists(out, demo):
+        out["severity"] = sorted(out["severity"], key=lambda r: SEV_ORDER.get(r["value"], 9))
+        if demo:
+            for name, rows in out.items():
+                if name in KEPT_SVC:
+                    for r in rows:
+                        r["value"], r["label"] = shown_text(name, r["value"], demo), shown_text(name, r["label"], demo)
+        return out
+
+    def breakdown_spec(demo):
+        """{list: (value of a record, label, drop an empty value)}: every list of the analysis and the drop-downs."""
         empty = lambda k: (lambda v: v or EMPTY.get(k, "unknown"))
         spec = {   # list: (value of a record, label, drop an empty value)
             "service": (lambda e: e["service"], None, False),
@@ -401,20 +434,7 @@ def register(app, ctx):
             # itself (count audit round 2: grouped by the raw value, empty regions dropped)
             "region": (lambda e: region_label(e["region"]), None, False),
         }
-        unknowns = {"network": _ck.UNKNOWN_NET, "region": _ck.UNKNOWN_REGION}
-        out = {}
-        for name, (key, label, drop) in spec.items():
-            m = {} if meta is not None else None
-            out[name] = top(evs, key, demo, 0 if name in UNCUT else n, label, drop, m, unknown=unknowns.get(name))
-            if m is not None:
-                meta[name] = m
-        out["severity"] = sorted(out["severity"], key=lambda r: SEV_ORDER.get(r["value"], 9))
-        if demo:
-            for name, rows in out.items():
-                if name in KEPT_SVC:
-                    for r in rows:
-                        r["value"], r["label"] = shown_text(name, r["value"], demo), shown_text(name, r["label"], demo)
-        return out
+        return spec
 
     def with_totals(d, meta):
         """An answer with what each list leaves out, beside the lists: totals (different values), others / other_hosts
@@ -706,15 +726,23 @@ def register(app, ctx):
         # the one per-request field: the replay moment it was asked at (the rest depends on the day and selection only)
         return jsonify(dict(out, as_of=iso(parse_iso(args.get("at"), replay_now()))))
 
-    def svc_insight_core(args, demo):
+    def svc_insight_core(args, demo, onepass=True):
+        """onepass (the default, svcwarm 2026-12-10): the figures, the selection's hosts and every list's counts from
+        one pass over the records (svc_onepass.py), and the hosts' reports from the day's own table (day_host_reports,
+        kept per loaded day) instead of a pass over the whole day. onepass=False: the earlier passes, kept as the
+        reference tests/check_svc_onepass.py compares against, byte for byte."""
         day, evs, tw = selection(args)
-        k = kpis(evs)
-        sel, day_reports = host_profile(evs, day.events)
+        meta = {}
+        if onepass:
+            t = _onepass.tally(evs, breakdown_spec(demo), lambda e: network(e, False))
+            k, sel, day_reports = t.kpis, t.ips, day_host_reports(day)
+        else:
+            k = kpis(evs)
+            sel, day_reports = host_profile(evs, day.events)
         day_issues = day_host_issues(day)
         multi_issue = sum(1 for ip in sel if len(day_issues.get(ip, ())) > 1)
         cross = sum(1 for ip in sel if len(day_reports.get(ip, ())) > 1)
-        meta = {}
-        b = breakdowns(evs, demo, 10, meta)
+        b = breakdowns_onepass(t, evs, demo, 10, meta) if onepass else breakdowns(evs, demo, 10, meta)
         tot = max(1, len(evs))
         for rows in b.values():
             for r in rows:
@@ -952,4 +980,6 @@ def register(app, ctx):
             evs = [e for e in evs if t0 + tw[0] <= e["_t"] < t0 + tw[1]]
         return evs
 
-    return {"tick": tick, "registry": registry, "store": store, "scope_events": scope_events}
+    return {"tick": tick, "registry": registry, "store": store, "scope_events": scope_events,
+            "insight_core": svc_insight_core,      # tests/check_svc_onepass.py: both ways on a made-up day
+            "view_cache": view_cache}              # ...and whose answer a request was served from (hits per viewer)

@@ -129,7 +129,7 @@ def _spelled_address(name):
     n = name.strip().lower().rstrip(".")
     if _DASHED_V4.search(n):
         return True
-    # a decimal number is an address only from 1.0.0.0 (16777216) up: below that it is a count, a day or a share in a
+    # a decimal number is an address only from 16777216 (0x01000000) up: below that it is a count, a day or a share in a
     # sentence ("over the last 30 days"), never a usable address (3 Dec: the Advisor's key findings showed <address>)
     if re.fullmatch(r"\d{8,10}", n) and 0x01000000 <= int(n) <= 0xFFFFFFFF or re.fullmatch(r"0x[0-9a-f]{1,8}", n):
         return True
@@ -837,17 +837,10 @@ def register(app, ctx):
                            "severity": (c.get("cvss") or {}).get("severity", ""), "epss": c.get("epss"),
                            # the first sentence whole, never cut mid-word (cves.short_title, 2026-11-15)
                            "title": (c.get("kev") or {}).get("name") or d.get("title") or __import__("cves").short_title(c.get("description"))})
-        # the infections and categories these hosts also call botnet sinkholes as (the communications reports): they belong
-        # among the top issues of a services selection too
-        infections_on = []                 # kept apart from the issues (those are the reports' own, as MongoDB holds them)
-        if ctx.get("infections_of") and hosts:
-            try:
-                for name, nh in ctx["infections_of"](set(hosts)):
-                    infections_on.append({"value": name, "label": name, "count": nh, "share": nh / max(1, n_hosts), "hosts": nh, "infection": True,
-                                   "cve": False, "exploited": False, "cvss": None, "severity": "", "epss": None,
-                                   "title": "Infection / category: these hosts also call botnet sinkholes"})
-            except Exception:                              # noqa: BLE001  (the portal still shows the issues)
-                pass
+        # Exposure & vulnerabilities lists its own issues only (the user, 2026-12-11: "services shouldnt list infections"):
+        # the infections these hosts also call botnet sinkholes as belong to Infections & attacks, where they can be focused.
+        # The key stays, empty, for the page script, the PDF and older saved answers.
+        infections_on = []
         kev_list = [i for i in cve_ids if (cards[i] or {}).get("exploited")]
         crit = [i for i in cve_ids if ((cards[i] or {}).get("cvss") or {}).get("score", 0) and cards[i]["cvss"]["score"] >= 9]
         peak = max(range(24), key=lambda x: hours[x]) if n_ev else None

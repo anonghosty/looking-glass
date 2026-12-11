@@ -161,12 +161,25 @@ try:
     allowed = {"deploy/safe_libraries.py": "os.symlink", "person_code.py": "os.link"}
     db_allowed = {"safe_libraries.py": "os.symlink"}
     py_pat = re.compile(r"\bos\.(symlink|link)\(|\.(symlink_to|hardlink_to)\(")
-    sh_pat = re.compile(r"(?:^|[\s;&|(])(?:sudo\s+)?ln\s+(?:-[a-zA-Z]+\s+)*\S|(?:^|[\s;&|(])cp\s+-[a-zA-Z]*[ls]")
+    # the ln COMMAND, not a word ln: Python inside a shell file's heredoc names a variable ln (install.sh's .env
+    # writer: "for ln in lines:", suitefix2 2026-12-10), never followed by in, =, a dot or a bracket
+    sh_pat = re.compile(r"(?:^|[\s;&|(])(?:sudo\s+)?ln\s+(?!in\b|=)(?:-[a-zA-Z]+\s+)*[^\s=.\[]"
+                        r"|(?:^|[\s;&|(])cp\s+-[a-zA-Z]*[ls]")
+    ok("the gate's shell rule: ln -s, ln -sf, sudo ln, ln a b, cp -l are caught; a Python loop 'for ln in lines:' is not",
+       all(sh_pat.search(s) for s in ("ln -s a b", "ln -sfn a b", "sudo ln -s a b", "x; ln a b", "cp -al a b", "(ln -s a b)"))
+       and not any(sh_pat.search(s) for s in ("for ln in lines:", "ln = x", "    out.append(ln)", "if ln.strip():")))
     found = {}
-    for base, allow in ((PLAT, allowed), (os.path.join(os.path.dirname(PLAT), "database"), db_allowed)):
+    bases = [(PLAT, allowed, False), (os.path.join(os.path.dirname(PLAT), "database"), db_allowed, False)]
+    # a release package: the shell scripts at its top (install.sh, from tools/release_root/ in the maintainer's copy,
+    # where the walk below already reads them) are shipped too
+    if os.path.basename(PLAT) == "platform" and os.path.isfile(os.path.join(os.path.dirname(PLAT), "install.sh")):
+        bases.append((os.path.dirname(PLAT), {}, True))
+    for base, allow, top_only in bases:
         if not os.path.isdir(base):
             continue
         for top, ds, files in os.walk(base):
+            if top_only:
+                ds[:] = []
             ds[:] = [d for d in ds if d not in ("tests", "security_testing", ".venv", ".venvs", "data", "node_modules",
                                                 "__pycache__", "site", "reference") and not d.startswith(".")]
             for f in files:

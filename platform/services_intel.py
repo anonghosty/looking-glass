@@ -47,6 +47,7 @@ ISSUE = "Issues found"
 TOP = 15
 CVE_RX = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
 CVE_FIND = re.compile(r"CVE-\d{4}-\d{4,7}", re.I)
+_INSTANCE = {"svc": None}     # the running ServicesIntel (lgolink3: hostpat_intel.py reads it, read only)
 MIN_NETWORKS = 2      # free text (templates) must also be seen in two networks: one organisation's own wording is not shown
 
 
@@ -74,23 +75,90 @@ def grouped(counts, title_of, kind_of, sinks=None):
     return out + [{"kind": k, "reports": v} for k, v in sorted(by.items()) if k not in KIND_ORDER]
 
 
-def host_pattern(data, h):
+CVE_NAME = re.compile(r"(?i)^cve-\d{4}-\d{4,7}$")
+
+
+def item_shown(data, r, i):
+    """The one rule for naming a pattern item i = (label, value) of services report r in an Across reports view (and in a
+    stored code's answer, answer_items): shown when MIN_HOSTS hosts share it (data["showable"]); under that only when its
+    group shows at any count (svc_patterns.across_shows: a CVE name, products, configuration values, tags; never a host
+    fingerprint or free text while their constants say so). Its pattern field is read from data["fields"] (unknown:
+    never)."""
+    if i in data["showable"].get(r, ()):
+        return True
+    import svc_patterns as SP
+    meta = {(f["label"] if f["kind"] != "tags" else "Tag"): (f["kind"], f["field"]) for f in data["fields"].get(r) or ()}
+    k, f = meta.get(i[0], (None, None))
+    return SP.across_shows(k, f, i[1], i in (data.get("wide") or {}).get(r, ()))
+
+
+def answer_items(data, report, items):
+    """lgxmask: a stored code's items of one report ("Label: value", as _label writes them) as answered to a viewer who
+    does not see hosts, by item_shown: (the items kept, how many held back). An item without a label is held (its field
+    cannot be told). A sinkhole or issue part (infection and CVE names) is kept as it is."""
+    if report in (SINK, ISSUE):
+        return list(items), 0
+    r = sibling(report)
+    out = []
+    for s in items:
+        lab, sep, val = str(s).partition(": ")
+        if sep and item_shown(data, r, (lab, val)):
+            out.append(s)
+    return out, len(items) - len(out)
+
+
+def ranked(counts):
+    """A Counter's (key, count) pairs, most first, ties by the key's text: the same order on every run (suitefix2,
+    2026-12-10: most_common() keeps insertion order for ties, and the hosts come from a set, so the top 12 / top 8 shown
+    changed from run to run)."""
+    return sorted(counts.items(), key=lambda kv: (-kv[1], repr(kv[0])))
+
+
+def host_pattern(data, h, lifted=False):
     """A host's exact cross-report pattern: per services report, the pattern items that may be shown; per sinkhole
-    report it calls, the infections ("Infection: name")."""
+    report it calls, the infections ("Infection: name").
+    lifted (lgolink3d, an Across reports view): an item under the showable floor is also named when its group shows at
+    any count (svc_patterns.across_shows: a CVE name, products, configuration values, tags; never a host fingerprint or
+    free text while their constants say so); its pattern field is read from data["fields"] (unknown: never)."""
     per = data["host_items"].get(h) or {}
-    parts = [(r, tuple(sorted(_label(i) for i in per.get(r, ()) if i in data["showable"].get(r, ())))) for r in data["host_reports"].get(h, ())]
+    if lifted:
+        def ok(r, i):
+            return item_shown(data, r, i)
+    else:
+        ok = lambda r, i: i in data["showable"].get(r, ())  # noqa: E731
+    parts = [(r, tuple(sorted(_label(i) for i in per.get(r, ()) if ok(r, i)))) for r in data["host_reports"].get(h, ())]
     parts += [(r, tuple(sorted(f"Infection: {n}" for n in names))) for r, names in (data["sink_rep"].get(h) or {}).items()]
     return tuple(sorted(parts))
+
+
+class _Recount(dict):
+    """The report day's cache slot. services_kb's "count again" sets its "key" to None (services_kb.py, after a change of
+    pattern fields or product rules); each time that is done, `resets` goes up by one, so _slot empties the other scopes'
+    counts once per "count again". A None key alone also means "never counted yet" (from the start until the report
+    day's first count): before combowarm (2026-12-10) _slot read that as "count again" too, and emptied the days in
+    memory's counts at every call, so every masked services code look-up (combos.floored) counted them again: 15.6 s
+    and 26.4 s on live after the 09:10:50Z restart, about 8 s per look-up on the test system."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.resets = 0
+
+    def __setitem__(self, k, v):
+        if k == "key" and v is None:
+            self.resets += 1
+        super().__setitem__(k, v)
 
 
 class ServicesIntel:
     def __init__(self, ctx):
         self.ctx = ctx
+        _INSTANCE["svc"] = self
         self.title_of = lambda n: n                       # services_kb.py sets the readable titles and kinds of reports
         self.kind_of = lambda n: "Services reports"
         self.lock = threading.Lock()
-        self.cache = {"key": None, "at": 0.0, "data": None}       # the report day's (what is shown)
+        self.cache = _Recount(key=None, at=0.0, data=None)         # the report day's (what is shown)
         self.others = {}                                           # the other scopes' (report_day.py)
+        self.resets_seen = 0                                       # the "count again"s already applied to self.others
         self.gate = index_refresh.Gate("services-intel")           # counted again behind the page (index_refresh.py)
 
     def _slot(self, scope):
@@ -100,7 +168,8 @@ class ServicesIntel:
         svc = report_day.select(list(self.ctx["svc_store"].days.values()), scope, rn)
         comms = report_day.select(list(self.ctx["comms_store"].days.values()), scope, rn)
         # kept while the same copies of the days are in memory (speed review, 2026-11-15); an hour at most. One cache
-        # per scope; services_kb's "count again" (cache["key"] = None) empties them all
+        # per scope; services_kb's "count again" (cache["key"] = None) empties them all, once per "count again"
+        # (_Recount.resets), never because the report day was not counted yet (combowarm)
         key = (tuple((d.start, getattr(d, "serial", 0), len(d.events)) for d in svc)
                + tuple((d.start, getattr(d, "serial", 0), len(d.events)) for d in comms))
         sk = report_day.scope_key(scope)
@@ -110,8 +179,10 @@ class ServicesIntel:
             if [d.start for d in svc] == [d.start for d in rs] and [d.start for d in comms] == [d.start for d in rc]:
                 sk = "report"
         with self.lock:
-            if self.cache["key"] is None:
+            resets = getattr(self.cache, "resets", 0)
+            if resets != self.resets_seen:
                 self.others.clear()
+                self.resets_seen = resets
             if sk != "report" and sk not in self.others and len(self.others) >= 6:
                 self.others.pop(next(iter(self.others)))   # days that left memory: their counts are not kept forever
             slot = self.cache if sk == "report" else self.others.setdefault(sk, {"key": None, "at": 0.0, "data": None})
@@ -211,7 +282,9 @@ class ServicesIntel:
         showable = {b: {it for it, h in v.items() if len(h) >= MIN_HOSTS and
                         (it[0] not in template_labels.get(b, ()) or len(nets[b][it] - {""}) >= MIN_NETWORKS)}
                     for b, v in vals.items()}
-        data = {"fields": fields, "vals": vals, "showable": showable, "combos": combos, "combo_hosts": combo_hosts, "hosts": hosts,
+        # free text seen in MIN_NETWORKS networks (lgolink3d: what an Across view may name if free text is ever lifted)
+        wide = {b: {it for it in v if len(nets[b][it] - {""}) >= MIN_NETWORKS} for b, v in vals.items()}
+        data = {"fields": fields, "vals": vals, "showable": showable, "wide": wide, "combos": combos, "combo_hosts": combo_hosts, "hosts": hosts,
                 "host_reports": host_reports, "host_items": host_items, "host_issues": host_issues, "host_cves": host_cves, "infected": infected, "sink_rep": sink_rep, "records": records,
                 "host_levels": host_levels, "host_ports": host_ports,
                 "days": sorted({d.start.date().isoformat() for d in svc})}
@@ -308,7 +381,7 @@ class ServicesIntel:
             proj_n[p] += n
             proj_h[p].update(data["combo_hosts"][base][items])
         combos = []
-        for items, n in proj_n.most_common():
+        for items, n in ranked(proj_n):
             ch = proj_h[items]
             if len(ch) < MIN_HOSTS or not items:
                 continue
@@ -322,19 +395,25 @@ class ServicesIntel:
         # sinkhole reports they call), and the exact cross-report patterns
         sets = collections.Counter(tuple(sorted(set(data["host_reports"][h]) | set(data["sink_rep"].get(h, {})))) for h in hs)
         multi = sum(n for s, n in sets.items() if len(s) > 1)
-        report_sets = [{"reports": list(s), "hosts": n} for s, n in sets.most_common() if len(s) > 1 and n >= MIN_HOSTS][:10]
+        # lgolink3d (the user: "5 host rule for across reports should also be lifted its across reports"): listed from
+        # svc_patterns.ACROSS_MIN_DEVICES devices, each host's items by svc_patterns.across_shows (host_pattern lifted);
+        # a lasting code through small_codes.code_for (none under MIN_HOSTS for a viewer it holds codes back from)
+        import svc_patterns as SP
+        least = SP.ACROSS_MIN_DEVICES
+        report_sets = [{"reports": list(s), "hosts": n} for s, n in sets.most_common() if len(s) > 1 and n >= least][:10]
         xp, xph = collections.Counter(), collections.defaultdict(list)
         for h in hs:
-            pat = host_pattern(data, h)
+            pat = host_pattern(data, h, lifted=True)
             if len(pat) > 1:
                 xp[pat] += 1
                 xph[pat].append(h)
         cross = []
-        for pattern, n in xp.most_common():
-            if n < MIN_HOSTS:
+        for pattern, n in ranked(xp):
+            if n < least:
                 break
             parts = [{"report": r, "items": list(items)} for r, items in pattern]
-            cross.append({"parts": parts, "hosts": n, "code": cross_code(SECTION, base, [(p["report"], p["items"]) for p in parts]),
+            cross.append({"parts": parts, "hosts": n,
+                          "code": small_codes.code_for(cross_code(SECTION, base, [(p["report"], p["items"]) for p in parts]), n),
                           "carries": self.carried(xph[pattern], data)})
             if len(cross) >= 8:
                 break
@@ -675,6 +754,10 @@ class Matcher:
 
     def of_name(self, e):
         return True                                        # a services code is about hosts, in whichever report they are
+
+    def answer_items(self, report, items):
+        """A stored code's items as answered to a viewer who does not see hosts (answer_items, this matcher's index)."""
+        return answer_items(self.data, report, items)
 
     def items(self, e):
         base = self.report(e)

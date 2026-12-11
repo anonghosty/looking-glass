@@ -9,8 +9,9 @@
    host names but keep binary responses; tags are read as a set without CVEs; fields that name a host are never
    pattern fields; a researcher's choice wins and can be taken back; a product rule may not hold a host name; a
    researcher's rules come first. (In a throwaway folder.)
-2. Against the days in memory: the hosts per report match; every pattern value, combination and cross-report pattern
-   shown is shared by at least 5 hosts, and free text by hosts in at least 2 networks; the sinkhole figure matches a
+2. Against the days in memory: the hosts per report match; every pattern value and combination shown is shared by at
+   least 5 hosts; a cross-report pattern (Across reports, lifted: the user, "5 host rule for across reports should also
+   be lifted its across reports") from svc_patterns.ACROSS_MIN_DEVICES, never a host fingerprint or free text under 5, and free text by hosts in at least 2 networks; the sinkhole figure matches a
    count made here from the communications records.
 3. Researchers never see a host: no constituent address, host name or e-mail in any report's patterns.
 4. Only the Definitions permission may read; choosing pattern fields needs the right to change them, and a field that
@@ -149,6 +150,7 @@ constituent = {x for x in constituent if x and "." in x} - threat
 ips = {e["ip"] for e in sv} | {e.get("src_ip") for e in cm if e.get("src_ip")}
 email_rx = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 bad_hosts, small, nets_bad, sink_bad, leaks = [], 0, 0, [], []
+across_n = small_across = held_bad = 0
 answers = {}
 for name in reports:
     c, b = call(f"/api/kb/service/intel?name={name}", R)
@@ -157,7 +159,13 @@ for name in reports:
         bad_hosts.append(name)
     for p in d["patterns"]:
         small += sum(1 for v in p["values"] if v["hosts"] < 5)
-    small += sum(1 for x in d["combinations"] if x["hosts"] < 5) + sum(1 for x in d["across"]["cross_patterns"] if x["hosts"] < 5)
+    small += sum(1 for x in d["combinations"] if x["hosts"] < 5)
+    for x in d["across"]["cross_patterns"]:
+        across_n += 1
+        small_across += x["hosts"] < SP.ACROSS_MIN_DEVICES
+        if x["hosts"] < 5 and not SP.ACROSS_SHOW_HOST_FINGERPRINTS:
+            # R1: a certificate hash, an SSH host key or a page hash (a long hex run) is never named under 5 devices
+            held_bad += len(re.findall(r"(?i)(?<![0-9a-f])[0-9a-f]{40,}(?![0-9a-f])", json.dumps(x.get("items", x))))
     want_sink = len(per_hosts[name] & infected)
     if d["sinkholes"]["hosts"] != want_sink:
         sink_bad.append(f"{name}: {d['sinkholes']['hosts']} vs {want_sink}")
@@ -185,7 +193,9 @@ for name in reports:
                 leaks.append(name)
     walk(d)
 ok("hosts per report match the records in memory", not bad_hosts, ", ".join(bad_hosts[:5]))
-ok("every value, combination and cross-report pattern shown is shared by at least 5 hosts", small == 0, f"{small} on fewer")
+ok("every value and combination shown is shared by at least 5 hosts", small == 0, f"{small} on fewer")
+ok("Across reports (lifted): every cross-report pattern from svc_patterns.ACROSS_MIN_DEVICES device, none under it, and no host fingerprint field named under 5",
+   small_across == 0 and held_bad == 0, f"{across_n} shown, {small_across} under the floor, {held_bad} fingerprint fields")
 ok("free text shown is seen in at least 2 networks", nets_bad == 0, f"{nets_bad} value(s) in one network")
 ok("the hosts also calling botnet sinkholes are counted right", not sink_bad, "; ".join(sink_bad[:3]))
 print("3. Researchers never see a host")

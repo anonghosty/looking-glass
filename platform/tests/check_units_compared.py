@@ -62,9 +62,10 @@ try:
     user = os.environ.get("USER") or "nobody"
 
     def units(project):
+        # every kind service_unit.py knows (UNIT_KINDS), not a fixed list (suitefix 2026-12-10: hostpat_a/b added the
+        # hostpat kind; a fixed list left its two units MISSING, exit 3, in rows 2 and 3)
         out = {"looking-glass.service": SU.render(read(SU.TEMPLATE), user, project, "127.0.0.1:8443", pdir="")}
-        for kind, part in (("unusual", "service"), ("unusual", "timer"), ("connectors", "service"), ("connectors", "timer"),
-                           ("update", "service"), ("update", "path")):
+        for kind, part in ((k, p) for k, _sfx, parts in SU.UNIT_KINDS if k != "web" for p in parts):
             out[f"looking-glass-{kind}.{part}"] = SU.render_unit(
                 read(os.path.join(plat, "deploy", f"{SU.HELPER_TEMPLATES[kind]}.{part}.template")), kind, user, project,
                 SU._helper_root(project) if kind == "update" else None, f"looking-glass-{kind}", pdir="")
@@ -83,6 +84,10 @@ try:
         return p.returncode, p.stdout + p.stderr
 
     mine, theirs = units(plat), units(other)
+    kinds = {k for k, _s, _p in SU.UNIT_KINDS}
+    ok("the made-up units cover every unit kind service_unit.py knows (UNIT_KINDS), each part",
+       len(mine) == sum(len(p) for _k, _s, p in SU.UNIT_KINDS) and all(any(f"looking-glass-{k}." in n for n in mine) for k in kinds - {"web"}),
+       sorted(mine))
 
     print("1. Every unit here runs another folder: nothing compared")
     install(theirs)
@@ -94,7 +99,7 @@ try:
     print("2. The web service compared and current, the helpers another folder's")
     install(dict(theirs, **{"looking-glass.service": mine["looking-glass.service"]}))
     rc, out = check_all()
-    ok("exit 5, the one up to date and the six not compared counted, never 'Every ... up to date'",
+    ok(f"exit 5, the one up to date and the {len(theirs) - 1} not compared counted, never 'Every ... up to date'",
        rc == 5 and "1 unit file(s) up to date" in out and f"{len(theirs) - 1} Looking Glass unit file(s) here were not compared" in out
        and "Every Looking Glass unit is up to date" not in out, (rc, out[-1200:]))
 

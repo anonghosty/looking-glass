@@ -33,7 +33,7 @@ only log in over HTTPS.
 
 Audit (data/audit.log, JSON lines, mode 600, each line chained to the one before by its SHA-256 and archived, never
 deleted early: audit_chain.py; read in the Audit portal, audit_portal.py): registrations, approvals, logins and failures, lockouts,
-logouts, kicks, sessions ended for misuse, role / permission / status changes, MFA resets, settings changes; each with
+logouts, kicks, sessions ended for misuse or by the idle timeout or maximum age, role / permission / status changes, MFA resets, settings changes; each with
 time, account, address, location and browser.
 
 Automation: scripts on this computer use the key in data/automation.key (header X-LG-Automation), accepted from
@@ -84,17 +84,35 @@ def path_in(path, paths):
     """Is this request path in the list? An entry ending in "/" covers every path under it, any other entry only that
     exact path."""
     return path in paths or any(e.endswith("/") and path.startswith(e) for e in paths)
-# the only files served without signing in: what the sign-in, account and reset pages use (anti-fingerprinting,
-# 2026-11-19: every script and style was readable by anyone, which named the product and its libraries; neutral.py)
-PUBLIC_STATIC = frozenset("/static/" + f for f in (
-    "css/app.css", "css/auth.css", "css/pw-meter.css", "js/auth-bg.js", "js/lg-select.js", "js/auth-card.js", "js/enrol.js",
-    "js/auth-turn.js", "js/auth-passkey.js", "data/land-110m.json"))   # no logo before sign-in at all (2026-11-19, neutral.py)
+# the files served without signing in: none (anti-fingerprinting A, 2026-12-08). The sign-in pages carry their styles,
+# scripts and globe in the page, built for this installation (signin_assets.py); until then ten files were served
+# here, the same on every installation, which named the product. No logo before sign-in at all (2026-11-19, neutral.py)
+PUBLIC_STATIC = frozenset("/static/" + f for f in ())
 # sign-up attempts whose e-mail domain is looked up in DNS, per address and hour (room for typing mistakes)
 REGISTER_DNS_PER_HOUR = 30
 # wrong codes on the reset page after which an administrator's allowed reset (reset_allowed_until) ends
 RESET_ALLOWED_WRONG = 10
 RESET_CANCELLED = (f"the allowed reset was cancelled after {RESET_ALLOWED_WRONG} wrong codes on the reset page; allow it again "
                    "when the person asks")
+# a request for a password reset ("Ask an administrator" on /forgot) is shown on Admin -> Users for this many days, as
+# long as the bell shows a cancelled reset (system_alerts.py, 7 days); an older one is not shown, and the person asks
+# again (n23 item 2: an expired request was shown, and emphasised, without end)
+RESET_REQUEST_DAYS = 7
+
+
+def reset_request_shown(rq, now=None):
+    """The reset request as Admin -> Users shows it: the stored one while it is under RESET_REQUEST_DAYS old, else None
+    (also for a request without a readable time). Nothing is written: the stored request stays until it is allowed,
+    the person resets, or a newer request replaces it."""
+    if not isinstance(rq, dict):
+        return None
+    try:
+        at = float(rq.get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+    return rq if (_now() if now is None else now) - at < RESET_REQUEST_DAYS * 86400 else None
+
+
 # wrong authenticator codes for one account since its last sign-in at which the administrators are told too
 WRONG_CODES_TELL_ADMINS = 5
 
@@ -116,6 +134,10 @@ NOTICE_PAGE = """{% extends "auth_base.html" %}
 </div>
 {% endblock %}"""
 NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,40}$")
+# a NEW account's name (sign-up, manage_users.py add): as NAME_RE, but never starting with "-", so a name can never be
+# read as an option where it is passed to a command (n9b, 2026-12-08); NAME_RE still finds an older account's name
+NEW_NAME_RE = re.compile(r"^[a-zA-Z0-9._][a-zA-Z0-9._-]{1,39}$")
+NEW_NAME_RULE = "2-40 letters, digits, dot, dash or underscore, not starting with a dash"
 PASSWORD_CHANGED = "Password changed. Log in with the new password."
 LOGIN_NOTICES = frozenset((PASSWORD_CHANGED,))        # the sign-in page shows no other ?notice= text
 ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
@@ -203,6 +225,7 @@ MANAGEMENT_PATHS = ("/management", "/api/mgmt/", "/api/copy/", "/api/lookups", "
                     "/api/overview/spikes",       # the spike notice on the Overview's buttons (counts only)
                     # the Executive portal's Abused or Compromised totals (counts only; sweep 2026-11-14: refused here)
                     "/api/intelligence/totals",
+                    "/api/day/updates",           # the Executive portal's late-report notices (names and arrival times, no counts; schedule.py)
                     "/api/beacon/finding/")      # a finding's decoded beacons, counts only (beacon_findings.py)   # all the management role can open
 MANAGEMENT_ONLY = "management"            # the permission (and role) that cannot be given to any other role   # all a researcher (no 'view') can open
 LOWEST_ROLE = "external"
@@ -639,7 +662,7 @@ class Audit:
         except OSError:
             pass
 
-    def add(self, event, user="", target="", detail="", ip=None, ua=None):
+    def add(self, event, user="", target="", detail="", ip=None, ua=None, state="", ref=""):
         try:
             ip = ip if ip is not None else (request.remote_addr or "")
             ua = ua if ua is not None else request.headers.get("User-Agent", "")
@@ -647,6 +670,10 @@ class Audit:
             ip, ua = ip or "", ua or ""
         rec = {"t": round(_now(), 3), "event": event, "user": user or "", "target": target or "", "detail": str(detail)[:300],
                "ip": ip, "location": location(ip), "ua": (ua or "")[:200]}
+        if state in signup_conflicts.STATES:    # register_conflict: the matched account's state (item 9), a fixed word
+            rec["state"] = state
+        if ref:                                 # register_conflict: the random key also in data/signup_conflicts.json
+            rec["ref"] = str(ref)[:32]          # (the Audit portal joins the two by it; never a typed value)
         # A write that fails (a full disk, a read-only folder) no longer vanishes (review 2026-11-15): it is logged as an
         # error and shown in the admins' bell while it lasts (system_alerts.py), and the first entry written once the log
         # works again is the gap itself (audit_write_failed: how many entries, between when and when, why), so the
@@ -1404,6 +1431,66 @@ def install(app, base_dir, logger):
             return True
         return any(n.lower() == low for n in current)
 
+    def email_key():
+        """The key deleted accounts' e-mail addresses are kept under (signup_conflicts.email_hash): the people codes'
+        key, data/person_code.key (kept across restarts and in every backup). None when it cannot be read: then no
+        address is kept and none matches (the check fails open, item 9)."""
+        try:
+            import person_code
+            return person_code._key()
+        except (RuntimeError, OSError):
+            return None
+
+    def conflict_of(name, email):
+        """(why, state) for a sign-up: why "name" or "email" (a taken one) or "" (free); state the matched account's:
+        active, pending, disabled or deleted (signup_conflicts.STATES). The deleted-address hash is made for every sign-up
+        first, whatever follows, so every sign-up takes the same work."""
+        low, em = (name or "").lower(), str(email or "").strip().lower()
+        current = users.all()                              # re-reads the file first
+        gone_email = signup_conflicts.deleted_match(users.data.get("deleted_emails") or [], em, email_key())
+        for n, u in current.items():
+            if n.lower() == low:
+                return "name", signup_conflicts.state_of(u.get("status"))
+        if low in (users.data.get("deleted_names") or ()):
+            return "name", "deleted"
+        if em:
+            for u in current.values():
+                if ((u.get("profile") or {}).get("email") or "").lower() == em:
+                    return "email", signup_conflicts.state_of(u.get("status"))
+        if gone_email:
+            return "email", "deleted"
+        return "", ""
+
+    def keep_deleted_email(name, u):
+        """Under users.lock, before an account is deleted: its e-mail address kept as a keyed hash for
+        DELETED_EMAIL_KEEP_MONTHS months (never the address itself), and the expired ones dropped. Returns (the words
+        for the deletion's audit entry, how many expired ones were dropped)."""
+        entries, gone = signup_conflicts.fresh(users.data.get("deleted_emails"))
+        em, key, note = str((u.get("profile") or {}).get("email") or "").strip().lower(), email_key(), ""
+        if em and not name.lower().startswith(TEST_PREFIX):
+            if key:
+                entries.append({"hash": signup_conflicts.email_hash(em, key), "name": name, "deleted_at": int(_now())})
+                until = time.strftime("%Y-%m-%d", time.gmtime(_now() + signup_conflicts.keep_seconds()))
+                note = f"; its e-mail address is kept as a keyed hash until {until} (a sign-up with it makes no account)"
+            else:
+                note = "; its e-mail address is not kept (the key data/person_code.key could not be read)"
+        users.data["deleted_emails"] = entries
+        return note, gone
+
+    def purge_note(gone):
+        if gone:
+            audit.add("deleted_emails_purged", user="Looking Glass", detail=signup_conflicts.purge_words(gone))
+
+    def approval_match(name, u):
+        """A pending account whose e-mail address is a disabled account's or a deleted account's: that state, else ''."""
+        em = str((u.get("profile") or {}).get("email") or "").strip().lower()
+        if not em:
+            return ""
+        for n, o in users.all().items():
+            if n != name and o.get("status") == "disabled" and ((o.get("profile") or {}).get("email") or "").lower() == em:
+                return "disabled"
+        return "deleted" if signup_conflicts.deleted_match(users.data.get("deleted_emails") or [], em, email_key()) else ""
+
     def active_admins():
         # the temporary accounts of security_testing/security_retest.py never count: the first-run page stays as it is while
         # the retest runs on a server that has no administrator yet
@@ -1431,6 +1518,12 @@ def install(app, base_dir, logger):
         s, ended = sessions.check(request.cookies.get(cookie_name()), ip, ua)
         if ended and "another" in ended[0]:
             audit.add("session_misuse", user=ended[1]["user"], detail=f"{ended[0]} (session of {ended[1]['ip']})")
+        elif ended:
+            # SESS-AUD (suitefix2): a session ended by the idle timeout or the maximum age is written down too (it was
+            # only the other-address and other-browser ends), so an auditor sees every session end, not only the
+            # sign-outs and kicks
+            audit.add("session_expired", user=ended[1]["user"],
+                      detail=f"{ended[0]} (session of {ended[1]['ip']}, signed in {int(_now() - ended[1]['created']) // 60} min before)")
         if s:
             u = users.get(s["user"])
             # account removed, revoked, or its password changed after this login: the session ends
@@ -1590,7 +1683,29 @@ def install(app, base_dir, logger):
         kw.setdefault("form", {})
         kw.setdefault("countries", countries)
         kw.setdefault("default_country", default_country)
+        if tpl == "login.html" and swap_mode():
+            # the same card the page carries (login.html includes _login_card.html), as JSON for the page's script;
+            # the same status code, the same cookies (step_response sets lg_step on this answer as on the page)
+            resp = jsonify(card=render_template("_login_card.html", **kw), view=kw["view"])
+            resp.headers["Cache-Control"] = "no-store"
+            resp.headers["Vary"] = "X-Step"
+            return resp, code
         return render_template(tpl, **kw), code
+
+    def swap_mode():
+        """The name-and-password step sent by the sign-in page's script (static/js/auth-step.js, ISSUES row 27,
+        2026-12-09): the next card is answered as JSON and put in place, without a new page. Only that step (a POST to
+        /login with no "step" field), only with the script's header, and only once the Origin / Sec-Fetch-Site guard
+        has passed (security.py sets g.origin_checked). Every later step is the usual form POST."""
+        return (request.method == "POST" and request.path == "/login" and "step" not in request.form
+                and request.headers.get("X-Step") == "card" and getattr(g, "origin_checked", False) is True)
+
+    def swap_full():
+        """The next screen needs a page of its own: the script sends the same form again the usual way."""
+        resp = jsonify(full=True)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Vary"] = "X-Step"
+        return resp
 
     def start_session(name, nxt, persist=False):
         ip, ua = client()
@@ -1687,7 +1802,10 @@ def install(app, base_dir, logger):
             # message (review 2026-11-13: a crafted link could put a fake warning on the sign-in page)
             notice = request.args.get("notice", "")[:200]
             notice = notice if notice in LOGIN_NOTICES else ""
-            view = request.args.get("form") if request.args.get("form") in ("signin", "register") else ("signin" if notice else "choice")
+            # sign-up is its own page (anti-fingerprinting C, 2026-12-08): an old link to the form here goes there
+            if request.args.get("form") == "register":
+                return redirect("/register")
+            view = "signin" if (request.args.get("form") == "signin" or notice) else "choice"
             return page("login.html", next=nxt, view=view, notice=notice)
         if remote_needs_tls():
             return page("login.html", 403, next=nxt, view="signin", error="Log in over HTTPS from other computers (see docs/INSTALLATION.md).")
@@ -1791,9 +1909,16 @@ def install(app, base_dir, logger):
             return page("login.html", 401, next=nxt, view="signin", error=attempts_msg(WRONG_SIGNIN, ip, name),
                         username="")
         if status == "disabled":
-            audit.add("login_refused", user=name, detail="account revoked")
-            return page("login.html", 403, next=nxt, view="signin", error="This account has been revoked. Contact an admin.")
+            audit.add("login_refused", user=name, detail="account disabled")
+            return page("login.html", 403, next=nxt, view="signin", error="This account has been disabled. Contact an admin.")
+        # a right password is written down once per pass, whatever comes next (the Security Architect's R1, row 27,
+        # 2026-12-09): before, a right password on an account with a second step (or a set-up page) left no audit line
+        audit.add("password_ok", user=name, detail="sign-in card in place" if swap_mode() else "")
         if not u.get("totp"):
+            if swap_mode():
+                # the set-up page (its QR library) and the session's first page need a page of their own: nothing else
+                # is made or counted on this pass (no step, no secret, no session); the script sends the form again
+                return swap_full()
             if not mfa_required and status == "active":
                 throttle.ok(ip, name)
                 return finish_login(name, nxt, persist=remember)
@@ -1946,14 +2071,21 @@ def install(app, base_dir, logger):
                 # 409 told anyone which names and e-mail addresses have accounts); the administrators are told
                 prof = st.get("profile") or {}
                 em = str(prof.get("email") or "").lower()
-                conflict = st.get("conflict") or ("name" if name_taken(name) else
-                                                  "email" if em and any(((u.get("profile") or {}).get("email") or "").lower() == em
-                                                                        for u in users.data["users"].values()) else "")
+                # seen at the first step, or taken meanwhile (looked at again: the state is the account's now)
+                conflict, cstate = conflict_of(name, em)
+                if st.get("conflict") and not conflict:
+                    conflict, cstate = st["conflict"], st.get("conflict_state") or ""
+                # deleted accounts' e-mail hashes past DELETED_EMAIL_KEEP_MONTHS go with this write (both ways below
+                # save users.json), and the audit log says how many
                 if conflict and st.get("setup") and not active_admins():
                     # the first administrator proved access to the server with the setup code: told plainly, as they
                     # control the server anyway (an earlier sign-up or a deleted account holds the name)
                     return page("login.html", 409, view="register",
                                 error="That name or e-mail address is already used on this server. Choose another.")
+                kept, purged = signup_conflicts.fresh(users.data.get("deleted_emails"))
+                if purged:
+                    users.data["deleted_emails"] = kept
+                    purge_note(purged)
                 if conflict:
                     if st.get("invite") and INVITE["use"]:
                         # a sign-up link is used up by a sign-up that ends without an account too: one try per link,
@@ -1967,11 +2099,19 @@ def install(app, base_dir, logger):
                                       detail=f"sign-up link {used.get('id', '')} made by {used.get('by', '')}: "
                                              "no account (the name or e-mail address was already in use)")
                     users.save()          # the same writes as a free name's (the last step's time tells nothing)
+                    # one random key in both records, so the Audit portal joins what was typed to this audit entry
+                    # exactly, never by time alone (the user, 2026-12-09, answer 9)
+                    cref = secrets.token_hex(8)
                     if not name.lower().startswith(TEST_PREFIX):     # the self-tests' own sign-ups stay out of the bell
-                        # beside users.json (the checks point that at a throwaway folder: never the installation's data)
+                        # beside users.json (the checks point that at a throwaway folder: never the installation's data);
+                        # entries past SIGNUP_CONFLICT_KEEP_DAYS or beyond the newest 200 go in the same write, with an
+                        # audit entry of the counts
                         signup_conflicts.record(os.path.dirname(users.path), conflict, prof.get("full_name", ""),
-                                                prof.get("email", ""), username=name)
-                    audit.add("register_conflict", user=name if conflict == "name" else "",
+                                                prof.get("email", ""), username=name, state=cstate, audit=audit,
+                                                ref=cref)
+                    # the matched account's state as a field of its own (item 9); the words of the detail stay as they
+                    # were, which signup_conflicts_audit.py reads the reason from
+                    audit.add("register_conflict", user=name if conflict == "name" else "", state=cstate, ref=cref,
                               detail=("a sign-up used this account's name" if conflict == "name"
                                       else "a sign-up used an e-mail address that already has an account") + ": no account made")
                     return page("enrol_done.html", name=name, codes=codes, status="pending")
@@ -2051,8 +2191,8 @@ def install(app, base_dir, logger):
         is_test = name.lower().startswith(TEST_PREFIX)
         test_key_ok = _is_loopback(ip) and hmac.compare_digest(request.headers.get("X-LG-Automation", "").encode("utf-8", "replace"),
                                                                 automation_key.encode("utf-8", "replace"))
-        if not NAME_RE.match(name) or (is_test and not test_key_ok) or name.lower().startswith(CHECK_PREFIX):
-            return fail(400, "User name: 2-40 letters, digits, dot, dash or underscore.")
+        if not NEW_NAME_RE.match(name) or (is_test and not test_key_ok) or name.lower().startswith(CHECK_PREFIX):
+            return fail(400, f"User name: {NEW_NAME_RULE}.")
         # the first administrator: "this computer" is not proof enough (a reverse proxy set up wrongly makes every
         # visitor look local), so the one-time setup code from the server is needed too (first_run.py)
         first = not active_admins() and not is_test
@@ -2077,14 +2217,18 @@ def install(app, base_dir, logger):
                                   check_domain=check_domain)
         if problem:
             return fail(400, problem)
+        # the full name is shown on pages (greeting, findings, PDFs); the sign-in name never is (half of what signs in).
+        # A full name equal to the sign-in name left the Overview greeting with "there" (the user, 2026-12-11: "Refuse
+        # at registration"); compared without case and spaces, as names are
+        if re.sub(r"\s+", "", f["full_name"]).casefold() == re.sub(r"\s+", "", name).casefold():
+            return fail(400, "Your full name can't be the same as your sign-in name: the sign-in name is never shown "
+                             "on pages, your full name is. Choose a different sign-in name, or give your full name.")
         # names and e-mail addresses that differ only in letter case are the same (review 2026-11-13: "Grace" could
         # register beside "grace", and pass for her on every page that shows a user name)
         # A taken name or e-mail address is not refused here (2026-11-28, informational): the 409 said a name was taken.
         # It goes through the same steps as a free one and ends on the same page, without an account (enrol_submit);
         # the administrators are told (signup_conflicts.py).
-        conflict = ("name" if name_taken(name) else
-                    "email" if any(((u.get("profile") or {}).get("email") or "").lower() == f["email"].lower()
-                                   for u in users.all().values()) else "")
+        conflict, cstate = conflict_of(name, f["email"])     # a deleted account's e-mail address too (item 9)
         # at most 100 sign-ups waiting from the last 7 days: accounts waiting for approval AND sign-ups that ended without
         # an account (a taken name or e-mail address), both over the same 7 days, so both age out together. Counted
         # otherwise, the limit filled or freed up differently for free and taken names and told them apart (security
@@ -2100,7 +2244,7 @@ def install(app, base_dir, logger):
         throttle.count(("register", ip), 3600, add=True)     # only registrations that reach the authenticator step count
         secret = totp_new_secret()
         tok = new_step({"kind": "enrol", "user": name, "secret": secret, "hash": generate_password_hash(pw), "setup": first,
-                        "invite": inv_tok if (inv and not first) else "", "conflict": conflict,
+                        "invite": inv_tok if (inv and not first) else "", "conflict": conflict, "conflict_state": cstate,
                         "profile": {"full_name": f["full_name"], "organisation": f["organisation"], "email": f["email"], "country": f["country"]}})
         return step_response(enrol_page(name, secret, "/"), tok)
 
@@ -2297,10 +2441,13 @@ def install(app, base_dir, logger):
             out.append({"name": n, "role": u.get("role", LOWEST_ROLE), "status": u.get("status", "active"), "created": u.get("created"),
                         "mfa": bool(u.get("totp")), "recovery_left": len(u.get("recovery", [])), "registered": u.get("registered", {}),
                         "last_login": u.get("last_login", {}), "approved_by": u.get("approved_by", ""), "sessions": live.get(n, 0),
-                        "reset_requested": u.get("reset_requested") or None, "profile": u.get("profile") or {},
+                        "reset_requested": reset_request_shown(u.get("reset_requested")), "profile": u.get("profile") or {},
                         "reset_allowed": u.get("reset_allowed_until", 0) > _now(),
                         # an allowed reset cancelled after wrong codes on the reset page: {at, wrong, why}
                         "reset_cancelled": u.get("reset_cancelled") or None,
+                        # a sign-up waiting for approval whose e-mail address is a disabled or deleted account's (item 9):
+                        # the state only, never which account; this list is for 'users' holders only (need above)
+                        "matches": approval_match(n, u) if u.get("status") == "pending" else "",
                         "you": n == g.user.get("user")})
         from findings import ACTED_NAME   # the roles' display names (one shared label); the key stays what is saved
         return jsonify(users=out, roles=sorted(roles.roles, key=lambda r: (r != LOWEST_ROLE, r == "admin", r)), me=g.user.get("user"),
@@ -2333,8 +2480,14 @@ def install(app, base_dir, logger):
                     return jsonify(error="Unknown role"), 400
                 if not u.get("totp"):
                     return jsonify(error="This account has not set up its authenticator yet."), 400
+                # checked again now (item 9): the list's warning may be older than a disable or a deletion since
+                match = approval_match(name, u)
+                if match and body.get("anyway") is not True:
+                    return jsonify(error=f"This sign-up's e-mail address belongs to a {match} account. Approve it only "
+                                         "if you know this is the same person and they should have access again.",
+                                   matches=match), 409
                 u.update(status="active", role=role, approved_by=me_, approved_at=int(_now()))
-                detail = f"role {role}"
+                detail = f"role {role}" + (f"; approved anyway: its e-mail address belongs to a {match} account" if match else "")
             elif action == "role":
                 role = body.get("role")
                 if not isinstance(role, str) or role not in roles.roles:     # review 2026-11-13: a list answered 500
@@ -2346,13 +2499,14 @@ def install(app, base_dir, logger):
             elif action == "revoke":
                 if losing_admin:
                     return jsonify(error="This is the last admin."), 400
-                u["status_before"] = u.get("status", "active")   # what restore gives back
-                u["status"] = "disabled"; u["changed"] = int(_now()); detail = "account revoked"
+                # shown as Disable (item 9); the action, the stored value and the audit event keep their names
+                u["status_before"] = u.get("status", "active")   # what Enable gives back
+                u["status"] = "disabled"; u["changed"] = int(_now()); detail = "account disabled"
             elif action == "restore":
-                # only a revoked account, and back to what it was: restore used to make any account with an
+                # Enable: only a disabled account, and back to what it was: restore used to make any account with an
                 # authenticator active, a pending one too, without its approval (external review, 2026-11-12)
                 if u.get("status") != "disabled":
-                    return jsonify(error="Only a revoked account can be restored (a pending one is approved instead)."), 400
+                    return jsonify(error="Only a disabled account can be enabled (a pending one is approved instead)."), 400
                 was = u.pop("status_before", None) or ("active" if u.get("approved_at") else "pending")
                 u["status"] = was if (was != "active" or u.get("totp")) else "pending"; detail = f"status {u['status']}"
             elif action == "reset_mfa":
@@ -2371,7 +2525,8 @@ def install(app, base_dir, logger):
             elif action == "delete":
                 if losing_admin:
                     return jsonify(error="This is the last admin."), 400
-                users.data["users"].pop(name, None); detail = "account deleted"
+                note, purged = keep_deleted_email(name, u)       # item 9: its e-mail address as a keyed hash
+                users.data["users"].pop(name, None); detail = "account deleted" + note
                 # the name stays reserved: someone registering it later would inherit the old account's findings,
                 # notes, channel memberships and audit history under the same name (review 2026-11-13)
                 gone = users.data.setdefault("deleted_names", [])
@@ -2380,6 +2535,8 @@ def install(app, base_dir, logger):
             else:
                 return jsonify(error="Unknown action"), 400
             users.save()
+        if action == "delete":
+            purge_note(purged)
         if action in ("revoke", "delete", "reset_mfa", "role"):
             sessions.end_user(name)
         audit.add(f"user_{action}", user=me_, target=name, detail=detail)

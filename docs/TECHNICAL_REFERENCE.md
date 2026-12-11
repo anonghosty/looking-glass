@@ -117,10 +117,12 @@ Its server side is in small modules called from `app.py`:
   by a different `beacon_decode.py`. At most 200,000 answers (`BEACON_KEEP_MAX`), the ones asked for longest ago let
   go first; an answer not asked for in `BEACON_KEEP_DAYS` days (120) is let go too. Written at most once a minute and
   at exit. Deleting it is safe. Tests: `tests/check_beacon_keep.py`, `tests/check_bounded_books.py`.
-- **`recent_days.py`, older days kept for analyst codes.** `app._day_for` gives an analyst code its day: the copy in
-  memory, or a day loaded from MongoDB and kept by `RecentDays` for `ANALYST_DAY_KEEP_S` seconds, at most
-  `ANALYST_DAY_KEEP` days (default 1; 0 keeps none), valid only for the constituency settings version and store
-  generation it was loaded at. A many-day code is read a day at a time. Test: `tests/check_recent_days.py`.
+- **`recent_days.py`, older days kept for analyst codes.** `intel_match_api._day_for` gives an analyst code its day: the
+  copy in memory, or a day loaded from MongoDB and kept by `RecentDays` for `ANALYST_DAY_KEEP_S` seconds (default 1800), at most
+  `ANALYST_DAY_KEEP` days (default 3; 0 keeps none), valid only for the constituency settings version and store
+  generation it was loaded at. The slots are shared by both platforms and every code (one slot let a services day push
+  a code's own day out, 2026-12-08); a kept day costs about 4.3 KB per Sinkhole record and 3.2 KB per services record.
+  A many-day code is read a day at a time, never more than `ANALYST_DAY_KEEP` days held at once. Test: `tests/check_recent_days.py`.
 - **`pdf_refs.py`, the PDFs' References section.** Orders every PDF's references: explained names by criticality (a
   CVE's CVSS severity, actively exploited first; an infection's or issue's highest record severity), then Shadowserver
   reports by Shadowserver's severity. Levels come from the PDF's records, the days in memory (`DAYS`) and
@@ -145,6 +147,12 @@ Its server side is in small modules called from `app.py`:
   Settings → Task monitor shows it on the Report pipeline card (`pipeline.mail_tls_off`). When the mailbox cannot be
   read, the pipeline's status carries the reason (`email_error`, from `mail_sources.MailSourceError.reason`: no account
   or password), shown in the bell and on that card. Test: `tests/check_system_alerts.py`.
+- **The bell while report days load (`system_alerts.Alerts.for_user`, `loader_gate.busy()`).** A bell request reads
+  its alert sources anew (some 85 small file reads), and each read waited behind a day load busy on the processor.
+  Only while a load runs or waits for its turn, and for 2 s after the last one (`loader_gate.busy()`), the bell hands
+  out the alerts it read at most `system_alerts.BUSY_REUSE_S` (60) seconds ago. At any other time the reuse is 0 s:
+  every request reads them anew, so a new alert appears at once. A cleared alert disappears at once in both cases.
+  Test: `tests/check_bell_during_loads.py` (a timing row).
 - **The pipeline's run problems (`run_problems` in `shadowserver_pipeline.py`).** Returns the run's errors and
   warnings, each `{"key", "count", "text"}`. Errors (a file, rows, a report, an attachment, a link, a zip or the API
   not loaded or not usable, a report name quarantined, a file that stopped its loader process even when loaded alone
@@ -222,9 +230,21 @@ Its server side is in small modules called from `app.py`:
   list, how many values it has in all (on the map's statistics also `others`, the events outside the rows). The pages,
   PDFs and CSVs use it for "Top N of M" and for the Other part; a list that is not cut needs no `totals`.
 - **`neutral.py`, what a signed-out visitor learns (anti-fingerprinting).** Standard status phrases, plain error and
-  redirect bodies, hashed static ETags and, signed out, a short Content-Security-Policy. `/healthz` answers loopback
-  only; `security.py` sends no `Server` header. `auth.PUBLIC_STATIC` lists the only files served signed out. The
-  sign-in pages (`auth_base.html`, `login.html`, `forgot.html`) show the organisation's name only. After sign-in,
+  redirect bodies, hashed static ETags and, signed out, a short Content-Security-Policy. The Content-Security-Policy
+  and Permissions-Policy go only on answers a browser renders as a document (`security.is_document`: HTML, SVG, XML,
+  not a redirect); redirects, JSON and files carry the other headers only. `/healthz` answers loopback
+  only; `security.py` sends no `Server` header. Nothing under `/static/` answers signed out (`auth.PUBLIC_STATIC` is
+  empty): the sign-in pages carry their styles, scripts and globe outline in the page, built in memory for this
+  installation by `signin_assets.py` from the shipped files (the `app.css` rules the sign-in pages can use, then
+  `auth.css` and `pw-meter.css`; each script in a `<script nonce>`; `land-110m.json` as a data block checked against
+  the hash `auth-bg.js` pins), without comments or white space, the platform's `lg-` names (classes, `data-` attributes, globals, properties) renamed with a keyed
+  hash of the installation's secret key; nothing is written to disk, and a changed source file is picked up at the
+  next sign-in page (test `tests/check_signin_inline.py`). The
+  sign-in pages (`auth_base.html`, `login.html`, `forgot.html`) show no logo and no name but the sign-in page name
+  (`signin_name.py`), empty by default. The sign-up form is drawn on `/register` only (the sign-in page links
+  to it; `/login?form=register` is sent there; test `tests/check_signup_page.py`). Every JavaScript and CSS file is served without its comments
+  (`comment_strip.py`, called from `neutral.py`; licence notices `/*!`, `@license`, `@preserve` kept; a range request
+  gets the whole stripped file; the files on disk keep their comments; test `tests/check_comment_strip.py`). After sign-in,
   `auth.start_session` redirects to `/welcome?next=…` (`signin_welcome.py`), then `next` (`auth._safe_next`).
   `deploy/make_tls_cert.sh` names the certificate after the first name given or the machine. Test:
   `tests/check_fingerprint.py`.
@@ -306,11 +326,29 @@ Its server side is in small modules called from `app.py`:
   with ` | `). Readable field names: `field_labels.py` and `static/js/lg-fields.js`, from
   `static/data/field_labels.json`. Shadowserver's own event mapping: `ss_attack.py` (`GET /api/attack`'s `ss_seen`;
   tactics from `data/names_attack.json`). Certificate and TLS facts: `tls_facts.py` (`/api/svc/detail`'s `tls`).
+  For a viewer who does not see hosts, `GET /api/combo-codes/<code>` answers through `acodes.masked_names`: the
+  items of a cross-report code (LG-X, its `parts` of report and items) get the same rule as the items of a one-report
+  code (LG-C). A services code's items are also decided when answering, by `services_intel.item_shown` (the rule of
+  Intel gathered and the Across reports views): a certificate SHA-256, an SSH host key, a page hash or free text seen
+  on fewer than 5 hosts is held back and counted in `held`; an item without a field label is held; with no services
+  index every item is held. Every look-up of a code (`/api/combo-codes/<code>` and the `/intel/<code>` page) is one
+  `data_viewed` entry with the account, the role and the code, a refused one marked "(refused)"
+  (`data_access.LOOKUPS`; `tests/check_combo_code_parts_masked.py`).
   Routes: `GET /api/combo-codes/<code>` (researchers, management, analysts, admins), `POST /api/combo-codes/new`
   (researchers, admins), `POST /api/combos/search`, `GET /api/combos/search/<id>`,
   `POST /api/combos/search/<id>/stop`, `GET /api/combos/search/<id>/download` (`unmasked` + `export`, never in Demo
   mode, only the analyst who ran it), page `/combinations`. Audit `combo_code`, `combo_search` and `combo_export` (each
   ZIP download, and each call of a decided review's report, `/review/<id>/report`, which is not kept).
+  Pattern codes (`LG-O-`, `LG-XO-`, `A-`) are searched by `combos_pattern.py`: the code is resolved on the kept days
+  (`hostpat_table.find`, 404 in words when no kept day lists it); a host matches a day when its whole set equals the
+  pattern's (3c's `hostpat_detect.exact_hosts` on the set `hostpat_table.base_keys` gives for LG-O/LG-XO, the day's abnormal-count rows for LG-AB, whose old A- form resolves too); a day not kept is worked
+  out again from MongoDB with the worker's own reader (`hostpat_read.read_day`, which `hostpat_worker.py` imports; the
+  web service never imports the workers) and `hostpat_detect.analyse`. Records from both platforms are put in one shape
+  (`combos_pattern.one_shape`, readable report names) and the CSVs end with `pattern_code`, `pattern_kind`,
+  `pattern_set`. A pattern search goes to management only through `POST /api/combos/search/<id>/review` (one finding
+  per ticked organisation, or a case); `/acode` refuses it (400). The review's `drill_code` (an analyst code per
+  platform the records are on, `combo_review.pattern_selection`) only carries the Executive view, in the finding's
+  channel (`acodes.in_channel`); approval and rejection stay on the finding.
 - **`finding_watch.py`, findings over time** ([USER_GUIDE.md](USER_GUIDE.md#findings-cases-and-who-holds-them)). Keeps
   a finding's reported days and how many of its devices the latest day shows again (one background worker). A finding
   nobody is acting on (`new`, `management`, `researcher`, `analyst`) whose devices were last seen over
@@ -322,7 +360,11 @@ Its server side is in small modules called from `app.py`:
   `data/acodes/<code>.json` (0600), so masked roles see the same records; the code book holds what it stands for
   (kind `a`, no host addresses). `POST /api/analyst-codes` (analysts, admins; never in Demo mode) makes the code and a
   finding; `GET /api/analyst-codes` lists them; `GET /api/intel/acode/<code>` and page `/intel/<code>` show
-  researchers, management and analysts those records' names, definitions, combinations and patterns. The Executive
+  researchers, management and analysts those records' names, definitions, combinations and patterns. The page takes
+  the code as typed (`acodes.page_code`: upper case, letters, digits and hyphens only, at most 24 characters, so an
+  `LG-AB-` code arrives whole); any code but `LG-A-` gets 400 "This page is for analyst codes (LG-A). A combination
+  code (LG-C, LG-X, LG-O, LG-XO, LG-AB) opens on the Combinations page." The Findings page's reply box links to the
+  finding's first `LG-A-` code (a review's drill code), and draws no link when it has none. The Executive
   `code` filter and the Combinations search accept them (the code's day only). Audit `analyst_code`.
 - **`findings.py`, findings.** Number, title, a copy of the note's text and codes, status and history in
   `data/findings.json`. Statuses `new`, `management`, `researcher`, `analyst`, `advisory`, `closed`.
@@ -395,7 +437,8 @@ test system with made-up data, never on a live server) and `security_testing/sec
 
 External services: **MongoDB** (database `shadowserver` by default; read only, never written); **Mapbox** (a public
 `pk.` token for map tiles in the browser and the Geocoding v6 API on the server, each place looked up once and cached
-in `data/geocache.json`); fonts from Google Fonts. Country flags come with Looking Glass (`static/img/flags/`, 252
+in `data/geocache.json`). The two typefaces (Inter and Geist Mono, SIL Open Font License 1.1) come with Looking Glass
+(`static/fonts/`, one variable file each, served after sign-in; the sign-in pages use the system's own typeface), so no font is fetched from anywhere else. Country flags come with Looking Glass (`static/img/flags/`, 252
 public-domain flags, 40 pixels wide), so no flag is fetched from anywhere else.
 
 For development, `.venv/bin/python app.py` runs it on `http://localhost:<PORT>` (`PORT` in `.env`). As a service, use
@@ -451,6 +494,10 @@ it unchanged beside the pipeline's `deploy.sh`. Its steps and exit codes:
 `deploy/stale_files.py` moves code files on `.release_files_history` (every file any release shipped there) but not on
 `.release_files` to `backups/stale-<time>/`; with no history list it moves nothing. It refuses a list it cannot trust
 and never follows links ([INSTALLATION.md, Updating](INSTALLATION.md#updating)).
+Every module the platform runs (`app.py`, `gunicorn.conf.py`, each unit's script and everything they import, read
+from the code without running it) must be on `.release_files` or, on an installation, on the list of files added
+on that server beside it; the list must be one the updater reads (not refused) and name exactly the fingerprinted
+files. Test: `tests/check_release_files_closure.py`.
 
 In the maintainer's working copy, files of that computer that no release ships can be named in `.maintainer_paths` at
 the top of the platform folder, one `<path>  <reason>` per line. Only exact files inside `deploy/`,
@@ -544,6 +591,58 @@ end) loads too. A report failing a required check is listed on the overview as "
 `/api/diagnostics` gives the full check; `tools/diagnose_reports.py` runs it read-only. Rows load by filename prefix
 (`YYYY-MM-DD-…`).
 
+**Analyses kept per day and viewer, and the warm-up.** The analysis windows of both platforms (`/api/svc/insight`,
+the map's `/api/insight` and its drill-down lists `/api/insight/drill`) are worked out once per loaded copy of the
+day, per masking view and per selection, then kept: the next person asking the same gets the kept answer.
+- **The key.** The loaded copy of the day, the masking view (hosts shown or masked, and for a masked viewer whether
+  the report text is shown), whether the day's beacons are decoded, the constituency, the network names, the reports,
+  and the whole selection. One viewer's answer is never served to another viewer.
+- **Per request.** What depends on the moment asked (the "as of" time, the replay hour) and on the viewer's own right
+  (the "Abnormal issue count" host label) is added to each answer when it is sent. A CSV download (`all=1`) gets
+  every row.
+- **One pass.** The services analysis reads a selection's records once for its figures, hosts and every list
+  (`svc_onepass.py`). The map's analysis and drill-downs read the whole day's facts per host (its reports and
+  infections) from a table made once per loaded day (`analytics_api._day_hosts`), not from a pass over the whole day
+  on every request. The answers are the same as before, byte for byte (`tests/check_svc_onepass.py`).
+- **The warm-up** (`warm_views.py`, run by `warmup.py` after each change of the days in memory). It works out the
+  views everyone opens first, unfiltered, for each masking view: hosts shown, masked, and masked with the report text
+  shown (researchers): `/api/svc/stats`, `/api/svc/facets`, the Services whole-day analysis `/api/svc/insight`,
+  `/api/stats`, `/api/facets` and `/api/geo`. The first person after a day reload finds them ready, whatever the role.
+- **Intelligence counts** (`/api/intelligence/totals` for the Executive portal, and the Intelligence summary). The
+  rows per report and day of the last 8 report days are counted in the database. The latest day, whose files are
+  still arriving, is counted again every `TTL` (120 s). The 7 days before it are counted again at the same time only
+  when their report's change marker moved: `change_marker`, the report's row count from the collection's metadata
+  (`estimated_document_count`, one call per report every `TTL`, no scan). A row added to any day moves it, so a late
+  file for an earlier day shows within `TTL` (2 minutes), as before. Every day is counted again when the day changes
+  or the constituency changes (Settings). The collection names are asked once per summary. The answers are the same as before, byte for byte, for every role (`tests/check_intel_totals.py`).
+
+**After a start: the warm-up first, and "being worked out" instead of a long wait.** No request counts for minutes
+while a person waits, and no answer comes near the reverse proxy's 120 s limit (Caddy's `write 120s`; an answer cut
+there shows in the browser as `ERR_HTTP2_PROTOCOL_ERROR`).
+- **When the warm-up starts.** `warmup.py` starts its first round when the start-up's day loads are done: days are
+  in memory, their copies have not changed and no load has run (`loader_gate.busy`) for `LG_WARM_QUIET_S` (12 s),
+  `LG_WARM_READY_MAX_S` (300 s) at most. Its log line says how long it waited. Not on a fixed timer: a timer started
+  it beside the day loads, and the two took turns.
+- **Its order** (`warm_views.jobs`). First the heavy counts (Intel gathered, the services definitions, the sinkholes
+  per report, the names seen); then the answers the Definitions and Intelligence pages ask for first, kept as a
+  person's request finds them (`/api/intel/summary`, `/api/intel/leads` and `/api/kb/services` for researchers and
+  administrators, `/api/intel/patterns` for researchers and analysts); then the views above. A job whose request does
+  not answer 2xx to the warm-up's viewer fails, and the log names it (`tests/check_warm_jobs.py`). The bell
+  (`/api/notifications`) is not warmed: it is per person.
+- **"Being worked out"** (`being_worked.py`). When Intel gathered, the services definitions or the sinkholes per
+  report have no counts yet, they are counted in the background, one heavy piece of work at a time with the day
+  loads (the loader gate), never in the request. A page script that can wait sends `X-LG-Poll: 1`: within 2 s it
+  gets status `202`, `Retry-After: 3` and `{"working": true, "what": "...", "retry_after": 3}`, and asks again after
+  `retry_after` seconds until the answer is there. A request without the header waits as before, but at most
+  `LG_WORK_BOUND_S` (90 s, 110 at most) for the whole answer, then gets `503` with the same JSON. The same holds for
+  a second request for a kept answer (`response_cache.py`) that another request is still working out: it never
+  counts a second time. A "being worked out" answer is never kept. Out-of-date counts are still served at once while
+  they are counted again behind the page. The Services card on the Definitions page polls this way and says "being
+  worked out" until its figures are in.
+- **The code check's first run** (`code_integrity.py`) waits, after its 180 s, for the warm-up's first round and for
+  the day loads to end (900 s at most). Measured on the test system, one full scan takes 27-32 s of reading and
+  hashing files, with a worst stall of 37 ms for the other threads.
+
 ## Configuration (`.env`)
 
 Every setting, with examples: [CONFIGURATION.md](CONFIGURATION.md). The main ones:
@@ -587,23 +686,29 @@ Every setting, with examples: [CONFIGURATION.md](CONFIGURATION.md). The main one
 | `GET /api/related?src_ip=&at=` | what one infected host did today: connection count, first and last seen, infections, contacted hosts |
 | `GET /healthz` | liveness; this computer only (loopback), anyone else gets 404 |
 
-## Intro page
+## The Overview (intro page)
 
-The welcome page opens on the first visit in each browser session; refreshes go straight to the map. **Overview** in the top bar (or the logo) returns to it. It shows:
-- the day being replayed;
+`/` is the Overview of every role: `templates/overview.html`, rendered by `overview.py`, one page with one layout for every role (2026-12-09). No map is loaded under it: the map (`index.html`, mapbox-gl and deck.gl) is only ever sent at `/network-communications`, and its **Overview** header button is a link to `/`. `/overview` is the same page (roles with `view`: a 302 to `/`); `/?intro=1`, the old address, is a 302 to `/`.
+
+Why: measured on the test system (headless Chromium, 5 runs each, medians, first paint to 2.5 s after it), the map-backed Overview had 13 long tasks (4,459 ms in all, the longest 2,962 ms) and 9 animation frames in 2.5 s, against none and 146 frames for the page without the map. The logo's drawing stalled behind the map's start-up.
+
+Every role gets the hero card (the drawing logo `svg.intro-logo` with its `il-*` parts, the kicker, the greeting and the "recorded under your name" line) and **Your pages** (`_portal_cards.html`). Roles that see the platforms (`view`: analysts, admins, external accounts) also get, filled by `static/js/overview-platforms.js`:
+- the day being replayed and the constituency line under the greeting;
 - live totals: events, reports with data out of all monitored reports, source hosts, infections / categories, affected cities and hosts seen in several reports;
 - the full-day activity strip and the attack-type mix;
-- **every monitored report**, those with data that day first.
+- **every monitored report**, those with data that day first; the services reports; Shadowserver's special reports;
+- the **Glossary** tab of both platforms (hidden under Peace of mind).
 
-It has two buttons: **Explore the platform** and **Explore in demo mode**.
+The two platform cards are links to their pages and carry the spike notice. All figures come from `GET /api/overview` (counts only, no network names or IPs), `/api/svc/facets`, `/api/svc/glossary`, `/api/report_glossary` and `/api/settings/public`, as before; roles without `view` never load that script and are refused `/api/overview`. The page refreshes every minute, and within about 15 s when the services platform's clock changes. The page carries `arrive-fade.js` in its `<head>` and `loader.js`, so the arrival cover and the rule that holds the hero logo's drawing while the cover is up apply to it. The logo is still for users who prefer reduced motion. Checked by `tests/check_overview_layout.py`.
 
-All figures come from `GET /api/overview`; the report list from the live collection registry. New collections with src/dst fields are discovered within `REGISTRY_REFRESH_SECONDS` (default 3600), so the count grows by itself beyond 30. The page refreshes every minute while open. The logo is animated (the arc draws in and flows, the impact ring pulses), except for users who prefer reduced motion.
-
+The hold is one rule in `static/css/app.css`: while `html.lg-arriving` is set, or `#lgTransition.on` is up and not yet `.leaving`, every animation inside `.intro-logo` is paused (`animation-play-state: paused`). The drawing therefore starts once the cover has gone and is seen from its first stroke, instead of running on unseen under the cover. Measured on the test system: the logo's ring is still empty when the cover starts to fade and when it has gone, on every role, on a refresh and on a return. Checked by `tests/check_arrive_cover.py`.
 ### Animated logo: loading and page transitions (`static/js/loader.js`)
 
 Shared by the map, the services platform and Settings:
 - **While data loads**, the logo appears next to the loading message: the analysis and detail panels ("Analysing…", "Loading the details…"), the live stream while it waits for records, and Settings while it loads. Records scroll through the lens, the arc draws, and the hit pulses. Any element with the class `i-loading`, `st-loading` or `lg-loading` gets it automatically.
-- **Between pages** (intro → services, services → overview, any page → Settings and back), the logo draws itself (rim, handle, then the arc) with "Opening …". The next page keeps it on screen until its first figures arrive (at least 0.7 s, at most 1.6 s), then it zooms and fades into the platform. **Explore the platform** on the intro shows the same logo over the intro before the map appears.
+- **Between pages** (intro → services, services → overview, any page → Settings and back), the logo draws itself (rim, handle, then the arc) with "Opening …", and the page being left moves on only once the drawing has ended (the arc's own end, 2.5 s at the most). While it draws, the page being left stands still: `LGLoader.go` sets `html.lg-leaving`, and the map's frame loop (`app.js`, `frame()`) does no work while it is set, so the drawing has the page's thread to itself; Back to that page from the browser's cache takes the class off. The cover sits above the page, the tutorial's "New here?" box included (z-index 2500, the box 2400); only the "could not be reached" line at the foot of the page (`loader.js`) stays above it. The next page has it on screen from its first moment, already drawn, still (nothing on it moves while the page starts; r26b: on every cover and every loading line the logo sways in a loop until it lifts, `lgl-bob` on `.lg-logo-wrap` in `app.css` (not on the SVG), a transform the compositor runs even while the page's script is busy; on the cover its records scroll and its ring pulses too; `--logo-phase`, set from the clock by `LGLogo.phase` (`arrive-fade.js`, also called by `show()` in `loader.js`), keeps the sway at the same point across the hand-over between pages; it pauses as the cover fades and stops with it; Lite and reduced motion: still; checked by `tests/check_arrive_logo_loop.py`) and at full strength (`static/js/arrive-fade.js` in each page's `<head>` reads the `lg.arrive` mark before anything is painted), and only fades it out over `--motion-out`: at once when the page is ready, after about 150 ms at the most. There is no minimum time on arrival and the logo never fades in over a page that is already drawn; cards still loading show their own loading lines. A reload, a typed address or a link from outside has the same cover from the first moment, "Loading", with the logo drawing itself there; it fades out once, when the page is ready and the drawing has ended (2.5 s at the most after the page is ready).
+- **The first content on the map and the Executive portal.** These two pages say in their markup that their first content holds the arrival's cover (`<body data-lg-hold-arrival>`: `templates/index.html` in map mode, `templates/management.html`), so `loader.js` decides it in `arrive()`, before its 150 ms timer could release the cover, whatever the order in which the page's scripts arrive. They hand that content to `LGLoader.holdArrival(promise, label)`: the map (`app.js`) its first figures, filters and lists and the whole-day map drawn and settled (the map's first `idle` after it; not waited for in a tab that is not shown), the Executive (`management.js`) its first figures. The cover stays until that content is in, `LGLoader.ARRIVE_MAX` (8000 ms from `arrive()`) at the most; the cards then show their own loading lines. `holdArrival` never raises a cover: once the cover has gone, and in Lite or with reduced motion, it does nothing. It keeps a set of its own, so `LGLoader.wait()`, the fade after signing in and every page without the attribute are unchanged. Back to a page from the browser's cache lets go of what is held. `arrive-fade.js` takes the cover down by itself at 10000 ms (ARRIVE_MAX + 2000), whether `loader.js` ran or not. Checked by `tests/check_arrive_holds.py` (Chromium) and `tests/check_arrive_cover.py`.
+- **Within a page**, the full-screen logo answers only something the person just did (saving, verifying, generating a report): `LGLoader.busy()` checks the browser's user activation. A page's own loading never raises it, and `LGLoader.wait()` never does.
 - In **Lite** display mode and for users who prefer reduced motion, the logo is still and pages switch without delay.
 
 ## Settings (both platforms): country and constituency
@@ -633,6 +738,16 @@ Shared by the map, the services platform and Settings:
 - **Constituency.** Leave it on "Whole country", or choose the networks your CSIRT is responsible for. The card holds the mode and a live summary ("N networks, M address blocks, K other ranges"); the choice is made in the Constituent column of the network list (Network names & types, `net-editor.js`), one AS number at a time: **Not in**, **The whole network** (saved in the AS number list) or **Some address blocks** (an expansion row lists the network's /24 blocks with records, busiest first, from `GET /api/settings/address-blocks?asn=N` in `address_blocks.py`; a block belongs to the network most of its records are in; ticked blocks are saved as address ranges). **Other address ranges**, under the table, takes ranges of no listed network, such as a government network without its own AS number. On load, `GET /api/settings/address-blocks?summary=1` gives each network's block count and which saved ranges are exactly one of those blocks; those show as that network's chosen blocks, any other saved range under Other address ranges. Saving: `POST /api/settings` with `networks` (AS numbers) and `cidrs` (address ranges). Both platforms then keep only records whose host is in the constituency (the map platform: the source or destination side; the services platform: the host), and every figure, list, map, analysis and export follows. Saving reloads both platforms' data; open pages refresh by themselves and show **Constituency: N networks** in their top bars, as does the intro page.
 - **Deployment.** The same settings can be given in `.env` as `COUNTRY`, `CONSTITUENT_ASNS` and `CONSTITUENT_CIDRS`. The page shows the lines for your current choice. Settings saved on the page are stored in `data/settings.json` and take precedence.
 - **Who can change them.** Accounts with the Settings permission (administrators), from a recent sign-in. Accounts without the permission do not see Settings. (The old `SETTINGS_TOKEN` header was removed: settings have one rule.)
+- **Security page.** The sign-in check, the sign-in page name, the password policy, the code check and the service
+  files are on `/security` (`security_page.py`, `templates/security.html`; permission `settings`, as Settings;
+  anyone else gets `denied.html`, 403). Their APIs did not move. The bell links name `/security#cardCode` and
+  `/security#cardUnits`; an older `/settings#card…` address is sent on to `/security` by `pipeline-settings.js`.
+- **The header menus.** `templates/_page_nav.html` groups the header's page buttons: Today, Monitor, Research,
+  Reports, Investigate, Findings, Your account, then Settings (the gear: Settings, Security, Admin, Audit portal) and
+  Log out. Each page keeps its own condition, so a role is offered exactly the pages it was before, plus Security where
+  it has Settings, and the gear lists each administration page only for the roles with its permission; Security and
+  the Audit portal have no header button of their own (test `tests/check_nav_menus.py`). A group of two pages or more is a `<details class="nav-menu">`;
+  `header-tips.js` keeps one open and closes it on Escape or a click elsewhere.
 - **The replay schedule is unaffected.** It still waits for the reports themselves, so a narrow constituency with no records on a day is not mistaken for a missing report.
 
 ## Glossary and hover explanations
@@ -689,7 +804,7 @@ With `MALPEDIA_TOKEN` set in `.env`, every infection description (in the event d
   NVD's own analysis only from the background thread (every 10 minutes, at NVD's pace, one worker process; `NVD_API_KEY` makes it 10 times faster). Cache `data/cve_cache.json` (NVD / CVE.org / EPSS 7 days, KEV 1 day), merged between worker processes.
   Non-CVE issues come from `data/issues.json` (shipped) and the `issues` of `data/definitions.json`, never looked up. `GET /api/issues/batch?values=` (permission `malpedia`).
   A CVE's title in lists (`CveIntel.known_titles` / `known_title`, cache only, never a request): CISA KEV's name, else the CNA's title, else the first whole sentence of the description (`short_title`). `app._defined_titles` (the code cards' definitions) and the Definitions list use it; a researcher's definition overrides it. Nothing is copied into `definitions.json`: the record is read from the cache each time, so it follows the weekly refresh.
-  Codes for CVEs / issues and infections in `for_hosts` (since 2026-11-19 ONE per name, not per report: `issue_code(first, name, reports)` = `cross_code` of `[(report, []) for each report] + [("Issues found", ["Issue: name"])]`, `sink_code(first, name, reports)` likewise with `"Botnet sinkholes"`; a one-report code made before reads and resolves as it did), `small_codes.code_for` below 5 hosts, registered with `on_codes`; `Matcher` resolves them from `host_issues`. `ServicesIntel.carried(hosts)` gives a cross-report pattern's CVEs, issues and infections with counts; `intel.py` keeps the device sets of the 12 shown patterns per name (`xhosts`) for it and drops them before answering.
+  Codes for CVEs / issues and infections in `for_hosts` (since 2026-11-19 ONE per name, not per report: `issue_code(first, name, reports)` = `cross_code` of `[(report, []) for each report] + [("Issues found", ["Issue: name"])]`, `sink_code(first, name, reports)` likewise with `"Botnet sinkholes"`; a one-report code made before reads and resolves as it did), `small_codes.code_for` below 5 hosts (no code for the external role and demo mode; researchers and analysts get it: `viewer_gets_small_codes`, the CSIRT's choice of 2026-12-10), registered with `on_codes`; `Matcher` resolves them from `host_issues`. `ServicesIntel.carried(hosts)` gives a cross-report pattern's CVEs, issues and infections with counts; `intel.py` keeps the device sets of the 12 shown patterns per name (`xhosts`) for it and drops them before answering.
 - Management portal: `management.py` (`/management`, `GET /api/mgmt/comms|services` with filters and `day`, `GET /api/mgmt/explain?kind=infection|issue&name=`, `GET /api/mgmt/report?platform=` executive PDF). Answers carry aggregates only (counts, shares, trends, facets) and never an address; other roles get 403. Permission `management` is exclusive (`auth.Roles` strips it from every role except `management` and `admin`; the `management` role is always exactly `["management"]`); management users are confined to `MANAGEMENT_PATHS`.
 - Look-up jobs: `POST /api/lookups` {kind: issues | malpedia, values} (permission `malpedia`, CSRF; at most 400 names, two running jobs per user) starts a background job; `GET /api/lookups/<id>?since=n` returns progress, the new log lines and, when done, the results. The page shows them in a progress window (`static/js/pdf.js`, `LGLookup.run`). Malpedia jobs wait and continue when Malpedia's 30-a-minute limit is reached.
 - Reports: `GET /api/insight/report` and `/api/svc/report` return a ZIP (PDF + complete list as CSV, formula-safe); `format=pdf` returns the PDF alone (then the list is printed).
@@ -719,6 +834,179 @@ thread's normal. `unusual_detect.py` holds the arithmetic: the median and median
 the lift of a pair, and each report's bar learned from the team's decisions. `unusual.py` serves the page
 (`/unusual`, analysts and administrators), `/api/unusual` (also researchers, without devices), the devices behind a
 card, Confirm, Dismiss and Stop watching (audited), and `/api/mgmt/unusual-week` for the Executive card.
+
+## Organisational patterns (`hostpat.py`, `hostpat_detect.py`, `hostpat_worker.py`)
+
+`hostpat_worker.py` reads the last 8 report days (and the 7 before each, for the abnormal-issue-count week rule) with the
+platform's read-only account, the constituency's device on each record as Unusual activity counts it. Per day it
+writes `data/hostpat/days/<day>.json` (0600, kept 8 days: addresses in it, analysts only), then `findings.json` (one
+finding per pattern by its stable id, per address with an abnormal issue count and per host lead, each day applied once, in order),
+`research.json` (the latest day as a researcher may see it) and `status.json` (counts and the data-scale alarms). A
+day whose record counts changed is read again. `hostpat_detect.py` holds the rules and every cut-off;
+`hostpat.py` serves `GET /api/intel/patterns` and `GET /api/intel/patterns/<P-id or LG-O code>?tick=...`:
+analysts and administrators (the unmasked permission) in full, researchers (definitions) through
+`researcher_view` / `researcher_drill` and the researchers' text masking, every other role refused.
+
+A researcher's drill-down lists, and lets them tick, only the items 5 or more of the pattern's hosts carry; any other tick is refused (400) the same way as a tick that is not an item. When the ticked items narrow the pattern to fewer than 5 hosts, the answer is the total as "fewer than 5" and nothing else: no item, no day, no network. An analyst's view of either route is written to the data-access log (`data_access.py`, `data_viewed`), as on every other page with addresses; a researcher's (counts only) is not (`g.data_access_skip`). The worker removes a closed finding from `findings.json` `HOSTPAT_KEEP_CLOSED_DAYS` (31) days after it was last seen, with the pattern ids that pointed to it. Any finding, open or closed, keeps its host addresses at most `HOSTPAT_KEEP_HOSTS_DAYS` (31) days after it was made (`hostpat_detect.drop_hosts`, also on a run with no new report day): then its host list is removed, its count stays (`ticked_n`, `hosts_dropped`), and the analyst routes say "host list no longer kept"; an abnormal-issue-count or host finding, keyed by its address, is then keyed by an HMAC-SHA256 of it with the installation's own key (`data/hostpat/retention.key`, 32 random bytes, 0600, made by the worker once), so the same address seen again continues the same finding; without a usable key such a finding is removed (fail closed). The worker sets `sys.dont_write_bytecode` before its imports, so a run by hand writes no compiled file. Tests: `tests/check_hostpat.py`, `tests/check_hostpat_routes.py`.
+
+The page side is one card, `templates/_patterns_card.html` with `static/js/org-patterns.js` and `static/css/org-patterns.css`, included on the Definitions page (inside its `definitions` permission block) and on Unusual activity (`/unusual`, analysts and administrators). It draws what each role's answer holds; it hides nothing in the browser and never works a count out from two answers. Its tabs: Looking Glass asks, Organisational patterns, Known patterns, Abnormal issue counts and, for analysts, Cross-organisation patterns (the patterns with 2 or more networks at the floor, `big_networks`; measured on the test system's data, 8 days to 2026-12-08: 29 to 42 a day against 119 to 143 patterns at the floor). Network names come from `/api/networks` and report titles from `/api/kb/services` when the viewer may read them, else the AS number or the report's own name. Ticks are sent as repeated `tick=` parameters; a researcher can tick only the items the unticked drill-down listed. Addresses are drawn only in the analysts' parts: the abnormal-issue-count list (from the analysts' answer) and the host table. No inline script or style (CSP).
+
+P2 routes, `hostpat_more.py` (installed by `features.py`): `GET /api/intel/patterns/<P-id or LG-O code>/hosts?tick=&day=&asn=` is the analysts' host table (the `unmasked` permission; every other role 403, researchers above all). It reads the kept day files, never `research.json`, and builds its rows with `host_table.rows`, the one function the map's "Most active source hosts" also uses (`report_downloads.api_insight`), from the day's events in memory at request time (both platforms merged per host), so city and first and last seen are never stored; a day not in memory gives the hosts without events. `host_table.LABEL_OF` adds "Abnormal issue count" or "Raised issue count" (the latest day file) for a viewer with `unmasked` only, and none in demo mode. The host table reads the kept day files once per request (8 reads) and calls `host_table.rows(..., labels=False)`, as its rows carry their own label; `LABEL_OF` keeps the label sets in one cache entry keyed by the name, size and modification time of every day file, reads the latest kept day file again only when that key changes, and replaces the entry whole under a lock (measured 2026-12-09: asking `LABEL_OF` per row read every day file per row, about 60 s for a 315-host pattern; test `tests/check_hostpat_hosts_scale.py`). `GET /api/intel/patterns/asks` gives the asks file in full to analysts and as counts to researchers (`hostpat_asks.masked`, then the researchers' text masking); Management gets no Looking Glass asks (lgolink3b; the user, 2026-12-09: "this shouldnt be on overview", "looking glass asks is just for research/ti analyst pages", then "yes" to no asks for management at all): `GET /api/mgmt/asks`, the Overview's Today card (`templates/_asks_today.html`, `static/js/asks-today.js`) and its include in `templates/overview.html` are removed; the asks are on the research page (Definitions) and Unusual activity only, in the patterns card's asks tab. Downloads: the page asks the route again with `download=1` and saves the CSV (`LGLoader.saveBlob`); the analysts' routes are `data_exported` in the data-access log (`data_access.DOWNLOADS`), a counts-only download is one audit line `pattern_export` (Audit portal, data tab). GET only, so there is nothing to protect with a CSRF token.
+
+Looking Glass asks (`hostpat_asks.py`, pure functions; patterns spec section 6): the pairs of items on `HOSTPAT_ASKS_MIN_HOSTS` or more hosts; lift = k / (a x b / N); the exact hypergeometric tail P(X >= k) with Benjamini-Hochberg at `HOSTPAT_ASKS_FDR`, and lift `HOSTPAT_ASKS_LIFT` or more; then an ask when z = (k - median) / (1.4826 x MAD) reaches `HOSTPAT_ASKS_Z` against the last `HOSTPAT_ASKS_HISTORY_DAYS` days (at least `HOSTPAT_ASKS_MIN_HISTORY`), a flat history by a Poisson tail at `HOSTPAT_ASKS_POISSON`; else a known pattern. Every pair on 5 or more hosts is kept in the history, gated or not, so its usual is its own count. Always important (infection + CVE on a host, a CISA KEV CVE from `data/attack_kev.json`, abnormal issue counts, a cross-organisation pattern): in the asks once when new, again only on the same change rule against the days it was there. `hostpat_worker.write_asks` applies each complete day once to `data/hostpat/asks_history.json` (counts only, 31 days) and writes one list per kept day, `data/hostpat/asks/<day>.json`, with each pattern's trend (new, growing or known against its earlier kept days), and the latest as `data/hostpat/asks.json`. The pages read the list of the platform's report day (`hostpat_more.asks_doc`), so the hourly worker's list of the next day never shows early. The day result format is 2 (`item_n`, `n_hosts`). The timer: `deploy/hostpat_timer.sh install` writes `looking-glass-hostpat.service` and `.timer` from their templates (`deploy/service_unit.py render-unit --kind hostpat`), once a day at 06:00 UTC plus up to 30 minutes, the same sandbox as the unusual-activity worker, its own sandbox check (`sandbox_selfcheck.py --kind hostpat`); the installer sets it up. The retention rule (`hostpat_detect.drop_hosts`, every run) came first, as the spec asks.
+
+P2, the rest of the approved list (QUESTIONS.md 2, 3, 6, 9, 11, 13, 14 and the proposals 1, 7, 10, 12):
+
+- **One asks list, two kinds** (spec :187-188, :216): `asks_answer` in `hostpat_more.py` adds today's Intel gathered leads (`intel.Intel.leads()`, as this viewer gets them through `intel.leads_shown`) after the pattern asks, as rows of `kind: "indicator"` (`hostpat_asks.indicator_rows`), only when Intel gathered has already counted the report day (`Intel.cache["data"]`), so the asks list never starts that count; `indicators_ready` says whether it had. Researchers get them with Intel gathered's own masking and every records count under 5 as "fewer than 5" (`hostpat_asks.indicator_counts_only(..., with_value=True)`); management gets no asks (lgolink3b). `kinds` counts each kind. The indicators keep Intel gathered's order; they are not scored by the pair statistics (spec :244: not measured for them). The card filters by kind in the browser (`#patKinds`); a CSV has a Kind column.
+- **Make analyst code** (spec :150): no new route. `POST /api/analyst-codes` (`acodes.py`) takes `{pattern: LG-O code, ticks, asn, title, text, to}`; after its own checks (analysts, not in demo mode, CSRF, a recent sign-in, the researcher), the hook `acodes.PATTERN_HOSTS` (set by `hostpat_more.install`, function `pattern_hosts`) picks the pattern's hosts that carry every tick, in that network, on the pattern's latest kept day: the same selection as the host table (`pick`). A pattern with an infection item becomes a network communications code (`filters` of `src_ip`), else a services code (`ip=` query). At most 5,000 hosts (`MAX_CODE_HOSTS`). The book entry keeps `pattern: {code, ticks, asn, day}` (no host) and the label starts "Organisational pattern LG-O-…"; `api.pattern_of(code)` reads it back. The host table answer carries `acode` (none for an earlier day). The button is `static/js/pattern-acode.js` on Unusual activity (with `people-pick.js`, not when masked): `org-patterns.js` only dispatches `lg:pattern-hosts` with a slot, so it still never writes.
+- **Make analyst code from Abnormal issue count rows**: no new route. `POST /api/analyst-codes` takes `{abnormal: "all" | [row places], digest, title, text, to}`; after its own checks the hook `acodes.ABNORMAL_HOSTS` (`hostpat_more.abnormal_hosts`) reads the latest kept day's list (`shared` in the day file), compares the digest the analysts' card was given (`shared_digest` in `GET /api/intel/patterns`, `hostpat_more.shared_digest`: SHA-256 of the list's addresses in order, 16 hex), and takes the rows named by place; the page never sends an address. 1 to 5,000 addresses (`rule_a`, `MAX_CODE_HOSTS`), no floor of 5: like every analyst code, a hand-over in a finding's channel. Always a network communications code (`src_ip` filters). The book entry keeps `abnormal: {day, n, all}` (no host); the label starts "Abnormal issue counts · " and gives the hosts as a count. The audit line `analyst_code` now ends with the count of addresses for every code made there (one line per code, never an address). Tests: `tests/check_abnormal_acode.py` and its `--mutants` run.
+- **The hosts carrying a pair** (Looking Glass asks rows without a pattern code: kind `pattern`, `infection_cve`, `kev`): `GET /api/intel/pattern-pairs/hosts?key=..[&day=..&asn=..][&download=1]` (`hostpat_more.api_pair_hosts`), analysts and administrators only, refused in demo mode. The key is the row's own key (`hostpat_asks.pair_key`, or `ic:`/`kev:`), shape-checked (`PAIR_KEY_RX`, 420 characters at most) and then only compared with the keys of the report day's asks list (asks, known, important); it is never split, the items come from the listed row. Only the asks list's own day; the hosts are read from that day file's `items_of`, and a count that differs from the listed row's is refused (409). The answer has the pattern host table's keys (rows built by the same `host_rows`, `MAX_ROWS`, `cut`) plus `pair` and `kind`; `acode` is `{pair, ...}` on the latest kept day. In the data-access log as `data_viewed`, a download (`download=1`) as `data_exported` (`data_access.SENSITIVE`, `DOWNLOADS`). Neither route is in the heavy-request list (`app.py:145-148`). Make analyst code: `POST /api/analyst-codes {pair, asn, ...}`, hook `acodes.PAIR_HOSTS` (`hostpat_more.pair_hosts`), at most 5,000 hosts; the book entry keeps `pair: {key, kind, asn, day}`, the label starts "Looking Glass asks: issues seen together · ". Tests: `tests/check_pair_hosts.py` and its `--mutants` run.
+- **Pattern advisory** (spec :24-32, section 3): `advisory.blank()` starts a new advisory's Description with `ALSO_SEEN`, "This pattern is also seen at other networks.", when the analyst code behind the finding was made from a pattern and the hook `advisory.PATTERN_ALSO_SEEN` (`hostpat_more.also_seen`) finds 5 or more hosts in 2 or more networks other than the advisory's own AS numbers on the latest kept day with that pattern. The documented flow (USE_CASES.md "An analyst's view") reaches it: the pattern's LG-A code goes to a researcher, whose reply code (LG-C/LG-X) the analyst searches within that LG-A (`POST /api/combos/search` with `within`) and sends to management as a review or case; the review keeps `review.within` (`combo_review.py`), and `pattern_sentence` looks for the pattern in the review's source, its `within` and the finding's codes, in that order. No kept search of its own on the LG-A finding, no other hand-over. Everything else is the existing generation; never for the advisory of all networks; a saved advisory keeps its own text.
+- **The pattern panel on a finding** (proposal 1, spec :165): `GET /api/findings/patterns` ({finding id: LG-O code} for the findings this person sees) and `GET /api/findings/<id>/pattern` (`researcher_drill` of the whole pattern over the kept days, the researchers' text masking, `ticked` as a count) for the team roles, the finding's own channel rule (`findings.sees`, strict for non-team roles); `static/js/finding-pattern.js` on the Findings page. Counts only, so `g.data_access_skip`. `/api/findings/` is already in the researchers', management's and advisors' lists in `auth.py`.
+- **The usual floored at 1** (proposal 7): `hostpat_asks.change` uses `max(median, USUAL_FLOOR)` (1) for the flat-history Poisson tail. By hand: P(X >= 5 | 1) = 0.0037, so at the default `HOSTPAT_ASKS_MIN_HOSTS` (5) every pair that passed on a usual of 0 still passes; the floor matters only if that cut is lowered below 5 (P(X >= 4 | 1) = 0.019, P(X >= 3 | 1) = 0.080). Not measured on demo data.
+- **Tiles** (proposal 10): `GET /api/intel/patterns/counts` (analysts: patterns at the floor, abnormal issue counts, cross-organisation patterns; researchers: `researcher_view`'s patterns and shared total; others 403), from the same latest day as the card's tabs. `app.js` `patternTiles` adds them to the whole day's panel (kind `filters`, no value), never in demo mode, each a link to the card (`/unusual#cardPat`, researchers `/definitions#cardPat`).
+- **Demo mode** (proposal 12): the host table route answers 403 with words when `PUBLIC_DEMO=1` or the request has `demo=1`. The analysts' view of `GET /api/intel/patterns` and `GET /api/intel/patterns/<pid>` (hostpat.py) is refused the same way (403, the same words); the researchers' counts-only view is answered as before. Every route behind `hostpat_table.py`'s `guard()` (the pattern and pair host tables, their reports, the tile lists, their counts and the list reports) refuses the same way: demo mode is read as `hostpat_more._demo` reads it, since `core["AUTH"]` holds no `is_demo`. Tests: `tests/check_hostpat_demo.py`, and `tests/check_pattern_demo_wiring.py` through the real app start-up.
+- **The Research page** (QUESTIONS.md 3): the page at `/definitions` is named Research in the header (`_page_nav.html`), on the platforms' headers, on its Overview card and in its title; the address, `auth.py`'s lists and every older link are unchanged. The header groups (QUESTIONS.md 2) were already in place (item 8, n8b, n8d).
+- **The pill** (QUESTIONS.md 14): one `.hp-shared` rule in `static/css/app.css`.
+
+The tabs' rows come from `hostpat_detect.py`: `org_rows` (single-organisation patterns, one row per organisation
+with 5 or more of the pattern's hosts; skipped only when the exact set is on 5 or more hosts in each of 2 or more
+organisations, so a pattern can be on both tabs; its items are the group's core, or the seed set when the core has
+fewer than 2 items: a pattern is 2 or more items), `cross_rows` (the exact set on any number of hosts in each of 2 or
+more organisations, `exact_networks` / `cross_orgs`; its `match` is `cross_tally`: the smallest count over every
+listed organisation, in that one function; the same exact rows for researchers (lgolink3c: every organisation named
+with its exact count, the exact match; `xo_orgs` keeps the LG-XO code a row had when 2 or more organisations are at 5
+or more) and, for researchers, `shared_combinations` (one exact row per full set of an abnormal-count address: its
+infections, services issues and CVEs (`abnormal_keys`), every organisation named, key `LG-AB-` and 10 hex (before lgolink3d `A-`; `hostpat_detect.canon_code` still opens an old `A-` key as its `LG-AB` row, and stored data is never rewritten) over the full
+set, `combination_key`). The Intel windows count on `exact_hosts` (the hosts with exactly the set), the base
+`pick()` takes for the host table and **Make analyst code** too. Every row carries `organisations_affected`, `kinds` (infections,
+issues, CVEs) and `item_keys`. GET /api/intel/patterns gives them to analysts under `result` and to researchers
+under `view`; GET /api/intel/patterns/counts gives `cross` and `org_rows` to both. The page (`org-patterns.js`)
+draws these rows as they come: the items as chips grouped Infections, Issues, CVEs in the platforms' pill colours
+(`.dz-pill.bad` / `.info` / `.warn`, `settings.css`), the tick filter over the loaded rows' `item_keys` (no request),
+and a combination row opens the Intel gathered window through `GET /api/intel/patterns/<LG-AB key>/intel?item=<inf:, rep: or cve:...>`
+(`hostpat_intel.py`: the latest kept day's abnormal-count addresses with exactly those names, on the server only;
+fewer than 5 or unknown 404; only an `inf:` item of the combination, else 400).
+**LG-XO.** `hostpat_detect.cross_code(items, orgs)` makes a cross-organisation match's own code: `LG-XO-` and the first
+8 hex characters of the SHA-256 of the JSON of `[sorted(items), sorted(organisations)]` (`CROSS_CODE_RX`
+`^LG-XO-[0-9A-F]{8}$`; no other code family matches it). `cross_rows()` adds it as `xo_code`; the match count is still
+`cross_tally()`, unchanged. No page shows that count: the
+Cross-organisation tab and its CSV, the pattern window's header and rail and the analysis window's figures show
+Organisations affected, each organisation with its own count; `org-patterns.js` sorts the Cross rows by the number of
+organisations affected, then their hosts together. A section button of the analysis window (`pattern-table.js`)
+or a rail entry of the Intel window (`intel.js`) with a count of 0 is disabled, `aria-disabled="true"` and out of
+the Tab order (`.pt-sec-none`, `.ig-rep-none`); the `[` `]` keys step over it. `hostpat_intel.py` opens a window on it (`/api/intel/patterns/<LG-XO>/intel` and
+`/across`, the hosts narrowed to the match's organisations), and its `kept()` hook, which `notes.py` calls through
+`PATTERN_KEPT`, accepts an `LG-XO` code on a note only when a kept day's `cross_rows()` has it (2 or more organisations,
+any count; `notes.PATTERN_RX` is `^LG-(?:O|XO)-[0-9A-F]{8}$`). The window's host base (`window_base`) is the row's own:
+for LG-XO the hosts whose set equals the matched set in the matched organisations on the row's day (for researchers
+only the organisations named, 5 or more); for LG-O that day's pattern hosts, in the row's organisation when `?org=`
+names it. `GET /api/intel/patterns/<P-id, LG-O or LG-XO code>/intel?item=<inf:|cve:|rep:name>` answers one issue of
+the pattern on that base, over the hosts held in memory, in the states `ok`, `fewer` (researchers, under 5),
+`not_in_memory` and `report`; `/across` counts only the cross-report patterns that hold every infection of the set.
+Both are read only and kept out of the data-access log (counts only, no host). An abnormal issue count row (`LG-AB`): notes.py
+accepts its key while the row is on a kept day (`PATTERN_RX`, `PATTERN_KEPT`); the window's Move to notes attaches the `LG-X` code its `/across` answer already gives (`intel.cross_code`,
+recorded in the code book through `on_codes`) for the cross-report pattern whose infections are exactly the combination's. `services_intel._INSTANCE` holds the running
+ServicesIntel so the window reads the services values (read only). Tests: `tests/check_hostpat_intel.py` part 6b (the
+code, the routes, the note, every reader of a finding's codes, and the negatives: a set in one organisation, a code no
+kept day has, a malformed code).
+
+**The Across reports floor (lgolink3d).** Every Across reports view (`hostpat_intel.across()` in every pattern
+window, `ServicesIntel.gathered()`'s across, `intel.Intel._across`) lists a combination or set of reports from
+`svc_patterns.ACROSS_MIN_DEVICES` (1) device; its totals and rows come from one `least` rule. A value under the
+services floor is named by its group, each flipped by one constant in `svc_patterns.py`: `ACROSS_SHOW_VALUES` (products,
+short configuration values, tags, JARM, HASSH; on), `ACROSS_SHOW_HOST_FINGERPRINTS` (`HOST_FINGERPRINT_FIELDS`: a
+certificate's SHA-256, an SSH host key, a web page hash; off), `ACROSS_SHOW_FREE_TEXT` (kind `template` and
+`FREE_TEXT_FIELDS`; off, and `MIN_NETWORKS` still applies when on), `ACROSS_SHOW_BEACONS` (on); a CVE name at any
+count. `svc_patterns.across_shows` decides an item (`services_intel.host_pattern(..., lifted=True)`), and
+`intel.held_across` a shared indicator. The fields `Patterns.never()` refuses never become items, and every value has
+passed `Patterns.value` (hostmask) first. `services_item()` (outside Across) takes `min_hosts=1` in an LG-XO or LG-AB
+window only, as before. The answer's top 12 combinations and top 8 cross-report patterns are ranked by
+`services_intel.ranked` (most hosts first, ties by name), so every run over the same data lists the same rows
+(`tests/check_svc_intel_stable_order.py`). For a viewer who does not see hosts (a researcher), `GET
+/api/kb/service/intel` passes the item text (a pattern's value, a combination's and a cross pattern's items) through
+`privacy.kept_name`, the gate the names already had: an address written as one (`ip_find.literal_spans`) or an e-mail
+address is masked, anything else is shown as reported; admins and analysts get the answer as gathered
+(`tests/check_svc_intel_item_mask.py`). Tests: `tests/check_across_floor.py` (counted = shown at 1 to 4 hosts, the old floor as the
+negative, `services_item()` byte-equal to the previous code, a whole-file guard on every `_total`) and
+`tests/check_across_lift.py` (one check per group, a planted machine-name banner, certificate hash and SSH host key
+never shown at 1 device, each constant flipped as a negative, outside Across byte-equal to live's code).
+
+**LG-KP codes (Known patterns, 2026-12-11).** A Known pattern (an issue pair of Looking Glass asks) had no code, so Move to notes attached nothing and its finding showed nothing in the Executive portal. `hostpat_detect.kp_code` makes `LG-KP-` and 10 hex of its item keys, sorted (the same set has the same code on every day; not the `LG-AB` key of the same set). The counts and pair host routes give it (`kp_code`); `hostpat_more.kp_key` resolves a code to the row the server listed itself on the report day's asks list (the code is never split); `hostpat_table.find` then takes its hosts as `pick_pair` does (kind `KP`); `notes.PATTERN_RX` and `hostpat_intel.kept` accept it while that row is listed; `combos_pattern` takes it for Show in Executive and the Combinations search, its hosts every host carrying ALL its items (more allowed) in any network, its words naming no organisation; `findings._pattern_kind` names it Known pattern.
+
+**LG-AB codes (lgolink3d).** `hostpat_detect.combination_key` makes `LG-AB-` and 10 hex (the same hash as the old
+`A-` key). `hostpat_detect.canon_code` reads an old `A-` key as its `LG-AB-` form wherever a code comes in (the
+pattern routes, notes, the finding panel, the analyst code); stored data is never rewritten. Test:
+`tests/check_ab_code_guard.py` (no code made with a bare `A-`, the old form read only by `canon_code`).
+
+**Being worked out (lgolink3d, svcwarm4's contract).** `intel.js` and `org-patterns.js` send `X-LG-Poll: 1`; a 202
+`{working, what, retry_after}` is asked again after `retry_after` seconds and never handed on as data. `hostpat.py`
+answers `/api/intel/patterns` that way: ready within 2 s, the answer; else 202 at once while a background thread makes
+it for the same viewer and the same day files (`polled()`, keyed by the files' mtimes). Without the header the route
+answers as before. The pattern window draws each issue as it arrives (`drawPattern`; a slow one says so after
+`ITEM_SLOW_MS`). The asks are asked again only while Intel gathered is counting, backing off from 5 s to 60 s (10
+tries), and an unchanged answer redraws nothing (`redrawAsks`). The Cross-organisation rows sort by group (an
+infection, issues, CVEs only; `crossGroup`), the search reads the LG-XO code, and a report with its IPv6 twin is one
+filter chip (`chipOf`, `chipKeys`). Tests: `tests/check_hostpat_routes.py` (the 202 contract, its negative),
+`tests/check_org_patterns_page.py`, `tests/check_org_patterns_browser.py` (`live_findings`).
+
+**The analysis window (analysts; lgolink3d).** `hostpat_table.py` serves an analyst's pattern to
+`static/js/pattern-table.js`, which draws the map's analysis window (`modal insight`, the figures, the host table) from the pattern tiles
+(below) and, for administrators, on Unusual activity: `GET /api/intel/patterns/<code>/table[?org=<asn>][&section=..][&download=1]` for an `LG-O`, `LG-XO`
+or `LG-AB` code, `GET /api/intel/pattern-pairs/table?key=..` for a Looking Glass asks pair, and their `/report` routes (a
+ZIP with the PDF (`reports_pdf.build`) and the CSV, or `format=pdf`). The unmasked permission (the report also
+export); demo mode 403. `select()` is the one selection: the exact-set base (the day's hosts whose `items_of` set
+equals the row's; `LG-XO`: every organisation with that exact set, any count; `LG-O`: its organisation at the floor;
+`LG-AB`: the abnormal-count addresses with exactly those names; a pair: `hostpat_more.pick_pair`), then the section
+(`all`, `across`, `item:<inf|rep|cve>:<name>`, `org:<asn>`; `section_rows()`, the same rule as the page's). Every host
+row carries its per-item events, times and reports, so the page switches sections without a request.
+`hostpat_more.TABLE_SELECT` is that function: `POST /api/analyst-codes` with `section` (acodes.py) takes exactly the
+section's hosts, and `pick()` (the old host table and its code) uses the same exact-set base. `data_access.py` logs the
+table as a view, `download=1` and the reports as exports. The name cards (`mpCard`, `renderMpList` and their helpers)
+live in `static/js/mp-cards.js` (`window.LGMp`), loaded by the map page before `app.js` and by Unusual activity with
+`pdf.js`. Across reports, combinations: each cross-report row carries `combo` (report by report, the pattern's
+items it carried there) and `combo_key` (12 hex of it); the answer's `combos` lists them with their devices and the
+LG-X codes of their hosts (`intel.cross_code` per infection name, with `intel.record_items` over every record of that
+name, the rule `combos.Matcher` matches with; written to the combination code book once per process so they resolve).
+The section `across:<combo_key>` is that combination's hosts, for the table, its downloads and Make analyst code.
+`POST /api/combos/search` answers an `LG-O`, `LG-XO` or `LG-AB` code with words that send the analyst to the pattern tiles of the
+analysis window (400; the search itself is the lgsearch bundle). The follow-up signs (the words and score per host) and the rhythm are `followup_signs.py` (`signs()`, `rhythm()`),
+which this window calls; the map's analysis window (`analytics_api.py` `host_row`) keeps its own copy of the same
+rules until a later release moves it onto that function.
+On the map's All events window the three pattern tiles (analysts; `app.js` `patternTiles`) open
+`GET /api/intel/pattern-lists/<patterns|shared|cross>[?download=1]` in the window's own drill-down panel
+(`LGPatternTable.list`): the rows of the same latest complete day as `/api/intel/patterns/counts` (the tile's figure is
+the row count), each with `code`, `set` (readable, `item_text`), `infections`, `organisations` (`net_name`: "Name
+(ASn)") and `orgs_text`, and the answer's `columns` (the CSV's headings). `GET /api/intel/pattern-lists/<tab>/report` is
+the list's report (PDF + CSV). Unmasked only, demo mode 403, `export` for the report; `data_access.py` logs the list as a
+view and `download=1` and the report as exports; both count as heavy requests. Other roles keep the tiles as links to
+their card. The same lists take `?scope=services` (rows whose set has a `rep:` item: only services records give
+`rep:` keys, `hostpat_detect.Day.add`) or `?report=<name>` (rows whose set has `rep:<name>`), for list, download and
+report alike; `GET /api/intel/pattern-lists/counts[?scope=..|?report=..]` answers the three row counts only (same
+guard, heavy). `LGPatternTable.tiles(kpis, drill, scope)` draws the three tiles after that request (lazy; nothing on a
+refusal) on Services' whole-day window (`services.js` `renderInsight`, no selection) and on each Abused or Compromised
+report panel (`intelligence.js` `drawView`; a report without addresses, `no_ip`, gets a line instead). Abnormal rows are
+scoped by their `a_combination` items: lgolink3c's full set (`hp.abnormal_keys`, keyed by `hp.combination_key`). A toast (`toast()` in `app.js` and `services.js`) with a window open is moved into that window
+(`placeToast`, `.modal > .toast` in `app.css`: in the flow), so it is never drawn over the window's tiles.
+The four routes count in the heavy-request limits: `request_limits.heavy_rule(app, rule)` adds a route rule with a part
+in its path to the same per-person books as the exact paths `app.py` lists (`HEAVY_PER_USER`, `HEAVY_PER_MINUTE`);
+`hostpat_table.py` adds its four rules itself. The window follows the page: `unusual.py` renders the Patterns section (`patterns_card`) and its scripts only for a
+role with `settings` or `definitions` (administrators), so an analyst on Unusual activity gets the suggestions only
+(the user's decision, 2026-12-10) and opens patterns from the tiles; on Definitions the routes are asked for the researcher's view, so
+every role there (administrators too) gets the Intel gathered window. A finding made from an `LG-O`, `LG-XO` or `LG-AB`
+code gets the same pattern panel (`GET /api/findings/<id>/pattern`, no new route): `acodes.PANEL_CODE_RX` says which
+codes, and every code (`LG-O`, `LG-XO`, `LG-AB`) goes through `hostpat_table.panel()`: `hostpat_table.counts()` takes
+every kept day, each day on the same exact-set base as the window (an `LG-O` panel no longer counts the pattern's
+group with its similar hosts, which `hostpat_detect.drill` did), and reports carry their readable titles (`title_of`),
+never "In report scan_telnet". It is then floored by permission: with `unmasked` (analysts, administrators) or
+`definitions` (researchers) or `management` an `LG-XO` or `LG-AB` panel has no floor (every network named with its exact
+count, no address or host identity), through `hostpat_table.xo_a_panel`, the one switch (`PANEL_LIFTED`); advisors
+keep the floor (`researcher_drill`) and their per-organisation advisory window; auditors and external accounts get no
+panel (not in the findings team). An `LG-O` panel stays floored for every role. Tests: `tests/check_pattern_table.py` (every section of every
+code: the code's hosts equal the section's rows; the negative on the code before lgolink3d with `LIVE_DIR`; refusals;
+the report; the log; the moved cards; the shared follow-up against the map window's old rules on 3000 hosts; a burst
+limited, with the negative on the old limits; the panel for each kind and none for a malformed code; the page rule).
+Tests: `tests/check_org_patterns_page.py` (the files, offline), `tests/check_org_patterns_browser.py` (Playwright, made-up day files: researcher, analyst with the host table and its download, the asks card through /t/<role>), `tests/check_hostpat_hosts.py` (the routes, roles, label, logging, the shared host-table function), `tests/check_hostpat_asks.py` (the statistics by hand, the worker's files), `tests/check_hostpat_timer.py` (the units and the installer), `tests/check_research_menu.py` (the Research name, the address kept, each role's pages and refusals), `tests/check_asks_indicators.py` (the two kinds per role), `tests/check_pattern_acode.py` (Make analyst code through the existing route), `tests/check_pattern_advisory.py` (the same hosts, the same advisory, the one sentence; the `within` link), `tests/check_pattern_review_flow.py` (the documented flow through the routes on the worker's real days: reply, search within, review, decision, advisory), `tests/check_today_card_overview.py` (no asks card on the Overview, for every role; lgolink3b), `tests/check_hp_shared_pill.py` (the pill rule), `tests/check_p2_proposals.py` (proposals 1, 7, 10, 12). Each has negatives that show it can fail.
 
 ## UI
 
@@ -762,7 +1050,7 @@ Front-end libraries: Mapbox GL JS 3.8.0 (satellite style) and deck.gl 9.1.14 (3D
     - **Severity mix**
     - breakdown lists and the most active source hosts
   - Every breakdown row and host row can be clicked to drill further (city → infection → C2 domain → host). **Back** returns to the previous view, and **Filter map** applies that entity as a filter.
-- **Design:** neutral grey surfaces with one blue accent. Severity colors are used only for severity; infections use a separate palette with no red. Type is Inter for the UI (tabular numbers) and Geist Mono for IPs, hashes and timestamps.
+- **Design:** neutral grey surfaces with one blue accent. Severity colors are used only for severity; infections use a separate palette with no red. Type is Inter for the UI (tabular numbers) and Geist Mono for IPs, hashes and timestamps. **Nested rounded corners** follow one rule: for an element d pixels in from a corner of radius R (the container's border plus padding), the inner radius is R - d while d is at most half of R, then half of R (never square) while d is at most R; further in, the element keeps its own radius. The close pairs (the map's display switch, the intro tabs, the Executive view switch, filter buttons and legend swatches, the findings tabs, the services host pills and the map's zoom buttons) are set with CSS variables, so a radius changed on the container carries to what sits in its corner; test `tests/check_nested_radius.py`.
 - **Below 1440 px**, Intel moves into a tab in the left panel. **Below 1100 px**, the left panel becomes a ☰ drawer. **On phones**, the stream is a bottom sheet of cards (tap the grabber to expand), and the detail view opens full screen.
 
 ## The quarterly report and the purge (`quarterly.py`, `quarterly_pdf.py`)
@@ -903,6 +1191,10 @@ organisations in plain words.
 
 The audit log and its evidence, module by module:
 - `audit_chain.py`: the hash-chained audit log, its archives on rotation and the retention removals recorded in the chain.
+  Checking it (`Chain.verify()`: the Audit portal's integrity figure, read anew at most once a minute and on every
+  `/api/audit/verify`) writes nothing: it opens the log's lock file read-only and holds it shared, so a write in
+  progress (writers hold it exclusive) is still waited for, and it never creates the lock file (none yet: it reads
+  without one). Test: `tests/check_audit_verify_readonly.py`.
 - `audit_portal.py`: the Audit portal's pages and API, the control checks LG-01 to LG-15 and the access review.
 - `control_map.py`: NIST SP 800-53 Rev. 5 controls → CIS Controls v8.1 safeguards, taken unchanged from CIS's
   official mapping (CC BY-NC-ND 4.0 content, not under AGPL).
@@ -926,8 +1218,36 @@ Admin and pipeline lists added for administrators:
 - `signup_conflicts_admin.py`: `GET /api/admin/signup-conflicts` (permission `users`, read only), the sign-ups of the
   last 7 days that made no account because the sign-in name or e-mail address already had one (recorded by
   `signup_conflicts.py`, with the sign-in name typed; a malformed record is skipped; each write holds a file lock
-  beside the list, so with several worker processes no entry is lost). Admin → Users → Sign-ups that
-  made no account; the bell's alert links to `/admin#signup-conflicts`.
+  beside the list, so with several worker processes no entry is lost). Admin → Sign-up conflicts (its
+  own tab, permission `users`, badge with the count of the last 7 days); the bell's alert links to
+  `/admin#signup-conflicts`, which opens that tab. Each row carries the matched account's state
+  (`active`, `pending` for an account still waiting for approval, `disabled`, `deleted`; older entries "Not recorded").
+- Deleted accounts' e-mail addresses (item 9, `signup_conflicts.py`): on delete (`auth.py` and `manage_users.py remove`)
+  `deleted_emails` in `data/users.json` gets `{hash, name, deleted_at}`, the hash being HMAC-SHA256 under
+  `data/person_code.key` of `deleted-email:` + the lower-cased, trimmed address; never the address. `fresh()` drops
+  entries older than `DELETED_EMAIL_KEEP_MONTHS` (24) on each write, and the quarterly retention purge drops them too once it has run (`signup_conflicts.drop_expired` from `quarterly.take_results`, under the accounts' lock), audited as `deleted_emails_purged` with the
+  count. Every sign-up hashes its address (`deleted_match`, `hmac.compare_digest`), a match being a conflict with
+  state `deleted`; no key, no match (fails open). `/api/admin/users` gives a pending account `matches` (`disabled`
+  or `deleted`, else empty); `approve` answers 409 with `matches` unless the body has `anyway: true`, and the
+  `user_approve` entry then says "approved anyway". The `register_conflict` audit entry has a `state` field.
+- `signup_conflicts_audit.py`: `GET /api/audit/signup-conflicts` (permission `audit`, read only), the Audit portal's
+  Sign-up conflicts tab: the `register_conflict` entries of the audit log over the last `SIGNUP_CONFLICT_KEEP_DAYS` days (self-test entries left
+  out), each with its time, reason, the account whose name was used (as the audit log names people) and whether a
+  one-time sign-up link's "no account" entry lies within 5 seconds; a count per day, totals and the most in any
+  60 minutes (10 or more is flagged), and `by_state` (counts of `active`, `pending`, `disabled`, `deleted`, `not_recorded`). The period is `SIGNUP_CONFLICT_KEEP_DAYS` (`period_days`). What was typed is read from `data/signup_conflicts.json` (never from or into the audit log):
+  each entry joined to its audit entry by `ref`, a random key (`secrets.token_hex(8)`) the sign-up writes in both
+  records (`Audit.add(..., ref=)` and `signup_conflicts.record(..., ref=)`); entries from before the key are joined by
+  time (within 5 seconds, the same reason, for a name the same sign-in name) only when exactly one fits each way, else
+  not at all. Joined as `typed` {`full_name`, `email`, `username`}; the rest in `unmatched` (an entry with no usable
+  time there with `"when": "time unknown"`, `time_unknown: true`); `with_typed`, `keep_days`, `time_unknown` (count).
+  Each view writes one `signup_values_viewed` audit entry (Data access and exports tab, a view, not an export): who
+  and how many rows, never a value; always, whatever `DATA_ACCESS_LOG` says; self-test accounts not logged.
+  `signup_conflicts.py`: `SIGNUP_CONFLICT_KEEP_DAYS` (default 90, 7 to 400); `record()` cuts each value (120, 254, 64
+  characters) and drops older entries and those beyond the newest 200 under the file lock; `drop_old()` drops older
+  entries (by age only) from `quarterly.take_results` when a purge result was taken (in a try/except of its own,
+  after `drop_expired`'s) and once a day from `quarterly.tick` (`drop_daily`, in the quarterly module's existing
+  background check; no timer of its own); an entry with no usable time is kept. Each removal writes one
+  `signup_entries_purged` entry with the counts only (Accounts and access tab; not an alert row).
 - `reports_not_loaded.py`: `GET /api/admin/reports-not-loaded` and `GET /api/admin/reports-not-loaded.csv`
   (permission `settings`): every report file the pipeline keeps in `attachments_backup/` and `unzipped_backup/` but
   does not load, by file name only (no file is opened, nothing is written). The list comes without file names;
@@ -966,6 +1286,13 @@ domain (`/etc/caddy/Caddyfile` written by `deploy/caddy_front.sh`, not `--intern
 /api/admin/signin-check` ('settings', CSRF, a recent sign-in, every-time confirmation) change it; passkeys are refused
 without HTTPS and a host name, or before the administrator has two. Tested by `tests/check_signin_check.py`.
 
+The sign-in page name: `signin_name.py` keeps the one name the sign-in pages show (`data/signin_name.json`, mode 600,
+written whole and swapped in), apart from the organisation's name (`organisation.py`, advisories only). Its context
+processor gives the templates `signin_name`, "" when none is set or the file is damaged (a name with `<`, `>` or a
+control character is never shown). `GET` and `POST /api/admin/signin-name` ('settings', CSRF, JSON, a recent sign-in;
+the fresh check in `stepup.py` RULES, kind settings) read and change it; "" clears it; at most 120 characters. Each
+change is one audit event, `signin_name_set`, with the old and new name. Tested by `tests/check_signin_name.py`.
+
 Settings → Update: `platform_update.py` (`GET` and `POST /api/admin/update`: 'settings', CSRF, a recent sign-in; an
 update, not a check, asks for the every-time confirmation) only writes `data/update/request.json` (mode 600) and shows
 `data/update/status.json` and `log.jsonl`. The work is `deploy/update_run.py`, started by the path unit
@@ -977,7 +1304,7 @@ against a made-up repository with tags signed by a made-up key.
 No sign-in names in pages: `person_code.py` gives each account an opaque code (HMAC-SHA256 of the sign-in name with
 the installation's own random key, `data/person_code.key`: 32 bytes, mode 600, made once on first use and the same for
 every worker; `p-` and 20 hex characters). Removing the key file only changes the codes (map pins in browsers are
-cleared). Templates get it as `lg_me` (the `data-user` attribute: map pins per
+cleared). A damaged key (`person_code.KeyDamaged`: shorter than 32 bytes, or there but unreadable) makes no code: the routes that name a person answer 503 in words, and the administrators' bell says which ("The key for the people codes is damaged", "The key for the people codes cannot be read" with the kind of error); an unreadable key also writes one error line in the service log, at most once a minute. Neither names anything of the key itself. Tested by `tests/check_person_key_damaged.py` and `tests/check_person_key_unreadable.py`. Templates get it as `lg_me` (the `data-user` attribute: map pins per
 account); `/api/findings/people` lists people by code and `findings.recipient()` turns a code back into the account
 only among those offered; `notes.py` says `mine` instead of the author's sign-in name. Tested by
 `tests/check_no_signin_names.py`, which walks every GET route as every role but admin.
@@ -1039,6 +1366,23 @@ Security scripts:
   `/api/overview`, `/api/settings/public` and the Executive data carry `tz` ({zone, city, offset, same_as_utc}) for
   the replay day, and the pages show the same moment in that zone beside UTC with `static/js/localtime.js` (the
   browser's own time-zone database, so daylight saving is right). The Executive PDF does the same with `timezones.py`.
+- Operations start (`schedule.py`: `_tick_ops` and the functions after it, Settings > Country > Start of work,
+  `OPS_START`, `OPS_MISSING`): with a start of work set, the due report day is yesterday from the ready time (start of
+  work in the zone, minus 60 minutes, as UTC) and it starts from 00:00 at the ready time for every role, since every
+  page reads the one replay clock (`report_day.py`). Before switching, `completeness()` compares the day's report
+  signature with the 7 days before: a report received on each of them and not in yet is missing (each report comes as
+  one file a day); a report under a fifth of its median is a drop, listed as news and never held. With the hourly
+  pattern timer installed (`hourly_patterns()` reads `/etc/systemd/system/looking-glass-hostpat.timer` every 5
+  minutes), the pattern day `data/hostpat/days/<day>.json` must also carry the same `reports` (the worker records them
+  from 2026-12-11) and not be partial (`pattern_ready()`). `wait` holds the old day (`awaiting` in `/api/clock`, with
+  `until`) at most until the start of work, then switches and names what is still missing; `switch` changes day at the
+  ready time and keeps naming it. Late reports: the map and the services platform announce them from `/api/clock`
+  (`report_changes`); the Executive portal asks `GET /api/day/updates` every minute (report names and times only, the
+  view, management or settings permission) and reloads its figures quietly. The warm-up (`warmup.py`) runs whenever
+  the days in memory change, so the switch is followed by the usual warm-up. A thread checks the clock every 10
+  minutes against network time (`timedatectl`), MongoDB's `localTime` and the browsers' `?c=` clocks (2 minutes
+  allowed); problems go to the bell (`system_alerts.py`). `GET /api/ops/status` (settings permission) feeds the line on
+  the Settings page. Checked by `tests/check_ops_start.py`.
 - CIS in the Audit portal (`control_map.py`): `NIST_TO_CIS` and `CIS_TITLES` are CIS's mapping, unchanged (CC BY-NC-ND
   4.0). Looking Glass's own reading is kept apart in the same file: `BACKED` (check → safeguard → condition on the
   check's facts, CIS's figures: 45 days dormant, 90 days retention, weekly reviews, MFA required), `NOT_BACKED`
@@ -1046,6 +1390,9 @@ Security scripts:
   every other pair, is "related". `audit_portal.py` passes the facts the checks computed. `cis_for(nist, check)`
   returns CIS's fields plus an `lg` field, which the portal shows as a separate badge and the PDF as a line marked
   "Looking Glass:". `CERTIFICATION_NOTE` ("The CIS Controls are used here as a map...") goes with the data.
+- HEAD and OPTIONS (`head_as_get.py`): every HEAD or OPTIONS request is answered as the GET to the same address would
+  be (the same status and headers), without the body. The platform treats it as that GET in every check and log entry,
+  so a HEAD to a download is logged as the download would be although no data leaves.
 - Data access logging (`data_access.py`, CIS 3.14): an `after_request` hook writes `data_viewed` for answered GETs of
   `/api/events`, `/api/svc/events`, `/api/related`, `/api/insight`, `/api/insight/drill`, `/api/svc/insight`,
   `/api/svc/drill`, `/api/svc/detail`, and `data_exported` for `/api/svc/hosts.csv`. The detail is every request
@@ -1107,12 +1454,19 @@ Security scripts:
   `tests/run_admin_db_tests.sh`. Tested by `tests/check_served_build.py`.
 - Workers' sandbox checks after a restart: `worker_freshness.py` reads `data/sandbox_selfcheck.json` and the rendered
   timer units (`OnUnitActiveSec=`), and gives each timer worker a deadline of its interval plus 10 minutes after the web
-  service's last start. A worker past its deadline is an alert in the bell (`system_alerts.py`); the update helper, started
-  by a path unit, has no deadline. `unit_check.py`'s alert for out-of-date unit files comes back every day while they
-  differ. Tested by `tests/check_worker_freshness.py`.
+  service's last start. The organisational patterns worker's timer runs every hour (`OnUnitActiveSec=1h`, an interval like the
+  others, since 2026-12-11). An installation that has not installed it keeps the daily calendar
+  (`OnCalendar=*-*-* 06:00:00 UTC`): its deadline is the first 06:00 UTC at or after the later of that start and the timer file's own time, plus
+  its `RandomizedDelaySec=` (30 minutes), plus 10 minutes. A worker past its deadline is an alert in the bell
+  (`system_alerts.py`); the update helper, started by a path unit, has no deadline. A worker this release ships (its
+  `.service` template in `deploy/`) whose unit files are not installed is a note for administrators with its one
+  install command: the unusual-activity worker, the patterns worker and the update helper; never the web service or the
+  connectors worker, and none where `looking-glass.service` itself is not installed. `unit_check.py`'s alert for
+  out-of-date unit files comes back every day while they differ. Tested by `tests/check_worker_freshness.py`.
 - Software bill of materials: `tools/make_sbom.py` writes `looking-glass-sbom.spdx.json` (SPDX 2.3) from the
-  hash-locked requirements, with each library's exact version and hash. `tests/check_sbom.py` checks that it matches
-  the locks.
+  hash-locked requirements, with each library's exact version and hash, and lists the two typefaces the platform
+  ships (Inter and Geist Mono: version, source, licence OFL-1.1 and the sha256 of the shipped file; the build stops if
+  a file differs). `tests/check_sbom.py` checks that it matches the locks and the shipped typefaces.
 
 ## Scripts
 
@@ -1167,15 +1521,16 @@ Security scripts:
   - **Intel gathered** and **researchers' notes** (on a throwaway notes file): researchers get them, other roles are refused, no constituent address in any answer, notes reach the cards
     and the PDF reports;
   - **several reports / multiple issues**: for every report family and the busiest reports, the figure, the analysis table, the filtered view, every bubble, what clicking a bubble shows and the regions map must agree with an independent count straight from MongoDB; it also checks that a filtered stream finds the latest records however long ago.
-- While the intro page is open, it refreshes the services card within about 15 seconds of a new services collection, late services records or a field-check result. Communications changes refresh it straight from the map's clock.
-- The "replay paused while this tab was in the background" notice appears only on the platforms, not over the intro page; the replay still pauses and resumes as before.
+- While the intro page is open, it refreshes the services card within about 15 seconds of a new services collection, late services records or a field-check result. Its communications figures refresh every 60 seconds (`static/js/overview-platforms.js`).
+- The "replay paused while this tab was in the background" notice appears on the map; the replay still pauses and resumes as before.
 - Checks that need no database, among others:
   - `check_job_overlap.py`: no two heavy jobs overlap without a lock;
   - `check_code_readonly.py`: the service writes only in `data/`;
   - `check_code_integrity.py`: the daily code check, its findings and the administrator's choices;
-  - `check_sbom.py`: the SBOM matches the locks;
+  - `check_sbom.py`: the SBOM matches the locks and the shipped typefaces;
   - `check_spdx_headers.py`: every shipped source file carries the SPDX licence and copyright lines within its first 10 lines; third-party files are listed with their own licences;
   - `check_cov_*.py`: tests that reach the branches the other checks do not. Statement and branch coverage is measured with `coverage.py`.
+- `tests/check_fingerprint.py` (a row of `tests/run_all_checks.sh`, so part of every release checklist run) confirms that `/healthz` answers only on loopback: a request from this computer (127.0.0.1) gets 200, and a request from any other address gets the plain 404 "Not Found".
 - **Proven count laws.** Before each release the maintainers also prove a set of counting laws, written in the Bend
   language, and compare each with the real code on 300 made-up datasets. The first four (a to d) are about the
   report-day rule for sinkholed devices: a device is counted only when its record and its call to a sinkhole fall on

@@ -212,11 +212,26 @@ def devices_as(role, perms_, code):
 
 
 as_analyst = devices_as("analyst", ["unmasked", "export"], SRCB)           # an analyst opens it first (the cache warms)
-as_researcher = devices_as("researcher", ["definitions"], SRCB)
+# lgolink3d (the user, 2026-12-10: "should researchers get codes under 5 too? yes"): a researcher now gets the small
+# codes too, so the cache check is made with a viewer who gets none (small_codes.viewer_gets_small_codes False: the
+# external role and demo mode); the analyst's warmed answer must not reach it
+import small_codes as _SC  # noqa: E402
+_real = _SC.viewer_gets_small_codes
+_SC.viewer_gets_small_codes = lambda: False
+try:
+    as_nosmall = devices_as("researcher", ["definitions"], SRCB)
+finally:
+    _SC.viewer_gets_small_codes = _real
 small = sorted({c for c in json.dumps(as_analyst).split('"') if c.startswith(("LG-C-", "LG-X-"))})
-ok("the devices of a beacon selection: an analyst's answer is not served to a researcher afterwards (review of 04696d5)",
-   bool(small) and not any(c in json.dumps(as_researcher) for c in small) and "null" not in json.dumps(as_researcher),
-   f"{as_analyst} / {as_researcher}")
+ok("the devices of a beacon selection: an analyst's answer is not served afterwards to a viewer without small codes (review of 04696d5)",
+   bool(small) and not any(c in json.dumps(as_nosmall) for c in small) and "null" not in json.dumps(as_nosmall),
+   f"{as_analyst} / {as_nosmall}")
+as_researcher = devices_as("researcher", ["definitions", "networks"], SRCB)
+ok("...a researcher gets the small codes (the CSIRT's choice of 2026-12-10)",
+   all(c in json.dumps(as_researcher) for c in small), f"{as_researcher}")
+as_mgmt = devices_as("management", ["view"], SRCB)        # after the researcher: the same "sees no host" level
+ok("...and the researcher's answer is not served to management afterwards (the cache keeps the small-code level apart)",
+   not any(c in json.dumps(as_mgmt) for c in small), f"{as_mgmt}")
 SRCB2 = "LG-A-0000BEA2"                      # a fresh beacon selection: nothing of it cached yet
 book.put(SRCB2, dict(book.get(SRCB), label="beacons again"))
 with open(os.path.join(api.paths["ids"], f"{SRCB2}.json"), "w") as fh:

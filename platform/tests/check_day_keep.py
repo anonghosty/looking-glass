@@ -77,12 +77,12 @@ st.check(start)
 ok("…still changing at the next check: still waits", st.loads == 2)
 st.check(start)
 ok("…the same counts twice in a row: loaded", st.loads == 3 and len(st.days[start].events) == 14)
-st.days[start].pending = {"sig": {"scan_http": 1}, "since": time.time() - S.settled.__globals__["SETTLE_MAX_SECONDS"] - 1}
+st.days[start].pending = {"sig": {"scan_http": 1}, "since": time.time() - S.settled.__globals__["settle_max_seconds"]() - 1}
 st.counts = {"scan_http": 15}
 st.check(start)
 ok("a run that keeps adding rows is loaded at least every SETTLE_MAX_SECONDS", st.loads == 4)
 d4 = st.days[start]
-d4.loaded_at -= S.DAY_MAX_AGE_SECONDS + 1
+d4.loaded_at -= S.day_max_age_seconds() + 1
 d4.checked_at -= 601
 n = st.loads; st.get(start)
 ok("a copy older than DAY_MAX_AGE_SECONDS is loaded again even with the same rows", st.loads == n + 1)
@@ -146,9 +146,9 @@ ks.check(start)
 ok("…while new rows are pending, every check counts; settled: loaded", ks.sig_calls == c0 + 2 and ks.loads == 2)
 n = ks.sig_calls; ks.check(start)
 ok("settled and loaded: back to counting nothing", ks.sig_calls == n)
-ks.days[start].counted_at -= LS.COUNT_EVERY + 1
+ks.days[start].counted_at -= LS.count_every() + 1
 ks.check(start)
-ok("every COUNT_EVERY seconds it counts anyway (rows removed leave no mark)", ks.sig_calls == n + 1)
+ok("every COUNT_EVERY_SECONDS it counts anyway (rows removed leave no mark)", ks.sig_calls == n + 1)
 fdb.names = []; ks._stamps = LS.Stamps(fdb)
 n = ks.sig_calls; ks.check(start); ks.check(start)
 ok("no marks at all (an older pipeline): every check counts, as before", ks.sig_calls == n + 2)

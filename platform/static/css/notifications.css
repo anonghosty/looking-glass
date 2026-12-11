@@ -33,4 +33,59 @@
 .lg-bell-text .lg-bell-label { display: inline; }
 .lg-bell-text.has-new { border-color: rgba(124, 156, 255, .6); }
 .lg-bell, .lg-bell.nav-ic { overflow: visible !important; } .lg-bell-n[hidden] { display: none; }
-.lg-bell > .lg-bell-n:not([hidden]) { display: block !important; }   /* the icon buttons hide their text spans, never the count
+.lg-bell > .lg-bell-n:not([hidden]) { display: block !important; }   /* the icon buttons hide their text spans, never the count */
+/* n18: the system's alerts could not be read (A3): a mark on the bell, and the panel's fixed words */
+.lg-bell.sys-fail { border-color: rgba(209, 52, 56, .7); }
+.lg-bell.sys-fail .lg-bell-n { background: #d13438; color: #fff; box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 3px rgba(245, 181, 74, .9); }
+.lg-notif-warn { margin: 8px 12px 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; color: #ffd6a8;
+  background: rgba(245, 181, 74, .08); border: 1px solid rgba(245, 181, 74, .35); }
+
+/* n20: calm motion (app.css --motion-*). The panel is an overlay: nothing else on the page moves. Opacity and
+   transform only, apart from the panel's height while its content changes (set and cleared by notifications.js). */
+.lg-notif-panel.opening { animation: lgn-panel-in var(--motion-in, 180ms) var(--ease-out, ease-out); }
+.lg-notif-panel.closing { animation: lgn-panel-out var(--motion-out, 120ms) var(--ease-in, ease-in) forwards; pointer-events: none; }
+.lg-notif-panel.sizing { transition: height var(--motion-in, 180ms) var(--ease-out, ease-out); }
+@keyframes lgn-panel-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes lgn-panel-out { to { opacity: 0; transform: translateY(-4px); } }
+/* "Checking…": the app's own searching logo (loader.js decorates .lg-loading) */
+.lg-notif-empty.lg-loading { display: flex; align-items: center; gap: 10px; }
+/* the first answer after "Checking…": the loading line fades out where it was, the items fade in one after another
+   (CSS delays, the first 8; the rest with the 8th); the n18b notes above the list never wait */
+.lg-notif-list { position: relative; }
+.lg-notif-list > .lgn-ghost { position: absolute; top: 6px; left: 6px; right: 6px; margin: 14px; pointer-events: none;
+  animation: lgn-fade-out var(--motion-out, 120ms) var(--ease-in, ease-in) forwards; }
+.lg-notif-list.arrive > .lg-notif, .lg-notif-list.arrive > .lg-notif-empty:not(.lgn-ghost) {
+  animation: lgn-item-in var(--motion-in, 180ms) var(--ease-out, ease-out) both; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(2) { animation-delay: 30ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(3) { animation-delay: 60ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(4) { animation-delay: 90ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(5) { animation-delay: 120ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(6) { animation-delay: 150ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(7) { animation-delay: 180ms; }
+.lg-notif-list.arrive > .lg-notif:nth-of-type(n+8) { animation-delay: 210ms; }
+@keyframes lgn-item-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes lgn-fade-out { to { opacity: 0; } }
+@keyframes lgn-fade-in { from { opacity: 0; } }
+/* a notification that was not in the previous answer: a thin accent bar at its edge that fades, decorative only; the
+   background behind the text never changes, so its contrast holds throughout (check_bell_motion) */
+.lg-notif.is-new { animation: lgn-new 1.2s ease-out; }
+@keyframes lgn-new { from { box-shadow: inset 3px 0 0 rgba(124, 156, 255, .9); } to { box-shadow: inset 3px 0 0 rgba(124, 156, 255, 0); } }
+/* the count changed: one quiet settle, never a loop */
+.lg-bell-n.lgn-bump { animation: lgn-badge var(--motion-in, 180ms) var(--ease-out, ease-out); }
+@keyframes lgn-badge { from { opacity: .4; transform: scale(.85); } }
+/* reduced motion: no movement, no stagger, no tint sweep; the panel only fades */
+@media (prefers-reduced-motion: reduce) {
+  .lg-notif-panel.opening { animation: lgn-fade-in var(--motion-out, 120ms) linear; }
+  .lg-notif-panel.closing { animation: lgn-fade-out var(--motion-out, 120ms) linear forwards; }
+  .lg-notif-panel.sizing { transition: none; }
+  .lg-notif-list > .lgn-ghost { display: none; }
+  .lg-notif-list.arrive > .lg-notif, .lg-notif-list.arrive > .lg-notif-empty:not(.lgn-ghost) { animation: none; }
+  .lg-notif.is-new { animation: none; }
+  .lg-bell-n.lgn-bump { animation: none; }
+}
+/* Lite display: none of it */
+.lite .lg-notif-panel.opening, .lite .lg-notif-panel.closing, .lite .lg-notif-list.arrive > .lg-notif,
+.lite .lg-notif-list.arrive > .lg-notif-empty:not(.lgn-ghost), .lite .lg-notif.is-new, .lite .lg-bell-n.lgn-bump,
+.lite .lg-notif-list > .lgn-ghost { animation: none !important; }
+.lite .lg-notif-panel.sizing { transition: none !important; }
+.lite .lg-notif-list > .lgn-ghost { display: none; }

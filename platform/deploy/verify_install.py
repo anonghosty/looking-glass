@@ -8,7 +8,7 @@ server, whenever they want to know (the platform's daily code check, code_integr
     verify_install.py --fetch [--tag vYYYY.MM.DD] [--folder ...] [--part ...] the signed release on GitHub
     verify_install.py --folder PATH --part ... --quarantine <path>           move one code file aside (never deleted)
 
---quarantine is what Settings → Code check's "Not ours, move to quarantine" asks an administrator to run on the server,
+--quarantine is what Security → Code check's "Not ours, move to quarantine" asks an administrator to run on the server,
 as the account that owns the installation: the service cannot change its own code (its code folders are read-only for
 it). The file goes to <folder>/backups/quarantine-<time>/<path>, with moved.log; nothing is ever copied or deleted.
 
@@ -30,7 +30,7 @@ certificate link data/tls/*.pem to a root-owned file under /etc/letsencrypt/ is 
 alone (no list needed; exit 4 when there is a HIGH one): the service runs it before every start (ExecCondition in
 deploy/looking-glass.service.template, with python -I), so such an entry keeps Looking Glass from starting, with one
 line in its journal naming it and the command that moves it aside; a REPORTED one is one line and the start goes on.
-This tool never reads the files an administrator kept in Settings → Code check: a kept file is still a difference here.
+This tool never reads the files an administrator kept in Security → Code check: a kept file is still a difference here.
 The maintainer's working copy (tools/release_root is there) is checked the same way; only the maintainer's own paths
 (deploy/stale_files.py maintainer_entries(): MAINTAINER_PATHS and the exact files the working copy's own list
 .maintainer_paths names, each named with its reason in the output) are left out of the comparison.
@@ -365,7 +365,7 @@ def quarantine_entry(folder, part, rel, src, out=print, now=None):
 
 def quarantine(folder, part, rel, out=print, now=None):
     """Move one code file out of the code folders, never deleting it: <folder>/backups/quarantine-<time>/<rel>, with
-    moved.log there (the file's SHA-256, when). Run by an administrator, as themselves (Settings → Code check gives the
+    moved.log there (the file's SHA-256, when). Run by an administrator, as themselves (Security → Code check gives the
     command: the service cannot change its own code). Only a plain file in a code folder; a folder that cannot be
     written is said before anything is made (no partial copy is ever left). Exit 0 moved, 2 refused."""
     folder = os.path.abspath(folder)
@@ -494,7 +494,17 @@ def links_only(folder, part, out=print):
                 f"If it is not yours, move it aside with: {fix}")
     # what Python would import from the top of the folder before any daily check runs (SF.start_refusals: top level
     # only, no file read), and compiled Python beside the code (named; the services never read it)
-    top, compiled, others, note = SF.start_refusals(folder, part)
+    held = []
+    # the landing log (live_edits/LIVE_EDITS.md) must also name a landed file, except inside the services: their units
+    # set LG_START_RECORD=1 and their sandbox (ProtectHome=tmpfs) binds live_edits/ADDED alone, so the log cannot be
+    # read there and the rule is the SHA-256 alone (the lead's decision (iii), listfix 2026-12-10)
+    top, compiled, others, note = SF.start_refusals(folder, part, held=held,
+                                                    need_log=os.environ.get("LG_START_RECORD") != "1")
+    if held:                                 # listfix: landed for the next release (live_edits/ADDED, SHA-256 equal)
+        out(f"Looking Glass code check (starting): {len(held)} file{'s' if len(held) != 1 else ''} at the top of {part}/ "
+            f"landed on this server for the next release, each listed in live_edits/ADDED with the SHA-256 it has now: "
+            + ", ".join(sorted(held)[:10]) + (" and more" if len(held) > 10 else "") + ". A file that changes after it "
+            "landed is HIGH again.")
     high = [x for x in others if "(HIGH: " in x]
     others = [x for x in others if "(HIGH: " not in x]
     for x in high:                           # would be refused, but the lists do not describe this code: named only

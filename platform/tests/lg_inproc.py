@@ -24,7 +24,14 @@ import sys
 import tempfile
 import time
 
-from werkzeug.security import generate_password_hash
+# listfix (2026-12-10): a check started by hand with a plain interpreter (".venv/bin/python tests/check_x.py", no
+# PYTHONPYCACHEPREFIX, no -B) wrote tests/__pycache__/db_target.cpython-314.pyc on live (2026-12-09 18:33:17Z): with no
+# folder for compiled Python set, nothing imported from here on writes one beside the code. (This file's own compiled
+# copy is written by its importer, before this line runs: run_all_checks.sh and every check's #! line set the folder.)
+if not getattr(sys, "pycache_prefix", None):
+    sys.dont_write_bytecode = True
+
+from werkzeug.security import generate_password_hash  # noqa: E402  (after the compiled-Python setting above)
 
 PASSWORD = "Steady-Harbour-Lantern-63!"
 LIVE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # the platform folder these checks belong to

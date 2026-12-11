@@ -57,6 +57,8 @@ body.globe-drag .auth-hero { pointer-events: none; }
 .auth-steps li.done::before { content: "✓"; background: rgba(43,176,127,.2); border-color: rgba(43,176,127,.6); color: #8ff0c4; }
 .auth-qr-wrap { margin: 2px auto; padding: 12px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.2), 0 10px 40px rgba(91,141,239,.35); animation: authCard .6s ease both .15s; }
 .auth-qr { display: block; width: 208px; height: 208px; image-rendering: pixelated; }
+/* no broken-image box or alt text while the code is being drawn (the user, 2026-12-11) */
+.auth-qr:not([src]) { visibility: hidden; }
 .auth-key { text-align: left; font-size: 12.5px; color: #c9cbd6; }
 .auth-key summary { cursor: pointer; color: #a9b6dd; }
 .auth-key code { display: block; margin: 8px 0 4px; padding: 9px 11px; border-radius: 9px; background: rgba(8,9,14,.7); border: 1px solid rgba(255,255,255,.1);
@@ -65,8 +67,9 @@ body.globe-drag .auth-hero { pointer-events: none; }
 .auth-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; list-style: none; font-family: var(--mono); font-size: 14px; }
 .auth-codes li { padding: 9px; border-radius: 9px; background: rgba(8,9,14,.7); border: 1px solid rgba(255,255,255,.1); user-select: all; }
 .auth-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(8,9,14,.6); border: 1px solid rgba(255,255,255,.08); }
-.auth-seg a { padding: 8px 6px; border-radius: 9px; font-size: 12.5px; color: #a3a6b4; text-decoration: none; }
-.auth-seg a[aria-selected="true"] { background: rgba(91,141,239,.22); color: #fff; }
+.auth-seg :is(a, button) { padding: 8px 6px; border-radius: 9px; font-size: 12.5px; color: #a3a6b4; text-decoration: none;
+  background: none; border: 0; font-family: inherit; cursor: pointer; }
+.auth-seg :is(a, button)[aria-selected="true"] { background: rgba(91,141,239,.22); color: #fff; }
 
 /* card views: only the active one shows */
 .auth-view { display: none; flex-direction: column; gap: 14px; }
@@ -77,11 +80,12 @@ body.globe-drag .auth-hero { pointer-events: none; }
 .auth-in { animation: authView .35s cubic-bezier(.2,.7,.2,1); }
 @keyframes authView { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 .auth-view[data-v="choice"] .auth-btn + .auth-btn { margin-top: -2px; }
-/* "Forgot password?" sits on the right; Back (when there is one) on the left */
+/* "Forgot password?" sits on the right; Back is a card button (ISSUES row 27b) */
 .auth-view[data-v="choice"] .auth-links, .auth-view[data-v="signin"] .auth-links { justify-content: space-between; }
-.auth-view[data-v="choice"] .auth-links a { margin-left: auto; }
-.auth-back { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: #a9b6dd; cursor: pointer; }
-.auth-back:hover { color: #fff; text-decoration: underline; }
+.auth-view[data-v="choice"] .auth-links :is(a, .auth-link), .auth-view[data-v="signin"] .auth-links :is(a, .auth-link) { margin-left: auto; }
+/* "Forgot password?": a button that turns the card in place, drawn as the text it was (ISSUES row 27c) */
+.auth-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: #a9b6dd; cursor: pointer; }
+.auth-link:hover, .auth-link:focus-visible { color: #fff; text-decoration: underline; }
 .auth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .auth-grid .wide { grid-column: 1 / -1; }
 .auth-grid > * { min-width: 0; }

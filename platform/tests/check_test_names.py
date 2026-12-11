@@ -100,6 +100,8 @@ SELFTEST_FILES = {
                                "users.json of a tempfile.mkdtemp() folder",
     "check_retest_cleanup.py": "tests that security_retest.py removes its own lg-selftest-* accounts at its start and "
                                "when stopped, in the users.json of a stand-in platform in a temporary folder",
+    "check_audit_tab_values.py": "tests that a self-test account's view of the sign-up conflicts writes no audit entry "
+                                 "(auth.Audit.is_selftest, A3), on the temporary audit log of its platform copy",
 }
 # file: why it imports app without lg_inproc.platform_copy (claim checked by reading the file, 2026-11-29)
 COPY_FILES = {
@@ -109,6 +111,8 @@ COPY_FILES = {
                           "from there",
     "browser_checks.py": "its one app import (in the route check) comes right after lg_inproc.platform_copy in the same "
                          "block; app is imported nowhere else in the file",
+    "check_arrive_holds.py": "its one app import (run_with_server, which check_arrive_logo_loop.py also uses) comes right "
+                             "after lg_inproc.platform_copy in the same block; app is imported nowhere else in the file",
     "check_fix_b02.py": "platform_copy unless LG_B02_ROOT names another folder to test (a scratch copy); it refuses "
                         "LG_B02_ROOT naming this installation",
     "check_fix_r4.py": "platform_copy unless LG_R4_ROOT names another folder to test (a scratch copy); it refuses "

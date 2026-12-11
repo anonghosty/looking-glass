@@ -608,10 +608,11 @@ try:
     s, _, _ = req(anon, "/services?service=Block+List"); ok("the old services address without login -> redirect", s == 302)
     for p in ("/api/clock", "/api/svc/hosts.csv", "/api/svc/drill?metric=hosts&all=1", "/api/events", "/api/settings", "/api/asns"):
         s, _, _ = req(anon, p); ok(f"{p} without login -> 401", s == 401, str(s))
-    for p in ("/login", "/healthz", "/static/css/app.css", "/static/css/auth.css"):
+    for p in ("/login", "/healthz"):
         s, _, _ = req(anon, p); ok(f"{p} stays reachable", s == 200, str(s))
-    # anti-fingerprinting (neutral.py, 2026-11-19): only the sign-in pages' files are served signed out
-    for p in ("/static/js/loader.js", "/static/js/app.js"):
+    # anti-fingerprinting (neutral.py, 2026-11-19; auth.py PUBLIC_STATIC empty since 2026-12-08): no static file is
+    # served signed out, the sign-in pages' style sheets included (they are inlined into the page)
+    for p in ("/static/js/loader.js", "/static/js/app.js", "/static/css/app.css", "/static/css/auth.css"):
         s, _, _ = req(anon, p); ok(f"{p} is not served without signing in", s == 404, str(s))
     s, _, _ = req(anon, "/static/../.env"); ok("path traversal still blocked", s in (400, 404), str(s))
 
@@ -694,7 +695,8 @@ try:
     print("\nStay signed in")
     _, _, lp = req(anon, "/login?form=signin")
     if 'name="remember"' not in lp and not real_admins:     # first run: the page offers only "Let's get started"
-        lp = open(os.path.join(ROOT, "templates", "login.html"), encoding="utf-8").read()
+        # the form itself is in _login_card.html (login.html only includes it)
+        lp = open(os.path.join(ROOT, "templates", "_login_card.html"), encoding="utf-8").read()
     ok("sign-in form offers 'Stay signed in'", 'name="remember"' in lp and ">Stay signed in<" in lp)
     ok("the sign-in page does not reveal how long a session lasts", not re.search(r"(?i)\b\d+\s*days?\b|five days", lp))
     pop, (s, _), ph = login(ADMIN, apw, asec, remember=True)
@@ -967,17 +969,26 @@ try:
     ok("…its embedded copy (the review page) only by this same site", "frame-ancestors 'self'" in he.get("Content-Security-Policy", "")
        and "frame-ancestors 'none'" not in he.get("Content-Security-Policy", "") and he.get("X-Frame-Options") == "SAMEORIGIN")
     ok("API responses not cached (Cache-Control: no-store)", "no-store" in req(aop, "/api/clock")[1].get("Cache-Control", ""))
-    ok("CDN scripts carry integrity hashes", html.count('integrity="sha384-') >= 3)
-    ok("inline scripts carry the nonce", "<script>" not in html and 'nonce="' in html)
+    # "/" is the Overview for every role, with no map and no CDN script under it (overview.py:34); the CDN scripts are on
+    # the map page, /network-communications (index.html). Each page is checked for what it carries (2026-12-10, stage 10)
+    ok("the Overview carries no inline script without the nonce", s == 200 and "<title>" in html and "<script>" not in html,
+       f"{s} {re.sub(chr(92) + 's+', ' ', html[:200])}")
+    ms, mh, mhtml = req(aop, "/network-communications")
+    ok("the map page answers", ms == 200 and "<title>" in mhtml, str(ms))
+    ok("CDN scripts carry integrity hashes", mhtml.count('integrity="sha384-') >= 3, str(mhtml.count('integrity="sha384-')))
+    ok("inline scripts carry the nonce", "<script>" not in mhtml and 'nonce="' in mhtml)
 
     # the probes of the 2026-11-17 security tests (Nuclei, ZAP signed out and in, an AI pentest with the claude-red
     # skills), kept so every release meets them again (the user, 2026-11-17)
     print("\nProbes from the 2026-11-17 security tests")
+    # a new installation has no administrator yet: its sign-in page then offers only "Let's get started", and the set-up
+    # form (with the one-time setup code) is on /register alone (anti-fingerprinting C, 2026-12-08; _login_card.html)
+    first_run = 'name="setup_code"' in req(anon, "/register")[2]
     for trick in ("/\t/evil.example", "/\n/evil.example", "/\\evil.example", "/\\/evil.example", " //evil.example",
                   "https://evil.example", "javascript:alert(1)", "\\\\evil.example"):
         _, _, lp_ = req(anon, "/login?next=" + urllib.parse.quote(trick, safe=""))
         nv = re.search(r'name="next" value="([^"]*)"', lp_)
-        if not nv and 'name="setup_code"' in lp_:
+        if not nv and first_run:
             # no administrator yet (a new installation): the page offers the first administrator's set-up, not a sign-in
             # form. What is checked there, never skipped (2026-11-26): the foreign target is nowhere on the page, in no
             # spelling (raw, quoted, HTML-escaped), so nothing on it can send anyone there

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""Move every file an administrator marked "Not ours" in Settings -> Code check to quarantine, in one go (the
+"""Move every file an administrator marked "Not ours" in Security -> Code check to quarantine, in one go (the
 maintainer, 2026-12-02: one click instead of one command per file).
 
   deploy/quarantine_run.py            move them (run on the server as the installation's user)
@@ -11,7 +11,7 @@ Only what was decided on the page (data/code_integrity.json "decided"), and only
 SHA-256 it had when it was marked: a file changed since is left where it is and said. Each one is moved by the
 release's own tool (deploy/verify_install.py quarantine: <folder>/backups/quarantine-<time>/<path> with moved.log;
 never deleted). The decisions themselves are already in the audit log (code_integrity_quarantine_decided); this tool
-does not write the audit log (the service owns its chain). Afterwards Settings -> Code check notices each moved file
+does not write the audit log (the service owns its chain). Afterwards Security -> Code check notices each moved file
 and drops it from the list on its own (code_integrity.moved_since; its removal goes in the audit log there). Files
 listed in live_edits/ADDED (added on this server for the next release) are never moved. Exit 0: everything decided was moved or was already gone; 2: something was not moved."""
 import sys
@@ -52,13 +52,11 @@ def keep_list():
     """Files added on this server that the next release ships (a live edit, the maintainer 2026-12-02: "Move all" also
     marked the new own_password.py, and moving it would break the password change): one "<part>/<path>" per line in
     live_edits/ADDED beside the installation ('#' starts a comment). Never moved, whatever the page decided. The
-    service cannot write that folder (outside its sandbox); only the installation's user does."""
-    path = os.path.join(os.path.dirname(PLATFORM), "live_edits", "ADDED")
-    try:
-        with open(path, encoding="utf-8") as f:
-            return {ln.split("#", 1)[0].strip() for ln in f if ln.split("#", 1)[0].strip()}
-    except OSError:
-        return set()
+    service cannot write that folder (outside its sandbox); only the installation's user does. Read by
+    deploy/stale_files.py read_added, the one reader (Security -> Code check reads it the same way): never through a
+    symbolic link, a regular file of at most 64 KB."""
+    import stale_files
+    return stale_files.read_added(os.path.join(os.path.dirname(PLATFORM), "live_edits", "ADDED"))
 
 
 def republish(pdir):
@@ -92,7 +90,7 @@ def main(argv):
         print(f"The code check's state cannot be read ({type(e).__name__}): nothing was moved.")
         return 2
     if not decided:
-        print("Nothing is marked \"Not ours\" in Settings -> Code check.")
+        print("Nothing is marked \"Not ours\" in Security -> Code check.")
         return 0
     fl, bad, moved, gone, keep, moved_parts = folders(), 0, 0, 0, keep_list(), set()
     for key, d in sorted(decided.items()):
@@ -127,7 +125,7 @@ def main(argv):
     if not dry and "database" in moved_parts and fl.get("database") and not republish(fl["database"]):
         bad += 1
     print(f"{'Would move' if dry else 'Moved'}: {moved}; already gone: {gone}; "
-          f"not moved: {bad}." + ("" if dry else " Settings -> Code check clears the moved files on its own "
+          f"not moved: {bad}." + ("" if dry else " Security -> Code check clears the moved files on its own "
                                                 "(within 15 seconds while it is open, or when it is next opened)."))
     return 2 if bad else 0
 

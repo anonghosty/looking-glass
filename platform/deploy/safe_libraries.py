@@ -34,6 +34,7 @@ report), 2 this computer is not supported, 3 stopped (nothing changed), 4 the lo
 """
 import argparse
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -63,6 +64,24 @@ KEEP_VENVS = 2                             # environments kept in .venvs (the on
 REPORT = "suspected-packages"
 LOCK_STAMP = "lg-lock.sha256"              # in an environment: the sha256 of the lock it was installed from
 OK, FLAGGED, REFUSED, STOPPED, BAD_LOCK, ERROR = 0, 10, 2, 3, 4, 1
+# downloads (item 5b, 2026-12-08: an installation on a ~22 KB/s line was told "no matching file" when a download had
+# failed): pip waits PIP_TIMEOUT seconds for data, a failed download is tried again DL_RETRIES times (and says so), and
+# one that brings no byte for STALL_S seconds is stopped as failed. While a file comes, a live line says which file,
+# how much of it, how fast and how long is left, at least every TICK_S seconds; below SLOW_BPS for SLOW_S seconds, one
+# note says the connection is slow and how long the step may take. Output only: what is checked, and how, is unchanged.
+PIP_TIMEOUT = "60"
+DL_RETRIES = 3
+RETRY_WAIT = (5, 15, 30)                   # seconds before the 1st, 2nd, 3rd try again
+STALL_S = 300
+RUN_MAX_S = 4 * 3600                       # one pip run, at the most (a slow line and a large lock)
+TICK_S = 2
+SLOW_BPS = 50 * 1024
+SLOW_S = 30
+# pip's words for a source that answered but has no such file, and for a download that did not get through
+NO_FILE_RX = re.compile(r"No matching distribution found|Could not find a version that satisfies", re.I)
+NET_RX = re.compile(r"Could not fetch URL|Retrying \(Retry\(|timed out|Connection (?:broken|reset|refused|aborted)|"
+                    r"Max retries exceeded|Temporary failure in name resolution|Name or service not known|IncompleteRead|"
+                    r"ProtocolError|RemoteDisconnected|HTTP error \d+|SSLError|ConnectionError|no data arrived", re.I)
 
 
 class Stop(Exception):
@@ -286,6 +305,133 @@ def target_args(py_version, machine):
     return args
 
 
+def human(n):
+    """Bytes as people read them: 830 KB, 4.7 MB."""
+    n = max(0, int(n))
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}" if n < 100 * size else f"{n // size} {unit}"
+    return f"{n} bytes"
+
+
+def duration(s):
+    """Seconds as people read them: 40 s, 3 min 20 s, 1 h 5 min."""
+    s = max(0, int(round(s)))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min" + (f" {s % 60} s" if s % 60 and s < 600 else "")
+    return f"{s // 3600} h" + (f" {(s % 3600) // 60} min" if (s % 3600) // 60 else "")
+
+
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@")
+
+
+def redact(text):
+    """A source's address as it may be shown or kept: a user name or password in it ('https://user:pass@host/')
+    becomes '***' (LG_PYPI_URL may carry them for a private index)."""
+    return _USERINFO.sub(r"\1***@", str(text or ""))
+
+
+_PIP_SIZE = re.compile(r"Downloading (?:\S*/)?([^/\s]+\.whl) \(([\d.]+) ?(bytes|kB|KB|MB|GB)\)")
+_UNITS = {"bytes": 1, "kB": 1000, "KB": 1024, "MB": 1000 ** 2, "GB": 1000 ** 3}
+
+
+def pip_announced(line):
+    """(file name, size in bytes) from pip's 'Downloading NAME.whl (4.7 MB)' line, else None (its .metadata lines too)."""
+    m = _PIP_SIZE.search(line or "")
+    return (m.group(1), int(float(m.group(2)) * _UNITS[m.group(3)])) if m else None
+
+
+class Progress:
+    """What a download is doing, for the person waiting (item 5b): the file, bytes done of its size, the speed and the
+    time left, at least every TICK_S seconds, as one line that redraws itself (a carriage return; the installer's
+    progress screen and text mode show its newest state); one plain line when a file is done; the slow-connection note
+    once a step. Before a file starts: the elapsed time. Output only."""
+
+    def __init__(self, out=None, clock=time.monotonic):
+        self.out, self.clock = out or sys.stdout, clock
+        self.open = False
+        self.step_start = None
+        self.samples = []                    # (time, bytes this step) for the speed and the slow note
+        self.slow_said = False
+        self.done_sizes = []                 # sizes of the files done this step (for the time-left estimate)
+
+    def _write(self, text):
+        try:
+            self.out.write(text)
+            self.out.flush()
+        except (OSError, ValueError):
+            pass
+
+    def end_line(self):
+        if self.open:
+            self._write("\n")
+            self.open = False
+
+    def step(self, what, where, files):
+        """A source is asked for `files` libraries: say what and from where."""
+        self.end_line()
+        self.step_start, self.samples, self.slow_said, self.done_sizes = self.clock(), [], False, []
+        say(f"  {what}: fetching {files} file{'s' if files != 1 else ''} from {redact(where)}")
+
+    def speed(self, window=10.0):
+        """Bytes a second over the last `window` seconds (0 before two samples)."""
+        if len(self.samples) < 2:
+            return 0.0
+        now_t, now_b = self.samples[-1]
+        old = [s for s in self.samples if now_t - s[0] <= window] or self.samples
+        t0, b0 = old[0]
+        return (now_b - b0) / (now_t - t0) if now_t > t0 else 0.0
+
+    def tick(self, name, got, size, step_bytes, files_left, file_secs=0.0):
+        """The live line. name None: no file has started yet (pip is asking the source). The speed is the file's
+        average since it started (file_secs ago): pip writes its file in pieces (10 KB with pip 24, 256 KB with pip
+        25.1), so on a slow line the bytes move only once a piece, and a short window would read 0 in between."""
+        now = self.clock()
+        self.samples.append((now, step_bytes))
+        self.samples = [s for s in self.samples if now - s[0] <= SLOW_S + 5]
+        if name is None:
+            line = f"  waiting for the source to answer ({duration(now - (self.step_start or now))})"
+        else:
+            sp = got / file_secs if file_secs > 0 else 0.0
+            line = f"  {name}: {human(got)}" + (f" of {human(size)}" if size else "")
+            if not got:
+                line += f", {duration(file_secs)} so far"
+            elif sp > 0:                         # (its first look, with no time yet: the bytes alone)
+                line += f", {human(sp)}/s"
+            if size and sp > 0 and got:
+                line += f", about {duration((size - got) / sp)} left"
+        self._write("\r" + line + "\x1b[K" if hasattr(self.out, "isatty") and self.out.isatty() else "\r" + line)
+        self.open = True
+        self._slow(now, got, size, files_left)
+
+    def _slow(self, now, got, size, files_left):
+        if self.slow_said or not self.samples or now - (self.step_start or now) < SLOW_S:
+            return
+        old = [s for s in self.samples if now - s[0] >= SLOW_S]
+        if not old:
+            return
+        t0, b0 = old[-1]
+        sp = (self.samples[-1][1] - b0) / (now - t0) if now > t0 else 0.0
+        if sp >= SLOW_BPS:
+            return
+        # a piece may take longer than the window on a very slow line: then the step's average says the speed
+        sp = sp or self.samples[-1][1] / max(1e-6, now - (self.step_start or now))
+        avg = (sum(self.done_sizes) / len(self.done_sizes)) if self.done_sizes else (size or 0)
+        left = max(0, (size or 0) - got) + avg * max(0, files_left)
+        mins = max(1, int(-(-left // max(sp, 1)) // 60)) if left else 1
+        self.end_line()
+        say(f"  Your connection is slow ({sp / 1024:.0f} KB/s); this step may take about {mins} minute"
+            f"{'s' if mins != 1 else ''}. Nothing is stuck.")
+        self.slow_said = True
+
+    def file_done(self, name, size, secs):
+        self.done_sizes.append(size)
+        self.end_line()
+        say(f"  {name}: {human(size)} in {duration(secs)}")
+
+
 class Sources:
     """PyPI, the library repository (downloaded once, when first needed) and the local copy."""
 
@@ -296,12 +442,14 @@ class Sources:
         self.bundle_url = tmpl.format(release=release) if release else ""
         self.local_dir = os.path.expanduser(local_dir or os.environ.get("LG_LIBRARIES_DIR") or "~/looking-glass/libraries")
         self._bundle = None
+        self.progress = None                 # the Progress fetch() uses (the bundle's download shows it too)
 
     def listing(self):
         """[(label, where, pip arguments or None when unavailable, why unavailable)] in the order they are tried."""
         return [("PyPI", self.pypi, (["--index-url", self.pypi] if _url_ok(self.pypi) else None),
                  "" if _url_ok(self.pypi) else "its address must be https"),
-                ("the library repository", self.bundle_url, "bundle", "" if self.bundle_url else "this installation's release is not known"),
+                ("the library repository", self.bundle_url, "bundle", "" if self.bundle_url else
+                 "this copy names no release: no git tag, and its CHANGELOG says Unreleased"),
                 ("the local copy", self.local_dir, "local", "")]
 
     def bundle_dirs(self):
@@ -314,23 +462,50 @@ class Sources:
         dest = os.path.join(self.work, "bundle")
         os.makedirs(dest, exist_ok=True)
         tgz = os.path.join(self.work, "bundle.tar.gz")
+        prog = self.progress or Progress()
+        name = os.path.basename(urllib.parse.urlparse(self.bundle_url).path) or "the bundle"
         try:
-            req = urllib.request.Request(self.bundle_url, headers={"User-Agent": "looking-glass-installer"})
-            with urllib.request.urlopen(req, timeout=60) as r, open(tgz, "wb") as f:   # nosec B310  (https, or this computer: _url_ok)
-                got = 0
-                for chunk in iter(lambda: r.read(1 << 20), b""):
-                    got += len(chunk)
-                    if got > BUNDLE_MAX:
-                        raise OSError("the bundle is far larger than expected")
-                    f.write(chunk)
+            for attempt in range(DL_RETRIES + 1):
+                prog.step("the library repository", self.bundle_url, 1)
+                try:
+                    self._get(self.bundle_url, tgz, prog, name)
+                    break
+                except Exception as e:          # noqa: BLE001  (said, then tried again or the next source)
+                    if not _net_failure(e) or attempt == DL_RETRIES:
+                        raise
+                    prog.end_line()
+                    say(f"  the library repository: the download failed ({type(e).__name__}: {redact(e)[:120]}); "
+                        f"retrying ({attempt + 1} of {DL_RETRIES})")
+                    time.sleep(RETRY_WAIT[min(attempt, len(RETRY_WAIT) - 1)])
             with tarfile.open(tgz, "r:gz") as tf:
                 members = [m for m in tf.getmembers() if m.isfile() and m.name.endswith(".whl")]
                 tf.extractall(dest, members=members, filter="data")
         except Exception as e:                  # noqa: BLE001  (not reachable, not there yet, not a bundle: the next source)
-            say(f"  the library repository: not available ({type(e).__name__}: {str(e)[:120]})")
+            prog.end_line()
+            say(f"  the library repository: not available ({type(e).__name__}: {redact(e)[:120]})")
             return self._bundle
         self._bundle = sorted({os.path.dirname(os.path.join(dest, m.name)) for m in members})
         return self._bundle
+
+    @staticmethod
+    def _get(url, path, prog, name):
+        """One download of url into path, with the live line; no byte for STALL_S seconds stops it (TimeoutError)."""
+        req = urllib.request.Request(url, headers={"User-Agent": "looking-glass-installer"})
+        t0 = time.monotonic()
+        with urllib.request.urlopen(req, timeout=int(PIP_TIMEOUT)) as r, open(path, "wb") as f:   # nosec B310  (https, or this computer: _url_ok)
+            size = int(r.headers.get("Content-Length") or 0)
+            got, last = 0, 0.0
+            for chunk in iter(lambda: r.read(1 << 16), b""):
+                got += len(chunk)
+                if got > BUNDLE_MAX:
+                    raise OSError("the bundle is far larger than expected")
+                f.write(chunk)
+                if time.monotonic() - last >= TICK_S:
+                    last = time.monotonic()
+                    prog.tick(name, got, size, got, 0, last - t0)
+        if size and got != size:
+            raise ConnectionError(f"the download ended early ({human(got)} of {human(size)})")
+        prog.file_done(name, got, time.monotonic() - t0)
 
     def local_dirs(self):
         """The local copy's folders for this part, newest release first."""
@@ -341,14 +516,124 @@ class Sources:
         return [p for p in (os.path.join(self.local_dir, d, self.part) for d in rels) if os.path.isdir(p)]
 
 
-def _download(pip_python, reqs, dest, source_args, target):
+def _net_failure(e):
+    """A download that did not get through (worth another try), not a source that has no such file (a 404)."""
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500 or e.code in (408, 429)
+    return isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError)) or "IncompleteRead" in type(e).__name__ \
+        or isinstance(e, OSError) and "far larger" not in str(e)
+
+
+def why_failed(lines):
+    """('nofile' | 'failed', reason) from a failed pip run's output: a source that answered without the file, or a
+    download that did not get through (the reason: pip's own line, shortened)."""
+    for ln in lines:
+        if NET_RX.search(ln):
+            ln = re.sub(r"^\s*(WARNING|ERROR):\s*", "", ln.strip())
+            ln = re.sub(r"^Retrying \(Retry\([^)]*\)\) after connection broken by ", "", ln)
+            return "failed", redact(ln)[:200]
+    last = redact(next((ln.strip() for ln in reversed(lines) if ln.strip()), ""))
+    if NO_FILE_RX.search("\n".join(lines)):
+        return "nofile", re.sub(r"^\s*ERROR:\s*", "", last)[:200]
+    return "failed", (re.sub(r"^\s*ERROR:\s*", "", last) or "pip stopped without a reason")[:200]
+
+
+def _tmp_files(top):
+    """{file name: (size, first seen mtime)} of the .whl files pip is writing under its temporary folder; a name pip
+    keeps in two places (its download, then a copy) counts once, at its larger size."""
+    out = {}
+    for d, _, fs in os.walk(top):
+        for f in fs:
+            if f.endswith(".whl"):
+                try:
+                    st = os.stat(os.path.join(d, f))
+                except OSError:
+                    continue
+                if f not in out:
+                    out[f] = (st.st_size, st.st_mtime)
+                else:
+                    out[f] = (max(out[f][0], st.st_size), min(out[f][1], st.st_mtime))
+    return out
+
+
+def _download(pip_python, reqs, dest, source_args, target, prog=None):
+    """pip download of `reqs` into dest: (ok, pip's output lines). While it runs, prog gets the live line: the file pip
+    is writing (in its own temporary folder, here a fresh one), its size as pip announced it, every TICK_S seconds.
+    No byte for STALL_S seconds stops it ('no data arrived ...'). Nothing here checks a file: fetch() does."""
+    import threading
+    prog = prog or Progress()
+    tmp = tempfile.mkdtemp(prefix="pip-tmp-", dir=os.path.dirname(dest))
     cmd = [pip_python, "-m", "pip", "download", "--no-deps", "--no-cache-dir", "--disable-pip-version-check", "--no-input",
-           "-d", dest, *source_args, *target, *[f"{x['name']}=={x['version']}" for x in reqs]]
+           "--timeout", PIP_TIMEOUT, "--progress-bar", "off", "-d", dest, *source_args, *target,
+           *[f"{x['name']}=={x['version']}" for x in reqs]]
+    env = _clean_env()
+    env.update(TMPDIR=tmp, TMP=tmp, TEMP=tmp)
+    lines, sizes = [], {}
+    before = set(os.listdir(dest)) if os.path.isdir(dest) else set()
+
+    def reader(stream):
+        for ln in iter(stream.readline, ""):
+            lines.append(ln.rstrip("\n"))
+            a = pip_announced(ln)
+            if a:
+                sizes[a[0]] = a[1]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=_clean_env(), timeout=1800)
-    except subprocess.TimeoutExpired:
-        return False, ["the source did not answer in time"]
-    return r.returncode == 0, (r.stderr or r.stdout).strip().splitlines()[-1:] if r.returncode else []
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                             stdin=subprocess.DEVNULL)
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False, [f"pip could not start: {e.strerror}"]
+    th = threading.Thread(target=reader, args=(p.stdout,), daemon=True)
+    th.start()
+    t0 = last_tick = last_byte = time.monotonic()
+    seen, current, started, step_bytes, done_bytes = {}, None, {}, 0, 0
+    try:
+        while p.poll() is None:
+            time.sleep(0.25)
+            now = time.monotonic()
+            files = _tmp_files(tmp)
+            total = done_bytes + sum(s for s, _ in files.values())
+            if total > step_bytes:
+                step_bytes, last_byte = total, now
+            for f, (s, _) in files.items():
+                seen[f] = max(s, seen.get(f, 0))
+            newest = max((f for f in files if f not in started), key=lambda f: files[f][1], default=None)
+            if newest:
+                if current:                                  # the one before is complete: pip went on to the next
+                    prog.file_done(current, seen.get(current, 0), now - started.get(current, now))
+                current = newest
+                started[current] = now
+            if now - last_tick >= TICK_S:
+                last_tick = now
+                left = max(0, len(reqs) - len(started))
+                prog.tick(current, seen.get(current, 0) if current else 0, sizes.get(current or ""), step_bytes, left,
+                          now - started[current] if current else 0.0)
+            if now - last_byte > STALL_S or now - t0 > RUN_MAX_S:
+                p.kill()
+                p.wait()
+                th.join(5)
+                # pip killed while it moved a file into dest may leave it cut short there: what this run added goes
+                for f in (set(os.listdir(dest)) if os.path.isdir(dest) else set()) - before:
+                    try:
+                        os.remove(os.path.join(dest, f))
+                    except OSError:
+                        pass
+                prog.end_line()
+                why = (f"no data arrived for {duration(STALL_S)}" if now - last_byte > STALL_S
+                       else f"the download took longer than {duration(RUN_MAX_S)}")
+                return False, lines + [why]
+        th.join(10)
+        if current and p.returncode == 0:                # its size as saved (pip's own copy may be gone by now)
+            final = os.path.join(dest, current)
+            size = os.path.getsize(final) if os.path.isfile(final) else seen.get(current, 0)
+            prog.file_done(current, max(size, seen.get(current, 0)), time.monotonic() - started.get(current, t0))
+        prog.end_line()
+        return p.returncode == 0, lines
+    finally:
+        if p.poll() is None:
+            p.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def fetch(lock, stage, sources, pip_python, target, events, lock_name="requirements.lock"):
@@ -356,6 +641,8 @@ def fetch(lock, stage, sources, pip_python, target, events, lock_name="requireme
     no matching file in any source."""
     os.makedirs(stage, exist_ok=True)
     todo = {x["key"]: x for x in lock}
+    prog = sources.progress = sources.progress or Progress()
+    failed = {}                              # library key -> why its download did not get through (the last source)
     for label, where, kind, why in sources.listing():
         if not todo:
             break
@@ -380,10 +667,29 @@ def fetch(lock, stage, sources, pip_python, target, events, lock_name="requireme
                 break
             where_now = args[-1] if kind == "local" else where
             q = tempfile.mkdtemp(prefix="q-", dir=sources.work)
-            ok_all, _ = _download(pip_python, list(todo.values()), q, args, target)
+            prog.step(label, where_now, len(todo))
+            ok_all, _ = _download(pip_python, list(todo.values()), q, args, target, prog)
             if not ok_all:                       # one at a time, so one missing file does not hide the others
+                have = {wheel_key(f) for f in os.listdir(q)}
                 for x in list(todo.values()):
-                    _download(pip_python, [x], q, args, target)
+                    if (x["key"], x["version"]) in have:
+                        continue                 # the run above brought it already
+                    for attempt in range(DL_RETRIES + 1):
+                        ok1, out = _download(pip_python, [x], q, args, target, prog)
+                        if ok1:
+                            failed.pop(x["key"], None)
+                            break
+                        kind_err, reason = why_failed(out)
+                        if kind_err == "nofile":
+                            break                # this source has no such file: the next source
+                        failed[x["key"]] = f"{label}: {reason}"
+                        if attempt == DL_RETRIES:
+                            say(f"  {x['name']} {x['version']}: the download failed {DL_RETRIES + 1} times ({reason}); "
+                                "trying the next source")
+                            break
+                        say(f"  {x['name']} {x['version']}: the download failed ({reason}); "
+                            f"retrying ({attempt + 1} of {DL_RETRIES})")
+                        time.sleep(RETRY_WAIT[min(attempt, len(RETRY_WAIT) - 1)])
             for f in sorted(os.listdir(q)):
                 p = os.path.join(q, f)
                 key, ver = wheel_key(f)
@@ -395,9 +701,11 @@ def fetch(lock, stage, sources, pip_python, target, events, lock_name="requireme
                 if got in x["hashes"]:
                     shutil.move(p, os.path.join(stage, f))
                     del todo[key]
+                    failed.pop(key, None)
                     continue
+                failed.pop(key, None)            # it came, and did not match: refused below, never "failed"
                 ev = {"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                      "library": x["name"], "version": x["version"], "file": f, "source": label, "source_url": where_now,
+                      "library": x["name"], "version": x["version"], "file": f, "source": label, "source_url": redact(where_now),
                       "expected": sorted(x["hashes"]), "received": got, "part": sources.part, "lock": lock_name}
                 events.append(ev)
                 os.remove(p)
@@ -405,7 +713,7 @@ def fetch(lock, stage, sources, pip_python, target, events, lock_name="requireme
                 say("WARNING: a library file did not match the lock (suspected tampering). It was refused.", err=True)
                 say(f"  library   {x['name']} {x['version']}", err=True)
                 say(f"  file      {f}", err=True)
-                say(f"  source    {label} ({where_now})", err=True)
+                say(f"  source    {label} ({redact(where_now)})", err=True)
                 say(f"  expected  one of the {len(x['hashes'])} sha256 values in {lock_name}:", err=True)
                 for h in sorted(x["hashes"]):
                     say(f"              {h}", err=True)
@@ -414,9 +722,20 @@ def fetch(lock, stage, sources, pip_python, target, events, lock_name="requireme
             shutil.rmtree(q, ignore_errors=True)
         if kind != "bundle" or sources.bundle_dirs():
             say(f"  {label}: {len(lock) - len(todo)} of {len(lock)} libraries matched so far")
+    prog.end_line()
     if todo:
-        names = ", ".join(f"{x['name']} {x['version']}" for x in todo.values())
-        raise Stop(f"No source had a matching file for: {names}. Nothing was changed.")
+        # a download that did not get through is said as that, with pip's reason, never as "no matching file"
+        # (a fresh test machine, 2026-12-08: cryptography's file is on PyPI and in the lock; the download failed on a slow line)
+        down = [x for k, x in todo.items() if k in failed]
+        none = [x for k, x in todo.items() if k not in failed]
+        parts = []
+        if down:
+            parts.append("The download failed for: " + "; ".join(f"{x['name']} {x['version']} ({failed[x['key']]})" for x in down)
+                         + f". It was tried {DL_RETRIES + 1} time{'s' if DL_RETRIES else ''}. The connection may be slow or interrupted: run the "
+                         "installation again when it is steadier.")
+        if none:
+            parts.append("No source had a matching file for: " + ", ".join(f"{x['name']} {x['version']}" for x in none) + ".")
+        raise Stop(" ".join(parts) + " Nothing was changed.")
     return sorted(os.listdir(stage))
 
 
@@ -499,8 +818,38 @@ def save_local(stage, local_dir, release, part):
 
 
 # ------------------------------------------------------------------------------------------------ the environment
+_DATED = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?: \((\d+)\))?$")
+
+
+def release_from_changelog(folder):
+    """The release a copy without git belongs to (a release download), from the first heading of its CHANGELOG.md (in
+    folder, or one folder up): '## 2026-11-28 (2)' -> 'v2026.11.28.2', '## 2026-11-29' -> 'v2026.11.29', the rule of
+    tools/looking-glass-release's tag_of (the same pattern, the same '(1)' -> no number), which the publishing step
+    checks against the release's tag. '## Unreleased' (a copy made before its release), a heading that is not a real
+    date, an unreadable file or no changelog: None ("not known"). The release only says where the local copy of the
+    libraries is looked for; every file is still checked against the lock, so a wrong heading cannot let one in."""
+    for d in (folder, os.path.dirname(folder)):
+        p = os.path.join(d, "CHANGELOG.md")
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                head = next((ln[3:].strip() for _, ln in zip(range(5000), fh) if ln.startswith("## ")), None)
+        except OSError:
+            continue
+        m = _DATED.match(head or "")
+        if not m:
+            return None
+        y, mo, dd, n = m.groups()
+        try:
+            datetime.date(int(y), int(mo), int(dd))
+        except ValueError:
+            return None
+        return f"v{y}.{mo}.{dd}" + (f".{n}" if n and n != "1" else "")
+    return None
+
+
 def release_of(folder):
-    """This installation's release: LG_RELEASE, else the newest tag of its git copy; None when unknown."""
+    """This installation's release: LG_RELEASE, else the newest tag of its git copy, else its CHANGELOG's first dated
+    heading (a release download has no git: item 5b, 2026-12-08); None when unknown."""
     r = os.environ.get("LG_RELEASE", "").strip()
     if not r:
         try:
@@ -509,6 +858,8 @@ def release_of(folder):
             r = p.stdout.strip() if p.returncode == 0 else ""
         except (OSError, subprocess.SubprocessError):
             r = ""
+    if not r:
+        r = release_from_changelog(folder) or ""
     return r if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", r or "") else None
 
 
@@ -546,6 +897,29 @@ def prune_venvs(keep_dir, name, current):
         shutil.rmtree(os.path.join(keep_dir, d), ignore_errors=True)
 
 
+NO_PYCACHE_PTH = "lg_no_pycache.pth"
+# one line Python runs at every start of this environment's interpreter (site.py, unless -S): no compiled file beside
+# the code however the Python is started (a direct `.venv/bin/python tests/x.py`, a docstring's Run: line, a release
+# tool, a child given its own env); a folder given by -X pycache_prefix or PYTHONPYCACHEPREFIX is kept (suitefix2,
+# 2026-12-10: tests/__pycache__/db_target.*.pyc and tools/__pycache__ kept coming back in live)
+NO_PYCACHE_LINE = 'import sys; sys.pycache_prefix = sys.pycache_prefix or "/dev/null/looking-glass-no-pycache"\n'
+
+
+def write_no_pycache(env_dir):
+    """Write NO_PYCACHE_PTH into every site-packages folder of env_dir (idempotent); returns the files written."""
+    out = []
+    for sp in sorted(glob.glob(os.path.join(env_dir, "lib", "python3*", "site-packages"))):
+        p = os.path.join(sp, NO_PYCACHE_PTH)
+        if os.path.islink(p):
+            os.remove(p)
+        if not (os.path.isfile(p) and open(p, encoding="utf-8").read() == NO_PYCACHE_LINE):
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                f.write(NO_PYCACHE_LINE)
+            os.replace(p + ".tmp", p)
+        out.append(p)
+    return out
+
+
 def install(a):
     python = a.python or shutil.which("python3") or sys.executable
     py_version, machine = check_machine(python, a.os_release, a.python_version, a.machine)
@@ -556,6 +930,8 @@ def install(a):
     if venv and not a.force and os.path.exists(os.path.join(venv, LOCK_STAMP)):
         if open(os.path.join(venv, LOCK_STAMP), encoding="utf-8").read().strip() == digest:
             say(f"{a.part}: already installed from this {lock_name} (nothing to do; --force installs again)")
+            if write_no_pycache(venv):               # an environment made before the line existed gets it too
+                say(f"{a.part}: {NO_PYCACHE_PTH} in place (no compiled Python beside the code)")
             if getattr(a, "prepare_only", False) and a.out:
                 with open(a.out, "w", encoding="utf-8") as f:
                     f.write("")                      # nothing prepared: nothing to switch
@@ -606,6 +982,8 @@ def install(a):
                                capture_output=True, text=True, timeout=300)
             if r.returncode:
                 raise Stop(f"The new environment cannot load {', '.join(mods)} ({r.stderr.strip()[-200:]}). Nothing was changed.")
+        if not write_no_pycache(new):
+            raise Stop(f"No site-packages folder in the new environment for {NO_PYCACHE_PTH}. Nothing was changed.")
         with open(os.path.join(new, LOCK_STAMP), "w", encoding="utf-8") as f:
             f.write(digest + "\n")
         if getattr(a, "prepare_only", False):
@@ -656,7 +1034,8 @@ def main(argv=None):
         p.add_argument("--part", default="platform", choices=("platform", "database", "docs", "checker"))
         p.add_argument("--report-dir", help="where suspected-packages.json/.txt are written (default: the lock's folder)")
         p.add_argument("--log", help="also append every line to this file")
-        p.add_argument("--release", help="this installation's release (default: LG_RELEASE, else the git copy's newest tag)")
+        p.add_argument("--release", help="this installation's release (default: LG_RELEASE, else the git copy's newest tag, "
+                                                "else the CHANGELOG's first dated heading)")
         p.add_argument("--local-dir", help="the local copy (default: LG_LIBRARIES_DIR, else ~/looking-glass/libraries)")
         p.add_argument("--force", action="store_true", help="install again even when the environment has this lock")
         p.add_argument("--no-local-copy", action="store_true", help=argparse.SUPPRESS)

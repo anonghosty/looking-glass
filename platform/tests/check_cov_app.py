@@ -262,12 +262,19 @@ try:
     A.app.view_functions["api_infections"] = down
     A._DB_WARNED["at"] = 0.0
     r = c.get("/api/infections", headers=R)
-    ok("an API call: 503 with database false and what to check", r.status_code == 503 and r.json.get("database") is False
-       and "cannot be reached" in r.json.get("error", ""), r.status_code)
+    import re as _re
+    where = A.db_connect.describe(os.environ.get)            # the database's address, as the service log names it
+    internal = _re.compile(r"MONGO_|\.env|envcheck|platform/|MongoDB" + ("|" + _re.escape(where) if where else ""))
+    err = r.json.get("error", "") if r.is_json else ""
+    ok("an API call: 503 with database false, in plain words, naming no address, file or setting",
+       r.status_code == 503 and r.json.get("database") is False and "report database cannot be read" in err
+       and not internal.search(err), (r.status_code, err))
     A.app.view_functions["api_infections"] = refused
     r = c.get("/api/infections", headers=R)
-    ok("…the account refused: it says MongoDB refuses the account in platform/.env",
-       r.status_code == 503 and "refuses the account" in r.json.get("error", ""), r.get_data(as_text=True)[:200])
+    err = r.json.get("error", "") if r.is_json else ""
+    ok("…the account refused: the same plain words, no setting names (the reason is in the service log)",
+       r.status_code == 503 and "report database cannot be read" in err and not internal.search(err),
+       r.get_data(as_text=True)[:200])
     A.app.view_functions["definitions_page"] = down
     r = c.get("/definitions", headers=R)
     ok("a page: 503 page, not a crash", r.status_code == 503 and b"report database" in r.data, r.status_code)

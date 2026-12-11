@@ -62,6 +62,7 @@ def body(src, head, end_marker="\n  }\n"):
 AUD, APP, ADV, ADM = page("audit.js"), page("app.js"), page("advisory.js"), page("admin.js")
 AM, BH, BU, CI = page("attack-map.js"), page("beacon-handover.js"), page("beacon-unknown.js"), page("code-integrity.js")
 ACC, ACODE = page("account.js"), page("acode.js")
+TOUR = page("tour.js")
 
 print("9-1 audit.js: people by name or person code")
 ses = body(AUD, "  async function loadSessions() {")
@@ -99,10 +100,16 @@ print("9-5 app.js: one Escape, one layer")
 main = body(APP, '  document.addEventListener("keydown", (e) => {\n    if (e.key !== "Escape"', "\n  });\n")
 ok("one handler closes the Glossary first and stops there", 'if (!$("glossaryDlg").hidden) { e.preventDefault(); closeGlossaryDlg(); return; }' in main)
 ok("...an Escape already used by a drop-down or dialog closes nothing more", 'if (e.key !== "Escape" || e.defaultPrevented) return;' in main)
-ok("...the intro page is left to its own handler", 'if ($("intro") && !$("intro").hidden) return;' in main)
+# n21 (2026-12-09): the intro page left the map page (the Overview is its own page, overview.html); the layer above a
+# page is now the tour, whose handler is registered in the capture phase and marks its Escape used (tour.js), so the
+# page's one handler above skips it (defaultPrevented) and no second layer closes
+ok("...the map page's handler names no intro page any more (it left the map page)", '$("intro")' not in main)
+ok("...the tour takes Escape first (capture phase) and marks it used",
+   'if (e.key === "Escape") { e.preventDefault(); end(true); }' in TOUR
+   and 'document.addEventListener("keydown", keys, true)' in TOUR)
 ok("the Glossary's second Escape listener is gone",
    'if (e.key === "Escape" && !$("glossaryDlg").hidden) closeGlossaryDlg();' not in APP)
-ok("the intro's handler skips an Escape already used", 'e.key === "Escape" && !e.defaultPrevented && !$("intro").hidden' in APP)
+ok("the intro's own Escape listener left with it (no second listener on the map page)", '!$("intro").hidden' not in APP)
 
 print("9-6 admin.js: the refresh waits while the admin works")
 ok("the 30-second refresh asks usersBusy() before redrawing the users table",

@@ -8,11 +8,11 @@
   <meta name="theme-color" content="#0b0b0d">
   <meta name="csrf-token" content="{{ lg_csrf }}">
   <meta name="referrer" content="same-origin">
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
   <title>Looking Glass · Audit portal</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/audit.css') }}" rel="stylesheet">
@@ -47,6 +47,7 @@
       <button type="button" role="tab" data-tab="access" aria-selected="false">Access review</button>
       <button type="button" role="tab" data-tab="live" aria-selected="false">Signed in now</button>
       <button type="button" role="tab" data-tab="sender" aria-selected="false">Sender check</button>
+      <button type="button" role="tab" data-tab="signups" aria-selected="false">Sign-up conflicts</button>
       <button type="button" role="tab" data-tab="sent" aria-selected="false">Data sent out</button>
       <button type="button" role="tab" data-tab="evidence" aria-selected="false">Integrity and evidence</button>
       <button type="button" role="tab" data-tab="trace" aria-selected="false">Trace a leak</button>
@@ -93,6 +94,19 @@
         on the message exactly as it was downloaded, and records the result. Evidence for the period chosen above, next to what the current
         standards ask. No verdict: the auditor decides.</p>
       <div id="snBody"></div>
+    </section>
+
+    {# Sign-up conflicts (signup_conflicts_audit.py, signup-conflicts-audit.js): from the audit log, the last SIGNUP_CONFLICT_KEEP_DAYS days #}
+    <section class="st-card adm-pane au-pane" id="pane-signups" hidden>
+      <h2>Sign-up conflicts</h2>
+      <p class="st-hint">Sign-ups that made no account because the sign-in name or e-mail address already had one, from the
+        audit log, always the keeping time below (90 days by default, SIGNUP_CONFLICT_KEEP_DAYS; not the period chosen above).
+        The visitor saw the same pages as for any other
+        sign-up. Per day the count, and the most in any one hour: many in a short time can mean someone is testing which
+        names have accounts. Each one shows what was typed (full name, e-mail address, sign-in name), kept for 90 days
+        by default (SIGNUP_CONFLICT_KEEP_DAYS) and then removed; an entry with no usable time is kept and shown as "time unknown"; your view of this list is recorded in the audit log (how many rows,
+        never what was typed). Backups made earlier still hold older entries until those backups are removed. Read only.</p>
+      <div id="scaBody"></div>
     </section>
 
     <section class="st-card adm-pane au-pane" id="pane-sent" hidden>
@@ -166,6 +180,7 @@
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/sender-audit.js') }}"></script>
   <script src="{{ url_for('static', filename='js/leak-trace.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/signup-conflicts-audit.js') }}"></script>
   <script src="{{ url_for('static', filename='js/audit.js') }}"></script>
 </body>
 </html>

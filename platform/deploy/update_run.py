@@ -22,12 +22,15 @@ ask, never choose what runs. A request older than 15 minutes is ignored. One run
 
 Run by hand (as the installation's user): deploy/update_run.py            take a waiting request
                                           deploy/update_run.py --check    the check, without Settings
+                                          deploy/update_run.py --update vYYYY.MM.DD[.N]
+                                              the update, without Settings (deploy/update.sh runs it)
 It needs Python's standard library, git and ssh-keygen (as deploy/verify_install.py)."""
 import errno
 import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -250,8 +253,10 @@ def audit(event, by, tag, detail, rid=""):
             "audit_chain.Chain(os.path.join(sys.argv[1],'data','audit.log')).append({'t':round(time.time(),3),"
             "'event':sys.argv[2],'user':'Settings → Update','target':sys.argv[3],'detail':sys.argv[4]})")
     try:
-        subprocess.run([py if os.path.exists(py) else sys.executable, "-c", code, PROJECT, event, tag or "", text],
-                       timeout=60, capture_output=True)
+        # isolated, no compiled files beside the code (run by hand, without the unit's PYTHONPYCACHEPREFIX, this child's
+        # "import audit_chain" wrote __pycache__/audit_chain and filesig .pyc files: 2026-12-08)
+        subprocess.run([py if os.path.exists(py) else sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
+                        "-c", code, PROJECT, event, tag or "", text], timeout=60, capture_output=True)
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -489,16 +494,177 @@ def refusal_text(bad, tag):
             "update again.")
 
 
+# ---- an installation from a release file (no git): made a git checkout of the signed release it holds, then updated
+# like a clone (ISSUES 16, the user 2026-12-11). Only .git is added, and only when every file a signed release tag
+# tracks is already in the folder exactly as that tag has it (git status against the tag: content and mode). The
+# Architect's conditions (2026-12-11): the signature is checked before anything of a tag is read; git runs without user
+# or system configuration, hooks, template or line-ending conversion; the .git being made carries a marker from before
+# its move, an unfinished one is removed and made again, and only <top>/.git with that marker is ever removed.
+ADOPT_MARK = "lg-adopt-incomplete"
+ADOPT_TAGS = 20                                  # the newest 20 signed releases are tried, one at a time
+GIT_CLEAN_C = ["-c", "core.hooksPath=" + os.devnull, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+               "-c", "core.fsmonitor=false", "-c", "core.symlinks=true", "-c", "init.templateDir="]
+
+
+def adopt_git(gitdir, args, worktree=None, timeout=None):
+    """git on the .git being made: no user or system configuration, no hooks, no template, no line-ending conversion
+    (the exact invocation: git --git-dir <gitdir> [--work-tree <top>] <GIT_CLEAN_C> <args>)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true",
+               LC_ALL="C")
+    pre = ["git", "--git-dir", gitdir] + (["--work-tree", worktree] if worktree else []) + GIT_CLEAN_C
+    return subprocess.run(pre + list(args), capture_output=True, text=True, env=env,
+                          timeout=timeout or TIMEOUTS["git"])
+
+
+def adopt_remove(gd, top):
+    """Remove a .git only when it is exactly <top>/.git, a real folder, and carries this run's marker."""
+    if (gd != os.path.join(top, ".git") or os.path.islink(gd) or not os.path.isdir(gd)
+            or not os.path.isfile(os.path.join(gd, ADOPT_MARK))):
+        return False
+    shutil.rmtree(gd)
+    return True
+
+
+def adopt_clear(work):
+    """The work folder removed when it is ours (a real folder with the marker) or absent; False: something else is there."""
+    if not os.path.lexists(work):
+        return True
+    if os.path.islink(work) or not os.path.isdir(work) or not os.path.isfile(os.path.join(work, ADOPT_MARK)):
+        return False
+    shutil.rmtree(work)
+    return True
+
+
+def adopt_move(src, dst):
+    os.rename(src, dst)
+
+
+def adopt_signed(gitdir, tag, allowed):
+    """The tag is an annotated tag, signed with the pinned key, under its own name."""
+    kind = adopt_git(gitdir, ["cat-file", "-t", f"refs/tags/{tag}"]).stdout.strip()
+    r = adopt_git(gitdir, ["-c", f"gpg.ssh.allowedSignersFile={allowed}", "verify-tag", f"refs/tags/{tag}"])
+    said = (r.stderr + r.stdout).strip()
+    if kind != "tag" or r.returncode or 'Good "git" signature' not in said or VI.KEY_FINGERPRINT not in said:
+        return False
+    body = adopt_git(gitdir, ["cat-file", "tag", f"refs/tags/{tag}"]).stdout.split("\n\n", 1)[0]
+    return f"\ntag {tag}\n" in "\n" + body + "\n"
+
+
+def adopt(run):
+    """The folder above platform/ made a git checkout of the release it holds; its path, or '' (said why)."""
+    top = os.path.dirname(os.path.realpath(PROJECT))
+    gd = os.path.join(top, ".git")
+    # built next to its final place, on the same mount: under the update unit data/update is its own mount and a rename
+    # out of it fails (the Architect, 2026-12-11); the folder is ours only with the marker (adopt_clear)
+    work = os.path.join(top, ".lg-adopt.git")
+    if os.path.lexists(gd):
+        if not adopt_remove(gd, top):
+            run.finish("failed", f"Not updated: {gd} is there but is not a git checkout git can read. Nothing was "
+                                 "changed (docs/INSTALLATION.md, Updating by hand).")
+            return ""
+        run.say("an earlier making of the git checkout did not finish: removed, made again", step="adopt", level="bad")
+    run.say("installed from a release file: finding the signed release these files are", step="adopt")
+    try:
+        tags = remote_tags(run)
+    except RuntimeError as e:
+        run.finish("failed", str(e) if run.status.get("needs_login") else f"Not updated: {e}")
+        return ""
+    closest = None
+    with tempfile.TemporaryDirectory(prefix="lg-adopt-") as tmp:
+        allowed = os.path.join(tmp, "allowed_signers")
+        try:
+            n = VI.signers_file(VI.github_keys(), VI.KEY_FINGERPRINT, allowed)
+        except (OSError, ValueError) as e:
+            run.finish("failed", f"Not updated: the maintainer's signing keys could not be read ({type(e).__name__}). "
+                                 "Nothing was changed.")
+            return ""
+        if not n:
+            run.finish("failed", f"Not updated: no published signing key has the fingerprint {VI.KEY_FINGERPRINT}.")
+            return ""
+        order = list(reversed(tags))[:ADOPT_TAGS]
+        # the release a file from GitHub names in its top folder (looking-glass-2026.11.28.2) first: one fetch, not 20
+        m = re.fullmatch(r"looking-glass-(\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)", os.path.basename(top))
+        if m and "v" + m.group(1) in tags:
+            order = ["v" + m.group(1)] + [t for t in order if t != "v" + m.group(1)]
+        for tag in order:
+            if not adopt_clear(work):                                  # one tag's tree on disk at a time
+                run.finish("failed", f"Not updated: {work} is there and was not made by an update. Nothing was changed.")
+                return ""
+            r = subprocess.run(["git"] + GIT_CLEAN_C + ["init", "-q", "--bare", "--template=", work],
+                               capture_output=True, text=True, timeout=TIMEOUTS["git"],
+                               env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                               | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+            if r.returncode:
+                run.finish("failed", f"Not updated: git could not make its folder in data/update ({r.stderr.strip()[:160]}). "
+                                     "Nothing was changed.")
+                return ""
+            open(os.path.join(work, ADOPT_MARK), "w").write("made by deploy/update_run.py; not finished\n")
+            adopt_git(work, ["config", "core.bare", "false"])
+            try:
+                f = adopt_git(work, ["fetch", "-q", "--depth", "1", "--no-tags", VI.REPO, f"refs/tags/{tag}:refs/tags/{tag}"])
+            except subprocess.TimeoutExpired:
+                run.say(f"{tag}: fetching it took too long; skipped", level="bad")
+                continue
+            if f.returncode:
+                run.say(f"{tag}: could not be fetched ({(f.stderr or '').strip()[:160]}); skipped", level="bad")
+                continue
+            if not adopt_signed(work, tag, allowed):                   # never compared: its files are not read
+                run.say(f"{tag}: the signature is not good; skipped", level="bad")
+                continue
+            sha = adopt_git(work, ["rev-parse", f"refs/tags/{tag}^{{commit}}"]).stdout.strip()
+            if (adopt_git(work, ["update-ref", "--no-deref", "HEAD", sha]).returncode
+                    or adopt_git(work, ["read-tree", "HEAD"]).returncode):
+                continue
+            s = adopt_git(work, ["status", "--porcelain", "--untracked-files=no"], worktree=top)
+            lines = [x for x in s.stdout.splitlines() if x.strip()]
+            if s.returncode == 0 and not lines:
+                count = len(adopt_git(work, ["ls-files"]).stdout.splitlines())
+                adopt_git(work, ["config", "remote.origin.url", VI.REPO])
+                adopt_git(work, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+                try:
+                    adopt_move(work, gd)
+                except OSError as e:
+                    adopt_clear(work)
+                    run.finish("failed", f"Not updated: the git checkout could not be put in place ({type(e).__name__}). "
+                                         "Nothing was changed.")
+                    return ""
+                # the real proof, once more, in place: every tracked file as the signed tag has it
+                s2 = adopt_git(gd, ["status", "--porcelain", "--untracked-files=no"], worktree=top)
+                if s2.returncode or s2.stdout.strip():
+                    adopt_remove(gd, top)
+                    run.finish("failed", "Not updated: files changed while the git checkout was being made ("
+                               + ", ".join(x[3:] for x in s2.stdout.splitlines()[:10]) + "). Nothing was changed.")
+                    return ""
+                os.remove(os.path.join(gd, ADOPT_MARK))
+                run.say(f"this folder is now a git checkout of {tag} ({count} files, each as the signed release has it)")
+                audit("update_adopted", run.by, tag, f"made a git checkout of {tag} ({count} files checked)", run.rid)
+                return top
+            if closest is None or len(lines) < len(closest[1]):
+                closest = (tag, lines)
+        adopt_clear(work)
+    named = ""
+    if closest:
+        named = (f" Closest: {closest[0]}, which differs in " + ", ".join(x[3:] for x in closest[1][:10])
+                 + (" and more" if len(closest[1]) > 10 else "") + ".")
+    run.finish("failed", "Not updated: the installed files are not exactly any of the newest signed releases (a file "
+                         f"was changed here, or the release is older).{named} Nothing was changed. Put the files back, "
+                         "or install the new release file by hand (docs/INSTALLATION.md, Updating by hand).")
+    return ""
+
+
 def preflight(run):
     """The repository folder, or None (said why). Only an installation from a release is updated here."""
     if not os.path.isfile(os.path.join(PROJECT, ".release_fingerprints")):
         run.finish("failed", "Not updated: this folder was not installed from a release (no .release_fingerprints), "
                              "for example a developer's working copy. Its maintainer updates it.")
         return None
+    guess = os.path.dirname(os.path.realpath(PROJECT))
+    if os.path.isfile(os.path.join(guess, ".git", ADOPT_MARK)):      # an unfinished making: never taken as a checkout
+        return adopt(run) or None
     top = git_top()
-    if not top:
-        run.finish("failed", "Not updated: the Looking Glass folder is not a git checkout (docs/INSTALLATION.md, Updating).")
-        return None
+    if not top:                                                       # installed from a release file: made a checkout
+        return adopt(run) or None
     return top
 
 
@@ -615,7 +781,7 @@ def update(run):
         return 1
     rc, out = run.cmd(["git", "-C", top, "status", "--porcelain", "--untracked-files=no"], quiet=True)
     if rc or out.strip():
-        run.finish("failed", "Not updated: shipped files were changed here (git status). Settings → Code check shows "
+        run.finish("failed", "Not updated: shipped files were changed here (git status). Security → Code check shows "
                              "which; put them back first.")
         return 1
 
@@ -676,12 +842,25 @@ def update(run):
     if bad:
         run.finish("failed", refusal_text(bad, tag))
         return 1
+    # a file the release adds that is already here, not tracked (an installation from a release file keeps files the
+    # repository does not): refused and named, never overwritten (the Architect, 2026-12-11, condition 5)
+    a = VI.git(["-C", top, "diff", "-z", "--name-only", "--diff-filter=A", "HEAD", f"refs/tags/{tag}"],
+               timeout=TIMEOUTS["git"])
+    if a.returncode:
+        run.finish("failed", f"Not updated: the files {tag} adds could not be listed. Nothing was changed.")
+        return 1
+    clash = [p for p in a.stdout.split("\0") if p and os.path.lexists(os.path.join(top, p))]
+    if clash:
+        run.finish("failed", f"Not updated: {tag} adds files that are already here and are not part of the installed "
+                             "release: " + ", ".join(clash[:10]) + (" and more" if len(clash) > 10 else "")
+                             + ". Move them out of the folder, then update again. Nothing was changed.")
+        return 1
 
     # the tree checked clean again just before the code moves: the backup can take up to 30 minutes, and an edit made
     # meanwhile must never be thrown away by a roll back's reset --hard (re-review of r1-2, 2026-11-28)
     if dirty(top):
         run.finish("failed", "Not updated: shipped files were changed here while the backup ran (git status). Nothing "
-                             "was changed; Settings → Code check shows which.")
+                             "was changed; Security → Code check shows which.")
         return 1
     prev = VI.git(["-C", top, "rev-parse", "HEAD"]).stdout.strip()
     branch = VI.git(["-C", top, "symbolic-ref", "-q", "--short", "HEAD"]).stdout.strip()
@@ -918,7 +1097,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     # a self-check request never takes the update lock (a busy update is not held up, nor holds it up)
     pre = None
-    if argv[:1] != ["--check"] and peek_kind() == "selfcheck":
+    if argv[:1] not in (["--check"], ["--update"]) and peek_kind() == "selfcheck":
         pre = take()
         if pre and pre["kind"] == "selfcheck":
             return selfcheck(pre)
@@ -941,7 +1120,17 @@ def main(argv=None):
         except OSError:
             print("another update run is busy")
             return 2
-        req = {"kind": "check", "at": time.time()} if argv[:1] == ["--check"] else (pre or take())
+        if argv[:1] == ["--update"]:
+            # deploy/update.sh: the same update as Settings -> Update (update(): a release on GitHub, newer than the
+            # installed one, its tag signed with the pinned key, a backup first, put back on a failure), asked from
+            # the server's own command line instead of a request file
+            tag = clean_tag(argv[1] if len(argv) > 1 else "")
+            if not tag:
+                print("--update needs a release tag (vYYYY.MM.DD or vYYYY.MM.DD.N)")
+                return 2
+            req = {"kind": "update", "tag": tag, "by": "update.sh on the server", "at": time.time()}
+        else:
+            req = {"kind": "check", "at": time.time()} if argv[:1] == ["--check"] else (pre or take())
         if not req:
             print("no request waiting")
             return 0

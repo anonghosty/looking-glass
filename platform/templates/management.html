@@ -7,16 +7,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070a12">
   <meta name="csrf-token" content="{{ lg_csrf }}">
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
   <title>Looking Glass · Executive</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/management.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/quarterly.css') }}" rel="stylesheet">
 </head>
-<body class="mg"{% if "settings" in lg_perms %} data-settings="1"{% endif %}>
+<body class="mg"{% if "settings" in lg_perms %} data-settings="1"{% endif %} data-lg-hold-arrival>
   <div class="mg-glow" aria-hidden="true"></div>
   <header class="mg-top">
     <div class="mg-brand">
@@ -106,7 +106,7 @@
         <header><h2 id="tX2Title"></h2><p id="tX2"></p></header>
         <div class="mg-bars" id="chX2"></div>
       </article>
-      <!-- every report of the selection, none left out (2026-11-13) -->
+      {# every report of the selection, none left out (2026-11-13) #}
       <article class="mg-card mg-span3" id="cReports">
         <header><h2>Reports</h2><p id="tReports">Every report of the selection, ranked by devices · click one to focus on it</p></header>
         <div class="mg-bars mg-bars-all" id="chReports"></div>
@@ -149,11 +149,11 @@
         <div class="mg-bars" id="chX4"></div>
       </article>
     </section>
-    <!-- Shadowserver's Intelligence reports: totals and the 7-day trend per group, counts only (intelligence.py, 2026-11-14) -->
+    {# Shadowserver's Intelligence reports: totals and the 7-day trend per group, counts only (intelligence.py, 2026-11-14) #}
     <h2 class="mg-section" id="mgIntelHead" hidden>Abused or compromised</h2>
     <p class="mg-intel-note" id="mgIntelNote" hidden></p>
     <section class="mg-grid mg-grid-intel" id="mgIntel" hidden aria-label="Intelligence reports, counts only"></section>
-    <!-- the quarterly reports for management: the PDF and the summary CSV of every kept quarter (quarterly.py, quarterly.js; r85) -->
+    {# the quarterly reports for management: the PDF and the summary CSV of every kept quarter (quarterly.py, quarterly.js; r85) #}
     <h2 class="mg-section" id="quarterly">Quarterly reports</h2>
     <section class="mg-grid">
       <article class="mg-card mg-span3 q-card" id="lgQuarterly" data-scope="management" hidden>
@@ -167,7 +167,7 @@
       <span id="mgTook"></span></p>
   </main>
 
-  <!-- Explain: what an infection or a vulnerability is -->
+  {# Explain: what an infection or a vulnerability is #}
   <div class="mg-scrim" id="mgScrim" hidden></div>
   <aside class="mg-drawer" id="mgDrawer" aria-hidden="true" aria-labelledby="mgDrawerTitle" role="dialog">
     <div class="mg-drawer-head"><div><p class="mg-eyebrow" id="mgDrawerKind">Explained</p><h2 id="mgDrawerTitle"></h2></div>

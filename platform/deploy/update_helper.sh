@@ -46,6 +46,10 @@ case "${1:-}" in
     sudo install -m 644 "$project/deploy/$name.path" "$unit_dir/$name.path"
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$name.path"
+    # "Installed" only when the path unit is enabled and active (deploy/service_unit.py started); else exit 6
+    if ! "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" started "$name.path"; then
+      echo "WARNING: $name.path is not watching: sudo systemctl enable --now $name.path, then deploy/update_helper.sh status"; exit 6
+    fi
     echo "Installed: $name.path starts $name.service (as $user) when Settings -> Update asks. Status: deploy/update_helper.sh status"
     ;;
   status)
@@ -64,7 +68,14 @@ case "${1:-}" in
     echo "Removed. Updates are done by hand now (docs/INSTALLATION.md, Updating)."
     ;;
   check)
-    python3 "$project/deploy/update_run.py" --check
+    # as the folder's owner, also under sudo: never root, so nothing it writes under data/ ends up root's (2026-12-09)
+    if [ "$(id -u)" = 0 ]; then
+      user="$(stat -c %U "$project")"
+      [ "$user" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+      sudo -u "$user" python3 -X "$LG_PYX_OTHER" "$project/deploy/update_run.py" --check
+    else
+      python3 "$project/deploy/update_run.py" --check
+    fi
     ;;
   *) sed -n '4,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

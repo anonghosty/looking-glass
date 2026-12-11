@@ -54,7 +54,8 @@ import pdf_refs
 import report_day
 import reqjson
 import shares
-from services_intel import ISSUE, SINK        # a services code's part "the host calls a sinkhole as …" / "carries CVE / issue …"
+import combos_pattern as CP                   # lgsearch: pattern codes (LG-O, LG-XO, A-) searched here too
+from services_intel import ISSUE, SINK       # a services code's part "the host calls a sinkhole as …" / "carries CVE / issue …"
 
 CODE_RX = re.compile(r"^LG-[CX]-[0-9A-F]{8}$")          # the researchers' codes (this module)
 ANY_RX = re.compile(r"^LG-[CXAB]-[0-9A-F]{8}$")         # and the analysts' (acodes.py) and decoded beacons (beacon_findings.py)
@@ -263,6 +264,7 @@ class CodeBook:
 
 
 _TITLE = {"of": lambda n: n}     # a services report's readable title (install: ctx title_of)
+_NETWORK = {"of": None}          # an AS number's network name (install: ctx network), for a pattern code's words
 # who reads an advisory's PDF (privacy.free_text): the organisation, through its advisor, which sees no free text
 ADVISORY_VIEWER = {"perms": frozenset({"advisory"}), "role": "advisor", "demo": False}
 
@@ -303,7 +305,9 @@ def describe(entry, label_of=None):
     """One line for people: what the code stands for. label_of: acodes' label rule (acode_label)."""
     if not entry:
         return ""
-    if entry["kind"] == "b":                              # decoded beacons under a name (beacon_findings.py)
+    if entry["kind"] == "p":                              # a pattern code (combos_pattern.py)
+        return CP.describe(entry, _NETWORK["of"])
+    if entry["kind"] == "b":                             # decoded beacons under a name (beacon_findings.py)
         return f"Decoded beacons: {entry.get('text') or entry['name']}"
     if entry["kind"] == "a":
         days = entry.get("days") or [entry["day"]]
@@ -388,6 +392,8 @@ SVC_COLS = [("time", "extracted_date"), ("ip", "ip"), ("port", "port"), ("protoc
             ("network", "_network"), ("country", "geo"), ("region", "region"), ("city", "city"), ("hostname", "hostname"),
             ("report", "_report"), ("issue", "_issue"), ("issues", "issues"), ("tags", "tags"), ("vendor", "vendor"),
             ("product", "product"), ("version", "version"), ("severity", "severity"), ("combination_code", "_code")]
+# a pattern code's search (lgsearch, the lead's 8): the pattern on every row, three columns
+P_COLS = [("pattern_code", "_pcode"), ("pattern_kind", "_pkind"), ("pattern_set", "_pset")]
 
 
 _share = shares.part                # one rule for every share in tables and PDFs (shares.part; combo_pdf uses it too)
@@ -474,6 +480,11 @@ def install(app, ctx):
     I.CODE_BOOK["book"] = book                # every code shown anywhere comes from this book: never two combinations on one
     if ctx.get("title_of"):
         _TITLE["of"] = ctx["title_of"]
+    _NETWORK["of"] = ctx.get("network")
+    # pattern codes (combos_pattern.py): readable report names; the kept days and their resolution come from
+    # features.py (hostpat, installed after this)
+    CP.HOOKS["labels"] = ctx["labels"]
+    CP.HOOKS["title_of"] = lambda n: _TITLE["of"](n)
     ctx["intel"].on_codes = book.record
     jobs, jobs_lock = {}, threading.Lock()
 
@@ -525,17 +536,86 @@ def install(app, ctx):
         return {c for c, lbl in labels.items() if lbl in wanted}
 
     def public_entry(entry):
-        e = {k: v for k, v in entry.items() if k in ("code", "kind", "section", "name", "report", "items", "parts", "first", "last")}
+        e = {k: v for k, v in entry.items() if k in ("code", "kind", "section", "name", "report", "items", "parts", "first", "last",
+                                                      "pattern_kind")}
         e["text"] = describe(entry)
+        if entry.get("kind") == "p":
+            e["kind_label"] = CP.KINDS[entry["pattern_kind"]]
         return e
+
+    def floored(entry):
+        """lgxmask: a stored services code (LG-C items, LG-X parts) as answered to a viewer who does not see hosts: each
+        item by the one rule Intel gathered and the Across reports views follow (services_intel.item_shown: MIN_HOSTS,
+        and under it only the groups svc_patterns.across_shows names; a certificate SHA-256, an SSH host key, a page hash
+        or free text never). Applied when ANSWERING, so codes stored before this rule are covered. (entry, held count);
+        no services index to decide with: every item held (it fails closed), and one line in the service log saying
+        so (combowarm, 2026-12-10: the code, why and how many items; never an item, a host or the error's own text,
+        which can name the database's address): a services count still being worked out past the request's bound
+        (being_worked.Working) or one that failed (index_refresh logs its traceback)."""
+        if entry.get("section") != "services" or entry.get("kind") not in ("r", "x"):
+            return entry, 0
+        why = None
+        try:
+            m = ctx["svc_matcher"](entry)
+            keep = m.answer_items
+        except Exception as e:                    # noqa: BLE001  (fails closed: nothing named)
+            import being_worked
+            why = ("the services counts are still being worked out" if isinstance(e, being_worked.Working)
+                   else f"the services counts could not be worked out ({type(e).__name__})")
+            keep = lambda r, items: ([], len(items))      # noqa: E731
+        if entry["kind"] == "r":
+            items, held = keep(entry["report"], entry.get("items") or [])
+            out = dict(entry, items=items)
+        else:
+            parts, held = [], 0
+            for r, items in entry.get("parts") or []:
+                kept, n = keep(r, items)
+                parts.append([r, kept])
+                held += n
+            out = dict(entry, parts=parts)
+        if why and ctx.get("logger"):
+            ctx["logger"].warning("Combination code %s: every item held for a viewer who does not see hosts, %s: %d item(s)",
+                                  entry.get("code") or "", why, held)
+        return out, held
+
+    def api_pattern_code(code):
+        """A pattern code's meaning for the Combinations page (lgsearch): its exact set by kind, its organisations, the
+        kept day that lists it, the days in memory and the researchers' notes that carry it. No address."""
+        entry = CP.entry_of(code)
+        if not entry:
+            return jsonify(error=CP.NOT_KNOWN.format(code=code)), 404
+        code = entry["code"]                          # an old A- opens its row under LG-AB-
+        import hostpat_detect
+        groups = hostpat_detect.kinds(entry["items"])
+        mem = CP.memory_isos({"store": ctx["store"], "svc_store": ctx["svc_store"]})
+        rd = CP.report_iso({"store": ctx["store"], "svc_store": ctx["svc_store"], "replay_now": ctx.get("replay_now")})
+        notes_ = CP.notes_of(ctx["notes"], code)
+        return jsonify({"code": code, "kind": "p", "pattern_kind": entry["pattern_kind"], "section": "pattern",
+                        "kind_label": CP.KINDS[entry["pattern_kind"]], "items": entry["items"],
+                        "groups": {"infections": groups["infections"], "cves": groups["cves"],
+                                   "issues": [CP.title(x, "services") for x in groups["issues"]]},
+                        "organisations": [{"asn": a, "name": ctx["network"](a) or ""} for a in entry["orgs"] or []],
+                        "text": describe(entry), "row_day": entry["row_day"], "memory_days": mem, "report_day": rd,
+                        "notes": [{k: v for k, v in n.items() if k != "user"} for n in notes_]})
 
     @app.route("/api/combo-codes/<code>")
     def api_combo_code(code):
         if not can_read():
             return jsonify(error="Your role cannot look up combination codes."), 403
         code = (code or "").strip().upper()
+        if CP.PATTERN_RX.match(code):                 # lgsearch: a pattern code, what it stands for (no address)
+            if not can_export():                      # the Combinations page's own readers: analysts and admins
+                if ctx["has_perm"]("management"):     # the Executive portal: the kind, the set and its day only
+                    v = CP.portal_view(code)          # (describe_set: no organisation, no address; 2026-12-11)
+                    if v:
+                        return jsonify(v)
+                    return jsonify(error=CP.NOT_KNOWN.format(code=code)), 404
+                return jsonify(error="The combination search is for analysts."), 403
+            return api_pattern_code(code)
         if not ANY_RX.match(code):
-            return jsonify(error="A combination code looks like LG-C-1A2B3C4D or LG-X-1A2B3C4D (an analyst's: LG-A-…)."), 400
+            return jsonify(error="A code looks like LG-C-1A2B3C4D or LG-X-1A2B3C4D (an analyst's: LG-A-…), or a pattern's: "
+                                 "LG-O-1A2B3C4D, LG-XO-1A2B3C4D, LG-AB-1A2B3C4D5E (an old A-1A2B3C4D5E too) or "
+                                 "LG-KP-1A2B3C4D5E (a known pattern)."), 400
         entry = book.resolve_any(code)
         if entry and entry.get("kind") == "a" and hasattr(book, "acode_allowed") and not book.acode_allowed(code):
             entry = None                          # another channel's analyst code: as unknown as any other
@@ -551,7 +631,12 @@ def install(app, ctx):
             return jsonify(shown({"code": code, "kind": "a", "section": "issues" if entry["platform"] == "services" else "infections",
                             "platform": entry["platform"], "day": entry["day"], "text": describe(entry), "label": acode_label(entry, getattr(book, "acode_label", None)),
                             "records": entry.get("records"), "hosts": entry.get("hosts"), "names": entry.get("names", []), "notes": []}))
+        held = 0
+        if not small_codes.viewer_sees_hosts():
+            entry, held = floored(entry)
         out = public_entry(entry)
+        if held:
+            out["held"] = held                    # counted, never shown (as Intel gathered holds them)
         out["notes"] = [{k: v for k, v in n.items() if k != "user"} for n in ctx["notes"].list(entry["section"], entry["name"])]
         st = ctx["store"] if entry["section"] == "infections" else ctx["svc_store"]
         mem = sorted(d.date().isoformat() for d in st.days)
@@ -582,7 +667,9 @@ def install(app, ctx):
         if not _findings.storable(name, report, items):
             return jsonify(error=_findings.UNSTORABLE), 400
         import small_codes
-        sees = small_codes.viewer_sees_hosts()
+        # lgolink3d (the CSIRT's choice 2026-12-10, the user: "should researchers get codes under 5 too? yes"): the one
+        # rule small_codes.code_for follows; researchers get a code at any count, demo mode and the external role none
+        sees = small_codes.viewer_gets_small_codes()
 
         def held(devices, records):
             """No lasting code for a pattern fewer than MIN_HOSTS devices carry, for a viewer who does not see hosts
@@ -749,9 +836,33 @@ def install(app, ctx):
                 flags.update(flags_of(rest, dd, load))
         return flags
 
+    def run_pattern(job, entry, days, scope):
+        """A pattern code's search (combos_pattern.run), then the organisations (combo_review.before_package: the tick
+        list of "Send to management for the advisory") and the package, as for a combination."""
+        try:
+            cx = {"store": ctx["store"], "svc_store": ctx["svc_store"], "fetch": ctx["fetch"], "labels": ctx["labels"],
+                  "replay_now": ctx.get("replay_now")}
+            entry_, found, per_day, days_, around, m = CP.run(job, entry, days, scope, cx)
+            pre = getattr(book, "before_package", None)
+            if pre:
+                try:
+                    pre(job)
+                except Exception:                             # noqa: BLE001  (the search still finishes)
+                    if ctx.get("logger"):
+                        ctx["logger"].exception("pattern search: the organisations list failed")
+            job["result"] = package(job, entry_, found, per_day, days_, around, m)
+            job["state"] = "done"
+        except Exception as exc:                              # noqa: BLE001  (reported to the analyst, logged in full)
+            if ctx.get("logger"):
+                ctx["logger"].exception("pattern search failed")
+            job["state"], job["error"] = "failed", "The search failed; the service log has the details."
+            job["log"].append(f"Failed: {type(exc).__name__}")
+
     def run(job, entry, days, scope="report"):
         if entry.get("kind") == "a":
             return run_acode(job, entry)
+        if entry.get("kind") == "p":                          # lgsearch: a pattern code (combos_pattern.py)
+            return run_pattern(job, entry, days, scope)
         labels = ctx["labels"]()
         svc_code = entry["section"] == "services" and ctx.get("svc_matcher")
         store = ctx["store"] if entry["section"] == "infections" else ctx["svc_store"]
@@ -885,9 +996,21 @@ def install(app, ctx):
         # mapping the CSV by name keep working
         base_cols, more = (COMMS_COLS, export_fields.COMMS_PATTERN_COLS) if section == "infections" else (SVC_COLS, export_fields.SVC_PATTERN_COLS)
         cols = base_cols[:-1] + more + base_cols[-1:]
+        is_p = entry.get("kind") == "p"               # a pattern code (combos_pattern.py): records in the one shape
+        if is_p:
+            # both platforms' records (one shape): their issues and CVEs too; the pattern named on every row in three
+            # columns (the lead's 8), in place of the combination code
+            cols = base_cols[:-1][:10] + [("issues", "issues"), ("cves", "_cves")] + base_cols[:-1][10:] + more + P_COLS
         labels = ctx["labels"]()
-        m = m or Matcher(entry, labels)
+        m = m or (CP.PMatcher(entry) if is_p else Matcher(entry, labels))
         is_a = entry.get("kind") == "a"
+        p_cells = ({"_pcode": entry["code"], "_pkind": CP.KINDS[entry["pattern_kind"]], "_pset": CP.pattern_set(entry)}
+                   if is_p else {})
+        word = "pattern" if is_p else "combination"
+        # a pattern's words: with its organisations for the analyst's own report; for one organisation's report or an
+        # advisory (it goes to that organisation) its kind and set only, never the other organisations
+        own_desc = (lambda: CP.describe_set(entry)) if is_p and (network or asns is not None or job.get("advisory")) \
+            else (lambda: describe(entry))
         net = ctx["network"]
         if network or asns is not None:
             asn_of = (lambda e: e.get("src_asn")) if section == "infections" else (lambda e: e.get("asn"))
@@ -905,7 +1028,8 @@ def install(app, ctx):
             h = m.host(e)
             asn = e.get("src_asn") if section == "infections" else e.get("asn")
             extra = {"_network": net(asn), "_report": m.report(e), "_code": entry["code"],
-                     "_issue": ", ".join(e.get("issues") or []) if is_a else entry["name"], **export_fields.computed(e, section)}
+                     "_issue": ", ".join(e.get("issues") or []) if is_a else entry["name"], **export_fields.computed(e, section),
+                     **p_cells, **({"_cves": ", ".join(i[4:] for i in e.get("_items") or [] if i.startswith("cve:"))} if is_p else {})}
             rows.append([extra[k] if k in extra else _cell(e, k) for _, k in cols])
             d = devices.setdefault(h, {"ip": h, "asn": asn or "", "network": extra["_network"], "records": 0, "first": None, "last": None,
                                        "reports": set(), "days": set(), "ports": set(), "hostname": "", "pattern": collections.defaultdict(set),
@@ -945,12 +1069,14 @@ def install(app, ctx):
         if not network and asns is None and not summary_only:
             job["dev_flags"] = {d["ip"]: d["flags"] for d in devs}      # kept with a review (combo_review.keep_search)
         earlier_text = lambda d: "; ".join(n["text"] for n in d["earlier"])     # noqa: E731
-        # an analyst's selection has several names: no cross-report codes of one name for it
-        x = ({"devices": 0, "multi": 0, "sets": [], "patterns": [], "all_patterns": [], "patterns_total": 0,
+        # an analyst's selection has several names: no cross-report codes of one name for it. A pattern: its devices'
+        # reports from its own records (combos_pattern.across_of; walkthrough 2026-12-11), devices by IP, no codes
+        x = (CP.across_of(found) if is_p else
+             {"devices": 0, "multi": 0, "sets": [], "patterns": [], "all_patterns": [], "patterns_total": 0,
               "totals": {"patterns": 0, "sets": 0}} if is_a else across(entry, m, around))
         # per device: the other reports of the name it was seen in, and its cross-report pattern code
         per_dev = collections.defaultdict(lambda: collections.defaultdict(set))
-        for e in ([] if is_a else around):
+        for e in ([] if is_a or is_p else around):
             per_dev[m.host(e)][m.report(e)].update(items_of(m, section, e))
         xcode = {h: I.cross_code(section, entry["name"], [(r, tuple(sorted(i))) for r, i in reps.items()])
                  for h, reps in per_dev.items() if len(reps) > 1}
@@ -971,6 +1097,9 @@ def install(app, ctx):
                      ", ".join(d["flags"]["issues"]), ", ".join(d["flags"]["cves"]), earlier_text(d),
                      *[" | ".join(sorted(d["pattern"].get(c) or ())) for c in pat_cols],
                      entry["code"], xcode.get(d["ip"], "")] for d in devs]
+        if is_p:                                  # the pattern on every row, three columns (the lead's 8), no other code
+            dev_cols = dev_cols[:-2] + [c for c, _ in P_COLS]
+            dev_rows = [r[:-2] + [p_cells[k] for _, k in P_COLS] for r in dev_rows]
         countries, regions, details, city_rows = geography(devs, section)
         shapes = ctx["shapes"]() if devs else None
 
@@ -989,7 +1118,8 @@ def install(app, ctx):
         elif job.get("flags_day"):                # the report day
             d0 = d1 = job["flags_day"]
         else:
-            mem = sorted(dd.date().isoformat() for dd in (ctx["store"] if section == "infections" else ctx["svc_store"]).days)
+            mem = (CP.memory_isos(ctx) if is_p else       # a pattern: both platforms' days
+                   sorted(dd.date().isoformat() for dd in (ctx["store"] if section == "infections" else ctx["svc_store"]).days))
             d0, d1 = (mem[0], mem[-1]) if mem else ("", "")
         span = d0 if d0 == d1 else f"{d0} to {d1}"
         base = "looking-glass_" + entry["code"] + "_" + (d0 if is_a else f"{d0}_{d1}" if days else d0 if job.get("flags_day") else "memory")
@@ -1003,7 +1133,7 @@ def install(app, ctx):
         n_dev, n_rec = len(devs), len(rows)
         dv = lambda n: f"{n:,} device{'s' if n != 1 else ''}"
         first = (f"{dv(n_dev)} in the analyst's selection on {d0}" if is_a else
-                 f"{dv(n_dev)} carried exactly this combination between {d0} and {d1}" if d0 != d1 else f"{dv(n_dev)} carried exactly this combination on {d0}")
+                 f"{dv(n_dev)} carried exactly this {word} between {d0} and {d1}" if d0 != d1 else f"{dv(n_dev)} carried exactly this {word} on {d0}")
         first += f", in {n_rec:,} record{'s' if n_rec != 1 else ''}."
         if repeat:
             first += f" {repeat:,} of them ({_share(repeat, n_dev)}) carried it on more than one day."
@@ -1016,6 +1146,8 @@ def install(app, ctx):
             pts = [f"Analyst code {entry['code']}: {describe(entry)}.", first.strip(),
                    "The records are the analyst's selection on that day, exactly as the analysis window showed it"
                    + (f"; the names in it: {', '.join(entry.get('names', []))}." if entry.get("names") else ".")]
+        elif is_p:
+            pts = [f"{CP.KINDS[entry['pattern_kind']]} {entry['code']}: {own_desc()}.", first, CP.exact_line(entry)]
         else:
             pts = [f"Combination {entry['code']}: {describe(entry)}.", first,
                    "Exactly means that each record carries these indicators and no other indicator of the kinds compared ("
@@ -1032,7 +1164,7 @@ def install(app, ctx):
             other_days = sorted({n_["day"] for d in devs for n_ in d["earlier"]})
             if same_n or chg_n:
                 pts.append(f"Counted on the report day, {job['flags_day']}. On the other day{'s' if len(other_days) != 1 else ''} in memory "
-                           f"({', '.join(other_days)}): {dv(same_n)} carried this same combination"
+                           f"({', '.join(other_days)}): {dv(same_n)} carried this same {word}"
                            + (f", and {dv(chg_n)} carried something else in its reports (changed); each device's row says what." if chg_n else "."))
             else:
                 pts.append(f"Counted on the report day, {job['flags_day']}: none of these devices carried it, or anything in its reports, "
@@ -1045,7 +1177,12 @@ def install(app, ctx):
             else:
                 pts.append("Most are in " + ", ".join(f"{r['label']} ({dv(r['count'])})" for r in top_r)
                            + (f"; {len(regions) - len(top_r)} more region{'s have' if len(regions) - len(top_r) != 1 else ' has'} the rest." if len(regions) > len(top_r) else "."))
-        if x["multi"]:
+        if x["multi"] and is_p:                   # a pattern: its devices in two or more of its reports (no codes)
+            who = ("All of these devices were" if x["multi"] == n_dev and n_dev > 1 else "This device was" if x["multi"] == n_dev
+                   else f"{x['multi']:,} of these devices {'was' if x['multi'] == 1 else 'were'}")
+            pts.append(f"{who} seen in two or more reports ({x['patterns_total']:,} exact pattern{'s' if x['patterns_total'] != 1 else ''}), "
+                       "listed under Across reports with their devices by IP address.")
+        elif x["multi"]:
             other = sorted({r for s_ in x["sets"] for r in s_["reports"]} - set(m.reports))
             who = ("All of these devices were" if x["multi"] == n_dev and n_dev > 1 else "This device was" if x["multi"] == n_dev
                    else f"{x['multi']:,} of these devices {'was' if x['multi'] == 1 else 'were'}")
@@ -1055,14 +1192,19 @@ def install(app, ctx):
         elif entry["kind"] == "r":
             pts.append(f"None of these devices was seen in another report of {T(entry['name'])} in this period.")
         # the researchers' notes on the name (an analyst code: on each of its names), the ones that point at this code first
-        note_names = entry.get("names", []) if is_a else [entry["name"]]
+        note_names = entry.get("names", []) if is_a else [] if is_p else [entry["name"]]
         notes = sorted(({**n, "name": nm} for nm in note_names for n in ctx["notes"].list(section, nm)),
                        key=lambda n: not any(c["code"] == entry["code"] for c in n.get("codes") or []))
+        if is_p:                                  # a pattern: the notes that carry its code (the lead's 9)
+            notes = CP.notes_of(ctx["notes"], entry["code"])
         if job.get("advisory"):                   # an advisory goes to an organisation: definitions and references only,
             notes = []                            # never the team's own notes
         note_rows = [[f"{n['role']}: {n['by']}", n.get("date", ""), n["text"][:600],
                       ", ".join(c["code"] for c in n.get("codes") or [])] for n in notes[:12]]
-        if notes:
+        if notes and is_p:
+            pts.append(f"{len(notes)} researcher note{'s carry' if len(notes) != 1 else ' carries'} this code; "
+                       f"{'they are' if len(notes) != 1 else 'it is'} in this report, under Researchers' notes.")
+        elif notes:
             pts.append(f"{len(notes)} researcher note{'s' if len(notes) != 1 else ''} on "
                        + (", ".join(sorted({n['name'] for n in notes})) if is_a else T(entry['name']))
                        + (f", {sum(1 for n in notes if any(c['code'] == entry['code'] for c in n.get('codes') or []))} of them on this combination"
@@ -1078,7 +1220,7 @@ def install(app, ctx):
                                "listed under Across reports with their devices by IP address")
                      .replace("For a cross-report code,", "For a pattern across reports,")
                      .replace("both CSV files are limited to its devices and records", "the devices CSV is limited to its devices"))
-                t = re.sub(r"\bLG-[ACX]-[0-9A-F]{8}\s*", "", t)
+                t = re.sub(r"\b(?:LG-(?:[ACX]|O|XO)-[0-9A-F]{8}|(?:LG-AB-|A-)[0-9A-F]{10})\s*", "", t)     # pattern codes too
                 return re.sub(r"\s{2,}", " ", t).strip()
             pts = [no_codes(p_) for p_ in pts]
         enr = job.get("enrich")
@@ -1173,9 +1315,12 @@ def install(app, ctx):
         ss_rows = [[k, f"{n:,}", _share(n, len(rows))] for k, n in ss_n.most_common(15)]
         tls_rows = [[k, f"{n:,}", _share(n, len(rows))] for k, n in sorted(tls_n.items())]
         spec = {"platform_label": "Network communications" if section == "infections" else "Publicly accessible services",
-                "title": f"Combination {entry['code']}", "selection": describe(entry)[:150], "day": span,
+                "title": (f"{CP.KINDS[entry['pattern_kind']]} {entry['code']}" if is_p else f"Combination {entry['code']}"),
+                "selection": own_desc()[:150], "day": span,
                 "generated_by": __import__("people").signed_by(job["user"]), "scope": ctx["scope_text"](), "demo": False,
-                "intro": (f"Every device that carried exactly the combination {entry['code']} of {T(entry['name'])}, found by the analyst's "
+                "intro": (f"Every device that carried exactly the {CP.KINDS[entry['pattern_kind']].lower()} {entry['code']}, found by the "
+                          f"analyst's combination search over {span}, each day on its own. " + CP.exact_line(entry) if is_p else
+                          f"Every device that carried exactly the combination {entry['code']} of {T(entry['name'])}, found by the analyst's "
                           f"combination search over {span}. The researcher's code and this list use the same matching rule as Intel gathered."
                           + (f" Only the devices of the analyst's selection {job['within']} are included: the researcher drilled down to "
                              f"this combination within it." if job.get("within") else "")),
@@ -1200,7 +1345,8 @@ def install(app, ctx):
                            ("Records per day", [{"label": d, "value": d, "count": n, "share": n / max(1, len(rows))} for d, n in per_day])],
                 "breakdowns": [b for b in [
                     ("Researchers' notes", ["Shared by", "Date", "Note", "Combinations"], note_rows, [0.18, 0.09, 0.55, 0.18]),
-                    ("Across reports: what these devices carried in the name's other reports",
+                    (("Across reports: what these devices carried in each report they were seen in" if is_p else
+                      "Across reports: what these devices carried in the name's other reports"),
                      ["Exact pattern, report by report", "Devices", "Code"], x_rows, [0.7, 0.1, 0.2]),
                     ("Reports these devices were seen in", ["Reports", "Devices", "Share"],
                      [[" + ".join(T(r) for r in s["reports"]), f"{s['devices']:,}", _share(s["devices"], x["devices"])] for s in x["sets"]]),
@@ -1233,6 +1379,8 @@ def install(app, ctx):
         av_n = collections.Counter(str(n_) for dv_ in (job.get("advisory") or {}).get("devices") or []
                                    for n_ in set((dv_.get("infections") or []) + (dv_.get("cves") or []) + (dv_.get("issues") or [])))
         heads = [(nm, section) for nm in entry.get("names", [])] if is_a else [(entry["name"], section)]     # every name
+        if is_p:                                  # a pattern: each of its infections defined (its CVEs below)
+            heads = [(nm, "infections") for g_, names_ in parts if g_ == "Infections" for nm in names_]
         if section == "services":
             # a services name is a report, not malware (Malpedia would call it "probably malware"): its issues (tags) and
             # the infections its devices call are defined instead, with the across-report views' when the report has them
@@ -1285,16 +1433,18 @@ def install(app, ctx):
                 stats[nm] = (f"Named in this selection of {len(devs):,} devices" if is_a and nm in entry.get("names", [])
                              else f"Ticked by the analyst: {ticked_n[nm]:,} of the devices" if nm in ticked_n
                              else f"{av_n[nm]:,} of the {len(devs):,} devices in this advisory" if av_n.get(nm)
-                             else f"{len(devs):,} devices in this combination")
+                             else f"{len(devs):,} devices in this {word}")
         # each explained name's criticality for the References section (pdf_refs.py, the user 2026-11-18): the highest
         # severity Shadowserver gave the records that carry it, here and in the devices' other reports
         ref_levels = pdf_refs.levels_from_records(found)
         for d in devs:
             for name, lv in (d["flags"].get("levels") or {}).items():
                 pdf_refs.lift(ref_levels, name, lv)
-        data = {"section": section, "code": entry["code"], "name": entry["name"], "parts": parts,
+        data = {"section": section, "code": entry["code"], "parts": parts,
+                # a pattern: its kind, never its code, as the name (an advisory's eyebrow reads it)
+                "name": CP.KINDS[entry["pattern_kind"]] if is_p else entry["name"],
                 "headline": (f"{len(devs):,} device{'s' if len(devs) != 1 else ''} in the analyst's selection ({span})" if is_a else
-                             f"{len(devs):,} device{'s' if len(devs) != 1 else ''} carried exactly this combination ({span})")
+                             f"{len(devs):,} device{'s' if len(devs) != 1 else ''} carried exactly this {word} ({span})")
                             + (f" on {network}" if network else ""),
                 "kpis": {"devices": len(devs), "records": len(rows), "repeat": repeat, "same_day": same_day, "also": x["multi"],
                          "regions": len([r for r in regions if r["value"] != "Unknown region"]), "cities": sum(len(v) for v in details.values()),
@@ -1322,7 +1472,10 @@ def install(app, ctx):
                 # the References section (pdf_refs.py): each name's criticality, and the Shadowserver reports this PDF
                 # names (the combination's own, then those its devices were also seen in), each once
                 "ref_levels": ref_levels,
-                "ref_reports": list(dict.fromkeys([str(r) for r, _ in parts if r] + [str(r) for s_ in x["sets"] for r in s_["reports"]]))}
+                "ref_reports": (sorted({str(e.get("_report_key")) for e in found if e.get("_report_key")}) if is_p else
+                                list(dict.fromkeys([str(r) for r, _ in parts if r] + [str(r) for s_ in x["sets"] for r in s_["reports"]])))}
+        if is_p:                                  # the PDF's eyebrow and badge name the kind (the lead's 5)
+            data["pattern_label"] = CP.UPPER[entry["pattern_kind"]]
         # the Impact section (the user, 2026-11-19): the same reports, by their impact flags (advisory.Impact.summary)
         try:
             data["impact"] = ctx["impact_of"](data["ref_reports"]) if ctx.get("impact_of") else []
@@ -1334,13 +1487,13 @@ def install(app, ctx):
             if summary_only:                                  # the page's figures for one network: no PDF needed
                 raise _SummaryOnly()
             import combo_pdf
-            pdf = combo_pdf.build(data, {"platform_label": spec["platform_label"], "scope": spec["scope"], "selection": describe(entry)[:120],
+            pdf = combo_pdf.build(data, {"platform_label": spec["platform_label"], "scope": spec["scope"], "selection": own_desc()[:120],
                                          "day": span, "header": ((job.get("advisory") or {}).get("header") or
-                                                                 f"{'Analyst code' if is_a else 'Combination'} {entry['code']} · {span}"
+                                                                 f"{'Analyst code' if is_a else CP.KINDS[entry['pattern_kind']] if is_p else 'Combination'} {entry['code']} · {span}"
                                                                  + (f" · {network}" if network else "")),
                                          # an advisory is signed by the CSIRT (the person is in the audit log)
                                          "generated_by": (job.get("advisory") or {}).get("org") or __import__("people").signed_by(job["user"]),
-                                         "advisory": job.get("advisory")})
+                                         "advisory": job.get("advisory"), "pattern_label": data.get("pattern_label") or ""})
         except _SummaryOnly:
             pdf = b""
         except Exception as exc:                              # noqa: BLE001  (never leave the analyst without a report)
@@ -1355,7 +1508,7 @@ def install(app, ctx):
                 return head, body
             keep = [i for i, h in enumerate(head) if h not in drop]
             return [head[i] for i in keep], [[r[i] for i in keep] for r in body]
-        CODES = {"combination_code", "cross_report_code", "code"}
+        CODES = {"combination_code", "cross_report_code", "code", "pattern_code"}
         z = io.BytesIO()
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(f"{base}.pdf", pdf)
@@ -1487,9 +1640,18 @@ def install(app, ctx):
             return jsonify(error="Refused (the request did not come from this page)."), 403
         b = reqjson.obj()
         code = str(b.get("code") or "").strip().upper()
-        if not ANY_RX.match(code):
-            return jsonify(error="A code looks like LG-C-1A2B3C4D or LG-X-1A2B3C4D (an analyst's: LG-A-1A2B3C4D)."), 400
-        entry = book.resolve_any(code)
+        pattern = bool(CP.PATTERN_RX.match(code))          # lgsearch: LG-O, LG-XO, A- searched here, exactly
+        if not ANY_RX.match(code) and not pattern:
+            return jsonify(error="A code looks like LG-C-1A2B3C4D or LG-X-1A2B3C4D (an analyst's: LG-A-1A2B3C4D), or a "
+                                 "pattern's: LG-O-1A2B3C4D, LG-XO-1A2B3C4D, LG-AB-1A2B3C4D5E (an old A-1A2B3C4D5E too) or "
+                                 "LG-KP-1A2B3C4D5E (a known pattern)."), 400
+        if pattern:
+            entry = CP.entry_of(code)
+            if not entry:
+                return jsonify(error=CP.NOT_KNOWN.format(code=code)), 404
+            code = entry["code"]                          # an old A- is searched as its LG-AB- (the same row)
+        else:
+            entry = book.resolve_any(code)
         if entry and entry.get("kind") == "a" and hasattr(book, "acode_allowed") and not book.acode_allowed(code):
             entry = None                          # another channel's analyst code
         if not entry:
@@ -1516,6 +1678,8 @@ def install(app, ctx):
         # within an analyst's selection (user, 2026-11-14): a researcher's reply code searched only among the devices of
         # the analyst code it answers, on that code's own days, so what the advisor gets is exactly what was drilled down to
         within, wset = str(b.get("within") or "").strip().upper(), None
+        if within and pattern:
+            return jsonify(error="Within is for a researcher's combination code; a pattern code is searched on its own."), 400
         if within:
             if not re.fullmatch(r"LG-A-[0-9A-F]{8}", within) or entry.get("kind") == "a":
                 return jsonify(error="Within: an analyst code (LG-A-…), for a researcher's code."), 400
@@ -1693,7 +1857,11 @@ def install(app, ctx):
     book.jobs = jobs                      # tests: a service restart is the search gone from memory
     book.package = package                # combo_review.py: the report again, with the views management chose
     book.device_flags = device_flags      # advisory.py: Affected names what the devices table names
-    book.describe = lambda code: described(book, code, resolve(code) if CODE_RX.match(code or "") else
-                                           book.get(code) if ANY_RX.match(code or "") else None)
+    book.describe = lambda code: (described(book, code, resolve(code) if CODE_RX.match(code or "") else
+                                            book.get(code) if ANY_RX.match(code or "") else None)
+                                  if not CP.PATTERN_RX.match(code or "") else
+                                  # a pattern code (a review sent from a pattern search): its kind and set only, never its
+                                  # organisations (read by every role that sees the finding; their panels keep their rules)
+                                  (lambda e: CP.describe_set(e) if e else "")(CP.entry_cached(code)))
     book.resolve_any = lambda code: resolve(code) if CODE_RX.match(code or "") else book.get(code) if ANY_RX.match(code or "") else None
     return book

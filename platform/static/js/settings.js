@@ -41,7 +41,9 @@
     data = await (await fetch("/api/settings", { cache: "no-store" })).json();
     Object.assign(TYPE_NAMES, data.type_labels || {});          // every network type, the ones this site added included
     const s = data.settings;
-    saved = { country: s.country, timezone: s.timezone || "", networks: [...s.networks].map(String).sort(), cidrs: uniqSorted(s.cidrs) };
+    saved = { country: s.country, timezone: s.timezone || "", networks: [...s.networks].map(String).sort(), cidrs: uniqSorted(s.cidrs),
+      ops_start: s.ops_start || "", ops_missing: s.ops_missing || "wait" };
+    fillOps(saved);
     // which saved ranges are a network's address blocks, and how many blocks each network has (administrators only)
     if (data.writable && window.LGBlocks) {
       try { const b = await window.LGBlocks.summary(); blockInfo = { counts: b.counts || {}, owners: b.owners || {}, info: b.info || {} }; }
@@ -59,7 +61,8 @@
     fillCountries(s.country);
     fillZones(s.timezone);
     access();
-    setMode(mode); await renderCountry(); refresh();
+    if ($("opsHour")) opsEnable();
+    setMode(mode); await renderCountry(); refresh(); opsStatus();
     const unknown = data.networks.filter((n) => /^AS\d+$/.test(n.name)).length;
     $("unknownCount").textContent = unknown ? `· ${unknown} unidentified` : "";
   }
@@ -118,7 +121,7 @@
   });
   $("idClose").addEventListener("click", () => idShow(false));
   $("idBack").addEventListener("click", () => idShow(false));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("idModal").hidden) idShow(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("idModal").hidden) { e.preventDefault(); idShow(false); } });
   function access() {
     const box = $("access");
     $("cidrsAdd").hidden = !data.writable;        // read only: the other address ranges are shown, not changed
@@ -404,7 +407,70 @@
   // ---------------- what would be applied, and whether it differs from what is in force
   function wanted() {
     return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort() : [],
-      cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [] };
+      cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [],
+      ops_start: opsValue(), ops_missing: ($("opsMissing") && $("opsMissing").value) || "wait" };
+  }
+
+  // ---------------- Start of work (Operations start, schedule.py; 2026-12-11)
+  // hour (Off, 00-23) and minutes (every 5; a saved time between them, such as 07:32, is added) as the page's own
+  // drop-downs, 24-hour
+  const pad2 = (n) => String(n).padStart(2, "0");
+  function opsValue() {
+    const h = $("opsHour"), m = $("opsMin");
+    return h && h.value ? `${h.value}:${m.value || "00"}` : "";
+  }
+  function opsLists(start) {
+    const h = $("opsHour"), m = $("opsMin");
+    if (!h) return;
+    const [sh, sm] = /^\d\d:\d\d$/.test(start || "") ? start.split(":") : ["", "00"];
+    h.replaceChildren(Object.assign(el("option", null, "Off"), { value: "" }));
+    for (let i = 0; i < 24; i++) h.append(Object.assign(el("option", null, pad2(i)), { value: pad2(i) }));
+    const mins = new Set(Array.from({ length: 12 }, (_, i) => pad2(i * 5)));
+    mins.add(sm);
+    m.replaceChildren(...[...mins].sort().map((v) => Object.assign(el("option", null, v), { value: v })));
+    h.value = sh; m.value = sm;
+    opsEnable();
+    window.LGSelect?.sync(h); window.LGSelect?.sync(m);
+  }
+  function opsEnable() {
+    const on = !!$("opsHour").value, w = !!(data && data.writable);
+    $("opsHour").disabled = !w; $("opsMin").disabled = !w || !on; $("opsMissing").disabled = !w || !on;
+    window.LGSelect?.sync($("opsMin")); window.LGSelect?.sync($("opsMissing"));
+  }
+  function fillOps(s) {
+    if (!$("opsHour")) return;
+    opsLists(s.ops_start || "");
+    $("opsMissing").value = s.ops_missing || "wait";
+    opsEnable();
+  }
+  async function opsStatus() {
+    const box = $("opsStatus"); if (!box || !data || !data.writable) return;
+    try {
+      const r = await fetch(`/api/ops/status?c=${Date.now()}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      const ck = j.clock || {}, parts = [j.setting.text];
+      if (j.awaiting) {
+        const m = (j.awaiting.check || {}).what || ((j.awaiting.check || {}).missing || []).join(", ");
+        const until = j.awaiting.until ? ` at most until work starts (${String(j.awaiting.until).slice(11, 16)} UTC)` : "";
+        parts.push(j.awaiting.switched ? `Report day ${j.awaiting.day} started with ${m ? `still missing: ${m}` : "reports still missing"}.`
+          : `Report day ${j.awaiting.day} is due but not complete yet${m ? ` (waiting for ${m})` : ""}: still showing ${j.replay_day}${until}.`);
+      }
+      const drops = ((j.awaiting && j.awaiting.check) || {}).drops || [];
+      if (drops.length) {
+        parts.push(`Lower than usual (news, not held back): ${drops.map(([r, n, u]) => `${r} ${n.toLocaleString()} (usually ${u.toLocaleString()})`).join(", ")}.`);
+      }
+      const sync = ck.synced === true ? "synchronised with network time" : ck.synced === false ? "NOT synchronised with network time" : "network time could not be read here";
+      parts.push(ck.ok ? `Server clock: ${sync}; it matches the database server${ck.browser_skew != null ? " and the browsers" : ""} ✓`
+        : `Server clock: ${(ck.problems || []).join(" ")}`);
+      box.textContent = parts.join(" ");
+      box.classList.toggle("bad", !ck.ok || !!(j.awaiting && !j.awaiting.switched));
+    } catch (e) { box.textContent = `The start-of-work status could not be read. ${window.LGLoader ? window.LGLoader.errorText(e) : ""}`; }
+  }
+  if ($("opsHour")) {
+    $("opsHour").addEventListener("change", () => { opsEnable(); refresh(); });
+    $("opsMin").addEventListener("change", refresh);
+    $("opsMissing").addEventListener("change", refresh);
   }
   /** N networks, M address blocks, K other ranges (a range that is a block of a network chosen whole counts as other) */
   function counts(w) {
@@ -418,7 +484,8 @@
     const names = nets.length ? ` (${nets.slice(0, 3).map((n) => n.name).join(", ")}${nets.length > 3 ? ` and ${nets.length - 3} more` : ""})` : "";
     const scope = w.networks.length || w.cidrs.length ? `constituency of ${countsText(counts(w))}${names}` : "whole country";
     const z = (((data.zones || {})[w.country] || []).find((x) => x.zone === w.timezone) || {}).label || w.timezone || "UTC";
-    return FOR === "comms" ? scope : `${c} · times also in ${z} · ${scope}`;
+    const ops = w.ops_start ? ` · work starts ${w.ops_start}, the day ready an hour before` : "";
+    return FOR === "comms" ? scope + ops : `${c} · times also in ${z}${ops} · ${scope}`;
   }
   function refresh() {
     if (!data) return;
@@ -435,7 +502,7 @@
         : ". Nothing chosen yet (applying with nothing chosen means the whole country): choose networks or address blocks in the Constituent column of "),
       go, document.createTextNode(", below."));
     }
-    $("envLines").textContent = `COUNTRY=${w.country}\nTIMEZONE=${w.timezone}\nCONSTITUENT_ASNS=${w.networks.join(",")}\nCONSTITUENT_CIDRS=${w.cidrs.join(",")}`;
+    $("envLines").textContent = `COUNTRY=${w.country}\nTIMEZONE=${w.timezone}\nCONSTITUENT_ASNS=${w.networks.join(",")}\nCONSTITUENT_CIDRS=${w.cidrs.join(",")}\nOPS_START=${w.ops_start}\nOPS_MISSING=${w.ops_missing}`;
     tell();                                       // the network list further down shows the same ticks
     // apply bar
     const dirty = JSON.stringify(w) !== JSON.stringify(saved);
@@ -449,7 +516,7 @@
     applySaved(saved.networks, saved.cidrs);
     const sc = data.countries.find((c) => c.iso2 === saved.country);
     if (sc && sc.continent) $("continent").value = sc.continent;
-    fillCountries(saved.country); fillZones(saved.timezone);
+    fillCountries(saved.country); fillZones(saved.timezone); fillOps(saved);
     setMode(saved.networks.length || saved.cidrs.length ? "some" : "all"); renderCountry();
   });
 
@@ -467,7 +534,9 @@
         body: JSON.stringify({ ...w, block_networks: blockNetworks() }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
-      saved = { country: j.settings.country, timezone: j.settings.timezone || "", networks: [...j.settings.networks].map(String).sort(), cidrs: uniqSorted(j.settings.cidrs) };
+      saved = { country: j.settings.country, timezone: j.settings.timezone || "", networks: [...j.settings.networks].map(String).sort(), cidrs: uniqSorted(j.settings.cidrs),
+        ops_start: j.settings.ops_start || "", ops_missing: j.settings.ops_missing || "wait" };
+      fillOps(saved); opsStatus();
       applySaved(saved.networks, saved.cidrs);   // the ranges as the server keeps them (written the standard way)
       // wait until both platforms have reloaded their data with the new settings
       $("applyState").textContent = "Applied · both platforms are reloading…";

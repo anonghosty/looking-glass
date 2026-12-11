@@ -176,10 +176,19 @@ def wrong(name):
     return next(f"{x:06d}" for x in range(123456, 999999, 7919) if f"{x:06d}" not in right)
 
 
+def code_step(data):
+    """The page is the authenticator step: the card's data-view (as check_fix_b13.py) and its form rendered. Never a
+    plain search for 'data-v="mfa"': the page carries auth.css whole (signin_assets.py, since 2026-12-08), whose
+    selectors name every step, so that text is on every sign-in page."""
+    import re
+    card = re.search(rb'<div class="auth-card" id="authCard" data-view="([a-z]+)"', data)
+    return bool(card and card.group(1) == b"mfa" and re.search(rb'<form class="auth-view" data-v="mfa"', data))
+
+
 def signin(ip, name, code):
     c, env = A.app.test_client(), {"REMOTE_ADDR": ip}
     r = c.post("/login", data={"username": name, "password": PW}, headers=UA, environ_base=env)
-    if b'data-v="mfa"' not in r.data:
+    if not code_step(r.data):
         return r, False
     return c.post("/login", data={"step": "mfa", "code": code}, headers=UA, environ_base=env), True
 
@@ -252,7 +261,8 @@ r = c.post("/forgot", data={"mode": "self", "username": U3, "code": auth.totp_at
 ok("the person, back with a right code, is told the allowed reset was cancelled and why", r.status_code == 401
    and b"was cancelled after" in r.data, (r.status_code, r.data[-300:]))
 r = forgot(ADDR[11], "no-such-" + RUN)
-ok("…someone with no right code is not (the usual answer)", b"was cancelled" not in r.data)
+# the sentence itself, as above: since row 27c /forgot carries the passkey script, whose own message has "was cancelled"
+ok("…someone with no right code is not (the usual answer)", b"was cancelled after" not in r.data)
 
 print("== a right code does not clear the count (it slides)")
 for ip in ADDR[:9]:
@@ -342,6 +352,15 @@ ok("…the lock's count still reaches 10 by the 9 + 9 pattern", t.code_locked("h
 tl = t.take_tally("hana")
 ok("…the tally keeps the other 17 and their 9 addresses; the steps never leave the counters", tl and tl["n"] == 17
    and len(tl["addrs"]) == 9 and "codes" not in tl, tl)
+
+PROOF_IP = "198.51.100.77"                     # an address no row above uses (documentation range)
+nc = A.app.test_client().post("/login", data={"username": U3, "password": PW + "-not-it"}, headers=UA,
+                              environ_base={"REMOTE_ADDR": PROOF_IP})
+yc = A.app.test_client().post("/login", data={"username": U3, "password": PW}, headers=UA,
+                              environ_base={"REMOTE_ADDR": PROOF_IP})
+ok("the step test tells the pages apart: a page without the code step (wrong password) is not it, though its inlined "
+   "style names data-v=\"mfa\" (the old plain search took every page for the code step); the right password's page is",
+   not code_step(nc.data) and b'data-v="mfa"' in nc.data and code_step(yc.data), (nc.status_code, yc.status_code))
 
 print(f"\n{checks - len(fails)} of {checks} code lock checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.stdout.flush()

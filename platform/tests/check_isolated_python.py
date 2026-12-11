@@ -14,6 +14,7 @@ deploy/stale_files.py isolated() for the Python code, deploy/pycache.sh (LG_PYX,
    forged compiled file beside a module is not read by python -I -X pycache_prefix=NO_PYCACHE (and is by python -I).
 Run: .venv/bin/python tests/check_isolated_python.py"""
 import ast
+import glob
 import os
 import re
 import subprocess
@@ -309,6 +310,142 @@ if base_tgz and listf:
                 bad.append(rel)
     ok(f"each of the {len(rels)} listed files differs from {os.path.basename(base_tgz)} only by the header token",
        rels and not bad, bad[:20])
+
+print("\n9. A direct run of the environment's Python writes no compiled file beside the code (suitefix2, the lead's C)")
+# tests/__pycache__/db_target.*.pyc and tools/__pycache__ kept coming back in live (backups/quarantine-*, 12-02 to 12-09):
+# `.venv/bin/python tests/x.py` (the docstrings' Run: lines), `python tools/make_release.py`: no -X, no -B, no #! line.
+# Closed in the interpreter: deploy/safe_libraries.py writes lg_no_pycache.pth into the environment it installs (and
+# into one already installed), so every start of that Python keeps compiled files away from the code. A NEW Run: line
+# or tests subprocess without -B/-X (or one that replaces env without the prefix) fails here; the old ones are listed
+# in tests/pycache_known.json.
+try:
+    import safe_libraries as SL
+except Exception as e:                                  # noqa: BLE001 (any import failure is this check's failure)
+    SL = None
+    ok("deploy/safe_libraries.py imports", False, repr(e))
+if SL is not None:
+    ok("safe_libraries.py has the line and its writer", getattr(SL, "NO_PYCACHE_PTH", "") == "lg_no_pycache.pth"
+       and "sys.pycache_prefix = sys.pycache_prefix or" in getattr(SL, "NO_PYCACHE_LINE", "") and hasattr(SL, "write_no_pycache"))
+    t = ast.parse(open(os.path.join(PLAT, "deploy", "safe_libraries.py"), encoding="utf-8").read())
+    inst = next((n for n in t.body if isinstance(n, ast.FunctionDef) and n.name == "install"), None)
+    calls = [c for c in ast.walk(inst) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "write_no_pycache"] if inst else []
+    args = sorted(ast.unparse(c.args[0]) for c in calls if c.args)
+    ok("install() writes it into a new environment and into one already installed (write_no_pycache(new), (venv))",
+       args == ["new", "venv"], args)
+    sh = {n: open(os.path.join(PLAT, "deploy", n), encoding="utf-8").read() for n in ("install.sh", "update_libraries.sh")
+          if os.path.isfile(os.path.join(PLAT, "deploy", n))}
+    ok("install.sh and update_libraries.sh (update.sh's library step) install through safe_libraries.py install",
+       len(sh) == 2 and all(re.search(r"safe_libraries\.py\"? install ", v) for v in sh.values()), list(sh))
+    with tempfile.TemporaryDirectory(prefix="lg-nopth-") as d:
+        sp = os.path.join(d, "env", "lib", "python3.99", "site-packages")
+        os.makedirs(sp)
+        os.symlink("/etc/hostname", os.path.join(sp, SL.NO_PYCACHE_PTH))     # a link there is replaced, never followed
+        w1 = SL.write_no_pycache(os.path.join(d, "env"))
+        w2 = SL.write_no_pycache(os.path.join(d, "env"))
+        p = os.path.join(sp, SL.NO_PYCACHE_PTH)
+        ok("write_no_pycache: one file per site-packages, the line exactly, a link replaced, the same on a second run",
+           w1 == w2 == [p] and not os.path.islink(p) and open(p).read() == SL.NO_PYCACHE_LINE, (w1, w2))
+        # a REAL environment of this Python (no pip): a tests/ script importing its helper, run directly
+        env_dir = os.path.join(d, "venv")
+        r = subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", env_dir], capture_output=True, text=True, timeout=300)
+        vpy = os.path.join(env_dir, "bin", "python")
+        ok("a throwaway environment of this Python was made", r.returncode == 0 and os.path.exists(vpy), r.stderr[-300:])
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}       # a maintainer's own shell
+
+        def direct_run(tag):
+            tree = os.path.join(d, tag)
+            os.makedirs(os.path.join(tree, "tests"))
+            open(os.path.join(tree, "tests", "lg_helper_y.py"), "w").write("Y = 1\n")
+            open(os.path.join(tree, "tests", "check_y.py"), "w").write(
+                "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport lg_helper_y\n"
+                "print(sys.pycache_prefix)\n")
+            rr = subprocess.run([vpy, "tests/check_y.py"], cwd=tree, env=clean, capture_output=True, text=True, timeout=60)
+            made = [os.path.relpath(os.path.join(c, f), tree) for c, _ds, fs in os.walk(tree) for f in fs if f.endswith(".pyc")]
+            return rr, made
+        if os.path.exists(vpy):
+            SL.write_no_pycache(env_dir)
+            r1, made1 = direct_run("with")
+            ok(f"with the line: `.venv/bin/python tests/check_y.py` writes no compiled file ({r1.stdout.strip()})",
+               r1.returncode == 0 and not made1 and r1.stdout.strip() == "/dev/null/looking-glass-no-pycache", (made1, r1.stderr[-200:]))
+            for f in glob.glob(os.path.join(env_dir, "lib", "python3*", "site-packages", SL.NO_PYCACHE_PTH)):
+                os.remove(f)
+            r2, made2 = direct_run("without")
+            ok("negative: the same run WITHOUT the line writes tests/__pycache__/lg_helper_y.*.pyc (the row can fail)",
+               r2.returncode == 0 and any(m.startswith("tests/__pycache__/lg_helper_y.") for m in made2), made2)
+
+# the Run: lines and tests' subprocesses: nothing new without -B/-X
+_RUNPY = re.compile(r"(?:\.venv/bin/python3?|\bpython3?(?:\.\d+)?)\s+(?:-[A-Za-z]+\s+)*[\w./-]+\.py\b")
+_GOOD = re.compile(r"(?:^|\s)-[A-Za-z]*B\b|pycache_prefix")
+_PYN = {"sys.executable", "PY", "REAL_PY", "VPY", "PYTHON", "python", "venv_py", "VENV_PY"}
+
+
+def pycache_findings(top):
+    """{"run<TAB>rel<TAB>line"} for Run: lines (and the docs' commands) starting Python on a file with neither -B nor
+    -X pycache_prefix, and {"sub<TAB>rel<TAB>argv"} for tests' subprocesses of a Python with neither, that inherit the
+    environment or replace it without PYTHONPYCACHEPREFIX/PYTHONDONTWRITEBYTECODE. Text, not line numbers."""
+    out = set()
+    for cur, dirs, files in os.walk(top):
+        dirs[:] = [x for x in dirs if x not in ("__pycache__", ".venv", ".venvs", "data", "logs", "backups", "node_modules",
+                                                ".git", "site", "env_backups")]
+        for f in files:
+            if not f.endswith((".py", ".sh", ".md")):
+                continue
+            p = os.path.join(cur, f)
+            rel = os.path.relpath(p, top).replace(os.sep, "/")
+            try:
+                text = open(p, encoding="utf-8").read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for ln in text.split("\n"):
+                if ("Run:" in ln or f.endswith(".md")) and any(not _GOOD.search(m.group(0)) for m in _RUNPY.finditer(ln)) \
+                        and "PYTHONPYCACHEPREFIX" not in ln and "PYTHONDONTWRITEBYTECODE" not in ln:
+                    out.add(f"run\t{rel}\t{' '.join(ln.split())}")
+            if f.endswith(".py") and rel.startswith("tests/"):
+                try:
+                    tree = ast.parse(text)
+                except SyntaxError:
+                    continue
+                for n in ast.walk(tree):
+                    if not (isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.List) and n.args[0].elts):
+                        continue
+                    first = ast.unparse(n.args[0].elts[0])
+                    if not (first in _PYN or "python" in first.lower()):
+                        continue
+                    argv = ast.unparse(n.args[0])
+                    if _GOOD.search(argv.replace('"', " ").replace("'", " ")):
+                        continue
+                    envs = " ".join(ast.unparse(k.value) for k in n.keywords if k.arg == "env")
+                    if envs and ("PYCACHE" in envs or "DONTWRITE" in envs or "os.environ" in envs):
+                        continue
+                    out.add(f"sub\t{rel}\t{' '.join(argv.split())}")
+    return out
+
+
+known_p = os.path.join(PLAT, "tests", "pycache_known.json")
+try:
+    import json as _json
+    known = set(_json.load(open(known_p, encoding="utf-8"))["known"])
+except (OSError, ValueError, KeyError, TypeError):
+    known = set()
+ok("tests/pycache_known.json lists the old ones", bool(known), known_p)
+found = pycache_findings(PLAT)
+new, gone = sorted(found - known), sorted(known - found)
+ok(f"no NEW Run: line or tests subprocess starts Python without -B/-X ({len(found)} found, all {len(known)} known)",
+   not new, new[:10])
+# (in the maintainer's working copy only: a release leaves out the maintainer's own tools, whose lines are listed)
+if os.path.isdir(os.path.join(PLAT, "tools", "release_root")):
+    ok("no known entry is gone (the list shrinks on purpose: remove it there)", not gone, gone[:10])
+else:
+    print(f"  (a release: {len(gone)} listed lines are in maintainer files it does not ship; not judged here)")
+with tempfile.TemporaryDirectory(prefix="lg-pycnew-") as d:
+    os.makedirs(os.path.join(d, "tests"))
+    open(os.path.join(d, "tests", "check_new_y.py"), "w").write(
+        '"""Run: .venv/bin/python tests/check_new_y.py"""\nimport subprocess, sys\n'
+        'subprocess.run([sys.executable, "tests/x.py"], env={"PATH": "/usr/bin"})\n'
+        'subprocess.run([sys.executable, "-X", "pycache_prefix=/dev/null/x", "tests/x.py"], env={"PATH": "/usr/bin"})\n')
+    got = pycache_findings(d)
+    ok("planted: a new Run: line and a subprocess that replaces env are found; the one with -X is not",
+       sorted(x.split("\t")[0] for x in got) == ["run", "sub"], sorted(got))
 
 print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

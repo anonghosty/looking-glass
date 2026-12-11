@@ -11,8 +11,9 @@
   {% if not tls %}<div class="auth-alert err" role="alert">This connection is not encrypted. Open this site over HTTPS.</div>{% endif %}
   {% if mode != "done" %}
   <div class="auth-seg" role="tablist">
-    <a href="/forgot?mode=self" role="tab" aria-selected="{{ 'true' if mode == 'self' else 'false' }}">Use my authenticator</a>
-    <a href="/forgot?mode=ask" role="tab" aria-selected="{{ 'true' if mode == 'ask' else 'false' }}">Ask an administrator</a>
+    {# buttons that turn the card in place (auth-card.js data-go; ISSUES row 27c), not links that load a page #}
+    <button type="button" data-go="/forgot?mode=self" role="tab" aria-selected="{{ 'true' if mode == 'self' else 'false' }}">Use my authenticator</button>
+    <button type="button" data-go="/forgot?mode=ask" role="tab" aria-selected="{{ 'true' if mode == 'ask' else 'false' }}">Ask an administrator</button>
   </div>
   {% endif %}
   {% if mode == "self" %}
@@ -36,7 +37,7 @@
     <button class="auth-btn" type="submit"><span>Notify administrators</span></button>
   </form>
   {% endif %}
-  <div class="auth-links"><a href="/login?form=signin">Back to sign in</a></div>
+  <button type="button" class="auth-btn ghost" data-go="/login?form=signin"><span>Back to sign in</span></button>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/auth-card.js') }}"></script>{% endblock %}
+{#- the scripts: auth_base.html's one list (ISSUES rows 27c, 27d) -#}

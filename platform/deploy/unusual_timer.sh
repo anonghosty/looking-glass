@@ -7,7 +7,7 @@
 #   deploy/unusual_timer.sh install    write the two unit files for this folder and user, start the timer (sudo)
 #   deploy/unusual_timer.sh status     whether the timer is installed and when it runs next
 #   deploy/unusual_timer.sh remove     stop and remove the timer and its service (sudo); the counts stay in data/unusual
-#   deploy/unusual_timer.sh run        count now, as the timer would (the first run counts the last weeks: it can take a while)
+#   deploy/unusual_timer.sh run        count now through its service, as the timer would (sudo; --no-wait returns at once)
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
@@ -37,6 +37,11 @@ case "${1:-}" in
     sudo install -m 644 "$project/deploy/$name.timer" "$unit_dir/$name.timer"
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$name.timer"
+    # "Installed" only when the timer is enabled, active and has a next run (deploy/service_unit.py started); else exit 6
+    if ! "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" started "$name.timer"; then
+      echo "WARNING: $name.timer is not running: sudo systemctl enable --now $name.timer, then deploy/unusual_timer.sh status"; exit 6
+    fi
+    systemctl list-timers "$name.timer" --no-pager 2>/dev/null | head -2 || true
     echo "Installed: $name.timer runs $name.service every hour. Status: deploy/unusual_timer.sh status"
     ;;
   status)
@@ -55,7 +60,15 @@ case "${1:-}" in
     echo "Removed. The counts in data/unusual stay; delete that folder to remove them."
     ;;
   run)
-    cd "$project" && .venv/bin/python unusual_worker.py
+    # through its service, never in this shell: the worker runs as the unit's User=, in its sandbox (2026-12-09: a run
+    # here under sudo wrote the worker's data as root:root 0600 and the web service could no longer read it)
+    sc=(sudo systemctl); [ "$(id -u)" != 0 ] || sc=(systemctl)
+    wait=(--wait); [ "${2:-}" != --no-wait ] || wait=()
+    rc=0; "${sc[@]}" start "${wait[@]}" "$name.service" || rc=$?
+    [ "$rc" = 0 ] || echo "Not started (exit $rc): is it installed? deploy/unusual_timer.sh status"
+    systemctl show -p Result,ExecMainStatus "$name.service" 2>/dev/null || true
+    journalctl -u "$name.service" -n 20 --no-pager 2>/dev/null || true
+    exit "$rc"
     ;;
   *) sed -n '4,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

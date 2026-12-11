@@ -415,6 +415,7 @@
     : tab === "evidence" ? async () => evPeriod()
     : tab === "trace" ? async () => window.LGTrace?.ready()          // leak-trace.js: Trace a leak
     : tab === "sender" ? () => window.LGSender.load(per())          // sender-audit.js: the DKIM sender check
+    : tab === "signups" ? () => window.LGSignupConflicts.load()     // signup-conflicts-audit.js: always the last 90 days
     : tab === "sent" ? loadSent                                      // Data sent out: the connectors
     : () => loadLog(true);
   function show(tab, first) {

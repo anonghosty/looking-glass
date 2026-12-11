@@ -17,18 +17,17 @@
   // [selector, title, text] per page (r81/TOUR_STEPS_SOURCE.txt: read from the pages). A step whose part is not on the
   // page (another role, a hidden tab, nothing to show yet) is left out, never shown pointing at nothing.
   const STEPS = {
+    // the Overview of every role (overview.html, 2026-12-09: one page, no map under it); the report-day steps are on it
+    // only for the roles that see the platforms (a step whose part is not there is left out)
     "/overview": [
       [".ov-hero", "Where you start", "Your Overview: who you are signed in as, and the pages your role opens."],
       [".ov-record", "Everything is recorded", "What you view, copy or export is recorded under your name."],
-      [".ov-yours", "Your pages", "The pages your role opens. Click one to go there."],
-    ],
-    "/#intro": [
       ["#introStats", "Yesterday in figures", "The headline figures of yesterday's reports."],
       ["#introTimeline", "Yesterday at a glance", "Events per hour of the report day; the bar under it splits them by attack type."],
       ["#introReports", "Reports monitored", "The network-communications reports Looking Glass replays, and the services reports."],
       [".intro-tabs", "Overview and Glossary", "Switch to the Glossary: every report, figure and term of both platforms, with a search box."],
-      ["#btnExplore", "Open the map", "The replay of yesterday's infected devices and attacks, one day late, on the map."],
-      [".intro-yours .portal-cards:not(.pc-platforms)", "Your pages", "The other pages your role opens."],
+      ["#btnExplore", "Open the map", "The replay of yesterday's infected devices and attacks, one day late, on the map: its own page, Network communications."],
+      [".ov-yours", "Your pages", "The pages your role opens. Click one to go there."],
     ],
     "/": [
       ["#kpis", "Key figures", "Events yesterday, how many are replayed so far, source hosts, reports, hosts in several reports and critical ones."],
@@ -64,6 +63,7 @@
       [".fd-tabs", "Open or all", "Only the open findings, or every finding you take part in."],
       ["#fdQ", "Search", "Find a finding by its name, title or code."],
       ["#fdList .fd-card", "A finding", "Its number, title, state and who holds it. Open it for its history, and reply when it waits for you."],
+      ["#fdList .fp-pat", "Organisational pattern", "A finding made from an organisational pattern: open the panel for the pattern's counts (5 or more, else \"fewer than 5\"), the same for everyone in the finding, with no address."],
       ["#beaconUnknown", "Undecoded requests", "Requests nothing decodes yet, to send to the Looking Glass creator once an administrator agrees."],
     ],
     "/advisory": [
@@ -88,11 +88,14 @@
       ["#cardInf", "Infections and categories", "Names from the sinkhole and honeypot reports, looked up in Malpedia, MISP Galaxy and ATT&CK; define one with references."],
       ["#cardIss", "Issues", "CVEs are looked up (CISA KEV, EPSS, CVE.org, NVD); other issues need a definition with references."],
       ["#cardSev", "Severity map", "Each name with its criticality and where it comes from."],
+      ["#cardPat", "Organisational patterns", "Hosts with the same set of issues, as counts per network (5 or more, else \"fewer than 5\"); on the Cross-organisation and Abnormal issue counts tabs exact counts, every organisation named. Open a pattern: the Intel gathered window opens on it, its issues in the rail by kind (Infections, Issues, CVEs); Move to notes sends the whole pattern on as one finding with its code."],
+      ["#cardPat [data-pat=\"asks\"]", "Looking Glass asks: the patterns card", "Pairs of issues seen together far above chance and above their usual, each with its reason in numbers, as counts."],
+      ["#patKinds", "Indicators or organisational patterns", "The asks are one list with two kinds: Intel gathered's indicators seen for two names or in two reports, and the organisational patterns. Pick one, or Every kind."],
       ["#cardNets", "Network names and types", "AS numbers with the company's name and type, to review and correct."],
     ],
     "/combinations": [
       [".cb-hero", "Combination search", "Paste a combination code (LG-C-… one report, LG-X-… across reports) to get exactly the devices carrying it."],
-      ["#cbCodeForm", "1 · The combination", "The code, then Look up."],
+      ["#cbCodeForm", "1 · The combination", "The code, then Look up. A pattern's code (LG-O-…, LG-XO-… or LG-AB-…) works too: it finds exactly the devices whose whole set equals the pattern's."],
       ["#cbStep2Box", "2 · Where to look", "The report day, the days in memory, or a range of stored days; then Search."],
       ["#cbStep3Box", "3 · The devices", "The devices found, a map of them per region and a breakdown per day."],
       ["#cbDownload", "Download", "A PDF summary and CSV files of the devices, the records and every field of every record, as a ZIP."],
@@ -105,7 +108,8 @@
     ],
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
-      [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, data sent out, integrity and evidence, Trace a leak."],
+      [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, sign-up conflicts, data sent out, integrity and evidence, Trace a leak."],
+      ["#pane-signups", "Sign-up conflicts", "Sign-ups that made no account because the name or e-mail address already had one, from the audit log over the keeping time (SIGNUP_CONFLICT_KEEP_DAYS, 90 days by default): per day, the most in one hour, and each one with the account whose name was used and what was typed (full name, e-mail address, sign-in name). What was typed is kept that long and then removed; backups made earlier still hold older entries until those backups are removed. Your view of this list is in the audit log."],
       ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
       ["#pane-sent", "Data sent out", "What went to the CSIRT's own OpenCTI and MISP in the period: each target as set up, then every send, retry, revocation and failure. Never raw rows, findings, notes, names or keys."],
       ["#ovBody", "Overview", "The figures and the control checks, mapped to NIST and CIS."],
@@ -113,15 +117,20 @@
     ],
     "/admin": [
       ["#peaceCard", "Peace of mind", "Closes the day-to-day pages and the findings notifications for your own account; recorded."],
-      [".adm-tabs", "Tabs", "Users, roles and permissions, and locked sign-ins."],
-      ["#usersTable", "Users", "The accounts and their roles; approve people who signed up; Reset passkeys when someone lost their devices."],
+      [".adm-tabs", "Tabs", "Users, roles and permissions, locked sign-ins and sign-up conflicts."],
+      ["#usersFilter", "Show by status", "All, Active, Pending approval or Disabled, with how many of each."],
+      ["#usersTable", "Users", "The accounts and their roles; approve people who signed up; Disable stops an account signing in (its data stays), Enable gives back the status it had; Reset passkeys when someone lost their devices."],
       ["#invBox", "Add a person", "A one-time sign-up link with a role, for a limited time."],
-      ["#signup-conflicts", "Sign-ups that made no account", "Sign-ups of the last 7 days that used a sign-in name or e-mail address that already has an account: the time, what was typed and why no account was made. If one is a real person, give them a sign-up link."],
+      ["[data-tab=\"signup-conflicts\"]", "Sign-up conflicts", "Its own tab, with the count of the last 7 days on it. Sign-ups of the last 7 days that used a sign-in name or e-mail address that already has an account: the time, what was typed, why no account was made and the state of the account it matched. If one is a real person, give them a sign-up link."],
     ],
     "/unusual": [
       ["#ptToday", "Unusual on the latest report day", "Each network and report, or two reports together, well above its own normal: in words, with its chart. Show the devices, open it on the map, then Confirm or Dismiss."],
       ["#ptStatus", "The status line", "The report day, how the normal is worked out, and how many dismissed threads are kept quiet."],
       ["#ptMine", "Watched by your team", "The threads your team confirmed, followed every day against their own normal; Growing again today when one jumps."],
+      ["#cardPat", "Organisational patterns", "Hosts with the same set of issues, per network, labelled New, Growing or Known, and the abnormal issue counts. Open a row: the analysis window shows its hosts as a table, with section buttons above it (the whole pattern, each infection or issue, Across reports, each organisation), Download CSV, Download report (PDF + CSV) and Explain the names."],
+      ["#cardPat [data-pat=\"asks\"]", "Looking Glass asks", "Pairs of issues seen together far above chance and above their usual, and what is always important when it is new; Known patterns and Cross-organisation patterns are the next tabs. A pair without a pattern code opens its host table (Hosts); Make analyst code on a ticked pair opens the code form on the pair."],
+      ["#patKinds", "Indicators or organisational patterns", "The asks are one list with two kinds: Intel gathered's indicators seen for two names or in two reports, and the organisational patterns. Pick one, or Every kind."],
+      ["#patDrill .op-acode", "Make analyst code", "Passes the hosts the table shows (in the analysis window: the section shown) to a researcher as an analyst code and a finding. Looking Glass picks the hosts; no address is sent."],
     ],
     "/account": [
       ["#pkCard", "Passkeys", "Your passkeys: the devices that confirm it's you. On an installation open to the internet you sign in with one and need at least two; elsewhere you may add one to use instead of the authenticator code."],
@@ -135,16 +144,22 @@
       ["[data-st-tab=\"quarterly\"]", "Quarterly and the purge", "The quarterly purge is off until you turn it on here, at the top: it shows what it would delete and when, and asks for your password; turn it off the same way. Below: where the quarter stands, Make it again, and every quarter with its purge figures (CSV) and accuracy checks. The management and advisor reports are downloaded by those roles only, on their portals."],
       ["#not-loaded", "Reports not loaded", "On the Workers tab: every report file the pipeline keeps but does not load, such as your country's domain (TLD) reports, which a later update loads, and CSV files without a report file name. Every file name in full; Download the list (CSV) is recorded."],
       ["#cardCountry", "Country", "The country and time zone; region names in the reports are matched to the map here."],
+      ["#opsRow", "Start of work", "When your team starts work, in the time zone above. Yesterday's reports are then ready an hour before, for every role at once: the map replay, the Executive portal, the analysts and the researchers' patterns. The day changes once every report you usually get is in and the pattern pages are built from them (fewer records than usual is news, not a reason to wait); if reports are late, Wait keeps the previous day at most until work starts, Switch on time changes day at once, and both say what is missing. The line below it shows when the next day is ready and whether the server's clock is right. Off (the first hour): each day starts when its reports arrive."],
       ["#cardScope", "Constituency", "The whole country, or only chosen networks and address ranges, with a live count: networks, address blocks, other ranges. Every part of Looking Glass follows it."],
       ["#cardOrg", "Organisation", "The name and logo every advisory carries."],
-      ["#cardSigninCheck", "Sign-in check", "A passkey (for a site on the internet) or the authenticator code (for an internal network), at sign-in and before high-value actions."],
-      ["#cardPwPolicy", "Password policy", "Password expiry, and making every account change its password."],
-      ["#cardCode", "Code check", "Once a day the installed code files are compared with the fingerprints their release shipped. A changed or added file is listed here and in your bell: keep it if it is yours, or mark it as not yours and run the command shown, which moves it to a quarantine folder on the server; both ask for your password. The command at the bottom checks the whole installation against the signed release."],
       ["#cardNets", "Choosing the constituency", "In the Constituent column, choose Not in, The whole network, or Some address blocks for each network. Some address blocks opens the row with its blocks, busiest first: tick yours, or add one that is not listed. A choice stays until you untick it."],
       ["#cidrs", "Other address ranges", "Ranges or single addresses that belong to no listed network, one row each: add one in the box, remove one with its × button."],
       ["#asnRanges", "Announced ranges", "With AS numbers only: the ranges each of your AS numbers announces (read only), and a field to add a range you use that is not announced."],
-      ["#cardUnits", "Service files", "Administrators: the systemd units on this server against this release's, which are out of date, what changed, and the one command that updates them."],
       ["#save", "Apply settings", "Applies the country and constituency."],
+    ],
+    "/security": [
+      ["#secIntro", "Security", "The administrator's security settings, on a page of their own: they were on Settings → General and work as before. Every change asks you to confirm it's you and is in the audit log."],
+      ["#cardSigninCheck", "Sign-in check", "A passkey (for a site on the internet) or the authenticator code (for an internal network), at sign-in and before high-value actions."],
+      ["#cardSigninName", "Sign-in page name", "The one name the sign-in pages show, to everyone. Empty by default: no name at all, nothing an internet scanner can recognise."],
+      ["#cardPwPolicy", "Password policy", "Password expiry, and making every account change its password."],
+      ["#cardCode", "Code check", "Once a day the installed code files are compared with the fingerprints their release shipped. A changed or added file is listed here and in your bell: keep it if it is yours, or mark it as not yours and run the command shown, which moves it to a quarantine folder on the server; both ask for your password. The command at the bottom checks the whole installation against the signed release."],
+      ["#cardUnits", "Service files", "Administrators: the systemd units on this server against this release's, which are out of date, what changed, and the one command that updates them."],
+      ["details.nav-menu-settings", "The Settings menu", "The gear in the header holds the administration pages together: Settings, Security, Admin and the Audit portal, each for the roles that may open it."],
     ],
     "/review/": [
       ["#rvMain .rv-hero", "The request", "The finding, its state, the report day, the organisation and the channel."],
@@ -176,16 +191,13 @@
   // a part under an open modal dialog it is not in (the map's Overview dialog over the map) is left out too
   const underDialog = (n) => [...document.querySelectorAll('[aria-modal="true"]')].some((d) => d !== n && !d.contains(n) && !d.hidden && vis(d) && !d.closest(".lg-tour"));
   const shown = (n) => vis(n) && !underDialog(n) && uncovered(n);
-  // the page: /advisory/12 -> /advisory/, /intel/LG-A-… -> /intel/; the map with its Overview dialog open -> /#intro
+  // the page: /advisory/12 -> /advisory/, /intel/LG-A-… -> /intel/
   const pageKey = () => {
     const p = location.pathname;
-    // the pages' own addresses (2026-12-02) keep the tour's stored keys: "/" with the platforms' Overview open is
-    // "/#intro", the map "/", the services platform "/services"; "/" without the platforms (overview.html) "/overview"
-    if (p === "/" || p === "/network-communications") {
-      const i = document.getElementById("intro");
-      if (!i) return "/overview";
-      return vis(i) && !i.hidden ? "/#intro" : "/";
-    }
+    // the pages' own addresses (2026-12-02) keep the tour's stored keys: the map "/", the services platform "/services";
+    // the Overview ("/" or /overview, overview.html for every role since 2026-12-09) "/overview"
+    if (p === "/network-communications") return "/";
+    if (p === "/") return "/overview";
     if (p === "/publicly-accessible-services") return "/services";
     if (/^\/(advisory|review|intel)\/./.test(p)) return p.replace(/^(\/[a-z]+\/).*$/, "$1");
     return p;

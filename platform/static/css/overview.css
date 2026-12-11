@@ -6,6 +6,17 @@
 .ov-hero { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 34px 24px 28px; border-radius: 22px; border: 1px solid rgba(124, 156, 255, .3);
   background: radial-gradient(circle at 50% 0, rgba(124, 156, 255, .16), transparent 60%), linear-gradient(180deg, #13151c, #0f1013); }
 .ov-logo { width: 64px; height: 64px; }
+/* the Overview of every role (2026-12-09): the drawing logo (app.css .intro-logo, il-*) in the hero, and for the roles
+   that see the platforms the report day under it (overview-platforms.js), on this page, with no map underneath */
+.ov-hero .intro-logo { width: 72px; height: 72px; margin: 0; }
+.ov-hero .ov-scope { font-size: 12px; color: var(--muted); max-width: 760px; overflow-wrap: anywhere; }
+.ov-hero .ov-scope:empty { display: none; }
+.ov-day { display: grid; justify-items: center; gap: 0; width: 100%; min-width: 0; }
+.ov-day .intro-pane { width: 100%; min-width: 0; }
+.ov-day .intro-card { text-align: left; }
+.ov-day .intro-special-card { width: 100%; margin-top: 16px; }
+.ov-special-note { margin: 0 0 10px; font-size: 12px; }
+.ov-day .load-note { margin: -8px 0 14px; font-size: 12px; color: var(--muted); }
 .ov-kicker { font: 600 12px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: #a9b8ff; }
 .ov-hero h1 { margin: 0; font-size: clamp(26px, 4vw, 38px); color: #fff; } .ov-hero h1 span { color: #a9c3ff; }
 .ov-hero p { margin: 0; max-width: 760px; font-size: 15px; line-height: 1.6; color: var(--text-2); }

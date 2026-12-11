@@ -9,6 +9,9 @@
   <meta name="referrer" content="same-origin">
   {#- after signing in (signin_welcome.py; the user, 2026-11-19): the view dives deep into the globe to pitch black, the
       Looking Glass logo draws itself, and the loading screen opens the page the sign-in was for. Signed-in people only. -#}
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}" data-no-cover></script>
   <title>Signing in</title>
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/auth.css') }}" rel="stylesheet">

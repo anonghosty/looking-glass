@@ -53,6 +53,10 @@ SINK = "Botnet sinkholes"                 # services_intel.SINK: the part of a c
 ISSUE = "Issues found"                    # services_intel.ISSUE: the part where the host carries a CVE / issue
 LEVELS = ["critical", "high", "medium", "low"]
 ALL = ""                                  # the network of an advisory on a finding without a kept search: everything
+# a pattern advisory (patterns_spec.md :24-32, QUESTIONS.md 11, taken): hostpat_more.install sets
+# PATTERN_ALSO_SEEN(pattern code, own AS numbers) -> bool; the sentence is hostpat_detect.ALSO_SEEN, the approved one
+PATTERN_ALSO_SEEN = None
+ALSO_SEEN = "This pattern is also seen at other networks."
 
 
 def _now():
@@ -424,7 +428,8 @@ def install(app, ctx):
         return next((set(p["asns"]) for p in networks_of(x) if p["network"] == network), set())
 
     def report_key(e, comms):
-        return str((e.get("source") if comms else e.get("report")) or "")
+        # a pattern search's record (combos_pattern.one_shape) keeps its report's key apart from the readable name
+        return str(e.get("_report_key") or (e.get("source") if comms else e.get("report")) or "")
 
     def flags_for(k, days_of):
         """{host: {infections, issues, cves}} for a finding's devices: the kept ones, the rest worked out as the devices
@@ -642,8 +647,35 @@ def install(app, ctx):
             return stored
         return new
 
+    def pattern_sentence(x, network):
+        """A pattern advisory (patterns_spec.md :24-32): the existing advisory, unchanged, for a finding whose analyst
+        code was made from an organisational pattern; the one approved sentence "This pattern is also seen at other
+        networks" starts its Description (the advisor may edit it), only when the pattern has 5 or more hosts in 2 or
+        more networks other than this organisation's (section 3; PATTERN_ALSO_SEEN, set by hostpat_more.py). No
+        name, no count. Never for the advisory of all networks.
+        The documented flow (USE_CASES.md "An analyst's view"): the analyst code from the pattern goes to a researcher,
+        whose reply code (LG-C/LG-X) the analyst searches within that analyst code's selection and sends to management.
+        The review keeps that link as review["within"] (combo_review.py, from combos.py's search "within"), so the
+        pattern is found through it: the review's source, the analyst code it was searched within, the finding's codes."""
+        if PATTERN_ALSO_SEEN is None or network == ALL or not hasattr(book, "get"):
+            return ""
+        rv = x.get("review") or {}
+        for c in [rv.get("source"), rv.get("within")] + list(x.get("codes") or []):
+            try:
+                e = book.get(str(c or "").upper()) if c else None
+            except Exception:  # noqa: BLE001  (a code the book cannot read: no sentence)
+                e = None
+            pat = (e or {}).get("pattern") if isinstance(e, dict) else None
+            if isinstance(pat, dict) and pat.get("code"):
+                try:
+                    return ALSO_SEEN if PATTERN_ALSO_SEEN(pat["code"], asns_for(x, network) or ()) else ""
+                except Exception:  # noqa: BLE001
+                    return ""
+        return ""
+
     def blank(x, user, network):
-        return {"finding": x["id"], "network": network, "ref": None, "subject": finding_text(x, x["title"]), "description": "", "actions": "",
+        return {"finding": x["id"], "network": network, "ref": None, "subject": finding_text(x, x["title"]),
+                "description": pattern_sentence(x, network), "actions": "",
                 "recipients": [network] if network else [], "tlp": tlp.DEFAULT, "status": "draft", "created": _now(), "updated": _now(), "by": user,
                 "sends": [], "reports": [], "source": (x.get("review") or {}).get("source") or ((x.get("codes") or [None])[0]),
                 "decision": (x.get("review") or {}).get("decision") or "", "history": [{"at": _now(), "user": user, "what": "created"}],

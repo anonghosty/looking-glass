@@ -69,9 +69,10 @@ shared/	database/run.sh	<top>	[ -e shared/.pipeline.lock ] || (umask 022; : > sh
 logs/	database/run.sh	<top>	echo "$(date '+%F %T') WARNING [RUN] no Looking Glass platform beside the pipeline: its code links were not checked before the run" >> "logs/pipeline-$(date +%F).log"
 logs/	database/run.sh	<top>	mkdir -p logs
 logs/	database/run.sh	<top>	printf '%s\n' "$(date '+%F %T') ERROR [RUN] pipeline stopped: a code link. $why" | tee -a "logs/pipeline-$(date +%F).log"
-outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	open(tgz, "wb") [names: bundle.tar.gz]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources._get	open(path, "wb")
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	os.makedirs(dest, exist_ok=True) [names: bundle.tar.gz]
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	Sources.bundle_dirs	tf.extractall(dest, members=members, filter="data") [names: bundle.tar.gz]
+outside the pipeline's folder and the platform's top	database/safe_libraries.py	_download	tempfile.mkdtemp(prefix="pip-tmp-", dir=os.path.dirname(dest))
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	os.makedirs(stage, exist_ok=True) [names: requirements.lock]
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	shutil.move(p, os.path.join(stage, f)) [names: requirements.lock]
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	fetch	tempfile.mkdtemp(prefix="q-", dir=sources.work) [names: requirements.lock]
@@ -91,6 +92,8 @@ suspected-packages.json	database/safe_libraries.py	write_report	os.open(tmp, os.
 suspected-packages.json	database/safe_libraries.py	write_report	os.open(tp + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640) [names: .json, .tmp, .txt]
 suspected-packages.json	database/safe_libraries.py	write_report	os.replace(tmp, jp) [names: .json, .tmp, .txt]
 suspected-packages.json	database/safe_libraries.py	write_report	os.replace(tp + ".tmp", tp) [names: .json, .tmp, .txt]
+.venvs/	database/safe_libraries.py	write_no_pycache	open(p + ".tmp", "w", encoding="utf-8") [names: .tmp]
+.venvs/	database/safe_libraries.py	write_no_pycache	os.replace(p + ".tmp", p) [names: .tmp]
 zip state	database/shadowserver_pipeline.py	Journal.__init__	sqlite3.connect(path)
 attachments_backup/	database/shadowserver_pipeline.py	_download_link	open(tmp, "wb")
 attachments_backup/	database/shadowserver_pipeline.py	_download_link	os.replace(tmp, path)
@@ -207,15 +210,17 @@ backups/	platform/manage/backup.sh	<top>	(cd "$dest" && sha256sum "$(basename "$
 backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$out" || { rm -f "$out"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; exit 3; }
 backups/	platform/manage/backup.sh	<top>	mkdir -p "$dest"
 backups/	platform/manage/backup.sh	make_tar	--exclude="$name/data/audit_signing/signing_key" --exclude="$name/data/audit_signing/.lock" -czf "$out" "$name" 2> "$errf" || rc=$?
-data/ (platform)	platform/manage/fetch_offline_names.py	download	tempfile.mkstemp(prefix=".lg-dl-", dir=DATA)
+data/ (platform)	platform/manage/fetch_offline_names.py	_fetch	tempfile.mkstemp(prefix=".lg-dl-", dir=DATA)
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	os.replace(tmp, p) [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_kev	os.replace(tmp, p) [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	log	open(path, "w", encoding="utf-8") [names: names_refresh.log]
-data/ (platform)	platform/manage/fetch_offline_names.py	main	os.makedirs(DATA, exist_ok=True)
+data/ (platform)	platform/manage/fetch_offline_names.py	main	os.makedirs(DATA, mode=0o700, exist_ok=True)
 data/ (platform)	platform/manage/fetch_offline_names.py	save	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	save	os.replace(tmp, path) [names: .tmp]
+data/ (platform)	platform/manage/fetch_offline_names.py	save_state	open(tmp, "w", encoding="utf-8") [names: .tmp, names_sources_state.json]
+data/ (platform)	platform/manage/fetch_offline_names.py	save_state	os.replace(tmp, path) [names: .tmp, names_sources_state.json]
 data/ (platform)	platform/manage/fetch_offline_names.py	write_status	open(tmp, "w", encoding="utf-8") [names: .tmp, names_refresh.json]
 data/ (platform)	platform/manage/fetch_offline_names.py	write_status	os.replace(tmp, path) [names: .tmp, names_refresh.json]
 the code	platform/manage/fetch_world_boundaries.py	build	open(p, "w", encoding="utf-8") [names: .json]
@@ -228,4 +233,6 @@ the code	platform/manage/region_aliases.py	process	open(path, "w", encoding="utf
 outside the pipeline's folder and the platform's top	platform/manage/restore_check.sh	row	if bc_decrypt "$f" "$identity" | tar -xzf - -C "$tmp" 2>/dev/null; then row OK unpack "$(find "$tmp" -type f | wc -l) files"; else row FAIL unpack "the archive cannot be opened or unpacked (wrong key?)"; echo "RESULT: NOT restorable"; exit 1; fi
 logs/	database/run.sh	<top>	(umask 077; mkdir -p -- "$pycache")
 install-logs/	install.sh	<top>	printf '%s\n' "$_why" | tee -a "$LOG"
+install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	open(a.out, "w", encoding="utf-8")
+not a writer (a > in a message, or a read)	install.sh	CONT_OF	Leave it at off to keep the replay starting whenever the reports arrive. Changeable later in Settings > Country." "$(p="$(prev OPS_START)"; printf '%s' "${p:-off}")" v_time

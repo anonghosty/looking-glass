@@ -225,6 +225,7 @@ with app.test_request_context("/api/x"):
     r = guard("viewer_sees_hosts in a failing request", small_codes.viewer_sees_hosts)
     ok("deciding fails inside a request: False (the codes are held)", r is False, r)
     ok("...so a pattern of 2 hosts gets no lasting code", small_codes.code_for("LG-C-TEST", 2) is None)
+    ok("...and the small-codes rule fails closed too (lgolink3d)", small_codes.viewer_gets_small_codes() is False)
 with app.test_request_context("/api/x"):
     g.user = {"user": ANALYST, "perms": ["unmasked"]}
     ok("an analyst (unmasked) still sees hosts", small_codes.viewer_sees_hosts() is True)

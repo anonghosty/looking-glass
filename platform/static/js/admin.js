@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
-/* Looking Glass · admin: users (approve, role, revoke, restore, reset authenticator, kick, delete), live sessions
+/* Looking Glass · admin: users (approve, role, disable, enable, reset authenticator, kick, delete), live sessions
    and roles & permissions (the audit log and the live sessions: /audit, audit.js). Every change is a JSON POST with the session's CSRF
    token; the server checks the permission again (auth.py). Data is inserted as text only. */
 (() => {
@@ -30,9 +30,11 @@
     for (const b of tabs) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
     for (const p of document.querySelectorAll(".adm-pane")) p.hidden = p.id !== `pane-${tab}`;
     // each tab shows its loading animation while its data comes (the users pane has its own line on the first visit)
-    const fn = ({ users: loadUsers, roles: loadRoles, locks: loadLocks })[tab];
+    // Sign-up conflicts: its own tab (the user, 2026-12-08), drawn by signup-conflicts-admin.js, which loads it at the start
+    const fn = ({ users: loadUsers, roles: loadRoles, locks: loadLocks,
+      "signup-conflicts": window.LGSignupConflicts ? () => window.LGSignupConflicts.load() : null })[tab];
     const label = { users: "Opening the accounts and their roles…", roles: "Opening the roles and their permissions…",
-      locks: "Looking for locked sign-ins…" }[tab];
+      locks: "Looking for locked sign-ins…", "signup-conflicts": "Opening the sign-ups that made no account…" }[tab];
     if (fn) { if ((tab === "users" && $("adLoading")) || !window.LGLoader?.pane) fn(); else window.LGLoader.pane($(`pane-${tab}`), label, fn); }
     try { history.replaceState(null, "", `#${tab}`); } catch { /* */ }
   }
@@ -44,6 +46,31 @@
   // the role picked for an account waiting for approval, kept across the 30-second refresh (external review,
   // 2026-11-12: the refresh put the box back to the stored role, so Approve could use a role nobody picked)
   const CHOSEN = {};
+  // the account statuses as shown (item 9: "Disabled", the word on the Disable / Enable buttons), and the filter above the
+  // table: All / Active / Pending approval / Disabled with counts, kept across the refresh
+  const STATUS = { active: "Active", pending: "Pending approval", disabled: "Disabled" };
+  let FILTER = "all";
+  function drawFilter(users) {
+    const box = $("usersFilter");
+    if (!box) return;
+    const n = (s) => users.filter((u) => s === "all" || u.status === s).length;
+    box.replaceChildren();
+    for (const [k, label] of [["all", "All"], ["active", STATUS.active], ["pending", STATUS.pending], ["disabled", STATUS.disabled]]) {
+      const b = el("button", "pill-btn adm-filter-btn", `${label} (${n(k)})`); b.type = "button";
+      b.setAttribute("aria-pressed", String(FILTER === k));
+      b.addEventListener("click", () => { FILTER = k; drawFilter(users); applyFilter(); });
+      box.append(b);
+    }
+    box.hidden = false;
+  }
+  function applyFilter() {
+    const rows = [...$("usersTable").querySelectorAll("tbody tr[data-status]")];
+    for (const tr of rows) tr.hidden = FILTER !== "all" && tr.dataset.status !== FILTER;
+    let none = $("usersNone");
+    const empty = rows.length && rows.every((tr) => tr.hidden);
+    if (empty && !none) { none = el("tr"); none.id = "usersNone"; const td = el("td", "muted", "No account with this status."); td.colSpan = 8; none.append(td); $("usersTable").querySelector("tbody").append(none); }
+    if (none) none.hidden = !empty;
+  }
   // the accounts table stays out of sight under the loading line until the accounts are in (2026-11-15: its empty header
   // showed under the line)
   const usersWrap = $("usersTable")?.closest(".table-wrap") || $("usersTable");
@@ -58,13 +85,13 @@
     const tb = $("usersTable").querySelector("tbody"); tb.replaceChildren();
     if (!d.users.length) { const tr = el("tr"); const td = el("td", "muted", "No accounts."); td.colSpan = 8; tr.append(td); tb.append(tr); }
     for (const u of d.users) {
-      const tr = el("tr", `st-${u.status}`);
+      const tr = el("tr", `st-${u.status}`); tr.dataset.status = u.status;
       const name = el("td", "adm-meta adm-name"); name.append(el("b", null, u.name)); if (u.you) name.append(el("span", "adm-you", " (you)"));
       const pf = u.profile || {};
       if (pf.full_name) name.append(el("div", null, pf.full_name));
       if (pf.organisation || pf.country) name.append(el("div", "muted", [pf.organisation, pf.country].filter(Boolean).join(" · ")));
       if (pf.email) { const m = el("div", "muted mono", pf.email); name.append(m); }
-      const st = el("td", "adm-state"); st.append(el("span", `adm-status ${u.status}`, { active: "Active", pending: "Pending approval", disabled: "Revoked" }[u.status] || u.status));
+      const st = el("td", "adm-state"); st.append(el("span", `adm-status ${u.status}`, STATUS[u.status] || u.status));
       if (u.reset_requested) {
         const r = el("div", "adm-flag"); r.append(el("span", null, "Password reset requested"), el("span", "adm-flag-when mono", fmtT(u.reset_requested.at)));
         r.title = `${u.reset_requested.ip} · ${u.reset_requested.location} · ${u.reset_requested.ua}`; st.append(r);
@@ -94,13 +121,24 @@
         b.addEventListener("click", async () => { b.disabled = true; let ok = false; try { ok = await fn(); } finally { if (!ok) b.disabled = false; } });
         acts.append(b);
       };
-      if (u.status === "pending") btn("Approve", "primary", () => act(u.name, "approve", { role: sel.value }, `${u.name} approved as ${sel.value}.`));
-      if (u.status === "disabled") btn("Restore", "", () => act(u.name, "restore", {}, `${u.name} restored.`));
+      // u.matches (item 9): the e-mail address of a pending account is a disabled or a deleted account's; Approve says so
+      // and asks first (the server refuses it without "anyway")
+      if (u.status === "pending" && u.matches) {
+        st.append(el("div", "adm-flag warn", `E-mail address of a ${u.matches} account`));
+      }
+      if (u.status === "pending") btn("Approve", "primary", () => (!u.matches || confirm(`${u.name}'s e-mail address belongs to a ${u.matches} account. ` +
+        "It may be the same person signing up again. Approve anyway?")) &&
+        act(u.name, "approve", { role: sel.value, ...(u.matches ? { anyway: true } : {}) }, `${u.name} approved as ${sel.value}.`));
+      // Enable (item 9; "restore" on the server): back to the status it had before Disable (a pending account to pending)
+      if (u.status === "disabled") btn("Enable", "", () => confirm(`Enable ${u.name}? The account gets back the status it had before it was disabled ` +
+        "(an account that was waiting for approval waits again).") && act(u.name, "restore", {}, `${u.name} enabled.`));
       if (!u.you) {
         if (u.sessions) btn("Kick", "", () => act(u.name, "kick", {}, `${u.name} logged out everywhere.`));
         if (u.mfa && u.status === "active" && !u.reset_allowed) btn(u.reset_requested ? "Allow password reset" : "Allow password reset (24 h)", u.reset_requested ? "primary" : "",
           () => confirm(`Let ${u.name} set a new password with their authenticator code during the next 24 hours?`) && act(u.name, "allow_reset", {}, `${u.name} may reset their password for 24 hours.`));
-        if (u.status !== "disabled") btn("Revoke", "warn", () => confirm(`Revoke ${u.name}? They are logged out and can no longer log in.`) && act(u.name, "revoke", {}, `${u.name} revoked.`));
+        // Disable (item 9; "revoke" on the server): signed out now, no sign-in; data and history stay; Enable undoes it
+        if (u.status !== "disabled") btn("Disable", "warn", () => confirm(`Disable ${u.name}? They are signed out now and cannot sign in. ` +
+          "Their data and history stay. Enable gives the account back the status it had.") && act(u.name, "revoke", {}, `${u.name} disabled.`));
         if (u.mfa) btn("Reset authenticator", "", () => confirm(`Remove ${u.name}'s authenticator? They set it up again at next login and need approval again.`) && act(u.name, "reset_mfa", {}, `${u.name}'s authenticator reset.`));
         // a person who lost every passkey (stepup.py): they sign in with the authenticator code and register new ones
         btn("Reset passkeys", "", async () => {
@@ -112,6 +150,7 @@
       }
       tr.append(name, st, roleTd, mfa, reg, last, ses, actTd); tb.append(tr);
     }
+    drawFilter(d.users); applyFilter();
   }
   function drawRoleLegend() {
     let box = document.getElementById("roleLegend");
@@ -220,13 +259,11 @@
   }
 
   // ---------------- start
-  // #signup-conflicts (the bell's link, 2026-11-29): the Users tab, the hash kept so signup-conflicts-admin.js scrolls there
-  const asked = (location.hash || "").slice(1);
-  const first = asked === "signup-conflicts" ? "users" : asked;
+  // #signup-conflicts (the bell's link, 2026-11-29) opens the Sign-up conflicts tab, as any tab's name does
+  const first = (location.hash || "").slice(1);
   if (first === "audit" || first === "sessions") { location.replace(first === "sessions" ? "/audit#sessions" : "/audit"); return; }   // moved to the audit page
   const avail = tabs.map((b) => b.dataset.tab);
   show(avail.includes(first) ? first : avail[0]);
-  if (asked === "signup-conflicts" && first === "users" && avail.includes("users")) { try { history.replaceState(null, "", "#signup-conflicts"); } catch { /* */ } }
   if ($("locksBadge")) loadLocks(true);                   // the badge shows locks from any tab
   // the 30-second refresh never redraws the users table under the admin (audit 2026-11-27, 9-6: a role box, a button or
   // the table's place was replaced while they used it): not while the keyboard focus or the pointer is in the table, a
@@ -237,6 +274,7 @@
       || !!document.querySelector(".lgs-pop");          // a role list open (lg-select.js puts it under the page's body)
   };
   setInterval(() => { const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) loadUsers();
-    if ($("locksBadge")) loadLocks(true); }, 30000);
+    if ($("locksBadge")) loadLocks(true);
+    if ($("scBadge")) window.LGSignupConflicts?.load(true); }, 30000);   // its badge (and list) kept current, as the locks'
   void PERMS;
 })();

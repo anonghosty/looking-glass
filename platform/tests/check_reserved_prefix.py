@@ -85,7 +85,7 @@ try:
     print("2. sign-up refuses lg-test- names, with the same reply as an invalid name")
     code_bad, page_bad = post("no spaces allowed!")
     ok("an invalid name: 400 (the reference reply)", code_bad == 400, code_bad)
-    want = "User name: 2-40 letters, digits, dot, dash or underscore."
+    want = "User name: 2-40 letters, digits, dot, dash or underscore, not starting with a dash."
     ok("the reference reply names the rule", want in page_bad)
     for label, key in (("without the automation key", None), ("with the automation key, from this computer", AKEY)):
         name = auth.CHECK_PREFIX + str(secrets.randbelow(10 ** 9))

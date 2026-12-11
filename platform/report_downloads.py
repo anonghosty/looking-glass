@@ -10,6 +10,7 @@ same order, and keeps every name defined here under its old name.
 _A = None          # the app module (app.py), set by install()
 from shares import cut, pct  # noqa: E402  (shares that never mislead; "Top 8 of 23" when a list is cut)
 from analytics_api import _breakdown  # noqa: E402  (a top list with what it leaves out)
+import analytics_api as _an  # noqa: E402  (the analysis kept per day and viewer, the day's host facts; svcwarm)
 import people as _people  # noqa: E402  (who made a download: full name and person code, never the sign-in name)
 
 
@@ -446,7 +447,30 @@ def api_insight():
         return _A.jsonify(error="unknown kind"), 400
     rn = _A.parse_iso(_A.request.args.get("at"), _A.replay_now())
     demo = _A.is_demo()
-    day, sofar, ev = _A._select_slice(kind, value, rn)
+    day = _A.store.get(rn)
+    # worked out once per loaded day, viewer and selection, then kept (analytics_api._view_key; svcwarm 2026-12-10);
+    # what depends on the moment asked (as_of, the replay hour) and on the analyst's own right (the host labels) is
+    # added here, per request
+    key = _an._view_key("insight", day, demo, kind, value)
+    out = dict(_an._VIEW.get(key, lambda: _insight_core(day, kind, value, demo, beacons=key[4])))
+    out["as_of"] = _A.iso(rn)
+    out["current_hour"] = max(0, min(23, int((rn.timestamp() - day.start.timestamp()) // 3600)))   # replay position marker only
+    if not demo:                     # the "Abnormal issue count" label, for a viewer with the unmasked permission (P2)
+        import host_table
+        lab = host_table.LABEL_OF
+        if lab:
+            out["top_hosts"] = [dict(h, label=x) if x else h for h, x in ((h, lab(h["ip"])) for h in out["top_hosts"])]
+    return _A.jsonify(out)
+
+
+def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
+    """The analysis of one selection on one loaded day, for one masking view (the route keeps it). onepass=False: the
+    earlier passes over the whole day, kept as the reference tests/check_svc_onepass.py compares against. beacons:
+    whether the day's beacons are decoded, as the key says (None: asked here), so the answer matches its key."""
+    if beacons is None:
+        beacons = (not demo) and bool(_A.beacon_stats.ready(day))
+    day, sofar, ev = _A._slice_on(day, kind, value)
+    rn = day.start                   # the day's date only (as_of and the replay hour are set by the route)
     n = len(ev)
     mip = _A.mask_ip if demo else (lambda s: s)
 
@@ -473,9 +497,15 @@ def api_insight():
             host_infections.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
     # co-infection: hosts in this slice that show >1 infection anywhere today
     all_inf = {}
-    for e in sofar:
-        if e["src_ip"] in by_host:
-            all_inf.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
+    if onepass:                      # the whole day's facts of these hosts, made once per loaded day
+        per = _an._day_hosts(day)[0]
+        for ip in by_host:
+            if ip in per:
+                all_inf[ip] = per[ip][2]
+    else:
+        for e in sofar:
+            if e["src_ip"] in by_host:
+                all_inf.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
     multi = sum(1 for s in all_inf.values() if len(s) > 1)
 
     hours = [0] * 24
@@ -494,15 +524,15 @@ def api_insight():
     severity = [{"value": v or "unrated", "count": k} for v, k in _A.Counter(e["severity"] for e in ev).most_common()]
 
     hosts_sorted = sorted(by_host.items(), key=lambda kv: -len(kv[1]))
-    top_hosts = []
-    for ip, ts in hosts_sorted[:10]:
-        sample = next(e for e in ev if e["src_ip"] == ip)
-        top_hosts.append({
-            "ip": mip(ip), "ref": sample["src_ref"], "count": len(ts), "city": sample["src_city"],
-            "asn": _A.asn_registry.label(sample["src_asn"], demo),
-            "infections": sorted(host_infections.get(ip, [])),
-            "first": _A.iso(_A.datetime.fromtimestamp(ts[0], _A.timezone.utc)), "last": _A.iso(_A.datetime.fromtimestamp(ts[-1], _A.timezone.utc)),
-        })
+    # the host table's rows: the one shared function (host_table.py), also an organisational pattern's host table;
+    # it adds the "Abnormal issue count" label for a viewer with the unmasked permission (P2)
+    import host_table
+    # without the label: it follows the viewer's own right and the pattern days, so the route adds it per request
+    top_hosts = host_table.rows(ev, host_table.COMMS, limit=10, asn_label=lambda a: _A.asn_registry.label(a, demo), mip=mip,
+                                iso=lambda t: _A.iso(_A.datetime.fromtimestamp(t, _A.timezone.utc)), labels=False)
+    if demo:                                   # demo mode (public screens): no label, as no address
+        for h in top_hosts:
+            h.pop("label", None)
     top10_share = sum(len(ts) for _, ts in hosts_sorted[:10]) / n if n else 0
     company = lambda a: _A.asn_registry.company(a, demo)
 
@@ -557,12 +587,18 @@ def api_insight():
     # cross-report correlation: the same hosts seen in other collections today
     slice_hosts = set(by_host)
     host_sources = {}
-    for e in sofar:
-        if e["src_ip"] in slice_hosts:
-            host_sources.setdefault(e["src_ip"], set()).add(e["source"])
+    if onepass:                      # in the day's first-seen order, as the pass over the day made it
+        per, day_count = _an._day_hosts(day)
+        for ip in sorted((ip for ip in slice_hosts if ip in per), key=lambda ip: per[ip][0]):
+            host_sources[ip] = per[ip][1]
+        n_reports = len(day_count)
+    else:
+        for e in sofar:
+            if e["src_ip"] in slice_hosts:
+                host_sources.setdefault(e["src_ip"], set()).add(e["source"])
+        n_reports = len({e["source"] for e in sofar})
     cross_hosts = [ip for ip, s in host_sources.items() if len(s) > 1]
     other_src = _A.Counter(s for ip in cross_hosts for s in host_sources[ip] if not (kind == "source" and s == value))
-    n_reports = len({e["source"] for e in sofar})
 
     # plain-language findings
     insights = []
@@ -620,7 +656,7 @@ def api_insight():
             h["infections"] = [privacy.kept_value("infection", x) for x in h["infections"]]
         if kind in privacy.REPORT_TEXT_KEEP or kind in privacy.PORT_FIELDS:
             shown_value = privacy.kept_value(kind, value)
-    return _A.jsonify(
+    return dict(
         kind=kind, kind_label=_A.INSIGHT_KINDS[kind], value=shown_value, as_of=_A.iso(rn),
         # not rounded: a share rounded to 4 places read "0%" for 1 of 43,281 (2026-11-26)
         total=n, share=n / max(1, len(sofar)), all_total=len(sofar),
@@ -631,7 +667,7 @@ def api_insight():
         beacon_median=_A._median(intervals), beacon_median_label=_A._fmt_dur(_A._median(intervals)), regular_beacons=regular,
         multi_infected=multi, hours=hours, peak_hour=peak_hour,
         # decoded_beacons, beacon_devices: analysts and admins, once the day is labelled (beacon_stats.ready)
-        **({} if _A.is_demo() or not _A.beacon_stats.ready(day) else _A.beacon_stats.counts(ev)),
+        **({} if demo or not beacons else _A.beacon_stats.counts(ev)),   # the key's masked value (svcwarm3)
         hours_by_class=hours_by_class, current_hour=cur_hour, timeline=timeline, severity=severity,        insights=insights, breakdowns=breakdowns, top_hosts=top_hosts,
         # beside each breakdown: how many different values it has (totals), the events with a value outside its rows
         # (others: an "Other" row) and the events without a value (unrecorded); rows + others + unrecorded = total

@@ -16,7 +16,9 @@ Nobody changes the key through Looking Glass: only someone with the server's fil
 restoring data/ from an older backup). So a change is said (the user, 2026-11-25): data/person_code.made records that
 this installation has had a key; a key made while that record exists is a NEW key, written to data/person_code_new.json,
 in the audit log (person_code_key_new, through on_new) and in the administrators' bell (bell()). The very first key
-(the update that brings this module) is silent. A damaged key file is in the bell too (pages that need it fail).
+(the update that brings this module) is silent. A damaged key file is in the bell too (pages that need it fail):
+shorter than a key, or there but unreadable; an unreadable one also writes an error line in the service log (at most
+once a minute). Both name the problem only, never the key's bytes or a hash of it.
 """
 import hashlib
 import hmac
@@ -79,6 +81,7 @@ def _key():
             with open(path, "rb") as fh:
                 key = fh.read()
         except OSError as e:                   # unreadable (a folder in its place, no permission)
+            _log_unreadable(path, e)
             raise KeyDamaged(f"{path} cannot be read ({type(e).__name__}): replace it and restart Looking Glass") from e
         if len(key) < MIN_KEY:                 # an empty or cut file (a write cut short): never hash with a weak key
             raise KeyDamaged(f"{path} is not a valid key: remove it and restart Looking Glass (map pins are cleared)")
@@ -86,6 +89,41 @@ def _key():
             _write_json(MADE_FILE, {"first": round(time.time(), 3)})   # a key from before the record existed
         _state["key"] = key
         return key
+
+
+_LOGGED = {"at": 0.0}
+LOG_EVERY = 60                           # seconds: one error line at most this often (every request would raise)
+
+
+def _log_unreadable(path, err):
+    """One error line in the service log for a key file that cannot be read (the lead, heldfix, 2026-12-10: the words
+    at api_errors.py and findings.py say an administrator has been told). It names the problem only: the file, the
+    kind of error and the fix; never the key's bytes, a path's contents or a hash of the key. Never raises."""
+    try:
+        now = time.time()
+        if now - _LOGGED["at"] < LOG_EVERY:
+            return
+        _LOGGED["at"] = now
+        import logging
+        logging.getLogger("looking-glass").error(
+            "The key for the people codes cannot be read: %s (%s). Pages that name people cannot open until it is a file "
+            "the service's account can read, or it is removed and Looking Glass restarted (a new key is made).",
+            path, type(err).__name__)
+    except Exception:                          # noqa: BLE001  logging never stands in the way
+        pass
+
+
+def _unreadable(path):
+    """The kind of error (its class name) when the key file is there but cannot be read, else ''. Opens and reads at
+    most one byte, which is dropped at once: nothing of the key is kept, shown or hashed here."""
+    if not os.path.lexists(path):
+        return ""                              # no key yet: one is made on first use, nothing is damaged
+    try:
+        with open(path, "rb") as fh:
+            fh.read(1)
+    except OSError as e:
+        return type(e).__name__
+    return ""
 
 
 def _write_json(name, obj):
@@ -135,6 +173,17 @@ def bell(base_dir, now=None):
                              "files. Pins on the map were cleared once; nothing else is affected. If nobody on your team "
                              "did it, check who has access to the server (the audit log has the entry)."),
                     "at": at, "link": "/audit"})
+    why = _unreadable(os.path.join(d, KEY_FILE))
+    if why:                                   # there but unreadable (a folder in its place, no permission): the problem only
+        t = float(now or time.time())
+        out.append({"key": f"person-code-unreadable:{why}", "problem": True,
+                    "title": "The key for the people codes cannot be read",
+                    "text": (f"data/person_code.key cannot be read ({why}), so pages that name people (the map, Findings, "
+                             "Notes) cannot open. On the server, make it a file the service's account can read; if it "
+                             "cannot be mended, remove it and restart Looking Glass (deploy/reload.sh): a new key is made "
+                             "and map pins are cleared once."),
+                    "at": t - t % 86400, "link": "/settings#monitor"})
+        return out
     try:
         size = os.path.getsize(os.path.join(d, KEY_FILE))
     except OSError:

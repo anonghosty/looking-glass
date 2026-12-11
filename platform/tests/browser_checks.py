@@ -119,7 +119,7 @@ PAGE_JS = """(sel) => {
     return seen && r.width > 1 && r.height > 1 && !e.closest('[hidden],[inert]') && !e.disabled && (!modal || modal.contains(e))
       && !e.closest('details:not([open]) > :not(summary)') && parseFloat(getComputedStyle(e).opacity) > .05; };
   // a radio group is one Tab stop, as browsers make it: its chosen option (or its first, when none is chosen); the
-  // others are reached with the arrow keys (Settings → Sign-in check, 2026-11-25)
+  // others are reached with the arrow keys (Security → Sign-in check, 2026-11-25)
   const otherRadio = (e) => { if (e.type !== 'radio' || !e.name) return false;
     const g = [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(e.name)}"]`)].filter(x => !x.disabled);
     const stop = g.find(x => x.checked) || g[0]; return stop !== e; };
@@ -189,7 +189,9 @@ def sign_in(ctx, acc):
     pg = ctx.new_page()
     pg.goto(urljoin(BASE, "/login"))
     with pg.expect_navigation():
-        pg.evaluate("([u, p]) => { const f = document.forms[0]; f.username.value = u; f.password.value = p; f.submit(); }", [acc["name"], acc["pw"]])
+        # the form that has the username field, not forms[0]: with sign-up on, the page's first form is /register's
+        # (2026-12-09, on the test system: "Cannot set properties of undefined" on forms[0].username)
+        pg.evaluate("([u, p]) => { const f = document.querySelector('form input[name=username]').form; f.username.value = u; f.password.value = p; f.submit(); }", [acc["name"], acc["pw"]])
     if acc.get("secret"):
         with pg.expect_navigation():
             pg.evaluate("(c) => { const i = document.querySelector('input[name=code]'); i.value = c; i.form.submit(); }", totp(acc["secret"]))

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Looking Glass's systemd unit files (the web service, the unusual-activity and connectors workers with their timers,
 the update helper with its path unit) against the ones this release writes: the administrators' bell and the guided
-step in Settings → Service files.
+step in Security → Service files.
 
 The service cannot compare them itself (it does not see the pipeline's folder, which a unit file names), so
 deploy/service_unit.py check --all, run by every update (deploy/update_libraries.sh) and by an administrator, writes what
@@ -19,7 +19,7 @@ import time
 
 STATE = "units_state.json"               # data/: written by deploy/service_unit.py check --all / install --all
 COMMAND = "deploy/service_unit.py install --all"
-# the one sentence the go-live, the alarm, the test plan, this bell and Settings → Service files all say (the lead,
+# the one sentence the go-live, the alarm, the test plan, this bell and Security → Service files all say (the lead,
 # 2026-12-01)
 NOT_ACTIVE = ("This release's sandbox, start-up link check and new units are not active on this server until you run "
               f"{COMMAND} (it asks for your sudo password once)")
@@ -66,12 +66,12 @@ def bell(base, now=None):
              "title": f"{len(st['out_of_date'])} Looking Glass service file{'s' if len(st['out_of_date']) != 1 else ''} out of date",
              "text": (f"{NOT_ACTIVE}. Out of date: {names}. This release's protections ({'; '.join(CHANGES)}) apply only "
                       "once they are copied again. On the server, in the platform's folder, as the installation's user "
-                      "(it shows each change first). Settings → Service files says more."),
-             "at": st["at"] or now or time.time(), "link": "/settings#cardUnits", "perms": ("settings",)}]
+                      "(it shows each change first). Security → Service files says more."),
+             "at": st["at"] or now or time.time(), "link": "/security#cardUnits", "perms": ("settings",)}]
 
 
 def view(base):
-    """What Settings → Service files shows: the last check, the units out of date, the command, what changed."""
+    """What Security → Service files shows: the last check, the units out of date, the command, what changed."""
     st = state(base)
     return {"present": st["present"], "out_of_date": st["out_of_date"], "units": st["units"], "command": COMMAND,
             "not_active": NOT_ACTIVE,

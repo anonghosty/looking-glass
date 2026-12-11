@@ -21,8 +21,10 @@
   }
   // a tick box for an infection or a CVE/issue, sent to management with the patterns (2026-11-14: they could be seen but
   // not put in the report); only on the analyst's own search before it is sent
+  // a pattern search already sent: its ticks shown as they were sent, no longer changed (2026-12-11)
+  let locked = false;
   function nameTick(set, name, row) {
-    const lab = el("label", "ce-tick ce-ntick"), cb = el("input"); cb.type = "checkbox"; cb.value = name; cb.checked = set.has(name);
+    const lab = el("label", "ce-tick ce-ntick"), cb = el("input"); cb.type = "checkbox"; cb.value = name; cb.checked = set.has(name); cb.disabled = locked;
     cb.addEventListener("change", () => { cb.checked ? set.add(name) : set.delete(name); row.classList.toggle("on", cb.checked); });
     lab.append(cb, el("span", null, "Send this one")); return lab;
   }
@@ -72,7 +74,7 @@
       // the figure management weighs: how many hosts share exactly this infrastructure
       const fig = el("span", "ce-n", `${pl(x.hosts, "host")} share this exact pattern`);
       if (tick) {
-        const lab = el("label", "ce-tick"), cb = el("input"); cb.type = "checkbox"; cb.value = x.code; cb.checked = ticked.has(x.code);
+        const lab = el("label", "ce-tick"), cb = el("input"); cb.type = "checkbox"; cb.value = x.code; cb.checked = ticked.has(x.code); cb.disabled = locked;
         cb.addEventListener("change", () => { cb.checked ? ticked.add(x.code) : ticked.delete(x.code); r.classList.toggle("on", cb.checked); });
         lab.append(cb, el("span", null, "Send this one")); foot.append(lab, fig, a);
       } else foot.append(el("span"), fig, a);
@@ -84,7 +86,7 @@
       more.addEventListener("click", () => { svc.querySelectorAll(".ce-svc[hidden]").forEach((x) => { x.hidden = false; }); more.remove(); });
       svc.append(more);
     }
-    out.append(el("p", "cb-hint", `In the days in memory (${(e.days || []).join(", ")}).` + (tick === undefined ? " Added to this search's report: summary points in the PDF and …_other_categories.csv in the ZIP." : "")));
+    out.append(el("p", "cb-hint", `In the days in memory (${(e.days || []).join(", ")}).` + (tick !== false ? " Added to this search's report: summary points in the PDF and …_other_categories.csv in the ZIP." : "")));
   }
 
   // ---------------- across-report data: tick the patterns, send them to a manager, the report follows the decision
@@ -268,13 +270,13 @@
   }
   const isTicked = (x) => (x.kind === "inf" ? tickedInf : x.kind === "iss" ? tickedIss : ticked).has(x.name);
 
-  function netPicker(st, onChange) {
+  function netPicker(st, onChange, word = "combination") {
     const nets = st.networks || [];
     const seen = seenByNetwork(st.preview || {});
     const w = el("div", "ce-nets");
     const head = el("div", "ce-nets-head");
     head.append(el("b", null, "The organisations (networks) it is for"),
-      el("span", "cb-hint", "Tick one to send it for that organisation, several to open a case with one sub-finding each (management reviews each one), or none for the whole combination. Under each: the infections and CVEs/issues its own devices carry; what you ticked is highlighted."));
+      el("span", "cb-hint", `Tick one to send it for that organisation, several to open a case with one sub-finding each (management reviews each one), or none for the whole ${word}. Under each: the infections and CVEs/issues its own devices carry; what you ticked is highlighted.`));
     const tools = el("div", "ce-nets-tools");
     const all = el("button", "lg-btn sm ghost", "Tick all"); all.type = "button";
     const carrying = el("button", "lg-btn sm ghost", "Tick those carrying the ticked items"); carrying.type = "button";
@@ -286,7 +288,8 @@
     for (const n of nets) {
       const lab = el("label", "ce-net"), cb = el("input"); cb.type = "checkbox"; cb.value = n.network;
       const what = el("span", "ce-net-seen");
-      lab.append(cb, el("span", null, n.network), el("small", null, `${fmt(n.devices)} IP · ${fmt(n.records)} records`), what);
+      // a pattern code's organisations count devices (the lead on point 8: "Yes: "devices".")
+      lab.append(cb, el("span", null, n.network), el("small", null, `${word === "pattern" ? pl(n.devices, "device") : `${fmt(n.devices)} IP`} · ${fmt(n.records)} records`), what);
       cb.addEventListener("change", () => { lab.classList.toggle("on", cb.checked); onChange(); });
       boxes.push([cb, lab, what, n.network]); list.append(lab);
     }
@@ -323,6 +326,11 @@
   // advisor's (management decides and names them), so the download closes, unless management rejects it
   function plainSend(job, st, entry, c) {
     const rv = st.review;
+    const pat = isPattern(entry);
+    if (pat && rv) {                                   // sent: the ticks above as they went, no longer changed
+      locked = true;
+      c.querySelectorAll(".ce-out input[type=checkbox]").forEach((x) => { x.disabled = true; });
+    }
     const dl = document.querySelector(".cb-dl");
     const w = el("div", "ce-req ce-req-open ce-plain");
     w.append(el("b", null, "Send to management for the advisory"));
@@ -337,10 +345,13 @@
       if (rv.decision === "both" || rv.decision === "analyst") { const added = el("div", "ce-out"); addedNames(added, rv); w.append(added); }
       c.append(w); return;
     }
-    w.append(el("p", "cb-hint", "These devices turn up in no other report, so there are no across-report views to tick. Send the combination to a manager: they approve it and name the advisor who writes the advisory and generates the report from exactly this search, or reject it."));
-    // the infections and CVEs/issues on these devices: tick those the report should carry (management decides)
+    const word = isPattern(entry) ? "pattern" : "combination";     // a pattern code's search (lgsearch): its own words
+    w.append(el("p", "cb-hint", pat ? "Tick above the infections, CVEs/issues and across-report patterns the report should carry (none: the whole pattern), and below the organisations it is for: one sends only that organisation's devices, several open a case with one sub-finding each. A manager approves it and names the advisor who writes the advisory and generates the report from exactly this search, or rejects it."
+      : "These devices turn up in no other report, so there are no across-report views to tick. Send the combination to a manager: they approve it and name the advisor who writes the advisory and generates the report from exactly this search, or reject it."));
+    // the infections and CVEs/issues on these devices: tick those the report should carry (management decides); a
+    // pattern's are ticked in its analysis above, not listed twice
     const pv = st.preview || {};
-    if ((pv.infections || []).length || (pv.issues || []).length) {
+    if (!pat && ((pv.infections || []).length || (pv.issues || []).length)) {
       const box2 = el("div", "ce-out ce-plain-ticks");
       draw(box2, Object.assign({}, pv, { cross: [], sources: [] }), undefined, true);
       box2.querySelector(".ce-sec.svc")?.remove();
@@ -351,9 +362,10 @@
     const t = el("input", "ac-in"); t.maxLength = 140; t.placeholder = `Title, e.g. ${entry?.code || "this code"}: exposed devices for an advisory`;
     const n = el("textarea", "ac-in"); n.rows = 3; n.maxLength = 2000; n.placeholder = "Your final comments: why this needs an advisory";
     const send = el("button", "lg-btn primary", "Send to management"); send.type = "button";
-    const np = netPicker(st, () => { send.textContent = sendLabel(np.values(), "Send to management (the whole combination)"); });
-    send.textContent = sendLabel([], "Send to management (the whole combination)");
+    const np = netPicker(st, () => { send.textContent = sendLabel(np.values(), `Send to management (the whole ${word})`); }, word);
+    send.textContent = sendLabel([], `Send to management (the whole ${word})`);
     w.addEventListener("change", (ev) => { if (ev.target.closest(".ce-plain-ticks")) np.refresh(); });
+    if (pat) c.addEventListener("change", (ev) => { if (ev.target.closest(".ce-out")) np.refresh(); });
     const msg = el("div", "cb-hint");
     w.append(np.el, ...(toM ? [toM.el] : []), t, n, send, msg);
     c.append(w);
@@ -362,12 +374,13 @@
       if (!t.value.trim()) { msg.textContent = "Give the finding a short title."; return; }
       send.disabled = true; msg.textContent = "Sending…";
       try {
-        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/review`, { codes: [], infections: [...tickedInf], issues: [...tickedIss],
+        const r = await post(`/api/combos/search/${encodeURIComponent(job)}/review`, { codes: pat ? [...ticked] : [], infections: [...tickedInf], issues: [...tickedIss],
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
         msg.replaceChildren(document.createTextNode(`${sentText(d)}${anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : ""}Once management approves, the advisor they name generates the report. `));
         w.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });
+        if (pat) { locked = true; c.querySelectorAll(".ce-out input[type=checkbox]").forEach((x) => { x.disabled = true; }); }
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; msg.append(a);
         send.hidden = true; if (dl) dl.hidden = true;
       } catch { msg.textContent = "The connection was interrupted. Try again."; send.disabled = false; }
@@ -376,7 +389,7 @@
 
   function box(job, s, entry) {
     const c = el("section", "ce-box");
-    ticksFor(job);
+    ticksFor(job); locked = false;
     // the search's own state: across-report data (needs management's decision) or not
     const dl0 = document.querySelector(".cb-dl"); if (dl0) dl0.hidden = false;
     // a refusal (the search expired, no access) is said, never read as a search with nothing to review (2026-11-27 audit)
@@ -400,18 +413,28 @@
     const msg = el("span", "cb-hint");
     const row = el("div", "ce-actions"); row.append(go, msg);
     c.append(row, out);
-    if (s.enrich) { draw(out, s.enrich); go.textContent = "Analysis added: refresh it"; }
-    go.addEventListener("click", async () => {
+    // a pattern code: its infections, CVEs/issues and across-report patterns are ticked right here, for the organisations
+    // picked below (the user, 2026-12-11: "these have to be tickable for every combo code type for organisations")
+    const pat = isPattern(entry);
+    if (s.enrich) { draw(out, s.enrich, pat || undefined, pat); go.textContent = "Analysis added: refresh it"; }
+    const enrich = async () => {
       go.disabled = true; msg.textContent = "Looking at every category for these devices…";
       try {
         const r = await post(`/api/combos/search/${encodeURIComponent(job)}/enrich`);
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Failed (HTTP ${r.status})`; return; }
-        draw(out, d.enrich); s.enrich = d.enrich; go.textContent = "Analysis added: refresh it";
+        draw(out, d.enrich, pat || undefined, pat); s.enrich = d.enrich;
+        out.dispatchEvent(new Event("change", { bubbles: true }));       // the organisations' "what they carry" again go.textContent = "Analysis added: refresh it";
         msg.textContent = "Added to the report: download it below.";
+        document.dispatchEvent(new CustomEvent("lg:enriched"));      // combos.js: the figures' "also in other reports"
       } catch { msg.textContent = "The connection was interrupted. Try again."; }
       finally { go.disabled = false; }
-    });
+    };
+    go.addEventListener("click", enrich);
+    // a pattern code (LG-O, LG-XO, LG-AB, LG-KP): the analysis is its drill-down (infections, CVEs and issues, the
+    // across-report patterns, the organisations), so it runs on its own when the search is shown, as an LG-X code's
+    // across-report view does (the user, 2026-12-11: "no deep drill down capabilities like the other codes")
+    if (!s.enrich && isPattern(entry)) enrich();
     // the request to management: an analyst code of exactly these devices, as a finding
     const req = el("details", "ce-req");
     req.append(el("summary", null, "Send to management as a finding, for the researchers' analysis"));
@@ -442,8 +465,12 @@
         send.hidden = true;
       } catch { rmsg.textContent = "The connection was interrupted. Try again."; send.disabled = false; }
     });
-    c.append(req);
+    // a pattern code's search (LG-O, LG-XO, A-): no such send. The user: "isnt it already a finding"; the lead: "A pattern
+    // code already IS the researcher's finding." It goes to management for the advisory only, with the organisations
+    // ticked (plainSend above); the server refuses /acode for it too (acodes.py)
+    if (!isPattern(entry)) c.append(req);
     return c;
   }
+  const isPattern = (entry) => entry?.kind === "p" || /^(?:LG-(?:O|XO)-[0-9A-F]{8}|(?:LG-AB-|A-|LG-KP-)[0-9A-F]{10})$/.test(String(entry?.code || ""));
   window.LGEnrich = { box };
 })();

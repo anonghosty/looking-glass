@@ -16,10 +16,19 @@ sets a temporary constituency of 3 to 5 AS numbers found in that day's data (rea
 original file back byte for byte (also on a failure or a stop), restarts again, waits until the service answers with
 the original scope, and proves the file's sha256 equals the backup's. Exit 1 when anything is missing or differs.
 Never on a production installation: the service is restarted twice and its scope changes for a few minutes.
+RESTARTS THE SERVICE: LEAD ONLY (suitefix2, the lead 2026-12-10). The test-system part refuses (exit 1, nothing
+changed, nothing restarted) unless LG_LEAD_RESTART_OK=1 is set, and then also unless the service asked is the SAME
+installation whose settings.json it changes (tests/_service_instance.py: the folder of the process listening on the
+port asked). A suite run from a copy with a copy of data/ changed the copy's settings while deploy/reload.sh restarted
+the installed service, which never read them (tests/check_constituency_lead_only.py).
 """
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-import lgauth  # noqa: E402,F401  local API login (automation key)
 TEST_SYSTEM = _os.environ.get("LG_TEST_SYSTEM") == "1"
+if TEST_SYSTEM and _os.environ.get("LG_LEAD_RESTART_OK") != "1":
+    print("REFUSED: this check restarts the service (deploy/reload.sh): lead only. Set LG_LEAD_RESTART_OK=1 in the "
+          "lead's own run; nothing was changed or restarted")
+    _sys.exit(1)
+import lgauth  # noqa: E402,F401  local API login (automation key)
 BASE = (_os.environ.get("LG_BASE") or lgauth.BASE).rstrip("/")
 try:
     lgauth.urlopen(BASE + "/healthz", timeout=4).read()
@@ -150,6 +159,16 @@ if os.path.exists(BK):
 if not os.path.isfile(F):
     print(f"REFUSED: no {F} to restore later")
     sys.exit(1)
+# the settings changed below and the service restarted and asked must be the same installation (suitefix2): the
+# service listening on BASE's port runs from REAL, the folder whose deploy/reload.sh restart() runs
+import _service_instance  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
+_why = _service_instance.same_instance(urlsplit(BASE).port or 0, REAL)
+if _why:
+    print(f"REFUSED: {_why}; this run would change {F} while restarting another service. Nothing was changed "
+          "or restarted (run it from the installation itself)")
+    sys.exit(1)
+print(f"the service on {BASE} runs from {REAL}, whose settings are changed here")
 
 
 def scope():

@@ -41,7 +41,7 @@
 .wk-why li { margin: 0 0 8px; overflow-wrap: anywhere; }
 .wk-why p { margin: 2px 0 0; }
 .wk-hint { display: block; margin-top: 3px; line-height: 1.45; }
-/* Settings → Password policy (password-policy.js) */
+/* Security → Password policy (password-policy.js) */
 .pp-state { font-weight: 600; margin: 4px 0; }
 .pp-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin: 10px 0 0; }
 .pp-days { min-width: 220px; }
@@ -93,6 +93,7 @@
 .cf-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .cf-input { width: 180px; max-width: 100%; }
 .cf-input.bad { outline: 2px solid #ff8f8f; }
+.cf-alert { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; border: 2px solid #ff8f8f; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .cf-value { overflow-wrap: anywhere; }
 .cf-secret.on { color: var(--accent, #8ee0bd); }
 .cf-secret.off { opacity: .7; }

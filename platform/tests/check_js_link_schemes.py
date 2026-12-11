@@ -4,7 +4,7 @@
 """A link the pages build from data opens only an http(s) address; anything else (javascript:, data:, vbscript:) is
 shown as plain text, never as a link.
 
-1. The guards run under node: httpUrl() of app.js, intelligence.js, kb-services.js, beacon-unknown.js, advisory.js,
+1. The guards run under node: httpUrl() of mp-cards.js (the map's, shared since lgolink3d), intelligence.js, kb-services.js, beacon-unknown.js, advisory.js,
    services.js and acode.js (where a page of this site, "/intel/...", counts as http(s)) on made-up addresses.
 2. Gate, over every static/js file (the held copy when there is one): each `X.href = <value>` whose value is not a
    fixed address ("/...", "#...", "https://...") has an http(s) check (httpUrl(, safe(, .protocol) on that line or
@@ -51,7 +51,8 @@ if not node:
         print("SKIPPED: node is not installed here (CI runs this check)")
         sys.exit(77)
 else:
-    for name in ("app.js", "intelligence.js", "kb-services.js", "beacon-unknown.js", "advisory.js", "services.js", "acode.js"):
+    # app.js's httpUrl() moved with the name cards to mp-cards.js (lgolink3d); app.js takes it from there
+    for name in ("mp-cards.js", "intelligence.js", "kb-services.js", "beacon-unknown.js", "advisory.js", "services.js", "acode.js"):
         m = GUARD.search(SRC[name])
         ok(f"{name}: has httpUrl()", bool(m))
         if not m:

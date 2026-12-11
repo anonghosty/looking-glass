@@ -305,6 +305,14 @@ try:
     ok("worked out ahead: stops when asked", n == 0)
     n = api.warm()
     ok("…every open finding's code at both viewer levels (a code that fails does not stop the others)", n >= 2 and api.cached(CODE1, True) and api.cached(CODE1, False))
+    # lgsearch (suitefix2's finding): cached() reads the 3-part key warm() and code_devices keep
+    ok("…management's level (no small codes) is its own entry: not filled by warming the researchers' level",
+       not api.cached(CODE1, False, False))
+    import inspect as _insp
+    _src = _insp.getsource(acodes)
+    ok("NEGATIVE: the old 2-part key (code, sees) is never in the cache, so the old cached() was always False (caught)",
+       "_cd._fresh((code, sees))" not in _src and "_cd._fresh((code, sees, small))" in _src
+       and "_cd.get((code, sees, small)" in _src and "_cd.get((code, sees, True)" in _src)
     ok("describe: the day and the platform in words", api.describe({"day": "2026-11-13", "platform": "services", "label": "x"}).startswith("Analyst selection on 2026-11-13 (services)"))
     ok("day span of a code from a search", acodes.day_span({"days": ["2026-11-10", "2026-11-13"]}) == "2026-11-10 to 2026-11-13")
     ok("a selection of no records makes no code", api.make_selection("comms", [], "LG-A-1", "x") is None)

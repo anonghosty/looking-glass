@@ -168,7 +168,10 @@ ok("the account made through a link is active with the link's role, approved by 
    and 'audit.add("invite_used"' in src)
 S = os.environ.get("LG_HELD_DIR", "")
 lp = os.path.join(S, "login.html.new") if S and os.path.exists(os.path.join(S, "login.html.new")) else os.path.join(HERE, "templates", "login.html")
-ok("the sign-up form carries the link (and says the person was invited)", 'name="invite" value="{{ invite }}"' in open(lp, encoding="utf-8").read())
+# the card is in templates/_login_card.html, included by login.html (ISSUES row 27, the Security Architect's R3)
+card = os.path.join(HERE, "templates", "_login_card.html")
+ok("the sign-up form carries the link (and says the person was invited)", 'name="invite" value="{{ invite }}"' in
+   open(lp, encoding="utf-8").read() + (open(card, encoding="utf-8").read() if os.path.exists(card) else ""))
 
 print("4. The bell: people waiting for approval")
 import system_alerts as SA  # noqa: E402

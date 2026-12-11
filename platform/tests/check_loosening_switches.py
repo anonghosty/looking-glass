@@ -9,6 +9,13 @@ shipped code fails here until it is listed, on purpose, after review. The suite'
 read by shipped code: they live in tests/ only (the step-up gate's harness switch is stepup.harness_off, in-process).
 Shipped code: every .py, .sh and unit template of the release outside tests/, data/ and docs/. Reads only source.
 Run: .venv/bin/python tests/check_loosening_switches.py"""
+# PYC-RECUR (suitefix2, 2026-12-10: a run without -B left tools/__pycache__/release_docs.*.pyc in the working
+# copy): this check loads the maintainer's tools, so it writes no compiled file however it is started, and every
+# child it starts inherits the same (tests/check_tools_no_pyc.py)
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.dont_write_bytecode = True
+_os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+_os.environ.setdefault("PYTHONPYCACHEPREFIX", "/dev/null/looking-glass-no-pycache")
 import os
 import re
 import sys
@@ -111,6 +118,11 @@ SWITCHES = {
                        "never read from .env or Configuration (config_page.NOT_FROM_ENV_FILE)"),
     "LG_SYSTEMD_DIR": ("another unit folder (the checks')", (PROC,), False, "deploy scripts only"),
     "LG_SYSTEMD_USER": ("the user's systemd (the checks')", (PROC,), False, "deploy scripts only"),
+    # suitefix 2026-12-10 (hostpat_a/b): read by deploy/service_unit.py:805 (skipped_kinds) and deploy/install.sh
+    "LG_SKIP_UNITS": ("web, unusual, hostpat, update or all: install --all never adds those units (the service or a "
+                      "helper's timer is the operator's to install)", (ENV, INST), False,
+                      "deploy scripts only; check --all names each such unit 'skipped (LG_SKIP_UNITS)' and install --all "
+                      "'Skipped, not added'; an unknown word skips nothing and is said; an installed unit is still compared"),
     "LG_KEEP_STALE": ("1: an update keeps former files in place", (PROC,), False, "says so in the update's output"),
     "LG_START_RECORD": ("unset: a refused start is not recorded for the bell", (UNIT,), True,
                         "the shipped unit sets it; the start refusal itself always applies"),
@@ -136,6 +148,7 @@ NOT_LOOSENING = {
     "MAIL_AUTH_NOW": "the installer's own question", "NO_ANIM": "installer animation", "NO_COLOR": "output colour",
     "LG_NO_ANIMATION": "installer animation", "LG_UNINSTALL_CA_COPY_DIR": "the uninstaller's folder for the CA copy",
     "TEST_TOOL_OF": "a name in the SBOM builder",
+    "AUDIT_LOG_PROOF": "a guide's file name in the docs layout (tools/release_docs.py, n12)",
 }
 FORBIDDEN = ("LG_STEPUP_TESTS_OFF", "LG_TEST_SYSTEM", "LG_TEST_SYSTEM_DB", "LG_CI_SEED", "LG_NO_OUTSIDE",
              "LG_LIVE_READONLY")       # the go-live read-only switch of tests/db_target.py: tests only, never product code

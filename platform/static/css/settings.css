@@ -23,6 +23,12 @@ body.settings-page .hud { position: sticky; top: 0; }
 .st-hint { margin: 4px 0 10px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; max-width: 900px; }
 .st-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 8px 0; }
 .st-field { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+/* Start of work: hour and minutes, two of the page's drop-downs side by side (24-hour; 2026-12-11) */
+.st-time { display: inline-flex; align-items: center; gap: 6px; }
+.st-time .st-time-sep { color: var(--text); font-size: 14px; font-weight: 600; }
+.st-field .st-time select, .st-field .st-time .lgs { min-width: 0; width: auto; }
+.st-field .st-time #opsHour + .lgs, .st-field .st-time select#opsHour { min-width: 120px; }
+.st-field .st-time #opsMin + .lgs, .st-field .st-time select#opsMin { min-width: 76px; }
 .st-field select, .st-field textarea, .st-field input[type="text"], .st-field input[type="password"] { padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; }
 .st-field select { min-width: 280px; }
 /* a form of fields one under the other, the action below them on the left (Your account -> Password, 2026-12-02) */
@@ -338,12 +344,13 @@ body.settings-page .hud { position: sticky; top: 0; }
 .lt-acts { display: flex; gap: 10px; justify-content: flex-end; }
 @media (max-width: 620px) { .lt-previews { grid-template-columns: 1fr; } }
 
-/* Settings -> Code check (code-integrity.js, r91): full paths and hashes wrap (never cut), the two actions side by side */
+/* Security -> Code check (code-integrity.js, r91): full paths and hashes wrap (never cut), the two actions side by side */
 .ci-card .ci-table td { vertical-align: top; }
 .ci-card .ci-table td.mono, .ci-card .ci-sha { word-break: break-all; overflow-wrap: anywhere; white-space: normal; }
 .ci-card .ci-sha { display: block; font-size: 12px; }
 .ci-card .ci-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ci-card .ci-acts .lg-btn, .ci-card .ci-acts .pill-btn { white-space: normal; text-align: left; }
+.ci-card .ci-acts .ci-nokeep { margin: 0; flex-basis: 100%; font-size: 0.9em; color: var(--muted, inherit); }
 .ci-card .st-hint.bad { color: #ff8a8f; }
 .ci-card pre.st-env { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Settings -> Update (platform-update.js): the buttons, where the run stands, and its steps (full text, wrapped) */

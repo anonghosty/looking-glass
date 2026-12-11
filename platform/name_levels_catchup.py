@@ -65,7 +65,7 @@ def catch_up(db, names, base_dir, stop=None, pause=PAUSE):
         pdf_refs.remember_kinds(kinds)                    # …and every name it carried, rated or not (the severity map)
         for k, v in levels.items():
             pdf_refs.lift(learned, k, v)
-    os.makedirs(os.path.join(base_dir, "data"), exist_ok=True)
+    os.makedirs(os.path.join(base_dir, "data"), mode=0o700, exist_ok=True)   # owner only, as deploy/install.sh
     with open(done_path(base_dir), "w", encoding="utf-8") as fh:
         json.dump({"version": VERSION, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "records": records,
                    "names": len(learned)}, fh)

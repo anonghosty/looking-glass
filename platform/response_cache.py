@@ -15,7 +15,8 @@ For the endpoints named in install():
   - the key holds everything that changes what a person may see: the role, the permissions (masking: researchers and
     external viewers never get an unmasked answer), Peace of mind, and the full address with its query (demo=1).
     Answers that differ per person (Findings, the advisor's dashboard, notifications) are never cached here.
-Only answers with status 200 are kept; at most MAX_ENTRIES (the oldest go first).
+Only answers with status 200 are kept; at most MAX_ENTRIES (the oldest go first): a "being worked out" answer (202 or
+503, being_worked.py) never is.
 """
 import functools
 import json
@@ -24,9 +25,13 @@ import threading
 import time
 from collections import OrderedDict
 
+import being_worked
+import index_refresh
+
 MAX_ENTRIES = 200
 TTL_MAX = 3600
-# the longest a request waits for another one computing the same answer; then it works the answer out itself
+# the longest a request waits for another one computing the same answer; then it works the answer out itself (in the
+# running service: 2 s for a page that polls, else being_worked.bound_s(), then "being worked out"; svcwarm4)
 WAIT_S = 120
 # the time chosen on Settings → Task monitor (data/performance.json) takes precedence over .env; read when it changes
 OVERRIDE = {"path": None, "mtime": None, "ttl": None}
@@ -159,7 +164,13 @@ class ResponseCache:
                 else:
                     # nothing usable yet: wait for the one computing it, but never for good (audit 2026-11-27: a hung
                     # computation held every later request of the key): after WAIT_S it is worked out here
-                    held = klock.acquire(timeout=WAIT_S)
+                    # svcwarm4: in the running service a request waits 2 s (a page that polls) or BOUND_S (90 s) at most,
+                    # then "being worked out" (being_worked.py), never a second count of its own (live 2026-12-10: a
+                    # second /api/intel/summary waited 120 s here, then counted again: 169.9 s, past Caddy's 120 s)
+                    serving = index_refresh.SERVING and being_worked.person_waits()
+                    held = klock.acquire(timeout=min(WAIT_S, being_worked.wait_s()) if serving else WAIT_S)
+                    if not held and serving:
+                        raise being_worked.Working("The answer is being worked out")
                     if held:
                         e2, gen2 = self._get(key)
                         if e2 and e2[1] == gen2 and time.time() - e2[0] < limit:
@@ -216,6 +227,7 @@ def install(app, endpoints, live=None, data_dir=None, days_key=None):
     data_dir: where the time chosen in Settings is kept (performance.json). days_key(): the copies of the days in
     memory (warmup.days_key), part of every key."""
     from flask import request
+    being_worked.install(app)                    # "being worked out" answers, for every route (svcwarm4)
     if data_dir:
         OVERRIDE["path"] = os.path.join(data_dir, "performance.json")
     rc = ResponseCache()

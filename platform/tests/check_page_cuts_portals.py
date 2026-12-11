@@ -115,7 +115,7 @@ if o:
 # ---------------------------------------------------------------- combos.js
 SRC = H.page_src("combos.js")
 print(f"== combos.js ({os.path.basename(H.page_path('combos.js'))})")
-defs = H.extract(SRC, ["el", "fmt", "chips", "drawEntry", "figures", "drawGrid", "drawGeo"])
+defs = H.extract(SRC, ["el", "fmt", "chips", "notesBox", "drawEntry", "figures", "drawGrid", "drawGeo"])   # notesBox: combos.js:98 (lgsearch)
 nets = [{"label": f"Net {i}", "asn": 64500 + i, "devices": 50 - i, "records": 60 - i, "share": 0.01} for i in range(8)]
 s = {"devices": 300, "records": 900, "repeat": 1, "multi_day": 0, "networks": 23, "cities": 40, "peak_hour": None, "hours": [],
      "regions": [{"value": "R1", "label": "R1", "devices": 200, "share": 0.6667}], "country": "",
@@ -156,7 +156,7 @@ if o:
 # ---------------------------------------------------------------- findings.js
 SRC = H.page_src("findings.js")
 print(f"== findings.js ({os.path.basename(H.page_path('findings.js'))})")
-defs = H.extract(SRC, ["el", "bars", "reviewPanel"])
+defs = H.extract(SRC, ["el", "bars", "kindWord", "reviewPanel"])   # kindWord: findings.js:251, used by reviewPanel
 reg = [{"label": f"Region {i}", "devices": 20 - i} for i in range(8)]
 f = {"review": {"source": "LG-C-00000001", "drill": {"devices": 120, "records": 300, "networks": 23, "top_networks": [{"label": f"N{i}", "devices": 9 - i} for i in range(8)],
                                                   "regions": reg, "per_day": [], "totals": {"regions": 14}},

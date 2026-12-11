@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""Older days kept a few minutes for analyst codes (recent_days.py; 2026-11-18: the same older day was loaded three times
+"""Older days kept up to half an hour for analyst codes (recent_days.py; 2026-11-18: the same older day was loaded three times
 in 13 s for one analyst code's page and counts). Made-up days, no database:
 1. a day asked again while kept is not loaded again
 2. two requests for the same day at once load it once
@@ -9,6 +9,10 @@ in 13 s for one analyst code's page and counts). Made-up days, no database:
 4. after its time: loaded again
 5. at most ANALYST_DAY_KEEP days kept, the oldest dropped; 0 keeps none (as before)
 6. a day that could not be loaded is not kept (asked again later)
+7. keep 1: never two days in memory together
+8. the default (3): a code's day stays while a services day and another code's day are read; memory stays bounded
+9. the counts after a start (acode_warm.py) start only in the running service
+10. the default time (1800 s): two uses 10 minutes apart load the day once; after 30 minutes it is loaded again
 Run: .venv/bin/python tests/check_recent_days.py"""
 import os
 import sys
@@ -100,7 +104,29 @@ for i in range(5):
     r.get(("services", f"2026-11-0{i + 1}"), (1, 0), Held)
 ok("keep 1, five days read in turn: at most one day held at any moment", peak[0] == 1, f"at most {peak[0]} held")
 
-print("8. The counts after a start (acode_warm.py) start only in the running service")
+print("8. The default: both platforms and several codes keep each other loaded (2026-12-08)")
+os.environ.pop("ANALYST_DAY_KEEP", None)
+ok("the default keeps 3 days", RecentDays().keep == 3, RecentDays().keep)
+os.environ["ANALYST_DAY_KEEP"] = "99"
+ok("…ANALYST_DAY_KEEP above 7 is held at 7", RecentDays().keep == 7, RecentDays().keep)
+os.environ.pop("ANALYST_DAY_KEEP", None)
+# live, 2026-12-08 07:44-07:46: a code's Sinkhole day, then a services day and another code's day, then the code again
+r, ld = RecentDays(), Loader()
+r.get(("comms", "2026-12-02"), (1, 0), ld)
+r.get(("services", "2026-11-16"), (1, 0), ld)
+r.get(("comms", "2026-12-01"), (1, 0), ld)
+r.get(("comms", "2026-12-02"), (1, 0), ld)
+ok("a code's day stays while a services day and another code's day are read (was loaded again: 7.1 s)", ld.n == 3, f"{ld.n} loads")
+r.get(("services", "2026-12-02"), (1, 0), ld)
+ok("…the same date on the other platform is its own day", ld.n == 4, f"{ld.n} loads")
+held[0] = peak[0] = 0
+r = RecentDays()
+for i in range(9):
+    r.get(("comms" if i % 2 else "services", f"2026-11-0{i + 1}"), (1, 0), Held)
+ok("nine days of both platforms read in turn: at most 3 held at any moment (memory stays bounded)",
+   peak[0] <= 3 and len(r.days) <= 3, f"at most {peak[0]} held, {len(r.days)} kept")
+
+print("9. The counts after a start (acode_warm.py) start only in the running service")
 import acode_warm  # noqa: E402
 import index_refresh  # noqa: E402
 calls = []
@@ -118,6 +144,42 @@ try:
 finally:
     index_refresh.SERVING = was
     os.environ.pop("ANALYST_WARM_DELAY_S", None)
+
+print("10. The default time (1800 s): two uses 10 minutes apart load the day once (2026-12-08: 300 s was too short)")
+import recent_days  # noqa: E402
+was_time, was_env = recent_days.time, os.environ.pop("ANALYST_DAY_KEEP_S", None)
+clock = [1_000_000.0]
+
+
+class _Clock:
+    @staticmethod
+    def time():
+        return clock[0]
+
+
+recent_days.time = _Clock
+try:
+    r, ld = RecentDays(), Loader()
+    ok("the default is 1800 s", r.ttl == 1800, str(r.ttl))
+    r.get(("comms", "2026-12-02"), (1, 0), ld)
+    clock[0] += 600
+    r.get(("comms", "2026-12-02"), (1, 0), ld)
+    ok("two uses 10 minutes apart: the day loaded once", ld.n == 1, f"{ld.n} loads")
+    clock[0] += 1199
+    r.get(("comms", "2026-12-02"), (1, 0), ld)
+    ok("29 min 59 s after it was loaded: still kept", ld.n == 1, f"{ld.n} loads")
+    clock[0] += 2
+    r.get(("comms", "2026-12-02"), (1, 0), ld)
+    ok("past 30 minutes: loaded again", ld.n == 2, f"{ld.n} loads")
+    os.environ["ANALYST_DAY_KEEP_S"] = "300"
+    ok("still .env-tunable: ANALYST_DAY_KEEP_S=300 gives 300", RecentDays().ttl == 300)
+    os.environ["ANALYST_DAY_KEEP_S"] = "99999"
+    ok("out of range: held to 3600 at most", RecentDays().ttl <= 3600, str(RecentDays().ttl))
+finally:
+    recent_days.time = was_time
+    os.environ.pop("ANALYST_DAY_KEEP_S", None)
+    if was_env is not None:
+        os.environ["ANALYST_DAY_KEEP_S"] = was_env
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -4,7 +4,10 @@ Looking Glass is configured in two places:
 
 - **`.env`** in the platform folder: the database, tokens, security and advanced settings. It is created from
   `.env.example` by `deploy/install.sh`, must stay private (mode 600, never committed) and is read when the service
-  starts: run `deploy/reload.sh` after changing it.
+  starts: run `deploy/reload.sh` after changing it. Every setting of this `.env` takes its value from it however the
+  app is started (the service, or `python app.py` for development): no setting is read before `.env` is loaded. If
+  `GEO_CACHE_MAX`, `SETTLE_MAX_SECONDS`, `COUNT_EVERY_SECONDS` or `DAY_MAX_AGE_SECONDS` is not a whole number, the
+  service log names it and its default is used.
 - **The Settings page** (administrators): the country and the constituency. It is stored in `data/settings.json`
   and applies at once, without a restart. `COUNTRY`, `CONSTITUENT_ASNS` and `CONSTITUENT_CIDRS` in `.env` are only
   the starting values until Settings is saved.
@@ -17,6 +20,12 @@ Looking Glass is configured in two places:
   with the exact `.env` line to change on the server, so a stolen administrator session cannot weaken them.
   Passwords and tokens are never shown, only whether one is set. To undo a value kept on the page, use **Use the
   default** there, or delete `data/config.json` and restart.
+  When the values kept on that page are not in use, the page says so at the top ("Settings kept on this page are NOT
+  in use", with the reason) and the administrators' bell has an alert, "Settings kept on Configuration are NOT in
+  use". Either applying them failed when the service started (the journal has the error, `Settings → Configuration
+  NOT applied at start`), or `data/config.json` cannot be read, or values are kept there but the app was started
+  without the service's start file (`gunicorn.conf.py`). Until it is fixed, the service runs on `.env` and the
+  defaults. Fix the cause and restart.
 
 The database pipeline has its own `.env` in `../database` ([../../database/README.md](../database/README.md)).
 
@@ -104,6 +113,8 @@ of …"), then replays the whole day from 00:00 to 24:00. Details: [TECHNICAL_RE
 |---|---|---|
 | `COUNTRY` | `GH` | the country your CSIRT covers: ISO 3166-1 two-letter code of any country or territory in the world (`GH`, `KE`, `NG`, `BR`, `DE`, `IN`, `JM`...). Sets the regions map and labels of the services platform; a country without first-level regions in the open map data is drawn as one area |
 | `TIMEZONE` | the country's usual zone | the time zone times are also shown in (IANA name, one of the country's own or `UTC`: `Africa/Nairobi`, `Africa/Lagos`, `Africa/Kinshasa` or `Africa/Lubumbashi` for DR Congo, `America/Sao_Paulo`, `Europe/Berlin`...). Display only: days and stored times stay UTC, as Shadowserver's. Settings > Country changes it and takes precedence |
+| `OPS_START` | empty (off) | when your team starts work, `HH:MM` on the 24-hour clock in `TIMEZONE` (the installer asks it; Settings > Country > Start of work changes it and takes precedence). Yesterday's report day is ready one hour before, for every role at once (map replay from 00:00, Executive portal, analysts, the researchers' pattern pages), once every report received on each of the 7 days before is in and the pattern pages are built from those reports (a report with fewer records than usual does not hold it). Daylight saving is followed. Empty: each day starts replaying when its reports have arrived and `REPORT_SETTLE_SECONDS` have passed, as before |
+| `OPS_MISSING` | `wait` | with `OPS_START`, when yesterday's reports are not complete at the ready time: `wait` keeps the previous day until they are in, at most until the start of work itself, then changes day and says which are still missing; `switch` changes day on time and says which reports are still missing. Both tell the administrators' bell |
 | `CONSTITUENT_ASNS` | empty | AS numbers your CSIRT is responsible for, comma separated. Each is stored as the reports write it, without "AS" and without leading zeros ("AS064500" is kept as "64500"), so every spelling matches. Empty = the whole country. Every part of Looking Glass follows the constituency (both platforms, the Executive portal, findings and advisories, combinations, the research pages, every export and the quarterly reports); only the quarterly purge works on the whole database, since it clears old stored rows |
 | `CONSTITUENT_CIDRS` | empty | address ranges you are responsible for (for example a government network without its own AS number). On the Settings page these are the address blocks ticked under **Some address blocks** in the network list's Constituent column, plus the **Other address ranges** box; a network chosen as **The whole network** goes in `CONSTITUENT_ASNS`. An IPv4 address written as IPv6 (`::ffff:192.0.2.1`) matches as the IPv4 address it is |
 | `SETTINGS_TOKEN` | (removed) | no longer used: it never let a script in without a signed-in session. Settings are changed by an account with the Settings permission; an old line in `.env` does nothing and can be deleted |
@@ -116,9 +127,10 @@ of …"), then replays the whole day from 00:00 to 24:00. Details: [TECHNICAL_RE
 | `VIEWER_NETWORKS` | empty | addresses and ranges allowed in `private` mode, comma separated (`10.20.0.0/24, 192.168.1.40`). `internal` = every private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7): any computer on the internal network, never the internet. `any` or `*` = public. Never `0.0.0.0` (that is one address no computer has: nobody gets in) |
 | `ALLOWED_HOSTS` | empty | extra host names people type to reach it (the computer's own names and addresses are always allowed). `*` = any |
 | `MFA_REQUIRED` | `1` | authenticator code at every sign-in. `0` only in a closed lab |
-| `SIGNIN_CHECK` | (empty) | how sign-in and high-value actions are checked: `passkey` or `code`. Empty: Settings → General → Sign-in check decides (by default `passkey` only for `public` with Caddy in front for a domain). Set here, it wins over the page: `code` and `deploy/reload.sh` is the way back when nobody can register a passkey |
+| `SIGNIN_CHECK` | (empty) | how sign-in and high-value actions are checked: `passkey` or `code`. Empty: Security → Sign-in check decides (by default `passkey` only for `public` with Caddy in front for a domain). Set here, it wins over the page: `code` and `deploy/reload.sh` is the way back when nobody can register a passkey |
 | `REGISTRATION` | `1` | **Create an account** on the sign-in page (accounts wait for an administrator's approval; the administrators are told in the bell). `0` = only people an administrator invites (Admin → Users → Add a person): recommended, and the guided installer's default answer for new installations. An installation that has the setting keeps its value on an update. Open sign-up never tells a visitor that a name or e-mail address is taken: such a sign-up ends like any other, without an account, and the administrators are told in the bell. The first administrator always signs up with the setup code, whatever this says |
 | `INVITE_HOURS` | `72` | how long a sign-up link from Add a person works (1 to 720 hours); it works once either way |
+| `DELETED_EMAIL_KEEP_MONTHS` | `24` | how many months a deleted account's e-mail address is kept, only as a keyed hash, so a sign-up with it makes no account; expired ones are removed when the account list is written and after each quarterly purge |
 | `SESSION_IDLE_MINUTES` | `60` | a normal session ends after this many minutes without use |
 | `SESSION_MAX_HOURS` | `12` | and after this many hours in any case. "Stay signed in" sessions last up to 5 days (fixed) |
 | `DBSC` | `on` | device-bound sessions: `on` offers them to browsers that support them (Chrome on Windows with a TPM); `off` never does, and sessions already bound become ordinary ones at the next start. Other browsers are not affected either way. A device-bound session is served only with its fresh bound cookie, from the address it was bound at, on every page and API except the two device-binding routes and sign-out |
@@ -162,6 +174,40 @@ Counted every hour by its own service (`deploy/unusual_timer.sh install`; the gu
 | `UNUSUAL_MIN_HISTORY_DAYS` | `7` | a thread with fewer earlier days is not judged yet |
 | `UNUSUAL_MIN_LIFT` | `2.0` | two reports together: how many times more often than chance |
 | `UNUSUAL_MAX_SECONDS`, `UNUSUAL_MAX_DEVICES` | `1800`, `3000000` | limits for one count; a day cut short is counted again at the next run |
+
+## Organisational patterns
+
+Worked out by `hostpat_worker.py`, every hour by its own timer (once a day at 06:00 UTC before 2026-12-11; `sudo deploy/hostpat_timer.sh install`; by hand: `.venv/bin/python hostpat_worker.py`). Every cut-off is here and
+nowhere else.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HOSTPAT_SHARED_HOURS` | `12` | an address with an abnormal issue count is seen in at least this many hours of the day (1 to 24) |
+| `HOSTPAT_SHARED_PORT_SHARE` | `0.8` | ...with a different source port on at least this share of its events |
+| `HOSTPAT_SHARED_NAMES` | `5` | ...and at least this many infection names (it was 10); the row states the address's services issues and CVEs too |
+| `HOSTPAT_POSSIBLE_NAMES` | `3` | hours and ports with this many names up to one under the line above (3 to 4 names by default): "raised issue count" (a label; it stays a host) |
+| `HOSTPAT_SHARED_DAYS` | `3` | an address with all three signs on this many of the last 7 days is shared on the others too |
+| `HOSTPAT_SIMILAR` | `0.7` | how alike two sets must be to be grouped (the share of items they have in common) |
+| `HOSTPAT_FLOOR` | `5` | hosts a network needs in a pattern to be named and to get its own report; researchers see every smaller count as "fewer than 5" |
+| `HOSTPAT_QUIET_DAYS` | `7` | a finding not seen for this many days closes |
+| `HOSTPAT_KEEP_CLOSED_DAYS` | `31` | a closed finding (it holds the addresses it was made from) is removed this many days after it was last seen; 1 to 31, never longer than the retention purge keeps data (31 days) |
+| `HOSTPAT_KEEP_HOSTS_DAYS` | `31` | any finding, open or closed, keeps its host addresses this many days after it was made; then the analyst sees its count and "host list no longer kept" (an abnormal-issue-count or host finding is then known by a keyed hash, `data/hostpat/retention.key`, so the same address seen again continues it); 1 to 31, never longer |
+| `HOSTPAT_MAX_SECONDS` | `1800` | one run stops after this long; a day cut short is read again at the next run |
+| `HOSTPAT_ASKS_MIN_HOSTS` | `5` | Looking Glass asks: a pair of items needs this many hosts that carry both (2 to 1000) |
+| `HOSTPAT_ASKS_FDR` | `0.01` | ...the false-discovery rate of the day's test (Benjamini-Hochberg; 0.0001 to 0.2) |
+| `HOSTPAT_ASKS_LIFT` | `5` | ...and at least this many times the hosts chance would give (1 to 1000) |
+| `HOSTPAT_ASKS_Z` | `3.5` | an ask: this far above its usual, in robust standard deviations (1.4826 x the median absolute deviation; 1 to 20) |
+| `HOSTPAT_ASKS_POISSON` | `0.01` | a flat history (no spread): asked when today's count is this unlikely around its usual (0.0001 to 0.2) |
+| `HOSTPAT_ASKS_HISTORY_DAYS` | `28` | the days the usual is the median of (7 to 31) |
+| `HOSTPAT_ASKS_MIN_HISTORY` | `7` | days of history before a pair can be asked about (1 to 28) |
+| `HOSTPAT_POLL_PER_VIEWER` | `32` | the patterns page's answers kept for its "being worked out" polls, per person and question; the oldest finished one is dropped first and made again when asked (1 to 1000) |
+| `HOSTPAT_POLL_TOTAL` | `512` | ...and for all people together (1 to 100000) |
+| `HOSTPAT_ASKS_SHOWN` | `10` | asks shown before **Show the other** (1 to 100) |
+
+The data-scale alarms (`HOSTPAT_GUARD_*`) say when a day looks unlike the usual: addresses with an abnormal issue count over 1% of the
+addresses, none on a full day, distinct sets outside 300 to 3,000, under 90% of the hosts with several items in a
+pattern of 2 or more, patterns at 2 or more networks outside 15 to 150, or a move of more than half against the
+median of the last days.
 
 ## The database pipeline from the platform
 
@@ -238,6 +284,25 @@ database folder, on the pipeline's account). Public holidays are not counted. Th
 uses `EXCLUDE_COLLECTIONS` like the platforms, and finds the pipeline by `PIPELINE_DIR` like Settings → Workers.
 How it works and what to do when a report is NOT VALID: [OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
 
+## Day loads: the pages keep answering
+
+A day is loaded in the one service process that also answers the pages. These settings keep the pages answering
+while it loads (`loader_gate.py`): one heavy load at a time, few threads per load, and a turn for the pages every few
+rows. Measured on a test system while three days loaded: the slowest page answer went from 14.6 s to 0.25 s, and the
+loads finished sooner.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LOADER_POOL` | `2` | reports read at the same time while a day loads (1 to 16) |
+| `LOADER_GEO_POOL` | `2` | places looked up at the same time while a day loads (1 to 16) |
+| `LOADER_YIELD_ROWS` | `50` | rows a load reads before it lets a page answer; `0` = never |
+| `LOADER_GATE_WAIT_S` | `30` | seconds a load waits for the one before it, then runs anyway (1 to 100), so none waits behind several |
+| `LOADER_GC_GEN0`, `LOADER_GC_GEN1`, `LOADER_GC_GEN2` | `50000`, `20`, `100` | Python's memory clean-up thresholds (its own are 700, 10, 10; from Python 3.14 2000, 10, and the third is not used); after each load the days in memory are set aside, so a full clean-up no longer scans them |
+| `LOADER_START_S` | `600` | the first seconds after a start: while a day loads Python's clean-up waits (rows a load makes stay), and the days loaded in this time set the size the later clean-up compares against, so a start causes no full clean-up of its own |
+| `LG_WARM_QUIET_S` | `12` | after a start: the days in memory unchanged and no day load for this many seconds, and the start-up counts as done (the pages' first answers are then worked out ahead; 2 to 120) |
+| `LG_WARM_READY_MAX_S` | `300` | the longest that first warm-up waits for the quiet above (30 to 1800) |
+| `LG_WORK_BOUND_S` | `90` | a page that cannot be told "being worked out" waits for its answer at most this many seconds, then gets 503 "being worked out", well inside the web server's 120 s (5 to 110) |
+
 ## Executive portal: 7-day baseline
 
 The Executive page compares each figure with the 7 days before; a selection seen for the first time builds that
@@ -262,6 +327,7 @@ Set these to what your own audits and laws require; the defaults suit a yearly I
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `SIGNUP_CONFLICT_KEEP_DAYS` | `90` | how many days what was typed at a sign-up that made no account (full name, e-mail address, sign-in name) is kept in `data/signup_conflicts.json`, 7 to 400; also the period of the Audit portal's Sign-up conflicts tab. The auditor (Audit portal → Sign-up conflicts) and the administrators see it. Older entries are removed on every new one, once a day and after each quarterly purge, and those beyond the newest 200 on every new one, with the counts in the audit log (an entry with no usable time is kept); backups made earlier still hold them until those backups are removed. Shown in Settings → Configuration, read only |
 | `AUDIT_RETENTION_DAYS` | `400` | days archived audit entries are kept (compressed, `data/audit_archive/`) before they are deleted. The last link of each deleted archive is noted, so the integrity check still covers what is left |
 | `AUDIT_GAP_DAYS` | `30` | a removed archive followed by this many days without any entry is reported for the auditor (an archive removed and its note's dates faked to look old leaves such a jump; real use writes more often) |
 | `AUDIT_ROTATE_MB` | `5` | size at which `data/audit.log` is archived and a new file started; the tamper-evident chain goes on across files |
@@ -288,7 +354,7 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `REF_SECRET` | random at each start | secret for the short host references shown instead of addresses when masked. Set a long random value (`openssl rand -hex 32`) to keep references the same across restarts |
+| `REF_SECRET` | random at each start | secret for the short host references shown instead of addresses when masked. Set a long random value (`openssl rand -hex 32`) to keep references the same across restarts. Changing it renews every masked label, record reference and "Unlisted network" name; links and downloads from before no longer open. Audit entries written before the change keep their old host references and name fingerprints: keep the previous value, sealed, to match them ([Troubleshooting](TROUBLESHOOTING.md#host-labels-changed-after-an-update-or-restart)) |
 | `DAY_RELOAD_SECONDS` | `600` | how often a loaded day is checked against MongoDB; it is kept, with every answer worked out from it, while the database holds the same rows |
 | `DAY_MAX_AGE_SECONDS` | `3600` | a loaded day is read again in full at least this often, even with the same rows. A day without events (its report not in yet) is checked every minute and loaded as soon as MongoDB holds rows for it; while the counts stay the same it is not loaded again |
 | `SETTLE_MAX_SECONDS` | `120` | new rows are loaded once their counts stop changing (two checks in a row), or at least this often while a pipeline run keeps adding them; only the reports that changed are read again |
@@ -298,8 +364,8 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 | `HEAVY_PER_USER` | `3` | heavy views (statistics, map, analysis, drill-down lists, regions, reports) one person may have worked on at once; more wait their turn. `0`: no limit |
 | `HEAVY_PER_MINUTE` | `240` | heavy views one person may ask for in a minute; more get 429 with Retry-After. `0`: no limit |
 | `HEAVY_WAIT_S` | `20` | how long a heavy view waits for its turn before 429 |
-| `ANALYST_DAY_KEEP` | `1` | older days (not among the days in memory) kept for analyst codes, so a code's page, its records and its device counts share one load from the database instead of loading the day again each time. Each kept day costs about as much memory as a day in memory; `0` keeps none (every request loads the day again). A kept day is dropped as soon as the constituency or the stored data change, and a code spanning many days is still read one day at a time |
-| `ANALYST_DAY_KEEP_S` | `300` | seconds such a day is kept (30 to 3600) |
+| `ANALYST_DAY_KEEP` | `3` | older days (not among the days in memory) kept for analyst codes, so a code's page, its records and its device counts share one load from the database instead of loading the day again each time. Both platforms and every code share these days. Each kept day costs about as much memory as a day in memory: about 4.3 KB per Sinkhole record and 3.2 KB per services record, so about 215 MB for a 50,000-record day and about 650 MB for three. On a small server (6 GB) set `1`; `0` keeps none (every request loads the day again). A kept day is dropped as soon as the constituency or the stored data change, and a code spanning many days is still read one day at a time |
+| `ANALYST_DAY_KEEP_S` | `1800` | seconds such a day is kept (30 to 3600). Memory stays bounded by `ANALYST_DAY_KEEP` (the number of days kept), not by this time; a longer time only means a code opened again within half an hour does not load its days again |
 | `NAME_LEVELS_DELAY_S` | `120` | seconds after a start before every report's records are read once (only their infection, issues, tags and severity, in batches with pauses) to learn each name's criticality for the PDFs' References section and every name for the severity map; it runs once per installation (`data/name_levels.done` marks it done), the day loads keep it current after that; `0` = never |
 | `ANALYST_WARM_DELAY_S` | `30` | seconds after a start before the device counts of every open finding's analyst code are worked out in the background (both viewer levels, kept apart), so the Findings page does not wait for them; `0` = never ahead |
 | `BEACON_KEEP_MAX` | `200000` | decoded beacon answers (format, operator, version, OS family only) kept in `data/beacon_summaries.json` so a restart does not decode the day's request lines again; about 220 bytes each in memory. Past it the answers asked for longest ago are let go (decoded again when their request line turns up). Raise it for a country with many check-ins a day |
@@ -316,6 +382,7 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 | `BEACON_DECODE_INDEX_BUDGET` | `30` | seconds of decoding one count of the day's request lines may spend (Intel gathered, the beacon labels; 1 to 300) |
 | `LOOKUP_JOBS_PER_USER`, `LOOKUP_JOBS_TOTAL` | `20`, `500` | look-up jobs kept in memory, per person and for everyone together; the oldest finished go first |
 | `CVE_CACHE_MAX_ENTRIES`, `CVE_CACHE_MAX_BYTES` | `50000`, `200000000` | the CVE cache (`data/cve_cache.json`): the most records per source, and its largest size in bytes; the oldest go first |
+| `COMMENT_STRIP_CACHE_FILES`, `COMMENT_STRIP_CACHE_MB` | `2000`, `64` | the JavaScript and CSS files kept in memory without their comments (as they are served): the most files, and their largest size together in MB; the file used longest ago goes first and is stripped again when asked for. At least `1` each |
 | `QUARTERLY_PDF_MAX_PAGES` | `600` | the most pages one quarterly PDF may have; a report that would need more is not made and says so |
 | `EXEC_BASELINE_MAX` | `5000` | the most day summaries the Executive portal's baselines keep (in `data/mgmt_baseline.json`; the newest kept, none older than 30 days) |
 | `SPIKE_COMPLETE_SHARE` | `0.8` | a day still arriving is not compared for the spike notice while it holds fewer than this share of the reports the day before had |
@@ -330,7 +397,7 @@ The control checks give evidence, not a pass or fail: the conclusion is the audi
 `REPORT_SETTLE_SECONDS`, `MAX_EVENTS_PER_POLL`, `DAY_RELOAD_SECONDS`, `DAY_MAX_AGE_SECONDS`, `SETTLE_MAX_SECONDS`,
 `COUNT_EVERY_SECONDS`, `REGISTRY_REFRESH_SECONDS`, `BEACON_KEEP_MAX`, `ANALYST_DAY_KEEP`, `ANALYST_DAY_KEEP_S`,
 `NAME_LEVELS_DELAY_S`, `ANALYST_WARM_DELAY_S`, `MGMT_PAST_RECORDS`, `EXEC_BASELINE_WORKERS`, `EXEC_BASELINE_QUEUE`,
-`HEAVY_*`, `SLOW_REQUEST_S`, `FINDING_ACT_DAYS`, `FINDING_GRACE_DAYS`, `SPIKE_RATIO`, `SPIKE_MIN_EVENTS`,
+`LOADER_*`, `HEAVY_*`, `SLOW_REQUEST_S`, `FINDING_ACT_DAYS`, `FINDING_GRACE_DAYS`, `SPIKE_RATIO`, `SPIKE_MIN_EVENTS`,
 `SPIKE_CACHE_SECONDS` and `PIPELINE_STALE_HOURS` (the page allows at least 1 for the `HEAVY_*` limits: "no limit" is
 set in `.env` only). `HSTS_*`, `FALLBACK_SCAN` and `LG_PORT` are shown there with the `.env` line to change. Every other
 setting in this table is set in `.env` only.

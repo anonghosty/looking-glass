@@ -137,9 +137,17 @@ def install(app, core):
         import signup_conflicts_admin
         out["signup_conflicts"] = signup_conflicts_admin.install(app, {"has_perm": A["has_perm"], "users": A["users"]})
 
+    # Audit portal -> Sign-up conflicts: the auditor's read-only view from the audit log, 90 days (signup_conflicts_audit.py,
+    # the lead's queue item 2, 2026-12-08)
+    if all(k in A for k in ("has_perm", "users", "audit")):
+        import signup_conflicts_audit
+        from people import People as _PeopleSCA
+        out["signup_conflicts_audit"] = signup_conflicts_audit.install(app, {"has_perm": A["has_perm"], "audit": A["audit"],
+                                                                             "people": _PeopleSCA(A["users"])})
+
     # what someone not signed in can learn about the server: as little as possible (neutral.py, anti-fingerprinting):
     # plain status lines and error pages, neutral file tags, a short policy before sign-in, /healthz for this computer
-    # only, the sign-in pages' logo as an administrator chooses it (the organisation's by default)
+    # only, no logo and no tab icon before sign-in
     if all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):
         import neutral
         from organisation import Organisation
@@ -147,6 +155,15 @@ def install(app, core):
         out["neutral"] = neutral.install(app, {"base_dir": base, "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
                                                "fresh": A["fresh"], "audit": A["audit"],
                                                "org": Organisation(os.path.join(base, "data", "organisation.json"))})
+        # the sign-in page name (signin_name.py, 2026-12-08): the one name the sign-in pages show, chosen by an
+        # administrator in Settings, apart from the organisation's name; none by default
+        import signin_name
+        out["signin_name"] = signin_name.install(app, {"base_dir": base, "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
+                                                       "fresh": A["fresh"], "audit": A["audit"]})
+        # the sign-in pages' styles, scripts and globe in the page, built for this installation (signin_assets.py,
+        # anti-fingerprinting A, 2026-12-08): nothing under /static/ answers before sign-in
+        import signin_assets
+        out["signin_assets"] = signin_assets.install(app, {"base_dir": base})
 
     # the guided tour's memory per person: which pages' tours were seen or skipped (tour_prefs.py, tour.js; 2026-11-20)
     if "csrf_ok" in A:
@@ -203,7 +220,7 @@ def install(app, core):
                                                              "logger": core.get("app_logger")})
 
     # the daily code check (code_integrity.py, r91): the installed code files against the release's fingerprints; each
-    # finding audited once, the administrators' bell, Settings → Code check (keep it, or move it to quarantine)
+    # finding audited once, the administrators' bell, Security → Code check (keep it, or move it to quarantine)
     if all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):
         import code_integrity
         from flask import request as _rq2
@@ -214,6 +231,12 @@ def install(app, core):
             **({"users": A["users"], "throttle": A["throttle"],
                 "client": lambda: (_rq2.remote_addr or "", _rq2.headers.get("User-Agent", ""))}
                if all(k in A for k in ("users", "throttle")) else {})})
+
+    # the Security page (security_page.py; item 8 phase 1, 2026-12-08): the sign-in check, the sign-in page name, the
+    # password policy, the code check and the service files, moved from Settings → General; permission 'settings'
+    if "has_perm" in A:
+        import security_page
+        out["security_page"] = security_page.install(app, {"has_perm": A["has_perm"]})
 
     # the systemd unit files against this release's (unit_check.py, deploy/service_unit.py check --all): Settings →
     # Service files and the administrators' bell (system_alerts.py) name an out-of-date unit and the one command
@@ -319,6 +342,97 @@ def install(app, core):
             "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
             "audit": A["audit"], "db": core.get("db"), "settings": st, "svc_label": _svc_label, "network": _network,
             "people_name": _People2(A["users"]).full_name if "users" in A else None})
+
+    # organisational patterns (hostpat.py, hostpat_detect.py; the maintainer, 2026-12-08): what hostpat_worker.py found,
+    # read only: analysts and administrators in full, researchers counts only (floor of 5), every other role refused
+    if "has_perm" in A:
+        import hostpat
+        import report_day as _report_day
+        _asns_hp = core.get("asns")
+        # the pattern pages follow the platform's one report day (hostpat_detect.upto_report_day; 2026-12-11)
+        _rd_iso = lambda: _report_day.report_date(core.get("replay_now"))  # noqa: E731
+        out["hostpat"] = hostpat.install(app, {
+            "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "audit": A.get("audit"),
+            "network": (lambda asn: _asns_hp.company(asn, False)) if _asns_hp is not None else None,
+            "report_day": _rd_iso})
+        # P2 (hostpat_more.py): the analysts' host table of a pattern, Looking Glass asks, the "Abnormal issue count" label
+        import host_table as _ht
+        import hostpat_more
+        from datetime import datetime as _dt_hp
+        _comms_days, _svc_days = core["store"], core["svc"]["store"]
+
+        def _in_memory(day):
+            """A report day's events already in memory (both platforms), never loaded here."""
+            try:
+                start = _dt_hp.fromisoformat(day + "T00:00:00+00:00")
+            except ValueError:
+                return []
+            out_ = []
+            for st_, fields in ((_comms_days, _ht.COMMS), (_svc_days, _ht.SERVICES)):
+                d = st_.days.get(start)
+                if d is not None:
+                    out_.append((d.events, fields))
+            return out_
+        out["hostpat_more"] = hostpat_more.install(app, {
+            "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "audit": A.get("audit"),
+            "network": (lambda asn: _asns_hp.company(asn, False)) if _asns_hp is not None else None,
+            "in_memory": _in_memory, "report_day": _rd_iso,
+            # the pattern panel on a finding made from a pattern (who sees the finding: the findings' own rule), and
+            # which pattern an analyst code was made from (acodes' api.pattern_of); "Make analyst code" and the pattern
+            # advisory's sentence are hooks hostpat_more sets on acodes and advisory (no new route for them)
+            "findings": core.get("findings"), "acodes": core.get("acodes")})
+        # lgolink2 (hostpat_intel.py): one issue of a pattern in the Intel gathered window, counted over the pattern's
+        # hosts from the Intel gathered index in memory (read only); and the LG-O code accepted on a note (notes.py)
+        # lgolink3d (mock wiring): an analyst's pattern in the analysis window, its host table from the same events
+        # in memory; readable report titles from the services knowledge base (title_of), comms labels from the registry
+        import hostpat_table
+        import report_downloads as _rd       # the figure reports' own PDF / CSV helpers (set up by app.py at start)
+        out["hostpat_table"] = hostpat_table.install(app, {
+            "has_perm": A["has_perm"], "days": out["hostpat"]["days"], "in_memory": _in_memory,
+            "network": (lambda asn: _asns_hp.company(asn, False)) if _asns_hp is not None else None,
+            # a services report's readable title: app.py's SVC_KB (core has no services_kb key; the app module as the
+            # report helpers reach it, report_downloads._A, looked up when a table is drawn)
+            "title_of": lambda n: ((getattr(getattr(_rd, "_A", None), "SVC_KB", None) or {}).get("title_of") or (lambda x: x))(n),
+            # a communications record's report as people read it (the registry's label, as combos.py's ctx["labels"])
+            "source_label": lambda s: ({x["name"]: x["label"] for x in (core["registry"].get() or [])}).get(s, s),
+            "is_demo": A.get("is_demo"),
+            "enrich_names": lambda ordered: _rd._enrich_names(ordered),
+            "pdf_rows": lambda cols, rows, enr: _rd._pdf_rows(cols, rows, enr),
+            "report_response": lambda pdf, base, cols, prow: _rd._report_response(pdf, base, cols, prow),
+            "file_base": lambda parts: _rd._file_base(parts),
+            "signed_by": lambda u: _rd._people.signed_by(u),
+            "scope_text": lambda: _rd._A._scope_text()})
+        import hostpat_intel
+        out["hostpat_intel"] = hostpat_intel.install(app, {
+            "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"],
+            "days": out["hostpat"]["days"]})
+        # lgsearch (combos_pattern.py): a pattern code searched on the Combinations page. The kept days and the code's
+        # resolution (hostpat_table.find; 3c's kept() at the rebase); a day not kept is worked out again from its stored
+        # records with the worker's own code (hostpat_read.read_day, which the worker imports; hostpat_detect.analyse),
+        # read only. Never the worker modules themselves: their writes stay out of the service (check_code_readonly)
+        import combos_pattern
+
+        def _rebuild(day, signs_hist):
+            import time as _time
+            import hostpat_detect as _hp
+            import hostpat_read as _hr
+            db_ = core.get("db")
+            if db_ is None:
+                return None
+            try:
+                cols = _hr.collections(db_)
+                cfg = _hp.config()
+                d, partial = _hr.read_day(db_, cols, day, st, _time.time() + _hp._env_num("HOSTPAT_MAX_SECONDS", 1800, 60, 6 * 3600, int))
+                res = _hp.analyse(d, signs_hist, cfg)
+                res["partial"] = partial
+                return res
+            except Exception:                              # noqa: BLE001  (that day "could not be read", in words)
+                if core.get("app_logger"):
+                    core["app_logger"].exception("pattern search: a day could not be worked out again")
+                return None
+        # hostpat_table comes with lgolink3d: without it a pattern code is "not known" (the 404 in words), never a crash
+        combos_pattern.HOOKS.update(days=out["hostpat"]["days"], find=(out.get("hostpat_table") or {}).get("find"),
+                                    rebuild=_rebuild)
 
     # the analyst codes' device counts worked out ahead after a start, so the Findings page does not wait for them
     # (acode_warm.py; only in the running service)

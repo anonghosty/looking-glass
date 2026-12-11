@@ -339,7 +339,9 @@ if o:
 
 # 10-5: lg-select.js, Enter in the search
 src = page("lg-select.js")
-defs = H.extract(src, ["el", "open", "label", "sync", "close", "choose", "openList"])
+# calm + fadeOut: since n20c close() fades the list out and removes it on animationend or a 200 ms timer (lg-select.js);
+# the stand-in has real timers, so the run below sees the list leave. Its look in a real browser: check_menu_motion_browser
+defs = H.extract(src, ["el", "open", "label", "sync", "calm", "fadeOut", "close", "choose", "openList"])
 js = defs + r"""
 const pickWith = (opts, q) => {
   const sel = document.createElement("select"); sel.options = opts.map(([v, t]) => new Option(t, v)); sel.value = "";
@@ -350,12 +352,17 @@ const pickWith = (opts, q) => {
   close(false); return sel.value;
 };
 const C = [["NE", "Niger"], ["NG", "Nigeria"], ["ML", "Mali"], ["GH", "Ghana"], ["KE", "Kenya"], ["SN", "Senegal"], ["TG", "Togo"], ["BJ", "Benin"], ["CI", "Ivory Coast"]];
-console.log(JSON.stringify({ plain: pickWith(C, "niger"), empty: pickWith([["", "Any country"], ...C], "niger") }));
+const R = { plain: pickWith(C, "niger"), empty: pickWith([["", "Any country"], ...C], "niger") };
+const pops = () => document.body.querySelectorAll(".lgs-pop");
+R.closing = pops().length; R.inert = pops().every((p) => p.inert === true && p.classList.contains("lgs-closing"));
+setTimeout(() => { R.left = pops().length; console.log(JSON.stringify(R)); }, 300);
 """
 o = run("lg-select.js", js)
 if o:
     ok("10-5 run: 'niger' + Enter in a list without an empty option picks Niger", o["plain"] == "NE", o)
     ok("10-5 run: ...and with one, still Niger", o["empty"] == "NE", o)
+    ok("10-5 run: a closed list fades out (inert, lgs-closing) and is gone after its 200 ms timer",
+       o.get("closing", 0) >= 1 and o.get("inert") is True and o.get("left") == 0, o)
 
 # 10-8: config-page.js, "Use the default"
 src = page("config-page.js")

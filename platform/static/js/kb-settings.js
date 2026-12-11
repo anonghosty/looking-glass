@@ -401,7 +401,7 @@
   $("kbRefAdd").addEventListener("click", () => refRow(""));
   $("kbClose").addEventListener("click", () => show(false));
   $("kbBack").addEventListener("click", () => show(false));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("kbModal").hidden) show(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("kbModal").hidden) { e.preventDefault(); show(false); } });
   $("kbForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const body = { section, name: $("kbName").value.trim(), malpedia: section === "issues" ? "" : $("kbMp").value.trim(), title: $("kbTitleIn").value.trim(), type: $("kbType").value.trim(),

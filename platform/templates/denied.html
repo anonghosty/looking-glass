@@ -2,6 +2,8 @@
    SPDX-FileCopyrightText: the Looking Glass contributors -#}
 {% extends "auth_base.html" %}
 {% block title %}Not allowed{% endblock %}
+{#- not a sign-in step: the globe and the card's turn only, as before row 27d -#}
+{% block page_js %}{{ signin_js("lg-select", "auth-bg", "auth-turn") }}{% endblock %}
 {% block card %}
 <div class="auth-card">
   <img class="auth-logo" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="52" height="52">

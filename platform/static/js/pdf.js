@@ -46,7 +46,7 @@
     // 2026-11-19: "I should be able to close it even when it's loading so it stops searching"
     const hide = () => { box.hidden = true; back.hidden = true; if (win.onClose) win.onClose(); };
     close.addEventListener("click", hide); back.addEventListener("click", hide);
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.hidden) hide(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !box.hidden) { e.preventDefault(); hide(); } });
     win = { box, back, title, intro, fill, bar, sDone, sTotal, sFail, sTime, now, log, msg, onClose: null, show() { box.hidden = false; back.hidden = false; close.focus(); } };
     return win;
   }

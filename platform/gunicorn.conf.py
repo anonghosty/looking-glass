@@ -14,14 +14,24 @@ import os
 _d = os.path.dirname(os.path.abspath(__file__))
 
 # Settings → Configuration (config_page.py): .env, then the values kept on that page, before the app is loaded, so every
-# module reads them (a value kept there takes precedence over .env). A problem here never stops the service.
+# module reads them (a value kept there takes precedence over .env). A problem here never stops the service: it is
+# logged as an error (the service's journal) and said on Settings → Configuration and in the administrators' bell;
+# .env is still read by app.py and every setting is read at first use, so only the values kept on that page are missing
+# until the cause is fixed and the service restarted (tracking row 20).
 try:
     import sys as _sys
     _sys.path.insert(0, _d)
     import config_page as _config_page
     _config_page.apply(_d)
 except Exception as _e:                  # noqa: BLE001
-    print(f"Settings → Configuration not applied: {_e}")
+    import logging as _logging
+    _logging.getLogger("looking-glass").error(
+        "ERROR: Settings → Configuration NOT applied at start (%s: %s). The service runs on .env and the defaults; the "
+        "values kept on that page (data/config.json) are NOT in use. Fix the cause and restart (docs/CONFIGURATION.md).",
+        type(_e).__name__, _e)
+    # for the Configuration page and the administrators' bell (config_page.apply_problem): the kind of error only; its
+    # words, which could quote a file or a value, stay in the journal
+    os.environ["LG_CONFIG_APPLY_ERROR"] = f"{type(_e).__name__}; the cause is in the service log"
 _cert, _key = os.path.join(_d, "data", "tls", "cert.pem"), os.path.join(_d, "data", "tls", "key.pem")
 if os.path.exists(_cert) and os.path.exists(_key):
     certfile, keyfile = _cert, _key       # Python's defaults: TLS 1.2+ only

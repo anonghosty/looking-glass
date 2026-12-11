@@ -4,11 +4,14 @@
 """The release's software bill of materials (r91): looking-glass-sbom.spdx.json, made by tools/make_sbom.py from the lock
 files, is exact and valid. Regenerated from the locks and compared with the shipped file (in a release, or in the folder
 given as the first argument); every locked library is in it with its exact version, its purl and all its sha256 values,
-and nothing else is; every part's requirements.txt library is marked direct; every pinned GitHub Action is listed; the
+and nothing else is; every part's requirements.txt library is marked direct; every pinned GitHub Action is listed; every
+file the platform ships from elsewhere (make_sbom.BUNDLED, the typefaces) is listed with its source, licence and the
+sha256 of the shipped file, and no other file is; the
 SPDX 2.3 shape holds (required fields, unique identifiers, relationships that point at existing elements); two runs give
 the same file; and the checks below catch a tampered SBOM. Reads files only: no database, no network.
 Run: .venv/bin/python tests/check_sbom.py [RELEASE_FOLDER]"""
 import copy
+import hashlib
 import json
 import os
 import re
@@ -161,6 +164,40 @@ def action_problems(doc, inp):
     return bad
 
 
+def bundled_problems(doc, inp):
+    """Every BUNDLED file once, contained by the platform, with its version, licence and the sha256 of the file as it is
+    on disk (read here, not taken from make_sbom); no other FILE package."""
+    bad = []
+    files = {p["SPDXID"]: p for p in doc["packages"] if p.get("primaryPackagePurpose") == "FILE"}
+    held = {r["relatedSpdxElement"] for r in doc["relationships"]
+            if r["spdxElementId"] == "SPDXRef-Component-platform" and r["relationshipType"] == "CONTAINS"}
+    seen = set()
+    for b in make_sbom.BUNDLED:
+        path = os.path.join(inp["platform"], b["file"])
+        real = hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else None
+        if real is None:
+            bad.append(f"{b['file']} is not shipped")
+        hit = [p for p in files.values() if p["name"] == b["name"]]
+        if len(hit) != 1:
+            bad.append(f"{b['name']}: {len(hit)} entries in the SBOM")
+            continue
+        p = hit[0]
+        seen.add(p["SPDXID"])
+        if p.get("versionInfo") != b["version"]:
+            bad.append(f"{b['name']}: version {p.get('versionInfo')}")
+        if p.get("licenseDeclared") != b["license"]:
+            bad.append(f"{b['name']}: licence {p.get('licenseDeclared')}")
+        if [x["checksumValue"] for x in p.get("checksums", [])] != [real]:
+            bad.append(f"{b['name']}: the checksum is not the sha256 of {b['file']}")
+        if not p.get("downloadLocation", "").startswith("https://"):
+            bad.append(f"{b['name']}: no source URL")
+        if p["SPDXID"] not in held:
+            bad.append(f"{b['name']}: the platform does not contain it")
+    for sid in sorted(set(files) - seen):
+        bad.append(f"{sid} is a file in the SBOM that BUNDLED does not hold")
+    return bad
+
+
 # ---- where: a release (the GitHub repository: platform/ beside database/ and docs/), a release folder given as the
 #      argument, or the maintainer's folders (then the pipeline is $LG_PIPELINE_DIR or ../shadowserver)
 top = os.path.dirname(HERE)
@@ -195,6 +232,9 @@ probs = coverage_problems(doc, inp)
 ok("every locked library with its exact version, purl and all its sha256 values; nothing unlocked; direct marked", not probs, "; ".join(probs[:5]))
 probs = action_problems(doc, inp)
 ok("every pinned GitHub Action is listed with its commit", not probs, "; ".join(probs[:5]))
+probs = bundled_problems(doc, inp)
+ok(f"the {len(make_sbom.BUNDLED)} shipped files from elsewhere (two typefaces, OFL-1.1; the QR code library, MIT): source, "
+   "licence and the sha256 of the shipped file; no other file", len(make_sbom.BUNDLED) == 3 and not probs, "; ".join(probs[:5]))
 proj = [p for p in doc["packages"] if p["SPDXID"] == "SPDXRef-Package-looking-glass"]
 ok("the project is described, AGPL-3.0-only", bool(proj) and proj[0]["licenseDeclared"] == "AGPL-3.0-only"
    and doc["documentDescribes"] == ["SPDXRef-Package-looking-glass"])
@@ -207,7 +247,7 @@ for c in make_sbom.COMPONENTS:
 
 # ---- the checks catch a tampered SBOM (each one must fail on its own fault)
 t = copy.deepcopy(doc)
-lib = next(p for p in t["packages"] if p.get("checksums"))
+lib = next(p for p in t["packages"] if p.get("checksums") and p["primaryPackagePurpose"] == "LIBRARY")
 lib["checksums"].pop()
 ok("a missing sha256 value is caught", bool(coverage_problems(t, inp)))
 t = copy.deepcopy(doc)
@@ -230,6 +270,25 @@ ok("a duplicate SPDXID is caught", bool(shape_problems(t)))
 t = copy.deepcopy(doc)
 t["packages"] = [p for p in t["packages"] if not p["SPDXID"].startswith("SPDXRef-Action-")]
 ok("a missing GitHub Action is caught", bool(action_problems(t, inp)))
+t = copy.deepcopy(doc)
+next(p for p in t["packages"] if p["primaryPackagePurpose"] == "FILE")["checksums"][0]["checksumValue"] = "0" * 64
+ok("a typeface with a wrong sha256 is caught", bool(bundled_problems(t, inp)))
+t = copy.deepcopy(doc)
+t["packages"] = [p for p in t["packages"] if p["primaryPackagePurpose"] != "FILE"]
+ok("a missing typeface is caught", bool(bundled_problems(t, inp)))
+t = copy.deepcopy(doc)
+t["packages"].append(dict(next(p for p in t["packages"] if p["primaryPackagePurpose"] == "FILE"),
+                          SPDXID="SPDXRef-File-platform-evil-1.0", name="evil"))
+ok("a file BUNDLED does not hold is caught", bool(bundled_problems(t, inp)))
+saved = make_sbom.BUNDLED
+make_sbom.BUNDLED = (dict(saved[0], sha256="0" * 64),) + tuple(saved[1:])
+try:
+    make_sbom.build(inp)
+    refused = False
+except ValueError:
+    refused = True
+make_sbom.BUNDLED = saved
+ok("the build stops when a shipped typeface is not the file BUNDLED names", refused)
 
 # ---- the shipped file (a release, or the folder given): exactly what the locks give
 shipped = os.path.join(inp["root"], make_sbom.FILE_NAME) if inp["layout"] == "release" else None

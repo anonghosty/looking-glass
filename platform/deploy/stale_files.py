@@ -862,7 +862,7 @@ def lists_match(folder):
     return "", listed
 
 
-def start_refusals(folder, part, incoming=None):
+def start_refusals(folder, part, incoming=None, held=None, need_log=False):
     """The start check (verify_install.py --links-only) and the update's and installer's preflight: (refuse, compiled,
     others, note).
     refuse: [(rel, why)] of the top-level entries Python would import before any daily check runs, which the release
@@ -873,7 +873,11 @@ def start_refusals(folder, part, incoming=None):
     preflight before anything changes), else this folder's own lists, and only when lists_match() says they describe
     the code here. Otherwise NOTHING is refused (a release never refuses its own modules): what would be refused is
     returned in others with its reason, and note says why nothing was refused.
-    compiled: compiled_files(). others: [entry] named at the start, not refused."""
+    compiled: compiled_files(). others: [entry] named at the start, not refused.
+    held (a list, optional): filled with the entries left out because they are landed for the next release (ADDED with
+    the SHA-256 they have now: landed_entries(), landed_now()).
+    need_log: True outside the services (verify_install.py by hand, the land guard): the landing log must name a file
+    for it to be held. On a landing server (landing_server()) the lists' mismatch does not stop the refusal (above)."""
     folder = os.path.abspath(folder)
     note = ""
     if incoming is not None:
@@ -915,6 +919,26 @@ def start_refusals(folder, part, incoming=None):
     # Python directly inside a data folder at the top, and a module-named file in a folder whose scripts run with it
     # first on the import path (nested_code): refused the same way, by their own names
     refuse += nested_code(folder, part, listed)
+    # listfix (2026-12-10, the lead's option B): a file landed on this server for the next release, listed in
+    # live_edits/ADDED with the SHA-256 it has NOW (landed_entries / landed_now, the one reader the daily code check uses
+    # too), is neither refused nor HIGH: it goes to `held` (the caller names it in one low line). A file changed since
+    # it landed, a folder, or a file not in ADDED stays as before. Never for an update's preflight (incoming): the new
+    # release's own lists decide there.
+    # need_log: outside the services the landing log must name the file too (landed_entries, decision (iii)).
+    if incoming is None and refuse:
+        entries = landed_entries(folder, part, need_log=need_log)
+        if entries:
+            mine = [(rel, why) for rel, why in refuse if landed_now(folder, rel, entries)]
+            refuse = [x for x in refuse if x not in mine]
+            if held is not None:
+                held += [rel for rel, _w in mine]
+    # R8 stays: lists absent, unreadable or not this code refuse nothing, because "an update that stops halfway must
+    # never leave an installation that won't start" (the lead, 2026-12-10). The one exception (the lead's decision (a),
+    # listfix): a server that lands edits (a trusted live_edits/ADDED beside it, landing_server(): the same owner and
+    # mode rule as the daily check), whose own lists are readable: there the lists differ on purpose (the edits landed
+    # for the next release), and an unlisted module that is not landed exactly as recorded is refused all the same.
+    if note and incoming is None and listed and landing_server(folder):
+        note = ""
     if note:                                   # lists absent, unreadable or not this code: report, refuse nothing
         others = [f"{rel} (HIGH: {why}; not refused: {note})" for rel, why in refuse] + others
         refuse = []
@@ -1075,7 +1099,7 @@ def writable_place(folder, real):
 
 def link_words(part, ln):
     """How one entry of checked_links() is named everywhere (the start's journal line, the audit log, the bell,
-    Settings -> Code check, verify_install.py)."""
+    Security -> Code check, verify_install.py)."""
     key = f"{part}/{ln['rel']}"
     if ln.get("special"):
         return f"a code folder may hold only files and folders: {key} is {ln['special']}"
@@ -1310,6 +1334,181 @@ def local_path_problem(folder, rel):
     if not os.path.realpath(os.path.join(folder, *parts)).startswith(inside):
         return "its real path leaves static/data"
     return ""
+
+
+ADDED_MAX = 64 * 1024     # live_edits/ADDED: a few hundred lines at most
+
+
+ADDED_SHA = re.compile(r"^sha256:([0-9a-f]{64})$")
+
+
+def _added_lines(path):
+    """(lines, stat) of live_edits/ADDED, or ([], None): [(key, sha256 or None)]. Opened without following a link;
+    only a regular file of at most ADDED_MAX bytes of UTF-8 text is read. A line is "<part>/<path>", optionally
+    followed by "sha256:<64 hex>" (any_land.sh writes it from the landed bytes); '#' starts a comment. A second word
+    that is not such a hash is not a hash: the key alone counts, with no hash."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return [], None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > ADDED_MAX:
+            return [], None
+        data = b""
+        while len(data) <= ADDED_MAX:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return [], None
+    finally:
+        os.close(fd)
+    if len(data) > ADDED_MAX:
+        return [], None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return [], None
+    out = []
+    for ln in text.splitlines():
+        words = ln.split("#", 1)[0].split()
+        if not words:
+            continue
+        m = ADDED_SHA.match(words[1]) if len(words) == 2 else None
+        out.append((words[0], m.group(1) if m else None))
+    return out, st
+
+
+def read_added(path):
+    """live_edits/ADDED beside the installation: the files added on this server for the next release, one
+    "<part>/<path>" per line (a "sha256:<hex>" after it is the landed hash, read_added_shas), '#' starts a comment. The
+    one reader, for deploy/quarantine_run.py (it never moves them) and code_integrity.py (Security -> Code check shows
+    them as kept until the next release; the service sees that one file read-only). Anything that cannot be read
+    (missing, a symbolic link, not a regular file, too large, unreadable) lists nothing: set()."""
+    return {k for k, _sha in _added_lines(path)[0]}
+
+
+def read_added_shas(path, owner_uid):
+    """{key: landed sha256} from live_edits/ADDED, for the lines that carry one, and only when the file can be
+    trusted (the architect, n15 B2): owned by owner_uid (the installation's own user, who lands the edits), writable
+    by no group or other account, a regular file within the reader's limits, not a link. Otherwise {}: every listed
+    file then counts as listed without a hash (it stays HIGH and in the alert)."""
+    lines, st = _added_lines(path)
+    if not _added_trusted(st, owner_uid):
+        return {}
+    return {k: sha for k, sha in lines if sha}
+
+
+def _added_trusted(st, owner_uid):
+    """The one trust rule for live_edits/ADDED (n15 B2): read (a regular file within the reader's limits, not a link:
+    _added_lines), owned by owner_uid, writable by no group or other account."""
+    return st is not None and st.st_uid == owner_uid and not st.st_mode & 0o022
+
+
+def added_path(folder):
+    """live_edits/ADDED beside the installation: <the folder that holds the platform's folder>/live_edits/ADDED (the
+    service binds that one file read-only; deploy/quarantine_run.py keep_list reads the same file)."""
+    return os.path.join(os.path.dirname(os.path.abspath(folder)), "live_edits", "ADDED")
+
+
+def landed_shas(folder):
+    """{"<part>/<path>": landed sha256}: THE one reader of live_edits/ADDED's hashes for the daily code check
+    (code_integrity.added_shas) and the start check (start_refusals, listfix 2026-12-10): read_added_shas() with the
+    owner of the platform's folder (the installation's own user, who lands the edits). {} when it cannot be read or
+    trusted (then nothing counts as landed)."""
+    folder = os.path.abspath(folder)
+    try:
+        uid = os.stat(folder).st_uid
+    except OSError:
+        return {}
+    return read_added_shas(added_path(folder), uid)
+
+
+LIVE_EDITS_NAME = "LIVE_EDITS.md"       # live_edits/LIVE_EDITS.md: the landing log, one "## <time>  <tag>: ..." per landing
+LIVE_EDITS_MAX = 16 * 1024 * 1024
+# the lines of a landing entry that name its files: the heading ("## <time>  <tag>: <files>", and older headings that
+# name the files after the time), and the Files / New files in ADDED / ADDED / ADDED keep list lines
+_LOG_LINE = re.compile(r"\A(?:##\s+\S+|Files:|New files in ADDED:|ADDED:|ADDED keep list:)\s*(.*)\Z")
+
+
+def landing_log(folder):
+    """The set of paths the landing log beside the installation names (live_edits/LIVE_EDITS.md: each entry's heading
+    and its "Files: ...", "New files in ADDED: ...", "ADDED: ..." and "ADDED keep list: ..." lines, the words of which
+    are paths relative to the platform's folder; a leading "platform/" is taken off). None when it cannot be read or trusted: missing, a link, not a regular file, larger than
+    LIVE_EDITS_MAX, owned by another account than the platform's folder, or writable by a group or other accounts.
+    Readable OUTSIDE the services only: their sandbox (ProtectHome=tmpfs) binds live_edits/ADDED alone
+    (deploy/looking-glass.service.template, @ADDED_LIST@), so inside it this is always None."""
+    folder = os.path.abspath(folder)
+    path = os.path.join(os.path.dirname(added_path(folder)), LIVE_EDITS_NAME)
+    try:
+        uid = os.stat(folder).st_uid
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > LIVE_EDITS_MAX or st.st_uid != uid or st.st_mode & 0o022:
+            return None
+        with os.fdopen(os.dup(fd), "rb") as fh:
+            text = fh.read(LIVE_EDITS_MAX + 1).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    names = set()
+    for ln in text.splitlines():
+        m = _LOG_LINE.match(ln.strip())
+        if not m:
+            continue
+        for w in m.group(1).split():
+            w = w.strip(",;`'\"()")
+            names.add(w[len("platform/"):] if w.startswith("platform/") else w)
+    return names
+
+
+def landing_server(folder):
+    """True when a trusted live_edits/ADDED is beside the installation (_added_trusted, the rule landed_shas() uses):
+    a server where edits are landed for the next release. Only there does the start check refuse whatever the lists
+    say (start_refusals, the lead's decision (a), listfix 2026-12-10)."""
+    folder = os.path.abspath(folder)
+    try:
+        uid = os.stat(folder).st_uid
+    except OSError:
+        return False
+    return _added_trusted(_added_lines(added_path(folder))[1], uid)
+
+
+def landed_entries(folder, part, need_log=False):
+    """{rel: landed sha256} of one part (the keys of landed_shas() under "<part>/").
+    need_log (the lead's decision (iii), listfix 2026-12-10): OUTSIDE the services (verify_install.py run by hand, the
+    land guard, the checks) an entry counts only when the landing log also names the file (landing_log()); a log that
+    cannot be read or trusted then holds nothing (every entry stays HIGH). INSIDE the services the log cannot be seen
+    (ProtectHome=tmpfs; only live_edits/ADDED is bound, read-only), so there the rule is the SHA-256 alone: the
+    installation's own user, who alone can write ADDED (read_added_shas: owner, mode), is the one who lands."""
+    pre = part + "/"
+    out = {k[len(pre):]: s for k, s in landed_shas(folder).items() if k.startswith(pre)}
+    if need_log and out:
+        log = landing_log(folder)
+        out = {r: s for r, s in out.items() if log is not None and r in log}
+    return out
+
+
+def landed_now(folder, rel, entries):
+    """True when rel (relative to folder) is a regular file, not a link, whose SHA-256 NOW equals its landed hash in
+    entries (landed_entries()). A file changed since it landed, a folder, a link or a file without a hash: False."""
+    want = entries.get(rel)
+    if not want:
+        return False
+    p = os.path.join(folder, *rel.split("/"))
+    try:
+        if not stat.S_ISREG(os.lstat(p).st_mode):
+            return False
+        return sha256_of(p) == want
+    except OSError:
+        return False
 
 
 def read_local_record(folder):
@@ -1624,7 +1823,9 @@ def audit_from_tool(folder, tool, entries, out=print):
             "a = auth.Audit(os.path.join(sys.argv[1], 'data', 'audit.log'))\n"
             "for e, t, d in json.load(sys.stdin):\n    a.add(e, user='manage script', target=t, detail=d, ip='', ua=sys.argv[2])\n")
     try:
-        r = subprocess.run([py if os.path.isfile(py) else sys.executable, "-c", code, folder, tool],
+        # isolated, with no compiled files beside the code (2026-12-08: "import auth" here wrote
+        # platform/__pycache__/auth.cpython-*.pyc when a map tool ran by hand, and the daily code check called it HIGH)
+        r = subprocess.run(isolated(py if os.path.isfile(py) else sys.executable, "-c", code, folder, tool),
                            input=json.dumps(entries), capture_output=True, text=True, timeout=120, cwd=folder)
     except (OSError, subprocess.SubprocessError) as e:
         r = None
@@ -1649,7 +1850,7 @@ def record_tool_run(platform, out_dir, names, tool, out=print):
     rels = [f"static/data/adm1/{n}" for n in sorted(set(names))]
     added = record_local(platform, rels, tool, out=out)
     out(f"Recorded for the daily code check ({LOCAL_NAME}): {len(added)} map(s) rebuilt here; "
-        "Settings -> Code check lists them.")
+        "Security -> Code check lists them.")
     audit_from_tool(platform, tool, [("code_integrity_local_recorded", f"platform/{r}",
                                       f"region map rebuilt on the server by manage/{tool}.py; sha256 {s}")
                                      for r, s in added], out=out)

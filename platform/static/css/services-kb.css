@@ -97,6 +97,9 @@
 .svc-askpill { cursor: pointer; border: 1px solid rgba(245, 181, 74, .45); font: inherit; font-size: 11.5px; }
 .svc-askpill:hover { filter: brightness(1.2); }
 .svc-n { font-style: normal; font-size: 10.5px; font-weight: 700; margin-left: 6px; padding: 0 5px; border-radius: 5px; background: rgba(0, 0, 0, .28); font-variant-numeric: tabular-nums; }
+/* nested corners: the KEV mark and the count inside a service's host pill (24px high, so a 12px end; no border,
+   8px padding): further in than half the end's radius, so half of it */
+.dz-pill.svc-ip .svc-kev, .dz-pill.svc-ip .svc-n { border-radius: calc(12px / 2); }
 .svc-iss { max-width: 340px; }
 .svc-infs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; width: 100%; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, .08); }
 .svc-infs-h { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #f0a3a6; margin-right: 2px; }

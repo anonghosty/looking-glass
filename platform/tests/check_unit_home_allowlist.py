@@ -125,6 +125,18 @@ try:
            f"{pdir}:ro" in d.get("TemporaryFileSystem", []) and f"{pdir}/shared" in SU.paths_of(d, "BindReadOnlyPaths")
            and pdir not in SU.paths_of(d, "BindReadOnlyPaths") + SU.paths_of(d, "BindPaths"), (d.get("TemporaryFileSystem"), d.get("BindReadOnlyPaths")))
         allowed = {plat, f"{plat}/data", f"{pdir}/shared", ca, ckey}
+        if k == "web":
+            # n15 (2026-12-08): the web service alone sees live_edits/ADDED beside the platform's folder, that one file,
+            # read-only (service_unit.added_list_line: Settings -> Code check shows a listed file as kept); nothing
+            # wider of live_edits/, and never writable
+            added = os.path.join(os.path.dirname(plat), "live_edits", "ADDED")
+            ok("web: live_edits/ADDED bound read-only by its exact name, and only that file of live_edits/",
+               f"BindReadOnlyPaths=-{added}" in u.splitlines()
+               and not [p for key in ("BindPaths", "ReadWritePaths", "BindReadOnlyPaths", "ReadOnlyPaths", "ExecPaths")
+                        for p in SU.paths_of(d, key) if "live_edits" in p and p.split(":")[0] != added]
+               and added not in SU.paths_of(d, "BindPaths") + SU.paths_of(d, "ReadWritePaths"),
+               [ln for ln in u.splitlines() if "live_edits" in ln and not ln.startswith("#")])
+            allowed.add(added)
         seen = set()
         for key in ("BindPaths", "BindReadOnlyPaths", "ReadWritePaths", "ReadOnlyPaths", "ExecPaths"):
             seen |= {p.split(":")[0] for p in SU.paths_of(d, key)}

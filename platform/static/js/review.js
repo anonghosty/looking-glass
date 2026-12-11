@@ -13,10 +13,13 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const fid = document.body.dataset.fid, main = $("rvMain");
 
-  function portal(codes, plat, day) {
+  function portal(codes, plat, day, alt) {
     // day: the view's own last reported day (2026-11-14: a drill-down seen only on 9 Nov opened on the latest day and
     // showed 0 everywhere)
-    const u = `/management?embed=1&plat=${plat}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${day}` : "");
+    // alt: a drill-down's own code on each platform ("comms:LG-A-…,services:LG-A-…"): the portal's switch shows that
+    // platform's code, not this one's (the user's screenshot 2026-12-11: the services LG-A on Infections read 0)
+    const u = `/management?embed=1&plat=${plat}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${day}` : "")
+      + (alt ? `&alt=${encodeURIComponent(alt)}` : "");
     const f = el("iframe", "rv-frame"); f.src = u; f.title = "The Executive portal for this view"; f.setAttribute("scrolling", "no");
     // the portal at its full height, so the page scrolls as one (no scroll bar inside, nothing cut off)
     f.addEventListener("load", () => {
@@ -45,6 +48,9 @@
     window.LGLoader?.ready();
     if (!r.ok) { main.append(el("p", "fd-empty", d.error || `Could not open the review (HTTP ${r.status})`)); return; }
     const f = d.finding, rv = f.review, A = rv.analyst || {};
+    // a pattern code's review (lgsearch): its kind in words, not "combination" (the lead: "Yes: the pattern kind instead
+    // of "combination" on the finding and review pages.")
+    const word = f.pattern_kind ? f.pattern_kind.charAt(0).toLowerCase() + f.pattern_kind.slice(1) : "combination";
     // the request
     const hero = el("section", "rv-hero");
     hero.append(el("div", "fd-eyebrow", `Review · finding ${f.number} · ${f.status_label}`), el("h1", null, f.title));
@@ -82,7 +88,7 @@
     };
     for (const x of notes.slice(0, 12)) rs.append(quote(x));
     if (notesTotal > Math.min(12, notes.length)) {
-      const more = el("p", "rv-what rv-notes-more", `The first ${Math.min(12, notes.length)} of ${notesTotal} notes on this combination. `);
+      const more = el("p", "rv-what rv-notes-more", `The first ${Math.min(12, notes.length)} of ${notesTotal} notes on this ${word}. `);
       if (notes.length > 12) {
         const b = el("button", "pill-btn", `Show all ${notes.length}`); b.type = "button";
         b.addEventListener("click", () => { more.before(...notes.slice(12).map(quote)); more.remove(); });
@@ -90,7 +96,7 @@
       }
       rs.append(more);
     }
-    if (!d.researcher.finding && !notes.length) rs.append(el("p", "fd-empty", "No note from the researchers on this combination yet."));
+    if (!d.researcher.finding && !notes.length) rs.append(el("p", "fd-empty", `No note from the researchers on this ${word} yet.`));
     const as = el("section", "rv-card rv-analyst");
     as.append(el("h2", null, "What the analyst is saying"), el("p", "rv-what", rv.drill_code ? `The devices drilled down to (${rv.drill_code}), from ${rv.source}` : `The request on ${rv.source}`));
     if (f.text) {
@@ -118,14 +124,26 @@
     const D = rv.drill || null;
     // the drill-down's own last day with records: its devices may not be in the latest day's reports
     const drillDay = ((D?.per_day || []).filter((p) => Number(p[1]) > 0).map((p) => p[0]).sort().pop()) || "";
+    // a pattern's drill-down can lie on both platforms (combo_review.pattern_selection: one analyst code each): one tab
+    // per platform, display only (the lead: "Yes: show both platforms' LG-A on the review page's Executive tab")
+    const PLAT = { comms: "network communications", services: "services" };
+    const byPlat = (D?.by_platform || []).filter((x) => x && /^LG-A-/.test(x.code || "") && PLAT[x.platform]);
+    const alt = byPlat.map((x) => `${x.platform}:${x.code}`).join(",");   // each platform's own drill-down code
+    const drillTabs = !rv.drill_code ? []
+      : byPlat.length > 1 ? byPlat.map((x, i) => [i ? `d${i}` : "d", `The drill-down: ${PLAT[x.platform]}`,
+        `${fmt(x.devices)} device${x.devices === 1 ? "" : "s"} of the ${fmt(D?.devices)} sent, on ${PLAT[x.platform]}${drillDay ? ` (last seen ${drillDay})` : ""}`,
+        [x.code], x.platform, drillDay, alt])
+      : [["d", "The drill-down", `${fmt(D?.devices)} device${D?.devices === 1 ? "" : "s"} the analyst selected: what the report covers${drillDay ? ` (last seen ${drillDay})` : ""}`, [rv.drill_code], d.plat_researcher, drillDay, alt]];
     const views = [
-      ...(rv.drill_code ? [["d", "The drill-down", `${fmt(D?.devices)} device${D?.devices === 1 ? "" : "s"} the analyst selected: what the report covers${drillDay ? ` (last seen ${drillDay})` : ""}`, [rv.drill_code], d.plat_researcher, drillDay]] : []),
-      ["r", rv.drill_code ? "The whole combination (context)" : "The researcher's view", `the combination ${rv.source}`, [rv.source], d.plat_researcher],
+      ...drillTabs,
+      ["r", rv.drill_code ? `The whole ${word} (context)` : "The researcher's view", `the ${word} ${rv.source}`, [rv.source], d.plat_researcher],
       ...(!rv.codes.length ? [] : [
         ["a", "The analyst's view", `${rv.codes.length} across-report pattern${rv.codes.length === 1 ? "" : "s"}: ${fmt((A.patterns || []).reduce((s, x) => s + x.hosts, 0))} devices`, rv.codes, d.plat_analyst],
         ...(both ? [["b", "Both together", "the combination and the patterns", [rv.source, ...rv.codes], d.plat_researcher]] : [])]),
     ];
-    if (plain) vs.append(el("p", "rv-what", "These devices turn up in no other report: the analyst sends the combination as it is, for the advisory."));
+    // nothing ticked is not "in no other report" (walkthrough 2026-12-11: said of LG-XO-45BE00C7, 4 of whose devices
+    // are in two reports): it says what the analyst did
+    if (plain) vs.append(el("p", "rv-what", `The analyst ticked nothing more (no across-report pattern, infection or CVE/issue): the ${word} is sent as it is, for the advisory.`));
     // the infections and CVEs/issues the analyst ticked for the report: in words and counts (no address)
     if ((A.infections || []).length || (A.issues || []).length) {
       const box = el("div", "rv-names"); box.append(el("b", null, "The analyst also ticked, for the report"));
@@ -140,7 +158,7 @@
     const show = (k) => {
       for (const b of tabs.children) b.setAttribute("aria-selected", String(b.dataset.k === k));
       for (const [kk, fr] of Object.entries(frames)) fr.hidden = kk !== k;
-      if (!frames[k]) { const v = views.find((x) => x[0] === k); frames[k] = portal(v[3], v[4], v[5] || repDay); pane.append(frames[k]); }
+      if (!frames[k]) { const v = views.find((x) => x[0] === k); frames[k] = portal(v[3], v[4], v[5] || repDay, v[6] || ""); pane.append(frames[k]); }
     };
     for (const [k, l, sub] of views) {
       const b = el("button", `rv-tab ${k}`); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.k = k;

@@ -83,8 +83,8 @@ country's situation at a glance on a wall screen.
   app. Every administrator is told in the bell (*"… asks for an account"*); one approves them in **Admin → Users** with
   a role, or refuses. Until then, signing in answers as for a wrong password. The page never says that a name or
   e-mail address is already taken: such a sign-up ends like any other, but no account is made, and the bell says so
-  (*"A sign-up used a name or e-mail address that already has an account"*), leading to **Admin → Users → Sign-ups
-  that made no account**, which lists each one of the last 7 days. If it was a real person, invite them.
+  (*"A sign-up used a name or e-mail address that already has an account"*), leading to **Admin → Sign-up
+  conflicts** (its own tab), which lists each one of the last 7 days. If it was a real person, invite them.
 - Or an administrator invites them: **Admin → Users → Add a person** makes a one-time sign-up link (their role, 72
   hours). They set their own password and authenticator, and the account works at once with that role, even when
   sign-up on the sign-in page is closed.
@@ -100,8 +100,9 @@ authenticator, the recovery codes, the sign-in code, a new password) turns in. A
 the globe, the Looking Glass logo draws itself, and your Overview opens (or the page your link asked for). If your
 computer is set to reduce motion, all of this is skipped.
 
-The sign-in pages show your organisation's name only: no logo, picture or tab icon, so internet scanners have nothing
-to recognise. The Looking Glass logo appears only after a successful sign-in.
+The sign-in pages show no logo, picture or tab icon, and no name unless an administrator set one
+([Sign-in page name](#sign-in-page-name)), so internet scanners have nothing to recognise. The Looking Glass logo
+appears only after a successful sign-in.
 
 ### First time on a new installation
 The very first visit shows only **Let's get started**: it asks for the one-time setup code from the server
@@ -111,7 +112,8 @@ code. Keep the recovery codes it shows somewhere safe and offline. This works wh
 open or closed (`REGISTRATION`): closing it only closes sign-up for everyone else.
 
 ### Getting an account
-Choose **Create an account**, fill in your full name, organisation, email, country, a user name and a password,
+Choose **Create an account**, fill in your full name, organisation, email, country, a user name (2-40 letters,
+digits, dot, dash or underscore, not starting with a dash) and a password,
 and scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, Aegis, 2FAS...).
 Your account then waits until an administrator approves it and gives it a role; the administrators are told in the
 bell.
@@ -180,6 +182,12 @@ as before.
 and the publicly accessible / vulnerable services page is `/publicly-accessible-services`. Old links keep working:
 `/services` and a `/` address with map filters lead to the new addresses, with their filters kept.
 
+**Loading screen.** Every page opens behind the Looking Glass logo, which fades out as the page appears. On the map of
+reported network communications and on the Executive portal, the loading screen stays until the page's first content
+is in, at most 8 seconds; anything still loading after that shows its own loading line. On every loading screen and
+loading line the logo keeps moving until the page or card is ready, also while the page is busy. With reduced motion turned on,
+or in Lite display mode, it goes at once.
+
 **Log out** (right-most in every header) ends your session. It works only from Looking Glass's own pages, so a link
 or another site cannot sign you out.
 
@@ -190,7 +198,8 @@ administrator gave you; any message with a sign-in link is phishing, so report i
 **Forgot password?** (right of the Sign in button) offers two ways:
 - **Reset it yourself:** with a code from your authenticator app plus one of your recovery codes.
 - **Ask an administrator:** the administrators are notified; one of them allows a reset in **Admin → Users**, and
-  you then set a new password with your authenticator code.
+  you then set a new password with your authenticator code. A request is shown to them for 7 days: if nobody has
+  allowed it by then, ask again.
 
 ### Device-bound sessions
 
@@ -344,8 +353,9 @@ Point at any header button (or move to it with the keyboard) and its name shows 
 
 Every role starts on its own **Overview** after signing in (a link to a particular page still opens that page). The
 first time, it greets you by your first name: *Greetings, Kwame! Welcome to Looking Glass*. After that it picks one of
-thirty greetings at random, each role its own thirty (some of them for fun). It uses the name the administrator
-entered, never the user name.
+thirty greetings at random, each role its own thirty (some of them for fun). It uses the full name given when the
+account was made, never the user name. That is why sign-up refuses a full name that is the same as the user name
+(letter case and spaces aside): the greeting would have to show the user name, so it would say "there" instead.
 
 ![Every role has its own Overview](media/screens/11-overview-roles.png)
 
@@ -361,9 +371,13 @@ more; a drop (blue) the other way round. When the platform's total is steady but
 infection (communications) jumped on its own, the notice names it and says the total is steady. On an ordinary day
 there is no notice. It holds counts and names only, never an address.
 
-At the top left: **Display** quality (Auto / Full / Lite, see section 6). At the top right: the **bell** (see
-[Notifications](#notifications-the-bell)), **Tutorial** and **Log out**. Under the header buttons: whether both
-platforms show the whole country or your constituency.
+**One Overview for every role.** The Overview is a page of its own, with the same layout for every role: the logo,
+the greeting and *Your pages*. Nothing else loads behind it: the map is its own page, **Network communications**, opened
+from its card or the header. Roles that see the platforms (analysts, admins and external accounts) also get the report
+day on it: the figures, the activity, the reports monitored and the **Glossary** tab. At the top right: the **bell**
+(see [Notifications](#notifications-the-bell)), **Tutorial** and **Log out**. Under the greeting: whether both
+platforms show the whole country or your constituency. **Display** quality (Auto / Full / Lite, see section 6) is set
+under Filters on either platform.
 
 The day at a glance: totals, the activity over the day, the mix of attack types and every monitored report (in as
 many columns as fit, with each report's records that day).
@@ -627,7 +641,8 @@ sources** (at most once an hour). Every refresh is in the audit log. Scheduling 
 ```
 manage/fetch_offline_names.py            # download (skipped if the copy is less than 7 days old)
 manage/fetch_offline_names.py --status   # what is installed, when it was downloaded, the versions
-manage/fetch_offline_names.py --force    # download now
+manage/fetch_offline_names.py --force    # download now (only what changed since the last download)
+manage/fetch_offline_names.py --full     # download everything in full
 ```
 
 The copies are `data/names_misp_galaxy.json`, `data/names_attack.json` and `data/attack_kev.json` (a few MB; log
@@ -762,10 +777,16 @@ the same set in another, with the number of devices), the **reports seeing the s
 reports per device) and the **indicators in more than one report** (for example a domain looked up in Sinkhole DNS and
 contacted in Sinkhole HTTP), with records per report. Each combination also says **what its devices carry**: CVEs,
 issues and infections, with how many devices; click a name for its Intel gathered. Names and counts only.
+Across reports lists every combination and set of reports from 1 device, in every window. Products, versions,
+configuration values, tags and a decoded beacon's parts are named at any count. Three kinds of value still need 5
+devices there, because one of them can point at a single host: a certificate's or web page's hash, an SSH host key,
+and free text such as a banner or a certificate name. Addresses, host names, MAC addresses and serial numbers are
+never shown to anyone who does not see hosts.
 
 **In every other category** (also under Across reports) shows the same devices in the services reports, with their
 CVEs, issues and infections. Each has **one code** (its devices, in the reports listed under it) and **Move to
-notes**. A group of fewer than 5 devices has no lasting code; an analyst can still drill into it.
+notes**. A group of fewer than 5 devices has its code too for researchers and analysts (the CSIRT's choice,
+2026-12-10); the external role and demo mode see it without a code.
 
 The Intel window shows combinations as a **List** (values joined with +) or a **Matrix** (values as columns, sets as
 rows). *Devices* counts the distinct devices that carry a value, never shown. Values are listed most records first.
@@ -797,12 +818,13 @@ it becomes a code of exactly this selection's devices that carry it, sent with t
 
 ![CVEs ticked on an analyst code's page](media/screens/94-cve-tick.png)
 
-**Attaching codes to a note.** The Notes window's **Combinations for this note** has three ways in:
-- **Seen in the reports:** every combination of the name, grouped by report, with records, devices and repeating
-  devices, and a filter. One click attaches it.
-- **Build one:** pick a report and tick the indicators that must come together (the name's real values only). Looking
-  Glass makes the code and says how many records and devices carry exactly that now.
-- **Paste a code:** from another note or colleague; it is checked before it is attached.
+**Attaching codes to a note.** The Notes window's **Combinations for this note** has two ways in:
+- **Move to notes** in Intel gathered (a combination, a pattern across reports, a group, or a pattern window):
+  the note opens with that code attached.
+- **Paste a code:** from another note or colleague: a combination (LG-C, LG-X), decoded beacons (LG-B) or a pattern
+  (LG-O, LG-XO, LG-AB, LG-KP). It is checked before it is attached.
+
+Tick **Track as a finding** to send the note to a manager as a finding; without it, the note is only shared.
 
 The note's codes are printed with it on every card and in the PDFs (Executive reports included).
 
@@ -813,7 +835,7 @@ No address is ever shown there. Any finding takes replies (text and codes) from 
 | Researcher/TI | What happens |
 |---|---|
 | **Track as a finding** (Notes window, with a short title) | the note becomes a finding, sent to the manager you name |
-| **Open as Researcher/TI** (or `/intel/LG-A-…`) | an analyst code's selection in words (a host is "1 host", never its address), the analyst's note, and each name's definition, combinations and cross-report patterns with their codes |
+| **Open as Researcher/TI** (or `/intel/LG-A-…`) | an analyst code's selection in words (a host is "1 host", never its address), the analyst's note, and each name's definition, combinations and cross-report patterns with their codes. The page is for analyst codes only: a combination or pattern code (LG-C, LG-X, LG-O, LG-XO, LG-AB) opens on the Combinations page. A finding's reply box links here only when the finding carries an analyst code |
 | **Send the reply** | the codes you ticked go into the finding's history |
 
 | Analyst | What happens |
@@ -825,7 +847,7 @@ No address is ever shown there. Any finding takes replies (text and codes) from 
 
 | Management | What happens |
 |---|---|
-| **Show in Executive** | the Executive portal filtered to exactly that code (a *Combination code* chip; counts only; no 7-day comparison for a code); for an analyst code, on the code's day |
+| **Show in Executive** | the Executive portal filtered to exactly that code (a *Combination code* chip; counts only; no 7-day comparison for a code); for an analyst code, on the code's day. A pattern of services issues only opens on *Exposure & vulnerabilities*; switching to the other side keeps the code, so it shows the same hosts there (Exposure's *Top issues* lists that side's own issues; the hosts' infections are on *Infections & attacks*) |
 
 **Sorting and the Across reports flag.** Both tables on the Definitions page sort by a click on a column heading (↕,
 then ▲ / ▼). The **Across reports** column flags every name whose devices (or hosts) were seen in more than one of its
@@ -845,7 +867,15 @@ or the Findings page) is for roles that see addresses and may export:
    **the busiest devices** (address, network, region, city, records, last seen, that day's **infections**, **issues**
    and **CVEs**, other reports and, on the report day, **Other days**: the same combination on the other days in
    memory, or *changed* and what it carried instead); and **across reports**: what these devices carried in the
-   name's other reports, each pattern with its own `LG-X` code to search next.
+   name's other reports, each pattern with its own `LG-X` code to search next. For a **pattern code** (`LG-O`,
+   `LG-XO`, `LG-AB`, `LG-KP`) the analysis **across every category** runs on its own when the search is shown: where
+   the devices were seen, their infections, their CVEs and issues, the exact patterns across reports with their `LG-X`
+   codes, and the organisations to tick; *in other reports* counts the devices in two or more services reports. A
+   **Known pattern** (`LG-KP`) counts every device that carries every item of its set, others allowed, in any network.
+   Each infection, each CVE or issue and each across-report pattern has a **Send this one** tick: tick what the
+   report should carry, then the organisations it is for (none ticked: the whole pattern), and send it to a manager.
+   Under each organisation you see what its own devices carry, the ticked items first. Once sent, the ticks stay as
+   they went.
 4. **Download PDF + CSV (ZIP)**. The PDF (Executive report design): overview, key findings and activity, the region
    map with cities, networks, the devices with their addresses, across reports, the explanations of the name (each
    name, for an analyst code) and of every CVE in the combination with references and sources, the researchers' notes
@@ -874,7 +904,13 @@ or the Findings page) is for roles that see addresses and may export:
    - **Use the analyst's view:** those devices, with your ticked patterns, infections and CVEs/issues added;
    - **Reject and close**, with the reason.
 
-   With nothing ticked, management approves the whole combination or rejects it.
+   With nothing ticked, management approves the whole combination or rejects it; the review page then says the
+   analyst ticked nothing more. **What the Researcher/TI is saying** lists the researchers' finding and notes on the
+   combination; for a pattern code, every note that carries the code, on any name.
+   The Executive view on the review page keeps its **Infections & attacks** / **Exposure & vulnerabilities**
+   switch. On a drill-down tab it shows that drill-down's own devices on each platform; a platform with none of them
+   is greyed out. A pattern code that is no longer listed on the kept days says so on its context tab, instead of
+   showing the whole day.
 
 "Exactly" means the record carries these indicators and no other indicator of the kinds compared (C2 domain, DNS
 lookup, TLS name, user agent and tags; for services, the associated tags and CVEs). The search is off in Demo mode, a
@@ -1064,6 +1100,270 @@ Confirm, Dismiss and Stop watching are in the audit log. The count runs every ho
 arrive) and follows the constituency; it keeps counts only, never an address. Researchers see the same suggestions,
 without devices, in **Looking Glass asks** on the Definitions page; management sees **Unusual this week** on the
 Executive portal.
+
+## Organisational patterns (analysts and researchers)
+
+Hosts that carry the very same set of issues on one report day form a pattern: their infection names, one item for
+each services report they are in, and the CVE ids in their records. Sets alike enough (70% the same or more) are
+grouped with the largest one. A pattern keeps the same code (`LG-O-` and 8 characters) on every day and in every
+report, so it is one finding that is updated day by day, never a new one each day; it closes after 7 quiet days and
+opens again if it comes back.
+
+**Abnormal issue counts.** One address with 5 or more infection names, seen most of the day from changing source
+ports (in 12 or more hours of a day, with a different source port on 80% or more of its events). Often many devices
+behind one address (a carrier, a campus); not proven. The infections listed may belong to different devices behind
+this address, not to one machine. Kept out of the patterns: listed here on its own. Its row states its full set:
+the infections plus the services issues and CVEs on that address. With the hours and ports but only 3 or 4 names
+the address is labelled **Raised issue count** and stays a host (`HOSTPAT_SHARED_NAMES`, 5, and
+`HOSTPAT_POSSIBLE_NAMES`, 3, in CONFIGURATION.md).
+
+**Who sees what.**
+
+- Analysts and administrators see everything: each address with an abnormal issue count, its names, hours seen and busiest source
+  ports; each pattern with its hosts and networks; each network's own report; the patterns seen at 2 or more networks;
+  and the hosts with infections and a CVE or issue together.
+- Researchers see counts only. A pattern shows its items, its total and a count for each network with 5 or more of
+  its hosts; the rest is one "other networks" figure. Every count under 5 reads "fewer than 5", also after ticking
+  items; a network under 5 is never named. On the **Cross-organisation patterns** and **Abnormal issue counts** tabs
+  (and their windows) there is no such floor: every organisation is named with its exact count, even 1, and every
+  count is exact. Never an address on any tab.
+- Looking Glass asks are on the research page (Definitions) and the analysts' Unusual activity page only; the
+  Overview does not show them, for any role. Advisors, auditors and external accounts do not open them.
+
+**Ticking.** Opening a pattern lists its items, each with a tick box. Nothing ticked shows the whole pattern; ticks
+narrow it to the hosts that carry all the ticked items, over every kept day.
+
+Researchers see counts only. A pattern's list of issues to tick shows only issues 5 or more of its devices carry. When the ticked issues leave fewer than 5 devices, the page says "fewer than 5" and shows nothing more.
+
+**Where you see them.** The **Organisational patterns** card is on the Definitions page for researchers and on the
+Unusual activity page for analysts (administrators see it on both). Its figures are tabs:
+
+- **Looking Glass asks:** one list with two kinds, picked with the buttons above it: **Indicators** (Intel gathered's
+  indicators seen today for two names, on both platforms, or in two reports of one name, counted in records) and
+  **Organisational patterns** (pairs of issues seen together on far more hosts than chance and than their usual, see
+  **Looking Glass asks** below, and what is always important when it is new). **Every kind** shows both. Ten are
+  shown; **Show the other** lists the rest. The download says each row's kind.
+- **Organisational patterns:** the latest report day's patterns that belong to ONE organisation (network): one row
+  per pattern and organisation, never one row over several. Each row gives the pattern's code, its issues grouped as
+  **Infections**, **Issues** and **CVEs**, the hosts in that organisation and **Organisations affected** (that
+  organisation, "Name (AS number)" and its count). An organisation gets a row when 5 or more of the pattern's hosts
+  are in it. A set is always 2 or more issues: when the pattern's shared core is a single issue, the row shows the
+  full set its hosts carry. A pattern whose exact set is on 5 or more hosts in each of 2 or more organisations is on
+  the **Cross-organisation patterns** tab instead; one with fewer hosts in the other organisations is on both tabs.
+  Analysts also see the days each pattern was seen and a label: **New today**, **Growing** (far more hosts than on
+  its earlier kept days) or **Known**; the new and growing ones come first. Search finds an issue, a code or a
+  network.
+- **Known patterns:** pairs of issues that travel together day after day, with no change worth asking about.
+  Opening one shows, for each of its issues, the analysis on the pattern's hosts (combinations, values and their
+  `LG-C` codes, **Move to notes**), its **Across reports**, and its **Organisations**, each with its own count.
+- **Abnormal issue counts:** researchers see one row per combination: the full set seen on addresses with an
+  abnormal issue count (its infections, grouped with the services issues and CVEs on those addresses), the exact
+  number of addresses carrying exactly that set, even 1, and **Organisations affected**, every one named with its
+  exact count. Never an address. The tab's count is its number of rows. Clicking a row opens the combination in the
+  Intel gathered window: the whole combination first (its `LG-AB-` key, **Move to notes**), then each infection, each
+  services issue and each CVE of it as its own item with its values, records and devices, **Across reports** and
+  **Organisations**, all on the addresses carrying exactly that set. Ticking values gives an `LG-C-` or `LG-X-` code.
+  Analysts see each address with an abnormal issue count, with
+  its network, its infection names, its services issues and CVEs, the hours it was seen, how many of its events
+  came from a different source port and the days it was seen, labelled **Abnormal issue count**.
+- **Cross-organisation patterns** (analysts and researchers): the same exact set of issues and infections matched in
+  2 or more organisations. "Exact" means each host carries that set, no more and no fewer; an organisation counts
+  with any number of its hosts carrying it. One row per set: the pattern's code, its issues grouped as **Infections**,
+  **Issues** and **CVEs**, and **Organisations affected** (each organisation with its own count of hosts carrying
+  exactly the set). Researchers see the same rows: every organisation named with its exact count, even 1; the window
+  opened from the row counts every organisation.
+  The rows come in groups: first the sets with an infection, then the sets with issues (and no infection), then the
+  sets of CVEs only; inside each group the sets in the most organisations first, then the most hosts. The download gives the same rows in the same order.
+  The search box finds a row by its code too, the whole code or a part of it (for example the last 8 characters).
+  A report and its IPv6 twin (for example Accessible HTTP over IPv4 and over IPv6) are one filter chip: ticking it
+  keeps the rows with either.
+  In every pattern window, **Across reports** lists every combination and every set of reports it counts, even on
+  1 or 2 hosts: names and counts only, never a host (the values it names: see Intel gathered's Across reports).
+  When every host of the pattern is in one report only, the entry says so (for example "all 199 devices in one
+  report only: Sinkhole HTTP") and cannot be clicked: there is nothing across reports to show.
+  **Drill down into an organisation:** in a Cross-organisation or Known pattern window, click an organisation in the
+  rail, then **Drill down into** it. The same window opens on that organisation's hosts only: each infection, issue
+  and CVE with its own analysis and codes, and its own **Across reports**. **‹ The whole pattern** goes back. A
+  researcher sees an organisation's part of a Known pattern only from 5 hosts.
+  An Abnormal issue counts row's code reads `LG-AB-` and 10 characters; an older `A-` code still opens the same row.
+  For analysts, the **Abnormal issue count** pill beside an address in the map's host lists opens the Abnormal issue
+  counts list inside the same All events window. Each
+  issue of the window appears as soon as its answer comes in; one that takes longer says "being gathered" on its own
+  line and fills in when it arrives. While a report day is still being worked out after a restart, the card says so
+  and fills in when the counts arrive.
+
+**Cross-organisation code (LG-XO).** A cross-organisation match has its own code, `LG-XO-` and 8 characters, made
+from the exact set and the organisations it is matched in; the organisational pattern keeps its `LG-O-` code. Its
+code opens the cross-organisation window: the header shows the code and "matched in N organisations". The rail starts with
+**Cross-organisation pattern** (the whole pattern, sent on as one finding with **Move to notes**), then **Organisations** (one item per organisation with its own count; a click shows that
+organisation's part, and for analysts **Make analyst code** for that organisation's hosts), then **Infections**,
+**Issues**, **CVEs** and **Across reports**, the same analysis as Intel gathered. For analysts, **Make analyst code**
+on an organisation takes exactly the hosts its count shows (the hosts carrying exactly the set); an organisational
+pattern's host table and analyst code take the hosts carrying exactly its set too. Ticking values gives an `LG-C-`
+code, as in Intel gathered. A note accepts an `LG-XO-` code only while the pattern is in the kept days in 2 or more
+organisations; otherwise it is refused like an unknown code. A row opened from the Abnormal issue counts tab is
+known by its `LG-AB-` key (an older `A-` key still opens the same row), which a note accepts while that row is in the kept days: **Move to notes** carries the key in the title and the combination code (`LG-X-`) that
+**Across reports** shows for exactly those infections (5 or more devices); with none, the note carries the words only.
+
+Click **Open the pattern** to see its hosts that carry exactly its set: its issues, each with a tick box and its host
+count, its networks and its days. The header, the host table, its download and **Make analyst code** count the same
+hosts. The tick boxes are the pattern's own issues; to narrow by another issue, use the ticks of the Intel gathered
+window. The pattern's own issues are in bold and listed first. A count line follows the ticks. **Close the pattern** closes
+it.
+Ticking an issue on a tab narrows its rows at once to the patterns that carry every ticked issue; the page does not
+reload.
+
+**The pattern's hosts (analysts).** Below the days, analysts see the pattern's host table for the latest report day:
+Host IP, Events, Infections / categories, City, ASN, First seen and Last seen, grouped by network, the busiest first,
+the pattern's own issues in bold. The ticks narrow it in the same way; **Every network** picks one network. A host
+marked **Raised issue count** has some signs of many users behind one address. City and first and last seen come from
+the day in memory when you open it; a host of an earlier day reads "not in memory". The same **Abnormal issue count** and
+**Raised issue count** labels show in the map's **Most active source hosts** table, as a small amber pill that opens this
+card. In that map table, **Events** is the number of the day's map events with that host as their source, and the
+map's day is read from the report files of two dates: the day itself and the next. Researchers never see this table. In demo mode the host table is not shown, nor the analysts' list of patterns, a pattern's own page, a pair's host table or the lists behind the pattern tiles: switch demo mode off first.
+
+**A pattern in the analysis window (analysts).** Analysts open a pattern from the pattern tiles of the map's All
+events window, of Services and of Abused or Compromised (below). On Unusual activity an analyst sees only the
+suggestions, with **Show the devices**, **Confirm** and **Dismiss**: no Patterns section and no pattern window there.
+Administrators keep the Patterns section on Unusual activity; opening a row there (an organisational pattern, a
+cross-organisation pattern, an abnormal issue count row or a Looking Glass asks pair) opens this same window, not a host
+table under the card. At the top: the figures (Hosts, Events, Reports, Networks or
+Organisations, Cross-report hosts, Hosts with several kinds of activity). Below them, a row of **section buttons** in their own place, like filter buttons:
+**The whole pattern**, **Across reports** (the hosts seen in more than one report that day), one button per infection,
+issue and CVE of the pattern in the card's colours, and one per organisation (always shown, also with one; each named
+as *Name (AS number)*). Each button shows
+how many hosts it holds; a click changes the figures and the table at once. A section with no host (for example
+**Across reports** when every item of the pattern is in one report) keeps its 0 but is greyed out: it cannot be clicked
+or reached with Tab. The Intel gathered window does the same with an empty **Across reports** entry in its rail. The table is the map's host table (Host IP,
+Reports, Kinds of activity, Follow-up, Events, Infections / categories, City, Network, First seen, Last seen); for one
+infection or issue its Events, Reports and times are that item's only. The hosts are exactly those whose set of issues
+is the row's on that report day: for a cross-organisation pattern, in every organisation that has that exact set (each
+one listed and counted); for an organisational pattern, in its own organisation; for an abnormal issue count row, every
+address with exactly its infection names. **Download CSV**, **Download report (PDF + CSV)**, **Explain the names** (the
+same name cards as the map) and **Make analyst code** all take the section shown, and each download is written to the
+audit log. There are no tick boxes and no Move to notes in this window. Researchers keep the Intel gathered window.
+In **Across reports**, a table of **combinations across reports** sits above the host table: one row per combination
+(report by report, which of the pattern's infections, issues and CVEs the hosts carried there), its number of devices
+and the **LG-X** codes of its hosts' infections (paste one on the Combinations page to find the same devices). Click a
+row to show only its hosts; **Make analyst code** then holds exactly those hosts. Click it again, or **Show every
+combination**, to see all of them. To search only a section's hosts on the Combinations page, make an analyst code
+from that section here and search that code there; a pattern's own code is searched there as it is (below).
+**On the map (All events, analysts).** The tiles **Organisational patterns**, **Abnormal issue counts** and
+**Cross-organisation patterns** open their list inside the window, below the tiles, like any other figure: one row per
+pattern (pattern code, exact set, organisations with their hosts, hosts; for abnormal issue counts the address, its
+exact set (infections, services issues and CVEs), its organisation and its combination). The list has its own **Download CSV**, **Download report (PDF +
+CSV)** and **Explain the names**, each download written to the audit log. Click a row for the pattern in the same
+window (its hosts per organisation, its section buttons, its host table); **‹** goes back to the list. If the replay
+paused while the tab was in the background, that notice now shows as a line at the top of the open window, never
+over its figures.
+**On Services and on Abused or Compromised (analysts).** The same three tiles appear, a moment after the window, in
+Services' **The whole day** window (only the patterns whose set includes a services report) and in each report's panel
+on Abused or Compromised (only the patterns whose set includes that report; 0 when none does). They open the same lists
+and the same pattern window as on the map. A report without addresses (for example Compromised Account) has no tiles;
+its panel says *This report has no addresses, so it is never part of a pattern.* There, the Abnormal issue counts
+tile counts the abnormal rows whose full set includes a services report (Services) or that report.
+The window follows the page: analysts get this window from the pattern tiles, administrators also on Unusual activity,
+and every role gets the Intel gathered window on Definitions. The Follow-up column uses the same rules as the map's analysis window. A finding made from a pattern's
+analyst code (an organisational pattern, a cross-organisation pattern or an Abnormal issue count row) shows the
+pattern's counts panel under its card, the same for each kind: every kept day, the hosts that carry exactly the
+pattern's set, with the reports by their readable names.
+
+**A Known pattern's code (LG-KP).** A Known pattern has its own code, `LG-KP-` and 10 characters, the same for the same issues on every day. **Move to notes** attaches it, so a finding made from the note opens in the Executive portal (**Show in Executive**) on the hosts that carry every issue of the pattern, in any network.
+
+**A pattern's code on the Combinations page (analysts).** A pattern's own code (**LG-O**, **LG-XO** or **LG-AB**; an older **A-** code opens the same row) can be pasted on the
+Combinations page as it is: it finds exactly the devices whose whole set of infections, services issues and CVEs on a
+day equals the pattern's set (in the organisations the code was listed for; for **LG-AB**, on an address with an abnormal
+issue count that day), on the report day, the days in memory or up to 31 days of stored history, each day on its own.
+The code is known while one of the 8 kept days lists it; a day that is not kept is worked out again from its stored
+records with the same rules. The report (PDF and two CSV files) names the pattern's kind on its badge and on every CSV
+row (pattern_code, pattern_kind, pattern_set), and carries the researchers' notes that carry the code. A pattern code
+is already the researchers' finding, so its search has no **Send to management as a finding** box: it goes to
+management **for the advisory**, with the organisations ticked (one organisation sends only its devices; several open
+a case with one sub-finding each). Management decides on that finding as on any other; its Executive view of the
+pattern's devices is opened by the people of the finding (and administrators) only. When the devices are on both
+platforms, the review page shows one drill-down tab for each (network communications and services). The tick list
+counts each organisation's devices, and the finding's card and review page name the pattern's kind (an organisational
+pattern, a cross-organisation pattern or an abnormal issue count) where a combination's say "combination".
+
+A pattern's report, and an advisory with **Add insights**, carry **Across reports** as the pattern window shows it:
+the devices seen in two or more reports, and what they carried in each report. Its Overview tile reads **In 2+
+reports**, and the **Reports these devices were seen in** chart gives each set of reports. In an advisory the devices
+are named by their IP address. A pattern spans several names, so these patterns have no code of their own; search the
+pattern's code for its devices.
+
+**Make analyst code (analysts).** Below the host table of the latest report day, **Make analyst code** passes exactly
+the hosts the table shows (the ticked issues, the network you picked) to a researcher as an analyst code (`LG-A-`) and
+a finding, as any analyst code: the same window, the same checks (not in demo mode, a recent sign-in), the same
+audit line. Looking Glass picks the hosts itself from the pattern; the page never sends an address. The code's
+selection reads "Organisational pattern LG-O-… (N issues ticked)" and the hosts as a count. The finding then follows
+the same flow as every analyst code (Use cases, "An analyst's view"): it is with the researcher, who replies with a
+combination code (`LG-C-` or `LG-X-`); you search that code on Combinations **within the selection** (exactly the
+pattern's hosts), tick the views and send it to management (one organisation: a review; several: a case); management
+decides, and the advisor writes the advisory. A table of an earlier day, or of more than 5,000 hosts, offers no code:
+pick the latest day, tick an issue or pick one network first.
+
+**Make analyst code from Abnormal issue counts (analysts).** On the Abnormal issue counts tab, tick the rows you want
+(or none, for the whole tab) and choose **Make analyst code**: the addresses of those rows go to a researcher as an
+analyst code (`LG-A-`) and a finding, exactly as for a pattern; the researcher sees the names and counts, never an
+address. One code takes 1 to 5,000 addresses. If the list changed since the page was drawn (a new run), the code is
+refused: reload the page and choose again.
+
+**Hosts of a Known or Asks row (analysts).** A Known pattern or an ask without a pattern code (two issues seen
+together, an infection with a CVE, a known-exploited CVE) opens the same host table: the hosts that carry it on the
+asks list's day, with the network filter, the download and **Make analyst code**. If the list and the day's data
+disagree (a run in between), the table says so: reload after the next run.
+
+**On the finding.** A finding made from a pattern shows, under its card on the Findings page, a closed panel
+**Organisational pattern LG-O-…**. Opening it shows the pattern's counts as researchers see them: the total over the
+kept days, its issues, its days and its networks by AS number, every count under 5 as "fewer than 5", and how many
+issues the analyst ticked. It is the same for everyone in the finding (researcher, management, advisor, analyst):
+no tick boxes, no host table, no address. A finding made from a cross-organisation pattern (`LG-XO-`) or an Abnormal
+issue count row (`LG-AB`) has the same panel, with one difference: researchers, analysts, administrators and management
+see every organisation named with its exact count (no "15 or more", no "fewer than 5"); the advisor sees the counts
+under the floor as above, beside the advisory window for their organisation. Auditors and external accounts see no
+panel.
+
+**The advisory.** The advisory comes from that review (or from the case's finding for the organisation), as every
+advisory, from its devices. Because the review was searched within the analyst code made from the pattern, Looking
+Glass knows the pattern: when it has 5 or more hosts in 2 or more networks other than the advisory's organisation, the
+Description of a new advisory starts with one sentence, "This pattern is also seen at other networks.", with no name
+and no count; the advisor may change or remove it. A reply code searched on its own, not within the selection, is not
+linked to the pattern, and its advisory has no such sentence.
+
+**On the map.** The whole day's panel on Network communications (nothing selected) has three more figures,
+**Organisational patterns** (its rows), **Abnormal issue counts** and **Cross-organisation patterns** (its rows), read from
+the same latest day as the card; each opens the card on its own tab (researchers see all three). They are not shown
+in demo mode.
+
+**Downloads.** **Download this list (CSV)** saves the tab you are on, **Download the counts (CSV)** an open pattern's
+counts and **Download the hosts (CSV)** (analysts) its host table. Each download is asked from Looking Glass again and
+written to the audit log: a host table as an export in the data-access log, a list of counts as "Organisational
+patterns downloaded (counts)".
+
+**Looking Glass asks.** Looking Glass looks at every pair of issues that 5 or more hosts carry together on a report
+day. It asks about a pair when three things hold, and says why in numbers:
+
+1. The pair is far more common than chance: Looking Glass works out how many hosts would carry both if the two issues
+   had nothing to do with each other ("expected"), and the pair must reach at least 5 times that, with a statistical
+   test that keeps false alarms under 1 in 100 over the whole day.
+2. The pair is well above its own usual: today's host count against the median of its last 28 days. A pair needs
+   7 days of history before it can be asked about. When its count has been the same every day, it is asked about only
+   if today's count would happen less than 1 time in 100 around that usual, the usual taken as at least 1.
+3. Then the asks are ranked by how far above their usual they are. For example: "Seen together on 41 hosts; 3
+   expected. Up from a usual 4. 80% in one network."
+
+Some things are always important: an infection and a CVE on the same host, a CVE on CISA's list of known exploited
+vulnerabilities (the copy Looking Glass keeps), abnormal issue counts and a pattern at 2 or more networks. Each is asked
+once when it is new, and again only when it grows well above its usual. Researchers and management see the same
+asks as counts only: every count 5 or more, no network named.
+
+**Indicators in the asks.** The Indicators kind is Intel gathered's own list, in its own order (the strongest first);
+it is not scored like the pairs. Researchers see each indicator as Intel gathered shows them; management sees only
+its kind ("An indicator (C2 domain)") and how many names and reports, never the indicator itself. Until Intel
+gathered has counted the report day, the Indicators kind says so and stays empty.
+
+**Where the asks are.** Looking Glass asks are on the research page (Definitions) and on Unusual activity, in the
+patterns card's asks tab. The Overview has no asks card, for any role.
 
 ## Management portal (Executive)
 
@@ -1261,6 +1561,14 @@ for you** first, then those for your information, the newest first in each; the 
 alert that says how things stand rather than that something happened (a daily reminder, such as the mail server's
 certificate not being checked) shows 00:00 UTC of the day, so anything that happens that day comes above it.
 
+The panel opens with a short fade and closes a little faster. While it asks for your notifications it shows the
+searching logo with **Checking for notifications…**; when the answer comes the list fades in and the panel resizes
+smoothly. A notification that arrives while the panel is open is marked for a moment by a thin line at its edge. If
+your computer is set to reduce motion, or Looking Glass runs in Lite display, nothing moves: the panel and its list
+simply appear. A refresh that fails, or system alerts that could not be read, are said at the top of the panel at once.
+Menus, lists to choose from and dialogs open with the same timing. Menus and lists to choose from also close with a
+short fade: the moment you close one it is closed (it takes no more clicks or keys) while it fades away.
+
 Administrators' bells also carry the platform's own alerts, among them: a report run that had problems, in the
 pipeline's own words for each one (a report that was refused, failed, quarantined or could not be downloaded, and the
 reason when the mailbox could not be read, for example *the mail server's certificate has expired*: whoever runs the
@@ -1271,7 +1579,7 @@ same thing, and comes back when what they say changes; and, every day while it l
 checked (Settings → Workers → **Check the mail server's certificate**). Among the others:
 
 - **A sign-up used a name or e-mail address that already has an account**: no account was made; the alert leads to
-  **Admin → Users → Sign-ups that made no account** ([Administration](#8-administration)).
+  **Admin → Sign-up conflicts** ([Administration](#8-administration)).
 - **Report types arrive that Looking Glass does not use yet**: a report type that reached the pipeline in the last 7
   days and is loaded into the database, but that no page reads (for example a report without IP addresses that is not
   an Intelligence report, or one left out by `EXCLUDE_COLLECTIONS` or `MONGO_COLLECTIONS` in the platform's `.env`).
@@ -1372,6 +1680,21 @@ The display adapts to TVs and weaker devices by itself (`?perf=lite` forces the 
   shows each time in this zone (clocks, stream, event details, chart hours, messages, the Executive report: "12:15:41
   UTC (15:15:41 Nairobi time)"), with daylight saving (Egypt, Morocco). For a UTC zone, as in Ghana, only UTC is
   shown. Changing it reloads nothing. See `TIMEZONE` in [CONFIGURATION.md](CONFIGURATION.md#country-and-constituency-also-on-the-settings-page).
+- **Start of work:** when your team starts work, in the time zone above (the installer asks it too). Yesterday's
+  report day is then ready **one hour before**, for every role at once: the map replay (from 00:00), the Executive
+  portal, the analysts' pages and the researchers' pattern pages all change day at that one moment. Before it changes,
+  Looking Glass checks the day: every report you received on each of the 7 days before must be in (each comes as one
+  file a day), and the pattern pages must be built from those same reports. A report with fewer records than usual
+  does not hold the day: a drop is news, not a fault. **If yesterday's reports are late:** **Wait** (the default)
+  keeps the previous day and says which reports are missing, at most until work starts (the hour before it is the
+  margin); it changes day as soon as they are in, or at the start of work with what is there, saying what is still
+  missing. **Switch on time** changes day at the ready time and says which are still missing. A report that arrives
+  later is added to the day, and the pages say so ("Updated at 10:40: … added"). The line under it says when the next
+  day is ready, in your time and UTC, and whether the server's clock is right: it is compared with network time, with
+  the database server's clock and with the browsers' clocks, and a clock more than 2 minutes off is reported here and
+  in the administrators' bell (Looking Glass never changes the clock itself; the message says how). Daylight saving is
+  followed. The time is chosen as an hour (00 to 23) and minutes; **Off**, the first hour, turns it off: each day starts replaying when its reports have arrived, as before. See `OPS_START`
+  in [CONFIGURATION.md](CONFIGURATION.md#country-and-constituency-also-on-the-settings-page).
 - **Constituency:** **Whole country**, or **Only selected networks and address ranges**. Every part of Looking Glass
   follows it (both platforms, the Executive portal, findings and advisories, combinations, the research pages, every
   export and the quarterly reports, each saying "Counted for: …"); only the quarterly purge works on the whole
@@ -1416,9 +1739,35 @@ from PeeringDB and RIPEstat (free public sources; only AS numbers are sent), wit
 identified, already known, failed). Hand-corrected names are never changed; failed look-ups are retried next time.
 The names appear everywhere at once.
 
+### The header menus
+
+The buttons at the top of every page beside the two platforms are grouped: **Monitor** (Network communications,
+Publicly accessible services, Abused or Compromised, Unusual activity), **Research** (the Research page, which was
+called Definitions), **Reports** (Advisory, Executive), **Investigate** (Combinations), **Findings**, **Your account**
+and **Settings**, the gear, which holds the administration pages together (Settings, Security, Admin, Audit portal),
+then **Log out**, last. A menu lists only the pages
+your role opens, and a menu with one page left is that page's plain button. Click a menu, or press Enter on it, to
+open it; Escape or a click elsewhere closes it. The page you are on is not offered. On the Overview the header has
+no page buttons: its **Your pages** cards offer each page, Security among them for administrators. The two platforms'
+headers have the same gear before **Log out**: Settings (this platform's part of Settings), Security, Admin and the
+Audit portal, each for the roles that may open it.
+
+**The Research page.** The page with the definitions, Intel gathered, the Organisational patterns card, the
+researchers' notes and the network names is called **Research** in the header, on its Overview card and in its own
+title. Its address is still `/definitions`, so older links, bookmarks and bell notifications open it as before. Who
+opens it is unchanged: researchers and administrators.
+
+### Security page (administrators)
+
+**Security** (in the header's Settings menu, the gear, or its card on the Overview) holds the administrator's security settings, which were on
+Settings → General: the sign-in check, the sign-in page name, the password policy, the code check and the service
+files. Each works as before, with the same confirmations and audit log entries; only the page changed. A bell
+notification sent before the move still opens the right card. Only administrators open it; anyone else gets the
+same refusal as for Settings.
+
 ### Sign-in check
 
-**Settings → General → Sign-in check** (administrators) chooses how people sign in and confirm high-value actions:
+**Security → Sign-in check** (administrators) chooses how people sign in and confirm high-value actions:
 **Passkey** (recommended for a site on the internet) or **Authenticator code** (recommended for an internal network).
 Pick one and press **Save the sign-in check**; it asks you to confirm every time, with a passkey while passkeys are in
 force. Passkeys can be chosen only on the site's host name over HTTPS, once you have registered your own two; the card
@@ -1429,9 +1778,20 @@ in the platform's `.env`, which wins over the page. If nobody can register a pas
 by an IP address), set `SIGNIN_CHECK=code` in `.env` on the server and run `deploy/reload.sh`. Every change is in the
 audit log.
 
+### Sign-in page name
+
+**Security → Sign-in page name** (administrators) is the one name the sign-in pages show: in the browser tab
+("Sign in · your name") and above the sign-in card, to everyone who opens them, signed in or not. It is empty by
+default, and then the sign-in pages show no name at all, only "Sign in": nothing an internet scanner can match to your
+organisation or to Looking Glass. That is the safer choice for a site on the internet; on an internal network, a short
+name helps people know they are in the right place. It is separate from the organisation's name (Settings →
+Organisation), which only the advisories carry. Type the name, or clear the field for none, and press **Save the
+sign-in page name**; at most 120 characters, without `<` or `>`. Saving asks you to confirm it's you when your
+sign-in is not recent, and every change is in the audit log ("Sign-in page name set", with the old and new name).
+
 ### Password policy
 
-**Settings → Password policy** (administrators): tick **Make passwords expire**, set how many days a password lasts,
+**Security → Password policy** (administrators): tick **Make passwords expire**, set how many days a password lasts,
 and **Save the policy** (with your own password). **Every account then chooses a new password at its next sign-in**,
 and again whenever its password is older than that. **Require every account to change its password at next sign-in**
 does the same at any moment, for example after a suspected leak (also with your password). The card shows how many
@@ -1440,6 +1800,15 @@ or person code); every change is in the audit log.
 
 If a password has expired, a box asks for a new one at sign-in, before the platform opens. It follows the usual rules
 and cannot be the expired one. Once it is saved the person goes straight in, and their other open sessions end.
+
+### Code check
+
+**Security → Code check** (administrators) lists the code files that differ from the release or that the release does
+not ship, each with its SHA-256, and what you can do with each (keep it as yours, or mark it not ours to be moved to
+quarantine). **Mark all N compiled files to move** marks every compiled Python file at once, with your password. Files
+you marked wait in a box above the list until the command it gives is run on the server (the dry run first). Files
+added on this server for the next release, listed with the SHA-256 they were landed with, fold into their own closed
+section. The details are in [OPERATIONS.md, the code check](OPERATIONS.md#the-code-check-security--code-check).
 
 NIST SP 800-63B advises against forced periodic changes without a sign a password was exposed; some audits and
 regulators still require them. The card says so; the choice is the installation's.
@@ -1613,20 +1982,30 @@ not updated from here. Updating by hand still works: [INSTALLATION.md](INSTALLAT
 
 **Admin** in the top bar (administrators):
 - **Users:** approve accounts waiting for approval with a role, change roles (**Role**, which never removes the last
-  administrator), revoke or restore, reset an authenticator, allow a password reset, end someone's sessions, delete.
+  administrator), **Disable** or **Enable**, reset an authenticator, allow a password reset, end someone's sessions,
+  delete. **Disable** signs the person out at once and stops them signing in; their data and history stay. **Enable**
+  gives the account back the status it had before (an account that was waiting for approval waits again). Above the
+  table, **All / Active / Pending approval / Disabled** shows the accounts of one status, with how many of each.
   Each account shows its profile and last sign-in. You cannot remove the last administrator or your own account. The
   bell announces sign-ups (one notice for everyone waiting, *"N people are waiting for your approval"*), leading here.
+  An account waiting for approval whose e-mail address belongs to a disabled or a deleted account is marked so, and
+  **Approve** asks before it goes ahead (it may be the same person signing up again); the audit log says it was
+  approved anyway. Deleting an account keeps its e-mail address as a keyed hash, never the address, for
+  `DELETED_EMAIL_KEEP_MONTHS` months (default 24), so a new sign-up with it makes no account (accounts deleted from
+  now on; [SECURITY.md](SECURITY.md)).
 - **Users → Add a person:** a one-time sign-up link (any role but administrator or auditor, who sign up on the
   sign-in page and are approved here). Choose the role (and, if you like, their name for the list), **Make a sign-up
   link** and copy it (shown once; the copy is recorded, never the link). Send it by your organisation's usual secure
   channel. They set their own password and authenticator; nothing secret passes through you. The link works once, for
   72 hours (`INVITE_HOURS`), even when sign-up on the sign-in page is closed; open links are listed with **Revoke**.
   Making, using and revoking a link are in the audit log, never the link itself.
-- **Users → Sign-ups that made no account:** the sign-ups of the last 7 days that used a sign-in name or an e-mail
+- **Admin → Sign-up conflicts:** its own tab, next to *Locked sign-ins*, with the count of the last 7 days on it
+  (the list was on the Users tab before 8 December 2026). The sign-ups of the last 7 days that used a sign-in name or an e-mail
   address that already has an account, newest first: the time (UTC), the full name and e-mail address typed, the
   sign-in name typed, and why no account was made (*The sign-in name already has an account* or *The e-mail address
-  already has an account*). The visitor saw the same pages as for any other sign-up, so the sign-in page never tells
-  anyone which names are taken. If one of them is a real person, give them a sign-up link (**Add a person**). Many in
+  already has an account*), and the state of the account it matched (*Active*, *Disabled*, *Deleted*, or *Not
+  recorded* for entries from before this was kept). The visitor saw the same pages as for any other sign-up, so the sign-in page never tells
+  anyone which names are taken. If one of them is a real person, give them a sign-up link (**Add a person**, on the Users tab). Many in
   a short time can mean someone is trying out names. The bell's alert about such a sign-up leads here. Like the users
   table, this list is for administrators only (permission *users*).
 - **Roles & permissions:** the permissions of each role, and custom roles.
@@ -1721,6 +2100,21 @@ dates, in UTC) applies to every tab.
 - **Access review:** every account with its role and what that role may do, its authenticator, last sign-in, who
   approved it and flags (no authenticator, dormant, pending too long, every permission), and the roles matrix.
 - **Signed in now:** every session with its address, location, browser and expiry (read only).
+- **Sign-up conflicts:** the sign-ups that made no account because the sign-in name or e-mail address already had one,
+  from the audit log, always over the keeping time below (not the period chosen at the top): how many, how many for a
+  name
+  and for an e-mail address, how many came with a one-time sign-up link, a count per day, and the most in any one hour
+  (10 or more in an hour is pointed out: someone may be testing which names have accounts), and how many matched an
+  active account, one waiting for approval, a disabled or a deleted one (counts only; older entries count as not recorded). Each one is listed with its
+  time, why no account was made and, for a name, the account whose name was used, with what was typed (full name,
+  e-mail address, sign-in name). The tab covers the keeping time, `SIGNUP_CONFLICT_KEEP_DAYS` (90 days by default, 7
+  to 400): what was typed is kept that long and then removed (on every new one, once a day and after the quarterly
+  purge), and only the newest 200 are kept; backups made earlier still hold older entries until those backups are
+  removed. Each entry is tied to its audit entry by a key both carry; a kept entry that cannot be tied to one audit
+  entry for certain is listed apart, as "no matching audit entry", and one with no usable time as "time unknown" (it
+  is kept). "not kept" means older than the keeping time, beyond the newest 200, or not tied for certain. Each time
+  you open the tab, the audit log records who and how many rows (never what was typed), even with
+  `DATA_ACCESS_LOG=0`. Read only. Self-test entries are left out.
 - **Sender check:** the pipeline's DKIM results for the period: the mode (record only or blocking), reports checked
   and the share validly signed by the expected domain, those that did not pass (signature fails, not signed, another
   signer, cannot be checked), held back or released; results per day; the signing keys seen (domain, selector,

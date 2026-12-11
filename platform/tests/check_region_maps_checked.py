@@ -171,6 +171,15 @@ try:
     ok("...the tool wrote it to the audit log (code_integrity_local_recorded, the path, the SHA-256)",
        len(logged) == 1 and logged[0][0] == "code_integrity_local_recorded"
        and logged[0][1]["target"] == "platform/static/data/adm1/KE.json" and SF.sha256_of(ke) in logged[0][1]["detail"], logged)
+    # the record step's audit child imports auth: run as it is when a map tool runs by hand (no PYTHONPYCACHEPREFIX
+    # from a unit), it must leave no compiled file beside the code (2026-12-08: it wrote __pycache__/auth.*.pyc, which
+    # the check below then reported as a HIGH compiled file)
+    pyc = [os.path.relpath(os.path.join(d, f), base) for d, _, fs in os.walk(base) for f in fs if f.endswith(".pyc")]
+    ok("...the record step left no compiled file (__pycache__) beside the code", not pyc
+       and not any(n == "__pycache__" for _, ds, _ in os.walk(base) for n in ds), pyc)
+    sf_src = open(os.path.join(PLAT, "deploy", "stale_files.py"), encoding="utf-8").read()
+    ok("...its child starts isolated, as every other launch (stale_files.isolated: -I, -X pycache_prefix)",
+       'subprocess.run(isolated(py if os.path.isfile(py) else sys.executable, "-c", code, folder, tool)' in sf_src)
     st = CI.check(base, Audit())
     ok("...the check writes it to the audit log once when it first accepts it (code_integrity_local_accepted)",
        [a[0] for a in AUDIT] == ["code_integrity_local_accepted"] and AUDIT[0][2] == "platform/static/data/adm1/KE.json"
@@ -178,7 +187,7 @@ try:
     CI.check(base, Audit())
     ok("...and not again", len(AUDIT) == 1, AUDIT)
     v = CI.local_view(CI.state(base).get("local"))
-    ok("...the Settings → Code check view lists it (the record is there, the file, its SHA-256, the tool, when)",
+    ok("...the Security → Code check view lists it (the record is there, the file, its SHA-256, the tool, when)",
        v["present"] and [a["key"] for a in v["accepted"]] == ["platform/static/data/adm1/KE.json"]
        and v["accepted"][0]["sha256"] == SF.sha256_of(ke) and v["accepted"][0]["tool"] == "fetch_world_boundaries"
        and v["accepted"][0]["at"], v)

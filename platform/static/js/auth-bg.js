@@ -19,7 +19,9 @@
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const TAU = Math.PI * 2, rad = Math.PI / 180;
   // world-atlas 2.0.2 land-110m (ISC; Natural Earth, public domain), served by this server itself (review 2026-11-15):
-  // the sign-in page makes no outside request, and the CSP needs no CDN. The hash below still checks it.
+  // the sign-in page makes no outside request, and the CSP needs no CDN. The hash below still checks it. On the
+  // sign-in pages it is in the page (the "lg-land" data block, checked against the same hash by signin_assets.py,
+  // anti-fingerprinting A, 2026-12-08); a page without the block (signed in) fetches the file.
   const LAND_URL = "/static/data/land-110m.json";
   const LAND_SRI = "sha384-5oFOGoMd0tkagYW08lVco4uAi7XDEDBwBxOdeKx+SA1ihbsHiR/aFAJGretluTzG";
   let W = 0, H = 0, dpr = 1;
@@ -39,7 +41,9 @@
   // land: decode the TopoJSON and keep the dots that fall on land
   (async () => {
     try {
-      const topo = await (await fetch(LAND_URL, { integrity: LAND_SRI, mode: "cors", credentials: "omit" })).json();
+      const inl = document.getElementById("lg-land");
+      const topo = inl ? JSON.parse(inl.textContent)
+        : await (await fetch(LAND_URL, { integrity: LAND_SRI, mode: "cors", credentials: "omit" })).json();
       const [sx, sy] = topo.transform.scale, [tx0, ty0] = topo.transform.translate;
       const arcs = topo.arcs.map((a) => { let x = 0, y = 0; return a.map(([dx, dy]) => { x += dx; y += dy; return [x * sx + tx0, y * sy + ty0]; }); });
       const ring = (ids) => { const pts = []; for (const i of ids) { const a = i < 0 ? arcs[~i].slice().reverse() : arcs[i]; pts.push(...(pts.length ? a.slice(1) : a)); } return pts; };
@@ -62,6 +66,21 @@
       land = keep;
     } catch { land = []; }                                  // offline or blocked: the plain dotted sphere stays
   })();
+  // a sign-in page reached by a view transition (auth_base.html, ISSUES row 27d): the land was on the page before, so it
+  // is there from the first frame (its fade-in would read as the globe emptying and filling again); the land is built
+  // above before the first frame (the data block is in the page). /welcome takes no view transition: its dive is as it was
+  const arrived = () => { landAlpha = 1; };
+  let crossing = false;
+  try { crossing = document.documentElement.matches(":active-view-transition"); } catch { /* not supported */ }
+  if (crossing) arrived();
+  else addEventListener("pagereveal", (e) => {
+    const v = e.viewTransition;
+    if (!v) return;
+    // a page that takes no transition (/welcome) is still handed the one the sign-in page offered, already dropped:
+    // expected, so not reported as an error (row 27e); /welcome's dive keeps its own fade-in of the land
+    for (const p of [v.ready, v.finished, v.updateCallbackDone]) if (p && p.catch) p.catch(() => {});
+    if (!document.body.classList.contains("lg-welcome")) arrived();
+  }, { once: true });
 
   // view: yaw / pitch / zoom, dragged with inertia, auto-rotation when idle
   let yaw = 0.35, pitch = 0.28, zoom = 1, vYaw = 0, vPitch = 0, drag = null, lastInput = -1e9;

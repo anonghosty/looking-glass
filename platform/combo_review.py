@@ -106,6 +106,10 @@ def install(app, ctx):
         rv0 = sent_review(job) if entry.get("kind") != "a" and not job.get("verify") else None
         if rv0:                                          # already sent to management: the page shows where it stands
             apply(job, rv0)
+        # a pattern code (2026-12-11, the user: "these have to be tickable for every combo code type for organisations"):
+        # its infections, CVEs/issues and across-report patterns, each with its devices, to tick per organisation as an
+        # LG-C/X search's are; no download lock (needs_review stays off: a pattern is already the researcher's finding)
+        pattern = entry.get("kind") == "p"
         if entry.get("kind") == "a" or not ctx.get("cross"):
             return
         hs = hosts_of(job)
@@ -116,16 +120,20 @@ def install(app, ctx):
         found, section = job["inputs"][1], entry.get("section")
         asn_of = {}
         for e in found:
-            ip = e.get("src_ip") if section == "infections" else e.get("ip")
+            if pattern:                                    # a pattern's records lie on both platforms
+                ip, asn = (e.get("src_ip"), e.get("src_asn")) if e.get("src_ip") else (e.get("ip"), e.get("asn"))
+            else:
+                ip = e.get("src_ip") if section == "infections" else e.get("ip")
+                asn = e.get("src_asn") if section == "infections" else e.get("asn")
             if ip and ip not in asn_of:
-                asn_of[ip] = e.get("src_asn") if section == "infections" else e.get("asn")
+                asn_of[ip] = asn
         pv = job["preview"] or {}
         # each across-report pattern, infection and CVE/issue with its devices (to tick into the report, 2026-11-14:
         # the infections and CVEs could be seen but not ticked)
         for x in (pv.get("cross") or []) + (pv.get("infections") or []) + (pv.get("issues") or []):
             x["devices"] = [{"ip": ip, "asn": str(asn_of.get(ip) or ""), "network": ctx["network"](asn_of.get(ip)) if asn_of.get(ip) else ""}
                             for ip in x.pop("ips", [])]
-        job["needs_review"] = bool((job["preview"] or {}).get("cross")) and not job.get("verify")
+        job["needs_review"] = not pattern and bool((job["preview"] or {}).get("cross")) and not job.get("verify")
         if job["needs_review"]:
             apply(job, F.review_for(entry["code"], job["user"], False, job.get("within") or ""))
 
@@ -180,11 +188,14 @@ def install(app, ctx):
         """The search's records (their ids, per day), so the report can be made from exactly them later (owner-only)."""
         entry, found, per_day, days, around = j["inputs"][:5]
         by_day = collections.defaultdict(lambda: {"found": [], "around": []})
+        pattern = entry.get("kind") == "p"
         for key, evs in (("found", found), ("around", around)):
             for e in evs:
                 d = str(e.get("extracted_date") or e.get("timestamp") or "")[:10]
                 if e.get("id") and d:
-                    by_day[d][key].append(e["id"])
+                    # a pattern search holds both platforms' records: the services ones apart (lgsearch)
+                    k_ = "found_svc" if pattern and e.get("_platform") == "services" else key
+                    by_day[d].setdefault(k_, []).append(e["id"])
         os.makedirs(paths["store"], mode=0o700, exist_ok=True)
         tmp = kept_path(fid) + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -192,8 +203,39 @@ def install(app, ctx):
             # with the report day's notes (the same combination, or changed, on the other days in memory) and each
             # device's infections, issues and CVEs, so the advisory says what the search said (2026-11-17)
             json.dump({"code": entry["code"], "section": entry.get("section"), "per_day": per_day, "by_day": by_day,
-                       "report_day": j.get("flags_day"), "earlier": j.get("earlier") or {}, "flags": j.get("dev_flags") or {}}, fh)
+                       "report_day": j.get("flags_day"), "earlier": j.get("earlier") or {}, "flags": j.get("dev_flags") or {},
+                       # a pattern code: what it stood for when sent (no address), so its report is made after the
+                       # kept days have moved on (a pattern is known only while a kept day lists it)
+                       **({"pattern": {k: entry[k] for k in ("kind", "code", "pattern_kind", "section", "items", "orgs",
+                                                              "row_day", "parts", "name")}} if pattern else {})}, fh)
         os.replace(tmp, kept_path(fid))
+
+    def pattern_records(kept, rv):
+        """A pattern code's kept search loaded again (lgsearch): both platforms' records of each day, in the one shape
+        (combos_pattern.one_shape), with the entry as it was sent."""
+        import combos_pattern as CP
+        entry = dict(kept["pattern"])
+        entry["parts"] = [tuple(p) for p in entry.get("parts") or []]
+        # the search's devices (the kept flags are per device): a communications record is put under its device
+        hosts = set((kept.get("flags") or {}).keys()) or None
+        flat = []
+        for iso, ids in kept["by_day"].items():
+            for plat, key in (("comms", "found"), ("services", "found_svc")):
+                want = set(ids.get(key) or [])
+                if not want:
+                    continue
+                day = ctx["day"](plat, iso)
+                if day is None:
+                    return None, f"The records of {iso} could not be loaded from the database just now: try again in a moment."
+                flat += [CP.one_shape(e, plat, hosts) for e in day.events if e.get("id") in want]
+        if rv.get("decision") == "analyst" or (rv.get("drilled") and rv.get("decision") == "researcher"):
+            only = analyst_devices(rv)
+            flat = [e for e in flat if e.get("src_ip") in only]
+        n_by_day = collections.Counter(str(e.get("extracted_date") or e.get("timestamp") or "")[:10] for e in flat)
+        per_day = [(dd, n_by_day.get(dd, 0)) for dd, _ in (tuple(p) for p in kept["per_day"])]
+        return {"entry": entry, "found": flat, "around": [], "per_day": per_day, "m": CP.PMatcher(entry), "plat": "comms",
+                "report_day": kept.get("report_day"), "earlier": kept.get("earlier") or {},
+                "flags": kept.get("flags") if isinstance(kept.get("flags"), dict) else None}, ""
 
     def records_of(fid):
         """The kept search of a review, loaded again: {entry, found, around, per_day, m, plat}; (None, error)."""
@@ -206,6 +248,8 @@ def install(app, ctx):
                 kept = json.load(fh)
         except (OSError, ValueError):
             return None, "This review was sent before its search was kept: open the combination and generate the report there."
+        if isinstance(kept.get("pattern"), dict) and kept["pattern"].get("code") == rv["source"]:
+            return pattern_records(kept, rv)               # lgsearch: a pattern code's review
         entry = book.resolve_any(rv["source"])
         if not entry:
             return None, "The combination is no longer known here."
@@ -242,9 +286,33 @@ def install(app, ctx):
                 "report_day": kept.get("report_day"), "earlier": kept.get("earlier") or {},
                 "flags": kept.get("flags") if isinstance(kept.get("flags"), dict) else None}, ""
 
-    def drill_build(source, comms, evs, label):
+    def pattern_selection(source, evs, label):
+        """The analyst code carrying a pattern search's Executive view (lgsearch): an analyst code reads one platform's
+        days, and a pattern's records can be on both, so one code per platform the records are on. The first (the
+        platform with the most devices) is the drill_code; the other is made from it (sel.from_code), so its channel is
+        the same finding's. Returns (code, [the other codes], [{code, platform, devices}] for the review page's
+        Executive tabs, one per platform: display only)."""
+        by = {}
+        for e in evs:
+            by.setdefault(e.get("_platform") or "comms", []).append(e)
+        order = sorted(by, key=lambda p: (-len({e.get("src_ip") for e in by[p]}), p))
+        if not order:
+            return None, [], []
+        mk = ctx["acodes"].make_selection
+        first = mk(order[0], by[order[0]], source, label)
+        tabs = [{"code": first, "platform": order[0], "devices": len({e.get("src_ip") for e in by[order[0]]})}] if first else []
+        more = []
+        for p in order[1:] if first else []:
+            c = mk(p, by[p], first, f"{label} ({'services' if p == 'services' else 'network communications'})")
+            if c:
+                more.append(c)
+                tabs.append({"code": c, "platform": p, "devices": len({e.get("src_ip") for e in by[p]})})
+        return first, more, tabs
+
+    def drill_build(source, comms, evs, label, code_of=None):
         """Management's figures of exactly these records (the devices an analyst drilled down to), counts only, and an
-        analyst code standing for them (the Executive portal shows that selection). (None, None) for no records."""
+        analyst code standing for them (the Executive portal shows that selection). (None, None) for no records.
+        code_of: a pattern search's own carrier (pattern_selection); its other codes go into figs["more_codes"]."""
         if not evs:
             return None, None
         host = (lambda e: e.get("src_ip")) if comms else (lambda e: e.get("ip"))
@@ -263,6 +331,12 @@ def install(app, ctx):
                 "per_day": sorted([d_, n] for d_, n in days_.items() if d_),
                 # the top 8 networks, with how many there are ("Top 8 of 23 networks" on the page), and the regions' count
                 "regions_total": len(regs), "totals": {"top_networks": len(nets), "regions": len(regs)}}
+        if code_of is not None:
+            code_, more, tabs = code_of(source, evs, label) if ctx.get("acodes") else (None, [], [])
+            if more:
+                figs["more_codes"] = more
+                figs["by_platform"] = tabs             # review.js: one Executive tab per platform (display only)
+            return figs, code_
         code_ = ctx["acodes"].make_selection("comms" if comms else "services", evs, source, label) if ctx.get("acodes") else None
         return figs, code_
 
@@ -427,7 +501,12 @@ def install(app, ctx):
                 pass
         src = book.resolve_any(rv["source"]) if hasattr(book, "resolve_any") else None
         notes, rf = [], None
-        if src and src.get("kind") != "a" and ctx.get("notes"):
+        # a pattern code (LG-O/XO/AB/KP) is no combination of one name: resolve_any knows none, so its notes are those
+        # carrying the code on any name (notes.with_code, as the Combinations page lists them; walkthrough 2026-12-11:
+        # the review said "No note from the researchers" under a note and a finding carrying the pattern)
+        import combos_pattern as CP
+        pattern_src = bool(CP.PATTERN_RX.match(str(rv.get("source") or "")))
+        if ((src and src.get("kind") != "a") or pattern_src) and ctx.get("notes"):
             # the researcher's own finding on this combination, if any (the first that carries the code and is not a review)
             with F.lock:
                 F._load()
@@ -439,10 +518,11 @@ def install(app, ctx):
                       "role": _findings.role_label(r0.get("role", ""), _findings.acted_role(r0))}
             # the note the finding was made from is the finding: shown once, as the finding (2026-11-17: the same words
             # appeared twice, as "Their finding" and again as a note)
-            same = lambda n: bool(r0) and n.get("user") == r0.get("user") and " ".join(str(n.get("text") or "").split()) == \
-                " ".join(str(r0.get("text") or "").split())                                       # noqa: E731
-            notes = [{k: v for k, v in n.items() if k != "user"} for n in ctx["notes"].list(src["section"], src["name"])
-                     if not same(n)]
+            # notes.shown() carries no "user" (pages never hold sign-in names), so the note is matched by the finding it
+            # became (its "finding" number); the old user+text test never matched (walkthrough 2026-12-11)
+            same = lambda n: bool(r0) and (n.get("finding") or {}).get("number") == f"#{r0['id']}"   # noqa: E731
+            listed = ctx["notes"].with_code(rv["source"]) if pattern_src else ctx["notes"].list(src["section"], src["name"])
+            notes = [{k: v for k, v in n.items() if k != "user"} for n in listed if not same(n)]
         if rf and not _findings.viewer_sees_hosts():
             # the researcher's finding is free text: masked for viewers who do not see hosts (management), as
             # findings.shown() masks the finding itself (the notes come masked from notes.list); its name kept
@@ -499,7 +579,8 @@ def install(app, ctx):
         # an organisation alone is enough (the owner, 2026-11-30): the researcher's view of that organisation's devices,
         # as the plain send box already allowed; the organisations are checked against the search below
         asked_nets = [str(x).strip() for x in (b.get("networks") or []) if str(x).strip()]
-        if avail and not (codes or t_inf or t_iss or asked_nets):
+        # a pattern code may go as the whole pattern, nothing ticked (its ticks are optional, 2026-12-11)
+        if avail and j["inputs"][0].get("kind") != "p" and not (codes or t_inf or t_iss or asked_nets):
             return jsonify(error="Tick an organisation, or at least one across-report pattern, infection or CVE/issue, to send."), 400
         # no across-report data: the combination goes to management as it is (the researcher's view), for the advisory
         title = str(b.get("title") or "").strip()[:140]
@@ -553,10 +634,18 @@ def install(app, ctx):
         drilled_ips = {d.get("ip") for x in sent + sent_inf + sent_iss for d in x.get("devices") or [] if d.get("ip")}
         found_all, comms = j["inputs"][1], section == "infections" or entry.get("platform") == "comms"
         host_of = (lambda e: e.get("src_ip")) if comms else (lambda e: e.get("ip"))
+        # a pattern code (lgsearch; the user's "a", 2026-12-10): its devices are what is sent, so the drill-down is the
+        # pattern's devices (one organisation's part on its finding), with the same carrier as LG-C/X: a hidden analyst
+        # code that only carries the Executive view, in the finding's channel. Approval and dismissal stay on the finding
+        pattern = entry.get("kind") == "p"
+        if pattern:
+            drilled_ips = {host_of(e) for e in found_all if host_of(e)}
 
         def drill_of(ips, label):
-            return drill_build(entry["code"], comms, [e for e in found_all if host_of(e) in ips], label)
-        drill_label = f"The devices the analyst drilled down to in {entry['code']}"
+            evs = [e for e in found_all if host_of(e) in ips]
+            return drill_build(entry["code"], comms, evs, label, code_of=pattern_selection if pattern else None)
+        drill_label = (f"The devices of the pattern {entry['code']}" if pattern
+                       else f"The devices the analyst drilled down to in {entry['code']}")
         # the organisations (networks) it is for: none named = the whole combination (an overview, the advisor picks the
         # organisations later); one = a finding for that organisation; several = a case with one sub-finding each
         per_net = per_network(j)

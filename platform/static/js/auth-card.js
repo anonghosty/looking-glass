@@ -2,7 +2,11 @@
    SPDX-FileCopyrightText: the project's contributors */
 
 /* Sign-in and account pages
-   * buttons open the matching form in place (sign in, create an account); Back returns to the choice
+   * buttons open the matching form in place (sign in, create an account); every Back is a card button that turns the
+     card to a view already in it (the choice, or sign-in from the second step): no page load, no request (row 27b)
+   * data-go (Create an account, Forgot password?, the reset page's tabs, Back to sign in): the other sign-in page's
+     card is fetched and turned in in place of this one, no page load (row 27c); place() also puts in the answer of
+     a step that sends a form (auth-step.js, row 27d)
    * the eye shows / hides a password
    * live password strength: the same rules the server enforces (12+ characters, upper and lower case, a number,
      a symbol); the form cannot be sent until they are met and the two passwords match */
@@ -15,20 +19,25 @@
       for (const k of Object.keys(localStorage)) if (k === "tm.pins" || k.startsWith("tm.pins:")) localStorage.removeItem(k);
     } catch { /* private mode: nothing was stored */ }
   }
-  // ---------------- views
-  const card = document.getElementById("authCard");
-  if (card) {
+  // ---------------- views (init runs again on a card put in place by auth-step.js, ISSUES row 27, or by go() below)
+  function init(card) {
+    if (!card) return;
+    bind(card);                                           // the fields' own checks, on a card put in place too
     const views = [...card.querySelectorAll(".auth-view")];
+    if (!views.length) return;                            // a card without views (reset password, recovery codes)
     const show = (v, focus) => {
       if (!views.some((x) => x.dataset.v === v)) v = "choice";
       card.dataset.view = v;
       for (const x of views) {
         const on = x.dataset.v === v;
         x.hidden = !on;
-        if (on) { x.classList.remove("auth-in"); void x.offsetWidth; x.classList.add("auth-in"); }
+        // a card that is turning in arrives whole: the view's own slide-and-fade would start when the turn ends and
+        // dim the card once more (the dimmed frame ~1 s after Continue, ISSUES row 27)
+        if (on && !card.classList.contains("lg-turn-in")) { x.classList.remove("auth-in"); void x.offsetWidth; x.classList.add("auth-in"); }
       }
       if (focus) { const f = card.querySelector(`.auth-view[data-v="${v}"] input:not([type=hidden]), .auth-view[data-v="${v}"] button`); if (f) f.focus(); }
-      try { history.replaceState(null, "", v === "choice" ? location.pathname : `/login?form=${v}`); } catch { /* */ }
+      // Back on /register lands on the choice in place: the address is /login's, so a reload shows the same card
+      try { history.replaceState(null, "", v === "choice" ? "/login" : `/login?form=${v}`); } catch { /* */ }
     };
     card.addEventListener("click", (e) => {
       const b = e.target.closest("[data-show]");
@@ -41,6 +50,64 @@
     });
     show(card.dataset.view || "choice", card.dataset.view !== "choice");
   }
+
+  // ---------------- another sign-in page's card in place (ISSUES row 27c; the user: "every button in sign shouldnt
+  // break"): Create an account, Forgot password?, the reset page's two tabs, Back to sign in. The card starts its turn
+  // at the click (LGTurn.out), the page asked for is fetched as it would load, and its card is put in place inside the
+  // turn (LGTurn.swapIn, as auth-step.js): no new page, so the globe and the page stay. Only the sign-in pages; any
+  // failure loads the page the usual way.
+  // The ONE list of what may be put in place (the Architect's D1, row 27d): an answer whose final address is this site
+  // AND one of the sign-in pages. The authenticator set-up and the recovery codes are answered at /register and /login
+  // (the forms' own addresses), so they are on it; /welcome and every page after sign-in are not (those steps are
+  // sent the usual way, auth-step.js).
+  const SIGNED_OUT = /^\/(?:login|register|forgot)(?:\?|$)/;
+  const signedOut = (at) => at.origin === location.origin && SIGNED_OUT.test(at.pathname + at.search);
+  let going = false;
+  // the page the usual way, only as the fallback (the loader when a page has one; the sign-in pages have none)
+  const load = (url) => { if (window.LGLoader) window.LGLoader.go(url); else location.assign(url); };
+  // the answer page's card in place of this one, inside the turn; scripts inside it are removed. The old card leaves
+  // the page with its fields, which are emptied first (the Architect's D3: no copy of a password stays behind).
+  function place(card, doc, addr, started, done) {
+    const next = doc.querySelector(".auth-card"), T = window.LGTurn;
+    if (!next) return false;
+    for (const s of next.querySelectorAll("script")) s.remove();
+    document.adoptNode(next);
+    // a set-up card (a wrong code at Confirm answers with it again): its QR code is drawn before it turns in, here, the
+    // one place every card put in place passes (enrol.js; row 27e)
+    if (window.LGEnrol) window.LGEnrol(next);
+    const ready = (c) => {
+      for (const i of card.querySelectorAll("input")) i.value = "";
+      try { history.replaceState(null, "", addr); } catch { /* */ }
+      if (doc.title) document.title = doc.title;
+      init(c);
+      if (done) done(c);
+    };
+    if (T) T.swapIn(card, next, started, ready);
+    else { card.replaceWith(next); ready(next); }
+    return true;
+  }
+  function go(url) {
+    const card = document.querySelector(".auth-card"), T = window.LGTurn;
+    if (going || !card) return;
+    if (!SIGNED_OUT.test(url) || !(window.fetch && window.DOMParser)) { load(url); return; }
+    going = true;
+    const started = T ? T.out(card) : 0;
+    fetch(url, { credentials: "same-origin", cache: "no-store" })
+      .then(async (r) => {
+        const at = new URL(r.url, location.href);
+        if (!signedOut(at)) throw new Error("no card");
+        const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+        if (!place(card, doc, at.pathname + at.search, started, () => { going = false; })) throw new Error("no card");
+      })
+      .catch(() => { going = false; load(url); });
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".auth-card [data-go]");
+    if (!b) return;
+    e.preventDefault();
+    go(b.dataset.go);
+  });
+  window.LGCard = { init, place, signedOut };
 
   // ---------------- show / hide password
   document.addEventListener("click", (e) => {
@@ -86,7 +153,6 @@
     const mark = document.querySelector(`[data-ok-for="${inp.id}"]`);
     if (mark) mark.classList.toggle("on", !!ok);
   }
-  for (const inp of document.querySelectorAll("[data-strength]")) { inp.addEventListener("input", () => check(inp)); check(inp); }
 
   // e-mail and names: the server's own rules (auth.py EMAIL_RE / profile_problem), checked while typing
   const EMAIL = /^(?=.{6,254}$)(?=[^@]{1,64}@)[A-Za-z0-9_%+\-]+(?:\.[A-Za-z0-9_%+\-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,24}|xn--[A-Za-z0-9\-]{2,59})$/;
@@ -104,27 +170,35 @@
     else if (v && (final || /@.+\.[A-Za-z]{2,}$/.test(v)) && !EMAIL.test(v)) msg = "Enter a valid email address, like name@organisation.org.";
     note(inp, msg);
   }
-  for (const inp of document.querySelectorAll("[data-email]")) {
-    inp.addEventListener("input", () => checkEmail(inp, false));
-    inp.addEventListener("blur", () => checkEmail(inp, true));
-    if (inp.value) checkEmail(inp, true);
-  }
-  for (const inp of document.querySelectorAll("[data-person]")) {
-    const chk = (final) => {
-      const v = inp.value.trim(), letters = (v.match(/\p{L}/gu) || []).length;
-      note(inp, v && (final || v.length >= 2) && letters < 2 ? `${inp.dataset.person}: use letters (2-100 characters).` : "");
-    };
-    inp.addEventListener("input", () => chk(false)); inp.addEventListener("blur", () => chk(true));
-  }
-  // before sending: check every field once more, so the first problem is shown at once
-  for (const f of document.querySelectorAll('form[action$="/register"]')) {
-    f.addEventListener("submit", (e) => {
-      for (const inp of f.querySelectorAll("[data-email]")) checkEmail(inp, true);
-      for (const inp of f.querySelectorAll("[data-person]")) inp.dispatchEvent(new Event("blur"));
-      if (!f.checkValidity()) { e.preventDefault(); f.reportValidity(); }
+  // the fields' checks are bound once per element: on the page's card at load and on a card put in place (init)
+  const bound = new WeakSet();
+  const each = (root, sel, f) => { for (const x of root.querySelectorAll(sel)) if (!bound.has(x)) { bound.add(x); f(x); } };
+  function bind(root) {
+    each(root, "[data-strength]", (inp) => { inp.addEventListener("input", () => check(inp)); check(inp); });
+    each(root, "[data-email]", (inp) => {
+      inp.addEventListener("input", () => checkEmail(inp, false));
+      inp.addEventListener("blur", () => checkEmail(inp, true));
+      if (inp.value) checkEmail(inp, true);
     });
+    each(root, "[data-person]", (inp) => {
+      const chk = (final) => {
+        const v = inp.value.trim(), letters = (v.match(/\p{L}/gu) || []).length;
+        note(inp, v && (final || v.length >= 2) && letters < 2 ? `${inp.dataset.person}: use letters (2-100 characters).` : "");
+      };
+      inp.addEventListener("input", () => chk(false)); inp.addEventListener("blur", () => chk(true));
+    });
+    // before sending: check every field once more, so the first problem is shown at once
+    each(root, 'form[action$="/register"]', (f) => {
+      f.addEventListener("submit", (e) => {
+        for (const inp of f.querySelectorAll("[data-email]")) checkEmail(inp, true);
+        for (const inp of f.querySelectorAll("[data-person]")) inp.dispatchEvent(new Event("blur"));
+        if (!f.checkValidity()) { e.preventDefault(); f.reportValidity(); }
+      });
+    });
+    each(root, "[data-match]", (inp) => inp.addEventListener("input", () => match(inp)));
   }
-  for (const inp of document.querySelectorAll("[data-match]")) inp.addEventListener("input", () => match(inp));
+  bind(document);
+  init(document.querySelector(".auth-card"));
 
   // TV remotes and keyboards without a mouse: arrows move through the sign-in card (buttons, fields, links), OK presses.
   // With nothing focused yet, the first arrow goes to the card's main button. Up from the first item reaches the globe.

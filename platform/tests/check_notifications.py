@@ -101,7 +101,7 @@ try:
         def __init__(self, items):
             self.items = items
 
-        def for_user(self, user, now=None, has_perm=None):
+        def for_user(self, user, now=None, has_perm=None, current=True):
             return list(self.items)
 
         def clear(self, user, ids):

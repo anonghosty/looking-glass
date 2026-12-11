@@ -12,6 +12,8 @@
    findings, the server refuses every other account, and the external role and the auditor get none.
 5. The no-access page goes back to the role's own Overview; Settings has no second way to Definitions; the advisory
    portal's finding numbers open that finding; the map script no longer looks for the removed buttons.
+7. Admin → Sign-up conflicts is its own tab next to Locked sign-ins, shown only with the 'users' permission, with
+   its badge; the Users tab no longer holds the list (n9c, the user 2026-12-08).
 The browser side (visible, uncovered navigation per page and role) is in browser_checks.py (nav_once).
 Run from the platform's folder: python3 tests/check_nav_once.py (LG_HELD_DIR: held .new files).
 """
@@ -58,6 +60,7 @@ JDIR = os.path.join(HERE, "static", "js")
 env = Environment(loader=ChoiceLoader([FunctionLoader(lambda name: read(os.path.join(TDIR, name)) or None)]))
 env.policies["json.dumps_kwargs"] = {"sort_keys": True, "default": lambda o: None}   # a value the stub context lacks
 env.globals.update(url_for=lambda *a, **k: "/static/" + str(k.get("filename", "")),
+                   signin_css=lambda: "", signin_js=lambda *n: "", signin_land=lambda: "", sn=lambda n: n,   # signin_assets.py (the sign-in pages)
                    lg_greeting=lambda: ("Good morning, ", "Grace", ". Welcome to Looking Glass."),
                    lg_findings_team=lambda perms: finding_rules.is_team(lambda p: p in (perms or ())),
                    lg_external=external_access.is_external)
@@ -103,11 +106,9 @@ for role in ROLES:
        re.findall(r'aria-label="([^"]+)"', h))
 idx = read(os.path.join(TDIR, "index.html"))
 ok("index.html: no page group over the map's Overview (.intro-nav, #introSettings)", 'class="intro-nav"' not in idx and 'id="introSettings"' not in idx)
-for role in [r for r in ROLES if "view" in ROLES[r]]:
-    intro, _ = intro_of(render("index.html", role))
-    corner = re.search(r'<div class="intro-gear-wrap">(.*?)<span class="intro-scope"', intro, re.S)
-    ok(f"index.html, {role}: the Overview's header keeps Log out only", corner and "<a " not in corner.group(1)
-       and 'action="/logout"' in corner.group(1), corner.group(1)[:200] if corner else "no corner")
+# 2026-12-09: the map page has no Overview inside it any more; overview.html is every role's Overview (checked above)
+ok("index.html: no Overview dialog over the map (the Overview is overview.html)", '<section class="intro"' not in idx
+   and 'id="btnOverview" href="/"' in idx)
 
 print("2. The logo beside an Overview button is branding only")
 for f in sorted(os.listdir(TDIR)):
@@ -175,14 +176,14 @@ print("6. External accounts: only the two platforms and Abused or Compromised ar
 # by page (a ?query or #part is the same page); Your account too: on a public installation an external account
 # registers its passkeys like everyone else (external_access.ACCOUNT, 2026-11-24)
 EXT_OK = {"/", "/network-communications", "/publicly-accessible-services", "/intelligence", "/overview", "/account"}
-for name in ("index.html", "services.html", "intelligence.html"):
+for name in ("overview.html", "index.html", "services.html", "intelligence.html"):
     html = render(name, "external")
     offered = sorted({re.split(r"[?#]", t)[0] for t in targets(html)} - EXT_OK - {""})
     ok(f"{name}, external: no button or card to a page refused to externals", not offered, offered)
-intro, _ = intro_of(render("index.html", "external"))
-ok("index.html, external: the Overview's Your pages offer Abused or Compromised once", targets(intro).count("/intelligence") == 1,
-   targets(intro))
-ok("index.html, analyst: Abused or Compromised offered too (unchanged)", targets(intro_of(render("index.html", "analyst"))[0]).count("/intelligence") == 1)
+# the Overview is overview.html for every role (2026-12-09; it was the map page's Overview dialog for these roles)
+ov_ext = render("overview.html", "external")
+ok("overview.html, external: Your pages offer Abused or Compromised once", targets(ov_ext).count("/intelligence") == 1, targets(ov_ext))
+ok("overview.html, analyst: Abused or Compromised offered too (unchanged)", targets(render("overview.html", "analyst")).count("/intelligence") == 1)
 for role in ("researcher", "management", "advisor", "auditor"):
     ok(f"index/overview, {role}: no Abused or Compromised", 'href="/intelligence"' not in render("overview.html", role))
 for name in ("index.html", "services.html"):
@@ -190,6 +191,33 @@ for name in ("index.html", "services.html"):
        and not re.search(r'id="mCopy" hidden', render(name, "analyst")))
 ok("index.html: Look up buttons only with the 'malpedia' permission (data-lookups)", 'data-lookups="1"' not in render("index.html", "external")
    and 'data-lookups="1"' in render("index.html", "analyst"))
+
+print("7. Admin → Sign-up conflicts is its own tab, with the 'users' permission only (n9c, 2026-12-08)")
+SC_TAB = 'data-tab="signup-conflicts"'
+
+
+def users_pane(html):
+    m = re.search(r'id="pane-users"(.*?)</section>', html, re.S)
+    return m.group(1) if m else ""
+
+
+cases = [(role, ROLES[role]) for role in ROLES] + [("custom 'users' only", ["users"]), ("custom 'roles' only", ["roles"])]
+for label, perms in cases:
+    role = label if label in ROLES else "admin"
+    html = render("admin.html", role, lg_perms=perms)
+    want = "users" in perms
+    ok(f"admin.html, {label}: the Sign-up conflicts tab {'shown' if want else 'not shown'}", (SC_TAB in html) == want)
+    ok(f"admin.html, {label}: its pane {'there' if want else 'not there'}", ('id="pane-signup-conflicts"' in html) == want)
+    ok(f"admin.html, {label}: the tab offered once at most", html.count(SC_TAB) <= 1, html.count(SC_TAB))
+    ok(f"admin.html, {label}: the Users tab no longer holds the list", 'id="signup-conflicts"' not in users_pane(html))
+adm = render("admin.html", "admin")
+tabs = re.findall(r'data-tab="([^"]+)"', adm)
+ok("admin.html: Sign-up conflicts follows Locked sign-ins", "locks" in tabs and "signup-conflicts" in tabs
+   and tabs.index("signup-conflicts") == tabs.index("locks") + 1, tabs)
+ok("admin.html: the tab carries the badge (#scBadge)", re.search(r'data-tab="signup-conflicts"[^>]*>[^<]*<span class="adm-badge" id="scBadge"', adm))
+ajs = read(os.path.join(JDIR, "admin.js"))
+ok("admin.js: /admin#signup-conflicts opens the tab (no longer mapped to Users)", '"signup-conflicts":' in ajs
+   and "LGSignupConflicts" in ajs and '"#signup-conflicts"' not in ajs)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -11,6 +11,8 @@ changes and the next request recomputes from the fresh data; nothing is ever ser
 When several requests for the same key come in at once, one computes and the others wait for its result instead of
 repeating the work. Values are treated as read-only by the callers (they copy before adding per-request fields).
 """
+import functools
+import logging
 import os
 import threading
 from collections import OrderedDict
@@ -59,7 +61,19 @@ class ResultCache:
             self.data.clear()
 
 
-SETTLE_MAX_SECONDS = int(os.environ.get("SETTLE_MAX_SECONDS", "120"))
+@functools.lru_cache(maxsize=1)
+def settle_max_seconds():
+    """SETTLE_MAX_SECONDS (.env or Settings → Configuration), default 120. Read at first use, never at import: app.py
+    imports this module before it loads .env, so a value read at import missed .env whenever the app was started
+    without gunicorn.conf.py (tracking row 20). A value that is not a whole number is logged as an error and the
+    default is used."""
+    raw = os.environ.get("SETTLE_MAX_SECONDS", "120")
+    try:
+        return int(raw)
+    except ValueError:
+        logging.getLogger("looking-glass").error(
+            "SETTLE_MAX_SECONDS=%r is not a whole number: 120 is used instead (docs/CONFIGURATION.md)", raw)
+        return 120
 
 
 def settled(day, sig, now):
@@ -71,7 +85,7 @@ def settled(day, sig, now):
     if p is None:
         day.pending = {"sig": dict(sig), "since": now}
         return False
-    if p["sig"] == sig or now - p["since"] >= SETTLE_MAX_SECONDS:
+    if p["sig"] == sig or now - p["since"] >= settle_max_seconds():
         day.pending = None
         return True
     p["sig"] = dict(sig)

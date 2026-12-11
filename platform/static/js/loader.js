@@ -127,33 +127,9 @@
     return r;
   };
   const calm = () => document.documentElement.classList.contains("lite") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let uid = 0;
-  // the logo: lens (with records scrolling inside while searching), arc to the hit, pulsing ring, rim and handle
-  function svg(size = 28) {
-    const id = `lgl${++uid}`;
-    return `<svg class="lg-logo" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
-      <defs>
-        <linearGradient id="${id}a" x1="8" y1="18" x2="20" y2="11" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5b8def"/><stop offset="1" stop-color="#e5484d"/></linearGradient>
-        <clipPath id="${id}c"><circle cx="14" cy="14" r="8.9"/></clipPath>
-      </defs>
-      <circle cx="14" cy="14" r="8.9" fill="#141417"/>
-      <g clip-path="url(#${id}c)">
-        <g class="lgl-records" fill="#5b8def">
-          <rect x="7" y="7" width="11" height="1.3" rx=".6" opacity=".55"/><rect x="7" y="10.5" width="14" height="1.3" rx=".6" opacity=".35"/>
-          <rect x="7" y="14" width="9" height="1.3" rx=".6" opacity=".55"/><rect x="7" y="17.5" width="13" height="1.3" rx=".6" opacity=".35"/>
-          <rect x="7" y="21" width="10" height="1.3" rx=".6" opacity=".55"/><rect x="7" y="24.5" width="12" height="1.3" rx=".6" opacity=".35"/>
-          <rect x="7" y="28" width="11" height="1.3" rx=".6" opacity=".55"/><rect x="7" y="31.5" width="14" height="1.3" rx=".6" opacity=".35"/>
-        </g>
-        <g fill="none" stroke="#ededef" stroke-opacity=".16" stroke-width=".8"><ellipse cx="14" cy="14" rx="9" ry="3.4"/><ellipse cx="14" cy="14" rx="3.6" ry="9"/></g>
-      </g>
-      <path class="lgl-arc" d="M8.4 18.2 Q12.4 6.6 19.4 11.6" fill="none" stroke="url(#${id}a)" stroke-width="1.7" stroke-linecap="round" pathLength="100"/>
-      <circle cx="8.4" cy="18.2" r="1.5" fill="#5b8def"/>
-      <circle class="lgl-ring" cx="19.4" cy="11.6" r="2.7" fill="none" stroke="#e5484d" stroke-width=".8"/>
-      <circle cx="19.4" cy="11.6" r="1.5" fill="#e5484d"/>
-      <circle class="lgl-rim" cx="14" cy="14" r="10" fill="none" stroke="#ededef" stroke-width="2" pathLength="100"/>
-      <path class="lgl-handle" d="M21.4 21.4 L27.6 27.6" stroke="#ededef" stroke-width="3" stroke-linecap="round" pathLength="100"/>
-    </svg>`;
-  }
+  // the logo and the full-screen cover come from arrive-fade.js (LGLogo, in the <head> of every page that has this
+  // file, tests/check_arrive_cover.py): the same logo, drawn from one place, also before this file runs (n21)
+  const svg = (size = 28) => (window.LGLogo ? window.LGLogo.svg(size) : "");
 
   // ---- 1. loading messages get the searching logo
   // svc-loading, kbn-loading, mp-loading: the services, notes and Malpedia panes' own lines (2026-11-15: they had no logo)
@@ -186,8 +162,11 @@
   function overlay() {
     let o = document.getElementById("lgTransition");
     if (!o) {
-      o = document.createElement("div"); o.id = "lgTransition"; o.className = "lg-transition"; o.setAttribute("role", "status");
-      o.innerHTML = `<div class="lg-transition-box"><span class="lg-logo-wrap drawing">${svg(84)}</span><div class="lg-transition-label"></div><div class="lg-transition-sub">Looking Glass</div></div>`;
+      if (window.LGLogo) o = window.LGLogo.cover();
+      else {
+        o = document.createElement("div"); o.id = "lgTransition"; o.className = "lg-transition"; o.setAttribute("role", "status");
+        o.innerHTML = `<div class="lg-transition-box"><span class="lg-logo-wrap drawing"></span><div class="lg-transition-label"></div><div class="lg-transition-sub">Looking Glass</div></div>`;
+      }
       document.body.append(o);
     }
     return o;
@@ -198,24 +177,44 @@
     const o = overlay(); o.querySelector(".lg-transition-label").textContent = label || "";
     const w = o.querySelector(".lg-logo-wrap");
     const already = o.classList.contains("on") && !o.classList.contains("leaving");
+    // r26b: a cover going up sways from the clock's point (arrive-fade.js, LGLogo.phase); one already up keeps its own
+    if (!o.classList.contains("on")) window.LGLogo?.phase?.(o);
     o.classList.remove("leaving"); o.classList.add("on");
-    if (already) return o;
-    if (carryOn) { w.classList.remove("drawing"); w.classList.add("searching"); return o; }
-    w.classList.remove("searching", "drawing"); void w.offsetWidth; w.classList.add("drawing");
+    if (already && carryOn !== true) return o;
+    // n21e: "still" (an arrival) keeps the drawn logo as it is; true (busy() over the arrival) starts it searching
+    if (carryOn === "still") return o;
+    if (carryOn) { w.classList.remove("drawing", "drawn"); w.classList.add("searching"); return o; }
+    w.classList.remove("searching", "drawing", "drawn"); void w.offsetWidth; w.classList.add("drawing");
     return o;
   }
-  function hide() {
+  // n21e: the drawing is always seen to its end (the rim, the handle, then the arc, ~1.05 s in app.css): the page being
+  // left moves on, and a page that drew it on loading fades it out, only then. The drawing's end is its own (the arc's
+  // animation finished), not a clock: on a busy page the drawing starts late, and a clock would cut it (measured on
+  // the test system: the arc not begun after 1.2 s). Already ended, or no drawing: at once. Never longer than DRAW_MAX.
+  const DRAW_MAX = 2500;
+  function afterDrawing(o, then) {
+    const arc = o && o.querySelector(".lg-logo-wrap.drawing .lgl-arc");
+    const a = arc && arc.getAnimations ? arc.getAnimations()[0] : null;
+    if (!a || calm() || a.playState === "finished") { then(); return; }
+    let done = false;
+    const go = () => { if (!done) { done = true; then(); } };
+    a.finished.then(go, go);
+    setTimeout(go, DRAW_MAX);
+  }
+  // quick: an arrival's cover only fades out, over --motion-out (n21); otherwise the logo's own leaving (zoom and fade)
+  function hide(quick) {
+    document.documentElement.classList.remove("lg-arriving");
     const o = document.getElementById("lgTransition"); if (!o || !o.classList.contains("on")) return;
-    o.classList.add("leaving");
-    setTimeout(() => o.classList.remove("on", "leaving"), calm() ? 0 : 520);
+    o.classList.toggle("lg-quick", quick === true); o.classList.add("leaving");
+    setTimeout(() => o.classList.remove("on", "leaving", "lg-quick"), calm() ? 0 : quick === true ? 130 : 520);
   }
   const LABELS = { "/advisory/": "Opening the advisory", "/advisory": "Opening the advisory portal", "/findings": "Opening the findings",
     "/review/": "Opening the review", "/combinations": "Opening the combination search", "/management": "Opening the Executive portal",
     "/intel/": "Opening the analyst's selection", "/intelligence": "Opening Abused or Compromised", "/audit": "Opening the Audit portal", "/overview": "Opening the overview",
-    "/publicly-accessible-services": "Opening publicly accessible / vulnerable services", "/services": "Opening publicly accessible / vulnerable services", "/network-communications": "Opening reported network communications", "/settings": "Opening settings",
+    "/publicly-accessible-services": "Opening publicly accessible / vulnerable services", "/services": "Opening publicly accessible / vulnerable services", "/network-communications": "Opening reported network communications", "/settings": "Opening settings", "/security": "Opening security",
     "/definitions": "Opening definitions and intel", "/admin": "Opening administration", "/?intro": "Opening the overview", "/": "Opening the overview" };
   const labelFor = (url) => LABELS[Object.keys(LABELS).find((k) => url.startsWith(k) && (k !== "/" || url === "/"))] || "Opening";
-  let arrived = null, arriveTimer = null, ownedByWait = false, cameDrawn = 0, fading = false;
+  let arrived = null, arriveTimer = null, fading = false, arriving = false;
   // the black cover of a sign-in arrival (arrive-fade.js): faded away when the page is ready (soft), or taken away at
   // once under the logo when the logo had to come (the logo then fades as on any other arrival)
   function uncover(soft) {
@@ -228,23 +227,48 @@
     root.classList.add("lg-fadein-go");
     setTimeout(() => root.classList.remove("lg-fadein", "lg-fadein-go"), 800);
   }
-  const pending = new Set();       // the cards still loading as the page opens (LGLoader.wait)
+  const pending = new Set();       // the cards still loading as the page fades in after signing in (LGLoader.wait)
+  // r26: the first content of a page whose first view is one load (the map, app.js; the Executive, management.js),
+  // handed over with LGLoader.holdArrival while the arrival's cover is up. The cover stays until it is in, never longer
+  // than ARRIVE_MAX from arrive() (measured on the test machine: the map's slowest first view 5361 ms); past that the page's
+  // cards show their own loading lines. A set of its own: wait() and the sign-in fade do not change.
+  // Such a page says so in its markup (<body data-lg-hold-arrival>, the Architect 2026-12-09): arrive() reads it, so the
+  // 150 ms timer never releases the cover before the page's script has had the chance to hand its content over, however
+  // late that script runs. Pages without the attribute are as before.
+  // The one pair of times: ARRIVE_MAX = 8000 ms here; arrive-fade.js's SAFETY = 10000 ms (ARRIVE_MAX + 2000) takes the
+  // cover down even if this file fails.
+  const held = new Set();
+  const ARRIVE_MAX = 8000;
+  let arriveAt = 0, arriveMax = null, declared = false, taken = false;
   window.LGLoader = {
-    /** a card that loads when the page opens (2026-11-15: "any card loading with data uses the loading animation, so
-        cards never break"): the page's logo stays until it, and every other card registered this way, has its data,
-        so nothing pops in, grows or is drawn twice in front of the reader. On a reload (no logo yet) it starts the
-        logo itself. Returns the promise it was given. */
-    wait(p, label) {
+    /** a card that loads when the page opens. Right after signing in (the black cover, arrive-fade.js) the page fades
+        in only once it, and every other card registered this way, has its data. It never raises the full-screen logo
+        (n21, the user 2026-12-08: "the loading animation breaks and loads again when the page is showing"): once the
+        page is painted, a card shows its own loading line. Returns the promise it was given. */
+    wait(p) {
+      if (!fading) return p;
       // never longer than 15 s for one card: a request that hangs must not keep the page covered
       const q = Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]);
       pending.add(q);
-      if (arrived == null) { window.LGLoader.busy(label || "Loading"); ownedByWait = true; }
-      q.finally(() => {
-        pending.delete(q);
-        if (!pending.size && ownedByWait) { ownedByWait = false; window.LGLoader.ready(); }
-      });
+      q.finally(() => pending.delete(q));
       return p;
     },
+    /** r26: the page's first content (p, a promise settled once it is drawn). While the arrival's cover is up it
+        stays until p settles (a failed p counts as settled), never longer than ARRIVE_MAX from arrive(). It never
+        raises a cover: once the cover is gone, or when there was none to keep (Lite and reduced motion take it down at
+        once, a page without the head cover never had it), this does nothing. label names what is waited for, for the
+        reader of the call only (nothing shows it). Returns the promise it was given. */
+    holdArrival(p, label) {
+      if (!arriving || calm()) return p;
+      const left = Math.max(0, ARRIVE_MAX - (Date.now() - arriveAt));
+      const q = Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, left))]);
+      held.add(q); taken = true;
+      // the last of what is held is in: the cover goes then, whether or not the page calls ready() itself
+      q.finally(() => { held.delete(q); if (arriving && !held.size) window.LGLoader.ready(); });
+      return p;
+    },
+    /** how long, at most, holdArrival keeps the arrival's cover (ms from arrive()) */
+    ARRIVE_MAX,
     svg,
     /** leave for another page with the logo animation */
     go(url, label) {
@@ -259,14 +283,15 @@
       }
       const text = label || labelFor(url);
       try { sessionStorage.setItem("lg.arrive", text); } catch { /* private mode */ }
-      show(text);
-      setTimeout(() => { location.href = url; }, calm() ? 0 : 700);
+      document.documentElement.classList.add("lg-leaving");      // n21f: the page's own frame loop stands still (app.js)
+      afterDrawing(show(text), () => { location.href = url; });
     },
-    /** on arrival: keep showing the logo until the page is ready (or at most ~1.6 s) */
+    /** on arrival: the logo the last page showed is already on screen (arrive-fade.js, from the first frame); it only
+        fades out, as soon as the page is drawn (n21) */
     arrive() {
       let text = null;
       try { text = sessionStorage.getItem("lg.arrive"); sessionStorage.removeItem("lg.arrive"); } catch { /* */ }
-      if (!text) return;
+      // n21e: no mark (a reload, a typed address, a link from outside) has the cover too (arrive-fade.js), below
       if (text === "fade") {        // right after signing in: the page fades in from black (arrive-fade.js), no logo
         const root = document.documentElement;
         if (!root.classList.contains("lg-fadein")) return;          // no cover (motion off, or a page without it)
@@ -278,19 +303,41 @@
         if (document.readyState === "complete") go(); else addEventListener("load", go, { once: true });
         return;
       }
-      cameDrawn = Date.now();       // the last page drew the logo: a busy() in the next moments carries it on
-      // a page with its own loading line (st-loading, i-loading, lg-loading) shows that, with the searching logo: the
-      // opening logo again on top of it would look like a second load
-      // (only a line that is showing: the platforms keep a hidden one in their insight panel, which used to stop the
-      // logo on / and /services altogether; 2026-11-15)
-      if ([...document.querySelectorAll(".st-loading, .i-loading, .lg-loading")].some((e) => e.offsetParent !== null)) return;
-      arrived = Date.now(); show(text, true);      // the same logo the last page drew, carrying on
-      arriveTimer = setTimeout(() => window.LGLoader.ready(), calm() ? 0 : 1600);
+      // n21 (measured in the user's Chrome: the page was painted, then the logo faded in over it again for ~1.3 s):
+      // the cover is up from the first frame (arrive-fade.js, html.lg-arriving: full strength, no fade-in). Without it
+      // (a page that does not have the head script) nothing is raised now: the page is already painted.
+      if (!document.documentElement.classList.contains("lg-arriving")) return;
+      // the cover as arrive-fade.js put it (drawn and still from another page; drawing itself on any other load): only
+      // its words are set again
+      show(text || document.querySelector("#lgTransition .lg-transition-label")?.textContent || "", "still");
+      arrived = Date.now(); arriving = true; arriveAt = arrived;
+      // r26: a page whose markup says it holds the arrival (data-lg-hold-arrival): decided here, before any timer
+      // (Lite and reduced motion: never held, the cover goes at once as before)
+      declared = !calm() && !!document.body?.hasAttribute("data-lg-hold-arrival"); taken = false;
+      // a page that is ready at once loses the cover at once (its ready() call); any other one after ~150 ms at most,
+      // its cards then show their own loading lines. Never a minimum time on screen on arrival.
+      arriveTimer = setTimeout(() => window.LGLoader.ready(), calm() ? 0 : 150);
+      // r26: a page that handed over its first content (holdArrival) keeps the cover until that is in; this timer
+      // takes it down at ARRIVE_MAX all the same, even should a promise never settle
+      clearTimeout(arriveMax);
+      arriveMax = setTimeout(() => { if (!arriving) return; declared = false; held.clear(); window.LGLoader.ready(); }, ARRIVE_MAX);
     },
-    /** the page has its data: let the logo finish (at least ~0.7 s on screen) and fade into the platform */
+    /** the page has its data: the logo fades into the platform (arriving: at once; after busy(): at least ~0.7 s on
+        screen, so an answer that comes quickly does not just flicker) */
     ready() {
       if (arrived == null) return;
-      if (pending.size) {                          // cards still loading: the logo stays until they are in
+      if (arriving) {                              // n21: the arrival's cover only fades out, over --motion-out
+        // r26: first content still coming (holdArrival): the cover stays until it is in (ARRIVE_MAX at most); nothing
+        // held: as before. A busy() meanwhile has taken the cover over: this then does nothing.
+        if (held.size) { Promise.allSettled([...held]).then(() => { if (arriving) window.LGLoader.ready(); }); return; }
+        // a page that declared its hold and has not taken it yet (its script still to run): the cover waits for it
+        if (declared && !taken) return;
+        arriving = false; arrived = null; clearTimeout(arriveTimer); clearTimeout(arriveMax);
+        // n21e: a logo drawing itself (a reload) is seen to its end first, then the one fade
+        afterDrawing(document.getElementById("lgTransition"), () => { if (arrived == null) hide(true); });   // busy() since: its logo stays
+        return;
+      }
+      if (fading && pending.size) {                // after signing in: the black stays until the cards are in
         Promise.allSettled([...pending]).then(() => window.LGLoader.ready());
         return;
       }
@@ -313,10 +360,16 @@
       if (shown === false) el.hidden = true;
       return shown;
     },
-    /** within one page while data loads: the drawing logo until ready() (at least ~0.7 s on screen) */
-    busy(label) {
-      // arriving from another page, the first busy() carries on the logo that page drew (it does not draw again)
-      const carry = cameDrawn && Date.now() - cameDrawn < 4000; cameDrawn = 0;
+    /** something the person just did (save, verify, generate, open a record): the logo until ready() (at least ~0.7 s
+        on screen). n21: never over a page that is opening (the user 2026-12-08: "the loading animation breaks and loads
+        again when the page is showing"): with no click or key just before it (the browser's user activation), a page's
+        own load shows its loading lines instead and this does nothing. {always: true}: a page that is itself only the
+        animation (welcome.js, the dive after signing in). */
+    busy(label, opts) {
+      const acted = !navigator.userActivation || navigator.userActivation.isActive;
+      if (!acted && !(opts && opts.always)) return;
+      const carry = arriving;                      // the arrival's logo is still up: carry it on, do not draw again
+      arriving = false; document.documentElement.classList.remove("lg-arriving");
       clearTimeout(arriveTimer); arrived = Date.now(); show(label, carry);
       arriveTimer = setTimeout(() => window.LGLoader.ready(), 20000);
     },
@@ -477,7 +530,11 @@
     if (!e.persisted) return;
     try { sessionStorage.removeItem("lg.arrive"); } catch { /* private mode */ }
     const o = document.getElementById("lgTransition");
-    if (o) o.classList.remove("on", "leaving");
+    if (o) o.classList.remove("on", "leaving", "lg-quick");
+    document.documentElement.classList.remove("lg-arriving", "lg-leaving");
+    arriving = false; arrived = null; clearTimeout(arriveTimer);
+    // r26: nor does a cover held for the first content stay (the page is already drawn): what it waited for is let go
+    held.clear(); clearTimeout(arriveMax); declared = false;
   });
 
   // every page opens with the logo animation: the header's page buttons (templates/_page_nav.html) and any other link

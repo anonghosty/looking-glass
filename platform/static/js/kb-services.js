@@ -18,10 +18,27 @@
     "Can be abused for attacks (amplification, tunnels)": "Can be abused for attacks", "Inventory: what is visible (informational)": "Inventory" };
   const SUB = { "Known vulnerability": "named flaws, CVEs", "Should not be open to the internet (remote access, databases, management)": "remote access, databases, management",
     "Can be abused for attacks (amplification, tunnels)": "amplification, tunnels", "Inventory: what is visible (informational)": "what is visible" };
-  let data = null, tab = "";
+  let data = null, tab = "", again = null;
+
+  // svcwarm4: while the figures are worked out after a start the server answers 202 {"working": true, "what",
+  // "retry_after"} within 2 s (X-LG-Poll: 1) instead of making the page wait; the card says so and asks again after
+  // retry_after seconds, until the figures are in (being_worked.py). Every element is looked up before use.
+  function working(w) {
+    const card = $("cardSvc"), stat = $("svcStatus");
+    if (card && !data) card.hidden = false;
+    if (stat) {
+      stat.className = "dz-status";
+      stat.textContent = `${w && w.what ? w.what : "The services definitions are being worked out"}: this fills in on its own in a moment.`;
+    }
+    clearTimeout(again);
+    const s = Math.min(30, Math.max(1, Number(w && w.retry_after) || 3));
+    again = setTimeout(() => { load().catch(() => { if (stat) stat.textContent = "Could not load the services; reload the page."; }); }, s * 1000);
+  }
 
   async function load() {
-    const r = await fetch("/api/kb/services", { cache: "no-store" });
+    const r = await fetch("/api/kb/services", { cache: "no-store", headers: { "X-LG-Poll": "1" } });
+    if (r.status === 202) { working(await r.json().catch(() => null)); return; }
+    clearTimeout(again);
     if (!r.ok) { $("cardSvc").hidden = true; return; }
     data = await r.json();
     $("cardSvc").hidden = false;
@@ -131,7 +148,8 @@
       }
       const seen = el("td", "dz-seen");
       if (x.hosts) {
-        seen.append(el("b", null, `${fmt(x.hosts)} hosts`), el("small", null, `${fmt(x.records)} records`));
+        // "1 host", "1 record" (the lead's walk 12-10: "1 hosts / 3 records" on SSL/Freak Vulnerable Servers)
+        seen.append(el("b", null, `${fmt(x.hosts)} host${x.hosts === 1 ? "" : "s"}`), el("small", null, `${fmt(x.records)} record${x.records === 1 ? "" : "s"}`));
         // the three most common products; "Top 3 of 14 products" when the report has more (2026-11-26)
         const pc = window.LGShare.cut(x.products.length, x.totals?.products ?? x.products.length, "products");
         if (x.products.length) seen.append(el("small", "muted svc-prod", x.products.join(" · ") + (pc ? ` (${pc}; more in Intel gathered)` : "")));

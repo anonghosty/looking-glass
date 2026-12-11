@@ -7,18 +7,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#07080c">
   <meta name="referrer" content="{% block referrer %}same-origin{% endblock %}">
-  {#- the sign-in pages name no product (anti-fingerprinting, neutral.py, 2026-11-19): the organisation's name and logo, as
-      an administrator chooses in Settings -#}
-  <title>{% block title %}Sign in{% endblock %}{% if signin_org %} · {{ signin_org }}{% endif %}</title>
+  {#- the sign-in pages name no product (anti-fingerprinting, neutral.py): only the sign-in page name an administrator
+      sets in Settings (signin_name.py, 2026-12-08), none by default -#}
+  <title>{% block title %}Sign in{% endblock %}{% if signin_name %} · {{ signin_name }}{% endif %}</title>
   {#- no logo and no tab icon before sign-in (the user, 2026-11-19: "it eradicates the image fingerprint"); an empty
       icon so the browser does not ask for /favicon.ico either -#}
   <link rel="icon" href="data:,">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/auth.css') }}" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/pw-meter.css') }}" rel="stylesheet">
+  {#- the styles, the scripts and the globe's outline are in the page, built for this installation from the
+      platform's files (signin_assets.py, anti-fingerprinting A, 2026-12-08): nothing under /static/ answers before
+      sign-in -#}
+  {#- a form sent the usual way (sign-up Continue, the code's Verify, the passkey; ISSUES row 27d, the user: "yeah theres
+      a small brief break"): the browser keeps this page painted until the next sign-in page is ready, and the two
+      cards cross-fade (a cross-document view transition, CSS only; same-site only; browsers without it, and a reload,
+      as before). Only the pages built on this template take part: /welcome (its dive) does not. One <style>. -#}
+  <style>{{ signin_css() }}
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+.auth-card { view-transition-name: auth-card; }
+.auth-arrived .auth-hero { animation: none; }
+.auth-qr:not([src]) { visibility: hidden; }
+.auth-card.{{ sn("lg-settled") }} .auth-qr-wrap, .auth-arrived .auth-qr-wrap { animation: none; }</style>
+  {#- a page's own early requests (the set-up page's QR library, row 27e) -#}
+  {% block head_extra %}{% endblock %}
 </head>
 <body class="auth-page">
   {# decorative scene: a globe with attack arcs and morphing charts (no real data before login) #}
@@ -26,14 +35,15 @@
   <div class="auth-vignette" aria-hidden="true"></div>
   <main class="auth-wrap">
     <section class="auth-hero" aria-hidden="true">
-      {% if signin_org %}<h2 class="auth-hero-title">{{ signin_org }}</h2>{% endif %}
+      {% if signin_name %}<h2 class="auth-hero-title">{{ signin_name }}</h2>{% endif %}
       <p class="auth-hero-sub">For authorised users only.</p>
     </section>
     {% block card %}{% endblock %}
   </main>
-  <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/auth-bg.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/auth-turn.js') }}"></script>
+  {{ signin_land() }}
+  {#- ONE script list for every signed-out page (the Architect's D4, ISSUES row 27d): a card works the same whichever
+      page it was put into; the page that is not a sign-in step (denied.html) keeps only the first three -#}
+  {% block page_js %}{{ signin_js("lg-select", "auth-bg", "auth-turn", "auth-card", "enrol", "auth-passkey", "auth-step") }}{% endblock %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

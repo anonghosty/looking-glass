@@ -231,6 +231,12 @@ $MARK$tag
 	auto_https off
 	ocsp_stapling off$sni
 	servers {
+		# http:// typed on the https port: sent to https:// on the same port (308), instead of Go's "Client sent
+		# an HTTP request to an HTTPS server" (the user, 2026-12-11)
+		listener_wrappers {
+			http_redirect
+			tls
+		}
 		protocols h1 h2
 		timeouts {
 			read_header 10s
@@ -274,9 +280,10 @@ $site {
 			-Alt-Svc
 		}
 		# Looking Glass not answering (stopped, refused at its start, restarting): one generic line. The reason is in
-		# the journal and the administrators' bell, never on this public page (no file, path, version or unit name)
+		# the journal and the administrators' bell, never on this public page (no product name, file, path, version or
+		# unit name: anti-fingerprinting, like the signed-out pages)
 		@down expression "{err.status_code} in [502, 503, 504]"
-		respond @down "Looking Glass is not running; the administrator has been told." 503
+		respond @down "This service is not available just now; the administrator has been told." 503
 		respond "{err.status_code} {err.status_text}" {err.status_code}
 	}
 }

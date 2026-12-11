@@ -60,6 +60,48 @@ die()  { printf '%sStopped:%s %s\n' "$RED$B" "$R" "$*" >&2; exit 1; }
 # run a command, or only show it with --dry-run
 do_() { if [ $DRY = 1 ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
 
+# ------------------------------------------------------------------------------------------------ dialogs (item 10)
+# The questions in whiptail windows, as ./install.sh asks them (the same colours, title line and window sizes), when
+# whiptail is here and this runs in a terminal; else as text, exactly as before. A dry run asks nothing, so it is text.
+# --yes skips the "Go ahead" question either way; deleting data always needs the word typed (in a window or at the
+# prompt) unless --i-understand-data-loss is given too.
+TITLE="Looking Glass uninstaller"
+UI=text
+if [ $DRY = 0 ] && command -v whiptail >/dev/null 2>&1 && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then UI=dialog; fi
+# whiptail colours: install.sh's (dark, with the platform's violet accent)
+export NEWT_COLORS='
+root=white,black
+window=white,black
+border=magenta,black
+shadow=black,black
+title=brightmagenta,black
+textbox=white,black
+button=black,magenta
+actbutton=black,brightmagenta
+compactbutton=white,black
+checkbox=white,black
+actcheckbox=black,magenta
+listbox=white,black
+actlistbox=black,magenta
+sellistbox=black,magenta
+actsellistbox=black,brightmagenta
+entry=white,black
+disentry=gray,black
+label=white,black
+emptyscale=,black
+fullscale=,magenta
+helpline=white,black
+roottext=brightmagenta,black
+'
+H=20; W=76
+fit_windows() {  # as install.sh: wider windows on wide terminals, never wider than the terminal
+  local cols; cols=$(tput cols 2>/dev/null || echo 80)
+  W=$(( cols >= 104 ? 96 : cols - 6 )); [ "$W" -lt 60 ] && W=60
+  local rows; rows=$(tput lines 2>/dev/null || echo 24)
+  H=$(( rows >= 30 ? 24 : rows - 4 )); [ "$H" -lt 16 ] && H=16
+  return 0
+}
+
 [ "$(id -u)" != 0 ] || die "run ./uninstall.sh as the user who installed Looking Glass (not root, not with sudo)."
 [ -d "$DB_DIR" ] || [ -d "$PF_DIR" ] || die "run it from the Looking Glass folder (database/ or platform/ next to it)."
 
@@ -150,10 +192,15 @@ MONGO_LOCAL=$(env_get "$DB_DIR/.env" MONGO_LOCAL false); MONGO_LOCAL=${MONGO_LOC
 [[ ${MONGO_DB,,} =~ ^(admin|local|config)$ ]] && die "MONGO_DB in $ENVF is '$MONGO_DB', one of MongoDB's own databases: refusing to go on."
 
 # ------------------------------------------------------------------------------------------------ the plan
-say ""
-say "${B}Looking Glass uninstaller$([ $DRY = 1 ] && echo ' (dry run: nothing is changed)')${R}"
-say "Folder: $ROOT"
-say ""
+# MongoDB: what --remove-mongodb will do here, settled before the plan is shown (the plan only prints)
+MONGO_LINE=""
+if [ $RM_MONGO = 1 ]; then
+  if [ $MONGO_OURS = 1 ]; then MONGO_LINE="RED"
+  elif [ $MONGO_TAKEN = 1 ]; then MONGO_LINE="  • MongoDB: NOT removed. It was on this computer before Looking Glass (taken over with MONGO_TAKE_OVER); its original configuration is $MONGOD_CONF.orig."; RM_MONGO=0
+  elif [ $MONGO_OTHER = 1 ]; then MONGO_LINE="  • MongoDB: NOT removed. It was not installed by Looking Glass (another program may use it)."; RM_MONGO=0
+  else MONGO_LINE="  • MongoDB: not installed on this computer"; RM_MONGO=0; fi
+fi
+plan() {  # what will be removed and what is kept (printed, and shown in the "Go ahead" window without colours)
 say "${B}Will be removed${R}"
 if [ ${#UNITS[@]} -gt 0 ]; then say "  • platform service(s): ${UNITS[*]} (stopped, disabled, unit file deleted)"; else say "  • platform service: none found for this folder"; fi
 [ ${#TRIGGERS[@]} -gt 0 ] && say "  • what starts them: ${TRIGGERS[*]} (stopped, disabled, unit file deleted)"
@@ -163,12 +210,8 @@ if [ -n "$NAMES_CRON" ]; then say "  • the weekly refresh of MISP Galaxy and M
 if [ $CMD_HERE = 1 ]; then say "  • the global 'shadowserver' command, its man page and tab completion"; else say "  • global 'shadowserver' command: not this folder's (left alone)"; fi
 [ $RM_DB = 1 ] && say "  • ${RED}the reports database '$MONGO_DB' on $MONGO_HOST:$MONGO_PORT, the accounts lookingglass_pipeline, lookingglass_ro and the role lookingglass_pipeline_on_$MONGO_DB${R}"
 [ $RM_DB = 1 ] && [ -d "$ETC_LG" ] && say "  • $ETC_LG (the MongoDB administrator account kept by the installer)"
-if [ $RM_MONGO = 1 ]; then
-  if [ $MONGO_OURS = 1 ]; then say "  • ${RED}MongoDB itself (packages, /etc/mongod.conf, /var/lib/mongodb: ALL its databases)${R}"
-  elif [ $MONGO_TAKEN = 1 ]; then say "  • MongoDB: NOT removed. It was on this computer before Looking Glass (taken over with MONGO_TAKE_OVER); its original configuration is $MONGOD_CONF.orig."; RM_MONGO=0
-  elif [ $MONGO_OTHER = 1 ]; then say "  • MongoDB: NOT removed. It was not installed by Looking Glass (another program may use it)."; RM_MONGO=0
-  else say "  • MongoDB: not installed on this computer"; RM_MONGO=0; fi
-fi
+if [ "$MONGO_LINE" = RED ]; then say "  • ${RED}MongoDB itself (packages, /etc/mongod.conf, /var/lib/mongodb: ALL its databases)${R}"
+elif [ -n "$MONGO_LINE" ]; then say "$MONGO_LINE"; fi
 [ $RM_FILES = 1 ] && say "  • ${RED}this folder: $ROOT (settings, sign-in accounts, findings, advisories, audit log, report files)${R}"
 say ""
 say "${B}Kept${R}"
@@ -178,18 +221,50 @@ say "${B}Kept${R}"
 say "  • system packages (python3, cron, curl...): other programs may use them"
 say "  • firewall rules you added yourself for the platform's port: remove them yourself if you made any"
 [ -n "$CADDY_NOTE" ] && say "  • $CADDY_NOTE"
-say ""
+return 0
+}
+show_plan() {
+  say ""
+  say "${B}Looking Glass uninstaller$([ $DRY = 1 ] && echo ' (dry run: nothing is changed)')${R}"
+  say "Folder: $ROOT"
+  say ""
+  plan
+  say ""
+}
 
-if [ $DRY = 0 ] && [ $YES = 0 ]; then
-  [ -t 0 ] || die "no terminal to ask in: run with --yes (and see --help)."
-  read -rp "Go ahead? [no] yes/no: " a; [[ ${a,,} == y* ]] || { say "Nothing was changed."; exit 0; }
+if [ $DRY = 0 ] && [ $YES = 0 ] && [ $UI = dialog ]; then
+  # the plan in a window (no colours there), "Go ahead" or Cancel; Cancel and Esc change nothing
+  fit_windows
+  if ! whiptail --title " Uninstall Looking Glass " --backtitle "$TITLE" --scrolltext --defaultno \
+       --yes-button "Go ahead" --no-button "Cancel" \
+       --yesno "Folder: $ROOT
+
+$(B='' R='' RED='' plan)
+Go ahead?" $H $W; then
+    say "Nothing was changed."; exit 0
+  fi
+  show_plan                                   # the plan stays on the screen and in a copied log too
+else
+  show_plan
+  if [ $DRY = 0 ] && [ $YES = 0 ]; then
+    [ -t 0 ] || die "no terminal to ask in: run with --yes (and see --help)."
+    read -rp "Go ahead? [no] yes/no: " a; [[ ${a,,} == y* ]] || { say "Nothing was changed."; exit 0; }
+  fi
 fi
-# deleting data: type it, unless explicitly waived
+# deleting data: type it, unless explicitly waived (in a window, never a yes/no button; else at the prompt)
 confirm_typed() {  # WORD WHAT
   [ $DRY = 1 ] && return 0
   [ $FORCE_DATA = 1 ] && return 0
-  [ -t 0 ] || die "deleting $2 needs a typed confirmation (or --i-understand-data-loss)."
-  read -rp "  This deletes $2 for good. Type ${B}$1${R} to confirm: " a
+  local a=""
+  if [ $UI = dialog ]; then
+    fit_windows
+    a=$(whiptail --title " Delete for good " --backtitle "$TITLE" --ok-button "Delete" --cancel-button "Keep it" \
+          --inputbox "This deletes $2 for good. It cannot be undone.\n\nType  $1  to confirm. Anything else, or Keep it, keeps it and stops here." \
+          $H $W "" 3>&1 1>&2 2>&3) || a=""
+  else
+    [ -t 0 ] || die "deleting $2 needs a typed confirmation (or --i-understand-data-loss)."
+    read -rp "  This deletes $2 for good. Type ${B}$1${R} to confirm: " a
+  fi
   [ "$a" = "$1" ] || die "not confirmed: $2 kept. Nothing after this point was changed."
 }
 [ $RM_DB = 1 ] && confirm_typed "$MONGO_DB" "the reports database '$MONGO_DB'"

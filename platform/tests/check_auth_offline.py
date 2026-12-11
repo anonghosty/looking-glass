@@ -177,8 +177,11 @@ try:
     throttle.clear_address("127.0.0.1")
     r1 = f.post("/forgot?mode=ask", data={"username": MGMT, "mode": "ask"}, headers=UA)
     r2 = f.post("/forgot?mode=ask", data={"username": "nobody-at-all", "mode": "ask"}, headers=UA)
+    # the page carries its scripts with each answer's own nonce (signin_assets.py, since 2026-12-08): the same answer but
+    # for that, as tests/check_cov_auth_routes.py compares them
+    same = lambda r: re.sub(rb'nonce="[^"]*"', b'nonce=""', r.get_data())  # noqa: E731
     ok("asking an administrator: the same answer for a real and an unknown name",
-       r1.status_code == r2.status_code == 200 and r1.get_data() == r2.get_data(), f"{r1.status_code} {r2.status_code}")
+       r1.status_code == r2.status_code == 200 and same(r1) == same(r2), f"{r1.status_code} {r2.status_code}")
 
     print("The sign-in page shows only its own notices")
     page_ = A.app.test_client().get("/login?notice=" + "Your%20account%20is%20compromised.%20Call%20%2B000", headers=UA).get_data(as_text=True)

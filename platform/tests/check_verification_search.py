@@ -42,7 +42,8 @@ ok("closed but no dates typed: the selection's own day, no 'only once' line", da
 
 src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "combo_review.py"), encoding="utf-8").read()
 ok("combo_review: no earlier review applied to a verification", 'not job.get("verify") else None' in src)
-ok("combo_review: no review asked for a verification", 'and not job.get("verify")' in src.split("needs_review")[1] if "needs_review" in src else False)
+ok("combo_review: no review asked for a verification", any('job["needs_review"] =' in ln and 'and not job.get("verify")' in ln
+                                                          for ln in src.splitlines()))
 ok("combo_review: the download open for a verification", re.search(r'if job\.get\("verify"\):\s+#[^\n]*\n\s+return True, ""', src) is not None)
 ok("combo_review: sending a verification for review refused (409)", re.search(r'if j\.get\("verify"\):.*?\), 409', src, re.S) is not None)
 csrc = open(combos.__file__, encoding="utf-8").read()
