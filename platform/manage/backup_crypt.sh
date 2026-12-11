@@ -56,6 +56,15 @@ bc_kind_clean() {
   else echo unknown; fi
 }
 bc_ext() { [ "$1" = age ] && echo .age || echo .gpg; }
+# the gpg-agent a throwaway keyring started, and its socket folder (/run/user/<uid>/gnupg/d.*), go with the keyring
+# (lastfix 2026-12-10: each decrypt left its agent running past the keyring's removal and a socket folder for good)
+bc_agent_stop() {
+  if [ -n "${1:-}" ] && [ -d "$1" ] && command -v gpgconf >/dev/null; then
+    gpgconf --homedir "$1" --kill gpg-agent >/dev/null 2>&1
+    gpgconf --homedir "$1" --remove-socketdir >/dev/null 2>&1
+  fi
+  return 0
+}
 bc_encrypt() {
   local key="$1" kind clean rc
   clean="$(bc_clean "$key")"
@@ -69,7 +78,7 @@ bc_encrypt() {
         local home; home="$(mktemp -d)"; chmod 700 "$home"
         # a throwaway keyring: nothing is added to this user's own; the key given is the only recipient
         gpg --homedir "$home" --batch --quiet --no-tty --trust-model always --recipient-file "$clean" --output - --encrypt
-        rc=$?; rm -rf "$home"
+        rc=$?; bc_agent_stop "$home"; rm -rf "$home"
       else echo "gpg is not installed (sudo apt install gnupg)" >&2; rc=2; fi ;;
     *) echo "$key is neither an age recipient (age1...) nor a GnuPG public key" >&2; rc=2 ;;
   esac
@@ -80,7 +89,7 @@ bc_encrypt() {
 # on every way out, also when the check is stopped while it decrypts (Ctrl-C, a kill; audit 2026-11-27: left in /tmp)
 bc_decrypt() (
   f="$1"; id="$2"; tk=""
-  trap 'rm -rf "$tk"' EXIT; trap 'exit 130' INT TERM HUP
+  trap 'bc_agent_stop "$tk"; rm -rf "$tk"' EXIT; trap 'exit 130' INT TERM HUP
   case "$f" in
     *.age)
       command -v age >/dev/null || { echo "age is not installed (sudo apt install age)" >&2; exit 2; }

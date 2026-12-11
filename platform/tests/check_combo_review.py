@@ -131,9 +131,12 @@ try:
     said = "Routers detected and an infection on some devices"
     made = F.create({"id": "n-made-up-1", "text": said, "codes": [code]}, "issues", rep0, "Their finding", f"{RUN}-researcher", "researcher")
     real_list = A.NOTES.list
+    # the shape notes.shown() really gives: no "user" (pages never hold sign-in names); the note the finding was made
+    # from carries its "finding" number (walkthrough 2026-12-11: a stub WITH "user" hid that the match never worked)
     A.NOTES.list = lambda section, name: [
-        {"id": "n-made-up-1", "user": f"{RUN}-researcher", "by": "Researcher", "role": "Researcher", "text": said + " ", "codes": [{"code": code}]},
-        {"id": "n-made-up-2", "user": f"{RUN}-researcher", "by": "Researcher", "role": "Researcher", "text": "Another observation", "codes": []}]
+        {"id": "n-made-up-1", "by": "Researcher", "role": "Researcher", "text": said + " ", "codes": [{"code": code}],
+         "finding": {"number": f"#{made['id']}", "status": "management"}},
+        {"id": "n-made-up-2", "by": "Researcher", "role": "Researcher", "text": "Another observation", "codes": []}]
     try:
         st, pg = call("/api/review/1", MGMT, role="management", user=f"{RUN}-management")
     finally:

@@ -96,7 +96,7 @@ that always says "verified". So do not take it on trust:
   PowerShell) with the one published here, outside the server:
 
   ```text
-  9acde6443de1de266ba11604108320d100259964286c964ebf5df7f3fd51305d
+  de1cf92d4b9a40722fb38eba18cf39c2266505169003949752ed4cfd6f0bac5d
   ```
 
   This is the verifier of the current release on GitHub. An installation of an older release ships the verifier of

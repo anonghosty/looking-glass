@@ -59,7 +59,8 @@ def rule_bodies(css, selector):
 TEMPLATES = sorted(n for n in os.listdir(os.path.join(HERE, "templates")) if n.endswith(".html"))
 
 print("1. 13-1: the sign-in card shows every view, the passkey one too")
-login, auth = page("login.html"), nocomments(page("auth.css"))
+# the card is in templates/_login_card.html, included by login.html (ISSUES row 27, the Security Architect's R3)
+login, auth = page("login.html") + page("_login_card.html"), nocomments(page("auth.css"))
 views = sorted(set(re.findall(r'class="auth-view"[^>]*data-v="([a-z]+)"', login)))
 ok("login.html has its views, passkey among them", "passkey" in views and len(views) >= 5, views)
 for v in views:
@@ -69,13 +70,14 @@ for v in views:
 try:
     import jinja2
     tmp = tempfile.mkdtemp()
-    for n in ("login.html", "auth_base.html", "_pw.html"):
+    for n in ("login.html", "_login_card.html", "auth_base.html", "_pw.html"):
         open(os.path.join(tmp, n), "w", encoding="utf-8").write(page(n))
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(tmp), autoescape=True)
     html = env.get_template("login.html").render(
         view="passkey", tls=True, no_admin=False, registration=False, next="/", username="", error=None, notice=None,
-        invite=None, form={}, countries=[], default_country="", signin_org="Example CSIRT",
-        url_for=lambda ep, filename="": f"/static/{filename}")
+        invite=None, form={}, countries=[], default_country="", signin_name="Example CSIRT",
+        url_for=lambda ep, filename="": f"/static/{filename}",
+        signin_css=lambda: "", signin_js=lambda *n: "", signin_land=lambda: "", sn=lambda n: n)   # signin_assets.py: the page's own style and scripts
     card = re.search(r'<div class="auth-card" id="authCard" data-view="([a-z]+)"', html)
     ok("the passkey sign-in renders with data-view=passkey and its form", card and card.group(1) == "passkey"
        and 'data-v="passkey"' in html and 'id="pkGo"' in html)
@@ -144,12 +146,36 @@ for n, sel in (("app.css", ".adm-table tr.adm-selftest td"), ("services-kb.css",
     ok(f"{n} {sel}: its colour is >= 4.5:1 on every surface", cols and worst >= 4.5, f"{cols} worst {worst:.2f}")
 ok("app.css: the 2:1 grey #4a4a52 is gone", "#4a4a52" not in nocomments(app).lower())
 
-print("5. 13-8: the log-out forms carry the CSRF token")
-forms = []
+print("5. 13-8: the log-out forms carry the CSRF token; every page with a header shows exactly one")
+# per page as it is shown: its {% include %}s and its {% extends %} parent resolved (n21h, 2026-12-09: the Overview's
+# Log out comes from _page_nav.html, so a raw count of forms across the files no longer says which page has one).
+# The pages without the signed-in header show none: the sign-in pages (auth_base.html and the four that extend it) and
+# welcome.html (the moment after signing in, which moves on to the page: signin_welcome.py).
+NO_HEADER = {"auth_base.html", "login.html", "forgot.html", "enrol.html", "enrol_done.html", "welcome.html"}
+
+
+def shown(name, seen=()):
+    s = page(name)
+    if name in seen:
+        return s
+    s = re.sub(r'\{%-?\s*include\s+"([^"]+)"\s*-?%\}', lambda m: shown(m.group(1), seen + (name,)), s)
+    ext = re.search(r'\{%-?\s*extends\s+"([^"]+)"\s*-?%\}', s)
+    return s + (shown(ext.group(1), seen + (name,)) if ext else "")
+
+
+per_page, forms = {}, []
 for n in TEMPLATES:
-    for m in re.finditer(r'<form[^>]*action="/logout"[^>]*>(.*?)</form>', page(n), flags=re.S):
-        forms.append((n, m.group(1)))
-ok("log-out forms found (header, overview, platforms, denied)", len(forms) >= 5, len(forms))
+    if n.startswith("_"):
+        continue
+    t = shown(n)
+    if "<body" not in t:
+        continue
+    fs = re.findall(r'<form[^>]*action="/logout"[^>]*>(.*?)</form>', t, flags=re.S)
+    per_page[n] = fs
+    forms += [(n, f) for f in fs]
+bad = sorted(f"{n}: {len(fs)}" for n, fs in per_page.items() if len(fs) != (0 if n in NO_HEADER else 1))
+ok("every page with the signed-in header shows exactly one log-out form, the sign-in pages none", not bad and per_page, bad)
+ok("log-out forms found on the pages", len(forms) >= 5, len(forms))
 for n, body in forms:
     ok(f"{n}: the log-out form has the hidden csrf_token", re.search(
         r'<input type="hidden" name="csrf_token" value="\{\{ lg_csrf \}\}">', body) is not None)

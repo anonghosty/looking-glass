@@ -35,7 +35,12 @@ def ok(label, cond, info=""):
 
 
 UTC = timezone.utc
-LATEST = datetime(2026, 11, 13, tzinfo=UTC)
+# The replayed day, counted from today (suitefix 2026-12-10): a fixed day (13 Nov) made the "act by" row fail from
+# 7 Dec on, once a finding opened today had its 7-day grace end after 13 Nov + 30 days. Ten days ago keeps the 30 days
+# after it ahead of the grace on any day the check runs.
+LATEST = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=10)
+DAY_REPORTED = (LATEST - timedelta(days=4)).date().isoformat()     # was 9 Nov (4 days before the replayed day)
+DAY_LATEST = LATEST.date().isoformat()                              # was 13 Nov
 
 
 class Day:
@@ -98,10 +103,10 @@ F = FM.Findings(path, People())
 F.advisories_of = lambda fid: [{"status": "drafted"}] if str(fid) == "5" else []
 audited = []
 
-# analyst code 1: three devices reported on 9 Nov in one report; the latest day has two of them in that report again
-codes = {"LG-A-00000001": {"kind": "a", "code": "LG-A-00000001", "platform": "services", "day": "2026-11-09", "section": "issues"},
+# analyst code 1: three devices reported 4 days before the replayed day in one report; the latest day has two of them in that report again
+codes = {"LG-A-00000001": {"kind": "a", "code": "LG-A-00000001", "platform": "services", "day": DAY_REPORTED, "section": "issues"},
          "LG-A-00000002": {"kind": "a", "code": "LG-A-00000002", "platform": "services", "day": old, "section": "issues"},
-         "LG-A-00000003": {"kind": "a", "code": "LG-A-00000003", "platform": "services", "day": "2026-11-13", "section": "issues"}}
+         "LG-A-00000003": {"kind": "a", "code": "LG-A-00000003", "platform": "services", "day": DAY_LATEST, "section": "issues"}}
 recs = {"LG-A-00000001": [{"ip": ip, "report": "compromised_website"} for ip in ("192.0.2.1", "192.0.2.2", "192.0.2.3")],
         "LG-A-00000002": [{"ip": "192.0.2.9", "report": "compromised_website"}],
         "LG-A-00000003": [{"ip": "192.0.2.1", "report": "compromised_website"}]}
@@ -129,14 +134,14 @@ W = finding_watch.install(app, {"findings": F, "book": Book(), "acodes": ACodes(
 
 print("When the records were reported, and the devices in the latest report again")
 r = W.compute(F.get("1"))
-ok("an analyst code: its day is the reported day", r.get("reported_last") == "2026-11-09", str(r))
+ok("an analyst code: its day is the reported day", r.get("reported_last") == DAY_REPORTED, str(r))
 ok("…2 of its 3 devices are in the same report again on the latest day (a device in another report does not count)",
    r.get("devices") == 3 and r.get("again") == 2 and r.get("again_ips") == ["192.0.2.1", "192.0.2.2"], str(r))
 ok("a finding from a name has no records: nothing to compare", W.compute(F.get("3")) == {"state": "none"})
 F.data["items"]["9"] = dict(F.get("3"), id="9", codes=["LG-A-00000003"], status="analyst", participants=[GRACE])
 r9 = W.compute(F.get("9"))
 ok("reported on the replay day itself: not 'seen again', even with a later day in memory (sweep 2026-11-14)",
-   r9.get("latest") == "2026-11-13" and r9.get("again") is None, str(r9))
+   r9.get("latest") == DAY_LATEST and r9.get("again") is None, str(r9))
 
 
 def call(path, role, user):
@@ -158,7 +163,7 @@ print("Who sees what")
 ok("the list gives counts and days, never an address", st == 200 and d["findings"]["1"].get("again") == 2
    and "again_ips" not in json.dumps(d) and "192.0.2" not in json.dumps(d), json.dumps(d)[:300])
 ok("…only the findings in the user's channel (and, as for every team role, those from before channels)", set(d["findings"]) == {"1", "3", "8"}, str(sorted(d["findings"])))
-ok("…and the reported day is kept with the finding", (F.get("1").get("reported") or {}).get("last") == "2026-11-09")
+ok("…and the reported day is kept with the finding", (F.get("1").get("reported") or {}).get("last") == DAY_REPORTED)
 st, d = call("/api/findings/1/again", "researcher", RACHEL)
 ok("a researcher is refused the addresses", st == 403)
 st, d = call("/api/findings/1/again", "analyst", GRACE)
@@ -174,8 +179,8 @@ ok("an account outside the findings team (external) is refused the list (r90)", 
 
 print("Time to act")
 os.environ["FINDING_ACT_DAYS"] = "30"
-ok("act by: 30 days after its devices were last seen (still in the latest report: 13 Nov)",
-   W.act_until(F.get("1")) == "2026-12-13" and F.get("1")["reported"].get("seen") == "2026-11-13", W.act_until(F.get("1")))
+ok("act by: 30 days after its devices were last seen (still in the latest report: the replayed day)",
+   W.act_until(F.get("1")) == (LATEST + timedelta(days=30)).date().isoformat() and F.get("1")["reported"].get("seen") == DAY_LATEST, W.act_until(F.get("1")))
 closed = W.expire_due()
 x2 = F.get("2")
 ok("an open finding reported 45 days ago, nobody acting on it, is closed", closed == ["2"] and x2["status"] == "closed" and x2.get("expired"), str(closed))

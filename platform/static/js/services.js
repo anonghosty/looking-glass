@@ -188,7 +188,13 @@
 
   // ------------------------------------------------------------------ toast
   let toastTimer = null;
-  function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, msg.length > 120 ? 12000 : 7000); }
+  // with a window open the toast is a line at the top of that window, never over its tiles (app.js placeToast)
+  function placeToast(t) {
+    const open = [...document.querySelectorAll("section.modal")].find((m) => !m.hidden);
+    if (open) { if (t.parentElement !== open) open.prepend(t); }
+    else if (t.parentElement !== document.body) document.body.append(t);
+  }
+  function toast(msg) { const t = $("toast"); if (!t) return; t.textContent = msg; t.hidden = false; placeToast(t); clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, msg.length > 120 ? 12000 : 7000); }
 
   // ------------------------------------------------------------------ clock + schedule (shared with the map platform)
   const hm = (iso) => (iso ? iso.slice(11, 16) : "");
@@ -1483,6 +1489,9 @@
     body.append(kpis);
     if (d.total) body.append(el("div", "i-kpi-hint", "Click any figure for the list behind it, such as the hosts that need follow-up."));
     body.append(drill);
+    // lgolink3d D1 (the lead, 2026-12-10): the whole day only, the three pattern tiles scoped to Services, drawn after
+    // the window (their own request, pattern-table.js tiles; analysts and administrators, never in demo mode)
+    if (!pairs.length && window.LGPatternTable?.tiles) window.LGPatternTable.tiles(kpis, drill, { scope: "services" });
 
     const grid = el("div", "i-grid");
     const f = el("section", "m-sec"); f.append(el("h3", null, "Key findings"));
@@ -1554,8 +1563,8 @@
       for (const h of d.host_rows) {
         refLabels.set(h.ref, h.ip);
         const tr = el("tr", "click");
-        tr.append(el("td", "mono", h.ip), el("td", null, h.issues.join(", ") || "–"), el("td", null, h.services.join(", ")), el("td", "mono", fmt(h.events)), el("td", null, h.city),
-          el("td", null, h.network || "n/a"), el("td", null, [h.vendor, h.product].filter(Boolean).join(" · ")), el("td", "mono", (h.last || "").slice(11, 19)));
+        tr.append(el("td", "mono nw", h.ip), el("td", null, h.issues.join(", ") || "–"), el("td", null, h.services.join(", ")), el("td", "mono nw", fmt(h.events)), el("td", null, h.city),
+          el("td", null, h.network || "n/a"), el("td", null, [h.vendor, h.product].filter(Boolean).join(" · ")), el("td", "mono nw", (h.last || "").slice(11, 19)));
         tr.addEventListener("click", () => openInsight([["ip", h.ref]]));
         tb.append(tr);
       }
@@ -1664,7 +1673,7 @@
           td.title = v.join(" · ") || "No strong signs beyond this selection"; tr.append(td); continue;
         }
         const txt = String(drillCell(v));
-        const td = el("td", ["ip", "first", "last"].includes(key) || typeof v === "number" ? "mono" : null, ["first", "last"].includes(key) ? txt.replace("T", " ").slice(11, 19) : txt);
+        const td = el("td", ["ip", "first", "last"].includes(key) || typeof v === "number" ? "mono nw" : null,["first", "last"].includes(key) ? txt.replace("T", " ").slice(11, 19) : txt);
         if (txt.length > 24) td.title = txt; tr.append(td);
       }
       const target = r.row_kind === "ip" ? row.ref : row.value;

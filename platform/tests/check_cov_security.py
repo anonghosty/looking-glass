@@ -43,6 +43,15 @@ def make(**env):
     def x():
         return jsonify(ok=True)
 
+    @app.route("/page")
+    def _page():
+        return "<p>x</p>"
+
+    @app.route("/go")
+    def _go():
+        from flask import redirect
+        return redirect("/page")
+
     @app.route("/management")
     def mgmt():
         return "m"
@@ -96,12 +105,24 @@ try:
     ok("a bare JSON number: 400", c.post("/x", data="5", content_type="application/json").status_code == 400)
 
     print("Headers")
-    r = c.get("/x")
+    r = c.get("/page")
     h = r.headers
-    ok("CSP with a nonce, framing refused, nosniff, no Server header",
+    ok("a page: CSP with a nonce, framing refused, nosniff, no Server header",
        "nonce-" in h.get("Content-Security-Policy", "") and "frame-ancestors 'none'" in h["Content-Security-Policy"]
        and h.get("X-Frame-Options") == "DENY" and h.get("X-Content-Type-Options") == "nosniff" and "Server" not in h)
+    ok("…and its Permissions-Policy", h.get("Permissions-Policy") == "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
     ok("no HSTS over plain HTTP", "Strict-Transport-Security" not in h)
+    for p, what in (("/x", "JSON"), ("/go", "a redirect")):
+        hx = c.get(p).headers
+        ok(f"{what} ({p}): no page policy (CSP, Permissions-Policy), the other headers as on a page (anti-fingerprinting D)",
+           "Content-Security-Policy" not in hx and "Permissions-Policy" not in hx and hx.get("X-Content-Type-Options") == "nosniff"
+           and hx.get("X-Frame-Options") == "DENY" and hx.get("Cross-Origin-Resource-Policy") == "same-origin"
+           and "Server" not in hx, dict(hx))
+    for mt in ("text/html", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/xml"):
+        ok(f"{mt} is a document (gets the page policy)", security.is_document(Response("x", mimetype=mt)))
+    ok("a redirect with an HTML body is not", not security.is_document(Response("x", status=302, mimetype="text/html")))
+    ok("JSON, a script, a style, a PNG are not", not any(security.is_document(Response("x", mimetype=m)) for m in
+       ("application/json", "text/javascript", "text/css", "image/png")))
     ok("other sites may not load its pages or files (CORP same-origin); no plug-in cross-domain policy",
        h.get("Cross-Origin-Resource-Policy") == "same-origin" and h.get("X-Permitted-Cross-Domain-Policies") == "none",
        {k: h.get(k) for k in ("Cross-Origin-Resource-Policy", "X-Permitted-Cross-Domain-Policies")})
@@ -111,7 +132,7 @@ try:
     h = c.get("/x", base_url="https://localhost").headers
     ok("HSTS over HTTPS: one year by default", h.get("Strict-Transport-Security") == "max-age=31536000")
     c = make(HSTS_MAX_AGE="600", HSTS_INCLUDE_SUBDOMAINS="1", HSTS_PRELOAD="1", CSP_REPORT_ONLY="1")
-    h = c.get("/x", base_url="https://localhost").headers
+    h = c.get("/page", base_url="https://localhost").headers
     ok("HSTS from .env: max-age, includeSubDomains, preload", h.get("Strict-Transport-Security") == "max-age=600; includeSubDomains; preload")
     ok("CSP_REPORT_ONLY=1: report only", "Content-Security-Policy-Report-Only" in h and "Content-Security-Policy" not in h)
     os.environ["HSTS_MAX_AGE"] = "soon"

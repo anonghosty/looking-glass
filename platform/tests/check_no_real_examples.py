@@ -51,6 +51,9 @@ DENY = {
     "5edcdedb816ca53dc3409181", "6863bf5d544daad9ec6aef4f",      # an organisation (two spellings)
     "0f4b6efc75ba18d0e13fece8", "e19439014f41bc762b1ef44e",      # two maintainers' machines
     "363d33c1db16982c0ac22f20",                                  # a maintainer's machine
+    "e0a016cd9e89bf2463ffb62e", "7923210b1a659c78aeab81b7",      # two more test machines (2026-12-08)
+    "a5e016630f357cb14186d8cc",                                  # a test lab
+    "da82c1a45f838746d21dc331", "946dc91cee143fa19db23cde",      # two review machines
     "c73acefa6b1346c866f7112d", "781399c333bc266344f7d3c0",      # two national domain suffixes
     "8e6fc2176b9c9b93fcaf7d4f",                                  # a person's name from an old example
 }

@@ -21,6 +21,7 @@ in the list, cleared the same way. The quarterly report's "ready" alert goes to 
 API: GET /api/notifications · POST /api/notifications/clear {ids: [...]} or {all: true}. Installed from app.py.
 """
 import json
+import logging
 import os
 import threading
 import time
@@ -31,6 +32,33 @@ import findings as _findings     # what viewers who do not see hosts get of a fi
 import reqjson
 
 MAX_ITEMS = 40
+# n18 (the user, 2026-12-08: "its back now thats a bug"): a bell whose system read failed never says "up to date".
+# Every permission a system alert names (system_alerts.py and the modules it asks: "perms"): only these people get
+# the system's alerts, its failure line and its state (A1); everyone else gets their own passkey/password alerts only.
+SYSTEM_PERMS = ("settings", "users", "management", "advisory")
+SYSTEM_FAIL_WORDS = ("Some system alerts could not be read just now, so this list may be missing some. "
+                     "It tries again on its own.")
+CLEAR_FAIL_WORDS = ("Nothing was cleared: the notifications could not all be read just now. Try again in a moment.")
+LOG_EVERY_S = 600                # one log line per reason per 10 minutes (A2)
+LOG_REASONS_MAX = 32             # the reasons remembered for that, bounded
+_log_last = {}
+_log_lock = threading.Lock()
+_log = logging.getLogger("looking-glass.notifications")
+
+
+def log_once(reason, now=None):
+    """A2: one log line per reason (an exception's class name, never its text, never a sign-in name) per LOG_EVERY_S.
+    Returns True when it logged."""
+    now = time.time() if now is None else now
+    reason = str(reason)[:60]
+    with _log_lock:
+        if now - _log_last.get(reason, float("-inf")) < LOG_EVERY_S:
+            return False
+        if reason not in _log_last and len(_log_last) >= LOG_REASONS_MAX:
+            _log_last.pop(min(_log_last, key=_log_last.get))
+        _log_last[reason] = now
+    _log.warning("notification bell: system alerts could not be read (%s); the bell says so", reason)
+    return True
 
 
 class Seen:
@@ -74,15 +102,28 @@ def install(app, ctx):
     label = ctx["labels"]
     system = ctx.get("system")                  # system_alerts.Alerts: restarts, pipeline runs, disk, name refresh
 
+    def gets_system():
+        return any(hp(p) for p in SYSTEM_PERMS)
+
     def system_for(user):
-        """The system's alerts, first (system_alerts.py): administrators ('settings') get theirs; an alert meant for
-        other roles too says so (the quarterly report: management and advisors), filtered by the person's permissions."""
+        """(items, ok): the system's alerts, first (system_alerts.py), filtered by the person's permissions; for a
+        person holding none of SYSTEM_PERMS only their own (passkey, password) alerts, and the system's state is not
+        even read (A1). ok False when the read failed: the bell says so instead of an empty list (A2); the exception's
+        text never leaves the server, its class name is logged at most once per reason per 10 minutes."""
         if not system:
-            return []
+            return [], True
         try:
-            return system.for_user(user, has_perm=hp)
-        except Exception:  # noqa: BLE001  (an unreadable status file never breaks the bell)
-            return []
+            return system.for_user(user, has_perm=hp, current=gets_system()), True
+        except Exception as e:  # noqa: BLE001  (an unreadable status file never breaks the bell; it is said, not hidden)
+            log_once(type(e).__name__)
+            return [], False
+
+    def system_state(ok):
+        """A1: the system's state and its fixed words only for people who get system items (and for anyone whose own
+        alerts could not be read)."""
+        if ok and not gets_system():
+            return {}
+        return {"system_ok": ok, **({} if ok else {"system_note": SYSTEM_FAIL_WORDS})}
 
     def me():
         return (getattr(g, "user", None) or {}).get("user", "")
@@ -149,8 +190,10 @@ def install(app, ctx):
             return jsonify(count=0, waiting=0, items=[], peace=True)
         # waiting first, newest first across both kinds, before the cut: a finding waiting for them is never cut off
         # below older system alerts (review 2026-11-29)
-        items = sorted(system_for(user) + items_for(user), key=lambda n: (not n["waiting"], -n["at"]))
-        return jsonify(count=len(items), waiting=sum(1 for n in items if n["waiting"]), items=items[:MAX_ITEMS])
+        sys_items, ok = system_for(user)
+        items = sorted(sys_items + items_for(user), key=lambda n: (not n["waiting"], -n["at"]))
+        return jsonify(count=len(items), waiting=sum(1 for n in items if n["waiting"]), items=items[:MAX_ITEMS],
+                       **system_state(ok))
 
     @app.route("/api/notifications/clear", methods=["POST"])
     def api_notifications_clear():
@@ -161,8 +204,11 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         b = reqjson.body()
+        sys_list, ok = system_for(user)
+        if not ok:                       # A4: a failed read clears nothing (not even the findings' part) and says so
+            return jsonify(ok=False, cleared=0, error=CLEAR_FAIL_WORDS, **system_state(ok)), 503
         current = {n["id"]: n["at"] for n in items_for(user)}
-        sys_now = [n["id"] for n in system_for(user)]
+        sys_now = [n["id"] for n in sys_list]
         if b.get("all"):
             ids = list(current) + sys_now
         else:
@@ -172,7 +218,9 @@ def install(app, ctx):
             seen.clear(user, upto)
         n_sys = system.clear(user, [i for i in ids if i in sys_now]) if system else 0
         upto.update({i: 0 for i in ids if i in sys_now and n_sys})
-        left = system_for(user) + items_for(user)
-        return jsonify(ok=True, cleared=len(upto), count=len(left), waiting=sum(1 for n in left if n["waiting"]))
+        left_sys, ok = system_for(user)
+        left = left_sys + items_for(user)
+        return jsonify(ok=True, cleared=len(upto), count=len(left), waiting=sum(1 for n in left if n["waiting"]),
+                       **system_state(ok))
 
     return seen

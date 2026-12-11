@@ -97,8 +97,15 @@
     if (!quiet) clearTimeout(baseTimer);
     document.body.classList.add("is-loading");
     const full = !quiet && (big || !state.data) && window.LGLoader;
+    // r26: the first load on arrival holds the loading screen until the figures are drawn (LGLoader.holdArrival,
+    // ARRIVE_MAX at most); its cards show their loading lines under it, so a load that takes longer than that shows
+    // them once the screen has gone. A load the person asked for keeps busy() as before.
+    const first = !quiet && !state.data;
+    let landed = null;
+    if (first) window.LGLoader?.holdArrival?.(new Promise((ok) => { landed = ok; }), "the Executive's figures");
     if (full) { window.LGLoader.busy(typeof big === "string" ? big : PLAT_LABEL[state.plat]); fullOn = true; }
     else if (!quiet) { clearTimeout(busyTimer); cardsBusy(true); cardsOn = true; }
+    if (first && !cardsOn) { clearTimeout(busyTimer); cardsBusy(true); cardsOn = true; }
     try {
       const r = await fetch(`/api/mgmt/${encodeURIComponent(state.plat)}?${query()}`, { cache: "no-store", credentials: "same-origin" });
       const d = await r.json();
@@ -110,6 +117,7 @@
       refocus(spot);
     } catch (e) { if (seq === loadSeq) toast(`Could not load: ${window.LGLoader.errorText(e)}`, "bad"); }
     finally {
+      landed?.();
       if (seq === loadSeq) {
         document.body.classList.remove("is-loading");
         clearTimeout(busyTimer); if (cardsOn) { cardsOn = false; requestAnimationFrame(() => cardsBusy(false)); }
@@ -130,6 +138,38 @@
     const t = $("mgToast"); t.textContent = text; t.className = `mg-toast ${kind || ""}`; t.hidden = false;
     clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
   }
+  // ---------------- late reports and the new day (Start of work, schedule.py /api/day/updates; 2026-12-11)
+  // The figures load once; a report that arrives later, or the day changing, used to show only after a reload. Asked
+  // every minute: names and times only. Said once, then the figures are fetched again quietly.
+  const upd = { day: null, seen: new Set() };
+  function said(text) {
+    const t = $("mgToast"); t.textContent = text; t.className = "mg-toast"; t.hidden = false;
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 12000);
+  }
+  async function checkUpdates() {
+    let j;
+    try {
+      const r = await fetch("/api/day/updates", { cache: "no-store", credentials: "same-origin" });
+      if (!r.ok) return;
+      j = await r.json();
+    } catch { return; }
+    const keys = (j.updates || []).map((u) => `${j.replay_day}|${u.label}|${u.seen_at}`);
+    if (upd.day === null) { upd.day = j.replay_day; keys.forEach((k) => upd.seen.add(k)); return; }   // already in the figures
+    if (j.replay_day !== upd.day) {
+      upd.day = j.replay_day; keys.forEach((k) => upd.seen.add(k));
+      said(`The new report day ${j.replay_day} is ready: the figures are being updated.`);
+      load(false, true); return;
+    }
+    const fresh = (j.updates || []).filter((u, i) => !upd.seen.has(keys[i]));
+    keys.forEach((k) => upd.seen.add(k));
+    if (!fresh.length) return;
+    const at = fresh[fresh.length - 1].arrived_at || fresh[fresh.length - 1].seen_at || "";
+    said(`Updated${at ? ` at ${String(at).slice(11, 16)} UTC` : ""}: ${fresh.map((u) => u.label).join(", ")} ${fresh.length > 1 ? "were" : "was"} added to ${j.replay_day}. The figures now include ${fresh.length > 1 ? "them" : "it"}.`);
+    load(false, true);
+  }
+  checkUpdates();
+  setInterval(checkUpdates, 60000);
+
   function setFilter(k, v) {
     const f = state.filters[state.plat];
     if (f[k] === v || !v) delete f[k]; else f[k] = v;
@@ -565,7 +605,10 @@
   }
   function closeDrawer() { $("mgDrawer").classList.remove("open"); $("mgDrawer").setAttribute("aria-hidden", "true"); $("mgScrim").hidden = true; }
   $("mgDrawerClose").addEventListener("click", closeDrawer); $("mgScrim").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+  document.addEventListener("keydown", (e) => {        // only an open drawer, one layer per Escape (n20d)
+    if (e.key !== "Escape" || e.defaultPrevented || !$("mgDrawer").classList.contains("open")) return;
+    e.preventDefault(); closeDrawer();
+  });
 
   // ---------------- 7-day baseline
   // b.kpis[key] / b.items[name]: values of the 7 days before the report day (null = no report that day)
@@ -917,7 +960,42 @@
   const countryName = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
 
   // ---------------- controls
-  for (const b of document.querySelectorAll("button[data-plat]")) b.addEventListener("click", () => { if (state.plat !== b.dataset.plat) { state.plat = b.dataset.plat; load(true); } });
+  // a finding's code goes with the switch to the other side: its hosts there, never the whole day under the code's address
+  // (the user's screenshots, 2026-12-11: LG-KP-… on Infections & attacks showed all 27,880 devices after the switch)
+  // a review page's drill-down has its own analyst code on each platform (?alt=comms:LG-A-…,services:LG-A-…): the switch
+  // shows that platform's code; a platform it has no devices on cannot be picked (the user's screenshot 2026-12-11: the
+  // services drill-down's LG-A carried to Infections & attacks read 0 everywhere)
+  const ALT = {};
+  for (const p of (new URLSearchParams(location.search).get("alt") || "").split(",")) {
+    const m = /^(comms|services):(LG-A-[0-9A-F]{8})$/.exec(p.trim().toUpperCase().replace(/^(COMMS|SERVICES)/, (x) => x.toLowerCase()));
+    if (m) ALT[m[1]] = m[2];
+  }
+  const hasAlt = Object.keys(ALT).length > 0;
+  // inside a review page: a switch reloads the figures under the cards' own loading lines, not the full-page loading
+  // screen (the user, 2026-12-11: in the review page the switch "fades in and out")
+  const EMBED = new URLSearchParams(location.search).get("embed") === "1";
+  for (const b of document.querySelectorAll("button[data-plat]")) {
+    if (hasAlt && !ALT[b.dataset.plat]) {
+      b.disabled = true;
+      b.title = `This drill-down has no devices on ${b.dataset.plat === "comms" ? "network communications" : "services"}.`;
+    }
+    b.addEventListener("click", () => {
+      if (state.plat === b.dataset.plat || b.disabled) return;
+      const code = hasAlt ? ALT[b.dataset.plat] : (state.filters[state.plat] || {}).code;
+      state.plat = b.dataset.plat;
+      if (code) state.filters[state.plat] = { ...(state.filters[state.plat] || {}), code };
+      load(!EMBED);
+    });
+  }
+  // an analyst code of one platform, shown alone in a review (an older finding, no ?alt=): the other platform has none
+  // of its records, so it cannot be picked (review #12: its LG-A on Exposure & vulnerabilities read "Nothing reported")
+  function onlyPlatform(plat) {
+    for (const b of document.querySelectorAll("button[data-plat]")) {
+      if (b.dataset.plat === plat) continue;
+      b.disabled = true;
+      b.title = `This drill-down has no devices on ${b.dataset.plat === "comms" ? "network communications" : "services"}.`;
+    }
+  }
   $("mgDay").addEventListener("change", () => { state.day = $("mgDay").value; load(); });
   // back on the page after midnight (UTC): the days have moved on, so the list and the figures are fetched again,
   // quietly (review 2026-11-13: the day picker stayed on the old days until the page was reloaded)
@@ -941,7 +1019,7 @@
         : "Please contact your administrator to troubleshoot this (the country chosen in Settings does not match these reports). Meanwhile you can generate the report without the map; the regions and their cities are still listed.");
       const acts = el("div", "mg-dlg-acts");
       const close = (v) => { back.remove(); document.removeEventListener("keydown", key); done(v); };
-      const key = (e) => { if (e.key === "Escape") close(null); };
+      const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(null); } };
       const bt = (label, cls, v) => { const x = el("button", cls, label); x.type = "button"; x.addEventListener("click", () => close(v)); return x; };
       acts.append(bt("Cancel", "mg-link", null),
         canSet ? bt("Select the right map", "mg-link", "settings") : bt("Contact the administrator", "mg-link", "admin"),
@@ -991,32 +1069,65 @@
     } catch (e) { toast(e.stopped ? "Stopped: you closed the window." : window.LGLoader.errorText(e), e.stopped ? "" : "bad"); }
     finally { b.disabled = false; }
   });
+  // a review's code that cannot be shown any more: the reason, in place of the portal's figures
+  function gone(code, why) {
+    window.LGLoader?.ready?.();
+    const main = document.querySelector(".mg-main");
+    if (!main) return;
+    const box = document.createElement("section");
+    box.className = "mg-hero mg-gone";
+    const h = document.createElement("h2");
+    h.textContent = `${code} cannot be shown here any more.`;
+    const p = document.createElement("p");
+    p.textContent = `${why || "It could not be looked up."} The drill-down tab shows the devices that were sent with this finding.`;
+    box.append(h, p);
+    main.replaceChildren(box);
+  }
   // opened from a finding (/management?code=LG-C-…): the portal shows exactly that combination, on its platform
   (async () => {
     const qs = new URLSearchParams(location.search);
     const code = (qs.get("code") || "").trim().toUpperCase();
     // embedded in a review page (review.html): the portal's own figures, without its header
     if (qs.get("embed") === "1") document.documentElement.classList.add("mg-embed");
-    const many = code.split(",").map((x) => x.trim()).filter((x) => /^LG-[CXA]-[0-9A-F]{8}$/.test(x));
+    // a combination or analyst code (LG-C, LG-X, LG-A), or a pattern code (LG-O, LG-XO, LG-AB, an old A-; 2026-12-11)
+    const KNOWN = /^(LG-[CXA]-[0-9A-F]{8}|LG-(O|XO)-[0-9A-F]{8}|(LG-AB-|A-|LG-KP-)[0-9A-F]{10})$/;   // LG-KP: a Known pattern (2026-12-11)
+    const many = code.split(",").map((x) => x.trim()).filter((x) => KNOWN.test(x));
     if (many.length > 1) {                     // several codes (a review's views): their devices together, on the platform given
       state.plat = qs.get("plat") === "services" ? "services" : "comms";
       for (const b of document.querySelectorAll("button[data-plat]")) b.setAttribute("aria-pressed", String(b.dataset.plat === state.plat));
       state.filters[state.plat] = { code: many.join(",") };
       if (qs.get("embed") !== "1") toast(`Showing ${many.length} combinations together`);
-    } else if (/^LG-[CXA]-[0-9A-F]{8}$/.test(code)) {
+    } else if (KNOWN.test(code)) {
       // the logo while the code is looked up too, not only while the figures load after it (2026-11-15)
       window.LGLoader?.busy("Opening the Executive portal");
       try {
         const r = await fetch(`/api/combo-codes/${encodeURIComponent(code)}`, { cache: "no-store" });
         const x = await r.json();
         if (r.ok) {
-          state.plat = x.section === "issues" || x.section === "services" ? "services" : "comms";
-          if (x.kind === "a" && x.day) state.day = x.day;      // an analyst's selection is of one day: open that day
+          // a pattern with no infection in its set (services issues and CVEs only) opens on Exposure & vulnerabilities;
+          // an analyst or administrator gets the Combinations page's answer (section "pattern", its groups), management
+          // portal_view's section (the user's screenshot 2026-12-11: LG-KP of two services issues opened on Infections)
+          const noInf = x.kind === "p" && x.groups && !(x.groups.infections || []).length;
+          state.plat = x.section === "issues" || x.section === "services" || noInf ? "services" : "comms";
+          // an analyst's selection, and a pattern (its kept day), are of one day: open that day
+          if ((x.kind === "a" || x.kind === "p") && x.day) state.day = x.day;
           for (const b of document.querySelectorAll("button[data-plat]")) b.setAttribute("aria-pressed", String(b.dataset.plat === state.plat));
           state.filters[state.plat] = { code };
-          toast(`Showing combination ${code}: ${x.text}`);
-        } else toast(x.error || `Unknown combination code ${code}`, "bad");
-      } catch { /* the portal still opens unfiltered */ }
+          if (EMBED && x.kind === "a" && !hasAlt) onlyPlatform(state.plat);
+          toast(`Showing ${x.kind === "p" ? "" : "combination "}${code}: ${x.text}`);
+        } else if (EMBED) {
+          // inside a review: never the whole day under the code's name (review #12: LG-XO-… no longer on the kept
+          // days showed all 20,005 hosts as its "context"). Said in place of the figures.
+          gone(code, x.error);
+          return;
+        } else toast(`${x.error || `Unknown combination code ${code}`} Showing the whole day, not this code.`, "bad");
+      } catch {
+        if (EMBED) { gone(code, ""); return; }
+        toast(`${code} could not be looked up: showing the whole day, not this code.`, "bad");
+      }
+    } else if (code && qs.get("embed") !== "1") {
+      // a code this portal cannot read: say so, never show the whole day as if it were that code (2026-12-11)
+      toast(`Unknown combination code ${code}: showing the whole day.`, "bad");
     }
     // a day given in the address (a review's drill-down opens on its own last reported day)
     if (/^\d{4}-\d{2}-\d{2}$/.test(qs.get("day") || "")) state.day = qs.get("day");

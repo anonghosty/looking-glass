@@ -159,7 +159,12 @@ def install(app, ctx):
         # the analysts' workbench (analysts and administrators only)
         if not analyst():
             abort(403)
-        return render_template("unusual.html", can_decide=analyst(), masked=not analyst())
+        # lgolink3d, the user's decision (relayed by the lead, 2026-12-10): "on Unusual activity the ANALYST sees ONLY
+        # the suggestions, with Show the devices / Confirm / Dismiss. NO analysis window and NO Patterns section for
+        # analysts on /unusual. Researchers keep the Patterns tabs and the Intel window; admins are unchanged." So the
+        # Patterns section and its scripts only for a role with "settings" (administrators) or "definitions"
+        return render_template("unusual.html", can_decide=analyst(), masked=not analyst(),
+                               patterns_card=has_perm("settings") or has_perm("definitions"))
 
     @app.route("/api/unusual")
     def api_unusual():

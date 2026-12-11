@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""deploy/quarantine_run.py: moves what Settings -> Code check marked "not ours", and NEVER a file listed in
+"""deploy/quarantine_run.py: moves what Security -> Code check marked "not ours", and NEVER a file listed in
 live_edits/ADDED (added on this server for the next release; the maintainer 2026-12-02: "Move all" had marked the new
 own_password.py, and moving it would break the password change).
 On a temporary copy (the tool and verify_install.py in a made-up installation); nothing outside it is touched.

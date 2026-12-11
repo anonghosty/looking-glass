@@ -11,7 +11,10 @@ warmup does not see) counted the whole day again itself, and waited for it.
 Gate.serve, used by both indexes:
 - counts that are current are served as they are;
 - counts that are out of date are served at once while ONE background thread works them out again, then replaced;
-- with no counts yet, the first request counts and the others wait for that count, never starting a second one.
+- with no counts yet, the first request counts and the others wait for that count, never starting a second one;
+  in the running service a REQUEST never counts them itself (svcwarm4, being_worked.py): they are counted in the
+  background in the loader gate, and the request waits 2 s (a page that polls: X-LG-Poll: 1) or at most BOUND_S
+  (90 s), then gets "being worked out" (202 to a polling page, else 503).
 Background mode is on in the running service (gunicorn, the same test as app.py's _SERVING) and off in the checks,
 which rely on counting at once; the tests switch it on to test it.
 
@@ -25,13 +28,18 @@ import sys
 import threading
 import time
 
+import being_worked
 from security import public_error
 
 SERVING = "gunicorn" in os.path.basename(sys.argv[0] if sys.argv else "")
+# what a polling page says while the first counts are worked out (being_worked.py, svcwarm4)
+WHAT = {"intel": "Intel gathered is being worked out", "services-intel": "The sinkholes per report are being worked out",
+        "services-definitions": "The services definitions are being worked out"}
 RETRY_SECONDS = 30
 WAIT_SECONDS = 600                               # how long a request waits for a count another request is running
 log = logging.getLogger("looking-glass")
 GATES = []                                       # every gate (the task monitor)
+
 
 
 class Gate:
@@ -45,6 +53,7 @@ class Gate:
         self.failed_at = {}                      # scope -> time of its last failed count
         self.last_error = None                   # (time, scope, "ErrorType: message") of the last failure
         self.last_seconds = None                 # how long the last count took
+        self.filled = {}                         # scope -> (time, counts) of the last background fill (svcwarm4)
         GATES.append(self)
 
     def serve(self, sk, fresh, stale, build):
@@ -59,6 +68,22 @@ class Gate:
             mine = ev is None
             if mine:
                 ev = self.busy[sk] = threading.Event()
+        if self.background and stale is None and being_worked.person_waits():
+            # svcwarm4 (c): no counts yet and a person waits: they are counted in the background (one heavy piece of work
+            # at a time, loader_gate), and the request waits at most 2 s (a polling page) or BOUND_S, then "being worked
+            # out" (being_worked.py); never minutes in the request thread (live 2026-12-10: 155-291 s)
+            if mine:
+                threading.Thread(target=self._fill, args=(sk, ev, build), daemon=True, name=f"{self.name}-{sk}").start()
+            if ev.wait(being_worked.wait_s()):
+                got = build(cached_only=True)
+                if got is None:                  # the fill's own answer (an empty one is not kept by every index)
+                    at, got = self.filled.get(sk, (0, None))
+                    got = got if time.time() - at < RETRY_SECONDS else None
+                if got is not None:
+                    return got
+                if time.time() - self.failed_at.get(sk, 0) < RETRY_SECONDS:
+                    raise RuntimeError(f"{self.name}: the counts could not be worked out; see the task monitor")
+            raise being_worked.Working(WHAT.get(self.name, f"{self.name} is being worked out"))
         if self.background and stale is not None:
             if mine:                             # one recount at a time, behind the page
                 threading.Thread(target=self._quiet, args=(sk, ev, build), daemon=True, name=f"{self.name}-{sk}").start()
@@ -83,16 +108,28 @@ class Gate:
                 return stale
             raise
 
+    def _fill(self, sk, ev, build):
+        """The first counts, started by a request (svcwarm4): in the loader gate as a warm-up job, so the day loads go
+        first and nothing heavy runs beside it."""
+        import loader_gate                       # here: loader_gate imports this module
+        try:
+            with loader_gate.gate(loader_gate.WARM):
+                self._run(sk, ev, build, keep=True)
+        except Exception:                        # noqa: BLE001  (logged in _run; the next request tries again)
+            pass
+
     def _quiet(self, sk, ev, build):
         try:
             self._run(sk, ev, build)
         except Exception:                        # noqa: BLE001  (logged in _run; the earlier counts stay)
             pass
 
-    def _run(self, sk, ev, build):
+    def _run(self, sk, ev, build, keep=False):
         t0 = time.perf_counter()
         try:
             out = build()
+            if keep:                             # before ev is set: the waiting requests read it (svcwarm4)
+                self.filled[sk] = (time.time(), out)
             self.runs += 1
             self.last_seconds = round(time.perf_counter() - t0, 2)
             with self.lock:

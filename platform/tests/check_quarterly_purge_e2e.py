@@ -270,12 +270,13 @@ _env = dotenv_values(os.path.join(PLATFORM, ".env"))
 # rehearsal, the local suite) is named there, and the .env's database is never tried with its administrator
 import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
 _DB = db_target.mongo()
-client = _throwaway_mongo.client(*_DB)
+# the database: a one-run account's own name (tests/_throwaway_account.py, PLANTED-ACCT), else a name of its own
+DBN = _throwaway_mongo.db_name("lg_purge_e2e_", secrets.token_hex(4))
+client = _throwaway_mongo.client(*_DB, name=DBN)
 if client is None:
     print("\nSKIPPED: no account here may create a throwaway database (run tests/run_admin_db_tests.sh, or set LG_MONGO_ADMIN_FILE)")
     done(1 if fails else 77)            # 77: skipped (run_all_checks.sh); the CI database job counts it as a failure
-DBN = f"lg_purge_e2e_{secrets.token_hex(4)}"
-assert DBN.startswith("lg_purge_e2e_")
+assert DBN.startswith(("lg_purge_e2e_", "lg_tw_"))
 DB = client[DBN]
 roots = []
 keep_pipe_env = os.environ.get("PIPELINE_DIR")

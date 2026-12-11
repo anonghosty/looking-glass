@@ -8,11 +8,11 @@
   <meta name="theme-color" content="#0b0b0d">
   <meta name="csrf-token" content="{{ lg_csrf }}">
   <meta name="referrer" content="same-origin">
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
   <title>Looking Glass · Admin</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
 </head>
@@ -46,12 +46,15 @@
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="users" aria-selected="true">Users <span class="adm-badge" id="pendingBadge" hidden></span></button>{% endif %}
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="roles" aria-selected="false">Roles &amp; permissions</button>{% endif %}
       {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="locks" aria-selected="false">Locked sign-ins <span class="adm-badge" id="locksBadge" hidden></span></button>{% endif %}
+      {% if "users" in lg_perms %}<button type="button" role="tab" data-tab="signup-conflicts" aria-selected="false">Sign-up conflicts <span class="adm-badge" id="scBadge" hidden></span></button>{% endif %}
     </div>
     <div class="st-banner" id="banner" role="status" hidden></div>
 
     <section class="st-card adm-pane" id="pane-users" hidden>
       <h2>Users</h2>
       <div class="st-loading" id="adLoading">Opening the accounts and their roles…</div>
+      {# the status filter, with counts (admin.js drawFilter; item 9) #}
+      <div class="st-row st-tools adm-filter" id="usersFilter" role="group" aria-label="Show accounts by status" hidden></div>
       <div class="table-wrap"><table class="hosts adm-table" id="usersTable"><thead><tr>
         <th>Name</th><th>Status</th><th>Role</th><th>MFA</th><th>Registered</th><th>Last login</th><th>Sessions</th><th></th></tr></thead><tbody></tbody></table></div>
       {# Add a person: a one-time sign-up link (invites.py, invites-admin.js; the user 2026-11-19) #}
@@ -75,18 +78,6 @@
         <div class="table-wrap"><table class="hosts adm-table" id="invTable"><thead><tr>
           <th>For</th><th>Role</th><th>Made by</th><th>Made</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
-      {# Sign-ups that made no account: a name or e-mail address already in use (signup_conflicts_admin.py,
-         signup-conflicts-admin.js; the user 2026-11-29). The bell links here: /admin#signup-conflicts #}
-      <div class="adm-invite" id="signup-conflicts" hidden>
-        <h3>Sign-ups that made no account</h3>
-        <p class="st-hint">Sign-ups of the last 7 days that used a sign-in name or an e-mail address that already has an
-          account. The visitor saw the same pages as any other sign-up, and no account was made. If one of them is a real
-          person, give them a sign-up link (Add a person, above). Many of them in a short time can mean someone is testing
-          names.</p>
-        <div class="st-loading" id="scLoading">Opening the sign-ups that made no account…</div>
-        <div class="table-wrap" id="scWrap" hidden><table class="hosts adm-table" id="scTable"><thead><tr>
-          <th>Time (UTC)</th><th>Full name</th><th>E-mail address</th><th>Sign-in name typed</th><th>Why no account</th></tr></thead><tbody></tbody></table></div>
-      </div>
     </section>
 
     <section class="st-card adm-pane" id="pane-roles" hidden>
@@ -105,6 +96,24 @@
       <div class="table-wrap"><table class="hosts adm-table" id="locksTable"><thead><tr>
         <th>What is locked</th><th>Address</th><th>Account</th><th>Failed tries</th><th>Unlocks by itself in</th><th></th></tr></thead><tbody></tbody></table></div>
     </section>
+
+    {# Sign-up conflicts: sign-ups that made no account, a name or e-mail address already in use (signup_conflicts_admin.py,
+       signup-conflicts-admin.js; the user 2026-11-29). Its own tab since 2026-12-08 (the user: "a tab of its own"); the
+       bell links here: /admin#signup-conflicts opens this tab. Only with 'users', as its tab (the server checks too) #}
+    {% if "users" in lg_perms %}
+    <section class="st-card adm-pane" id="pane-signup-conflicts" hidden>
+      <div id="signup-conflicts" hidden>
+        <h2>Sign-ups that made no account</h2>
+        <p class="st-hint">Sign-ups of the last 7 days that used a sign-in name or an e-mail address that already has an
+          account. The visitor saw the same pages as any other sign-up, and no account was made. If one of them is a real
+          person, give them a sign-up link (Add a person, on the Users tab). Many of them in a short time can mean someone
+          is testing names.</p>
+        <div class="st-loading" id="scLoading">Opening the sign-ups that made no account…</div>
+        <div class="table-wrap" id="scWrap" hidden><table class="hosts adm-table" id="scTable"><thead><tr>
+          <th>Time (UTC)</th><th>Full name</th><th>E-mail address</th><th>Sign-in name typed</th><th>Why no account</th><th>Matched account</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </section>
+    {% endif %}
   </main>
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>

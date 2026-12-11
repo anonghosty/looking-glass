@@ -144,194 +144,8 @@
     }
     return out;
   }
-  function mpSummary(res) {           // e.g. "3 of 4 names explained (Looking Glass 1, Malpedia 2); 1 no source knows"
-    const v = Object.values(res), by = {};
-    for (const x of v) if (!x.nosource && !x.pending) { const s = x.curated ? "Looking Glass" : x.found ? "Malpedia" : (x.source_label || "").split(" · ")[0] || "other"; by[s] = (by[s] || 0) + 1; }
-    const known = Object.values(by).reduce((a, b) => a + b, 0), none = v.filter((x) => x.nosource).length;
-    return `${known} of ${v.length} name${v.length === 1 ? "" : "s"} explained${known ? ` (${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}${none ? `; ${none} no source knows` : ""}${v.some((x) => x.pending) ? " (some not checked yet: try again in a minute)" : ""}`;
-  }
-  // MITRE ATT&CK on a card (attack_map.py): what the reports saw or the exposure allows, with the certainty and the
-  // constituent's role in plain words; then, folded, the techniques MITRE links to the malware, by tactic
-  // hover text of a technique: MITRE's short definition and how to defend (MITRE's mitigations)
-  const attackTip = (t) => [t.desc && `What it is (MITRE): ${t.desc}`, t.defend?.length && `How to defend: ${t.defend.map((m) => `${m.id} ${m.name}`).join("; ")}`].filter(Boolean).join("\n");
-  function attackLink(t) {
-    const s = el("span", "mp-tech");
-    if (attackTip(t)) s.title = attackTip(t);
-    s.append(extLink(t.url, t.id), document.createTextNode(` ${t.name}`));
-    if (t.tactics?.length) s.append(el("small", "muted", ` · ${t.tactics.join(", ")}`));
-    return s;
-  }
-  function mpAttack(card, att) {
-    if (!att?.techniques?.length) return;
-    const box = el("div", "mp-attack");
-    box.append(el("p", "mp-meta mp-attack-h", `MITRE ATT&CK (v${att.version || "?"})`));
-    const main = att.techniques.filter((t) => t.certainty !== "known"), known = att.techniques.filter((t) => t.certainty === "known");
-    if (main.length) {
-      const ul = el("ul", "mp-attack-list");
-      for (const t of main) {
-        const li = el("li"); li.append(el("span", `mp-cert mp-cert-${t.certainty}`, (t.certainty_label || t.certainty).split(" (")[0]), attackLink(t));
-        if (t.desc || t.defend?.length) {          // what it is / how to defend, one click away
-          const det = el("details", "mp-attack-what"); det.append(el("summary", null, "What it is and how to defend"));
-          if (t.desc) det.append(el("p", "mp-meta", `What it is (MITRE): ${t.desc}`));
-          if (t.defend?.length) det.append(el("p", "mp-meta", `How to defend (MITRE): ${t.defend.map((m) => `${m.id} ${m.name}`).join("; ")}`));
-          det.addEventListener("click", (ev) => ev.stopPropagation());
-          li.append(det);
-        }
-        li.append(el("div", "mp-meta", `${t.role}${t.report ? ` (${t.report})` : ""}${t.status === "suggested" ? " · suggested, not yet reviewed by a researcher" : t.status === "please check" ? " · being checked" : ""}${t.retired_in ? ` · retired in ${t.retired_in}` : ""}${t.kind ? ` · ${t.kind}` : ""}`));
-        ul.append(li);
-      }
-      box.append(ul);
-    }
-    if (known.length) {
-      const det = el("details", "mp-attack-known");
-      det.append(el("summary", null, `Known for this malware: ${known.length} technique${known.length === 1 ? "" : "s"} MITRE links to ${att.software || "it"}`));
-      const by = {};
-      for (const t of known) (by[(t.tactics || ["Other"])[0]] ||= []).push(t);
-      for (const [ta, ts] of Object.entries(by)) {
-        const p = el("p", "mp-meta"); p.append(el("b", null, `${ta}: `));
-        ts.forEach((t, i) => { if (i) p.append(document.createTextNode("; ")); p.append(extLink(t.url, t.id), document.createTextNode(` ${t.name}`)); });
-        det.append(p);
-      }
-      if (att.groups?.length) det.append(el("p", "mp-meta", `Groups MITRE says use it: ${att.groups.join(", ")}`));
-      det.addEventListener("click", (ev) => ev.stopPropagation());
-      box.append(det);
-    }
-    if (att.licence) box.append(el("p", "mp-meta mp-licence", `Source: ${att.licence}${att.mapped_with ? ` Mapped with ATT&CK v${att.mapped_with}.` : ""}`));
-    else box.append(el("p", "mp-meta mp-licence", "© The MITRE Corporation; ATT&CK is reproduced and distributed with its permission."));
-    card.append(box);
-  }
-  // the other sources that know the name, each folded: its text, other names, references and credit / licence
-  function mpAlso(card, x) {
-    if (!x.also?.length) return;
-    const box = el("div", "mp-also"); box.append(el("p", "mp-meta mp-also-h", "Also described by:"));
-    for (const a of x.also) {
-      const det = el("details", "mp-also-item"), sum = el("summary");
-      sum.append(el("span", "badge mp-badge mp-badge-ref", a.source_label || a.source || "Source"), document.createTextNode(` ${a.name || a.title || ""}${a.id ? ` (${a.id})` : a.family ? ` (${a.family})` : ""}`));
-      det.append(sum);
-      if (a.url) { const p = el("p", "mp-meta"); p.append(extLink(a.url, a.url.replace(/^https?:\/\//, "").slice(0, 90))); det.append(p); }
-      if (a.matched_by) det.append(el("p", "mp-meta", `Matched by ${a.matched_by}.`));
-      if (a.type) det.append(el("p", "mp-meta", a.type));
-      if (a.description) det.append(el("p", "mp-desc", a.description));
-      if (a.alt_names?.length) det.append(el("p", "mp-meta", `Also known as: ${a.alt_names.join(", ")}`));
-      if (a.platforms?.length) det.append(el("p", "mp-meta", `Platforms: ${a.platforms.join(", ")}`));
-      if (a.references?.length) kbRefs(det, a.references, `References (${fmt(a.reference_count || a.references.length)}):`);
-      if (a.by) det.append(el("p", "mp-meta", `Defined by ${a.by}${a.updated ? ` on ${a.updated}` : ""}.`));
-      if (a.licence) det.append(el("p", "mp-meta mp-licence", `Source: ${a.licence}`));
-      det.addEventListener("click", (ev) => ev.stopPropagation());
-      box.append(det);
-    }
-    card.append(box);
-  }
-  // references (evidence) written by an administrator in Settings
-  function kbRefs(card, refs, label) {
-    if (!refs?.length) return;
-    const ul = el("ul", "mp-refs");
-    for (const u of refs) { const li = el("li"); li.append(extLink(u, u.replace(/^https?:\/\//, "").slice(0, 90))); ul.append(li); }
-    card.append(el("p", "mp-meta", label), ul);
-  }
-  // the card, plus the researchers' notes on the name (notes.py): new findings, newest first
-  function mpCard(x, name) {
-    const card = mpCardBody(x, name);
-    // every card starts with the name as the report gives it, in bold, then the badge of the source that answered:
-    // the same header whether the researchers' definition or a source answers, so stacked cards never run together
-    const top = el("div", "mp-name-row");
-    top.append(el("b", "mp-name mono", name || x.name || x.title || ""));
-    const badge = card.querySelector(".mp-head > .mp-badge");
-    if (badge) top.append(badge);
-    card.prepend(top);
-    if ((x.found) && x.licence) card.append(el("p", "mp-meta mp-licence", `Source: ${x.licence}`));
-    mpAttack(card, x.attack);
-    mpAlso(card, x);
-    for (const n of x.notes || []) {
-      const p = el("p", "mp-note"); p.append(el("b", null, `Notes shared by ${n.role || "Researcher/TI"}: ${n.by || "a researcher"}${n.date ? ` (${n.date})` : ""}: `), document.createTextNode(n.text));
-      card.append(p);
-      if (n.codes?.length) card.append(window.LGCodes ? window.LGCodes.line(n.codes) : el("p", "mp-note", `Combinations: ${n.codes.map((c) => c.code).join(", ")}`));
-    }
-    return card;
-  }
-  function mpCardBody(x, name) {
-    const card = el("div", "mp-card");
-    const head = el("div", "mp-head");
-    if (x.curated) {                                 // the researchers' own definition: always the headline
-      card.classList.add("mp-curated");
-      head.append(el("span", "badge mp-badge mp-badge-kb", "Looking Glass definition"));
-      head.append(el("b", null, x.title)); card.append(head);
-      if (x.type) card.append(el("p", "mp-meta", x.type));
-      if (x.description) card.append(el("p", "mp-desc", x.description));
-      if (x.seen_in?.length) card.append(el("p", "mp-meta", `Seen in: ${x.seen_in.join(", ")}`));
-      kbRefs(card, x.references, `Evidence (${x.references.length} reference${x.references.length === 1 ? "" : "s"}):`);
-      card.append(el("p", "mp-meta", `Defined${x.by ? ` by ${x.by}` : ""}${x.updated ? ` on ${x.updated}` : ""}.`));
-      return card;
-    }
-    if (x.reference) {                               // MISP Galaxy / MITRE ATT&CK, from the copies on the server (offline_names.py)
-      card.classList.add("mp-reference");
-      head.append(el("span", "badge mp-badge mp-badge-ref", x.source_label || "Reference"));
-      const t = el("b"); t.append(x.url ? extLink(x.url, `${x.name}${x.id ? ` (${x.id})` : ""}`) : document.createTextNode(x.name));
-      head.append(t); card.append(head);
-      if (name && name.toLowerCase() !== String(x.name).toLowerCase()) card.append(el("p", "mp-meta", `Reported by Shadowserver as "${name}".`));
-      card.append(el("p", "mp-meta", `Answered by ${x.source_label}${x.matched_by ? `, matched by ${x.matched_by}` : ""}.`));
-      if (x.type) card.append(el("p", "mp-meta", x.type));
-      if (x.description) card.append(el("p", "mp-desc", x.description));
-      if (x.alt_names?.length) card.append(el("p", "mp-meta", `Also known as: ${x.alt_names.join(", ")}`));
-      if (x.platforms?.length) card.append(el("p", "mp-meta", `Platforms: ${x.platforms.join(", ")}`));
-      if (x.seen_in?.length) card.append(el("p", "mp-meta", `Seen in: ${x.seen_in.join(", ")}`));
-      kbRefs(card, x.references, `References (${fmt(x.reference_count || x.references.length)}):`);
-      if (x.near?.length) card.append(el("p", "mp-meta", `Similar names in Malpedia: ${x.near.join(", ")}`));
-      if (x.licence) card.append(el("p", "mp-meta mp-licence", `Source: ${x.licence}`));
-      return card;
-    }
-    if (x.found && x.kind === "actor") {               // a threat actor (group), not a malware family
-      card.classList.add("mp-actor");
-      head.append(el("span", "badge mp-badge mp-badge-actor", "Malpedia · threat actor"));
-      const t = el("b"); t.append(extLink(x.url, x.name)); head.append(t); card.append(head);
-      card.append(el("p", "mp-meta", `"${name || x.name}" is the name of a threat actor (a group of attackers), not of a malware program.`
-        + (x.matched_by ? ` Matched by ${x.matched_by}.` : "")));
-      if (x.description) card.append(el("p", "mp-desc", x.description));
-      if (x.alt_names?.length) card.append(el("p", "mp-meta", `Also known as: ${x.alt_names.join(", ")}`));
-      const where = [x.country && `Suspected origin: ${x.country}`, x.sponsor && `suspected sponsor: ${x.sponsor}`].filter(Boolean).join(" · ");
-      if (where) card.append(el("p", "mp-meta", where));
-      if (x.targets?.length) card.append(el("p", "mp-meta", `Targets: ${x.targets.join(", ")}`));
-      if (x.sectors?.length) card.append(el("p", "mp-meta", `Sectors: ${x.sectors.join(", ")}`));
-      if (x.families?.length) card.append(el("p", "mp-meta", `Malware it uses: ${x.families.join(", ")}`));
-      if (x.references?.length) kbRefs(card, x.references, `References (${fmt(x.reference_count || x.references.length)}):`);
-      kbRefs(card, x.curated_references, "Looking Glass references:");
-      return card;
-    }
-    if (x.found) {
-      head.append(el("span", "badge mp-badge", "Malpedia"));
-      const t = el("b"); t.append(extLink(x.url, `${x.name} (${x.family})`)); head.append(t); card.append(head);
-      if (name && name.toLowerCase() !== String(x.name).toLowerCase()) card.append(el("p", "mp-meta", `Reported by Shadowserver as "${name}".`));
-      if (x.matched_by) card.append(el("p", "mp-meta", `Matched by ${x.matched_by}.`));
-      if (x.description) card.append(el("p", "mp-desc", x.description));
-      if (x.alt_names?.length) card.append(el("p", "mp-meta", `Also known as: ${x.alt_names.join(", ")}`));
-      if (x.attribution?.length) card.append(el("p", "mp-meta", `Attributed to: ${x.attribution.join(", ")}`));
-      const yr = Object.entries(x.yara || {}).map(([k, v]) => `${v} ${k}`).join(", ");
-      if (yr) card.append(el("p", "mp-meta", `YARA rules: ${yr}`));
-      if (x.updated) card.append(el("p", "mp-meta", `Updated ${x.updated}`));
-      if (x.references?.length) {
-        const ul = el("ul", "mp-refs");
-        for (const u of x.references) { const li = el("li"); li.append(extLink(u, u.replace(/^https?:\/\//, "").slice(0, 90))); ul.append(li); }
-        card.append(el("p", "mp-meta", `References (${fmt(x.reference_count || x.references.length)}):`), ul);
-      }
-      kbRefs(card, x.curated_references, "Looking Glass references:");
-    } else {
-      head.append(el("span", "badge mp-badge mp-badge-no", x.pending ? "Not checked yet" : "No source knows this name"));
-      head.append(el("b", null, x.title || "Not found")); card.append(head);
-      if (x.text) card.append(el("p", "mp-desc", x.text));
-      if (x.seen_in?.length) card.append(el("p", "mp-meta", `Seen in: ${x.seen_in.join(", ")}`));
-      if (x.pending) card.append(el("p", "mp-meta", "Not checked yet (Malpedia allows a limited number of look-ups per minute): try again in a minute."));
-      if (x.near?.length) card.append(el("p", "mp-meta", `Similar names in Malpedia: ${x.near.join(", ")}`));
-    }
-    return card;
-  }
-  function mpShort(x) { return x.found && x.kind === "actor" ? `${x.name} (threat actor)` : x.found ? `${x.name} (${x.family})` : x.curated ? `${x.title} (Looking Glass definition)` : x.reference ? `${x.name} (${x.source_label})` : x.pending ? "not checked yet" : `no source knows this name${x.title ? `: ${x.title}` : ""}`; }
-  // the sources that know a name: the one that answered first, then the others
-  function mpSources(x) { return x.pending ? "not checked yet" : (x.sources?.length ? x.sources.join(", ") : x.found ? "Malpedia" : x.curated ? "Looking Glass definition" : "no source knows this name"); }
-  function renderMpList(box, res) {
-    const list = el("div", "mp-cards");
-    for (const [name, x] of Object.entries(res).sort((a, b) => Number(!!a[1].nosource) - Number(!!b[1].nosource) || a[0].localeCompare(b[0]))) list.append(mpCard(x, name));
-    box.append(list);
-  }
+  // the name cards: static/js/mp-cards.js (shared with the pattern window on Unusual activity; lgolink3d)
+  const { mpSummary, attackTip, attackLink, mpAttack, mpAlso, kbRefs, mpCard, mpCardBody, mpShort, mpSources, renderMpList } = window.LGMp;
   // a host (clicked IP): all of its infections / categories at once
   function renderHostMalpedia(box, names) {
     box.replaceChildren();
@@ -374,12 +188,7 @@
     catch (err) { wrap.replaceChildren(el("p", "mp-err", `Look-up failed: ${window.LGLoader.errorText(err)}`)); return; }
     renderMalpedia(wrap, r, value);
   }
-  // links from Malpedia (third-party data): only http(s) becomes a link, anything else (javascript:, data:...) is plain text
-  function httpUrl(u) { try { return ["http:", "https:"].includes(new URL(u).protocol); } catch { return false; } }
-  const extLink = (href, text) => {
-    if (!httpUrl(href)) return el("span", null, text);
-    const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
-  };
+  const { httpUrl, extLink } = window.LGMp;      // mp-cards.js
   function renderMalpedia(wrap, r, value) {
     wrap.replaceChildren();
     const card = el("div", "mp-card");
@@ -656,6 +465,10 @@
   // ------------------------------------------------------------------ animation loop
   let lastPaint = 0, cinemaT = 0, lastTs = performance.now(), baseBearing = LITE ? 0 : -8;
   function frame(ts) {
+    // n21f (the user, 2026-12-09: "click network communications ... the logo doesn't draw well"): leaving for another
+    // page (LGLoader.go sets html.lg-leaving), the map and the replay stand still, so the page's thread is free for the
+    // logo's drawing; Back to this page from the browser's cache (loader.js takes the class off) carries on
+    if (document.documentElement.classList.contains("lg-leaving")) { lastTs = ts; requestAnimationFrame(frame); return; }
     const dt = Math.min(100, ts - lastTs); lastTs = ts;
     perfWatch(ts);
     // paused: time stands still, so arcs freeze in place and nothing new is launched
@@ -957,8 +770,18 @@
     return r.json();
   }
   async function syncClock() {
-    const c = await getJSON("/api/clock");
+    // c: this browser's clock, so the server can tell when its own clock looks wrong (Operations start, ops_day.py)
+    const c = await getJSON(`/api/clock?c=${Date.now()}`);
     state.lastSync = Date.now();
+    // Operations start: the new day held back (not complete at the ready time), or switched with reports missing
+    const aw = c.awaiting, awKey = aw ? `${aw.day}|${aw.switched ? 1 : 0}` : "";
+    if (awKey && awKey !== state.awaitingSaid) {
+      const miss = (aw.check || {}).what || ((aw.check || {}).missing || []).join(", ");
+      toast(aw.switched
+        ? `The report day ${aw.day} has started with ${miss ? `still missing: ${miss}` : "reports still missing"}. The figures fill in as they arrive.`
+        : `Yesterday's reports are not complete yet${miss ? ` (still waiting for ${miss})` : ""}: still showing ${c.replay_day}. The day changes as soon as they are in.`, aw.switched ? "" : "bad");
+    }
+    state.awaitingSaid = awKey;
     const switched = state.schedState !== null && (c.replay_day !== state.replayDay || c.state !== state.schedState);
     state.sched = c; state.replayDay = c.replay_day; state.schedState = c.state;
     state.dayStart = Date.parse(c.day_start); state.dayEnd = Date.parse(c.day_end);
@@ -972,13 +795,11 @@
       state.anchorReplay = Date.parse(c.replay_now); state.anchorWall = Date.now();
       resetStream(); state.cursor = replayNow();
       loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false); poll();
-      if (!$("intro").hidden) loadIntro(false);
       if (c.state === "playing") toast(`Replay of ${c.replay_day} has started from 00:00.`);
     } else if ((state.dataVersion != null && c.data_version !== state.dataVersion)
       || (state.sourcesVersion != null && c.sources_version !== state.sourcesVersion)) {
       // a report for this day was added (or grew) in MongoDB: refresh every figure, list and the map now
       loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false);
-      if (!$("intro").hidden) loadIntro(false);
     }
     if (!switched && state.speed === 1 && !state.paused && !state.behind) {
       // after a pause the replay deliberately runs behind; only "Catch up" or a speed change jumps it forward
@@ -1723,12 +1544,11 @@
     map.fitBounds(bounds, { padding: 120, maxZoom: 5, pitch: 50, duration: 1800 });
   });
   // one Escape closes one layer, the top-most (audit 2026-11-27, 9-5: it closed the Glossary and the drawer under it, or
-  // a list's drop-down and the drawer): the Glossary dialog, then the intro page (its own handler), the insight, the
-  // details, the drawer. An Escape a drop-down or dialog already used (defaultPrevented) closes nothing more.
+  // a list's drop-down and the drawer): the Glossary dialog, the insight, the details, the drawer. An Escape a drop-down,
+  // a dialog or the tour (tour.js, capture phase) already used (defaultPrevented) closes nothing more.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     if (!$("glossaryDlg").hidden) { e.preventDefault(); closeGlossaryDlg(); return; }
-    if ($("intro") && !$("intro").hidden) return;
     if (!$("insight").hidden) closeInsight(); else if (!$("modal").hidden) closeModal(); else { setDrawer(false); return; }
     e.preventDefault();
   });
@@ -2397,6 +2217,55 @@
     if (!cur || cur[0] !== kind || cur[1] !== value) return;
     renderInsight(d);
   }
+  // the Organisational patterns figures in the whole day's panel (QUESTIONS.md 10, taken: tiles that open the card):
+  // counts only, from GET /api/intel/patterns/counts (the same latest day as the card); each tile is a link to its own
+  // tab of the card (the user, 2026-12-09: "yes A and B": #patterns, #shared, #cross; org-patterns.js reads the hash).
+  // A role the route refuses (or no day counted yet) gets no tile. No address is asked or shown.
+  function patternTiles(kpis, drill) {
+    fetch("/api/intel/patterns/counts", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!j || !j.ready || !kpis.isConnected) return;
+        // lgolink3d, analysts and administrators (the user: "This is the analyst window ... It's a uniform thing"): the
+        // tile opens its list BELOW the tiles, in this window's drill panel, as every other figure does
+        // (pattern-table.js LGPatternTable.list: the patterns, then a pattern's sections and hosts)
+        const inWindow = j.analyst && window.LGPatternTable?.list && drill;
+        const tile = (v, k, tip, tab) => {
+          if (inWindow) {
+            const b = el("div", "i-kpi click i-pat"); b.tabIndex = 0; b.setAttribute("role", "button"); b.title = tip;
+            b.dataset.metric = `pat_${tab}`; b.setAttribute("aria-label", `${k}: ${fmt(v)}. Show the details`);
+            b.append(el("div", "v", fmt(v)), el("div", "k", k), el("div", "go", "Details ›"));
+            const shut = () => { drill.hidden = true; drill.dataset.metric = ""; for (const x of kpis.querySelectorAll(".i-kpi")) { x.classList.remove("active"); x.setAttribute("aria-expanded", "false"); } };
+            const open = () => {
+              const same = drill.dataset.metric === b.dataset.metric && !drill.hidden;
+              shut();
+              if (same) return;
+              b.classList.add("active"); b.setAttribute("aria-expanded", "true");
+              drill.dataset.metric = b.dataset.metric; drill.hidden = false;
+              window.LGPatternTable.list(drill, tab, { onClose: shut });
+              drill.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+            };
+            b.addEventListener("click", open);
+            b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+            kpis.append(b);
+            return;
+          }
+          // the card where this role has it: analysts on Unusual activity, researchers on Research
+          const a = el("a", "i-kpi click i-pat"); a.href = `/${j.analyst ? "unusual" : "definitions"}#${tab}`;   // a fixed path (check_js_link_schemes) a.title = tip;
+          a.setAttribute("aria-label", `${k}: ${fmt(v)}. Open them on the Organisational patterns card`);
+          a.append(el("div", "v", fmt(v)), el("div", "k", k), el("div", "go", "Open the card ›"));
+          kpis.append(a);
+        };
+        // lgolink3 (the confirmed spec, orgx PAGE_PATCH 2b): the Organisational tile counts the tab's rows (one per
+        // organisation, single-organisation patterns only); the Cross-organisation tile for researchers too
+        tile(j.org_rows, "Organisational patterns", `Sets of issues seen together on 5 or more hosts of one organisation (${j.day})`, "patterns");
+        // lgolink3c (the user: "ten it should start from 5 infections and if it has cve and services issues cves it
+        // should be stated"): the cut-off from the day's own settings; analysts count addresses, researchers the rows
+        tile(j.shared, "Abnormal issue counts", `${j.shared_names || 5} or more infection names on one address, with its services issues and CVEs, kept out of the patterns (${j.day})`, "shared");
+        tile(j.cross, "Cross-organisation patterns", `The same exact set in two or more organisations, at any count, each organisation with its own count (${j.day})`, "cross");
+      })
+      .catch(() => {});
+  }
   function renderInsight(d) {
     $("iKind").textContent = d.kind === "filters" && !d.value ? "Whole day · all reports" : d.kind_label;
     if (d.value_label && !["filters", "time", "route", "dst_place"].includes(d.kind)) cacheLabel(d.kind, d.value, d.value_label);
@@ -2441,6 +2310,7 @@
     kpi(fmt(d.reports), "Reports", "reports");
     if (d.kind !== "src_ip") kpi(fmt(d.cross_report_hosts), "Cross-report hosts", "cross");
     if (d.decoded_beacons != null) kpi(fmt(d.decoded_beacons), "Decoded beacons", d.decoded_beacons ? "beacons" : null);   // analysts and admins
+    if (d.kind === "filters" && !d.value && !state.demo) patternTiles(kpis, drill);   // the whole day only, never in demo mode
     body.append(kpis);
     if (d.total) body.append(el("div", "i-kpi-hint", "Click any figure for the list behind it, such as the hosts that need follow-up."));
     body.append(drill);
@@ -2525,6 +2395,22 @@
     }
     body.append(breaks);
 
+    // lgolink3d (the lead's decision 2: "for analysts the hp-shared pill opens the Abnormal list inside the All events
+    // window (the user's rule: patterns drill down inside All events); researchers are unchanged"): the Abnormal issue
+    // counts list opens in THIS window's drill panel, as its tile does (pattern-table.js LGPatternTable.list); true when
+    // it did. Without the analysts' pattern table (pattern-table.js is served to "unmasked" only) the link stays a link.
+    const openAbnormal = () => {
+      if (!window.LGPatternTable?.list) return false;
+      const tile = kpis.querySelector('.i-pat[data-metric="pat_shared"]');
+      if (tile) { if (drill.hidden || drill.dataset.metric !== "pat_shared") tile.click(); }
+      else {
+        for (const x of kpis.querySelectorAll(".i-kpi.active")) { x.classList.remove("active"); x.setAttribute("aria-expanded", "false"); }
+        drill.dataset.metric = "pat_shared"; drill.hidden = false;
+        window.LGPatternTable.list(drill, "shared", { onClose: () => { drill.hidden = true; drill.dataset.metric = ""; } });
+      }
+      drill.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+      return true;
+    };
     if (d.top_hosts.length && d.kind !== "src_ip") {
       const sec = el("section", "m-sec wide"); sec.append(el("h3", null, "Most active source hosts"));
       // the 10 busiest of all the selection's source hosts (d.hosts): say how many there are
@@ -2537,8 +2423,11 @@
       const tb = el("tbody");
       for (const h of d.top_hosts) {
         const tr = el("tr", "click");
-        tr.append(el("td", "mono", h.ip), el("td", "mono", fmt(h.count)), el("td", "mono", h.infections.join(", ")), el("td", null, titleCase(h.city)),
-          el("td", null, h.asn || "n/a"), el("td", "mono", t(h.first)), el("td", "mono", t(h.last)));
+        // "Abnormal issue count" (organisational patterns, P2): many users behind it; links to the abnormal issue counts list
+        const ipCell = el("td", "mono nw", h.ip);
+        if (h.label) { const a = el("a", "hp-shared", h.label); a.href = "/unusual#cardPat"; a.title = h.label === "Abnormal issue count" ? "Often many devices behind this address (not proven): its infections may belong to different devices" : "Some signs of many users behind this address"; a.addEventListener("click", (ev) => { ev.stopPropagation(); if (openAbnormal()) ev.preventDefault(); }); ipCell.append(" ", a); }
+        tr.append(ipCell, el("td", "mono nw", fmt(h.count)), el("td", "mono", h.infections.join(", ")), el("td", null, titleCase(h.city)),
+          el("td", null, h.asn || "n/a"), el("td", "mono nw", t(h.first)), el("td", "mono nw", t(h.last)));
         tr.addEventListener("click", () => drillTo(d, "src_ip", h.ref || h.ip, h.ip));
         tb.append(tr);
       }
@@ -2670,7 +2559,8 @@
           tr.append(td); continue;
         }
         const txt = String(drillCell(key, v));
-        const td = el("td", ["ip", "dst", "domain", "interval", "first", "last", "ports"].includes(key) || typeof v === "number" ? "mono" : null, txt);
+        const nw = ["ip", "dst", "first", "last"].includes(key) || typeof v === "number";   // short fixed values: never broken mid-value
+        const td = el("td", nw ? "mono nw" : ["domain", "interval", "ports"].includes(key) ? "mono" : null, txt);
         if (txt.length > 24) td.title = txt;
         if (key === "rhythm" && v === "Regular") td.classList.add("regular");
         tr.append(td);
@@ -2869,225 +2759,23 @@
   var toastIsError = false;
   function toast(msg) {
     const t = $("toast"); t.textContent = msg; t.hidden = false;
+    placeToast(t);
     toastIsError = /error|could not|cannot/i.test(msg);
     clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, msg.length > 120 ? 12000 : 8000);
   }
   function hideToast() { $("toast").hidden = true; }
+  // the toast is fixed at the top centre of the page (app.css .toast, z-index 60): with a window open it was drawn over
+  // the window's figure tiles (the replay-paused notice on All events). With a window open it is a line at the top of
+  // that window instead (app.css .modal > .toast: in the flow, nothing under it); with none, back on the page.
+  function placeToast(t) {
+    const open = [...document.querySelectorAll("section.modal")].find((m) => !m.hidden);
+    if (open) { if (t.parentElement !== open) open.prepend(t); }
+    else if (t.parentElement !== document.body) document.body.append(t);
+  }
 
-  // ------------------------------------------------------------------ intro page
-  // Everything here is live: the number of reports comes from the server's collection registry
-  // (new collections are discovered automatically), and the page refreshes every minute while open.
-  let introTimer = null, introSvcTimer = null, introSvcVersion = null;
-  function countUp(node, value, suffix = "") {
-    if (reducedMotion) { node.textContent = fmt(value) + suffix; return; }
-    const start = performance.now(), dur = 1100;
-    const step = (t) => { const k = Math.min(1, (t - start) / dur); node.textContent = fmt(value * (1 - Math.pow(1 - k, 3))) + suffix; if (k < 1) requestAnimationFrame(step); else node.textContent = fmt(value) + suffix; };
-    requestAnimationFrame(step);
-    setTimeout(() => { node.textContent = fmt(value) + suffix; }, dur + 300);   // in case animation frames are paused
-  }
-  // count audit round 2 (2026-11-26): what the day's loader kept once (a row in two files) or could not place (dated
-  // outside the day, no time), in the server's words (load_notes.text), right under the figures of what was loaded
-  function showLoadNote(after, notes) {
-    if (!after) return null;
-    const text = String((notes && notes.text) || "").trim();
-    let p = after._loadNote;
-    if (!p) { p = el("p", "hint load-note"); after.after(p); after._loadNote = p; }
-    p.textContent = text; p.hidden = !text;
-    return p;
-  }
-  async function loadIntro(first) {
-    // the first time, the logo until every card of the overview has what it needs (its figures, then the services
-    // reports, a second request): no card is shown empty and then grows (2026-11-15)
-    if (first) window.LGLoader?.busy("Opening the overview");
-    let o;
-    try { o = await getJSON("/api/overview"); } catch {   // say so; the minute timer retries (review 2026-11-13)
-      const k = $("introKicker"); if (k) k.textContent = "Could not load the overview (retrying every minute)";
-      window.LGLoader?.ready();
-      return;
-    }
-    window.__lgIntroData = o;
-    window.LGTime?.set(o.tz);              // the intro can open before the first clock sync
-    const dayTxt = new Date(o.day + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-    const sst = o.schedule && o.schedule.state;
-    $("introKicker").textContent = sst === "waiting" ? `Shadowserver threat intelligence · waiting for the report of ${dayTxt}`
-      : sst === "settling" ? `Shadowserver threat intelligence · the report of ${dayTxt} is arriving`
-        : `Shadowserver threat intelligence · replaying ${dayTxt}`;
-    $("introDayTitle").textContent = `${dayTxt} at a glance`;
-    // stats
-    const stats = [
-      [o.total, "events observed"],
-      [o.reports_active, `reports with data, of ${fmt(o.reports_total)} monitored`],
-      [o.source_hosts, "source hosts"],
-      [o.infections, "infections / categories"],
-      [o.cities, "affected cities"],
-      [o.cross_report_hosts, "hosts seen in several reports"],
-    ];
-    const box = $("introStats");
-    if (first || !box.children.length) {
-      box.replaceChildren();
-      for (const [v, k] of stats) {
-        const s = el("div", "intro-stat"); const vv = el("div", "v", "0"); s.append(vv, el("div", "k", k)); box.append(s);
-        countUp(vv, v);
-      }
-    } else {
-      [...box.children].forEach((s, i) => { s.querySelector(".v").textContent = fmt(stats[i][0]); s.querySelector(".k").textContent = stats[i][1]; });
-    }
-    showLoadNote(box, o.load_notes);
-    // full-day activity + attack type mix
-    setTimeout(() => {
-      quarterHours($("introTimeline"), o.timeline, null, undefined, undefined, undefined, false);
-      if (o.peak_quarter !== null) $("introPeak").textContent = `busiest: ${hhmm(o.peak_quarter * 15)} UTC`
-        + LT().also(Date.parse(`${o.day}T00:00:00Z`) + o.peak_quarter * 900000, false);
-    }, 0);
-    const bar = $("introClassBar"), leg = $("introClassLegend"); bar.replaceChildren(); leg.replaceChildren();
-    for (const c of o.classes) {
-      const seg = el("i"); seg.style.width = `${(c.count / Math.max(1, o.total)) * 100}%`; seg.style.background = classColor(c.value); seg.style.cursor = "default";
-      attachTip(seg, () => [tipLine(c.value), tipLine(null, `${fmt(c.count)} events · ${pct(c.count, o.total)}`), tipLine(null, CLASS_INFO[c.value] || "")]);
-      bar.append(seg);
-      const s = el("span"); const d = el("span", "sevdot"); d.style.background = classColor(c.value);
-      s.append(d, document.createTextNode(c.value), el("b", null, pct(c.count, o.total))); leg.append(s);
-    }
-    // the two tracks under the overview
-    // each track says whether it has data; without reports for the day it is "Currently unavailable"
-    const setBadge = (id, ok) => { const b = $(id); b.textContent = ok ? "Available" : "Currently unavailable"; b.classList.toggle("on", ok); b.classList.toggle("dev", !ok); };
-    setBadge("trackCommsBadge", o.total > 0);
-    $("trackCommsMeta").textContent = o.total
-      ? `${fmt(o.reports_total)} reports monitored · ${fmt(o.total)} events on ${o.day}`
-      : `${fmt(o.reports_total)} reports monitored · waiting for reports from Shadowserver for ${o.day}`;
-    // no ?at=: the server uses its own replay position (the browser's clock may not be synced yet on a fresh load)
-    await getJSON("/api/svc/facets").then(async (f) => {
-      const ok = f.total > 0;
-      setBadge("trackServicesBadge", ok);
-      const withData = f.reports.filter((r) => r.rows);
-      $("trackServicesMeta").textContent = ok
-        ? `${fmt(f.reports.length)} reports monitored · ${fmt(f.total)} records from ${fmt(withData.length)} reports on ${f.day}`
-        : `${fmt(f.reports.length)} reports monitored · waiting for reports from Shadowserver for ${f.day}`;
-      // every services report with its official name and Shadowserver's definition (hover)
-      let defs = new Map();
-      try { const g = await getJSON("/api/svc/glossary"); defs = new Map(g.reports.map((r) => [r.label, r])); } catch { /* names only */ }
-      $("introSvcTitle").textContent = `${fmt(f.reports.length)} publicly accessible / vulnerable services reports monitored`;
-      $("introSvcSub").textContent = ok ? `${fmt(withData.length)} with data for this day` : "waiting for reports from Shadowserver";
-      const famColor = { "Exposed service": "#5b8def", "Identified device": "#12a594", "Service population": "#8e7cf0", Compromised: "#e5484d", Blocklisted: "#e2a336" };
-      const ul = $("introSvcReports"); ul.replaceChildren();
-      for (const r of f.reports) {
-        const li = el("li", r.rows ? "on" : "off"); const sw = el("span", "swatch"); sw.style.background = famColor[r.family] || "#8b8d98";
-        li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
-        const d = defs.get(r.label) || {};
-        attachTip(li, () => [tipLine(r.label), ...(d.def ? [tipLine(null, d.def)] : []), ...(d.why ? [tipLine(null, `Why it matters: ${d.why}`)] : []),
-          tipLine(null, `${r.family}${d.rating ? ` · Shadowserver rating: ${d.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${fmt(r.rows)} records on this day` : "No records on this day")]);
-        ul.append(li);
-      }
-      // services report types that were discovered but fail the field check (same box as for communications)
-      const ub = $("introSvcUnsupported"), bad = f.unsupported || [];
-      ub.replaceChildren(); ub.hidden = !bad.length;
-      if (bad.length) {
-        ub.append(el("h3", null, `${bad.length} more services report type${bad.length > 1 ? "s" : ""} discovered, not supported yet`),
-          el("p", "muted", "They have a host address (ip) but lack fields the platform needs. Support will be added in a future update."));
-        const list = el("ul");
-        for (const r of bad) { const li = el("li"); li.append(el("span", "nm", r.label), el("span", "why", `missing ${r.missing.join(", ")}`)); list.append(li); }
-        ub.append(list);
-      }
-    }).catch(() => {});
-    window.LGLoader?.ready();   // the overview has everything (arriving from another page: the logo hands over now)
-    // Shadowserver's one-off Special Reports: apart from the daily ones, counts only (special_reports.py)
-    const sp = o.special || [], spCard = document.getElementById("introSpecialCard");
-    if (spCard) {
-      spCard.hidden = !sp.length;
-      if (sp.length) {
-        $("introSpecialTitle").textContent = `${fmt(sp.length)} special report${sp.length === 1 ? "" : "s"}`;
-        $("introSpecialSub").textContent = "not in the replay or the totals";
-        const ul = $("introSpecial"); ul.replaceChildren();
-        for (const r of sp) {
-          const li = el("li", "on"); const sw = el("span", "swatch"); sw.style.background = "#e2a336";
-          li.append(sw, el("span", "nm", `${r.title}${r.shared ? ` · shared ${r.shared}` : ""}`), el("span", "ct", `${fmt(r.rows)} rows · ${fmt(r.hosts)} hosts`));
-          attachTip(li, () => [tipLine(r.title), tipLine(null, `Shared by Shadowserver on ${r.shared || "an unknown date"} · collection ${r.report}`),
-            tipLine(null, `${fmt(r.rows)} rows, ${fmt(r.hosts)} distinct hosts`),
-            tipLine(null, r.first && r.first === r.last ? `Every row carries the same time (${r.first}): a placeholder, not when it happened` : `Times from ${r.first || "?"} to ${r.last || "?"}`),
-            tipLine(null, "One-off dataset: kept out of the replay, the day's totals and the 7-day comparison")]);
-          ul.append(li);
-        }
-      }
-    }
-    // every monitored report, active ones first
-    $("introReportsTitle").textContent = `${fmt(o.reports_total)} reports monitored`;
-    $("introReportsSub").textContent = `${fmt(o.reports_active)} with data for this day`;
-    const ul = $("introReports"); ul.replaceChildren();
-    for (const r of o.reports) {
-      const li = el("li", r.rows ? "on" : "off"); const sw = el("span", "swatch"); sw.style.background = classColor(r.class);
-      const nm = el("span", "nm", r.label);
-      li.append(sw, nm, el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
-      attachTip(li, () => [tipLine(r.title ? `${r.label} · ${r.title}` : r.label), ...(r.def ? [tipLine(null, r.def)] : []),
-        ...(r.why ? [tipLine(null, `Why it matters: ${r.why}`)] : []),
-        tipLine(null, `${r.class}${r.rating ? ` · Shadowserver rating: ${r.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${fmt(r.rows)} events on this day` : "No events on this day"),
-        ...((r.warnings || []).length ? [tipLine(null, `Not in this report: ${r.warnings.join(", ").toLowerCase()}`)] : [])]);
-      ul.append(li);
-    }
-    // discovered report types whose fields the platform cannot process yet
-    const un = $("introUnsupported"), bad = o.unsupported || [];
-    un.replaceChildren(); un.hidden = !bad.length;
-    if (bad.length) {
-      un.append(el("h3", null, `${bad.length} more report type${bad.length > 1 ? "s" : ""} discovered, not supported yet`),
-        el("p", "muted", "They match the discovery rules (source / destination fields), but lack fields the platform needs to put them on the map. Support will be added in a future update."));
-      const list = el("ul");
-      for (const r of bad) {
-        const li = el("li"); li.append(el("span", "nm", r.label), el("span", "why", `missing ${r.missing.join(", ")}`));
-        attachTip(li, () => [tipLine(r.label), tipLine(null, `collection ${r.name} · layout ${r.layout}`),
-          tipLine(null, `${r.required_ok} of ${r.required_total} required fields present`),
-          tipLine(null, `Missing: ${r.missing.join("; ")}`), tipLine(null, "Will be supported in a future update")]);
-        list.append(li);
-      }
-      un.append(list);
-    }
-    autoExplain($("intro"));
-  }
-  // the address says which mode is open (2026-12-02): "/" is the Overview, /network-communications the map, so a
-  // refresh (e.g. after the tab sat minimised) stays there; the server serves each address in its own mode
-  function setIntroInUrl(on) {
-    const u = new URL(location.href);
-    u.searchParams.delete("intro");
-    history.replaceState(null, "", (on ? "/" : "/network-communications") + (on ? "" : (u.search || "")) + u.hash);
-  }
-  function openIntro() {
-    setIntroInUrl(true);
-    const intro = $("intro");
-    intro.hidden = false; intro.classList.remove("leaving");
-    showIntroTab("overview");
-    loadIntro(true);
-    clearInterval(introTimer); introTimer = setInterval(() => loadIntro(false), 60000);
-    // the services card follows the services platform's own clock: new collections, late records or a field-check
-    // result show on the intro within ~15 s (the map's clock already refreshes the intro for communications)
-    clearInterval(introSvcTimer); introSvcVersion = null;
-    introSvcTimer = setInterval(async () => {
-      if ($("intro").hidden) return;
-      try {
-        const c = await getJSON("/api/svc/clock");
-        const v = `${c.data_version}|${c.sources_version}|${c.sources}|${c.unsupported}`;
-        if (introSvcVersion != null && v !== introSvcVersion) loadIntro(false);
-        introSvcVersion = v;
-      } catch { /* next time */ }
-    }, 15000);
-    // the keyboard starts on the first platform, but the Overview opens at its top (the platforms are further down, in
-    // "Your pages": focusing them must not scroll the page there)
-    setTimeout(() => { $("btnExplore").focus({ preventScroll: true }); $("intro").scrollTop = 0; window.scrollTo(0, 0); }, 50);
-  }
-  function closeIntro(demo) {
-    clearInterval(introTimer); clearInterval(introSvcTimer);
-    setIntroInUrl(false);
-    try { sessionStorage.setItem("lg.introSeen", "1"); } catch { /* private mode: intro shows again on refresh */ }
-    if (demo !== undefined && demo !== state.demo && !state.demoForced) setDemo(demo);
-    const intro = $("intro"); intro.classList.add("leaving");
-    // keyboard use (the keyboard pass of 2026-11-17): focus inside the intro would fall back to the top of the page when
-    // it goes; it moves on to the map instead, the next place a keyboard user wants
-    const hadFocus = intro.contains(document.activeElement);
-    setTimeout(() => {
-      intro.hidden = true;
-      if (hadFocus || document.activeElement === document.body) (document.querySelector("#map .mapboxgl-canvas") || $("map"))?.focus({ preventScroll: true });
-    }, 520);
-    hideTip();
-  }
-  // Explore: the logo animates over the intro ("Opening …"), then the map appears
-  $("btnExplore").addEventListener("click", () => { window.LGLoader?.flash("Opening reported network communications"); setTimeout(() => closeIntro(), state.lite || reducedMotion ? 0 : 350); });
-  $("btnExploreDemo").addEventListener("click", () => { window.LGLoader?.flash("Opening reported network communications · demo mode"); setTimeout(() => closeIntro(true), state.lite || reducedMotion ? 0 : 350); });
+  // ------------------------------------------------------------------ the Overview
+  // The Overview is its own page for every role since 2026-12-09 (overview.html, "/"; its report day is drawn by
+  // static/js/overview-platforms.js): this page is the map only, and its Overview button is a link to "/".
   // publicly accessible / vulnerable services: its own page (/services); the buttons are plain links
   // ------------------------------------------------------------------ glossary + hover explanations
   const GLOSSARY = window.LG_GLOSSARY || [];
@@ -3158,12 +2846,7 @@
     return shown;
   }
   const SVC_GROUP = "Publicly accessible / vulnerable services";
-  // intro page: everything, both platforms
-  function renderGlossary() {
-    const shown = drawGlossary($("glGroups"), [...GLOSSARY, ...reportGroups], $("glSearch").value.trim().toLowerCase());
-    $("glCount").textContent = `${shown} term${shown === 1 ? "" : "s"}`;
-  }
-  $("glSearch").addEventListener("input", renderGlossary);
+  // (the Glossary of both platforms is the Overview's tab, on its own page: overview-platforms.js)
   // every report the platforms detected, defined from Shadowserver's report pages (reference/service_reports.json)
   let reportGroups = [];
   async function loadReportGlossary() {
@@ -3177,7 +2860,6 @@
         { group: `Publicly accessible / vulnerable services reports (${b.reports.length})`, items: b.reports.map(item) },
         { group: "Publicly accessible / vulnerable services: report families", items: b.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
       ];
-      if (!$("introGlossary").hidden) renderGlossary();
     } catch { /* the static glossary still works */ }
   }
   loadReportGlossary();
@@ -3212,13 +2894,9 @@
       pill.hidden = !st.restricted;
       pill.textContent = `Constituency: ${st.networks} network${st.networks === 1 ? "" : "s"}${st.cidrs ? ` + ${st.cidrs} range${st.cidrs === 1 ? "" : "s"}` : ""}`;
       pill.title = "Only the networks of your constituency are shown on both platforms (Settings)";
-      $("introScope").textContent = st.restricted
-        ? `Showing your constituency: ${st.networks} AS number${st.networks === 1 ? "" : "s"}${st.cidrs ? `, ${st.cidrs} address range${st.cidrs === 1 ? "" : "s"}` : ""} · country ${st.country_name}`
-        : `Showing the whole country (${st.country_name})`;
       if (state.scopeVersion != null && st.version !== state.scopeVersion) {
         // new constituency: the server has reloaded the day; everything on screen reloads too
         resetStream(); loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false);
-        if (!$("intro").hidden) loadIntro(false);
         toast(`Settings updated: ${st.restricted ? `constituency of ${st.networks} AS number${st.networks === 1 ? "" : "s"}${st.cidrs ? ` and ${st.cidrs} address range${st.cidrs === 1 ? "" : "s"}` : ""}` : "whole country"}. The view has been refreshed.`);
       }
       state.scopeVersion = st.version;
@@ -3231,7 +2909,6 @@
   function goTo(url) {
     if (window.LGLoader) { window.LGLoader.go(url); return; }
     const fade = $("pageFade");
-    $("intro").classList.add("leaving");
     void fade.offsetWidth; fade.classList.add("out");   // apply at once (an animation frame can be delayed)
     setTimeout(() => { location.href = url; }, reducedMotion ? 0 : 450);
   }
@@ -3240,25 +2917,13 @@
   // Settings: buttons (top bar, constituency label), with the same fade; the intro's Settings is its "Your pages" card
   // from the map the Settings page shows only the constituency (the map does not use a country)
   for (const id of ["btnSettings", "scopePill"]) $(id)?.addEventListener("click", () => goTo("/settings?for=comms"));
-  function showIntroTab(tab) {
-    for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.itab === tab));
-    $("introOverview").hidden = tab !== "overview";
-    $("introGlossary").hidden = tab !== "glossary";
-    if (tab === "glossary") { renderGlossary(); }
-    else if (window.__lgIntroData) setTimeout(() => quarterHours($("introTimeline"), window.__lgIntroData.timeline, null, undefined, undefined, undefined, false), 0);
-  }
-  for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.addEventListener("click", () => showIntroTab(b.dataset.itab));
-  renderGlossary();
   // static labels on the platform (top bar, filters, intel, stream)
   autoExplain(document);
   explain($("speed"), "speed");
   explain($("levelBar"), "activity");
 
-  // the labelled Overview button opens the overview; the logo beside it is branding only (r90: one way there)
-  $("btnOverview")?.addEventListener("click", openIntro);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !$("intro").hidden) closeIntro(); });
-  // the server says which mode this address is (2026-12-02): "/" the Overview, /network-communications the map
-  if (document.body.dataset.mode === "map") $("intro").hidden = true; else openIntro();
+  // the labelled Overview button is a link to the Overview's own page ("/", 2026-12-09), opened with the logo by
+  // loader.js; the logo beside it is branding only (r90: one way there)
 
   // opened with filters in the address (a pattern's card: /?source=<report>&src_asn=<network>), like the services platform
   {
@@ -3267,24 +2932,52 @@
     if (/^\d{1,10}$/.test(q.get("src_asn") || "")) state.filters.src_asn = q.get("src_asn");
   }
 
+  // r26: on arrival the loading screen (loader.js) stays until the page's first content is in, LGLoader.ARRIVE_MAX at
+  // most: the first figures, filters and lists, and the whole-day map drawn and settled. Each part is a promise handed
+  // over before the first await, while the cover is still up; the function returned settles it.
+  function arrivalPart(label) {
+    let done = () => {};
+    const p = new Promise((ok) => { done = ok; });
+    window.LGLoader?.holdArrival?.(p, label);
+    return done;
+  }
+  // the map's first "idle" once the whole-day layer is drawn. Not waited for in a tab that is not shown (it draws
+  // nothing there, so "idle" may never come), nor once the tab is hidden, and never past ARRIVE_MAX (loader.js takes the
+  // cover down then by itself).
+  function mapSettled() {
+    if (document.visibilityState === "hidden") return Promise.resolve();
+    let hid = null;
+    return new Promise((ok) => {
+      hid = () => { if (document.visibilityState === "hidden") ok(); };
+      document.addEventListener("visibilitychange", hid);
+      map.once("idle", () => ok());
+      try { map.triggerRepaint(); } catch { /* not drawn yet: its first draw ends in "idle" too */ }   // an idle map draws once more
+      setTimeout(ok, window.LGLoader?.ARRIVE_MAX || 8000);
+    }).then(() => document.removeEventListener("visibilitychange", hid));
+  }
+
   // ------------------------------------------------------------------ boot
   (async () => {
     renderPins();
+    const figuresIn = arrivalPart("the figures, filters and lists"), mapIn = arrivalPart("the whole-day map");
     // the first load fills the figures, the filters and every list in turn: the logo stays until they are all in, so
-    // no card shows "0" or an empty body on the way (2026-11-15); the intro page has its own loading
-    const covering = $("intro").hidden && window.LGLoader;
+    // no card shows "0" or an empty body on the way (2026-11-15)
+    const covering = window.LGLoader;
     if (covering) window.LGLoader.busy("Loading reported network communications");
-    try { await syncClock(); } catch (err) { toast(window.LGLoader.errorText(err)); }
-    await loadKb();
-    setInterval(loadKb, 10 * 60000);   // pick up new definitions without a reload
-    await loadFacets();
-    await refreshStats();
+    try {
+      try { await syncClock(); } catch (err) { toast(window.LGLoader.errorText(err)); }
+      await loadKb();
+      setInterval(loadKb, 10 * 60000);   // pick up new definitions without a reload
+      await loadFacets();
+      await refreshStats();
+    } finally { figuresIn(); }
     if (covering) window.LGLoader.ready();
     await backfill();
     poll();
     setInterval(poll, POLL_MS);
     setInterval(refreshStats, 30000);
-    loadGeo(false); setInterval(() => loadGeo(false), 60000);   // whole-day connections (late rows included)
+    const firstGeo = loadGeo(false); setInterval(() => loadGeo(false), 60000);   // whole-day connections (late rows included)
+    firstGeo.then(mapSettled).finally(mapIn);
     refreshReplayed(); setInterval(refreshReplayed, 2000);
     setInterval(loadFacets, 15 * 60000);
     // the server decides which day plays (each day from 00:00 once its report is in); check it often
@@ -3300,8 +2993,8 @@
         state.autoPaused = false;
         const away = Date.now() - state.pauseAt;
         setPaused(false);
-        // the notice is about the platform's replay: not shown over the intro page (the replay still resumed)
-        if (away > 60000 && $("intro").hidden) toast(`The replay paused while this tab was in the background (${Math.round(away / 60000)} min) and has continued from where it stopped. Press Catch up to jump to the current replay time.`);
+        // the notice is about the platform's replay
+        if (away > 60000) toast(`The replay paused while this tab was in the background (${Math.round(away / 60000)} min) and has continued from where it stopped. Press Catch up to jump to the current replay time.`);
       }
     });
   })();

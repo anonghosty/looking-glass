@@ -102,7 +102,7 @@ const D = { roles: ["researcher", "analyst"], names: { researcher: "Researcher/T
   { name: "act1", status: "active", role: "researcher", profile: {}, registered: {}, last_login: {}, sessions: 0, mfa: false, you: true } ] };
 const myFetch = async (url) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(D)) });
 ((fetch) => {
-""" + PH.extract(bare, ["$", "el", "fmtT", "shortUA", "banner", "getJSON", "roleNames", "shown", "CHOSEN", "loadUsers"]) + r"""
+""" + PH.extract(bare, ["$", "el", "fmtT", "shortUA", "banner", "getJSON", "roleNames", "shown", "CHOSEN", "STATUS", "FILTER", "drawFilter", "applyFilter", "loadUsers"]) + r"""
 const sel = (name) => IDS.usersTable.querySelectorAll("tr").find((tr) => tr.querySelector("b").textContent === name).querySelector("select");
 (async () => {
   const R = {};

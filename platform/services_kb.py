@@ -28,6 +28,8 @@ import time
 
 from flask import jsonify, request
 
+import being_worked
+import index_refresh
 import privacy
 import reqjson
 from report_map import sibling
@@ -42,6 +44,33 @@ TOP = 12
 BANNER_LISTS = ("products", "devices", "versions")     # values read from the hosts' own banners
 _STATS = {"at": 0.0, "data": None, "days": []}
 _LOCK = threading.Lock()
+# svcwarm4 (live 2026-12-10 after a restart: /api/kb/services 108 and 137 s, counted in the request beside the day loads):
+# the route's figures through an index_refresh gate, as Intel gathered's: current ones as they are, out-of-date ones at
+# once while counted again behind the page, none yet: counted in the background, the request "being worked out"
+_DEF_GATE = index_refresh.Gate("services-definitions")
+
+
+def _days_key(store):
+    return tuple((k, getattr(d, "serial", 0), len(d.events)) for k, d in sorted(list(store.days.items())))
+
+
+def _kept(store):
+    """(current figures or None, earlier figures or None), each as (out, days). Read without _LOCK: _stats holds it for
+    the whole count, and a request waiting for it would wait the count out (the test machine, 2026-12-10: a polling request took
+    4.8 s instead of 1.5); one copy of the dict is read, so its fields belong together."""
+    s = dict(_STATS)
+    have = (s["data"], s["days"]) if s["data"] else None
+    current = have if have and s.get("key") == _days_key(store) and time.time() - s["at"] < MAX_AGE_SECONDS else None
+    return current, have
+
+
+def stats_served(store, load_day=None):
+    """_stats as the route serves it (see _DEF_GATE). Outside the running service (checks), counted at once as before."""
+    fresh, stale = _kept(store)
+
+    def build(cached_only=False):
+        return _kept(store)[0] if cached_only else _stats(store, load_day)
+    return _DEF_GATE.serve("all", fresh, stale, build)
 
 
 def _stats(store, load_day=None):
@@ -262,7 +291,7 @@ def install(app, ctx):
             return jsonify(error="Definitions are for researchers and admins."), 403
         groups = services_reports()
         _expl.clear()                                      # this answer's look-ups only
-        stats, days = _stats(ctx["svc_store"], ctx.get("load_day"))
+        stats, days = stats_served(ctx["svc_store"], ctx.get("load_day"))       # "being worked out" when none yet
         try:
             in_db = set(ctx["collections"]())
         except Exception:                                  # noqa: BLE001  (no database: shown as not known)
@@ -270,6 +299,8 @@ def install(app, ctx):
         new = {e["report"] for e in (rmap.get().get("events") or []) if e.get("kind") == "new_report"}
         try:
             sdata = sintel.index() if sintel else None       # the sinkholes per report (cached five minutes)
+        except being_worked.Working:
+            raise                                          # never an answer without them kept for the cache time
         except Exception:                                  # noqa: BLE001  (the list still shows without them)
             sdata = None
         rows = []
@@ -333,7 +364,7 @@ def install(app, ctx):
         g = groups.get(base)
         if not g:
             return jsonify(error="No such services report."), 404
-        stats, days = _stats(ctx["svc_store"], ctx.get("load_day"))
+        stats, days = stats_served(ctx["svc_store"], ctx.get("load_day"))
         full = viewer_sees_hosts()
         agg = _merge([stats.get(n) for n in g["names"]], full)
         info = ctx["report_info"](base) or {}
@@ -380,8 +411,20 @@ def install(app, ctx):
             return jsonify(error="No such services report."), 404
         out = sintel.gathered(base)
         if not viewer_sees_hosts():            # the infection and issue names masked by the rules (privacy.kept_name)
-            out = privacy.kept_names_in(out, names=("name",))
+            # ...and the item text (a pattern's value, a combination's or a cross pattern's "Label: value" items) by the
+            # same gate: an address there is masked, nothing else is changed (planted7, 2026-12-10)
+            out = _items_kept(privacy.kept_names_in(out, names=("name", "value")))
         return jsonify(out)
+
+    def _items_kept(obj):
+        """obj with each string in an "items" list through privacy.kept_name (the caller: a viewer who does not see
+        hosts). Everything else is left as it is; a new object is returned."""
+        if isinstance(obj, list):
+            return [_items_kept(x) for x in obj]
+        if not isinstance(obj, dict):
+            return obj
+        return {k: ([privacy.kept_name(x) if isinstance(x, str) else _items_kept(x) for x in v]
+                    if k == "items" and isinstance(v, list) else _items_kept(v)) for k, v in obj.items()}
 
     @app.route("/api/kb/service/fields", methods=["GET", "POST"])
     def api_kb_service_fields():
@@ -488,7 +531,7 @@ def install(app, ctx):
         base = _base_or_404(str(name or "").strip()[:80])
         if not base or not sintel:
             return None
-        stats, _days = _stats(ctx["svc_store"], ctx.get("load_day"))
+        stats, _days = stats_served(ctx["svc_store"], ctx.get("load_day"))
         hosts = _merge([stats.get(n) for n in services_reports()[base]["names"]])["hosts"]
         return sintel.intel_view(base, title_of, pattern_asks(base, services_reports()[base]["names"], hosts), kind_of)
 

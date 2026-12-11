@@ -7,7 +7,7 @@
 1. /welcome (signin_welcome.py): signed out -> the sign-in page, never the product's logo; signed in -> the page with
    the next page, which is a path on this site only (//elsewhere, http://..., a loop to /welcome -> the Overview);
 2. a successful sign-in goes to /welcome?next=... (auth.start_session), the session cookie set as before;
-3. the pages: the old look (no soft-card classes), the card turns (auth-turn.js before sign-in, in PUBLIC_STATIC),
+3. the pages: the old look (no soft-card classes), the card turns (auth-turn.js before sign-in, in the page),
    the welcome page clears an earlier "arriving" mark before loader.js, motion off for people who turn it off,
    and no logo or tab icon before sign-in.
 Usage: tests/check_signin_motion.py"""
@@ -75,7 +75,8 @@ ok("2. a successful sign-in goes to /welcome?next=..., the cookie set as before"
    'target = "/welcome?next=" + quote(nxt, safe="/")' in asrc and "resp = redirect(target)" in asrc
    and "notice=notice, target=target" in asrc and "resp.set_cookie(cookie_name(), token" in asrc)
 ok("…/welcome is not a public page (signed out it is the sign-in)", not any("/welcome".startswith(p) for p in auth.PUBLIC_PATHS))
-ok("…the turn script loads before sign-in", "/static/js/auth-turn.js" in auth.PUBLIC_STATIC)
+ok("…the turn script loads before sign-in (in the page: signin_assets.py)", '"auth-turn"' in open(
+   os.path.join(HERE, "templates", "auth_base.html"), encoding="utf-8").read() and "auth-turn" in __import__("signin_assets").JS)
 
 print("3. The pages")
 login = src("login.html", os.path.join(HERE, "templates", "login.html"))
@@ -87,7 +88,7 @@ wjs = src("welcome.js", os.path.join(HERE, "static", "js", "welcome.js"))
 css = src("auth.css", os.path.join(HERE, "static", "css", "auth.css"))
 ok("the old look: no soft-card parts", not any(k in login + css for k in ("auth-round", "auth-orbs", "auth-badge", "auth-swap")))
 ok("the card turns over (a real 3D turn) for Create an account, Sign in and Back", "window.LGTurn.turn(card" in card
-   and "rotateY(90deg)" in css and ".auth-wrap { perspective" in css and "js/auth-turn.js" in base)
+   and "rotateY(90deg)" in css and ".auth-wrap { perspective" in css and '"auth-turn"' in base)
 ok("…the entrance never replays and the inside never fades during a turn (the fade the user saw)",
    ".auth-card.lg-settled { animation: none; }" in css and 'v.classList.remove("auth-in")' in turn)
 ok("…the next step turns in when it changed; the last step's button and the card leave", 'sessionStorage.setItem("lg.turn"' in turn
@@ -103,7 +104,7 @@ ok("the dive to the Overview: the globe to black, then the Overview opens with n
    "transform: scale(14)" in css and 'sessionStorage.setItem("lg.arrive", "fade")' in to_overview
    and "location.replace(safe)" in to_overview and "LGLoader" not in to_overview)
 ok("…any other page asked for at sign-in: the logo on the black carries on into it, as before",
-   'LGLoader.busy("Opening Looking Glass")' in wjs and "LGLoader.go(safe" in wjs)
+   'LGLoader.busy("Opening Looking Glass", { always: true })' in wjs and "LGLoader.go(safe" in wjs)
 ok("…the Overview pages cover themselves in black before the first paint (arrive-fade.js in <head>, an external file)",
    all("js/arrive-fade.js" in t and t.index("js/arrive-fade.js") < t.index("</head>") < t.index("<body") for t in (index_t, ovw_t))
    and "<script>" not in fade and "lg-fadein" in fade)

@@ -52,12 +52,13 @@ TUNING = [
     ("BEACON_KEEP_MAX", "Memory and speed", "Decoded beacon answers kept across restarts", "int", 200000, 1000, 5000000,
      "The decoder's public answers (format, operator, version, OS family) kept so a restart does not decode the day again. "
      "About 170 bytes each in memory. Raise it for a country with many check-ins a day."),
-    ("ANALYST_DAY_KEEP", "Memory and speed", "Older days kept for analyst codes", "int", 1, 0, 7,
+    ("ANALYST_DAY_KEEP", "Memory and speed", "Older days kept for analyst codes", "int", 3, 0, 7,
      "An analyst code on a day older than the days in memory loads that whole day from the database; it is kept for "
-     "its page and counts to share. Each kept day costs about as much memory as a day in memory. 0 keeps none: every "
-     "request loads the day again (slower, least memory)."),
-    ("ANALYST_DAY_KEEP_S", "Memory and speed", "How long such a day is kept", "int", 300, 30, 3600,
-     "Seconds. A kept day is also dropped at once when the constituency or the stored data change."),
+     "its page and counts to share. Both platforms and every code share these days. Each kept day costs about as much "
+     "memory as a day in memory: about 4.3 KB per Sinkhole record and 3.2 KB per services record (about 330 MB for a "
+     "77,000-record day). 1 on a small server; 0 keeps none: every request loads the day again (slower, least memory)."),
+    ("ANALYST_DAY_KEEP_S", "Memory and speed", "How long such a day is kept", "int", 1800, 30, 3600,
+     "Seconds (default 1800, half an hour). Memory stays bounded by the number of days kept, not by this time. A kept day is also dropped at once when the constituency or the stored data change."),
     ("NAME_LEVELS_DELAY_S", "Memory and speed", "Names' criticality learned from every report", "int", 120, 0, 3600,
      "Seconds after a start before every report's records are read once, gently, to learn each name's criticality for "
      "the PDFs' References section; it runs once per installation. 0 = never (the day loads still teach it)."),
@@ -66,6 +67,20 @@ TUNING = [
      "Findings page does not wait for them. 0 = never ahead: the first person to open Findings waits for them."),
     ("MGMT_PAST_RECORDS", "Memory and speed", "Past records the Executive portal keeps in memory", "int", 3000000, 100000, 50000000,
      "For its 7-day baselines; roughly 200 to 300 MB per million. Above it, older days are read from the database when needed."),
+    ("LOADER_POOL", "Memory and speed", "Reports read at the same time while a day loads", "int", 2, 1, 16,
+     "More reads a day sooner but leaves the pages slower while it loads (all of it runs in the one service process)."),
+    ("LOADER_GEO_POOL", "Memory and speed", "Places looked up at the same time while a day loads", "int", 2, 1, 16,
+     "Same trade as above, for the map's places."),
+    ("LOADER_YIELD_ROWS", "Memory and speed", "Rows a day load reads before it lets a page answer", "int", 50, 0, 100000,
+     "Smaller keeps pages quicker during a load; 0 = never (the load is then a little faster, the pages slower)."),
+    ("LOADER_GATE_WAIT_S", "Memory and speed", "How long a day load waits for the one before it", "int", 30, 1, 100,
+     "Seconds. One heavy load runs at a time; after this wait a load runs anyway, so none waits behind several."),
+    ("LOADER_GC_GEN0", "Memory and speed", "Memory clean-up: first threshold", "int", 50000, 700, 1000000,
+     "Python's own is 700 (2000 from Python 3.14). Higher means fewer clean-up pauses while a day loads."),
+    ("LOADER_GC_GEN1", "Memory and speed", "Memory clean-up: second threshold", "int", 20, 1, 1000, "Python's own is 10."),
+    ("LOADER_GC_GEN2", "Memory and speed", "Memory clean-up: third threshold", "int", 100, 1, 1000,
+     "Python's own is 10; Python 3.14 and later do not use it. The days in memory are set aside after each load, so a "
+     "full clean-up no longer scans them."),
     ("EXEC_BASELINE_WORKERS", "Memory and speed", "Executive baselines built at the same time", "int", 2, 1, 16,
      "Each reads up to 7 days of data."),
     ("EXEC_BASELINE_QUEUE", "Memory and speed", "Executive baselines waiting their turn", "int", 20, 1, 500,
@@ -98,7 +113,7 @@ READ_ONLY = [
     ("ALLOWED_HOSTS", "Access and security", "Extra host names people type to reach it", "", "The computer's own names and addresses are always allowed."),
     ("MFA_REQUIRED", "Access and security", "Authenticator code at every sign-in", "1", "0 only in a closed lab."),
     ("SIGNIN_CHECK", "Access and security", "How sign-in is checked", "",
-     "passkey or code. Empty: Settings → General → Sign-in check decides (by default passkey when public, code otherwise). "
+     "passkey or code. Empty: Security → Sign-in check decides (by default passkey when public, code otherwise). "
      "Set here, it wins over Settings."),
     ("REGISTRATION", "Access and security", "Create an account on the sign-in page", "1",
      "0 (recommended, the installer's default since 2026-11-28): only people an administrator invites with a sign-up link. "
@@ -121,6 +136,10 @@ READ_ONLY = [
     ("LOGIN_CODE_WINDOW_MIN", "Sign-in locks", "Authenticator code window (minutes)", "60", "15 to 1440."),
     ("DATA_ACCESS_LOG", "Audit", "Views of host-level data are logged", "1", ""),
     ("AUDIT_RETENTION_DAYS", "Audit", "Days archived audit entries are kept", "400", ""),
+    ("SIGNUP_CONFLICT_KEEP_DAYS", "Audit", "Days what was typed at a sign-up that made no account is kept", "90",
+     "7 to 400. The auditor (for this many days) and the administrators see it; older entries are removed on every "
+     "new one, daily and by the quarterly purge (the count is in the audit log). Backups made earlier keep them until "
+     "those backups are removed."),
     ("AUDIT_GAP_DAYS", "Audit", "A gap this long after a removed archive is reported", "30", ""),
     ("AUDIT_ROTATE_MB", "Audit", "Audit log archived at (MB)", "5", ""),
     ("AUDIT_CHECKPOINT_HOURS", "Audit", "Signed checkpoint every (hours)", "24", ""),
@@ -144,6 +163,8 @@ READ_ONLY = [
     ("LG_PORT", "Database", "Port the service listens on", "5000", ""),
     ("COUNTRY", "Country", "Country", "GH", "Changed on the General tab (Country)."),
     ("TIMEZONE", "Country", "Time zone", "", "Changed on the General tab (Country)."),
+    ("OPS_START", "Country", "Start of work (HH:MM; empty = off)", "", "Changed on the General tab (Country > Start of work)."),
+    ("OPS_MISSING", "Country", "If yesterday's reports are late (wait or switch)", "wait", "Changed on the General tab (Country > Start of work)."),
     ("CONSTITUENT_ASNS", "Country", "Constituency AS numbers", "", "Changed on the General tab (Constituency)."),
     ("CONSTITUENT_CIDRS", "Country", "Constituency address ranges", "", "Changed on the General tab (Constituency)."),
     ("CACHE_TTL_S", "Memory and speed", "Heavy answers kept (seconds)", "180", "Changed in Settings → Task monitor."),
@@ -243,6 +264,32 @@ def apply(base_dir, environ=os.environ):
     return kept
 
 
+APPLY_ERROR = "LG_CONFIG_APPLY_ERROR"    # set by gunicorn.conf.py when apply() failed at this start: the cause, short
+
+
+def apply_problem(base_dir, environ=os.environ):
+    """Why the values kept on this page are NOT in use, in words, or None (tracking row 20, the Architect: a failed
+    apply was a journal line only, while the page said "applies after a restart"). Said on this page and in the
+    administrators' bell (system_alerts.py) when apply() failed at this start (gunicorn.conf.py records the cause), when
+    data/config.json cannot be read (load() then keeps nothing, without a word), or when values are kept but this
+    process never applied them (started without gunicorn.conf.py)."""
+    err = " ".join(str(environ.get(APPLY_ERROR) or "").split())
+    if err:
+        return f"applying them failed when the service started ({err[:300]})"
+    p = _path(base_dir)
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                raw = json.load(f)
+            if not isinstance(raw, dict) or not isinstance(raw.get("values") or {}, dict):
+                raise ValueError("not the form this page writes")
+        except (OSError, ValueError) as e:
+            return f"data/{FILE} cannot be read ({type(e).__name__})"
+    if "LG_CONFIG_APPLIED" not in environ and load(base_dir):
+        return "this process was started without gunicorn.conf.py, which applies them"
+    return None
+
+
 def snapshot(base_dir, environ=os.environ):
     kept = load(base_dir)
     envf = _env_file(base_dir)
@@ -283,7 +330,7 @@ def snapshot(base_dir, environ=os.environ):
         items.append({"key": key, "group": "Secrets", "label": label, "editable": False, "secret": True,
                       "set": bool(environ.get(key)), "help": "Never shown here. Set in .env."})
     return {"groups": GROUPS, "items": items, "pending_restart": any(i.get("pending") for i in items),
-            "file": f"data/{FILE}"}
+            "file": f"data/{FILE}", "apply_problem": apply_problem(base_dir, environ)}
 
 
 def _gunicorn_master():

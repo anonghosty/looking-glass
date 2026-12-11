@@ -78,9 +78,10 @@ if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
 fi
 .venv/bin/python tests/check_libraries.py
 # every installed unit file (web, workers, timers, update helper) against this release's (deploy/service_unit.py
-# check --all): never uses sudo, only says what to run (install --all) and writes data/units_state.json for the
-# administrators' bell and Settings -> Service files; nothing to say in a developer copy without installed units
-python3 deploy/service_unit.py check --all | grep -E 'OUT OF DATE|out of date|install --all' || true
+# check --all), and every one it ships that is MISSING here: never uses sudo, only says what to run (install --all,
+# or deploy/update.sh --units-only) and writes data/units_state.json for the administrators' bell and Security ->
+# Service files; nothing to say in a developer copy without installed units
+python3 deploy/service_unit.py check --all | grep -E 'OUT OF DATE|MISSING|out of date|install --all' || true
 if [ "$flagged" = 1 ]; then
   echo "WARNING: a library file from one source did not match its lock and was refused; matching copies were installed."
   echo "         See suspected-packages.txt and report it (docs/INSTALLATION.md, 'When a library file does not match')."

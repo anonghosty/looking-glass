@@ -23,12 +23,20 @@ check_findings_ui.py            # Findings page wording
 # real browsers and rendered PDFs (Playwright with Chromium, pypdfium2)
 browser_checks.py               # every page, every role, in Chromium
 check_logo_tool.py              # the logo tool, in Chromium
+check_bell_motion_browser.py    # the bell's motion, in Chromium
+check_menu_motion_browser.py    # drop-downs and the header menu closing, in Chromium
+check_scrollbar_gutter_browser.py  # the header not shifting with the scrollbar, in Chromium
+check_arrive_cover_browser.py   # the loading screen on every load, in Chromium
+check_arrive_holds.py           # the map and the Executive keep the loading screen until their first content, in Chromium
+check_arrive_logo_loop.py       # the loading screens' logo keeps moving until it lifts, in Chromium
+check_escape_layers_browser.py  # one Escape closes one layer, in Chromium
 pdf_pages_check.py              # every PDF page rendered
 
 # the source tree, the docs and the release (what ships, not an installation)
 check_requirements_complete.py  # requirements.txt = what the code imports
 check_suite_split.py            # this list, the two suites, no silent skip
 check_spdx_headers.py           # licence lines in every source file
+check_release_database_list.py  # the pipeline files a release ships include every module it imports
 check_glossary_sync.py          # docs glossary = in-app glossary
 check_feature_coverage.py       # every feature: tutorial, glossary, docs
 check_docs_vs_code.py           # the docs name only what the code has
@@ -44,6 +52,7 @@ check_error_text.py             # no browser error text (static analysis)
 check_https_only.py             # .env addresses fetched over https (static analysis)
 check_code_readonly.py          # the unit file and every write site (static analysis)
 check_test_names.py             # the checks' own made-up names are reserved ones (static analysis of tests/)
+check_release_docs.py           # the guides' one shipped source (tools/release_docs.py, not shipped)
 
 # the installer, Caddy, update and uninstall scripts, run in scratch folders with stand-ins
 check_caddy_front.py
@@ -65,6 +74,9 @@ check_code_integrity.py
 check_unit_sandbox_probe.py     # every unit's sandbox and its own self-check, the CA copy, the update helper
 check_unit_skipped.py           # a start refused by the start check: inactive, NRestarts=0, health and reload say ERROR
 check_feed_verify_sandbox.py    # the report feed's signature check inside the web unit's sandbox
+check_update_unit_narrow_probe.py   # the update unit with data/ read-only, real unit
+check_service_unit_as_user_root.py  # service_unit.py --as-user, as root
+check_unit_probe_gate.py        # the unit files ship only as the real-unit probes passed them (needs their results)
 
 # every route with bad input, on a copy of the platform and its data (heavy; a copy of the platform's folder)
 check_every_route.py

@@ -56,15 +56,23 @@ si = SI.ServicesIntel({"on_codes": lambda section, name, report, combos: shown.a
 si.index = lambda scope=None, load=True: data
 
 print("1. ONE code per CVE / issue / infection, not one per report (the user, 2026-11-19)")
-small_codes.viewer_sees_hosts = lambda: False                # a researcher (no hosts)
+small_codes.viewer_sees_hosts = lambda: False                # the external role or demo mode: no hosts, no small codes
+_small = small_codes.viewer_gets_small_codes
+small_codes.viewer_gets_small_codes = lambda: False          # (lgolink3d: researchers get small codes since 2026-12-10)
 x = si.for_hosts(set(ips), hold_small=True)
+shown_x = list(shown)                                        # what the first answer registered
+small_codes.viewer_gets_small_codes = lambda: True           # a researcher (the CSIRT's choice 2026-12-10)
+xr = si.for_hosts(set(ips), hold_small=True)
+small_codes.viewer_gets_small_codes = _small
+ok("a researcher: the issue on 3 devices has its code (the user: \"should researchers get codes under 5 too? yes\")",
+   {i["name"]: i for i in xr["issues"]}[SMALL]["code"] is not None)
 by = {i["name"]: i for i in x["issues"]}
 ok("the CVE has one code for its 7 devices, over both reports it was found in", by[CVE]["hosts"] == 7
    and str(by[CVE]["code"]).startswith("LG-X-") and by[CVE]["code"] == SI.ServicesIntel.issue_code(OTHER, CVE, [REP, OTHER]), by[CVE].get("code"))
 ok("…the reports are named, without codes of their own", {r["report"]: r["hosts"] for r in by[CVE]["reports"]} == {REP: 6, OTHER: 1}
    and not any("code" in r for r in by[CVE]["reports"]))
 ok("an issue on 3 devices: no lasting code for a viewer without hosts", by[SMALL]["code"] is None)
-reg = [c for s, n, r, cs in shown for c in cs if any(p[0] == SI.ISSUE for p in c)]
+reg = [c for s, n, r, cs in shown_x for c in cs if any(p[0] == SI.ISSUE for p in c)]
 ok("the shown code is registered for the analysts (on_codes)", [[(OTHER, []), (REP, []), (SI.ISSUE, [f"Issue: {CVE}"])]] == reg, reg)
 infs = {i["name"]: i for i in x["infections"]}
 ok("an infection: one code, its reports named without codes", "code" in infs["example-bot"] and not any("code" in r for r in infs["example-bot"]["reports"])

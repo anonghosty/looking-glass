@@ -403,6 +403,58 @@ def t_lookup_seen():
 
 
 part("place file written only with new places (geo.Geocoder.flush)", t_geo_flush)
+
+
+def t_frozen_days():
+    """loader_gate.py (n18): after each load what is in memory is set aside (gc.freeze). A dropped day must still be
+    freed: made-up days of 30,000 rows each (rows that refer to their day: cycles, the worst case for a freeze),
+    each loaded through the gate, then dropped; loader_gate.settle() takes them back once the set-aside count
+    doubles. Measured on the test system with three real days: RSS 1113-1168 MB over 10 cycles (1353-1411 MB without)."""
+    import gc
+    import loader_gate
+
+    class MadeUpDay:
+        def __init__(self, n):
+            self.rows = [{"i": i, "ip": f"192.0.2.{i % 250}"} for i in range(n)]
+            for r in self.rows:
+                r["day"] = self                      # a cycle: the row refers to its day
+
+    import weakref
+    was = dict(loader_gate._STATE)
+    loader_gate._STATE["configured"] = True          # the settle after each load, as in the service
+    loader_gate._STATE.pop("frozen_base", None)
+    try:
+        held, refs, alive = {}, [], []
+        for k in range(12):
+            with loader_gate.gate("made-up"):
+                held[k] = MadeUpDay(30000)
+                refs.append(weakref.ref(held[k]))
+            for old in [x for x in held if x < k - 1]:     # two days kept, as DayStore keeps the days around today
+                del held[old]
+            alive.append(sum(1 for r in refs if r() is not None))
+        full = loader_gate._STATE.get("full", 0)
+        held.clear()
+        gc.unfreeze()
+        gc.collect()
+        ok(f"12 load/drop cycles of days made of cycles: bounded, never more than 12 days in memory (2 kept; {alive}), "
+           f"full clean-ups {full}", max(alive) <= 12 and full >= 1, (alive, full))
+        ok("…and none left once let go", all(r() is None for r in refs))
+        loader_gate._STATE.pop("frozen_base", None)
+        for k in range(10):                               # days without cycles: freed at once, no full clean-up
+            with loader_gate.gate("made-up"):
+                held[k] = [{"i": i} for i in range(30000)]
+            for old in [x for x in held if x < k - 1]:
+                del held[old]
+        ok("days without cycles (as the real ones: 552k set aside over 10 cycles on the test system): no full clean-up",
+           loader_gate._STATE.get("full", 0) == full, loader_gate._STATE.get("full", 0) - full)
+        held.clear()
+    finally:
+        gc.unfreeze()
+        loader_gate._STATE.clear()
+        loader_gate._STATE.update(was)
+
+
+part("days set aside after a load are still freed when dropped (loader_gate.py)", t_frozen_days)
 part("network look-ups per person (app._LOOKUP_SEEN)", t_lookup_seen)
 
 
@@ -416,16 +468,25 @@ BOUNDS = {
     "audit_portal.py::LABEL": "filled once at import, from fixed lists",
     "audit_portal.py::TAB_OF": "filled once at import, from fixed lists",
     "code_integrity.py::_SF": "one per platform folder (deploy/stale_files.py read once)",
+    "comment_strip.py::_CACHE": "one per served JavaScript or CSS file while unchanged; at most CACHE_MAX_FILES files "
+                                "and CACHE_MAX_BYTES bytes, the least recently used let go first (n10p)",
     "combo_pdf.py::_WATERMARKS": "cleared before each new picture: one entry",
+    "schedule.py::SKEWS": "the newest 50 browser clock differences (del SKEWS[:-50] after each append)",
+    "combos_pattern.py::_CACHE": "one per code asked, for a minute; cleared past 500 entries (entry_cached)",
     "system_alerts.py::_DG_SAID": "one per data folder (its key is that folder's data guard report path, "
                                   "data_guard_items(): os.path.join(data_dir, DATA_GUARD_FILE)), the value replaced "
                                   "each time; popped on a good report",
+    "system_alerts.py::_STATUS_CACHE": "one per data folder (its key is that folder's report_map.json path, "
+                                       "_report_feed(): os.path.join(self.data, \"report_map.json\"), the only caller of "
+                                       "_read_status), the value replaced when the file changes (n18c)",
     "index_refresh.py::GATES": "one per Gate made at start (a fixed number)",
     "infection_kb.py::_FLAGGED": "one per section (two)",
     "intel.py::COMMS_FIELDS": "extended once at import",
     "intel.py::INBOUND": "cleared before each fill: the inbound report names now",
     "pdf_refs.py::_DAY_LEVELS": "cleared past 4 entries",
     "pdf_refs.py::_SNAP": "one per snapshot file (one)",
+    "notifications.py::_log_last": "one per failure reason logged (an exception's class name); at most "
+                                   "LOG_REASONS_MAX (32), the oldest let go first (log_once, n18)",
     "people.py::_DEFAULT": "one per People made at start",
     "pipeline_link.py::_mods": "one per pipeline module name (an older copy of the name is removed)",
     "region_matches.py::_NAMES_CACHE": "one per country map file (about 250 at most)",
@@ -435,6 +496,8 @@ BOUNDS = {
     "request_tracker.py::META": "with DONE (sweep)",
     "services_api.py::_MASKED": "at most _MASKED_DAYS days",
     "slow_log.py::_MINUTES": "the last 60 minutes",
+    "timezones.py::_ZONES": "one per time zone that exists (names from the fixed zone list or the stored setting); at "
+                            "most _ZONES_MAX (1024) (n18)",
 }
 MUT = {"append", "add", "extend", "insert", "appendleft"}
 CTORS = {"dict", "list", "set", "defaultdict", "deque", "OrderedDict", "Counter"}

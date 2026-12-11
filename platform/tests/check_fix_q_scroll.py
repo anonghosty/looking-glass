@@ -5,8 +5,9 @@
   S1 pipeline-settings.js: "Sender check, last 7 days" says the files are purged after the keep time the server sends
      (keep_days, the pipeline's own reading of QUARANTINE_KEEP_DAYS; missing or not a positive whole number: 10),
      "1 day" / "N days"; never a fixed 10, never the page's own field.
-  S2 signup-conflicts-admin.js: /admin#signup-conflicts scrolls only once the Users table above is drawn (its loading
-     line gone), scrolls again when what is above still grows, and stops at the person's own scrolling.
+  S2 signup-conflicts-admin.js, its own Admin tab since 2026-12-08 (n9c): the tab's badge counts the last 7 days
+     (hidden at none), nothing scrolls, a 403 hides the list, its tab and the badge, and the quiet 30-second refresh
+     that gets no answer keeps what is shown.
   S3 reports-not-loaded.js: /settings#not-loaded scrolls only once the pipeline's settings, the sender check's week
      and the held-back reports above are drawn.
   S4 signup-conflicts-admin.js: only a 403 hides the section; any other failure (a restart) says why in place of the
@@ -84,21 +85,42 @@ def sc_answer(js_answer):
             "window.fetch = async () => { const a = await ANSWER(); return { ok: a.status < 400, status: a.status, statusText: 'x', json: async () => a.body }; };\n")
 
 
-print("S2 /admin#signup-conflicts: scrolled once the Users table above is drawn")
-out, raw = run(SC_DOM + sc_answer("async () => ({ status: 200, body: { days: 7, rows: [{ at: 1764400000, full_name: 'A B', email: 'a@b.c', username: 'ab', why: 'name in use' }] } })") + r"""
+print("S2 Admin → Sign-up conflicts, its own tab (n9c): the badge counts the last 7 days, no scrolling")
+out, raw = run(SC_DOM + sc_answer("async () => ({ status: 200, body: { days: 7, rows: [{ at: 1764400000, full_name: 'A B', email: 'a@b.c', username: 'ab', why: 'name in use' }, { at: 1764400100, full_name: 'C D', email: 'c@d.e', username: 'cd', why: 'e-mail in use' }] } })") + r"""
+const BADGE = mk("scBadge", "span"); BADGE.hidden = true;
 async function main() {
   { const fetch = window.fetch; eval(SRC); }; await tick(); await tick();
-  const early = scrolls;                       // the list is in, the Users table above still loading
-  ld.remove(); mutate(); const drawn = scrolls;
-  top = 400; mutate(); const grew = scrolls;    // the invites above arrive: back in view
-  userScrolls(); top = 300; mutate(); const after = scrolls;
-  return { early, drawn, grew, after, shown: !box.hidden, rows: tbl.querySelector("tbody").children.length };
+  ld.remove(); mutate(); top = 400; mutate();
+  return { scrolls, shown: !box.hidden, rows: tbl.querySelector("tbody").children.length, badge: BADGE.textContent,
+           badgeShown: !BADGE.hidden, api: typeof (window.LGSignupConflicts || {}).load };
 }""", SC)
-ok("no scroll while the Users table above is still loading", out is not None and out.get("early") == 0, out, raw[-800:])
-ok("…one scroll once it is drawn", out is not None and out.get("drawn") == 1, out)
-ok("…again when what is above grows meanwhile", out is not None and out.get("grew") == 2, out)
-ok("…never again after the person scrolls themselves", out is not None and out.get("after") == 2, out)
-ok("…the section shows its row", out is not None and out.get("shown") is True and out.get("rows") == 1, out)
+ok("the list shows its two rows", out is not None and out.get("shown") is True and out.get("rows") == 2, out, raw[-800:])
+ok("…the tab's badge says 2", out is not None and out.get("badge") == "2" and out.get("badgeShown") is True, out)
+ok("…never scrolls (the list is on its own tab now)", out is not None and out.get("scrolls") == 0, out)
+ok("…window.LGSignupConflicts.load is there for admin.js", out is not None and out.get("api") == "function", out)
+
+out, raw = run(SC_DOM + sc_answer("async () => ({ status: 200, body: { days: 7, rows: [] } })") + r"""
+const BADGE = mk("scBadge", "span"); BADGE.textContent = "3"; BADGE.hidden = false;
+async function main() { { const fetch = window.fetch; eval(SRC); }; await tick(); await tick(); return { badge: BADGE.textContent, badgeShown: !BADGE.hidden }; }""", SC)
+ok("none in the last 7 days: the badge is hidden and empty", out is not None and out.get("badgeShown") is False and out.get("badge") == "", out, raw[-800:])
+
+out, raw = run(SC_DOM + sc_answer("async () => ({ status: 403, body: { error: 'forbidden' } })") + r"""
+const BADGE = mk("scBadge", "span"); BADGE.textContent = "3"; BADGE.hidden = false;
+const TAB = new N("button"); TAB.hidden = false;
+const qs0 = document.querySelector; document.querySelector = (s) => (s === '.adm-tabs [data-tab="signup-conflicts"]' ? TAB : qs0.call(document, s));
+async function main() { { const fetch = window.fetch; eval(SRC); }; await tick(); await tick(); return { hidden: box.hidden, tab: TAB.hidden, badgeShown: !BADGE.hidden }; }""", SC)
+ok("a 403: the list, its tab and the badge are hidden", out is not None and out.get("hidden") is True and out.get("tab") is True
+   and out.get("badgeShown") is False, out, raw[-800:])
+
+out, raw = run(SC_DOM + sc_answer("async () => { if (globalThis.FAIL) throw new TypeError('Failed to fetch'); return { status: 200, body: { days: 7, rows: [{ at: 1764400000, full_name: 'A B', why: 'name in use' }] } }; }") + r"""
+window.LGLoader.errorText = () => "Looking Glass could not be reached (it may be restarting).";
+async function main() {
+  { const fetch = window.fetch; eval(SRC); }; await tick(); await tick();
+  globalThis.FAIL = true; await window.LGSignupConflicts.load(true); await tick();
+  return { rows: tbl.querySelector("tbody").children.length, text: lines(box) };
+}""", SC)
+ok("the 30-second refresh (quiet) that gets no answer keeps the list shown and says nothing",
+   out is not None and out.get("rows") == 1 and not any("could not be reached" in x for x in out.get("text", [])), out, raw[-800:])
 
 print("S4 a failure: hidden only on 403, else said in place of the loading line")
 out, raw = run(SC_DOM + sc_answer("async () => { throw new TypeError('Failed to fetch'); }") + r"""

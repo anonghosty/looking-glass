@@ -73,8 +73,8 @@ print("2. Every page's own steps")
 m = re.search(r"const STEPS = \{(.*?)\n  \};", tour, re.S)
 body = m.group(1) if m else ""
 keys = re.findall(r'^    "([^"]+)": \[', body, re.M)
-WANT = ["/overview", "/#intro", "/", "/services", "/management", "/findings", "/advisory", "/advisory/", "/definitions",
-        "/combinations", "/intelligence", "/audit", "/admin", "/settings", "/review/", "/intel/"]
+WANT = ["/overview", "/", "/services", "/management", "/findings", "/advisory", "/advisory/", "/definitions",
+        "/combinations", "/intelligence", "/audit", "/admin", "/settings", "/security", "/review/", "/intel/"]
 ok("steps for every platform and portal", set(WANT) <= set(keys), sorted(set(WANT) - set(keys)))
 steps = re.findall(r'^      \["((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\],$', body, re.M)
 n_lines = len(re.findall(r'^      \[', body, re.M))

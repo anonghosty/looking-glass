@@ -3,6 +3,8 @@
 {% extends "auth_base.html" %}
 {% block title %}Authenticator{% endblock %}
 {% block referrer %}same-origin{% endblock %}
+{#- the QR library is in this page itself, after the page's own scripts (signin_assets.VENDOR: the pinned file, checked at
+    each build); nothing is fetched for it (until 2026-12-11 it came from a public library site: row 27e, then the user: less fingerprinting) -#}
 {% block card %}
 <form class="auth-card" method="post" action="{{ '/register' if request.path == '/register' else '/login' }}" autocomplete="off">
   <h1>Set up your authenticator</h1>
@@ -19,7 +21,5 @@
   <button class="auth-btn" type="submit"><span>Confirm</span></button>
 </form>
 {% endblock %}
-{% block scripts %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" integrity="sha384-mZT2gIty7ZDdOGkxfP6joZcYdMW1Jvj9dRlfpTmaJAKKXTqzygtB22k7FLe+KZC1" crossorigin="anonymous"></script>
-<script src="{{ url_for('static', filename='js/enrol.js') }}"></script>
-{% endblock %}
+{#- the scripts: auth_base.html's one list (enrol.js among them, ISSUES row 27d); the QR-code library only on this page -#}
+{% block scripts %}{{ signin_js("qrcode") }}{% endblock %}

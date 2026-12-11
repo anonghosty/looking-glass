@@ -28,21 +28,26 @@ TOP = os.path.dirname(HERE)
 LICENSE_ID = "AGPL-3.0-only"
 L1 = f"SPDX-License-Identifier: {LICENSE_ID}"
 L2 = "SPDX-FileCopyrightText: the Looking Glass contributors"
-# the files a signed-out visitor can load (auth.PUBLIC_STATIC) never name the product (anti-fingerprinting,
-# tests/check_fingerprint.py): their copyright line names "the project's contributors" instead, and nothing else in
-# them may name the product
+# the files whose text a signed-out visitor gets (in the sign-in pages since anti-fingerprinting A, 2026-12-08:
+# signin_assets.py CSS and JS) never name the product (tests/check_fingerprint.py): their copyright line names "the
+# project's contributors" instead, and nothing else in them may name the product
 L2_PUBLIC = "SPDX-FileCopyrightText: the project's contributors"
 PRODUCT = "Looking Glass"
 
 
 def public_static():
-    """platform/static/... paths served before sign-in, read from auth.py (the one list), or None if not found."""
+    """platform/static/... scripts and styles whose text the sign-in pages carry, read from signin_assets.py (its CSS
+    and JS lists), or None if not found."""
     try:
-        src = open(os.path.join(HERE, "auth.py"), encoding="utf-8").read()
+        src = open(os.path.join(HERE, "signin_assets.py"), encoding="utf-8").read()
     except OSError:
         return None
-    m = re.search(r'PUBLIC_STATIC\s*=\s*frozenset\("/static/"\s*\+\s*f\s+for\s+f\s+in\s*\((.*?)\)\)', src, re.S)
-    return {"platform/static/" + x for x in re.findall(r'"([^"]+)"', m.group(1))} if m else None
+    css = re.search(r'^CSS\s*=\s*\((.*?)\)', src, re.S | re.M)
+    js = re.search(r'^JS\s*=\s*\((.*?)\)', src, re.S | re.M)
+    if not (css and js):
+        return None
+    return ({"platform/static/" + x for x in re.findall(r'"([^"]+)"', css.group(1))}
+            | {f"platform/static/js/{x}.js" for x in re.findall(r'"([^"]+)"', js.group(1))})
 HEAD_LINES = 10
 HASH_EXT = (".py", ".sh", ".bash", ".yml", ".yaml", ".toml", ".service.template")
 
@@ -61,8 +66,11 @@ GENERATED = {".release_files", ".release_files_history", ".release_fingerprints"
 # what a release puts at its top (tools/release_root): files and the folders docs, .github, overrides
 TOP_SHIPPED = {"docs", ".github", "overrides", "CONTRIBUTING.md", ".readthedocs.yaml", "CODE_OF_CONDUCT.md", "install.sh",
                "README.md", ".gitignore", "mkdocs_hooks.py", "ruff.toml", "install.answers.example", "installer_anim.py",
-               "uninstall.sh", "mkdocs.yml", "CHANGELOG.md", "ACCESSIBILITY.md", "LICENSE"}
-SKIP_DIRS = {".git", ".venv", ".venvs", ".installer-venv", "__pycache__", "node_modules", "site", ".ruff_cache", "media", "backups", "data"}
+               "uninstall.sh", "mkdocs.yml", "CHANGELOG.md", "ACCESSIBILITY.md", "LICENSE", "feed"}
+# vendor: a library shipped as published, its licence file beside it (static/js/vendor/*.LICENSE.txt), never rewritten
+# (signin_assets.py pins its sha384)
+SKIP_DIRS = {".git", ".venv", ".venvs", ".installer-venv", "__pycache__", "node_modules", "site", ".ruff_cache", "media", "backups", "data",
+             "vendor"}
 
 checks, fails = 0, []
 
@@ -126,8 +134,12 @@ def listed(folder):
 def walk(root, skip=SKIP_DIRS):
     # a Python environment is never our source: the guided installer's own (.installer-venv, at the top of an
     # installation) or any other folder holding pyvenv.cfg
+    # "data" (the installation's own records) is left out only at the top of the folder walked: static/data (the
+    # shipped maps, third-party files) is read (suitefix 2026-12-10: skipped at every depth, a release without its
+    # .release_files lost the three map entries of THIRD_PARTY)
     for d, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if x not in skip and not os.path.isfile(os.path.join(d, x, "pyvenv.cfg")))
+        dirs[:] = sorted(x for x in dirs if (x not in skip or (x == "data" and d != root))
+                         and not os.path.isfile(os.path.join(d, x, "pyvenv.cfg")))
         for f in sorted(files):
             yield os.path.relpath(os.path.join(d, f), root)
 
@@ -160,7 +172,7 @@ else:
         sys.exit(77)
     layout = f"maintainer's copy: {HERE}"
     for top, dirs, names in os.walk(HERE):
-        dirs[:] = sorted(d for d in dirs if d not in MR.PLATFORM_SKIP_DIRS and not (top == os.path.join(HERE, "data") and d == "tls"))
+        dirs[:] = sorted(d for d in dirs if d not in MR.PLATFORM_SKIP_DIRS and d != "vendor" and not (top == os.path.join(HERE, "data") and d == "tls"))
         for f in sorted(names):
             p = os.path.join(top, f)
             rel = os.path.relpath(p, HERE)
@@ -190,7 +202,8 @@ sbom_src = os.path.join(HERE, "tools", "make_sbom.py")
 m = re.search(r'^PROJECT_LICENSE\s*=\s*"([^"]+)"', open(sbom_src, encoding="utf-8").read(), re.M) if os.path.isfile(sbom_src) else None
 ok(f"the SBOM names the same licence ({LICENSE_ID})", bool(m) and m.group(1) == LICENSE_ID, m.group(1) if m else "PROJECT_LICENSE not found")
 if not release:                                  # the list an installation's top is read with must follow release_root
-    have = set(os.listdir(rr))
+    # what make_release.py copies from release_root (root_entries: never a build marker), less what it makes itself
+    have = set(MR.root_entries(rr)) - GENERATED
     ok("TOP_SHIPPED is exactly what tools/release_root ships at the top", have == TOP_SHIPPED,
        f"only in release_root: {sorted(have - TOP_SHIPPED)}; only in TOP_SHIPPED: {sorted(TOP_SHIPPED - have)}")
 
@@ -198,7 +211,7 @@ if not release:                                  # the list an installation's to
 third = {k: [] for k in THIRD_PARTY}
 missing, wrong_id, bad_top, n_by_kind = [], [], [], {}
 PUBLIC = public_static()
-ok("the list of files served before sign-in was found (auth.PUBLIC_STATIC)", bool(PUBLIC), "auth.py")
+ok("the list of files the sign-in pages carry was found (signin_assets.py)", bool(PUBLIC), "signin_assets.py")
 PUBLIC = PUBLIC or set()
 public_seen, public_named = [], []
 for shown, p in sorted(files.items()):

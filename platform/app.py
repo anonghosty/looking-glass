@@ -40,6 +40,7 @@ RCACHE = ResultCache()      # whole-day results shared by every viewer, keyed on
 from settings import Settings
 import timezones  # noqa: E402  (display time zone: Settings > Country)
 import special_reports  # noqa: E402  (one-off Special Reports, kept out of the replay)
+import loader_gate as _loader_gate  # noqa: E402  (day loads that leave the pages answering, n18)
 import auth
 import reqjson
 import security
@@ -189,7 +190,7 @@ def _database_unavailable(exc):
     if time.time() - _DB_WARNED["at"] > 60:
         _DB_WARNED["at"] = time.time()
         app.logger.error("Report database unavailable: %s (%s: %s). See docs/OPERATIONS.md.", why, exc.__class__.__name__, str(exc)[:200])
-    msg = f"The report database cannot be read: {why}. An administrator can check it with tools/envcheck.sh."
+    msg = "The report database cannot be read just now. Try again later; an administrator finds the reason in the service log."
     if request.path.startswith("/api/"):
         return jsonify(error=msg, database=False), 503
     return render_template("denied.html", message=msg), 503
@@ -354,7 +355,8 @@ class DayStore:
         dd = _ck.Dedup()
         own = end.strftime("%Y-%m-%d")
         late = {"outside": 0, "undated": 0}
-        for d in rows():
+        for i, d in enumerate(rows(), 1):
+            _loader_gate.pause(i)               # the pages answer while a day loads (loader_gate.py, item 3)
             ed = d.get("extracted_date")
             if isinstance(ed, str):
                 try:
@@ -422,7 +424,7 @@ class DayStore:
                 and getattr(old, "settings_version", None) == settings.version:
             keep = {n: b for n, b in old.by_src.items() if sig.get(n) and old.sig.get(n) == sig.get(n)}
         fetch = [s for s in srcs if s["name"] not in keep]
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=_loader_gate.pool_size()) as pool:      # LOADER_POOL (loader_gate.py)
             parts = list(pool.map(lambda s: (s, *self._fetch_collection(s, start, end)), fetch))
         by_src, fresh = {}, []
         for s, rows, last in parts:
@@ -448,10 +450,11 @@ class DayStore:
                 by_src[n] = b
         # geocode every distinct place of the new rows once, in parallel
         places = {(e[f"{s}_geo"], e[f"{s}_region"], e[f"{s}_city"]) for e in fresh for s in ("src", "dst")}
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=_loader_gate.geo_pool_size()) as pool:  # LOADER_GEO_POOL
             resolved = dict(zip(places, pool.map(lambda p: geocoder.lookup(*p), places)))
         geocoder.flush()
-        for e in fresh:
+        for i, e in enumerate(fresh, 1):
+            _loader_gate.pause(i)
             for f, v in e.items():
                 if isinstance(v, datetime):
                     e[f] = iso(v)
@@ -595,7 +598,8 @@ class DayStore:
             base = day if day is not None and time.time() - day.loaded_at < DAY_MAX_AGE_SECONDS else None
             for _ in range(3):
                 gen = self.gen
-                new = self._load(start, old=base)
+                with _loader_gate.gate("day"):       # one heavy load at a time, never with self.lock held (loader_gate.py)
+                    new = self._load(start, old=base)
                 with self.lock:
                     if self.gen != gen:          # the constituency changed while loading: load again with it
                         base = None
@@ -631,6 +635,20 @@ def _reload_day(day):
 
 
 schedule.on_start = _reload_day
+# Operations start (ops_day.py; 2026-12-11): one switch-over for every role at the ready time, the clock checked
+import schedule as _ops_day  # noqa: E402  (Operations start)
+def _day_updates():
+    """The replayed day's late reports (store.changes) for /api/day/updates: names and times only."""
+    st = schedule.status()
+    start = parse_iso(st["day_start"], day_start(replay_now()))
+    day = store.days.get(start)
+    return {"replay_day": st.get("replay_day"), "version": day.version if day else "0",
+            "changes": list(store.changes.get(start, []))}
+
+
+OPS = _ops_day.install(app, {"schedule": schedule, "settings": settings, "db": db, "utcnow": utcnow,
+                             "logger": app.logger, "has_perm": lambda p: AUTH["has_perm"](p),
+                             "base_dir": BASE_DIR, "updates": _day_updates})
 
 
 def schedule_loop():
@@ -1140,14 +1158,14 @@ from analytics_api import _hhmmss  # noqa: E402,F401  (analytics_api.py)
 DRILL_METRICS = ("events", "share", "hosts", "c2", "dst_ips", "interval", "multi", "reports", "cross", "beacons")
 DRILL_LIMIT = 300
 from analytics_api import api_insight_drill  # noqa: E402,F401  (analytics_api.py)
-from analytics_api import _breakdown  # noqa: E402,F401  (analytics_api.py: a breakdown with its full counts, 2026-11-26)
+from analytics_api import _breakdown, _day_hosts, _view_key, _drill_core  # noqa: E402,F401  (analytics_api.py: a breakdown with its full counts, 2026-11-26)
 
 
 # The PDF and ZIP reports of an analysis figure, on both platforms (report_downloads.py, moved out of app.py unchanged, 2026-11-24)
 import report_downloads as _mod_report_downloads  # noqa: E402
 _mod_report_downloads.install(app, sys.modules[__name__])
 from report_downloads import SOURCES_TEXT, _bd_rows, _enrich_names, _file_base, _pdf_label, _pdf_rows, _report_response, _scope_text, _short, _value_label, _view_json, api_insight, api_insight_report_pdf, api_svc_report_pdf  # noqa: E402,F401
-from report_downloads import _bd_title, _rest, _with_rest  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
+from report_downloads import _bd_title, _rest, _with_rest, _insight_core  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
 # ---------------------------------------------------------------- infection knowledge base
 import reference_data as _reference_data  # noqa: E402  (the shipped reference files: platform/reference/, read-only)
 KB_PATH = _reference_data.path(BASE_DIR, "infections.json")
@@ -1894,6 +1912,8 @@ def api_settings_save():
     body = reqjson.parsed()
     if not isinstance(body, dict) or "country" not in body:
         return jsonify(error="The settings must be a JSON object with country, networks and cidrs."), 400
+    for k in ("ops_start", "ops_missing"):    # a page that does not send them keeps them (Operations start, 2026-12-11)
+        body.setdefault(k, settings.data.get(k, ""))
     clean, errors = Settings.validate(body, countries=set(_country_index()))
     if errors:
         return jsonify(error="; ".join(errors)), 400
@@ -1914,7 +1934,8 @@ def api_settings_save():
                        len(clean["networks"]), len(clean["cidrs"]))
     AUTH["audit"].add("settings_changed", user=(getattr(g, "user", None) or {}).get("user", "token"),
                       detail=f"country {clean['country']}, time zone {clean['timezone']}, {len(clean['networks'])} networks, "
-                             f"{len(clean['cidrs'])} ranges ({kept} kept with their network)")
+                             f"{len(clean['cidrs'])} ranges ({kept} kept with their network), start of work "
+                             f"{clean['ops_start'] or 'off'}" + (f" (late reports: {clean['ops_missing']})" if clean['ops_start'] else ""))
     return jsonify(settings=settings.public())
 
 
@@ -1974,6 +1995,9 @@ def _combo_filter(code, section, events, day=None):
         if day is None or day.start.date().isoformat() not in (entry.get("days") or [entry["day"]]):
             return []
         return ACODES.records(entry, day)
+    if _combos.CP.PATTERN_RX.match(code):     # a pattern code (LG-O, LG-XO, LG-AB): its devices on the day (combos_pattern)
+        import unusual_detect as _ud          # the worker's one device rule (hostpat_read.read_day)
+        return _combos.CP.portal_records(code, section, events, day, lambda e: _ud.device_of(e, settings))
     if not _combos.CODE_RX.match(code):
         return []
     entry = COMBOS.resolve(code)
@@ -2055,6 +2079,8 @@ _task_monitor.install(app, {"base_dir": BASE_DIR, "has_perm": AUTH["has_perm"], 
 
 # Not when app.py is merely imported by a script or check: the schedule state file belongs to the server.
 _SERVING = __name__ == "__main__" or "gunicorn" in os.path.basename(sys.argv[0] if sys.argv else "")
+# the collector's thresholds and the switch interval, before the first day loads (loader_gate.py, items 4 and 5)
+_loader_gate.configure(force=_SERVING)
 if _SERVING or os.environ.get("THREATMAP_SCHEDULE") == "1":
     threading.Thread(target=schedule_loop, daemon=True, name="replay-schedule").start()
 if _SERVING:
@@ -2068,28 +2094,15 @@ if _SERVING:
 # The Definitions page's heavy summaries, worked out in the background whenever the days in memory change, so nobody
 # waits for them (warmup.py; speed review 2026-11-15)
 import warmup as _warmup  # noqa: E402
-# the views everyone opens first, unfiltered: worked out once per copy of the day, masked (researchers, partners) and
-# not (analysts, admins), so the first person after a reload does not wait (speed review 2026-11-15: 3.5 s)
-_WARM_VIEWS = ("/api/svc/stats?n=80", "/api/svc/facets", "/api/stats", "/api/facets", "/api/geo")
-
-
-def _warm_views():
-    adapter = app.url_map.bind("localhost")
-    for path in _WARM_VIEWS:
-        for masked in (False, True):
-            url = path + (("&" if "?" in path else "?") + "demo=1" if masked else "")
-            ep, va = adapter.match(path.split("?")[0])
-            with app.test_request_context(url):
-                app.view_functions[ep](**va)
-
-
+import warm_views as _warm_views_mod  # noqa: E402  (the views warmed first and the job list; svcwarm 2026-12-10)
+_warm_views = lambda: _warm_views_mod.warm_all(app)   # noqa: E731  (tests/check_load_latency.py, check_cov_app.py)
+_WARM_JOBS = _warm_views_mod.jobs(app, [
+              ("Intel gathered", lambda: INTEL.index()),
+              ("services definitions", lambda: _services_kb._stats(svc["store"], lambda: svc["store"].get(replay_now()))),
+              ("sinkholes per report", lambda: SVC_INTEL.index()),
+              ("names seen", _name_evidence)])
 WARMUP = _warmup.install({
-    "stores": lambda: [store, svc["store"]], "logger": app.logger, "start": _SERVING,
-    "jobs": [("first views", _warm_views),
-             ("Intel gathered", lambda: INTEL.index()),
-             ("services definitions", lambda: _services_kb._stats(svc["store"], lambda: svc["store"].get(replay_now()))),
-             ("sinkholes per report", lambda: SVC_INTEL.index()),
-             ("names seen", _name_evidence)]})
+    "stores": lambda: [store, svc["store"]], "logger": app.logger, "start": _SERVING, "jobs": _WARM_JOBS})
 
 # New features install themselves from features.py with these shared parts, so this file does not grow (2026-11-16)
 import features as _features  # noqa: E402

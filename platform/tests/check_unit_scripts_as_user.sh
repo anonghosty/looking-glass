@@ -73,8 +73,9 @@ exit 0
 EOF
 chmod 755 "$T/bin/id" "$T/bin/sudo" "$T/bin/python3"
 
-for s in unusual_timer.sh update_helper.sh connectors_timer.sh; do
+for s in unusual_timer.sh update_helper.sh connectors_timer.sh hostpat_timer.sh; do
   case "$s" in update_helper.sh) parts="service path"; suffix=update ;; unusual_timer.sh) parts="service timer"; suffix=unusual ;;
+               hostpat_timer.sh) parts="service timer"; suffix=hostpat ;;     # the organisational patterns timer (P2)
                *) parts="service timer"; suffix=connectors ;; esac
   for mode in root user; do
     who="root (as the installer runs it, with sudo)"; [ "$mode" = user ] && who="the folder's owner (by hand)"

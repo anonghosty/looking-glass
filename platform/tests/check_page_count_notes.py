@@ -183,10 +183,12 @@ openModal.seq = 0; openModal.loading = null;
         ok("record window: the record's sector reads 'Industry (Shadowserver)' and opens the industry filter (the network type's before)",
            o["label"] == "Industry (Shadowserver)" and o["opened"] == [[["industry", "Communications"]]], o)
 
-# ---------------------------------------------------------------- app.js (the overview)
-APP = H.page_src("app.js")
-print(f"== app.js ({os.path.basename(H.page_path('app.js'))})")
-app_defs = defs_of(APP, ["showLoadNote", "loadIntro"], optional=("showLoadNote",))
+# ---------------------------------------------------------------- overview-platforms.js (the Overview's report day)
+# 2026-12-09: the Overview is its own page for every role; the report day moved from app.js (loadIntro) to
+# overview-platforms.js (loadDay), the same words
+APP = H.page_src("overview-platforms.js")
+print(f"== overview-platforms.js ({os.path.basename(H.page_path('overview-platforms.js'))})")
+app_defs = defs_of(APP, ["showLoadNote", "loadDay"])
 if app_defs is not None:
     JS = r"""
 const $ = (id) => document.getElementById(id);
@@ -194,12 +196,13 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const fmt = (n) => Math.round(n || 0).toLocaleString("en-US"), countUp = (node, v) => { node.textContent = fmt(v); };
 const quarterHours = () => {}, hhmm = () => "", LT = () => ({ also: () => "" }), classColor = () => "#0f0", CLASS_INFO = {};
 const attachTip = () => {}, tipLine = (a, b) => el("div", null, `${a || ""}${b || ""}`), pct = (a, b) => `${a}/${b}`;
+const autoExplain = () => {}; let dayStart = 0;
 const O = JSON.parse(process.argv[1]);
 const getJSON = async (u) => (u.includes("/api/overview") ? O : { total: 0, reports: [], unsupported: [], day: O.day });
 const wrap = el("section"); wrap.append($("introStats")); document.body.append(wrap);
 """ + app_defs + r"""
 (async () => {
-  try { await loadIntro(true); } catch (e) { keep(e); }
+  try { await loadDay(true); } catch (e) { keep(e); }
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ intro: lines(wrap) }));
 })();

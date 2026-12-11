@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""New-report detection test. Uses a throwaway database (lg_selftest_<pid>) on the same MongoDB server and
-drops it afterwards; the real database is only read (to copy three sample rows).
+"""New-report detection test. Uses a throwaway database (lg_selftest_<pid>, or the one-run account's own name:
+tests/_throwaway_account.py) on the same MongoDB server and drops it afterwards. No other database is read: the sample
+rows are made up, documentation addresses only (PLANTED-ACCT A(b), the lead 2026-12-10: the account touches no
+non-test database).
 
 Usage: .venv/bin/python tests/test_new_collections.py
 """
@@ -19,13 +21,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _throwaway_mongo  # noqa: E402
 import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
 _DB = db_target.mongo()
-client = _throwaway_mongo.client(*_DB)
+name = _throwaway_mongo.db_name("lg_selftest_", os.getpid())
+client = _throwaway_mongo.client(*_DB, name=name)
 if client is None:
     print("SKIPPED: needs a MongoDB account that may create databases. The platform's and the pipeline's are limited, "
           "as they should be, and the administrator account is root-only: run tests/run_admin_db_tests.sh (asks for sudo once).")
     sys.exit(77)
-real = client[os.environ.get("MONGO_DB", "shadowserver")]
-name = f"lg_selftest_{os.getpid()}"
 test = client[name]
 fails = 0
 
@@ -37,10 +38,8 @@ def ok(label, cond):
 
 
 try:
-    sample = [{k: v for k, v in d.items() if k != "_id"} for d in real["event4_sinkhole_http"].find().limit(3)]
-    if not sample:            # an empty database (the GitHub checks): made-up rows, documentation addresses only
-        import datetime
-        sample = [{"extracted_date": datetime.datetime(2026, 1, 1, 10, i), "filename": "2026-01-01-event4_sinkhole_http-example.csv",
+    import datetime           # made-up rows, documentation addresses only (no other database is read)
+    sample = [{"extracted_date": datetime.datetime(2026, 1, 1, 10, i), "filename": "2026-01-01-event4_sinkhole_http-example.csv",
                    "src_ip": f"192.0.2.{10 + i}", "src_geo": "GH", "src_city": "ACCRA", "src_asn": 64500,
                    "dst_ip": f"198.51.100.{20 + i}", "dst_geo": "DE", "severity": "medium", "infection": "example-bot"} for i in range(3)]
     test["event4_sinkhole_http"].insert_many([dict(d) for d in sample])

@@ -13,6 +13,8 @@ Generous defaults (limits-for-other-CSIRTs), tunable in .env; 0 switches a limit
 limit is about how often, not how costly. Counted in the Task monitor (state()).
 
 install(app, heavy_paths, who) -> state dict.  who(): the person's key, or None for no limit.
+heavy_rule(app, rule): a module adds a route rule with a part in its path ("/api/x/<code>/y"); its requests then count
+in the same per-person books as the exact paths above (lgolink3d: hostpat_table.py's table and report routes).
 """
 import collections
 import os
@@ -29,6 +31,11 @@ def _int(name, default):
         return default
 
 
+def heavy_rule(app, rule):
+    """Count a route rule (with a part in its path) as heavy, in the books install() keeps; either may come first."""
+    app.extensions.setdefault("lg_heavy_rules", set()).add(rule)
+
+
 def install(app, heavy_paths, who):
     per_user = _int("HEAVY_PER_USER", 3)
     per_minute = _int("HEAVY_PER_MINUTE", 240)
@@ -39,6 +46,7 @@ def install(app, heavy_paths, who):
     state = {"waited": 0, "refused_busy": 0, "refused_rate": 0, "per_user": per_user, "per_minute": per_minute}
     app.extensions["lg_heavy_books"] = {"sems": sems, "recent": recent}     # the per-person books (the checks read them)
     heavy = tuple(heavy_paths)
+    rules = app.extensions.setdefault("lg_heavy_rules", set())          # heavy_rule(): by the route's rule
 
     def refuse(msg, retry):
         r = jsonify(error=msg)
@@ -48,7 +56,7 @@ def install(app, heavy_paths, who):
 
     @app.before_request
     def _heavy_in():
-        if request.path not in heavy:
+        if request.path not in heavy and not (rules and request.url_rule is not None and request.url_rule.rule in rules):
             return None
         key = who()
         if key is None:

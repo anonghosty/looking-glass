@@ -15,7 +15,9 @@ X-Forwarded-For. The address rule and the device-bound session (dbsc.py) both re
 - a device-bound session through the proxy: both cookies from another visitor address, writing the device's address:
   refused (401), the session kept;
 - a request from this computer without X-Forwarded-For (the proxy's header) is refused (400) on every route of the
-  app, signed in or not; only /healthz answers; the same for 127.0.0.1 written as ::ffff:127.0.0.1.
+  app, signed in or not; only /healthz answers; the same for 127.0.0.1 written as ::ffff:127.0.0.1;
+- that refusal is the plain 400 any visitor gets (n22): status, body and headers equal an unknown host name's 400,
+  not cached, naming no product, setting, header or docs page; with X-Forwarded-For the app answers.
 Run: .venv/bin/python tests/check_proxy_client_address.py"""
 import base64, json, os, re, secrets, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,6 +64,8 @@ import stepup  # noqa: E402
 stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds
 import auth  # noqa: E402
 import proxy_guard  # noqa: E402
+import neutral  # noqa: E402
+PLAIN400 = neutral.plain_page(400)
 from werkzeug.security import generate_password_hash  # noqa: E402
 
 print("The platform with TRUST_PROXY=1")
@@ -188,10 +192,31 @@ try:
                     resp = cl.open(p, method=meth, headers={"User-Agent": UA}, environ_base={"REMOTE_ADDR": peer})
                     if p == "/healthz":
                         continue
-                    if resp.status_code != 400 or b"X-Forwarded-For" not in resp.data:
+                    if resp.status_code != 400 or resp.get_data(as_text=True) != PLAIN400:
                         answered.append(f"{peer} {meth} {p} {resp.status_code}")
     ok(f"every route ({len(paths)} paths, GET and POST, signed in or not, from 127.0.0.1, ::1 and ::ffff:127.0.0.1): "
-       "400 with what to fix", not answered and len(paths) >= 50, "; ".join(answered[:8]))
+       "the plain 400 page", not answered and len(paths) >= 50, "; ".join(answered[:8]))
+
+    print("The refusal is the plain 400 any visitor gets (n22, 2026-12-08)")
+
+    def shape(resp):
+        """Status, body and headers, the per-request nonce and the length aside."""
+        hs = {k: re.sub(r"'nonce-[^']*'", "'nonce-N'", v) for k, v in resp.headers.items() if k != "Content-Length"}
+        return resp.status_code, resp.get_data(as_text=True), hs
+
+    guard = A.app.test_client().get("/login", headers={"User-Agent": UA}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    other = A.app.test_client().get("/login", headers={"User-Agent": UA, "X-Forwarded-For": VISITOR},
+                                    environ_base={"REMOTE_ADDR": "127.0.0.1"}, base_url="http://unknown-host.example")
+    g_, o_ = shape(guard), shape(other)
+    ok("its status, body and headers equal another neutral 400's (an unknown host name)", g_ == o_,
+       [g_[0], o_[0], sorted(set(g_[2].items()) ^ set(o_[2].items()))])
+    ok("…and it is not cached (no-store)", "no-store" in guard.headers.get("Cache-Control", ""), guard.headers.get("Cache-Control"))
+    txt = "\n".join(f"{k}: {v}" for k, v in guard.headers.items()) + "\n" + guard.get_data(as_text=True)
+    words = [w for w in ("Looking Glass", "TRUST_PROXY", "Forwarded", "docs/", "INSTALLATION") if w.lower() in txt.lower()]
+    ok("no product, setting, header name or docs page in its body or headers", not words, words)
+    st = A.app.test_client().get("/login", headers={"User-Agent": UA, "X-Forwarded-For": "127.0.0.1"},
+                                 environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code
+    ok("with X-Forwarded-For (a program on this computer, as tools/local_service.py sends it): answered", st == 200, str(st))
     st = A.app.test_client().get("/healthz", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code
     ok("/healthz still answers (the service checks call it directly)", st == 200, str(st))
     ok("127.0.0.1 written as ::ffff:127.0.0.1 is this computer for the guard, as for auth.py",

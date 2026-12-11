@@ -9,10 +9,10 @@ the platform: the **Glossary** tab on the overview page and the **Glossary** but
 - [Who and where](#who-and-where) (18 terms)
 - [Threats](#threats) (28 terms)
 - [Numbers and measures](#numbers-and-measures) (14 terms)
-- [Using the platform](#using-the-platform) (15 terms)
-- [Accounts, roles and permissions](#accounts-roles-and-permissions) (51 terms)
+- [Using the platform](#using-the-platform) (36 terms)
+- [Accounts, roles and permissions](#accounts-roles-and-permissions) (53 terms)
 - [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) (14 terms)
-- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (48 terms)
+- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (51 terms)
 - [Related tools](#related-tools)
 - [A–Z index](#az-index)
 
@@ -28,7 +28,7 @@ Looking Glass plays yesterday's events at the same time of day today. Shadowserv
 When the event actually happened, taken from the report's extracted_date field, in Coordinated Universal Time (UTC); add your country's offset for local time. Open any event to see it. It is never the current clock time.
 
 **Replay time (UTC)**  
-The event time (extracted_date) of the events being played right now, with its date: normally yesterday. It moves forward as the event stream plays, and each row in the stream shows its own replay time. Each day is replayed in full from 00:00 to 24:00, starting when Shadowserver's report for that day has arrived.
+The event time (extracted_date) of the events being played right now, with its date: normally yesterday. It moves forward as the event stream plays, and each row in the stream shows its own replay time. Each day is replayed in full from 00:00 to 24:00, starting when Shadowserver's report for that day has arrived, or, with a start of work set in Settings, at the ready time an hour before work starts.
 
 **Current time (UTC)**  
 The real date and time now. It is separate from the replay time: the replay is at least a day behind, and more when a day's report arrived late (the replay then starts that day from 00:00 when the report arrives).
@@ -86,7 +86,7 @@ In Settings, the list under Network names & types for address ranges or single a
 When the constituency lists AS numbers only: the address ranges each of your AS numbers announces, from the table in the signed daily report feed, shown read only on Settings to administrators, with any ranges you add there.
 
 **Service files**  
-In Settings, for administrators: the systemd unit files installed on this server compared with this release's. It names any that are out of date, shows what changed and gives the one command that updates them, deploy/service_unit.py install --all, which asks once for your sudo password.
+On the Security page, for administrators: the systemd unit files installed on this server compared with this release's. It names any that are out of date, shows what changed and gives the one command that updates them, deploy/service_unit.py install --all, which asks once for your sudo password.
 
 **Target port**  
 The network port (service) that was contacted, for example 80 for web, 22 for SSH, 23 for Telnet or 445 for Windows file sharing. It shows which service was being used or attacked.
@@ -150,7 +150,7 @@ On the Definitions page (researchers' work; administrators can open every portal
 A one-time link an administrator makes on the Admin page (Users, Add a person) to add someone with a chosen role. The person opens it and sets their own password and authenticator; the account works at once. It works once, for 72 hours, and can be revoked. Making, using and revoking one are in the audit log, never the link itself.
 
 **Sign-up that made no account**  
-A sign-up on the sign-in page that used a sign-in name or an e-mail address that already has an account. The visitor sees the same pages as for any other sign-up, so nobody can find out which names are taken, but no account is made. The administrators are told in the bell, and Admin → Users → Sign-ups that made no account lists those of the last 7 days: the time, the full name, e-mail address and sign-in name typed, and why. If one is a real person, give them a sign-up link.
+A sign-up on the sign-in page that used a sign-in name or an e-mail address that already has an account. The visitor sees the same pages as for any other sign-up, so nobody can find out which names are taken, but no account is made. The administrators are told in the bell, and Admin → Sign-up conflicts (its own tab, with the count of the last 7 days on it) lists those of the last 7 days: the time, the full name, e-mail address and sign-in name typed, and why, with the state of the account it matched (active, waiting for approval, disabled or deleted). A deleted account's e-mail address counts too, for 24 months (DELETED_EMAIL_KEEP_MONTHS). If one is a real person, give them a sign-up link (Add a person, on the Users tab). The auditor sees them too, with what was typed, in the Audit portal's Sign-up conflicts tab: what was typed is kept for SIGNUP_CONFLICT_KEEP_DAYS days (90 by default) and then removed, and backups made earlier still hold older entries until those backups are removed.
 
 **Internal network (any computer on it)**  
 An access choice: besides this computer, any computer with a private (internal) address may reach the sign-in page, never one on the internet. For a CSIRT's operations network. In .env: VIEWER_NETWORKS=internal.
@@ -238,6 +238,9 @@ The busiest hour or 15-minute period so far.
 
 ## Using the platform
 
+**Header menus**  
+The buttons at the top of the pages beside the two platforms, grouped: Monitor, Research, Reports, Investigate, Findings, Your account and Settings (the gear: Settings, Security, Admin and the Audit portal), then Log out. A menu lists only the pages your role opens; a menu with one page is that page's plain button. Click it, or press Enter, to open it; Escape or a click elsewhere closes it.
+
 **Unusual activity**  
 A network and report, or two reports together, well above its own normal on the latest report day. Analysts and administrators see it on the Unusual activity page with the devices behind it; management as Unusual this week.
 
@@ -249,6 +252,66 @@ A suggestion your team confirmed under a name of its own: followed every day aga
 
 **Learned bar**  
 How readily Looking Glass asks about one report, learned from your team: each Dismiss of one of its threads raises the bar a step, each Confirm lowers it, within limits. The card says when the bar has moved, and why.
+
+**Organisational pattern**  
+Hosts that carry the very same set of issues on one report day (their infections, the services reports they are in and the CVEs in their records), or sets alike enough (70% the same or more). Each pattern has a code (LG-O-) that stays the same on every day. A network with 5 or more hosts in a pattern gets a report of its own hosts only; researchers see counts only, each 5 or more or "fewer than 5".
+
+**Ticking a pattern's issues**  
+In the Organisational patterns card (Definitions page for researchers, Unusual activity for administrators): open a pattern, then tick issues. Nothing ticked shows the whole pattern; ticks narrow it to the hosts that carry all the ticked issues, over every kept day. Researchers see counts only and may tick only issues 5 or more of the pattern's hosts carry; when the ticks leave fewer than 5 hosts, the card says "fewer than 5" and shows nothing more.
+
+**Abnormal issue count**  
+One address with many infection names, seen most of the day from changing source ports: seen in 12 or more hours of a day, with a different source port on 80% or more of its events, and at least the set number of infection names (HOSTPAT_SHARED_NAMES, 5 unless the administrator changed it; the Abnormal tab's tile and note show the number in use). Often many devices behind one address (a carrier, a campus); not proven. The infections listed may belong to different devices behind this address, not to one machine. Kept out of the patterns: listed here on its own, with its full set (its infections plus the services issues and CVEs on it). Analysts see the address labelled Abnormal issue count (or Raised issue count, with fewer names, from 3) in a pattern's host table and in the map's most active hosts; researchers see one row per combination, with exact counts and every organisation named, never an address.
+
+**Looking Glass asks**  
+Pairs of issues seen together on 5 or more hosts, far more than chance would give (at least 5 times, with a test that keeps false alarms under 1 in 100 a day) and well above their own usual of the last 28 days, each with its reason in numbers, for example "Seen together on 41 hosts; 3 expected. Up from a usual 4." An infection and a CVE on one host, a known-exploited CVE, abnormal issue counts and a pattern at 2 or more networks are always important: asked once when new, again only when they grow. On the Organisational patterns card (the research page and Unusual activity); researchers see counts only; management has no asks.
+
+**Known pattern**  
+A pair of issues that travels together (far above chance) day after day with no change worth asking about. Listed in its own tab of the Organisational patterns card, next to Looking Glass asks.
+
+**New, Growing, Known (a pattern's label)**  
+An organisational pattern's label for analysts: New today when it was on none of the earlier kept days, Growing when it has far more hosts than on its earlier kept days (the same rule as the asks), else Known.
+
+**Cross-organisation pattern**  
+The same exact set of issues and infections matched in 2 or more organisations on one day: each host carries that set, no more and no fewer, and an organisation counts with any number of its hosts carrying it, and is named with its exact count for every role, even 1. Analysts and researchers see them as a tab of the Organisational patterns card, one row per set with its Organisations affected (each organisation with its own count); it is always important in Looking Glass asks when new. Its own code is LG-XO- and 8 characters (the organisational pattern keeps LG-O-).
+
+**Organisations affected**  
+The organisations (networks) a pattern or combination is seen in, each with its own count of hosts.
+
+**Abnormal issue count**  
+The full set seen on an address with an abnormal issue count: its infections, with the services issues and CVEs on it, as one row of the Abnormal issue counts tab, keyed LG-AB- and 10 characters (an older A- key still opens it). Its window takes each infection, issue and CVE of it as its own item.
+
+**Organisational pattern (window item)**  
+The first item of the Intel gathered window opened from a pattern: the pattern's counts (issues by kind, networks, days seen) with its code (LG-O- or LG-XO-). Move to notes sends the whole pattern on as one finding.
+
+**The window's rail figures**  
+What each figure in the Intel gathered window's rail counts: a report "N records · N kinds"; a pattern's issue "N records · N hosts in memory · N kinds"; Across reports "N combinations · N devices in 2+"; Across reports lists every combination from 1 device.
+
+**Kind of ask (Indicators, Organisational patterns)**  
+Looking Glass asks is one list with two kinds. Indicators are Intel gathered's indicators seen today for two names, on both platforms, or in two reports of one name, in Intel gathered's own order and counted in records. Organisational patterns are pairs of issues far above chance and their usual, and what is always important when new. The buttons above the list (Every kind, Indicators, Organisational patterns) pick one; management sees an indicator only by its kind and counts.
+
+**Make analyst code (from a pattern)**  
+On a pattern's host table, analysts pass exactly the hosts it shows (the ticked issues, the network picked, the latest report day; in the analysis window, the section shown) to a researcher as an analyst code (LG-A-) and a finding. Looking Glass picks the hosts itself; no address is sent or shown to the researcher. The code reads "Organisational pattern LG-O-…" and the hosts as a count, and follows the same flow as every analyst code: the researcher replies with a combination code, the analyst searches it within the selection and sends it to management, and the advisor writes the advisory.
+
+**Pattern code (on the Combinations page)**  
+An organisational pattern (LG-O-…), cross-organisation pattern (LG-XO-…) or abnormal issue count (LG-AB-…; an old A-… opens the same row) or Known pattern (LG-KP-…: every host carrying all its issues) code pasted on the Combinations page: it finds exactly the devices whose whole set equals the pattern's set, on the report day, the days in memory or up to 31 stored days. It is already the researchers' finding, so it goes to management for the advisory only, with the organisations ticked.
+
+**Organisational pattern (on a finding)**  
+A finding made from a pattern shows the pattern's counts in a panel under its card: the total, its issues, days and networks by AS number, every count under 5 as "fewer than 5". The same for everyone in the finding, with no tick boxes and no address.
+
+**"This pattern is also seen at other networks"**  
+The one sentence an organisation's advisory may start with when its review was searched within an analyst code made from a pattern, and the pattern has 5 or more hosts in 2 or more networks other than that organisation's. It names no network and gives no count; the advisor may change or remove it. The rest of the advisory is made as any advisory, from the same hosts.
+
+**Pattern figures on the map**  
+In the whole day's panel on Network communications, analysts see how many organisational patterns, abnormal issue counts and cross-organisation patterns the latest day has; each figure opens the Organisational patterns card on its own tab. Not in demo mode.
+
+**Research page**  
+The page with the definitions, Intel gathered, the Organisational patterns card, the researchers' notes and the network names, for researchers and administrators. It was called Definitions; its address is still /definitions, so older links keep working.
+
+**A pattern's host table**  
+For analysts, below an open organisational pattern: its hosts on the latest report day with Host IP, Events, Infections / categories, City, ASN, First seen and Last seen, grouped by network, narrowed by the ticks, with a network filter and a CSV download (written to the audit log). Researchers never see it.
+
+**A pattern in the analysis window (analysts)**  
+An analyst who opens a pattern from a pattern tile (the map's All events, Services, Abused or Compromised), or an administrator who opens a pattern, a cross-organisation pattern, an abnormal issue count row or a Looking Glass asks pair on Unusual activity, gets the same window as the map's analysis: its figures, then the section buttons, then the host table (Host IP, Reports, Kinds of activity, Follow-up, Events, Infections / categories, City, Network, First seen, Last seen). The hosts are those whose set of issues is exactly the row's on that report day; an abnormal row opens every address with exactly its infection names. The section buttons show one part at once: the whole pattern, one infection, issue or CVE, Across reports (hosts in more than one report) or one organisation. Download CSV, Download report (PDF + CSV), Explain the names and Make analyst code all take the section shown, and every download is written to the audit log.
 
 **Event stream**  
 The table at the bottom listing each event as it plays. Click a row for full details, or pin it to keep it.
@@ -278,7 +341,7 @@ For public presentations. Network names become aliases such as Telco 1, AS numbe
 Faint lines and circles on the map that stay drawn all the time: every source place (coloured, sized by events), every destination (white rings) and every source to destination connection of the whole day, thicker for more events. They follow the filters, so filtering narrows the map to just those places, and the map zooms out if some are off screen. The bright animated arcs on top are the events playing right now. Hover over anything on the map for details, and click it to analyse it: a line opens that connection (for example Accra to The Hague), a place opens that city or destination, and a live arc opens the event. Events without a destination location (for example Sinkhole DNS) show only their source place. Turn it off under Filters > Display.
 
 **Display quality (Auto / Full / Lite)**  
-Full shows every effect: 3D tilt, glowing arcs with trails, camera drift and see-through panels. Lite is for smart TVs and older computers: a flat map, fewer arcs at once, lighter effects and solid panels, so playback stays smooth. Auto (the default) uses Full on capable devices and switches to Lite on TV browsers, very low-power devices, or when the map draws slowly. The data and counts are the same in every mode. Set it on the intro page (top right) or under Filters on either platform, or add ?perf=lite to the address; the choice is remembered on this device and applies to every page.
+Full shows every effect: 3D tilt, glowing arcs with trails, camera drift and see-through panels. Lite is for smart TVs and older computers: a flat map, fewer arcs at once, lighter effects and solid panels, so playback stays smooth. Auto (the default) uses Full on capable devices and switches to Lite on TV browsers, very low-power devices, or when the map draws slowly. The data and counts are the same in every mode. Set it under Filters on either platform, or add ?perf=lite to the address; the choice is remembered on this device and applies to every page.
 
 **Playback speed**  
 Speed 1x plays yesterday's events at their original pace, 24 hours later. Faster speeds compress time for demonstrations; choose Speed 1x to return to the normal replay.
@@ -313,6 +376,12 @@ An internal or external auditor. They use the Audit portal (/audit) only, read o
 
 **Admin (role)**  
 Administrators. Everything the other roles can do, plus Settings (country, constituency, the password policy, the pipeline's Workers settings), accounts, roles, sessions and the Audit portal. Peace of mind lets an administrator step out of the day-to-day findings.
+
+**Disabled account**  
+An account an administrator turned off with Disable (Admin → Users). The person is signed out at once and cannot sign in; everything the account made, and its history, stays. Enable gives the account back the status it had before: one that was waiting for approval waits again.
+
+**Deleted account's e-mail address (keyed hash)**  
+When an account is deleted, its e-mail address is kept for 24 months (DELETED_EMAIL_KEEP_MONTHS) only as a keyed hash, never as the address, so a new sign-up with it makes no account and the administrators see it among the sign-ups that made no account. It covers accounts deleted from now on. Approving a waiting account whose address matches a disabled or a deleted account asks first.
 
 **Permission**  
 One thing a role allows: view (see the platforms), unmasked (real addresses and names), export (CSV files, complete lists and reports), malpedia (malware and vulnerability look-ups), settings, networks (correct network names), audit (the Audit portal), and four that belong to one role only: management (Executive portal), definitions (Researcher/TI), advisory (Advisor) and users (Admin: accounts and roles).
@@ -351,7 +420,7 @@ The analysts' page (/combinations) that turns a combination code into the device
 In a combination's devices and records CSVs: the values the pattern analysis groups devices by (certificate fingerprints and names, JARM, HASSH, software, page hash, the usernames and passwords tried). A network provider can use them to find the same devices in their own network.
 
 **Analyst code (LG-A)**  
-A code for exactly the records of an analyst's selection on one day (for example a network and one host), made in an analysis window. It becomes a finding: researchers open it without any address and answer with their own codes, management filters the Executive portal by it, and analysts report on it again from the Combinations page.
+A code for exactly the records of an analyst's selection on one day (for example a network and one host), made in an analysis window. It becomes a finding: researchers open it without any address and answer with their own codes, management filters the Executive portal by it, and analysts report on it again from the Combinations page. The code's digits are drawn at random: nothing of the selection (a host, a network, a day) can be worked out from it.
 
 **Beacon code (LG-B)**  
 A code for the decoded beacons under one name that share a part (for example every beacon that says Windows under android.badbox2). Researchers move it to their notes, and a finding about decoded beacons shows it with what it means. Below 5 devices it is shown only to analysts and admins. Show in Executive opens the Executive portal on exactly those records.
@@ -496,14 +565,20 @@ A sign-in key kept by your device (Windows Hello, Touch ID or Face ID, a phone, 
 **Caddy in front**  
 Caddy, a web server, answers the network for Looking Glass: it reads every request in full, under strict time limits, before Looking Glass sees it, so a few deliberately slow connections cannot hold Looking Glass up for everyone. Settings → Task monitor shows whether it is in front; an installation without it gets it with one command on the server (sudo deploy/caddy_front.sh adopt), keeping its address and certificate.
 
+**Security page**  
+The administrator's security settings on a page of their own, opened from the header's Settings menu (the gear) or its card on the Overview: the sign-in check, the sign-in page name, the password policy, the code check and the service files. They were on Settings → General before and work as before; older links to them open this page.
+
 **Sign-in check**  
-Settings → General: how people sign in and confirm high-value actions after their password. Passkey (recommended for a site on the internet) or Authenticator code (recommended for an internal network). Changing it asks you to confirm every time, and it is in the audit log.
+On the Security page: how people sign in and confirm high-value actions after their password. Passkey (recommended for a site on the internet) or Authenticator code (recommended for an internal network). Changing it asks you to confirm every time, and it is in the audit log.
+
+**Sign-in page name**  
+On the Security page: the one name the sign-in pages show, in the browser tab and above the sign-in card, to everyone who opens them. Empty by default: the sign-in pages then show no name at all, only "Sign in", so an internet scanner has nothing to recognise. It is separate from the organisation's name, which only the advisories carry. Only administrators set it; saving it asks you to confirm it's you, and every change is in the audit log.
 
 **Update (Settings)**  
 Settings → Update: Check for an update looks for a newer release; Update makes a backup, checks that the maintainer signed the release, installs it with its libraries, restarts Looking Glass and checks that it answers, putting the previous release back if a step fails. Verify against the signed release compares every code file with the release the maintainer signed and changes nothing. Every step shows as it happens. Only a signed, newer release is ever installed, and each run is in the audit log.
 
 **People codes**  
-What pages carry instead of sign-in names: an opaque code per account, made with this installation's own key (data/person_code.key on the server). A saved page or a screenshot of the browser's developer tools then gives away no half of a sign-in. Nobody can change the key from the website; if it is made again, the administrators' bell and the audit log say so.
+What pages carry instead of sign-in names: an opaque code per account, made with this installation's own key, kept on the server. A saved page or a screenshot of the browser's developer tools then gives away no half of a sign-in. Nobody can change the key from the website; if it is made again, the administrators' bell and the audit log say so.
 
 **Update helper**  
 The small service that does Settings → Update on the server, as the installation's own user, never as root. Installed once, in the platform folder: deploy/update_helper.sh install (it asks for sudo). Until then Settings → Update shows that command.
@@ -548,13 +623,16 @@ What viewers without the unmasked permission see instead of real data: every IP 
 Every account signs in with its password and a six-digit code from an authenticator app (TOTP), which changes every 30 seconds. Each code works once. Recovery codes, shown once when the authenticator is set up, replace a lost phone.
 
 **Password expiry**  
-An optional policy an administrator sets in Settings: passwords expire after a number of days, and turning it on (or Every account now) makes every account choose a new password at its next sign-in. After the password and the authenticator code, the person sets a new password and goes straight in. Off by default, as NIST SP 800-63B advises against forced periodic changes.
+An optional policy an administrator sets on the Security page: passwords expire after a number of days, and turning it on (or Every account now) makes every account choose a new password at its next sign-in. After the password and the authenticator code, the person sets a new password and goes straight in. Off by default, as NIST SP 800-63B advises against forced periodic changes.
 
 **CIS mapping (not a certification)**  
 Looking Glass uses the CIS Controls v8.1 as a map, to guide its security and make the auditor's work easier. The CIS safeguards next to each control check come from CIS's own mapping of the check's NIST controls and are shown exactly as CIS publishes them; beside each, as a separate badge, Looking Glass's own reading: backed (the check produces evidence for the safeguard as CIS words it), related (CIS's mapping relates it; nothing more is claimed) or not backed (the check does not look at its subject, with the reason). The CIS Controls are voluntary best practice, not a law or a requirement, and CIS issues no certificate for meeting them: organisations measure themselves with CIS's free Self Assessment Tool (CSAT) or with an auditor, and those that need a formal certificate usually go for ISO 27001 or SOC 2, with the CIS Controls as a guide.
 
 **Special report**  
 A one-off dataset Shadowserver shares outside its daily reports (a campaign's victims, a historical botnet, a newly found exposure), named by the day it was shared (YYYY-MM-DD-special). Its times are often a placeholder, 00:00 on every row, and its columns differ from one special report to the next. Looking Glass loads it but keeps it out of the replay, the day's totals and the Executive 7-day comparison, so it never shows as a false spike; the intro page lists it with its rows and hosts.
+
+**Start of work (ready time)**  
+Set in Settings next to the time zone, and asked by the installer: when the team starts work. Yesterday's report day is then ready one hour before (the ready time), for every role at once: the map replay starts the day from 00:00, and the Executive portal, the analysts' pages and the researchers' pattern pages all change day at that moment. The day changes only once it is complete: every report received on each of the 7 days before is in, and the pattern pages are built from those reports. A report with fewer records than usual does not hold it: a drop is news. If not complete, Wait keeps the previous day until they arrive, at most until work starts, then changes day and says what is still missing; Switch on time changes day at the ready time and says what is missing. A report that arrives later is added and announced. The server's clock is checked against network time, the database server and the browsers. Off (empty): each day starts when its reports have arrived.
 
 **Time zone (display)**  
 Chosen in Settings next to the country: the zone the CSIRT reads its times in (for example Nairobi, UTC+3; DR Congo offers Kinshasa and Lubumbashi). Shadowserver writes every time in UTC and a day runs 00:00 to 24:00 UTC, as its reports do, so the platform keeps that and also shows each time in this zone: the replay clock, the record stream, details, chart hours, messages and the Executive report. Daylight saving is taken into account. For a zone at UTC (Ghana, for example) only UTC is shown.
@@ -665,7 +743,12 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 
 ## A–Z index
 
+["This pattern is also seen at other networks"](#using-the-platform) · 
+[A pattern in the analysis window (analysts)](#using-the-platform) · 
+[A pattern's host table](#using-the-platform) · 
 [A thread's normal](#using-the-platform) · 
+[Abnormal issue count](#using-the-platform) · 
+[Abnormal issue count](#using-the-platform) · 
 [Actively exploited (CISA KEV)](#accounts-roles-and-permissions) · 
 [Activity by 15 minutes](#numbers-and-measures) · 
 [Activity level](#numbers-and-measures) · 
@@ -715,6 +798,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Copy (recorded)](#threats) · 
 [Country (Settings)](#publicly-accessible--vulnerable-services) · 
 [Critical](#threats) · 
+[Cross-organisation pattern](#using-the-platform) · 
 [Cross-report hosts](#numbers-and-measures) · 
 [CSIRT](#the-basics) · 
 [CTID mapping (CVE techniques)](#accounts-roles-and-permissions) · 
@@ -728,11 +812,13 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Decoded beacon](#threats) · 
 [Decoded beacons](#numbers-and-measures) · 
 [Decoding request](#accounts-roles-and-permissions) · 
+[Deleted account's e-mail address (keyed hash)](#accounts-roles-and-permissions) · 
 [Demo mode](#using-the-platform) · 
 [Destination](#who-and-where) · 
 [Destination IPs](#who-and-where) · 
 [Device-bound session](#security-audit-and-the-pipeline) · 
 [Devices and repeating devices (↻)](#accounts-roles-and-permissions) · 
+[Disabled account](#accounts-roles-and-permissions) · 
 [Display quality (Auto / Full / Lite)](#using-the-platform) · 
 [DNS Open Resolvers](#publicly-accessible--vulnerable-services) · 
 [Drafted / Sent (advisory)](#accounts-roles-and-permissions) · 
@@ -750,6 +836,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Finding](#accounts-roles-and-permissions) · 
 [Follow-up (details lists)](#using-the-platform) · 
 [Head (continuity check)](#security-audit-and-the-pipeline) · 
+[Header menus](#using-the-platform) · 
 [Held-back report (quarantine)](#security-audit-and-the-pipeline) · 
 [Honeypot](#threats) · 
 [Hosts in several reports](#publicly-accessible--vulnerable-services) · 
@@ -764,9 +851,13 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [IP address](#who-and-where) · 
 [Issue](#publicly-accessible--vulnerable-services) · 
 [Key findings](#using-the-platform) · 
+[Kind of ask (Indicators, Organisational patterns)](#using-the-platform) · 
+[Known pattern](#using-the-platform) · 
 [Learned bar](#using-the-platform) · 
+[Looking Glass asks](#using-the-platform) · 
 [Looking Glass asks (lead)](#accounts-roles-and-permissions) · 
 [Looking Glass definition](#accounts-roles-and-permissions) · 
+[Make analyst code (from a pattern)](#using-the-platform) · 
 [Malpedia](#accounts-roles-and-permissions) · 
 [Management (role)](#accounts-roles-and-permissions) · 
 [Management portal (Executive)](#accounts-roles-and-permissions) · 
@@ -779,16 +870,23 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Needle through the haystack](#accounts-roles-and-permissions) · 
 [Network (ASN)](#who-and-where) · 
 [New report type](#security-audit-and-the-pipeline) · 
+[New, Growing, Known (a pattern's label)](#using-the-platform) · 
 [NIST SP 800-53](#security-audit-and-the-pipeline) · 
 [No source knows this name](#accounts-roles-and-permissions) · 
 [Not from Shadowserver](#security-audit-and-the-pipeline) · 
 [Note (researcher)](#accounts-roles-and-permissions) · 
 [Observed / Known for this malware / Possible](#accounts-roles-and-permissions) · 
 [OpenCTI and MISP](#security-audit-and-the-pipeline) · 
+[Organisational pattern](#using-the-platform) · 
+[Organisational pattern (on a finding)](#using-the-platform) · 
+[Organisational pattern (window item)](#using-the-platform) · 
+[Organisations affected](#using-the-platform) · 
 [Other address ranges](#who-and-where) · 
 [Passkey](#security-audit-and-the-pipeline) · 
 [Password expiry](#security-audit-and-the-pipeline) · 
+[Pattern code (on the Combinations page)](#using-the-platform) · 
 [Pattern columns](#accounts-roles-and-permissions) · 
+[Pattern figures on the map](#using-the-platform) · 
 [Paused target](#security-audit-and-the-pipeline) · 
 [Peak](#numbers-and-measures) · 
 [People codes](#security-audit-and-the-pipeline) · 
@@ -819,6 +917,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Reports](#numbers-and-measures) · 
 [Reports not loaded](#security-audit-and-the-pipeline) · 
 [Request path](#who-and-where) · 
+[Research page](#using-the-platform) · 
 [Researcher/TI (role)](#accounts-roles-and-permissions) · 
 [Researcher/TI rating](#threats) · 
 [Reset passkeys](#security-audit-and-the-pipeline) · 
@@ -829,6 +928,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Scanning](#threats) · 
 [Seal](#threats) · 
 [Sectors (network type)](#who-and-where) · 
+[Security page](#security-audit-and-the-pipeline) · 
 [Seen in / Last seen](#accounts-roles-and-permissions) · 
 [Sender check (DKIM)](#security-audit-and-the-pipeline) · 
 [Service files](#who-and-where) · 
@@ -839,6 +939,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Shadowserver's mapping for an event](#accounts-roles-and-permissions) · 
 [Share of all events](#numbers-and-measures) · 
 [Sign-in check](#security-audit-and-the-pipeline) · 
+[Sign-in page name](#security-audit-and-the-pipeline) · 
 [Sign-up link](#threats) · 
 [Sign-up that made no account](#threats) · 
 [Sinkhole](#threats) · 
@@ -846,10 +947,13 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Spam link host](#accounts-roles-and-permissions) · 
 [Special report](#security-audit-and-the-pipeline) · 
 [Spike notice](#numbers-and-measures) · 
+[Start of work (ready time)](#security-audit-and-the-pipeline) · 
 [Tag](#threats) · 
 [Target country](#who-and-where) · 
 [Target port](#who-and-where) · 
+[The window's rail figures](#using-the-platform) · 
 [Threat actor](#accounts-roles-and-permissions) · 
+[Ticking a pattern's issues](#using-the-platform) · 
 [Time zone (display)](#security-audit-and-the-pipeline) · 
 [TLD report](#security-audit-and-the-pipeline) · 
 [TLP (Traffic Light Protocol)](#accounts-roles-and-permissions) · 

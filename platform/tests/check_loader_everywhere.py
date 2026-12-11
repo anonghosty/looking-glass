@@ -59,7 +59,7 @@ ok("LGLoader.go to a place on this page opens the page again there, never showin
    "u.pathname === location.pathname && u.search === location.search" in go and "location.reload()" in go
    and go.find("location.reload()") < go.find("show(text)"))
 ok("…Back to a page the browser kept: the leaving logo is taken down (pageshow, persisted)",
-   'addEventListener("pageshow"' in loader and "e.persisted" in loader and 'classList.remove("on", "leaving")' in loader)
+   'addEventListener("pageshow"' in loader and "e.persisted" in loader and 'classList.remove("on", "leaving", "lg-quick")' in loader)
 
 print("2. No page script switches pages without the loader")
 FALLBACK = re.compile(r"if \(window\.LGLoader\)")

@@ -455,8 +455,15 @@
   // live): the panes' scripts come after this one (settings.html), and shown earlier they missed lg:settings-tab, so a
   // reload on #update, #monitor, #config or #connectors stayed at "Loading" for ever
   // a hash that names a card on General (#cardCode: the bell's pipeline-secret alerts) shows General and scrolls to it
+  // the security cards moved to the Security page (item 8 phase 1, 2026-12-08): an older link to one of them (a bell
+  // notification sent before the move) opens it there
+  const MOVED = ["cardSigninName", "cardSigninCheck", "cardPwPolicy", "cardCode", "cardUnits"];
   const first = () => {
     const h = (location.hash || "").slice(1);
+    if (MOVED.includes(h)) {
+      if (window.LGLoader) window.LGLoader.go(`/security#${h}`); else location.replace(`/security#${h}`);
+      return;
+    }
     show(h || "general");
     const card = h && !Object.prototype.hasOwnProperty.call(PANES, h) ? document.getElementById(h) : null;
     if (card) setTimeout(() => card.scrollIntoView({ block: "start" }), 50);

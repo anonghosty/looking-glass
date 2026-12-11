@@ -53,7 +53,7 @@ hidden value never reaches the browser.
 | Role | Sees |
 |---|---|
 | Analyst | Everything, with addresses |
-| Researcher/TI (researcher or threat intelligence analyst) | The threat data, with every constituent address and host name masked; patterns carried by fewer than 5 devices get no lasting code |
+| Researcher/TI (researcher or threat intelligence analyst) | The threat data, with every constituent address and host name masked; patterns carried by fewer than 5 devices keep their lasting code (the CSIRT's choice, 2026-12-10) |
 | Management | Aggregates and C2 / sinkhole domains, never a constituent address |
 | Advisor | The findings sent to them, to write advisories |
 | Auditor | Only the audit log and its evidence, never host data |
@@ -107,7 +107,8 @@ Every release goes through the same steps before it is published:
    when it holds, fixed in the next release.
 
 The project's [OpenSSF Best Practices](https://www.bestpractices.dev/projects/16699) entry records the practices it
-follows.
+follows. The project and security contact is **security@p-l-g.org**; who holds access to the project's sensitive resources
+is in [Governance](GOVERNANCE.md#access-to-sensitive-resources).
 
 ## 7. Where to go next
 
@@ -123,4 +124,5 @@ follows.
 
 **Reporting a problem:** a vulnerability privately, through GitHub's
 [Report a vulnerability](https://github.com/anonghosty/looking-glass/security/advisories/new)
-([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)); anything else as a GitHub issue.
+([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)), or without a GitHub account by e-mail to
+security@p-l-g.org; anything else as a GitHub issue.

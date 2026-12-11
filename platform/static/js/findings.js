@@ -247,6 +247,8 @@
   }
   const acodeOf = (f) => (f.codes || []).map((c) => c.code || c).find((c) => /^LG-A-/.test(c)) || "";
   const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // what a review is about in words: a pattern code's kind (lgsearch; findings.py pattern_kind), else "combination"
+  const kindWord = (f) => (f?.pattern_kind ? f.pattern_kind.charAt(0).toLowerCase() + f.pattern_kind.slice(1) : "combination");
   // a code and what each role can do with it: researchers open an analyst's selection, management filters the
   // Executive portal (counts only), analysts search or report on it (with the addresses)
   // within: the analyst code a researcher's reply codes answer (2026-11-14): searched only among its devices, so the
@@ -374,7 +376,7 @@
     }
     // the researcher's view (with a drill-down: the whole combination, as context)
     const rc = el("article", "fd-view r");
-    rc.append(el("div", "fd-view-k", rv.drill ? "The whole combination (context)" : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
+    rc.append(el("div", "fd-view-k", rv.drill ? `The whole ${kindWord(f)} (context)` : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
     const k = el("div", "fd-kpis");
     for (const [v, l] of [[R.devices, "devices"], [R.records, "records"], [R.networks, "networks"], [R.repeat, "repeating (more than one day)"], [R.same_day, "several records, one day"]]) {
       const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k.append(t);
@@ -448,7 +450,9 @@
     const meta = el("div", "fd-meta");
     if (!f.parent) {
       meta.append(el(f.section === "services" ? "b" : "code", "fd-name", f.display_name || f.name),
-        el("span", null, f.section === "issues" ? "issue" : f.section === "services" ? "services report" : "infection / category"),
+        // a pattern's finding names the pattern's kind (lgsearch, the lead's 11), not "infection / category";
+        // finding-pattern.js sets it too for a finding made from a pattern's analyst code
+        el("span", "fd-kind", f.pattern_kind ? f.pattern_kind : f.section === "issues" ? "issue" : f.section === "services" ? "services report" : "infection / category"),
         el("span", null, `${f.role}: ${f.by} · ${f.created}`));
     }
     meta.append(el("span", null, `updated ${f.updated}`));
@@ -468,8 +472,11 @@
       // a review: one global look, not a list of codes (the patterns are summed up in the panel below)
       const rv = f.review, g = el("div", "fd-global");
       const nc = (rv.codes || []).length;
-      g.append(el("span", null, f.parent ? (nc ? `${nc} across-report pattern${nc === 1 ? "" : "s"} on this organisation's devices.` : "The combination on this organisation's devices.")
-        : nc ? `The researcher's combination ${rv.source} and ${nc} across-report pattern${nc === 1 ? "" : "s"} the analyst ticked.` : `The researcher's combination ${rv.source}, as it is.`));
+      // a pattern code's review (lgsearch): its kind, not "combination" (the lead: "Yes: the pattern kind instead of
+      // "combination" on the finding and review pages.")
+      const word = kindWord(f);
+      g.append(el("span", null, f.parent ? (nc ? `${nc} across-report pattern${nc === 1 ? "" : "s"} on this organisation's devices.` : `The ${word} on this organisation's devices.`)
+        : nc ? `The researcher's ${word} ${rv.source} and ${nc} across-report pattern${nc === 1 ? "" : "s"} the analyst ticked.` : `The researcher's ${word} ${rv.source}, as it is.`));
       g.append(el("b", `fd-rv-state ${rv.decision || "wait"}`, rv.decision ? (rv.decision === "both" ? "Decided: the analyst's views added" : rv.decision === "analyst" ? "Decided: the analyst's view (drilled down)" : rv.decision === "rejected" ? "Rejected and closed"
         : (rv.codes || []).length ? "Decided: the researcher's view only" : "Approved for the advisory") : "Waiting for management's decision"));
       if (rv.decision && data.can_advise && f.open) {
@@ -490,8 +497,11 @@
     const kept = [keep(f, "reply", rta), keep(f, "codes", rcodes)];
     if (kept.some(Boolean)) rp.open = true;      // a reply being written stays open
     const rgo = el("button", "lg-btn sm primary", "Send the reply"); rgo.type = "button"; const rmsg = el("span", "fd-msg");
-    if (f.origin === "analyst" && data.can_research) {
-      const a = el("a", "lg-btn sm", "Open the selection's intel to pick codes"); a.href = `/intel/${f.codes[0]?.code || ""}`; rp.append(a);
+    // intellink: the analyst-code page takes only LG-A; a review finding's first code is its combination, so the link
+    // goes to the finding's first LG-A (its drill code) and is not drawn when the finding has none
+    const ia = acodeOf(f);
+    if (f.origin === "analyst" && data.can_research && ia) {
+      const a = el("a", "lg-btn sm", "Open the selection's intel to pick codes"); a.href = `/intel/${encodeURIComponent(ia)}`; rp.append(a);
     }
     rp.append(rta, rcodes, rgo, rmsg);
     rgo.addEventListener("click", async () => {

@@ -16,9 +16,9 @@ no database call (it is on tests/db_target.py LIVE_READONLY_CHECKS).
 2. POST /api/selftest/reset-login-counters through the front door, with a made-up WRONG automation key and
    "X-Forwarded-For: 127.0.0.1" (an outsider claiming to be this computer): refused (401 or 403), nothing cleared.
 3. With LG_PORT given (no default; the live ports need LG_LIVE_READONLY=1 for this check, tests/db_target.py): a
-   request to the service's own port on this computer WITHOUT X-Forwarded-For is refused with proxy_guard's 400 ("did
-   not say who the visitor is"), which proves TRUST_PROXY=1 is in force there. Without it every request through a
-   proxy on this computer would come from 127.0.0.1, "this computer", and this step FAILS and says so.
+   request to the service's own port on this computer WITHOUT X-Forwarded-For is refused with proxy_guard's plain 400
+   page while the same request WITH it is answered, which proves TRUST_PROXY=1 is in force there. Without it every
+   request through a proxy on this computer would come from 127.0.0.1, "this computer", and this step FAILS and says so.
 No page reports the caller's address or whether it counts as this computer without signing in, so step 3 is the proof
 of the setting; step 2 proves the key's rule holds at the front door either way."""
 import os
@@ -83,12 +83,16 @@ port = db_target.web_port(need=False)
 if port is None:
     print("  (LG_PORT not given: the setting on the service's own port is not checked; give LG_PORT to check it)")
 else:
+    # proxy_guard's refusal is the plain 400 page (n22: it names nothing); the proof is the pair: the same request
+    # refused 400 without X-Forwarded-For and answered otherwise with it
     got = []                     # the service speaks HTTP or HTTPS on its own port: both are tried, the answer counts
     for scheme in ("http", "https"):
-        st, body = ask(f"{scheme}://127.0.0.1:{port}/api/stats", ctx=LOCAL_CTX if scheme == "https" else None)
-        got.append((scheme, st, body[:200]))
-    guarded = any(st == 400 and "did not say who the visitor is" in body for _s, st, body in got)
-    ok(f"127.0.0.1:{port} without X-Forwarded-For: proxy_guard's 400 'did not say who the visitor is' (TRUST_PROXY=1). "
+        ctx = LOCAL_CTX if scheme == "https" else None
+        st, body = ask(f"{scheme}://127.0.0.1:{port}/api/stats", ctx=ctx)
+        st2, _b2 = ask(f"{scheme}://127.0.0.1:{port}/api/stats", headers={"X-Forwarded-For": "127.0.0.1"}, ctx=ctx)
+        got.append((scheme, st, st2, body[:200]))
+    guarded = any(st == 400 and "Bad Request." in body and st2 not in (None, 400) for _s, st, st2, body in got)
+    ok(f"127.0.0.1:{port} without X-Forwarded-For: proxy_guard's plain 400, and with it answered (TRUST_PROXY=1). "
        "If not: every request through a proxy on this computer counts as this computer (127.0.0.1); set "
        "TRUST_PROXY=1 (docs/INSTALLATION.md, 'HTTPS with a reverse proxy')", guarded, got)
 

@@ -5,8 +5,8 @@
 named as their buttons are: /network-communications, /publicly-accessible-services). For every built-in role, and for
 an account with Peace of mind on, through the real sign-in check and request guard:
 
-- "/" is the Overview for everyone: index.html in overview mode for roles that see the platforms ('view'),
-  overview.html for the others; /overview is the same Overview; /?intro=1 (the old address) goes to "/".
+- "/" is the Overview for everyone: overview.html, its own page with no map under it (2026-12-09; it was index.html in
+  overview mode for roles that see the platforms); /overview is the same Overview; /?intro=1 (the old address) goes to "/".
 - /network-communications is the map (index.html in map mode) for 'view' roles only; the others are sent to their
   portal (as "/" sent them before); a Peace account is sent to "/".
 - /publicly-accessible-services is the services platform for 'view' roles only; /services (the old address) is a 302
@@ -71,7 +71,8 @@ def table(peace=False):
         g = lambda p: get(role, p)                                    # noqa: E731
         v = role in VIEW and not (peace and role == "admin")
         if role in VIEW:
-            ok(f"{role}: / is the Overview (index.html, overview mode)", g("/") == (200, "", "index:overview"), g("/"))
+            # 2026-12-09: one Overview for every role, its own page with no map under it (check_overview_layout.py)
+            ok(f"{role}: / is the Overview (overview.html, no map under it)", g("/") == (200, "", "overview.html"), g("/"))
             ok(f"{role}: /overview goes to /", g("/overview")[:2] == (302, "/"), g("/overview"))
         else:
             ok(f"{role}: / is the Overview (overview.html, never index.html)", g("/") == (200, "", "overview.html"), g("/"))
@@ -97,6 +98,9 @@ def table(peace=False):
                             "/?source=x") if g(p)[2].startswith("index:")]
         if role not in VIEW:
             ok(f"{role}: index.html (the map's script, the Mapbox token) is never sent", not sent, sent)
+        else:
+            ok(f"{role}: index.html is sent at /network-communications only" + (" (Peace of mind: never)" if not v else ""),
+               sent == (["/network-communications"] if v else []), sent)
         if peace and role == "admin":
             ok(f"{role} (Peace of mind): never the map mode", not [p for p in sent if g(p)[2] == "index:map"], sent)
 

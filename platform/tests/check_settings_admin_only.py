@@ -142,7 +142,7 @@ for rule in sorted(A.app.url_map.iter_rules(), key=lambda x: x.rule):
         if a != b:
             differ.append(f"{m} {rule.rule}: {a} vs {b}")
 ok("on every route the former 'settings' role is answered as the same role without it", not differ, differ[:20])
-SETTINGS_PAGES = ["/settings", "/api/settings", "/api/admin/config", "/api/admin/monitor", "/api/admin/update", "/api/admin/signin-check",
+SETTINGS_PAGES = ["/settings", "/security", "/api/settings", "/api/admin/config", "/api/admin/monitor", "/api/admin/update", "/api/admin/signin-check",
                   "/api/admin/code-check", "/api/admin/quarterly", "/api/admin/reports-not-loaded", "/api/password-policy",
                   "/api/pipeline/settings", "/api/connectors", "/api/settings/address-blocks", "/api/settings/region-matches"]
 refused = [p for p in SETTINGS_PAGES if outcome(CL[CUSTOM][0], "GET", p, CL[CUSTOM][1]) != "refused"]

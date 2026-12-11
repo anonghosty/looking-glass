@@ -17,6 +17,8 @@ from flask import jsonify
 import signup_conflicts
 
 WHY = {"name": "The sign-in name already has an account", "email": "The e-mail address already has an account"}
+# the state of the account it matched (item 9), as the list shows it; entries before item 9 have none
+STATE = {"active": "Active", "pending": "Waiting for approval", "disabled": "Disabled", "deleted": "Deleted"}
 
 
 def install(app, ctx):
@@ -30,7 +32,8 @@ def install(app, ctx):
         rows = signup_conflicts.recent(os.path.dirname(users.path), days=7)
         out = [{"at": int(r["at"]), "full_name": str(r.get("full_name") or ""),
                 "email": str(r.get("email") or ""), "username": str(r.get("username") or ""),
-                "why": WHY.get(r.get("reason"), WHY["name"])} for r in rows]
+                "why": WHY.get(r.get("reason"), WHY["name"]),
+                "state": STATE.get(r.get("state"), "Not recorded")} for r in rows]
         out.sort(key=lambda r: r["at"], reverse=True)
         return jsonify(rows=out, days=7)
 

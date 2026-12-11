@@ -1,17 +1,20 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the project's contributors */
-/* The sign-in's passkey step (public installations): ask the device, put its answer in the form, send it. */
+/* The sign-in's passkey step (public installations): ask the device, put its answer in the form, send it.
+   On every sign-in page (the same bytes for every account): the click is caught on the page, so the passkey card works
+   when it arrives in place (auth-step.js) as well as on a page of its own. */
 (() => {
   "use strict";
-  const go = document.getElementById("pkGo"), form = document.getElementById("pkForm"), err = document.getElementById("pkErr");
-  if (!go || !form) return;
   const toBuf = (s) => {
     const p = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
     return Uint8Array.from(atob(p + "===".slice((p.length + 3) % 4)), (c) => c.charCodeAt(0)).buffer;
   };
   const fromBuf = (b) => { let s = ""; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
-  const show = (t) => { err.textContent = t; err.hidden = !t; };
-  go.addEventListener("click", async () => {
+  document.addEventListener("click", async (e) => {
+    const go = e.target.closest && e.target.closest("#pkGo");
+    const form = document.getElementById("pkForm"), err = document.getElementById("pkErr");
+    if (!go || !form || !err || !form.contains(go) || go.disabled) return;
+    const show = (t) => { err.textContent = t; err.hidden = !t; };
     show(""); go.disabled = true;
     try {
       if (!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext)) throw new Error("This browser or address cannot use passkeys.");
@@ -26,8 +29,8 @@
         clientExtensionResults: c.getClientExtensionResults ? c.getClientExtensionResults() : {} };
       document.getElementById("pkCredential").value = JSON.stringify(out);
       form.submit();
-    } catch (e) {
-      show(e && e.name === "NotAllowedError" ? "The passkey request was cancelled or timed out. Try again." : "The passkey did not work. Try again, or use another of your passkeys.");
+    } catch (ex) {
+      show(ex && ex.name === "NotAllowedError" ? "The passkey request was cancelled or timed out. Try again." : "The passkey did not work. Try again, or use another of your passkeys.");
       go.disabled = false;
     }
   });

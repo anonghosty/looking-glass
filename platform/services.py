@@ -21,6 +21,7 @@ import functools
 import hashlib
 import itertools
 import json
+import logging
 import os
 import re
 import threading
@@ -33,6 +34,7 @@ import address_blocks
 import counting_keys as _ck
 import issue_tags
 import load_stamps
+import loader_gate
 from respcache import settled
 from sources import Registry, _is_time
 import special_reports
@@ -272,8 +274,20 @@ def normalise_service(doc, src):
 
 
 _DAY_SERIAL = itertools.count(1)
-# kept with every cached answer while MongoDB holds the same rows; reloaded in full at least this often anyway
-DAY_MAX_AGE_SECONDS = int(os.environ.get("DAY_MAX_AGE_SECONDS", "3600"))
+@functools.lru_cache(maxsize=1)
+def day_max_age_seconds():
+    """DAY_MAX_AGE_SECONDS (.env or Settings → Configuration), default 3600: a day is kept with every cached answer
+    while MongoDB holds the same rows, and reloaded in full at least this often anyway. Read at first use, never at
+    import: services_api.py and app.py import this module before app.py loads .env, so a value read at import missed
+    .env whenever the app was started without gunicorn.conf.py (tracking row 20). A value that is not a whole number is
+    logged as an error and the default is used."""
+    raw = os.environ.get("DAY_MAX_AGE_SECONDS", "3600")
+    try:
+        return int(raw)
+    except ValueError:
+        logging.getLogger("looking-glass").error(
+            "DAY_MAX_AGE_SECONDS=%r is not a whole number: 3600 is used instead (docs/CONFIGURATION.md)", raw)
+        return 3600
 
 
 class Day:
@@ -336,7 +350,8 @@ class ServiceStore:
         dd = _ck.Dedup()
         own = end.strftime("%Y-%m-%d")
         late = {"outside": 0, "undated": 0}
-        for d in rows():
+        for i, d in enumerate(rows(), 1):
+            loader_gate.pause(i)                # the pages answer while a day loads (loader_gate.py, item 3)
             fn = str(d.pop("filename", "") or "")
             lh = d.pop("line_hash", None)
             ed = d.get("extracted_date")
@@ -387,7 +402,7 @@ class ServiceStore:
                 and getattr(old, "by_src", None) is not None and getattr(old, "settings_version", None) == sv:
             keep = {n: b for n, b in old.by_src.items() if sig.get(n) and old.sig.get(n) == sig.get(n)}
         fetch = [s for s in srcs if s["name"] not in keep]
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=loader_gate.pool_size()) as pool:      # LOADER_POOL (loader_gate.py)
             parts = list(pool.map(lambda s: (s, *self._fetch(s, start, end)), fetch))
         by_src = {}
         for s, rows, last in parts:
@@ -452,7 +467,7 @@ class ServiceStore:
         while the counts do not move (app.DayStore._still_same)."""
         if day is None or day.force or day.sig is None:
             return False
-        if day.events and time.time() - day.loaded_at >= DAY_MAX_AGE_SECONDS:
+        if day.events and time.time() - day.loaded_at >= day_max_age_seconds():
             return False
         try:
             same = self.signature(start) == day.sig
@@ -484,10 +499,11 @@ class ServiceStore:
             return self.days.get(start) or Day(start, [])
         try:
             # unchanged reports are taken over from the copy in memory, unless it is due its hourly full reload
-            base = day if day is not None and time.time() - day.loaded_at < DAY_MAX_AGE_SECONDS else None
+            base = day if day is not None and time.time() - day.loaded_at < day_max_age_seconds() else None
             for _ in range(3):
                 gen = getattr(self, "gen", 0)
-                new = self._load(start, old=base)
+                with loader_gate.gate("services"):   # one heavy load at a time, never with self.lock held
+                    new = self._load(start, old=base)
                 with self.lock:
                     if getattr(self, "gen", 0) != gen:   # the constituency changed while loading: load again with it
                         base = None

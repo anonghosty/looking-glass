@@ -41,10 +41,13 @@ open(os.path.join(proj, "data", "users.json"), "w").write('{"admin1": {"role": "
 for n in ("roles.json", "settings.json", "organisation.json"):
     open(os.path.join(proj, "data", n), "w").write("{}")
 env = dict(os.environ, HOME=tmp)
+after_run = []                                # called after each script (the GnuPG rows count its agents)
 
 
 def run(*cmd):
     r = subprocess.run(list(cmd), cwd=proj, env=env, capture_output=True, text=True, timeout=300)
+    for f in after_run:
+        f()
     return r.returncode, r.stdout + r.stderr
 
 
@@ -175,7 +178,50 @@ if shutil.which("gpg"):
     pub = g("--export", "--armor").stdout
     sec_path = os.path.join(tmp, "secret.asc")
     open(sec_path, "w").write(g("--export-secret-keys", "--armor", "--pinentry-mode", "loopback", "--passphrase", "").stdout)
+    # lastfix 2026-12-10: each decrypt left its gpg-agent running past the keyring's removal and its socket folder
+    # (/run/user/<uid>/gnupg/d.*) for good. The scripts' throwaway keyrings (mktemp -d) are made in a folder of this
+    # test's own and every mktemp they call is logged (a stand-in first on PATH), so only THEIR agents and socket
+    # folders are counted, never another of the account's.
+    tk_root = os.path.join(tmp, "keyrings"); os.makedirs(tk_root)
+    mk_bin, mk_log = os.path.join(tmp, "mk-bin"), os.path.join(tmp, "mktemp.log")
+    os.makedirs(mk_bin)
+    with open(os.path.join(mk_bin, "mktemp"), "w") as fh:
+        fh.write(f'#!/bin/bash\nout=$("{shutil.which("mktemp")}" "$@") || exit $?\necho "$out" >> "{mk_log}"\necho "$out"\n')
+    os.chmod(os.path.join(mk_bin, "mktemp"), 0o755)
+    saved_env = dict(env)
+    env.update(TMPDIR=tk_root, PATH=mk_bin + os.pathsep + env.get("PATH", ""))
+    sock_root = f"/run/user/{os.getuid()}/gnupg"
+    socks0 = set(os.listdir(sock_root)) if os.path.isdir(sock_root) else set()
+    agents_seen = []
+
+    def agents_under(root):
+        n = 0
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+            except OSError:
+                continue
+            if argv and os.path.basename(argv[0]) == b"gpg-agent" and any(a.startswith(root.encode()) for a in argv[1:]):
+                n += 1
+        return n
+    after_run.append(lambda: agents_seen.append(agents_under(tk_root)))   # each script's agents, the moment it ends
     encrypted("gpg", pub, sec_path)
+    after_run.clear()
+    env.clear(); env.update(saved_env)
+    ok("gpg: no gpg-agent still running when a script has ended (its throwaway keyring's)", not any(agents_seen),
+       f"agents after each script: {agents_seen}")
+    socks1 = set(os.listdir(sock_root)) if os.path.isdir(sock_root) else set()
+    homes = [p for p in open(mk_log).read().split() if p.startswith(tk_root)] if os.path.exists(mk_log) else []
+    left = []
+    for h in homes:                           # the socket folder each keyring would use (asking makes it: removed after)
+        sd = subprocess.run(["gpgconf", "--homedir", h, "--list-dirs", "socketdir"], capture_output=True, text=True).stdout.strip()
+        if os.path.basename(sd) in socks1 - socks0:
+            left.append(sd)
+        subprocess.run(["gpgconf", "--homedir", h, "--remove-socketdir"], capture_output=True)
+    ok("gpg: no socket folder left behind for the scripts' throwaway keyrings", homes and not left,
+       f"{len(homes)} keyrings, {len(left)} socket folders left")
+    subprocess.run(["gpgconf", "--homedir", gh, "--kill", "gpg-agent"], capture_output=True)   # this test's own keyring
+    subprocess.run(["gpgconf", "--homedir", gh, "--remove-socketdir"], capture_output=True)
 else:
     print("  gpg not installed: skipped")
 print("Encrypted backups (age)")

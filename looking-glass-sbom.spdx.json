@@ -2,7 +2,7 @@
   "SPDXID": "SPDXRef-DOCUMENT",
   "creationInfo": {
     "comment": "Made from the lock files only (tools/make_sbom.py): the date is the release's, the same lock files always give the same file.",
-    "created": "2026-11-29T00:00:00Z",
+    "created": "2026-12-11T00:00:00Z",
     "creators": [
       "Tool: looking-glass-make_sbom"
     ]
@@ -11,8 +11,8 @@
   "documentDescribes": [
     "SPDXRef-Package-looking-glass"
   ],
-  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/unreleased-9b7ab805e1700b85",
-  "name": "looking-glass unreleased",
+  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.11-ff49915828c92be9",
+  "name": "looking-glass 2026.12.11",
   "packages": [
     {
       "SPDXID": "SPDXRef-Action-actions-checkout-3d3c42e5aac5",
@@ -65,7 +65,7 @@
       "name": "looking-glass-docs-site",
       "primaryPackagePurpose": "OTHER",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "unreleased"
+      "versionInfo": "2026.12.11"
     },
     {
       "SPDXID": "SPDXRef-Component-pipeline",
@@ -78,7 +78,7 @@
       "name": "looking-glass-pipeline",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "unreleased"
+      "versionInfo": "2026.12.11"
     },
     {
       "SPDXID": "SPDXRef-Component-platform",
@@ -91,7 +91,85 @@
       "name": "looking-glass-platform",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "unreleased"
+      "versionInfo": "2026.12.11"
+    },
+    {
+      "SPDXID": "SPDXRef-File-platform-Geist-Mono-1.9.2",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5d93ee62680bbec1abc5405c2658311f9396f6f9a821ef8551ec463887e600d4"
+        }
+      ],
+      "comment": "Shipped as platform/static/fonts/mono.woff2 (GeistMono[wght].woff2 from the v1.9.2 release archive); served to signed-in users only. The checksum is the sha256 of the shipped file; static/fonts/LICENSES.txt holds the licence.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-font-v1.9.2.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/vercel/geist-font@v1.9.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "OFL-1.1",
+      "name": "Geist Mono",
+      "primaryPackagePurpose": "FILE",
+      "supplier": "Organization: The Geist Project Authors",
+      "versionInfo": "1.9.2"
+    },
+    {
+      "SPDXID": "SPDXRef-File-platform-Inter-4.1",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+        }
+      ],
+      "comment": "Shipped as platform/static/fonts/ui.woff2 (InterVariable.woff2 from the v4.1 release archive); served to signed-in users only. The checksum is the sha256 of the shipped file; static/fonts/LICENSES.txt holds the licence.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/rsms/inter@v4.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "OFL-1.1",
+      "name": "Inter",
+      "primaryPackagePurpose": "FILE",
+      "supplier": "Organization: The Inter Project Authors",
+      "versionInfo": "4.1"
+    },
+    {
+      "SPDXID": "SPDXRef-File-platform-qrcode-generator-1.4.4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "164fc2c1c9eaf0a03aa8dfdb855e82e41a5c6922fbad8bb3238116207e26bef7"
+        }
+      ],
+      "comment": "Shipped as platform/static/js/vendor/qrcode-generator-1.4.4.min.js (qrcode.min.js of the 1.4.4 release, the sha384 signin_assets.py pins); inlined into the two-step set-up page, never served as a file before sign-in. The checksum is the sha256 of the shipped file; static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt holds the licence.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:npm/qrcode-generator@1.4.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "qrcode-generator",
+      "primaryPackagePurpose": "FILE",
+      "supplier": "Person: Kazuhiko Arase",
+      "versionInfo": "1.4.4"
     },
     {
       "SPDXID": "SPDXRef-Package-docs-site-babel-2.18.0",
@@ -2722,7 +2800,7 @@
       "name": "looking-glass",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "unreleased"
+      "versionInfo": "2026.12.11"
     },
     {
       "SPDXID": "SPDXRef-Package-pipeline-certifi-2026.10.23",
@@ -7006,7 +7084,7 @@
           "checksumValue": "fdb4ca07ab75ffadab4a8b135ad59cdbb3156b99310f3d565370da74a15d6bd3"
         }
       ],
-      "comment": "indirect: needed by flask, jinja2, werkzeug. Locked in the platform requirements.lock; the checksums are the sha256 of every file the lock accepts for this version (one per platform and Python version).",
+      "comment": "direct: platform/requirements.txt asks for it. Locked in the platform requirements.lock; the checksums are the sha256 of every file the lock accepts for this version (one per platform and Python version).",
       "copyrightText": "NOASSERTION",
       "downloadLocation": "NOASSERTION",
       "externalRefs": [
@@ -8231,6 +8309,21 @@
       "spdxElementId": "SPDXRef-Component-pipeline"
     },
     {
+      "relatedSpdxElement": "SPDXRef-File-platform-Geist-Mono-1.9.2",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Component-platform"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-platform-Inter-4.1",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Component-platform"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-platform-qrcode-generator-1.4.4",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Component-platform"
+    },
+    {
       "comment": "indirect",
       "relatedSpdxElement": "SPDXRef-Package-platform-blinker-1.9.0",
       "relationshipType": "DEPENDS_ON",
@@ -8297,7 +8390,7 @@
       "spdxElementId": "SPDXRef-Component-platform"
     },
     {
-      "comment": "indirect",
+      "comment": "direct",
       "relatedSpdxElement": "SPDXRef-Package-platform-markupsafe-3.0.4",
       "relationshipType": "DEPENDS_ON",
       "spdxElementId": "SPDXRef-Component-platform"

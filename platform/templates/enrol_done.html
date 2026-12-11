@@ -12,11 +12,12 @@
   <button type="button" class="auth-btn ghost" id="copyCodes"><span>Copy codes</span></button>
   {% if status == "active" %}
   <div class="auth-alert ok" role="status">Account {{ name }} is active.</div>
-  <a class="auth-btn" href="/login"><span>Sign in</span></a>
+  <button type="button" class="auth-btn" data-go="/login?form=signin"><span>Sign in</span></button>
   {% else %}
   <div class="auth-alert ok" role="status">Account {{ name }} is waiting for approval by an administrator.</div>
-  <a class="auth-btn" href="/login"><span>Back to sign in</span></a>
+  <button type="button" class="auth-btn ghost" data-go="/login?form=signin"><span>Back to sign in</span></button>
   {% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/enrol.js') }}"></script>{% endblock %}
+{#- buttons that turn the sign-in card in place (auth-card.js data-go; ISSUES row 27c); the scripts: auth_base.html's
+    one list (row 27d) -#}

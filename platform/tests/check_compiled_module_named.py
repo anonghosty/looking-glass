@@ -16,7 +16,7 @@ An installation made in a temporary folder (the release's lists written by deplo
 5. the bell: one HIGH item for the module-named files naming each of the five, one for the compiled files (count 6),
    and the compiled item names none of the five;
 6. 1,200 more compiled files: one new summary entry; its list holds all 1,200 with their SHA-256;
-7. Settings -> Code check names the reason for a module-named file;
+7. Security -> Code check names the reason for a module-named file;
 8. the list files are named by the SHA-256 of their content: 5 checks summarising the same files (the state lost each
    time) leave exactly ONE list file, compiled-<sha256>.txt (0600), named by each summary entry; an existing list of
    that name is not rewritten (its mtime unchanged); a changed set adds exactly one more. Nothing is ever removed.
@@ -172,7 +172,7 @@ ok("...its list holds all 1,200 with their SHA-256, and the entry names the list
    l2 == {(sha(root, r), f"platform/{r}") for r in MORE} and c2 and hashlib.sha256(b2).hexdigest() in c2[0][2][:AUDIT_MAX],
    (len(l2), cl))
 
-print("7. Settings -> Code check names the reason")
+print("7. Security -> Code check names the reason")
 fs = {f["key"]: f for f in st.get("findings") or []}
 ok("the state keeps each module-named file as a finding marked shadows, with its reason",
    all((fs.get(f"platform/{r}") or {}).get("shadows") and "in place of" in (fs.get(f"platform/{r}") or {}).get("why", "")

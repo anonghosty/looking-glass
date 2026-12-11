@@ -32,6 +32,9 @@ like them so the bell shows them as they are:
     demo mode; the server never writes that file)
   - a Looking Glass service that, checking its own sandbox at its start, could reach the home's or the pipeline's
     secrets or write its code (sandbox_selfcheck.py)
+  - the data folder more open than 0700, checked at start and while it stays so (data_mode_check.py)
+  - the values kept on Settings → Configuration are NOT in use: applying them failed at start, data/config.json cannot
+    be read, or the process never applied them (config_page.apply_problem; the same words on that page)
   - for the person themselves only: a passkey added to or removed from their own account, for 7 days (stepup.py
     writes data/passkey_events.json; review 2026-11-25: a passkey added from a session left signed in must not go
     unnoticed). These are personal: they are not in current(), so no other account and no monitor lists them.
@@ -52,6 +55,7 @@ import signup_conflicts
 import filesig  # noqa: E402
 
 RESTART_SHOW_S = 24 * 3600
+BUSY_REUSE_S = 60          # the bell's list while report days load: reused at most this long (Alerts._bell_current)
 GAP_SHOW_S = 7 * 24 * 3600
 
 # The go-live tooling's data guard report: data/data_guard_report.json, 0600, written by that tooling only (the
@@ -207,6 +211,30 @@ def _read_json(path):
         return None
 
 
+# n18c: data/report_map.json is ~260 KB (the whole map), read on every bell answer only for its small "status"; the
+# parse made garbage that set the collector off while the days load after a start. The status is kept per file
+# version (inode, size, modification time) and read again only when the file changed; a copy is handed out.
+_STATUS_CACHE = {}
+_STATUS_LOCK = threading.Lock()
+
+
+def _read_status(path):
+    try:
+        s = os.stat(path)
+        sig = (s.st_ino, s.st_size, s.st_mtime_ns)
+    except OSError:
+        return {}
+    with _STATUS_LOCK:
+        hit = _STATUS_CACHE.get(path)
+        if hit and hit[0] == sig:
+            return dict(hit[1])
+    st = (_read_json(path) or {}).get("status")
+    st = dict(st) if isinstance(st, dict) else {}
+    with _STATUS_LOCK:
+        _STATUS_CACHE[path] = (sig, st)
+    return dict(st)
+
+
 def _who(name, u):
     """How an alert names an account: the full name it registered with, else its person code (people.person_label);
     never the sign-in name, half of what signs someone in (audit 2026-11-27, 8-12)."""
@@ -250,7 +278,7 @@ def note_passkey_change(data_dir, user, what, name, now=None):
         ev.append({"user": str(user), "what": what if what in ("removed", "password") else "added",
                    "name": str(name or "Passkey")[:40], "at": now})
         ev = ev[-500:]
-        os.makedirs(data_dir, exist_ok=True)
+        os.makedirs(data_dir, mode=0o700, exist_ok=True)     # owner only, as deploy/install.sh
         tmp = f"{path}.{os.getpid()}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -272,6 +300,11 @@ def note_start(data_dir, now=None):
             f.write("\n".join(old + [json.dumps({"t": round(now), "pid": os.getpid()})]) + "\n")
         os.replace(path + ".tmp", path)
     except OSError:
+        pass
+    try:                                              # data/ more open than 0700: a log line now, the bell (row 34v)
+        import data_mode_check
+        data_mode_check.at_start(data_dir, now)
+    except Exception:                                # noqa: BLE001  a start never fails over this check
         pass
 
 
@@ -304,6 +337,22 @@ class Alerts:
         self.env = env
         self.seen_path = os.path.join(self.data, "system_alerts_seen.json")
         self.lock = threading.Lock()
+        self._last_current = None             # (monotonic time, current()'s list): the bell's, reused only while busy
+
+    def _bell_current(self, now=None):
+        """current() for the bell (for_user). While report days load (loader_gate.busy()), the list read at most
+        BUSY_REUSE_S ago is handed out again: reading every source anew is about 85 blocking file calls, and each one
+        waits up to a switch interval for the interpreter lock while the loaders hold it (suitefix 2026-12-10: 2.5 ms
+        idle, p50 171 ms beside one busy thread). At any other time, and with an explicit now, it is read anew as before.
+        A cleared alert still disappears at once: for_user reads who cleared what every time."""
+        import loader_gate
+        if now is None and self._last_current is not None and loader_gate.busy() \
+                and time.monotonic() - self._last_current[0] < BUSY_REUSE_S:
+            return list(self._last_current[1])
+        out = self.current(now)
+        if now is None:
+            self._last_current = (time.monotonic(), out)
+        return list(out)
 
     def _pipeline_status(self):
         pdir = pipeline_link.find_dir(self.base_dir)
@@ -420,6 +469,7 @@ class Alerts:
         out += self._unused_reports(now)
         out += self._public_signins(now)
         out += self._no_caddy_internal(now)
+        out += self._config_not_applied(now)
         out += self._mail_tls_off(now)
         out += self._report_feed(now)
         out += self._connectors_paused(now)
@@ -433,7 +483,9 @@ class Alerts:
         out += self._units(now)
         out += self._audit_key(now)
         out += self._sandbox(now)
+        out += self._data_mode(now)
         out += self._workers_fresh(now)
+        out += self._ops_day(now)
         out += self._pipeline_secrets(now)
         out += self._update_login(now)
         out += self._update_audit_blocked(now)
@@ -814,7 +866,7 @@ class Alerts:
                           f"({name}). This installation is set to {mode or 'local'} access, so it checks people with "
                           "authenticator codes only. Close it off from the internet, or switch it to public access, which "
                           "requires passkeys (docs: Configuration, ACCESS_MODE)."),
-                 "at": at, "link": "/settings#configuration"}]
+                 "at": at, "link": "/settings#config"}]     # the Configuration tab (#configuration opened General)
 
     def _connectors_paused(self, now):
         """A connector target that stopped sending (connectors_worker.py pauses it when its checks before a send fail, or
@@ -843,6 +895,26 @@ class Alerts:
             return person_code.bell(self.base_dir, now)
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
+
+    def _config_not_applied(self, now):
+        """The values kept on Settings → Configuration are NOT in use (config_page.apply_problem: applying them failed at
+        start, data/config.json cannot be read, or this process never applied them). Tracking row 20, the Architect: a
+        failed apply was a journal line only. Said again at every start (the worker's process id is in its key) while
+        the cause stays; it goes once the cause is fixed and the service restarted."""
+        try:
+            import config_page
+            why = config_page.apply_problem(self.base_dir, self.env)
+        except Exception:                                   # noqa: BLE001  (the bell never breaks)
+            return []
+        if not why:
+            return []
+        import hashlib
+        h = hashlib.sha256(why.encode("utf-8")).hexdigest()[:12]
+        return [{"key": f"config-not-applied:{os.getpid()}:{h}", "problem": True,
+                 "title": "Settings kept on Configuration are NOT in use",
+                 "text": (f"Settings kept on this page are NOT in use: {why}; fix it and restart. Until then the service "
+                          "runs on .env and the defaults. The service log says more: journalctl -u looking-glass."),
+                 "at": day_start(now), "link": "/settings#config"}]
 
     def _no_caddy_internal(self, now):
         """An internal installation (ACCESS_MODE=private) with no Caddy in front (the user, 2026-11-24, decision C2a): its
@@ -906,7 +978,7 @@ class Alerts:
         the installation receives the feed, it knows nothing of where it is made. Administrators only, every day until it
         is well."""
         out, day = [], time.strftime("%Y-%m-%d", time.gmtime(now))
-        st = (_read_json(os.path.join(self.data, "report_map.json")) or {}).get("status") or {}
+        st = _read_status(os.path.join(self.data, "report_map.json"))
         checked = _iso_ts(st.get("feed_checked"))
         if st.get("feed_error") or (checked and now - checked > self.FEED_READ_LATE_S):
             since = st.get("feed_checked") or "never"
@@ -1024,6 +1096,23 @@ class Alerts:
         try:
             import sandbox_selfcheck
             return sandbox_selfcheck.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _data_mode(self, now):
+        """data/ more open than 0700 (data_mode_check.py, checked at start and again here): administrators only."""
+        try:
+            import data_mode_check
+            return data_mode_check.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _ops_day(self, now):
+        """Operations start (ops_day.py): a report day held back or switched with reports missing, and a server clock
+        that looks wrong; administrators only."""
+        try:
+            import schedule as ops_day
+            return ops_day.bell(now)
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
 
@@ -1155,14 +1244,16 @@ class Alerts:
                         "at": at, "link": "/account"})
         return out
 
-    def for_user(self, user, now=None, has_perm=None):
+    def for_user(self, user, now=None, has_perm=None, current=True):
         """This person's alerts not cleared yet, as bell items (notifications.js). has_perm(p): only the alerts meant for
         a permission they hold (an alert's "perms"; administrators' 'settings' when it names none), and holding every one
         of its "perms_all" when it names them (its link needs them, review 2026-11-29); its "links" pick
-        where it leads for them. Ordered: those waiting for them first, then the rest; newest first in each."""
+        where it leads for them. Ordered: those waiting for them first, then the rest; newest first in each.
+        current=False: their own alerts only, the system's state not read (n18 A1: a person holding none of the
+        permissions a system alert names)."""
         mine = set(self._seen().get(user) or [])
         out = []
-        for a in self.personal(user, now) + self.current(now):
+        for a in self.personal(user, now) + (self._bell_current(now) if current else []):
             if a["key"] in mine:
                 continue
             perms = a.get("perms") or ("settings",)

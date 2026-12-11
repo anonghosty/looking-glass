@@ -463,12 +463,44 @@ trap 'gauge_redraw' WINCH
 # run a command in the background and wait for it in a way a resize can interrupt (to redraw), then its exit code
 bg_wait() {
   "$@" >> "$LOG" 2>&1 < /dev/null &
-  local pid=$! rc
+  local pid=$! rc t0=$SECONDS n=0
+  # while it runs, what it is doing (item 5b, 2026-12-08: a download on a slow line looked stuck): every second
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1 & wait $! 2>/dev/null || true          # (a resize interrupts this wait, to redraw)
+    n=$((n + 1)); [ $((n % 2)) = 0 ] && live_line "$t0"
+  done
+  live_end
   while :; do
     wait "$pid" && rc=0 || rc=$?
     kill -0 "$pid" 2>/dev/null || return "$rc"   # finished: rc is its exit code (else a resize interrupted wait)
   done
 }
+# the step's newest log line, as the progress screen's Details box shows it (a line that redraws itself: its newest
+# state), with the time since the step began. The progress screen shows the log itself; whiptail's window shows the
+# line under the step; text mode on a terminal redraws one line; text mode without a terminal (--answers into a file
+# or a pipe) prints it as a plain line when it changed, at most every 10 seconds. Output only.
+LIVE_OPEN=0; LIVE_LAST=""; LIVE_T=-100
+log_now() {
+  tail -n 1 "$LOG" 2>/dev/null | sed $'s/.*\r//; s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tr -cd '[:print:]' \
+    | sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2} //; s/^ +//'
+}
+live_line() {  # T0: the step's start ($SECONDS)
+  local line el; el=$(( SECONDS - $1 ))
+  el="$(printf '%d:%02d' $((el / 60)) $((el % 60)))"
+  line="$(log_now)"
+  if [ $GAUGE_OPEN = 1 ]; then
+    printf 'XXX\n%s\n%s\n\n%s  %s\nXXX\n' "$PCT" "$GAUGE_MSG" "$el" "${line:0:$((W - 16))}" >&3 2>/dev/null || true
+  elif [ $GAUGE_OPEN = 0 ] && [ "$UI" = text ]; then
+    if [ -t 1 ]; then
+      local cols; cols=$(tput cols 2>/dev/null || echo 80)
+      printf '\r\033[K       %s  %s' "$el" "${line:0:$((cols - 16))}"; LIVE_OPEN=1
+    elif [ "$line" != "$LIVE_LAST" ] && [ $((SECONDS - LIVE_T)) -ge 10 ]; then
+      printf '       %s  %s\n' "$el" "$line"; LIVE_LAST="$line"; LIVE_T=$SECONDS
+    fi
+  fi
+  return 0
+}
+live_end() { [ $LIVE_OPEN = 1 ] && printf '\r\033[K'; LIVE_OPEN=0; LIVE_LAST=""; LIVE_T=-100; return 0; }
 run() {  # LABEL command...   output to the log; on failure show the end of the log and stop
   local label="$1"; shift
   log "\$ $label"
@@ -1485,6 +1517,13 @@ for k, v in sorted(d.items(), key=lambda x: x[1]["country"]):
   CTDEF="$(prev COUNTRY GH)"; printf '%s\n' "${CTRY[@]}" | grep -qx "$CTDEF" || CTDEF="${CTRY[0]}"
   ask_menu COUNTRY "Country" "Which country does your CSIRT cover? (regions map and labels; changeable later in Settings)" "$CTDEF" "${CTRY[@]}"
   COUNTRY="$REPLY"
+  # Operations start (schedule.py; 2026-12-11): the new report day is ready for every role an hour before work starts.
+  # Off unless an administrator chooses a time (the Architect, the user 2026-12-11: never on by default, and an
+  # unattended installation with no OPS_START line keeps it off)
+  ask_input OPS_START "Start of work" "When does your team start work each day? HH:MM on the 24-hour clock, in your country's time (for example 08:00).
+Yesterday's reports are then ready an hour before, for every role at once, once they are complete.
+Leave it at off to keep the replay starting whenever the reports arrive. Changeable later in Settings > Country." "$(p="$(prev OPS_START)"; printf '%s' "${p:-off}")" v_time
+  OPS_START="$REPLY"; [ "$OPS_START" = off ] && OPS_START=""
   msg "Map (Mapbox): how to get a token" "The map needs a free Mapbox public token (starts with pk.):
 
  1. Create a free account:  https://account.mapbox.com/auth/signup/
@@ -1631,6 +1670,20 @@ If you choose No:
   • the demo masking check checks exactly that, instead of a network's alias.
 You can do it later: platform/manage/asn_registry.py 7, or Settings > Identify networks." no
   NAMES_LOOKUP="$REPLY"
+  # the offline name sources (the maintainer, 2026-12-08: an option, stated plainly; Yes by default: public files, and
+  # without them many malware names stay unexplained)
+  ask_yesno OFFLINE_NAMES "Malware name lists" "Download the public lists that explain malware names now?
+MISP Galaxy (Malpedia, Botnet and Tool clusters), MITRE ATT&CK (malware and tools, techniques) and
+MITRE CTID's KEV to ATT&CK mappings, from raw.githubusercontent.com and api.github.com. The largest file,
+ATT&CK Enterprise, is about 55 MB; only small indexes are kept in platform/data/. About a minute.
+Nothing about your reports is sent.
+
+If you choose No:
+  • names that neither the researchers nor Malpedia explain show \"No definition yet\";
+  • reports, advisories and CVE cards show no ATT&CK techniques;
+  • nothing is downloaded, and the weekly refresh is not scheduled.
+You can do it later: platform/manage/fetch_offline_names.py --force --schedule" yes
+  OFFLINE_NAMES="$REPLY"
   [ "$MONGO_MODE" = local ] && READONLY=yes   # (remote: asked with the MongoDB login above)
   ask_input SERVICE_NAME "Service name" "Name of the systemd service:" looking-glass v_user; SERVICE_NAME="$REPLY"
 fi
@@ -1699,7 +1752,7 @@ env_lists() {
               "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"
               "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT" "MONGO_DB=$MONGO_DB" "COUNTRY=$COUNTRY" "ACCESS_MODE=$ACCESS_MODE" "VIEWER_NETWORKS=$VIEWER_NETWORKS"
               "ALLOWED_HOSTS=$ALLOWED_HOSTS" "TRUST_PROXY=$TRUST_PROXY" "ALLOW_INSECURE_REMOTE_LOGIN=$INSECURE"
-              "REGISTRATION=$REGISTRATION" "LG_PORT=$LG_PORT")
+              "REGISTRATION=$REGISTRATION" "LG_PORT=$LG_PORT" "OPS_START=${OPS_START:-}")
     PF_SECRET=("MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD" "MAPBOX_TOKEN=$MAPBOX_TOKEN" "MALPEDIA_TOKEN=$MALPEDIA_TOKEN" "NVD_API_KEY=${NVD_API_KEY:-}")
   fi
   return 0
@@ -1731,7 +1784,7 @@ Mailbox:          $MAIL_DESC
 Fetching:         $SCHED_DESC, each run looks back $EMAIL_DAYS day(s) · first run: $([ "$RUN_PIPELINE_NOW" = yes ] && echo "now, $FIRST_DAYS days" || echo later)
 Sender check:     DKIM signature of every report checked; $([ "${MAIL_AUTH:-log}" = enforce ] && echo "reports that do not pass are HELD BACK" || echo "recorded only, nothing held back")"; fi
 if [ $WANT_PF = 1 ]; then S+="
-Country:          $COUNTRY · map token $([ -n "$MAPBOX_TOKEN" ] && echo given || echo 'NOT given (add later)') · Malpedia token $([ -n "$MALPEDIA_TOKEN" ] && echo given || echo 'not given (add later)')
+Country:          $COUNTRY · start of work: $([ -n "${OPS_START:-}" ] && echo "$OPS_START (the day ready an hour before)" || echo "off (replay starts when the reports arrive)") · map token $([ -n "$MAPBOX_TOKEN" ] && echo given || echo 'NOT given (add later)') · Malpedia token $([ -n "$MALPEDIA_TOKEN" ] && echo given || echo 'not given (add later)')
 Access:           $ACCESS_MODE$([ -n "$VIEWER_NETWORKS" ] && echo " ($VIEWER_NETWORKS)") · HTTPS: $HTTPS$([ -n "$TLS_DOMAIN" ] && echo " ($TLS_DOMAIN, certificate checked)")$([ -n "${PUBLIC_PORT:-}" ] && echo " · Caddy in front on port $PUBLIC_PORT, Looking Glass on 127.0.0.1:$LG_PORT" || echo " · port $LG_PORT") · service $SERVICE_NAME
 Accounts:         sign-up on the sign-in page: $([ "$REGISTRATION" = 1 ] && echo on || echo off) · MFA for everyone
 Database account: $([ "$READONLY" = yes ] && echo "a read-only account for the platform$([ $WANT_DB = 1 ] && echo ", and the pipeline's own (its database only)")" || echo "'$MONGO_ADMIN_USER' used as it is")"; fi
@@ -1848,7 +1901,9 @@ if [ $WANT_PF = 1 ]; then
   gauge 60 "Setting up the platform's Python environment and packages..."
   # --no-sources: the name sources are downloaded below as a step of their own, which never stops the installation
   # Looking Glass never listens on the network itself: locally it serves this computer, otherwise Caddy is in front
-  iargs=(--port "$LG_PORT" --name "$SERVICE_NAME" --no-sources)
+  # --no-unit-step: this installer installs the service and each timer itself below (one step each, with its own
+  # warning), so deploy/install.sh leaves its unit step out (it would ask for sudo with no terminal here)
+  iargs=(--port "$LG_PORT" --name "$SERVICE_NAME" --no-sources --no-unit-step)
   # a MONGO_TLS_CA_FILE that holds a private key: the units bind a certificates-only copy over it (written as root,
   # deploy/service_unit.py ca-copy), so the key never reaches a service; the checks say how to split the file
   if [ -n "${MONGO_TLS_CA_FILE:-}" ] && grep -qE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY' "$MONGO_TLS_CA_FILE" 2>/dev/null; then
@@ -1858,13 +1913,23 @@ if [ $WANT_PF = 1 ]; then
   run "platform install (deploy/install.sh)" bash -c 'cd "$1" && shift && deploy/install.sh "$@"' _ "$PF_DIR" "${iargs[@]}"
   # MISP Galaxy and MITRE ATT&CK (public files from GitHub): what explains malware names Malpedia and the researchers do
   # not, and the ATT&CK techniques of reports, advisories and CVEs. Refreshed weekly by cron (deploy/install.sh step 5).
-  gauge 66 "Downloading MISP Galaxy and MITRE ATT&CK (public lists that explain malware names; about a minute)..."
   SOURCES_WARN=""
-  if bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --by installer' _ "$PF_DIR"; then
-    log "name sources downloaded"
-  else
-    SOURCES_WARN="MISP Galaxy / MITRE ATT&CK not (all) downloaded (no internet?): the weekly refresh tries again, or run platform/manage/fetch_offline_names.py."
+  if [ "${OFFLINE_NAMES:-yes}" = no ]; then
+    # skipped: nothing downloaded, and the weekly refresh deploy/install.sh scheduled is taken out again
+    bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
+    SOURCES_WARN="Malware name lists skipped: to add them later, run platform/manage/fetch_offline_names.py --force --schedule (docs/INSTALLATION.md, Malware name lists)."
     log "$SOURCES_WARN"
+  else
+    gauge 66 "Downloading MISP Galaxy, MITRE ATT&CK and the KEV to ATT&CK mappings (public lists that explain malware names; about a minute)..."
+    # its exit code says how it went (0 all, 3 some, 1 none: manage/fetch_offline_names.py); its last line names them
+    src_rc=0; bg_wait bash -c 'cd "$1" && manage/fetch_offline_names.py --by installer' _ "$PF_DIR" || src_rc=$?
+    src_last="$(grep -E '^(DOWNLOADED|PARTLY DOWNLOADED|NOT DOWNLOADED):' "$LOG" | tail -n1)"
+    case "$src_rc" in
+      0) log "name sources: ${src_last:-downloaded}" ;;
+      3) SOURCES_WARN="Malware name lists only partly downloaded (${src_last#PARTLY DOWNLOADED: }). The weekly refresh tries again, or run platform/manage/fetch_offline_names.py --force." ;;
+      *) SOURCES_WARN="Malware name lists NOT downloaded (no internet?). The weekly refresh tries again, or run platform/manage/fetch_offline_names.py --force." ;;
+    esac
+    [ -n "$SOURCES_WARN" ] && log "$SOURCES_WARN"
   fi
   if [ "$KEEP_PF_ENV" = no ] && [ "$READONLY" = yes ]; then
     gauge 70 "Creating a read-only database account for the platform..."
@@ -1953,6 +2018,12 @@ if [ $WANT_PF = 1 ]; then
   if ! bg_wait sudo bash "$PF_DIR/deploy/unusual_timer.sh" install; then
     PF_WARN="${PF_WARN:+$PF_WARN }Unusual activity is not counted yet: run sudo platform/deploy/unusual_timer.sh install."
   fi
+  # organisational patterns (hostpat_worker.py; P2): its own timer, once a day; the platform's read-only account
+  gauge 81 "Setting up organisational patterns (a daily read of the report days)..."
+  log "\$ organisational patterns timer (deploy/hostpat_timer.sh install)"
+  if ! bg_wait sudo bash "$PF_DIR/deploy/hostpat_timer.sh" install; then
+    PF_WARN="${PF_WARN:+$PF_WARN }Organisational patterns are not read yet: run sudo platform/deploy/hostpat_timer.sh install."
+  fi
   # Settings -> Update's helper (deploy/update_run.py as this installation's user, started when Settings asks)
   log "\$ update helper (deploy/update_helper.sh install)"
   if ! bg_wait sudo bash "$PF_DIR/deploy/update_helper.sh" install; then
@@ -2008,7 +2079,7 @@ if [ "$RUN_CHECKS" = yes ]; then
       RESULTS+=("NOT RUN  release signature: this folder is not a git checkout; check the release file as docs/INSTALLATION.md, \"Checking a release's signature\", says")
     fi
     # the code check (code_integrity.py) is the service's own: a few minutes after each start, then every day
-    RESULTS+=("LATER  code check: the service runs it a few minutes after it starts, then every day; its result is in Settings -> Code check and the bell")
+    RESULTS+=("LATER  code check: the service runs it a few minutes after it starts, then every day; its result is in Security -> Code check and the bell")
   fi
 fi
 gauge 100 "Done."

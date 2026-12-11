@@ -12,7 +12,8 @@ works while every place the service writes is inside data/. This check, without 
      after an update (deploy/update_libraries.sh), against a temporary folder, never /etc;
   3. every write in the code the service runs (app.py, gunicorn.conf.py, every platform module they import, and the
      script the service starts) is in the list below, each with where it writes. A new write fails here until someone
-     has made sure it goes to data/ (or a temporary file) and added it to the list;
+     has made sure it goes to data/ (or a temporary file) and added it to the list; the audit log's read paths (verify,
+     read_locked, the continuity check) have no write at all;
   4. nothing the service runs writes beside its own code (a path built from the code folder that does not go into
      data/), and nothing loads code from a file it could write (pickle, marshal, shelve, exec, eval).
 
@@ -87,7 +88,7 @@ INVENTORY = {
     "audit_chain.py::Chain.record_retention_setting": (1, "data: data/audit.log.lock"),
     "audit_chain.py::Chain.rotate": (1, "data: data/audit_archive/"),
     "audit_chain.py::Chain.seal": (2, "data: data/audit.log.lock and the seal beside it"),
-    "audit_chain.py::Chain.verify": (1, "data: data/audit.log.lock"),
+    # Chain.verify writes nothing since 2026-12-10 (the lock opened read-only and held shared): see READ_ONLY below
     "audit_checkpoint.py::Signer.ensure_key": (5, "data: data/audit_signing/ (ssh-keygen writes the key there)"),
     "audit_checkpoint.py::Signer.make": (4, "data: data/audit_checkpoints/"),
     "audit_checkpoint.py::Signer.sign": (3, "data: the .sig beside the checkpoint in data/audit_checkpoints/"),
@@ -101,8 +102,9 @@ INVENTORY = {
     "audit_key_place.py::move": (4, "cli: /etc/looking-glass-audit, and the key's removal from data/audit_signing/, as root in the install step"),
     "audit_portal.py::install.ntp_synchronised": (1, "runs: timedatectl show, read only"),
     "audit_proof.py::build": (3, "tmp: a private temporary folder, then the ZIP in memory"),
-    "audit_proof.py::install.api_audit_continuity": (1, "data: data/audit.log.lock"),
-    "audit_proof.py::snapshot": (6, "tmp: into the temporary folder build() made"),
+    # install.api_audit_continuity writes nothing since 2026-12-10 (read_locked): see READ_ONLY below
+    "audit_proof.py::_copy_log": (5, "tmp: into the temporary folder build() made"),
+    "audit_proof.py::snapshot.copy": (1, "tmp: empties the temporary copy build() made before a second try"),
     "audit_verifier.py::signature": (3, "tmp: the allowed-signers file; ssh-keygen -Y verify only reads"),
     "auth.py::Audit._clear_gap": (1, "data: data/audit_write_failed.json"),
     "auth.py::Audit._write_gap": (2, "data: data/audit_write_failed.json"),
@@ -120,6 +122,13 @@ INVENTORY = {
     # the approved-features release (2026-11-24): connector targets, their encrypted keys, passkeys
     "connectors.py::Targets.save": (2, "data: data/connectors.json"),
     "connectors.py::Vault._save": (2, "data: data/connector_keys.enc"),
+    # the connectors' sender runs as its own process (its timer, deploy/looking-glass-connectors.*); the service
+    # imports the module only for day_signature (schedule.py sig_of), a read (count_documents), so these never run
+    # in the service (fix round 21, 2026-12-11; read: module level holds constants only)
+    "connectors_worker.py::State.save": (2, "cli: data/connectors_state.json, in the sender's own process only"),
+    "connectors_worker.py::keep_sent": (3, "cli: data/connectors_sent/<target>/<day>.json.gz, in the sender's own process only"),
+    "connectors_worker.py::revoke": (1, "cli: removes data/connectors_sent/<target>/<day>.json.gz, in the sender's own process only"),
+    "connectors_worker.py::run.write_log": (1, "cli: data/connectors_log.jsonl, in the sender's own process only"),
     "passkeys.py::Store._save": (2, "data: data/passkeys.json"),
     "unusual.py::Decisions.save": (3, "data: data/unusual/decisions.json"),
     "code_integrity.py::_write_json": (3, "data: data/code_integrity.json, data/code_approved.json"),
@@ -150,12 +159,15 @@ INVENTORY = {
     "invites.py::Invites._save": (3, "data: data/invites.json"),
     "library_supply.py::audit_new": (3, "data: data/suspected_packages_audited.json"),
     "malpedia.py::Malpedia._get": (2, "data: data/malpedia_cache.json"),
-    "manage/fetch_offline_names.py::download": (2, "data: LG_OFFLINE_NAMES_DIR, which name_sources.py sets to data/"),
+    "manage/fetch_offline_names.py::_fetch": (2, "data: LG_OFFLINE_NAMES_DIR, which name_sources.py sets to data/ "
+                                               "(a .lg-dl- temp file per download, removed after; 2026-12-08)"),
     "manage/fetch_offline_names.py::fetch_attack": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::fetch_kev": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::log": (2, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::main": (1, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "manage/fetch_offline_names.py::save": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
+    "manage/fetch_offline_names.py::save_state": (3, "data: LG_OFFLINE_NAMES_DIR (data/names_sources_state.json, 0640, "
+                                                  "and its per-process temp file; 2026-12-08)"),
     "manage/fetch_offline_names.py::schedule": (2, "cli: crontab, only with --schedule, which the service never passes"),
     "manage/fetch_offline_names.py::write_status": (3, "data: LG_OFFLINE_NAMES_DIR (data/)"),
     "management.py::register._base_save": (2, "data: data/mgmt_baseline.json"),
@@ -194,6 +206,7 @@ INVENTORY = {
     "report_map.py::_write": (3, "data: data/report_map*.json and data/shadowserver_reports.json"),
     "response_cache.py::save_ttl": (2, "data: data/performance.json"),
     "schedule.py::ReplaySchedule._save": (2, "data: data/schedule.json"),
+    "schedule.py::ntp_synced": (1, "runs: timedatectl show -p NTPSynchronized, read only, 3-second limit"),
     "security.py::_own_names": (1, "runs: hostname -I, read only"),
     "seen_index.py::SeenIndex._save": (2, "data: data/seen_names.json"),
     "seen_index.py::SeenIndex.backfill": (1, "data: the lock beside data/seen_names.json (held with flock, never removed)"),
@@ -204,13 +217,16 @@ INVENTORY = {
     "svc_patterns.py::Patterns.add_rule": (2, "data: data/ (the local rules file)"),
     "svc_patterns.py::Patterns.reset": (2, "data: data/pattern_fields_local.json"),
     "svc_patterns.py::Patterns.save": (2, "data: data/pattern_fields_local.json"),
+    "signin_name.py::SigninName.save": (3, "data: data/signin_name.json (the sign-in page name, owner-only) and its "
+                                         "per-process temp file (2026-12-08)"),
     "signin_check.py::_write": (3, "data: data/signin_check.json (the administrators' sign-in check, owner-only)"),
     "person_code.py::_key": (4, "data: data/person_code.key (the per-account codes' key, made once, owner-only)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::_installed_tag": (1, "runs: git describe --tags --exact-match HEAD, read only"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
-    "signup_conflicts.py::record": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
-                                       "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov)"),
+    "signup_conflicts.py::_rewrite": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
+                                         "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov); "
+                                         "record(), drop_old() and drop_daily() write through it (row 6, 2026-12-09)"),
     "system_alerts.py::Alerts.clear": (2, "data: data/system_alerts_seen.json"),
     "system_alerts.py::note_start": (2, "data: data/restarts.jsonl"),
     "system_alerts.py::note_passkey_change": (3, "data: data/passkey_events.json (stepup.py passes the passkey store's own folder, data/)"),
@@ -508,6 +524,51 @@ ok("every write is in the list with where it goes (a new one: make sure it write
    not new, "; ".join(new[:8]) + (f" (+{len(new) - 8} more)" if len(new) > 8 else ""))
 gone = sorted(set(INVENTORY) - set(found))
 ok("every entry in the list still exists (no stale entries)", not gone, ", ".join(gone[:8]))
+
+# the audit log's read paths write nothing (2026-12-10): the log's lock is opened read-only and held shared, so a read
+# never creates or writes it. Each must still be defined (a rename cannot pass unseen) and have no write, nested parts
+# and lambdas included.
+READ_ONLY = {
+    "audit_chain.py": ("Chain.verify", "Chain._read_under_shared_lock"),
+    "audit_proof.py": ("read_locked", "install.api_audit_continuity"),
+}
+
+
+def _defined(text):
+    names = set()
+
+    def walk(node, stack):
+        for c in ast.iter_child_nodes(node):
+            if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(".".join(stack + [c.name]))
+                walk(c, stack + [c.name])
+            else:
+                walk(c, stack)
+    walk(ast.parse(text), [])
+    return names
+
+
+def read_path_writes(rel, text):
+    """[missing function or write] in REL's read paths (TEXT: the file's source)."""
+    sites = writes_in(rel, text)[0]
+    have = _defined(text)
+    bad = [f"{rel}::{q} is not defined" for q in READ_ONLY[rel] if q not in have]
+    bad += [f"{rel}::{q}:{line} {kind} {path}" for q, line, kind, path in sites
+            if any(q == r or q.startswith(r + ".") for r in READ_ONLY[rel])]
+    return bad
+
+
+_ro_bad = [b for rel in READ_ONLY for b in read_path_writes(rel, open(os.path.join(ROOT, rel), encoding="utf-8").read())]
+ok("the audit log's read paths write nothing (verify, read_locked, the continuity check: the lock read-only, shared)",
+   not _ro_bad and all(rel in files for rel in READ_ONLY), "; ".join(_ro_bad[:8]))
+# the row above, on a copy of audit_chain.py whose shared-lock read opens the lock for writing again: must be caught
+_ac = open(os.path.join(ROOT, "audit_chain.py"), encoding="utf-8").read()
+_planted = _ac.replace('os.open(self.path + ".lock", os.O_RDONLY | os.O_NOFOLLOW)',
+                       'os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)', 1)
+_renamed = _ac.replace("def _read_under_shared_lock(", "def _read_under_lock(", 1)
+ok("that row catches a read path opening the lock for writing, and a read path renamed away",
+   _planted != _ac and any("_read_under_shared_lock" in b and "os.open" in b for b in read_path_writes("audit_chain.py", _planted))
+   and _renamed != _ac and any("is not defined" in b for b in read_path_writes("audit_chain.py", _renamed)))
 KINDS = ("data", "tmp", "copy", "runs", "memory", "cli", "none", "refused")
 where_bad = sorted(k for k, (n, w) in INVENTORY.items() if w.split(":")[0] not in KINDS)
 ok(f"every entry says where it writes: {', '.join(KINDS)}", not where_bad, ", ".join(where_bad[:8]))

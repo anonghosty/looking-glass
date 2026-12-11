@@ -14,7 +14,7 @@ Built in Africa for national and sector CSIRTs in every country: choose the cont
 own regions map, your
 constituency's networks only if you wish, masked views for partners and public screens, and sign-in with MFA.
 
-**Documentation:** [looking-glass-gh.readthedocs.io](https://looking-glass-gh.readthedocs.io/), every guide in one
+**Documentation:** [docs.p-l-g.org](https://docs.p-l-g.org/), every guide in one
 searchable site, with the films.
 
 ## Quick start

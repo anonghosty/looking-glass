@@ -74,6 +74,12 @@ def opened(lst):
     return sorted(r for r in RULES if match(sample(r), lst))
 
 
+# lgolink3 (hostpat_more.py): a finding's pattern code and its counts panel, under /api/findings/ (open to every list
+# that opens the findings); each route answers the team only (me() and team(), else 403; hostpat_more.py:723-724,
+# :739-740 as of lgolink3d),
+# counts and codes only.
+# Reviewed into the sets by suitefix2 (2026-12-10): the routes landed without this list being updated.
+FINDING_PATTERN = ["/api/findings/<fid>/pattern", "/api/findings/patterns"]
 EXPECTED = {
     "PUBLIC_PATHS": ["/forgot", "/healthz", "/login", "/login/passkey-options", "/logout", "/register"],
     "OWN_PATHS": ["/account", "/api/dbsc/refresh", "/api/dbsc/start", "/api/me", "/api/passkeys", "/api/passkeys/<pid>/remove",
@@ -85,7 +91,8 @@ EXPECTED = {
     "AUDIT_PATHS": ["/api/admin/audit", "/api/admin/sessions", "/api/admin/sessions/<sid>/end", "/api/audit/access",
                     "/api/audit/connectors", "/api/audit/continuity", "/api/audit/events", "/api/audit/export.csv",
                     "/api/audit/overview", "/api/audit/proof.zip", "/api/audit/report.pdf", "/api/audit/sender",
-                    "/api/audit/sender/quarantine.csv", "/api/audit/sender/quarantine.pdf", "/api/audit/trace",
+                    "/api/audit/sender/quarantine.csv", "/api/audit/sender/quarantine.pdf", "/api/audit/signup-conflicts",
+                    "/api/audit/trace",
                     "/api/audit/verify", "/api/copy/record", "/api/notifications", "/api/notifications/clear", "/audit",
                     "/overview", "/welcome"],
     "ADVISORY_PATHS": ["/advisory", "/advisory/<fid>", "/advisory/<fid>/file/<ref>/<n>", "/advisory/<fid>/preview",
@@ -97,7 +104,7 @@ EXPECTED = {
                        "/api/findings/<fid>/reply", "/api/findings/<fid>/review-decision", "/api/findings/<fid>/status",
                        "/api/findings/people", "/api/findings/stamp", "/api/findings/watch", "/api/notifications",
                        "/api/notifications/clear", "/api/organisation", "/findings", "/organisation/logo", "/overview",
-                       "/welcome"],
+                       "/welcome"] + FINDING_PATTERN,
     "DEFINITIONS_PATHS": ["/api/attack", "/api/attack/ctid-trust", "/api/attack/mapping", "/api/attack/mapping/bulk",
                           "/api/attack/search", "/api/attack/shortlist", "/api/attack/technique/<tid>", "/api/beacon/code",
                           "/api/beacon/finding", "/api/beacon/finding/<fid>", "/api/combo-codes/<code>", "/api/combo-codes/new",
@@ -106,14 +113,33 @@ EXPECTED = {
                           "/api/findings/people", "/api/findings/stamp", "/api/findings/watch", "/api/intel",
                           "/api/intel/acode/<code>", "/api/intel/acode/<code>/devices", "/api/intel/acode/<code>/issue",
                           "/api/intel/leads", "/api/intel/match", "/api/intel/summary", "/api/kb/check", "/api/kb/entry",
+                          # organisational patterns (hostpat.py): researchers get counts only, at the floor of 5
+                          "/api/intel/patterns", "/api/intel/patterns/<pid>",
+                          # lgolink3 (the Architect confirmed, 2026-12-10), each with its own role check in the route:
+                          # analysts only: hosts, pair hosts (hostpat_more.py:304-305, :410-411); analysts or
+                          # researchers: asks, counts (hostpat_more.py:660-661, :676-677), across, intel
+                          # (hostpat_intel.py:460-465, :507-510); line numbers as of lgolink3d
+                          "/api/intel/patterns/<pid>/across", "/api/intel/patterns/<pid>/intel",
+                          "/api/intel/patterns/asks", "/api/intel/patterns/counts",
+                          "/api/intel/patterns/<pid>/hosts", "/api/intel/pattern-pairs/hosts",
+                          # lgolink3d's tables and lists (hostpat_table.py): every one calls guard() first, the unmasked
+                          # permission only, refused in the demo (hostpat_table.py:395-400)
+                          "/api/intel/patterns/<code>/table", "/api/intel/pattern-pairs/table",
+                          # a Known pattern opened by a researcher: counts at the floor, never an address (hostpat_more.py
+                          # api_pair_counts; read by the Architect 2026-12-11)
+                          "/api/intel/pattern-pairs/counts",
+                          "/api/intel/pattern-lists/<tab>", "/api/intel/pattern-lists/counts",
+                          "/api/intel/pattern-lists/<tab>/report", "/api/intel/patterns/<code>/table/report",
+                          "/api/intel/pattern-pairs/table/report",
                           "/api/kb/malpedia-search", "/api/kb/product-rules", "/api/kb/service", "/api/kb/service/fields",
                           "/api/kb/service/intel", "/api/kb/services", "/api/kb/severity-map", "/api/kb/severity-map/rate",
                           "/api/kb/unresolved", "/api/lookups", "/api/lookups/<jid>", "/api/lookups/<jid>/stop",
                           "/api/name-sources", "/api/name-sources/refresh", "/api/networks", "/api/networks/entry",
                           "/api/networks/lookup", "/api/networks/types", "/api/notes", "/api/notes/delete",
                           "/api/notifications", "/api/notifications/clear", "/api/overview/spikes", "/definitions",
-                          "/findings", "/intel/<code>", "/overview", "/welcome"],
+                          "/findings", "/intel/<code>", "/overview", "/welcome"] + FINDING_PATTERN,
     "MANAGEMENT_PATHS": ["/api/attack/technique/<tid>", "/api/beacon/finding/<fid>", "/api/combo-codes/<code>",
+                         "/api/day/updates",   # the Executive's late-report notices (names and times; the Architect's PASS 2026-12-11)
                          "/api/combo-codes/new", "/api/copy/record", "/api/findings", "/api/findings/<fid>/again",
                          "/api/findings/<fid>/decision", "/api/findings/<fid>/reply", "/api/findings/<fid>/review-decision",
                          "/api/findings/<fid>/status", "/api/findings/people", "/api/findings/stamp", "/api/findings/watch",
@@ -123,7 +149,7 @@ EXPECTED = {
                          "/api/mgmt/quarterly/<quarter>/<kind>", "/api/mgmt/report", "/api/mgmt/unusual-week",
                          "/api/notifications", "/api/notifications/clear", "/api/overview/spikes", "/api/review/<fid>",
                          "/findings", "/intel/<code>", "/management", "/overview", "/review/<fid>", "/review/<fid>/report",
-                         "/welcome"],
+                         "/welcome"] + FINDING_PATTERN,
 }
 for name in LISTS:
     got = opened(getattr(auth, name))

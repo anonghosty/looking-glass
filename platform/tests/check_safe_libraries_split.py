@@ -48,6 +48,8 @@ def fake_run(cmd, *a, **k):
     if cmd[1:3] == ["-m", "venv"]:
         os.makedirs(os.path.join(cmd[3], "bin"), exist_ok=True)
         open(os.path.join(cmd[3], "bin", "python"), "w").write("new env\n")
+        # as python -m venv makes it: install() writes lg_no_pycache.pth into its site-packages (safe_libraries.py:985)
+        os.makedirs(os.path.join(cmd[3], "lib", "python3.12", "site-packages"), exist_ok=True)
     return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 SL.subprocess.run = fake_run
 

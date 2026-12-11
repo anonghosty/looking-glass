@@ -39,7 +39,7 @@ OpenCTI the address has no score.
   ```bash
   deploy/connectors_timer.sh install    # once (sudo)
   deploy/connectors_timer.sh status     # whether it runs, and when next
-  deploy/connectors_timer.sh run        # send now, for a first look
+  deploy/connectors_timer.sh run        # send now, for a first look (through its service; asks for sudo)
   ```
 
   Settings → Connectors says when the sender is not installed.

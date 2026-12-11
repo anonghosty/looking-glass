@@ -50,6 +50,8 @@ ok("marked as Looking Glass's own (a Caddyfile someone else wrote is never repla
 ok("no admin endpoint, no automatic certificates (nothing fetched from outside)", re.search(r"^\s*admin off$", conf, re.M)
    and re.search(r"^\s*auto_https off$", conf, re.M))
 ok("no OCSP stapling (Caddy never calls the certificate authority)", re.search(r"^\s*ocsp_stapling off$", conf, re.M))
+ok("http:// on the https port is redirected to https:// (http_redirect before tls, 2026-12-11)",
+   re.search(r"listener_wrappers \{\s*http_redirect\s*tls\s*\}", conf) is not None)
 ok("slow connections: headers within 10 s, body within 30 s, idle 2 min", "read_header 10s" in conf and "read_body 30s" in conf
    and "idle 2m" in conf)
 ok("HTTP/1.1 and HTTP/2 over TCP only (no HTTP/3 over UDP)", re.search(r"^\s*protocols h1 h2$", conf, re.M))
@@ -335,8 +337,19 @@ print("The installer, renewals and the uninstaller")
 inst = find("tools/release_root/install.sh", "install.sh", "../install.sh")
 ok("a bought certificate puts Caddy in front on the public port", 'PUBLIC_PORT="$LG_PORT"; TRUST_PROXY=1' in inst
    and 'caddy_front.sh" "${cfargs[@]}"' in inst)
-ok("…Looking Glass itself never on the network (no --network for any choice: Caddy is in front)",
-   'iargs+=(--network)' not in inst and 'iargs=(--port "$LG_PORT" --name "$SERVICE_NAME" --no-sources)' in inst)
+def never_network(text):
+    """The platform install's arguments (iargs=( ... ) for deploy/install.sh) give the port, the name and --no-sources,
+    and no line adds --network (suitefix 2026-12-10: the rule, not one exact line, so a further flag such as
+    --no-unit-step, added by hostpat_c, does not fail it; a --network anywhere in iargs still does)."""
+    lines = [ln for ln in text.splitlines() if re.match(r'\s*iargs(\+)?=\(', ln)]
+    plat = [ln for ln in lines if re.match(r'\s*iargs=\(--port "\$LG_PORT" --name "\$SERVICE_NAME" --no-sources[ )]', ln)]
+    return len(plat) == 1 and not any(re.search(r'(^|[\s(])--network([\s)]|$)', ln) for ln in lines)
+
+
+ok("…Looking Glass itself never on the network (no --network for any choice: Caddy is in front)", never_network(inst))
+_plant = inst.replace('--name "$SERVICE_NAME" --no-sources', '--name "$SERVICE_NAME" --no-sources --network', 1)
+ok("…the rule fails a planted --network in the platform's arguments, and an iargs+=(--network) line",
+   _plant != inst and not never_network(_plant) and not never_network(inst + '\n  iargs+=(--network)\n'))
 ok("an internal installation puts Caddy in front too, with its own certificate (--internal)",
    '[ "$HTTPS" = domain ] || [ "$HTTPS" = selfsigned ]; then' in inst and '--internal --public-port "$PUBLIC_PORT"' in inst)
 priv = inst.split('elif [ "$ACCESS_MODE" != local ]; then', 1)[1].split("HTTPS=\"$REPLY\"", 1)[0] if 'elif [ "$ACCESS_MODE" != local ]; then' in inst else ""

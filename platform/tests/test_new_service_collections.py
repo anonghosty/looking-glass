@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """New publicly accessible / vulnerable services report types: detection, field check and what gets announced.
-Uses a throwaway database (lg_svctest_<pid>) on the same MongoDB server and drops it afterwards; the real database
-is only read (to copy sample rows).
+Uses a throwaway database (lg_svctest_<pid>, or the one-run account's own name: tests/_throwaway_account.py) on the
+same MongoDB server and drops it afterwards. No other database is read: the sample rows are made up, documentation
+addresses only (PLANTED-ACCT A(b), the lead 2026-12-10).
 
 Usage: .venv/bin/python tests/test_new_service_collections.py
 """
@@ -20,13 +21,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _throwaway_mongo  # noqa: E402
 import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
 _DB = db_target.mongo()
-client = _throwaway_mongo.client(*_DB)
+name = _throwaway_mongo.db_name("lg_svctest_", os.getpid())
+client = _throwaway_mongo.client(*_DB, name=name)
 if client is None:
     print("SKIPPED: needs a MongoDB account that may create databases. The platform's and the pipeline's are limited, "
           "as they should be, and the administrator account is root-only: run tests/run_admin_db_tests.sh (asks for sudo once).")
     sys.exit(77)
-real = client[os.environ.get("MONGO_DB", "shadowserver")]
-name = f"lg_svctest_{os.getpid()}"
 test = client[name]
 fails = 0
 
@@ -38,10 +38,8 @@ def ok(label, cond, info=""):
 
 
 try:
-    sample = [{k: v for k, v in d.items() if k != "_id"} for d in real["scan_ssh"].find().limit(3)]
-    if not sample:            # an empty database (the GitHub checks): made-up rows, documentation addresses only
-        import datetime
-        sample = [{"extracted_date": datetime.datetime(2026, 1, 1, 9, i), "filename": "2026-01-01-scan_ssh-example.csv",
+    import datetime           # made-up rows, documentation addresses only (no other database is read)
+    sample = [{"extracted_date": datetime.datetime(2026, 1, 1, 9, i), "filename": "2026-01-01-scan_ssh-example.csv",
                    "ip": f"203.0.113.{30 + i}", "geo": "GH", "city": "ACCRA", "region": "GREATER ACCRA", "asn": 64501,
                    "port": 22, "severity": "medium", "tag": "ssh"} for i in range(3)]
     test["scan_ssh"].insert_many([dict(d) for d in sample]); test["scan_ssh"].create_index("filename")

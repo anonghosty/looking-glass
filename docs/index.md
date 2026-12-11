@@ -39,6 +39,8 @@ the few devices that matter, and reports you can send. One modest server and a g
 
 <p class="lg-badges"><a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices"></a></p>
 
+<p align="center"><a href="https://phosvista.org"><img src="assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
+
 </div>
 
 <div class="lg-hero-film" markdown>

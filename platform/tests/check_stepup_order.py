@@ -61,6 +61,8 @@ EXEMPT = {
     "POST /api/admin/code-check/quarantine-all": "own password every time (all added files at once, 2026-12-02)",
     "POST /api/admin/code-check/run": "the daily code check, now: reads and records, changes no code (2026-12-02)",
     "POST /api/admin/code-check/approve-all": "own password every time (all changed files at once, 2026-12-02)",
+    "POST /api/admin/code-check/undo-quarantine": "own password every time (\"not ours\" taken back, 2026-12-08)",
+    "POST /api/admin/code-check/mark-compiled": "own password every time (all compiled files marked at once, 2026-12-08)",
     "POST /api/pipeline/unlock": "own password every time; the Workers changes after it are step-up rules",
     # change no setting and no data
     "POST /api/admin/monitor/cache": "empties the response cache, which fills again from the data",

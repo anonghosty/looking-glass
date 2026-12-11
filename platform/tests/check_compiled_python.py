@@ -393,14 +393,15 @@ try:
            fs.get("pymongo/__init__.py", {}).get("high") and fs.get(f"__pycache__/shadowserver_pipeline.{TAG}.pyc", {}).get("high")
            and not any(k.startswith("attachments_backup") for k in fs), sorted(fs))
 
-    print("\nK. The public front door says only that Looking Glass is not running")
+    print("\nK. The public front door says only that the service is not available")
     cf = open(os.path.join(PLAT, "deploy", "caddy_front.sh"), encoding="utf-8").read()
     m = re.search(r'respond @down "([^"]*)" 503', cf)
     door = m.group(1) if m else ""
     ok("Caddy's answer when Looking Glass is down (502/503/504) is the one generic line", door ==
-       "Looking Glass is not running; the administrator has been told." and "@down expression" in cf, door)
-    ok("...it holds no path, file name, version, unit name or command",
-       door and not re.search(r"[/\\]|\.(py|sh|json|service)\b|\bv?\d+\.\d+|looking-glass|journalctl|systemctl|code", door),
+       "This service is not available just now; the administrator has been told." and "@down expression" in cf, door)
+    ok("...it holds no product name, path, file name, version, unit name or command",
+       door and not re.search(r"[/\\]|\.(py|sh|json|service)\b|\bv?\d+\.\d+|looking.glass|caddy|journalctl|systemctl|code",
+                              door, re.I),
        door)
 
     print("\nL. A refused start reaches the administrators' bell once the service runs again")

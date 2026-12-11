@@ -143,7 +143,11 @@ and running `deploy/reload.sh`.
 
 Normally done on the **Admin** page ([USER_GUIDE.md](USER_GUIDE.md)): approve people who signed up (the bell tells
 every administrator), or invite someone with **Users → Add a person** (a one-time sign-up link, 72 hours,
-`INVITE_HOURS`). On the command line, for recovery:
+`INVITE_HOURS`). **Disable** stops an account signing in and keeps everything it made; **Enable** gives it back the
+status it had. Deleting an account (the Admin page or `manage_users.py remove`) keeps its e-mail address only as a
+keyed hash for `DELETED_EMAIL_KEEP_MONTHS` months (default 24, in `.env`), so a sign-up with it makes no account;
+expired hashes are removed whenever the account list is written and after each quarterly purge, with an audit entry giving the count. On the
+command line, for recovery:
 
 ```bash
 manage/manage_users.py list                 # accounts, roles, MFA, recovery codes left
@@ -268,7 +272,9 @@ backups are made, and from time to time.
 > server's files: check who has access, the audit log and `deploy/verify_install.py --fetch`. A damaged key (an
 > empty or cut file) is also in the bell; pages that name people do not open until it is removed and Looking Glass
 > is restarted (`deploy/reload.sh`). Whoever can read the key can work out the code of a sign-in name they already
-> know, so it is a secret like `.env`: backups hold it encrypted.
+> know, so it is a secret like `.env`: backups hold it encrypted. The same key makes the hashes of deleted accounts'
+> e-mail addresses (`deleted_emails` in `data/users.json`): with a new key those no longer match, so a deleted
+> person's address can sign up again until it is deleted once more (the check fails open; nothing else breaks).
 
 A restore brings the audit log back as it was when the backup was made: what was written after it is gone (the backup's
 own "Backup checksum signed" entry is written just after the archive, so it is always one of those). Checkpoints and
@@ -376,7 +382,7 @@ To make one now, or to see the public key and its fingerprint:
 Checkpoints need `ssh-keygen` (package `openssh-client`, on Ubuntu servers by default). Without it they are written
 unsigned and the Audit portal says so.
 
-## The code check (Settings → Code check)
+## The code check (Security → Code check)
 
 Every release lists the fingerprint (SHA-256) of every file it ships. Once a day, at 03:45 UTC, and a few minutes after
 each start, Looking Glass compares its code files, and the database pipeline's if it is on the same computer, with that
@@ -388,20 +394,64 @@ The code check covers platform/ and the pipeline; the installer scripts at the t
 compare them with the release before running them again.
 
 Each finding is written to the audit log once, and administrators see one alert in the bell while any finding stands.
-In Settings → Code check, an administrator confirms with their password and chooses, per file:
+In Security → Code check, an administrator confirms with their password and chooses, per file:
 - **This is ours, keep it.** The file and its fingerprint are kept as approved. If it changes again, it is found again.
+  A file marked HIGH (code that Python imports or the web server serves) and a symbolic link cannot be kept: their row
+  shows a plain line instead of this button. A HIGH file you added on purpose goes in `live_edits/ADDED` beside the
+  installation, one `platform/<path>` per line, so the quarantine command never moves it; its row then reads
+  **Listed in ADDED: kept until the next release**, with no button, until a release ships the file. A line that also
+  carries the SHA-256 the file was landed with (see the format below) does more: while the file still has that
+  SHA-256, it leaves the HIGH alert and the main list for the closed section **N files added here for the next release
+  (live_edits/ADDED)**, and the bell keeps one low line for them, **N files landed on this server for the next
+  release**. A listed file without a hash, or one that changed since it landed, stays HIGH in the main list, with
+  **Listed in ADDED, but not as it was landed**. Keeping a file
+  that was marked not ours takes the mark back, so the quarantine command leaves it. A file kept earlier that changed
+  again is listed with **Changed again since it was kept as yours** and leaves the kept list until it is kept again.
 - **Not ours, move to quarantine.** The decision is recorded and the page gives the command to run on the server, as
   the account that owns the installation: `python3 deploy/verify_install.py --quarantine <path>`. The file is moved to
   `backups/quarantine-<time>/`, never deleted. Looking Glass cannot move it itself, because its code is read-only for
-  it.
+  it. On a HIGH row this is the only button, labelled **Not ours: move this imported file out**, and its password
+  window warns first: a HIGH file you added yourself belongs in `live_edits/ADDED`, not in quarantine. A file listed
+  there cannot be marked. Compiled Python has its own line and button, **Move this compiled file out**. A marked file
+  that changes before it is moved loses its mark at the next check, written to the audit log, and is listed again.
+- **Undo: don't move it.** Shown on a row already marked not ours, until the command has run. With your password the
+  mark is taken back and written to the audit log; the file stays where it is and stays on the list, undecided.
+
+A wrong password, or any other refusal, is shown inside the password window, which stays open. What an action did is
+said right under **Last checked**, together with how many more files that check found.
+
+How Looking Glass reads `live_edits/ADDED`: the service sees that one file, read-only, and nothing else of
+`live_edits/` (its service file binds it in: `BindReadOnlyPaths=-<the Looking Glass folder>/live_edits/ADDED`; the
+`-` means no error when the file is not there). Without the file, or when it cannot be read, every row works as before.
+Add lines with `>>` (an editor that writes a new file in its place is seen only after the next restart of Looking Glass).
+On an installation set up before this line was in the template, `python3 deploy/service_unit.py check` reports the
+service file out of date; `python3 deploy/service_unit.py install` writes it, with sudo.
+
+The format of `live_edits/ADDED`, one file per line:
+- `platform/<path>`: listed, kept until the next release, still HIGH;
+- `platform/<path> sha256:<64 hex digits>`: listed with the SHA-256 it was landed with (folded away while unchanged).
+
+The key is the first word of the line, so a path with a space in it cannot be listed; `#` starts a comment, to the end
+of the line. A second word that is not such a hash counts as no hash. The hashes count only when the file belongs to
+the installation's own user and no other account can write it (not group- or other-writable); otherwise every line
+counts as a plain listing. A link, anything but a regular file, a file over the reader's size limit or text that is not
+UTF-8 lists nothing at all. Add lines with `>>`, as above; the file must stay the same file (same inode).
 
 To act on many files at once:
 - **Check now** runs the daily check at once. It changes no code, so it asks for no password.
-- **Not ours: move all N added files to quarantine** marks every file not in the release as not ours, with your
-  password once. Each file is still written to the audit log on its own.
+- **Not ours: move all N added files to quarantine** marks the files not in the release as not ours, with your
+  password once. The confirmation lists each file with its SHA-256. A file Python imports or the web server serves
+  (HIGH, not compiled) and a file listed in `live_edits/ADDED` are never in it: those stay one by one. Each file is
+  still written to the audit log on its own.
 - **Keep all N changed files as ours** keeps every changed release file (not those reported as HIGH), with your
   password once. The confirmation lists each file with its SHA-256; **N files kept as ours** shows the list later. An
   approval ends when the file equals the release again, and all approvals are cleared when a new release is installed.
+- **Mark all N compiled files to move** marks every compiled Python file on the list as not ours, with your password
+  once; each is written to the audit log on its own.
+
+While any file is marked, a box above the list says **N files marked, waiting to be moved.** and gives the command:
+the service cannot move its own code, so run it once on the server, as the installation's user, first with
+`--dry-run` (it says what would move and changes nothing), then without.
 
 The files marked not ours are moved by one command on the server, as the account that owns the installation:
 `python3 deploy/quarantine_run.py`. It moves each file only while its SHA-256 is still the one marked (a file changed
@@ -417,7 +467,7 @@ and makes no outside connection.
 **Compiled Python.** When Looking Glass is started outside its service unit (for example `python app.py` from a
 terminal), Python can write compiled files (`__pycache__/`) beside the code. The code check reports them as HIGH, but
 as one audit entry, **Compiled Python beside the code**, and one bell item, both with the count and the first paths.
-Settings → Code check still lists each file with its SHA-256. Move them aside with the command Settings gives, then
+Security → Code check still lists each file with its SHA-256. Move them aside with the command Settings gives, then
 start Looking Glass through its service.
 
 The daily code check, `deploy/verify_install.py` (with or without `--fetch`) and the update's old-file step check a
@@ -601,6 +651,11 @@ changes only when someone makes the locks again, on purpose, with the one tool f
 6. **Installations then update** with `deploy/update_libraries.sh` (INSTALLATION.md, Updating). The update moves
    files the release no longer ships into a backup folder; see Updating.
 
+**Withdrawing a release.** A release is withdrawn only by the maintainer. Its library bundle is withdrawn with it, the
+same day: the release of the same tag in the library repository, with `looking-glass-libraries-<release>.tar.gz` and
+its `.sha256`, is removed too, so no installer looks for the libraries of a release that no longer exists, and no
+bundle is left without its release.
+
 Never install a library into `.venv` by hand: the next update replaces the environment from the lock anyway, and the
 library would be in no lock. The environments in `.venvs/` (the one in use and the one before) are rebuilt from the locks
 whenever needed and are not backed up.
@@ -666,7 +721,10 @@ know, an administrator links it on the Settings page (Region names, "Match"); th
 MISP Galaxy (Malpedia, Botnet and Tool clusters) and MITRE ATT&CK (malware and tools) explain names that neither the
 researchers nor Malpedia explain, and appear under "Also described by" on every card (see the User Guide, Definitions).
 `manage/fetch_offline_names.py` downloads them (at most once a week; `--force` now, `--status` to see what is installed).
-The installer downloads the first copies (about a minute; an install without internet goes on without them and says so)
+Downloads are conditional: each file's ETag, Last-Modified and SHA-256 from the last saved download are kept in
+`data/names_sources_state.json` and sent back, so a source whose files have not changed is not downloaded again or
+rebuilt; when one file of a source changed, the whole source is downloaded again. The state is written only after a
+source is saved. `--full` ignores it and downloads everything in full. The installer downloads the first copies (about a minute; an install without internet goes on without them and says so)
 and schedules the refresh weekly (`--schedule`: Mondays 04:17 in the user's crontab, tagged `# looking-glass-name-sources`,
 one line per installation folder; the uninstaller removes this folder's line;
 `--unschedule` removes it). A download that is invalid, too small, or under 70% of the copy in use is refused and the old

@@ -1,0 +1,337 @@
+{
+ "about": "tests/check_planted_route_walk.py: the routes KNOWN to fail this release (MASKFIX, the BINNED classes, next release; the user 2026-12-10: 'stop this if we see it for real we address it'), per mode, matched at viewer|method|route|class with that route's spelling labels only (the coordinator 2026-12-10). A row is KNOWN when its viewer|method|route|class is listed for the mode AND its label is one of that route's labels. Any other row fails the run; a listed route with no row fails it too. NOT here: demo on /api/intel/patterns(/<pid>) (fixed in suitefix2; those rows must pass).",
+ "optional_why": "a route under 'optional' is known but may show no row in a run. None now: the researcher e-mail row on /api/kb/service/intel was optional while ties fell in set order; planted7 showed it in all 3 modes, and since sf2rb15 it is off KNOWN altogether (item text masked for researchers: it must pass). The acode route was taken out (2026-12-10): its ranges rows in planted3 came from the walk writing over finding 3 (fixed in sf2rb7, the next free id); since then the researcher is not in that code's channel (acodes.py:851, 404), as intended.",
+ "optional": {
+  "asn-only": [],
+  "country": [],
+  "ranges": []
+ },
+ "routes": {
+  "asn-only": {
+   "demo|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/intel/patterns/<pid>/intel|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/intel/patterns/asks|address": [
+    "IPv6 short 2001:db8:a1::e7",
+    "any other spelling of a planted IPv4",
+    "any other spelling of a planted IPv6",
+    "defanged 192.0.2[.]235",
+    "mapped ::ffff:192.0.2.234",
+    "octal 0300.0000.0002.0351",
+    "with a prefix 192.0.2.237/32"
+   ],
+   "demo|GET|/api/intel/patterns/asks|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "demo|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "external|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/leads|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/summary|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service/intel|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/services|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/severity-map|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/unresolved|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ]
+  },
+  "country": {
+   "demo|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/intel/patterns/<pid>/intel|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/intel/patterns/asks|address": [
+    "IPv6 short 2001:db8:a1::e7",
+    "any other spelling of a planted IPv4",
+    "any other spelling of a planted IPv6",
+    "defanged 192.0.2[.]235",
+    "mapped ::ffff:192.0.2.234",
+    "octal 0300.0000.0002.0351",
+    "with a prefix 192.0.2.237/32"
+   ],
+   "demo|GET|/api/intel/patterns/asks|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "demo|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "external|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/leads|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/summary|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service/intel|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/services|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/severity-map|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/unresolved|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ]
+  },
+  "ranges": {
+   "demo|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/intel/patterns/<pid>/intel|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/intel/patterns/asks|address": [
+    "IPv6 short 2001:db8:a1::e7",
+    "any other spelling of a planted IPv4",
+    "any other spelling of a planted IPv6",
+    "defanged 192.0.2[.]235",
+    "mapped ::ffff:192.0.2.234",
+    "octal 0300.0000.0002.0351",
+    "with a prefix 192.0.2.237/32"
+   ],
+   "demo|GET|/api/intel/patterns/asks|machine": [
+    "ACCOUNTS_PC",
+    "FINANCE-WS",
+    "reception"
+   ],
+   "demo|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "demo|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "demo|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/events|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/facets|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight/drill|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/insight|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/overview|address": [
+    "defanged 192.0.2[.]235"
+   ],
+   "external|GET|/api/stats|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/facets|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "external|GET|/api/svc/insight|address": [
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/leads|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/intel/summary|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service/intel|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/services|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/service|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/severity-map|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ],
+   "researcher|GET|/api/kb/unresolved|address": [
+    "defanged 192.0.2[.]235",
+    "octal 0300.0000.0002.0351"
+   ]
+  }
+ },
+ "why": {
+  "demo|GET|/api/intel/patterns/<pid>/intel|machine": "binned 12-10: live check 10:18Z, 0 host identity in demo",
+  "researcher|GET|/api/kb/service/intel|address": "binned: defanged and octal only, in all 3 modes (planted7: octal in ranges, asn-only and country, defanged in asn-only and country; planted8 showed defanged in ranges too); the lead's live check, read-only, as admin, 11:41:56Z, all 89 /api/kb/service/intel answers: defanged 0, octal 0, hex 0. Every other address spelling on this route is masked for researchers since sf2rb14 (services_kb.py: item text through privacy.kept_name) and must pass; so must the e-mail address (off KNOWN in sf2rb15)",
+  "demo|GET|/api/intel/patterns/asks|address": "binned: the /asks class, the lead's live checks 2026-12-10 09:56:20Z (0 host identity in demo) and 11:17:08Z (/api/intel/patterns/asks?demo=1 as admin: 0 addresses in every spelling; the five planted6 labels IPv6 short, other IPv4, other IPv6, mapped and /32 confirmed binned in all 3 modes)"
+ }
+}

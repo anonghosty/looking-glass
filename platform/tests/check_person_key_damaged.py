@@ -96,8 +96,8 @@ try:
 except Exception as e:                                       # noqa: BLE001
     rc = ("raised", type(e).__name__)
 kd = getattr(FM, "KEY_DAMAGED", "")
-ok("recipient() answers (None, the words about data/person_code.key), never raises", rc[0] is None and kd and rc[1] == kd
-   and "person_code.key" in kd, rc)
+ok("recipient() answers (None, the words about the people codes, no file name), never raises", rc[0] is None and kd
+   and rc[1] == kd and "people codes cannot be read" in kd and "person_code" not in kd, rc)
 ok("...one recipient_refused audit entry", [a[0] for a in AUDIT[n0:]] == ["recipient_refused"], AUDIT[n0:])
 ok("refusal_code(those words) is 503", bool(kd) and F.refusal_code(kd) == 503)
 
@@ -116,8 +116,9 @@ for label, path, body in ROUTES:
     n0 = len(AUDIT)
     r = C.post(path, json=body, headers=HD)
     d = r.get_json(silent=True) or {}
-    ok(f"{label}: 503, JSON, the words about data/person_code.key, audited, nothing written",
-       r.status_code == 503 and "person_code.key" in str(d.get("error")) and json.load(open(F.path)).get("seq") == seq0
+    ok(f"{label}: 503, JSON, the words about the people codes (no file name), audited, nothing written",
+       r.status_code == 503 and "people codes cannot be read" in str(d.get("error"))
+       and "person_code" not in str(d.get("error")) and json.load(open(F.path)).get("seq") == seq0
        and any(a[0] == "recipient_refused" for a in AUDIT[n0:]), (r.status_code, d, AUDIT[n0:]))
 for label, path in (("POST /api/combos/search/<jid>/review", "/api/combos/search/made-up/review"),
                     ("POST /api/combos/search/<jid>/acode", "/api/combos/search/made-up/acode")):
@@ -133,8 +134,9 @@ for path, kind in (("/api/made-up", "json"), ("/made-up-page", "text")):
         except Exception as e:                               # noqa: BLE001
             resp = None
             err = type(e).__name__
-    ok(f"person_code.KeyDamaged under {path}: 503 in words ({kind}), never a 500",
-       resp is not None and resp.status_code == 503 and "person_code.key" in resp.get_data(as_text=True)
+    ok(f"person_code.KeyDamaged under {path}: 503 in words ({kind}, no file name), never a 500",
+       resp is not None and resp.status_code == 503 and "people codes cannot be read" in resp.get_data(as_text=True)
+       and "person_code" not in resp.get_data(as_text=True)
        and (resp.is_json if kind == "json" else not resp.is_json), resp.status_code if resp is not None else err)
 
 print(f"\n{checks - len(fails)} of {checks} damaged person-code key checks passed" + (f"; FAILED: {fails}" if fails else ""))

@@ -13,6 +13,8 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 
 <p align="center"><a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices"></a></p>
 
+<p align="center"><a href="https://phosvista.org"><img src="docs/assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
+
 > [!NOTE]
 > **prod stable is out.** The first production release, tested in full: use it for your constituency. Install it with
 > `git clone`, as [Installing](docs/INSTALLATION.md) shows: a clone gets every patch, the matching libraries bundle and
@@ -34,7 +36,7 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 >   [Checking a release's signature](docs/INSTALLATION.md#checking-a-releases-signature)
 
 <p align="center">
-  <a href="https://looking-glass-gh.readthedocs.io/"><b>Documentation</b></a> ·
+  <a href="https://docs.p-l-g.org/"><b>Documentation</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/USE_CASES.md">Use cases</a> ·
@@ -399,7 +401,7 @@ Details: [User guide → Roles](docs/USER_GUIDE.md#roles).
 
 Please report security problems **privately** through the repository's Security tab
 ([Report a vulnerability](https://github.com/anonghosty/looking-glass/security/advisories/new)), not in a public issue.
-See the [security policy](.github/SECURITY.md).
+Without a GitHub account, e-mail the security contact, **security@p-l-g.org**. See the [security policy](.github/SECURITY.md).
 
 ## Looking Glass, IntelMQ and Elastic
 
@@ -436,7 +438,7 @@ notifies, Elastic searches, Looking Glass shows, and its connectors add its anal
 
 ## Documentation
 
-**Read it online: [looking-glass-gh.readthedocs.io](https://looking-glass-gh.readthedocs.io/)**, every guide below in one
+**Read it online: [docs.p-l-g.org](https://docs.p-l-g.org/)**, every guide below in one
 searchable site, with the films. The same guides are in the [`docs/`](docs) folder:
 
 | Topic | Document |
@@ -482,8 +484,9 @@ Copyright © 2026 Ike Owuraku Amponsah. Looking Glass is free and open source so
   service.
 - It comes with **no warranty** (sections 15–16 of the licence).
 
-The browser libraries are loaded from their own sites and keep their own licences: deck.gl and qrcode-generator (MIT)
-and Mapbox GL JS (Mapbox terms of service). The sign-in page's globe uses the land map of
+The browser libraries keep their own licences: deck.gl (MIT) and Mapbox GL JS (Mapbox terms of service), loaded from
+their own sites after sign-in, and qrcode-generator 1.4.4 (MIT), shipped in the platform (`static/js/vendor/`, its
+licence file beside it). The sign-in page's globe uses the land map of
 [world-atlas](https://github.com/topojson/world-atlas) 2.0.2 (ISC), made from Natural Earth (public domain), served by
 Looking Glass itself (`platform/static/data/land-110m.json`).
 

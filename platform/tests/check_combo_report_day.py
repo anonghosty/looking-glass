@@ -198,5 +198,18 @@ ok("devices CSV: infections, issues, CVEs and other days columns",
    rd.get(D, {}).get("cves") == "CVE-2018-14847, CVE-2023-30799" and "m0yv" in rd.get(D, {}).get("infections", "")
    and "same combination" in rd.get(A, {}).get("other_days", "") and "changed" in rd.get(C, {}).get("other_days", ""))
 
+# lgsearch (was lgolink3d's refusal): a pattern code (LG-O, LG-XO, LG-AB, and the old A- form) is searched now; one
+# no kept day lists is refused with a 404 in words (no kept day here); any other wrong code keeps the old words;
+# nothing is started. The search itself: tests/check_combo_pattern.py
+import combos_pattern as _CP  # noqa: E402
+n_jobs = len(book.jobs)
+for pc in ("LG-O-0123ABCD", "LG-XO-89ABCDEF", "LG-AB-0123456789", "A-0123456789", "lg-xo-89abcdef"):
+    r = cl.post("/api/combos/search", json={"code": pc})
+    ok(f"{pc}: not known (404) in words", r.status_code == 404 and (r.get_json() or {}).get("error") == _CP.NOT_KNOWN.format(code=pc.upper()), r.get_json())
+for bad in ("LG-O-123", "A-12345", "LG-Z-0123ABCD", "XO-0123ABCD"):
+    r = cl.post("/api/combos/search", json={"code": bad})
+    ok(f"{bad}: refused (400) with the old words", r.status_code == 400 and (r.get_json() or {}).get("error", "").startswith("A code looks like LG-C-"), r.get_json())
+ok("no search was started by any of them", len(book.jobs) == n_jobs, (n_jobs, len(book.jobs)))
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

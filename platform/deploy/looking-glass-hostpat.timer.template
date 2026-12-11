@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# Every hour (2026-12-11; once a day at 06:00 UTC before): a report that arrives late is in the pattern pages within
+# the hour, and Start of work can wait for the pattern pages to be built from the day's reports. A run that finds no
+# day whose reports changed rewrites nothing (hostpat_worker.py: the day's report signature).
+[Unit]
+Description=Looking Glass organisational patterns: every hour
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,132 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- Security (security_page.py; item 8 phase 1, 2026-12-08): the administrator's security settings, moved here from
+    Settings → General as they were. Each card keeps its own script and API (password-policy.js: the sign-in page name,
+    the sign-in check and the password policy; code-integrity.js: the code check; unit_check.py: the service files). -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="csrf-token" content="{{ lg_csrf }}">
+  {#- arriving from another page: the logo from the first frame (n21); right after signing in: black before the first
+      paint, the page fades in (2026-12-02). Both arrive-fade.js, before anything is painted -#}
+  <script src="{{ url_for('static', filename='js/arrive-fade.js') }}"></script>
+  <title>Looking Glass · Security</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
+  <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/settings.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/pipeline-settings.css') }}" rel="stylesheet">
+</head>
+<body class="settings-page security-page">
+  <header class="hud">
+    <div class="hud-left">
+      <img class="brand-mark" src="{{ url_for('static', filename='img/logo-mark.svg') }}" alt="" width="32" height="32">
+      <div class="brand"><div class="brand-title">Looking Glass</div><div class="brand-sub"><span>Security · signed in as {{ lg_name }} ({{ lg_role_name }})</span></div></div>
+    </div>
+    <div class="hud-right">
+      {% set nav_here = "security" %}{% set nav_go = false %}{% include "_page_nav.html" %}
+    </div>
+  </header>
+
+  <main class="st-main" id="secMain">
+    <p class="st-hint" id="secIntro">How people sign in, what the sign-in pages show, password expiry, and whether the
+      installed code and service files are this release's. These were on Settings → General; each works as before. Every
+      change asks you to confirm it's you and is in the audit log.</p>
+
+    {# the one name the sign-in pages show, apart from the organisation's (signin_name.py, password-policy.js; the user
+       2026-12-08); empty by default: no name for an internet scanner to recognise #}
+    {% if "settings" in lg_perms %}
+    <section class="st-card sn-card" id="cardSigninName">
+      <h2>Sign-in page name <span class="st-for">what every visitor sees before signing in</span></h2>
+      <p class="st-hint">The name shown in the browser tab and above the sign-in card, to everyone who opens the sign-in page,
+        signed in or not. Leave it empty and the sign-in pages show no name at all, only "Sign in": nothing an internet
+        scanner can match to your organisation or to Looking Glass. That is the safer choice for a site on the internet.
+        On an internal network, a short name helps people know they are in the right place. It is separate from the
+        organisation's name (Settings → Organisation), which only the advisories carry. Saving asks you to confirm it's you; every change is
+        in the audit log.</p>
+      <div id="snBody"><div class="st-loading">Opening the sign-in page name…</div></div>
+    </section>
+    {% endif %}
+
+    {# how sign-in and high-value actions are checked: a passkey or the authenticator code (signin_check.py,
+       password-policy.js; the user 2026-11-25) #}
+    {% if "settings" in lg_perms %}
+    <section class="st-card sc-card" id="cardSigninCheck">
+      <h2>Sign-in check <span class="st-for">every account</span></h2>
+      <p class="st-hint">How people sign in and confirm high-value actions, after their password. <b>Passkey</b>: everyone
+        registers 2 passkeys and uses one; a look-alike site cannot relay it. Recommended for a site on the internet.
+        Passkeys work only when Looking Glass is opened by its host name over HTTPS, never by an IP address.
+        <b>Authenticator code</b>: the code from the authenticator app; a passkey may be added and used instead.
+        Recommended for an internal network. Changing it asks you to confirm every time; every change is in the audit log.</p>
+      <div id="scBody"><div class="st-loading">Opening the sign-in check…</div></div>
+    </section>
+    {% endif %}
+
+    {# passwords that expire, and "every account changes its password now" (password_policy.py, password-policy.js) #}
+    {% if "settings" in lg_perms %}
+    <section class="st-card pp-card" id="cardPwPolicy">
+      <h2>Password policy <span class="st-for">every account</span></h2>
+      <p class="st-hint">Make passwords expire after a number of days. After the authenticator code, a person whose password has expired is
+        asked for a new one before the platform opens, and goes straight in afterwards. Switching the policy on makes every account choose a
+        new password at its next sign-in, then every N days. Changing this needs your password; every change is in the audit log.</p>
+      <div id="ppBody"><div class="st-loading">Opening the password policy…</div></div>
+      <p class="st-hint pp-note">For the record: NIST SP 800-63B advises against forced periodic password changes unless a password may have
+        been exposed; some audits and regulators still ask for them. The choice is yours.</p>
+    </section>
+    {% endif %}
+
+    {# the daily code check: the installed code files against the release's fingerprints (code_integrity.py, code-integrity.js; r91) #}
+    {% if "settings" in lg_perms %}
+    <section class="st-card ci-card" id="cardCode">
+      <h2>Code check <span class="st-for">the installed code against the release</span></h2>
+      <p class="st-hint">Once a day, and a few minutes after each start, Looking Glass compares its code files with the list of
+        fingerprints (SHA-256) its release shipped. A file that was changed, or added to a code folder, is written to the audit log
+        once and shown in your bell. Keep it if it is yours, or mark it as not yours: Looking Glass cannot change its own code, so
+        you then get the command that moves it to a quarantine folder on the server (never deleted). Both need your password
+        and are in the audit log. This compares with the list on this server; the command below compares with the signed release.</p>
+      <div id="ciBody"><div class="st-loading">Reading the last code check…</div></div>
+    </section>
+    {% endif %}
+
+    {# the systemd unit files against this release's: a guided step for the administrator (unit_check.py,
+       deploy/service_unit.py check --all / install --all) #}
+    {% if "settings" in lg_perms and lg_units is defined %}{% set u = lg_units() %}
+    <section class="st-card un-card" id="cardUnits">
+      <h2>Service files <span class="st-for">the systemd units on this server</span></h2>
+      <p class="st-hint">Looking Glass runs as systemd services: the web service, the unusual-activity and connectors workers
+        with their timers, and the update helper. Their files are written from this release's templates, but an update
+        cannot copy them into the system (that needs your sudo password), so after an update a unit file can be out of
+        date and this release's protections do not apply to it yet.</p>
+      {% if u.out_of_date %}
+      <p class="st-hint"><b>{{ u.not_active }}</b></p>
+      <p class="st-hint"><b>Out of date:</b> {{ u.out_of_date | join(", ") }} (checked {{ u.at }}).</p>
+      <p class="st-hint">What this release changes in them, among others:</p>
+      <ul class="st-hint">{% for c in u.changes %}<li>{{ c }}</li>{% endfor %}</ul>
+      <ol class="st-hint">
+        <li>On the server, open a terminal as the account that owns the installation, in the platform's folder.</li>
+        <li>Run <span class="mono">{{ u.command }}</span>. It shows every change first, asks once for your sudo password,
+          keeps the old files in <span class="mono">backups/service-&lt;time&gt;/</span>, reloads systemd and restarts what
+          changed. Nothing happens if you answer anything but yes.</li>
+        <li>Then run <span class="mono">deploy/service_unit.py health</span>: every unit should say ok. A unit that says
+          ERROR "skipped due to exec condition" was refused by its start check; docs/TROUBLESHOOTING.md says what to do.</li>
+      </ol>
+      <p class="st-hint">This card and the bell clear once the command has run.</p>
+      {% elif u.present %}
+      <p class="st-hint">Every Looking Glass unit file is this release's (checked {{ u.at }}). After the next update this is checked again.</p>
+      {% else %}
+      <p class="st-hint">Not checked yet on this server. On the server, in the platform's folder, run
+        <span class="mono">{{ u.check }}</span>: it compares every unit file with this release's and changes nothing.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+  </main>
+  <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
+  {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/password-policy.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/code-integrity.js') }}"></script>{% endif %}
+</body>
+</html>

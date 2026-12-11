@@ -290,6 +290,20 @@ try:
         ok(f"/forgot ask, {'an account' if nm == 'sgn-analyst' else 'an unknown name'}: users.json written once",
            len(saves) - before == 1, len(saves) - before)
     users.save = real_save
+
+    print("8. A full name equal to the sign-in name is refused (2026-12-11: the greeting said 'there')")
+    reset_users(); throttle.fail.clear()
+    for label, nm, full in (("the same", "sgnsame", "sgnsame"), ("…in another case, with a space", "sgnsame", "Sgn Same"),
+                            ("…for a taken name: the same refusal as a free one", "sgn-analyst", "SGN-Analyst")):
+        r = A.app.test_client().post("/register", data=form(nm, f"{nm}@example.org", full), base_url=BASE, headers=HD)
+        t = r.get_data(as_text=True).replace("&#39;", "'")
+        ok(f"{label}: 400, the reason said", r.status_code == 400 and "can't be the same as your sign-in name" in t, r.status_code)
+    users.mtime = None
+    ok("…no account made", users.get("sgnsame") is None)
+    throttle.fail.clear()
+    r = A.app.test_client().post("/register", data=form("sgnsame", "sgnsame@example.org", "Ama Owusu"), base_url=BASE, headers=HD)
+    ok("planted: a different full name goes on to the authenticator step (200)",
+       r.status_code == 200 and "secret=" in r.get_data(as_text=True), r.status_code)
 finally:
     users.path, users.mtime, users.data = saved["users"]
     sessions.path = saved["sessions"][0]; sessions.s.clear(); sessions.s.update(saved["sessions"][1])

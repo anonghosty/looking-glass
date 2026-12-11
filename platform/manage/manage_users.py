@@ -21,8 +21,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, Users, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
+from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, NEW_NAME_RE, NEW_NAME_RULE, Users, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
 from auth import CHECK_PREFIX, TEST_PREFIX  # noqa: E402
+import signup_conflicts  # noqa: E402
 
 CHECK_NAMES = (TEST_PREFIX, CHECK_PREFIX)      # names kept for the checks and the security retest
 
@@ -79,8 +80,8 @@ def setup_mfa(name):
 
 
 def need(name, exists=True):
-    if not NAME_RE.match(name or ""):
-        sys.exit("Names: 2-40 letters, digits, dot, dash or underscore.")
+    if not NAME_RE.match(name or "") or (not exists and not NEW_NAME_RE.match(name or "")):
+        sys.exit(f"Names: {NEW_NAME_RULE}.")
     if exists and not users.get(name):
         sys.exit(f"No account {name}.")
     if not exists and any(n.lower() == name.lower() for n in users.all()):
@@ -103,6 +104,27 @@ def reserve(name):
     gone = users.data.setdefault("deleted_names", [])
     if name.lower() not in gone:
         gone.append(name.lower())
+
+
+def keep_email(name, u):
+    """As the Admin page's Delete (auth.py keep_deleted_email, item 9): the account's e-mail address kept as a keyed
+    hash for DELETED_EMAIL_KEEP_MONTHS months, never the address; the expired ones dropped. (words, dropped count)"""
+    entries, gone = signup_conflicts.fresh(users.data.get("deleted_emails"))
+    em, note = str((u.get("profile") or {}).get("email") or "").strip().lower(), ""
+    if em and not name.lower().startswith(CHECK_NAMES):
+        try:
+            import person_code
+            key = person_code._key()
+        except (RuntimeError, OSError):
+            key = None
+        if key:
+            entries.append({"hash": signup_conflicts.email_hash(em, key), "name": name, "deleted_at": int(time.time())})
+            until = time.strftime("%Y-%m-%d", time.gmtime(time.time() + signup_conflicts.keep_seconds()))
+            note = f"; its e-mail address is kept as a keyed hash until {until} (a sign-up with it makes no account)"
+        else:
+            note = "; its e-mail address is not kept (the key data/person_code.key could not be read)"
+    users.data["deleted_emails"] = entries
+    return note, gone
 
 
 def main(a):
@@ -149,9 +171,14 @@ def main(a):
         users.data["users"][name]["role"] = a[2]; users.save(); print(f"{name} is now {a[2]}.")
         audit("user_role", name, f"{old} -> {a[2]}")
     elif cmd == "remove":
-        need(name); users._load(); users.data["users"].pop(name, None); reserve(name); users.save()
-        print(f"Account {name} removed; its sessions have ended. The name stays reserved.")
-        audit("user_delete", name, "removed on the server (manage_users.py)")
+        need(name); users._load()
+        note, purged = keep_email(name, users.data["users"].get(name) or {})
+        users.data["users"].pop(name, None); reserve(name); users.save()
+        print(f"Account {name} removed; its sessions have ended. The name stays reserved"
+              + ("; its e-mail address is kept as a keyed hash, so a sign-up with it makes no account." if "keyed hash" in note else "."))
+        audit("user_delete", name, "removed on the server (manage_users.py)" + note)
+        if purged:
+            audit("deleted_emails_purged", "", signup_conflicts.purge_words(purged))
     else:
         print(HELP)
 

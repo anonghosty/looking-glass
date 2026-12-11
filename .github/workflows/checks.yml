@@ -210,12 +210,13 @@ jobs:
           MAPBOX_TOKEN: dummy-map-key-for-checks
         run: |
           set -e
+          # check_backup_scripts: runs on the test systems (run_all_checks.sh) until its gpg test fix ships (ISSUES); the user, 2026-12-11
           for t in test_privacy_roles test_schedule check_ip_find check_label_fields_and_dates check_host_label_text check_masked_fields check_banner_inbound check_data_access \
                    check_auth_offline check_login_throttle check_single_worker check_audit_write_failure check_feed_alerts check_feed_signed check_feed_pin check_feed_pin_code check_derived_ranges_routes check_csv_stamp check_review_fixes check_csp_sources check_proxy_chain check_https_only check_password_policy check_csrf_routes check_settings_access \
                    check_first_admin_proxy check_retest_reset check_workflow_fixes check_calc_offline \
-                   check_audit_portal check_device_note check_cve_titles check_ci_pins check_sbom check_audit_checkpoint check_backup_scripts check_auditor_portal check_pipeline_settings check_pipeline_link_env check_sender_quarantine check_reports_not_loaded check_scope_reload check_libraries check_requirements_complete check_suite_split \
+                   check_audit_portal check_device_note check_cve_titles check_ci_pins check_sbom check_audit_checkpoint check_auditor_portal check_pipeline_settings check_pipeline_link_env check_sender_quarantine check_reports_not_loaded check_scope_reload check_libraries check_requirements_complete check_suite_split \
                    check_cve_backoff check_uninstall check_timezones check_world_maps check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_special_reports check_report_map \
-                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_system_alerts check_response_cache check_task_monitor check_acode_chain check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
+                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
                    check_beacon_decode check_beacon_findings check_beacon_unknown check_spike_notice check_glossary_sync check_ai_framework check_masked_ids \
                    check_index_refresh check_beacon_keep check_day_skip check_config_page check_findings_live check_pdf_rows check_pdf_refs pdf_pages_check check_per_key_cache check_recent_days \
                    check_select_enhancer check_invite_limit check_quarterly_access check_job_overlap check_feature_coverage check_installer_supply check_stale_files check_code_readonly check_code_integrity check_code_links check_data_folder_links check_venv_links check_code_specials check_units_install_all check_downloads check_error_text check_screenshots check_nav_once check_external_masking check_spdx_headers \
@@ -224,9 +225,11 @@ jobs:
                    check_caddy_paths_run check_installer_caddy_db check_masked_detail_intel_signout check_invite_signup_approve check_facets_bruteforce check_advisory_look_research_scope check_ports_index_old_review check_attack_mergeout_parity check_copy_fail_closed check_welcome_next check_loader_retry check_services_withchosen check_every_route \
                    check_fix_b01 check_fix_b02 check_fix_b03 check_fix_b04 check_fix_b05 check_fix_b06 check_fix_b07 check_fix_b08 check_fix_b09 check_fix_b10 check_fix_b11 check_fix_b13 check_fix_b14 check_fix_b15 check_fix_lead check_fix_r1 check_fix_r3 check_fix_r4 check_signup_names check_signup_closed check_signup_conflicts_admin check_reserved_prefix check_left_no_trace_cases check_trace_guard_full_run check_test_names check_lg_inproc check_trace_skips_checks \
                    check_staff_text_roles check_advisory_text_roles; do
-            # the cut-off (the maintainer, 3 Dec): from check_venv_links to the end of this step the checks run on the
-            # test systems only (platform/tests/run_all_checks.sh); GitHub's runner is not laid out like a server
-            if [ "$t" = check_venv_links ]; then echo "cut-off: check_venv_links and every platform check after it run on the test systems (run_all_checks.sh)"; exit 0; fi
+            # the cut-off (the maintainer, 3 Dec): from check_venv_links to the end of THIS LOOP the checks run on the
+            # test systems only (platform/tests/run_all_checks.sh); GitHub's runner is not laid out like a server.
+            # break, not exit 0 (suitefix2, 2026-12-10): exit 0 ended the whole step, so check_beacon_stats, the
+            # second loop, check_unit_scripts_as_user and the no-trace selftest below never ran here
+            if [ "$t" = check_venv_links ]; then echo "cut-off: check_venv_links and the rest of this loop run on the test systems (run_all_checks.sh)"; break; fi
             echo "::group::$t"; python tests/$t.py; echo "::endgroup::"
           done
           # the module part only: the filter and who sees it need the platform (run_all_checks.sh on the server)
@@ -242,7 +245,7 @@ jobs:
                    check_connector_key_address check_connector_key_field check_copy_plain_text check_copy_record_bounds \
                    check_csv_list_separators check_data_guard_bell check_dbsc_address_rule check_dbsc_every_route check_definition_names \
                    check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read \
-                   check_feed_received_only check_feed_verify_sandbox check_fetch_same_host check_field_classes \
+                   check_fetch_same_host check_field_classes \
                    check_free_text_call_sites check_free_text_paths check_free_text_roles check_held_release_dialog check_hostmask_path_exts check_hostmask_timing \
                    check_installer_last_step check_installer_memory check_ip_find_spellings check_isolated_python check_js_link_schemes \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
@@ -261,10 +264,17 @@ jobs:
                    check_settings_tab_storage check_signed_in_no_store check_stepup_grant_body check_stepup_order \
                    check_stepup_switch check_store_unencodable check_throwaway_probe check_timing_rows check_top_backup_key \
                    check_troubleshooting_one_page check_unit_home_allowlist check_unit_pipeline_secrets \
-                   check_unit_sandbox check_unit_skipped check_units_compared check_unusual_analysts_only check_update_state_files \
+                   check_unit_sandbox check_units_compared check_unusual_analysts_only check_update_state_files \
                    check_verifier_signature_run check_worker_freshness check_working_copy_checked check_zero_compared; do
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"
             [ $rc = 0 ] || [ $rc = 77 ] || { echo "$t did not pass (exit $rc)"; exit 1; }
+          done
+          # real system units (the lead, 2026-12-10): GitHub's runner has a running systemd and sudo without a password,
+          # so these run as root here, as on the release run's test machine, the unit run as the runner's own account
+          # (LG_PROBE_USER); not root there would be a FAIL by design (never a skip). PATH is passed on so sudo keeps
+          # this job's Python.
+          for t in check_unit_skipped check_feed_verify_sandbox; do
+            echo "::group::$t (as root)"; sudo -E env "PATH=$PATH" LG_PROBE_USER=runner python tests/$t.py; echo "::endgroup::"
           done
           # the unit scripts as the installation's user, also under sudo (stand-ins only: no real root, sudo or systemd)
           echo "::group::check_unit_scripts_as_user"; bash tests/check_unit_scripts_as_user.sh; echo "::endgroup::"

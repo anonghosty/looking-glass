@@ -10,7 +10,9 @@ A city or region not shaped like a place name (place_shape) is never looked up. 
 masked views show it as written: privacy) only when the answer's feature type is a town's or an administrative area's
 and its name is the name asked; the cache keeps those under "__confirmed__" with their type.
 """
+import functools
 import json
+import logging
 import os
 import re
 import threading
@@ -52,10 +54,17 @@ def _env_int(name, default, lo):
     try:
         return max(lo, int(os.environ.get(name, "") or default))
     except ValueError:
+        logging.getLogger("looking-glass").error(
+            "%s=%r is not a whole number: %s is used instead (docs/CONFIGURATION.md)", name, os.environ.get(name), default)
         return default
 
 
-GEO_CACHE_MAX = _env_int("GEO_CACHE_MAX", 200000, 100)      # places kept in memory and in geocache.json
+@functools.lru_cache(maxsize=1)
+def geo_cache_max():
+    """GEO_CACHE_MAX (.env), default 200000, at least 100: places kept in memory and in geocache.json. Read at first
+    use, never at import: app.py imports this module before it loads .env, so a value read at import missed .env
+    whenever the app was started without gunicorn.conf.py (tracking row 20)."""
+    return _env_int("GEO_CACHE_MAX", 200000, 100)
 
 
 class SameHostOnly(dict):
@@ -150,9 +159,10 @@ class Geocoder:
         with self.lock:
             self.cache.pop(key, None)                  # to the end: the places looked up first go first
             self.cache[key] = coords
-            if len(self.cache) > GEO_CACHE_MAX:
+            cap = geo_cache_max()
+            if len(self.cache) > cap:
                 # at most GEO_CACHE_MAX places (.env), the oldest out: a place let go is looked up again when it turns up
-                for k in [k for k in self.cache if k != "__v2__"][:len(self.cache) - GEO_CACHE_MAX + GEO_CACHE_MAX // 10]:
+                for k in [k for k in self.cache if k != "__v2__"][:len(self.cache) - cap + cap // 10]:
                     del self.cache[k]
                     self.confirmed.pop(k, None)
             self._dirty += 1

@@ -103,12 +103,32 @@ def _names_a_place(m):
     return bool(PLACE_RX.fullmatch(value))
 
 
+# a documentation placeholder in place of a value: <your-app-password> (the maintainer via the lead, 2026-12-08:
+# docs/MAIL_SETUP.md was reported for its placeholders). Only this shape, the whole rest of the line: anything after
+# it, a comment included, and any other value is still counted. Inside the brackets only placeholder text: words,
+# spaces, hyphens and underscores; a token-shaped run (16+ characters without a space, letters and digits mixed) is a
+# value in brackets and still counted (the lead, 2026-12-08).
+PLACEHOLDER_RX = re.compile(rb"['\"]?<([A-Za-z0-9 _-]{1,80})>['\"]?")
+VALUE_RUN_RX = re.compile(rb"(?=[^ ]*[A-Za-z])(?=[^ ]*[0-9])[^ ]{16,}")
+
+
+def _placeholder(m, data):
+    """True when a NAME=value match's value is a placeholder: the whole rest of its line is one <placeholder text>
+    (quotes allowed, nothing after it but spaces), with no token-shaped run inside."""
+    line_end = data.find(b"\n", m.start())
+    line = data[m.start():len(data) if line_end < 0 else line_end].rstrip(b"\r")
+    rest = re.split(rb"[=:]", line, maxsplit=1)[1].strip(b" \t")
+    ph = PLACEHOLDER_RX.fullmatch(rest)
+    return bool(ph) and not any(VALUE_RUN_RX.fullmatch(w) for w in ph.group(1).split(b" "))
+
+
 def looks_secret(data):
     """The first reason the bytes look like a secret, or "". A NAME=value whose value only names one of the places
-    where secrets belong (HIDDEN, or a file in one of them) is not counted; any other value still is."""
+    where secrets belong (HIDDEN, or a file in one of them), or is a documentation placeholder (<...>, alone on its line), is
+    not counted; any other value still is."""
     for why, rx in CONTENT:
         if rx is NAME_VALUE_RX:
-            if any(not _names_a_place(m) for m in rx.finditer(data)):
+            if any(not _names_a_place(m) and not _placeholder(m, data) for m in rx.finditer(data)):
                 return why
         elif rx.search(data):
             return why

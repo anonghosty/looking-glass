@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* Looking Glass · Organisational patterns card (templates/_patterns_card.html, static/js/org-patterns.js). Built on the
+   definitions cards' own parts (settings.css: st-card dz, dz-stats, dz-table, dz-pill); only what they lack is here. */
+.op-card .op-stats { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.op-card .op-pat { min-width: 280px; }
+.op-card .op-code { display: inline-block; margin: 0 8px 4px 0; padding: 1px 7px; border-radius: 6px; font-size: 11.5px;
+  border: 1px solid var(--border); background: var(--surface-2); color: #c5d2ff; }
+.op-card .op-items { display: block; line-height: 1.45; overflow-wrap: anywhere; }
+/* a pattern's code is a button that opens the pattern (as "Open the pattern" does) */
+.op-card button.op-codelink { font-family: var(--mono); line-height: inherit; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px; }
+.op-card button.op-codelink:hover { border-color: #5b8def; }
+.op-card button.op-codelink:focus-visible { outline: 2px solid #5b8def; outline-offset: 2px; }
+/* the selection bar above the tables and the tick column (as the held-back reports' bar, pipeline-settings.css) */
+.op-card .op-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 10px 0; }
+.op-card .op-selbar .check-row { margin: 0; }
+.op-card .op-seln { color: var(--text-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.op-card th.op-tick, .op-card td.op-tick { width: 28px; padding-right: 0; }
+.op-card td.op-tick input { accent-color: var(--accent); }
+.op-card tr.op-click { cursor: pointer; }
+.op-card tr.op-click:hover td { background: rgba(124, 156, 255, .05); }
+.op-card .op-nets { white-space: normal; }
+/* intellink: an organisation's chip keeps its full name and grows as a rounded rectangle when the name wraps (a 999px
+   radius made a 4-line chip an oval); every chip the same radius, so short and long ones look alike */
+.op-card .op-net { white-space: normal; border-radius: 8px; max-width: 100%; text-align: left; line-height: 1.35;
+  padding-top: 3px; padding-bottom: 3px; overflow-wrap: anywhere; }
+.op-card .op-muted, .op-card .op-other { color: var(--muted); }
+.op-card tr.op-open td { background: rgba(91, 141, 239, .07); }
+.op-card .op-note { margin: 10px 2px 0; }
+.op-card .op-drill { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--border-strong, var(--border)); border-radius: 11px; background: var(--surface-2); }
+.op-card .op-dhead { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.op-card .op-dtitle { display: grid; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.op-card .op-dtitle b { overflow-wrap: anywhere; line-height: 1.45; }
+.op-card .op-count { margin: 10px 0 4px; font-weight: 600; }
+.op-card .op-sec h3 { margin: 14px 0 6px; font-size: 13px; }
+.op-card .op-ticks, .op-card .op-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.op-card .op-ticks li { display: flex; gap: 8px; align-items: flex-start; }
+.op-card .op-ticks label { display: flex; flex: 1; gap: 8px; justify-content: space-between; cursor: pointer; min-width: 0; }
+.op-card .op-ticks input { margin-top: 3px; }
+.op-card .op-ticks li.op-own .op-iname { font-weight: 700; }
+.op-card .op-iname { overflow-wrap: anywhere; }
+.op-card .op-list li { display: flex; gap: 8px; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+.op-card .op-n { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.op-card .dz-head .op-dl { align-self: start; }
+.op-card .op-dacts { display: flex; gap: 8px; flex-wrap: wrap; }
+.op-card .op-hbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
+.op-card tr.op-group td { background: var(--surface); font-weight: 700; font-size: 12.5px; }
+.op-card table.op-hosts td b { font-weight: 700; }
+/* the one asks list's kind filter (Indicators | Organisational patterns), on the card */
+.op-card .op-kinds { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.op-card .op-kinds button b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.op-card .op-kinds button[aria-pressed="true"] { border-color: var(--accent, #5b8def); color: var(--text, inherit); }
+.op-card .op-today-acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.op-card .op-acode:empty { display: none; }
+/* a pattern's counts panel on a finding made from it (static/js/finding-pattern.js): counts only, no ticks */
+.fp-pat { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+.fp-pat > summary { cursor: pointer; font-weight: 600; }
+.fp-pat .fp-code { margin-right: 6px; }
+.fp-pat .fp-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.fp-pat .fp-list li { display: flex; gap: 8px; justify-content: space-between; }
+.fp-pat .fp-n { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fp-pat h4 { margin: 10px 0 4px; font-size: 12.5px; }
+.fp-pat .fp-muted { color: var(--muted); }
+@media (max-width: 720px) { .op-card .op-stats { grid-template-columns: 1fr; } }
+/* lgolink3: items grouped by universal kind (Infections, Issues, CVEs) in the platforms' pill colours (.dz-pill.bad /
+   .info / .warn, settings.css:168-170); the tick filter above the table narrows the loaded rows at once */
+.op-card .op-kindrow { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; margin-left: 6px; vertical-align: middle; }
+.op-card .op-kgrp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.op-card .op-klabel { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.op-card .op-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0 10px; }
+.op-card .op-fchip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.op-card .op-fchip input { margin: 0; }

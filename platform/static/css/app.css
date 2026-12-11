@@ -2,7 +2,20 @@
    SPDX-FileCopyrightText: the project's contributors */
 /* Neutral-grey surfaces, one accent, semantic severity colors only.
    Type: Inter (UI, tabular numerals) + Geist Mono (IPs, hashes, timestamps). */
+/* the typefaces come with this platform (static/fonts, SIL Open Font License 1.1, static/fonts/LICENSES.txt):
+   one variable file each, so the browser asks no other host (anti-fingerprinting, 2026-12-08). Signed in only:
+   the font files are not served before sign-in, and the sign-in pages show the system's own typeface */
+@font-face { font-family: "Inter"; src: url("../fonts/ui.woff2") format("woff2"); font-weight: 100 900;
+  font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("../fonts/mono.woff2") format("woff2"); font-weight: 100 900;
+  font-style: normal; font-display: swap; }
 :root {
+  /* motion: the one timing for menus, dropdowns, dialogs and the bell's panel (n20); opening eases out, closing is
+     quicker and eases in. Reduced motion and Lite display switch the movement off where each is used. */
+  --motion-in: 180ms;
+  --motion-out: 120ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: ease-in;
   --bg: #0b0b0d;
   --surface: rgba(20, 20, 23, 0.86);
   --surface-solid: #141417;
@@ -36,6 +49,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); overflow: hidden;
   font-feature-settings: "tnum" 1, "cv11" 1; -webkit-font-smoothing: antialiased; }
+/* the pages that scroll as a document (settings.css, management.css): the scrollbar's room is kept on a short page too,
+   so the header does not shift sideways between a short and a long page (n23, 2026-12-09) */
+html:has(> body.settings-page), html:has(> body.mg) { scrollbar-gutter: stable; }
 button { font: inherit; color: inherit; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .muted { color: var(--muted); font-weight: 400; }
@@ -47,12 +63,6 @@ button { font: inherit; color: inherit; }
 #map canvas { outline: none; }
 .fx-vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1;
   background: radial-gradient(ellipse at 50% 42%, transparent 45%, rgba(11, 11, 13, .55) 85%, rgba(11, 11, 13, .85) 100%); }
-.mapboxgl-ctrl-logo, .mapboxgl-ctrl-attrib { opacity: .5; }
-.mapboxgl-ctrl-bottom-right { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; right: calc(var(--right-w) + var(--gutter) * 2) !important; }
-.mapboxgl-ctrl-bottom-left { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; left: calc(var(--left-w) + var(--gutter) * 2) !important; }
-.mapboxgl-ctrl-group { background: var(--surface-solid) !important; border: 1px solid var(--border); box-shadow: none !important; }
-.mapboxgl-ctrl-group button + button { border-top: 1px solid var(--border) !important; }
-.mapboxgl-ctrl-group button .mapboxgl-ctrl-icon { filter: invert(.85); }
 
 /* ------------------------------------------------ browser too old (see the check in index.html) */
 .unsupported { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0b0b0d; color: #ededef; text-align: center; }
@@ -331,7 +341,7 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
   position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column;
   background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0,0,0,.6); animation: modalIn .18s ease-out;
+  box-shadow: 0 24px 64px rgba(0,0,0,.6); animation: modalIn var(--motion-in) var(--ease-out);
 }
 .modal.insight { width: min(1040px, calc(100vw - 32px)); z-index: 22; }
 /* Event details: the whole panel scrolls as one, so a long description or Malpedia result never squeezes
@@ -345,6 +355,8 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
 #insight > .m-head, #insight > .i-body { flex: none; }
 #insight > .i-body { overflow: visible; }
 @keyframes modalIn { from { opacity: 0; transform: translate(-50%, -49%); } }
+@keyframes modalFade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .modal { animation: modalFade var(--motion-out) linear; } }
 .m-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
 .m-kicker { font-size: 12px; font-weight: 500; color: var(--muted); }
 .m-head h2 { margin: 2px 0 8px; font: 600 22px/1.2 var(--mono); letter-spacing: -0.02em; word-break: break-all; display: flex; align-items: center; gap: 10px; }
@@ -386,6 +398,11 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
 .il-arc { stroke-dasharray: 100; stroke-dashoffset: 100; animation: draw .8s ease-in-out .8s forwards, flowl 1.6s linear 2.2s infinite; }
 .il-hit { opacity: 0; transform-origin: 19.4px 11.6px; animation: pop .35s ease-out 1.5s forwards; }
 .il-ring { opacity: 0; transform-origin: 19.4px 11.6px; animation: ping 2.4s ease-out 1.6s infinite; }
+/* n21g (the user, 2026-12-09: "that animation is the trademark"): the Overview's logo draws itself in full view. While the
+   loading cover is up (html.lg-arriving from the first frame, or the cover on screen and not yet leaving) its drawing
+   stands at its start, delays included; it runs from the start the moment the cover begins to fade: a refresh, a typed
+   address and a return from another page alike, every role. */
+html.lg-arriving .intro-logo *, :root:has(#lgTransition.on:not(.leaving)) .intro-logo * { animation-play-state: paused; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes fade { to { opacity: 1; } }
 @keyframes pop { 0% { opacity: 0; transform: scale(.2); } 70% { opacity: 1; transform: scale(1.4); } 100% { opacity: 1; transform: scale(1); } }
@@ -449,9 +466,10 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
 @media (max-width: 700px) { .intro-gear-wrap .intro-scope { display: none; } }
 .intro-scope { font-size: 12px; }
 /* Display quality on the intro page (same choice as Filters > Display on both platforms) */
-.intro-display { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 12px; border-radius: 10px;
+.intro-display { --id-r: 10px; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 12px; border-radius: var(--id-r);
   border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); font-size: 12.5px; }
-.intro-display .seg { border: 0; border-left: 1px solid var(--border-strong); border-radius: 0 8px 8px 0; }
+/* nested corners: inner radius = outer radius - border - padding (here 1px border, 4px right padding) */
+.intro-display .seg { border: 0; border-left: 1px solid var(--border-strong); border-radius: 0 calc(var(--id-r) - 1px - 4px) calc(var(--id-r) - 1px - 4px) 0; }
 .intro-display .seg button { padding: 0 11px; height: 36px; background: transparent; }
 .intro-display .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 @media (max-width: 700px) { .intro-display-label { display: none; } .intro-display { padding-left: 0; } .intro-display .seg { border-left: 0; } }
@@ -524,7 +542,7 @@ body.admin-page .st-main { max-width: 1560px; }
 @keyframes lgl-arc { 0% { stroke-dashoffset: 100; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
 @keyframes lgl-ping { 0% { transform: scale(.6); opacity: 1; } 100% { transform: scale(1.9); opacity: 0; } }
 /* transition overlay: the logo draws itself (rim, handle, arc), the hit pulses, then the platform appears */
-.lg-transition { position: fixed; inset: 0; z-index: 95; display: none; align-items: center; justify-content: center; background: var(--bg); opacity: 0; }
+.lg-transition { position: fixed; inset: 0; z-index: 2500;   /* n21f: above the page and the tour's "New here?" (2400) */ display: none; align-items: center; justify-content: center; background: var(--bg); opacity: 0; }
 .lg-transition.on { display: flex; animation: lgt-in .28s ease forwards; }
 .lg-transition.leaving { animation: lgt-out .5s ease forwards; }
 .lg-transition.leaving .lg-transition-box { animation: lgt-zoom .5s ease forwards; }
@@ -532,12 +550,36 @@ body.admin-page .st-main { max-width: 1560px; }
 .lg-transition-label { font-size: 15px; font-weight: 600; color: var(--text, #ededef); min-height: 1.3em; animation: lgt-rise .5s ease .25s both; }
 .lg-transition-sub { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); animation: lgt-rise .5s ease .4s both; }
 .lg-transition .lg-logo { filter: drop-shadow(0 0 18px rgba(91,141,239,.35)); }
+/* arriving from another page (n21): the logo is on screen from the first frame at full strength, no fade-in and its
+   words already in place (arrive-fade.js); it only fades out, over --motion-out (loader.js hide(true)) */
+html.lg-arriving .lg-transition.on { opacity: 1; animation: none; }
+html.lg-arriving .lg-transition-label, html.lg-arriving .lg-transition-sub { animation: none; }
+.lg-transition.leaving.lg-quick { animation: lgt-out var(--motion-out) var(--ease-in, ease-in) forwards; }
+.lg-transition.leaving.lg-quick .lg-transition-box { animation: none; }
+/* a cover on its way out takes no clicks: the page under it answers the first one (n20d: the bell's first click) */
+.lg-transition.leaving { pointer-events: none; }
+/* n21e: an arrival's logo is already drawn and still while the new page boots; it only fades out */
+.lg-logo-wrap.drawn .lg-logo, .lg-logo-wrap.drawn .lg-logo * { animation: none; }
 .lg-logo-wrap.drawing .lgl-rim, .lg-logo-wrap.drawing .lgl-handle, .lg-logo-wrap.drawing .lgl-arc { stroke-dasharray: 100; stroke-dashoffset: 100; }
 .lg-logo-wrap.drawing .lgl-rim { animation: lgl-draw .55s ease forwards; }
 .lg-logo-wrap.drawing .lgl-handle { animation: lgl-draw .3s ease .4s forwards; }
 .lg-logo-wrap.drawing .lgl-arc { animation: lgl-draw .45s ease .6s forwards; }
 .lg-logo-wrap.drawing .lgl-records { animation: lgl-scroll 1.6s linear .5s infinite; }
 @keyframes lgl-draw { to { stroke-dashoffset: 0; } }
+/* r26b (the user, 2026-12-09: "it works but the logo doesnt continuosly animate its just stuck" ... "in fact all the
+   loading screens animations"): every loading screen keeps its logo moving in a loop until it lifts: the cover
+   (#lgTransition: page loads, a refresh, the r26 holds, busy(), the logo after signing in) and every loading line's
+   logo. One rule for all: the whole logo sways (the same lgl-bob, now on its wrapper .lg-logo-wrap, an HTML box:
+   transform only, will-change, so the compositor runs it even while the page's script is busy; on the SVG itself it
+   would be the page's thread's work). The drawing is not changed; on the cover the records scroll and the ring pulses
+   as when searching. --logo-phase (set from the clock by arrive-fade.js and LGLoader's show()) puts the sway at the same
+   point on the page being left and the page arriving, so the hand-over does not jump. The sway pauses where it is as
+   the cover fades and stops with it. Lite and reduced motion: nothing moves (rules below). */
+.lg-transition.on .lg-logo-wrap, .lg-logo-wrap.searching { animation: lgl-bob 2.4s ease-in-out var(--logo-phase, 0s) infinite; transform-origin: 50% 50%; will-change: transform; }
+.lg-logo-wrap.searching .lg-logo { animation: none; }
+.lg-transition.leaving .lg-logo-wrap { animation-play-state: paused; }
+.lg-transition.on .lg-logo-wrap.drawn .lgl-records { animation: lgl-scroll 1.6s linear infinite; }
+.lg-transition.on .lg-logo-wrap.drawn .lgl-ring { animation: lgl-ping 1.6s ease-out infinite; }
 @keyframes lgt-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes lgt-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes lgt-zoom { to { transform: scale(1.6); filter: blur(2px); } }
@@ -547,8 +589,10 @@ body.admin-page .st-main { max-width: 1560px; }
 .lite .lg-logo-wrap.drawing .lgl-rim, .lite .lg-logo-wrap.drawing .lgl-handle, .lite .lg-logo-wrap.drawing .lgl-arc { animation: none !important; stroke-dashoffset: 0 !important; }
 .lite .lg-transition.on { opacity: 1; }
 .lite .lgl-ring { opacity: 1; }
+.lite .lg-logo-wrap { animation: none !important; }   /* r26b: the sway on the wrapper, still in Lite */
 @media (prefers-reduced-motion: reduce) {
   .lg-logo *, .lg-logo, .lg-transition, .lg-transition * { animation: none !important; }
+  .lg-logo-wrap { animation: none !important; }
   .lgl-rim, .lgl-handle, .lgl-arc { stroke-dashoffset: 0 !important; }
   .lg-transition.on { opacity: 1; }
 }
@@ -571,8 +615,8 @@ a.intro-cta, a.intro-alt { text-decoration: none; display: inline-flex; align-it
 /* glossary + hover explanations */
 .term { text-decoration: underline dotted rgba(255,255,255,.32); text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: help; }
 .tip-more { margin-top: 5px; font-size: 11px; color: var(--muted); }
-.intro-tabs { display: inline-flex; gap: 4px; padding: 3px; margin-bottom: 18px; background: rgba(255,255,255,.04); border: 1px solid var(--border); border-radius: 10px; }
-.intro-tabs [role=tab] { padding: 7px 16px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 500; }
+.intro-tabs { display: inline-flex; gap: 4px; padding: 3px; margin-bottom: 18px; background: rgba(255,255,255,.04); border: 1px solid var(--border); --it-r: 10px; border-radius: var(--it-r); }
+.intro-tabs [role=tab] { padding: 7px 16px; border: 0; border-radius: calc(var(--it-r) - 1px - 3px); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 500; }
 .intro-tabs [role=tab][aria-selected="true"] { background: #2a2a30; color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .intro-pane { width: 100%; }
 #introGlossary { text-align: left; }
@@ -707,7 +751,7 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 .drill-more { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; }
 .drill-wrap { max-height: 380px; overflow: auto; scrollbar-width: thin; border: 1px solid var(--border); border-radius: 8px; }
 .drill-table thead th { position: sticky; top: 0; background: var(--surface-solid); z-index: 1; }
-.drill-table td.fu { white-space: normal; min-width: 230px; max-width: 320px; }
+.drill-table td.fu { white-space: normal; min-width: 200px; max-width: 320px; }
 .fu-chip { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; background: rgba(255,255,255,.06); color: var(--text-2); border: 1px solid var(--border); }
 .fu-chip.hi { background: rgba(229,72,77,.14); border-color: rgba(229,72,77,.4); color: #ff9592; }
 .drill-table td.regular { color: #f5d90a; }
@@ -733,6 +777,9 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 
 .scrim { position: fixed; inset: 0; z-index: 7; background: rgba(0,0,0,.5); }
 .toast { position: fixed; z-index: 60; /* above the intro page too: new-report and next-phase messages */ top: calc(var(--hud-h) + 24px); left: 50%; transform: translateX(-50%); background: var(--surface-solid); border: 1px solid rgba(229,72,77,.45); padding: 8px 14px; border-radius: 8px; font-size: 13px; }
+/* with a window open (placeToast in app.js / services.js): a line at the top of the window, in the flow, never over its tiles */
+.modal > .toast { position: static; transform: none; margin: 0 0 10px; display: block; }
+.modal > .toast[hidden] { display: none; }
 
 /* ------------------------------------------------ responsive */
 @media (max-width: 1599px) { .kpi { padding: 2px 13px; } }
@@ -754,7 +801,6 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
   .intel-col { display: none; }
   .drawer-tabs { display: flex; }
   .close-drawer { display: none; }
-  .mapboxgl-ctrl-bottom-right { right: var(--gutter) !important; }
 }
 @media (max-width: 1279px) { .stream-cols, .row { grid-template-columns: 82px 72px minmax(130px, 1fr) minmax(170px, 1.4fr) 14px minmax(160px, 1.2fr) minmax(130px, 1.3fr) 28px; } .r-proto, .stream-cols span:nth-child(7) { display: none; } .level { display: none; } }
 @media (max-width: 1099px) {
@@ -763,7 +809,6 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
   .drawer { width: min(360px, 88vw); left: 0; top: 0; bottom: 0; border-radius: 0 var(--r) var(--r) 0; z-index: 8; background: var(--surface-solid);
     transform: translateX(-102%); transition: transform .22s ease; padding-top: calc(14px + env(safe-area-inset-top)); }
   .drawer.open { transform: none; }
-  .mapboxgl-ctrl-bottom-left { left: var(--gutter) !important; }
   .stream-cols, .row { grid-template-columns: 80px 72px minmax(120px, 1fr) minmax(160px, 1.3fr) 14px minmax(150px, 1.2fr) 28px; }
   .r-req, .stream-cols span:nth-child(8) { display: none; }
   .i-grid { grid-template-columns: 1fr; }
@@ -826,8 +871,6 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
   .r-src::before { content: "From"; font-size: 11px; color: var(--muted); width: 30px; flex: none; }
   .r-dst::before { content: "To"; font-size: 11px; color: var(--muted); width: 30px; flex: none; }
   .r-req .url { display: none; }
-  .mapboxgl-ctrl-bottom-right, .mapboxgl-ctrl-bottom-left { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; }
-  .mapboxgl-ctrl-bottom-right .mapboxgl-ctrl-group { display: none; }
   .modal, .modal.insight { top: 0; left: 0; transform: none; width: 100vw; max-height: none; height: 100%; border-radius: 0; animation: none; border: 0; }
   .m-head { padding-top: calc(14px + env(safe-area-inset-top)); flex-wrap: wrap; }
   .m-head h2 { font-size: 18px; }
@@ -872,10 +915,10 @@ body[data-masked] .demo-only { display: none !important; }
 .intro-nav .intro-gear { padding: 0 10px; justify-content: center; }
 .intro-gear .acct-name { color: var(--muted); font-weight: 400; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .intro-display-corner { position: absolute; z-index: 3; top: calc(16px + env(safe-area-inset-top)); left: 16px; }
-.intro-display-corner .intro-display { height: 32px; gap: 6px; padding: 0 2px 0 10px; border-radius: 8px; font-size: 11px;
+.intro-display-corner .intro-display { --id-r: 8px; height: 32px; gap: 6px; padding: 0 2px 0 10px; border-radius: var(--id-r); font-size: 11px;
   background: rgba(20,20,23,.85); }
 .intro-display-corner .intro-display-label { text-transform: uppercase; letter-spacing: .06em; font-weight: 600; color: var(--muted); font-size: 10.5px; }
-.intro-display-corner .seg { border-radius: 0 7px 7px 0; }
+.intro-display-corner .seg { border-radius: 0 calc(var(--id-r) - 1px - 2px) calc(var(--id-r) - 1px - 2px) 0; }
 .intro-display-corner .seg button { height: 30px; padding: 0 9px; font-size: 11.5px; }
 .intro-gear .acct-sep { color: var(--muted); margin: 0 -1px; }
 @media (max-width: 900px) { .intro-nav .intro-gear span, .intro-gear .acct-name, .intro-gear .acct-sep { display: none; } .intro-nav .intro-gear { padding: 0 9px; } }
@@ -1072,7 +1115,7 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .lgs.open .lgs-chev { transform: translateY(2px) rotate(-135deg); }
 .lgs-pop { position: fixed; z-index: 2000; max-width: min(420px, calc(100vw - 16px)); max-height: 340px; display: flex; flex-direction: column; padding: 6px;
   border-radius: 12px; background: rgba(16, 19, 30, .98); border: 1px solid rgba(139, 160, 255, .28); box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
-  backdrop-filter: blur(12px); animation: lgs-in .14s ease; font-family: var(--font, Inter, sans-serif); }
+  backdrop-filter: blur(12px); animation: lgs-in var(--motion-in) var(--ease-out); font-family: var(--font, Inter, sans-serif); }
 @keyframes lgs-in { from { opacity: 0; transform: translateY(-4px); } }
 .lgs-search { margin: 2px 2px 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .04); color: #eef2fb; font: inherit; font-size: 13px; }
 .lgs-search:focus { outline: none; border-color: #5b8def; }
@@ -1084,7 +1127,11 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .lgs-opt:hover, .lgs-opt:focus { outline: none; background: rgba(91, 141, 239, .16); color: #fff; }
 .lgs-opt.on { color: #fff; background: rgba(91, 141, 239, .1); font-weight: 600; }
 .lgs-none { margin: 8px 10px; color: #7a85a0; font-size: 12.5px; }
-@media (prefers-reduced-motion: reduce) { .lgs-pop { animation: none; } .lgs-chev { transition: none; } }
+/* closing (n20c): it fades out and lets no click through while it does; lg-select.js removes it after */
+.lgs-pop.lgs-closing { animation: lgs-out var(--motion-out) var(--ease-in) forwards; pointer-events: none; }
+@keyframes lgs-out { to { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .lgs-pop { animation: none; } .lgs-pop.lgs-closing { animation: none; } .lgs-chev { transition: none; } }
+.lite .lgs-pop, .lite .lgs-pop.lgs-closing { animation: none !important; }
 /* the drop-downs that were the browser's own lists until 2026-11-20 keep the sizes they had (the wrapper carries each
    class as lgs-<class>; check_select_enhancer.py makes sure no select stays the browser's list) */
 .lgs-av-in { width: 100%; }
@@ -1144,7 +1191,7 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .hud-right > .account-form, .hud-right > .mg-logout { order: 99; }
 .hud-right > .account-form > button { order: 99; }   /* the form has no box of its own: its button is the header item */
 /* …and Settings the one before it, on every page (2026-11-13: on the two platforms it was third, after the Overview) */
-.hud-right > #btnSettings, .hud-right > a.nav-ic[href="/settings"], .hud-right > button.nav-ic[data-go="/settings"] { order: 98; }
+.hud-right > #btnSettings, .hud-right > a.nav-ic[href="/settings"], .hud-right > button.nav-ic[data-go="/settings"], .hud-right > details.nav-menu-settings { order: 98; }
 
 /* "Make analyst code" in the analysis window (acode-make.js) */
 .ac-btn { border-color: rgba(245, 181, 74, .45) !important; color: #f5d9a8 !important; }
@@ -1189,6 +1236,10 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .r-req .host, .r-req .url, .intro-reports li .nm, .intro-gear-wrap .intro-scope, .brk .bl span:last-child, .hosts td, .lgs-value,
 .lgs-opt span, .account-btn .acct-name, .intro-gear .acct-name, .fchip.part .part-open {
   white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+/* short fixed values (an IP address, a time, a count) never break mid-value: the table scrolls sideways instead (2026-12-08) */
+.hosts td.nw { white-space: nowrap; overflow-wrap: normal; }
+/* the drill lists: words stay whole ("Sinkhole", "ACCRA"), lines break between them; a list wider than the dialog scrolls */
+.drill-table td { overflow-wrap: break-word; }
 /* contrast (WCAG AA): the red of Critical and the severity labels, lighter as text on the dark cards */
 .kpi.crit .kpi-value { color: #ff7a7e; }
 .sev { color: color-mix(in srgb, var(--sevc) 62%, #ffffff); }
@@ -1204,11 +1255,10 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 
 /* keyboard use (WCAG 2.1.1 / 2.4.7, the keyboard pass of 2026-11-17): every control shows where focus is */
 [tabindex="0"]:focus-visible, [role="button"]:focus-visible, .click:focus-visible, canvas:focus-visible, th:focus-visible,
-.mapboxgl-canvas:focus-visible, #map [tabindex]:focus-visible, iframe:focus-visible { outline: 2px solid #7c9cff !important; outline-offset: 2px; border-radius: 4px; }
+#map [tabindex]:focus-visible, iframe:focus-visible { outline: 2px solid #7c9cff !important; outline-offset: 2px; border-radius: 4px; }
 #map [tabindex]:focus-visible { outline-offset: -3px; }
 /* SVG text cannot show an outline: the focused control is underlined and brightened instead */
 svg [role="button"]:focus-visible, svg [tabindex="0"]:focus-visible { outline: none; fill: #ffffff; text-decoration: underline; }
-.mapboxgl-canvas:focus-visible { outline-offset: -3px; }
 .kbd-say { margin: 4px 0 0; font-size: 12px; color: #c5d2ff; }
 
 /* a clickable legend entry: a real button inside its list item (2026-11-18 sweep: list semantics, 24 px target) */
@@ -1283,3 +1333,41 @@ html.lg-nocopy input, html.lg-nocopy textarea, html.lg-nocopy select, html.lg-no
 :where(div, form, label, span, p):has(> :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select, .lgs)) > :is(.lg-btn.sm, .pill-btn),
 tr:has(> td > :is(.dz-input, .dz-search, .lgs)) > td > :is(.lg-btn.sm, .pill-btn) { min-height: var(--ctl-h); }
 
+/* the header's grouped menus (_page_nav.html; item 8 phase 1, 2026-12-08): a <details> per group of two pages or more,
+   its list under the button, above the page; one page left in a group is that page's plain button */
+.nav-menu { position: relative; display: inline-flex; }
+.nav-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; user-select: none; }
+.nav-menu > summary::-webkit-details-marker { display: none; }
+.nav-menu > summary::marker { content: ""; }
+.nav-menu-caret { opacity: .7; flex: none; }
+.nav-menu[open] > summary { border-color: rgba(167, 139, 250, .6); }
+.nav-menu[open] .nav-menu-caret { transform: rotate(180deg); }
+.nav-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 240px; display: grid; gap: 2px;
+  padding: 6px; border-radius: 12px; background: #141418; border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .5); }
+.nav-menu[open] .nav-menu-list { animation: lgs-in var(--motion-in) var(--ease-out); }   /* as the dropdowns and the bell (n20) */
+/* closing (n20c): the menu is closed at once (its open state, so keyboard and screen readers know at once) and its
+   content fades out over --motion-out before it is hidden. CSS only (::details-content, allow-discrete); a browser
+   without it simply closes the menu at once. Opening is the keyframes above, so no transition on the way in. */
+.nav-menu::details-content { opacity: 0; transition: opacity var(--motion-out) var(--ease-in), content-visibility var(--motion-out) allow-discrete; }
+.nav-menu[open]::details-content { opacity: 1; transition: none; }
+@media (prefers-reduced-motion: reduce) { .nav-menu[open] .nav-menu-list { animation: none; } .nav-menu::details-content { transition: none; } }
+.lite .nav-menu[open] .nav-menu-list { animation: none !important; }
+.lite .nav-menu::details-content { transition: none !important; }
+.nav-menu-item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 8px 10px; border-radius: 8px;
+  color: inherit; text-decoration: none; background: none; border: 0; font: inherit; text-align: left; cursor: pointer;
+  white-space: nowrap; }
+.nav-menu-item > span { display: inline; }
+.nav-menu-item > svg { flex: none; }
+.nav-menu-item:hover { background: rgba(255, 255, 255, .08); }
+.nav-menu-item:focus-visible { outline: 2px solid #a78bfa; outline-offset: -2px; }
+
+/* the "Abnormal issue count" / "Raised issue count" label beside an address in the analysts' host table of the map's Insight
+   (app.js renderInsight, hostpat_more.py label_of; QUESTIONS.md 14): one small pill, the amber of a warning, opening
+   the Organisational patterns card on Unusual activity */
+a.i-kpi.i-pat { color: inherit; text-decoration: none; }   /* the pattern tiles (QUESTIONS.md 10) are links, drawn as the other figures */
+.hp-shared { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 16px;
+  vertical-align: 1px; white-space: nowrap; color: var(--med); background: rgba(255, 197, 61, .12);
+  border: 1px solid rgba(255, 197, 61, .35); text-decoration: none; }
+.hp-shared:hover { background: rgba(255, 197, 61, .2); }
+.hp-shared:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

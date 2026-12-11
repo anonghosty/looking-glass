@@ -130,8 +130,10 @@ class AnalystDoc(ex.Doc):
         if name:                                         # Looking Glass, the organisation's name, or nothing (2026-11-19)
             self.text(M, H - M - 6, self.fit(name, 300, 13, True), 13, TXT, True)
             lw = min(300, self.c.stringWidth(self.s(name), self.F["b"], 13)) + 8
+        # a pattern code's report (lgsearch, the lead's 5): the badge names its kind ("ORGANISATIONAL PATTERN", ...)
         self.pill(M + lw, H - M - 5, self.label_of(section) if self.meta.get("advisory") else
-                  "ANALYST · " + ("SELECTION" if str(self.meta.get("header", "")).find("LG-A-") >= 0 else "COMBINATION"), AMBER, 7)
+                  "ANALYST · " + (self.meta.get("pattern_label") or
+                                  ("SELECTION" if str(self.meta.get("header", "")).find("LG-A-") >= 0 else "COMBINATION")), AMBER, 7)
         # the platform and scope line ("Publicly accessible services · Ghana · whole country"): not on any page of an advisory (the user, 2026-11-14 for its own pages; 2026-11-18: "taken out entirely",
         # the insights, technical details and references too); the analyst's own report keeps it
         if not self.meta.get("advisory"):
@@ -421,7 +423,9 @@ def build(d, meta):
         # ---------------- page 1: overview
         y = doc.new_page("Overview")
         is_a = d["code"].startswith("LG-A-")
-        doc.text(M, y - 4, (d["name"] if adv else f"ANALYST CODE {d['code']}" if is_a else f"COMBINATION {d['code']} · {d['name']}").upper(),
+        # a pattern code's eyebrow: its kind and code (the lead's 5)
+        doc.text(M, y - 4, (d["name"] if adv else f"ANALYST CODE {d['code']}" if is_a else f"{d['pattern_label']} {d['code']}"
+                            if d.get("pattern_label") else f"COMBINATION {d['code']} · {d['name']}").upper(),
                  8, HexColor("#a9b8ff"), True)                # an advisory: what it is about, never Looking Glass's codes
         y = doc.wrap(M, y - 22, d["headline"], W - 2 * M - 40, 16, TXT, True, 20, 2) - 2
         # what the combination is: per report, its indicators
@@ -434,7 +438,9 @@ def build(d, meta):
                  (fmt(k["records"]), unit, f"{k['records'] / max(1, k['devices']):.1f} per device", VIOLET),
                  (fmt(k["repeat"]), "Repeating it", (f"{_share(k['repeat'], k['devices'])} of the devices, on more than one day" if k["repeat"]
                                                  else "none on more than one day"), AMBER),
-                 (fmt(k["also"]), "In other reports", "of the same name", RED),
+                 # a pattern spans several names: its devices in two or more of its reports (combos_pattern.across_of)
+                 ((fmt(k["also"]), "In 2+ reports", "of the pattern's reports", RED) if d.get("pattern_label") else
+                  (fmt(k["also"]), "In other reports", "of the same name", RED)),
                  (fmt(k["regions"]), "Regions", f"{fmt(k['cities'])} cit{'y' if k['cities'] == 1 else 'ies'}", TEAL),
                  (fmt(k["networks"]), "Networks", "operators", SLATE)]
         y = doc.kpis(y, tiles)
@@ -564,9 +570,14 @@ def build(d, meta):
                     top = doc.card(sx, sy, sw, sh, title, sub + (f" · {cut_}" if cut_ else ""))
                     doc.bars(sx + 14, top, sw - 28, rows, n=n_, **opt)
         if across_on:
-            top = doc.card(M, y, lw, hh, "Across reports", ("What these devices carried in the name's other reports: each exact pattern, with its devices by IP address" if adv else
+            pat_ = bool(d.get("pattern_label"))            # a pattern: what its devices carried in each of its reports
+            top = doc.card(M, y, lw, hh, "Across reports", ("What these devices carried in each report they were seen in: each exact pattern, with its devices by IP address"
+                                                            if pat_ and adv else
+                                                            "What these devices carried in each report they were seen in: each exact pattern, with its device count"
+                                                            if pat_ else
+                                                            "What these devices carried in the name's other reports: each exact pattern, with its devices by IP address" if adv else
                                                   "What these devices carried in the name's other reports: each exact pattern, with its code to search next"))
-            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), "devices also in other reports", HexColor("#a9c3ff")),
+            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), "devices in two or more reports" if pat_ else "devices also in other reports", HexColor("#a9c3ff")),
                                                  (fmt(d["across"]["patterns_total"]), "exact patterns", TXT),
                                                  (_share(d["across"]["multi"], k["devices"]) if d["across"]["multi"] else "none",
                                                   "of the devices", HexColor("#ffd38a"))])
@@ -620,7 +631,8 @@ def build(d, meta):
                     yy -= 11
                 yy -= 2
             else:
-                doc.pill(M + 14 + doc.c.stringWidth(doc.s(head), doc.F["b"], 9.6) + 10, yy - 9.5, p["code"], VIOLET, 7.4)
+                if p.get("code"):                          # a pattern's has none (combos_pattern.across_of)
+                    doc.pill(M + 14 + doc.c.stringWidth(doc.s(head), doc.F["b"], 9.6) + 10, yy - 9.5, p["code"], VIOLET, 7.4)
                 yy -= 22
             for pi_, part in enumerate(p["parts"]):
                 if yy < bottom + 24:

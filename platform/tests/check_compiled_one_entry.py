@@ -11,7 +11,7 @@ An installation made in a temporary folder (the release's lists written by deplo
 3. the check again (the same files): nothing new in the audit log;
 4. the next start writes 3 more: ONE new summary entry (count 3); the bell still ONE item (count 63);
 5. code that is not compiled (a planted evilpkg/__init__.py) keeps its own HIGH entry, as before;
-6. Settings -> Code check still lists every file (the state keeps each finding); the event is labelled in the Audit
+6. Security -> Code check still lists every file (the state keeps each finding); the event is labelled in the Audit
    portal.
 Run: .venv/bin/python tests/check_compiled_one_entry.py"""
 import os
@@ -96,7 +96,7 @@ ok("...the count (60), the first 5 paths and \"and 55 more\"",
    comp and "60 compiled" in comp[0][1] + comp[0][2] and "and 55 more" in comp[0][2]
    and sum(1 for r in FIRST if f"platform/{r}" in comp[0][2]) == 5, comp)
 ok("...HIGH, and what to do (move them aside, start through the service)",
-   comp and comp[0][2].startswith("HIGH: ") and "Settings → Code check" in comp[0][2], comp)
+   comp and comp[0][2].startswith("HIGH: ") and "Security → Code check" in comp[0][2], comp)
 ok("the whole check wrote at most this one entry", len(a1.rows) == 1, [x[:2] for x in a1.rows][:8])
 
 print("2. The bell: ONE item for them")
@@ -137,7 +137,7 @@ ok("...in its own HIGH bell item, which names no compiled file",
 
 print("6. Every file still listed; the event labelled")
 keys = {f["key"] for f in CI.state(root).get("findings") or []}
-ok("Settings → Code check: every compiled file is still a finding in the state", all(f"platform/{r}" in keys for r in FIRST + MORE),
+ok("Security → Code check: every compiled file is still a finding in the state", all(f"platform/{r}" in keys for r in FIRST + MORE),
    len([k for k in keys if compiled_name(k)]))
 ok("code_integrity_compiled has a readable name and a tab in the Audit portal",
    "code_integrity_compiled" in audit_portal.LABEL and audit_portal.TAB_OF.get("code_integrity_compiled") == "system")

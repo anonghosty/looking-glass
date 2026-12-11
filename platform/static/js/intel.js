@@ -6,6 +6,8 @@
      A rail of reports, the combinations as a set matrix (which values travel together), indicator cards with share bars,
      hosts and repeating hosts. Interactions: focus a value (everything else dims to where it occurs), search, sort,
      copy (per value, per combination, per card as lines or one line), keyboard ([ ] or ← → reports, / search, Esc).
+   * window.LGIntel.openPattern(code, o): an organisational pattern in the same window (org-patterns.js "Open the
+     pattern"; hostpat_intel.py): its issues, "Across reports", and "Organisational pattern" sent on as one finding.
    * "Seen in" report cards on the Definitions tables, and the "Looking Glass asks" card (/api/intel/leads).
    Server side: intel.py. Researchers never see host addresses. Styles: static/css/intel.css. */
 (() => {
@@ -13,7 +15,34 @@
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
-  const get = async (u) => { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+  // lgolink3d (svcwarm4's contract, the lead's GO 2026-12-10): a page that can poll says so (X-LG-Poll: 1); counts not
+  // ready yet come back at once as 202 {working, what, retry_after}: asked again after retry_after seconds (onWorking
+  // told what is being worked out), never handed to a caller as data; an older server (no 202) answers as before
+  const POLL_FOR_MS = 180000;
+  const get = async (u, onWorking) => {
+    const until = Date.now() + POLL_FOR_MS;
+    for (;;) {
+      const r = await fetch(u, { cache: "no-store", headers: { "X-LG-Poll": "1" } });
+      if (r.status === 202) {
+        let w = null; try { w = await r.json(); } catch { w = null; }
+        if (w && w.working) {
+          if (onWorking) { try { onWorking(String(w.what || "")); } catch { /* a caller's display never stops the poll */ } }
+          if (Date.now() > until) throw new Error("still being worked out");
+          await new Promise((ok) => setTimeout(ok, Math.min(30, Math.max(1, Number(w.retry_after) || 3)) * 1000));
+          continue;
+        }
+        return w;
+      }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    }
+  };
+  const working = (where, words) => {   // the one "being worked out" line, above what fills in
+    let n = document.getElementById("igWorking");
+    if (!words) { if (n) n.remove(); return; }
+    if (!n) { n = el("p", "ig-working lg-loading"); n.id = "igWorking"; n.setAttribute("role", "status"); if (where) where.prepend(n); else return; }
+    n.textContent = words;
+  };
   const svg = (d, s = 18, w = 1.8) => { const n = document.createElementNS("http://www.w3.org/2000/svg", "svg"); n.setAttribute("viewBox", "0 0 24 24"); n.setAttribute("width", s); n.setAttribute("height", s); n.setAttribute("aria-hidden", "true");
     const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); p.setAttribute("fill", "none"); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", w); p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round"); n.append(p); return n; };
   const ICON = {
@@ -51,9 +80,12 @@
       .catch(() => fail("it could not be loaded (network). Reload the page to try again."));
   }
   const plural = (n, w) =>`${fmt(n)} ${w}${n === 1 ? "" : /(s|ch|sh|x)$/.test(w) ? "es" : "s"}`;
+  // intellink: a count as the pattern window's own counter gives it (o.count: a number, or words such as "fewer than
+  // 5"), with the word in the singular for exactly 1 (the user: "1 hosts with exactly the set")
+  const counted = (o, n, w) => `${o.count(n)} ${w}${n === 1 || n === "1" ? "" : "s"}`;
   // what people read for a report: its title (services reports), never the collection name
   const rn = (x) => (st?.d?.labels || {})[x] || x;
-  const SEC = { issues: "issue", services: "services report", infections: "infection / category" };
+  const SEC = { issues: "issue", services: "services report", infections: "infection / category", pattern: "organisational pattern" };
 
   // ---------------- copying: one value per line (files, tools) or one line with commas (search boxes, messages)
   // every copy is recorded first, under the person's name (lg-copy.js, insider.py); not recorded = not copied
@@ -91,8 +123,10 @@
     b.append(svg("M5 4h11l3 3v13H5zM9 9h6M9 13h6M9 17h3", 13), el("span", null, "Move to notes"));
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      const d = st.d; close();
-      window.LGNotes?.open(d.name, d.section || "infections", d.title, [{ code, text }]);
+      const d = st.d, r = st.pattern ? d.reports[st.i] : null; close();
+      // a pattern's item (lgolink3): the note on that issue's own name and section, as its Intel gathered keeps it
+      if (r && r.name) window.LGNotes?.open(r.name, r.section || "infections", r.title || r.name, [{ code, text }]);
+      else window.LGNotes?.open(d.name, d.section || "infections", d.title, [{ code, text }]);
     });
     return b;
   }
@@ -113,7 +147,9 @@
     const b = el("button", "ig-tonote"); b.type = "button"; b.hidden = !window.LGNotes;
     b.title = `Open a new note on ${title} with ${code} attached`;
     b.append(svg("M5 4h11l3 3v13H5zM9 9h6M9 13h6M9 17h3", 13), el("span", null, "Move to notes"));
-    b.addEventListener("click", (e) => { e.stopPropagation(); if (st) close(); window.LGNotes?.open(name, section, title, [{ code, text }]); });
+    // a pattern with no code to attach (a Known pattern, an asks pair): the note opens with the pattern written in, so
+    // the note and a finding sent from it say the whole set, not only the issue it is kept on (the user, 2026-12-11)
+    b.addEventListener("click", (e) => { e.stopPropagation(); if (st) close(); window.LGNotes?.open(name, section, title, code ? [{ code, text }] : [], code ? "" : text); });
     return b;
   }
   function copySeg(getValues, what) {
@@ -157,6 +193,7 @@
       const typing = e.target === q || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
       // Esc peels one layer at a time: the search, then the focus, then the window
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;          // used by a layer above (the bell, a menu): n20d
         if (e.target === q && (q.value || st?.q)) { q.value = ""; if (st) { st.q = ""; paint(); } q.blur(); }
         else if (e.target === q) q.blur();
         else if (st?.focus) { st.focus = null; paint(); }
@@ -165,8 +202,8 @@
       }
       if (typing) return;
       if (e.key === "/") { q.focus(); e.preventDefault(); }
-      else if ((e.key === "]" || e.key === "ArrowRight" || e.key === "ArrowDown") && st) { pick(Math.min(st.d.reports.length - 1, st.i + 1)); e.preventDefault(); }
-      else if ((e.key === "[" || e.key === "ArrowLeft" || e.key === "ArrowUp") && st) { pick(Math.max(st.min, st.i - 1)); e.preventDefault(); }
+      else if ((e.key === "]" || e.key === "ArrowRight" || e.key === "ArrowDown") && st) { pick(Math.min(st.d.reports.length - 1, st.i + 1), 1); e.preventDefault(); }
+      else if ((e.key === "[" || e.key === "ArrowLeft" || e.key === "ArrowUp") && st) { pick(Math.max(st.min, st.i - 1), -1); e.preventDefault(); }
     });
     document.body.append(back, box);
   }
@@ -497,7 +534,7 @@
     c1.append(ul1, el("p", "ig-foot", "Each row is one exact set of reports a device was seen in for this name, in the days held in memory." +
       (sTotal > (a.report_sets || []).length ? ` The ${(a.report_sets || []).length} most frequent of ${fmt(sTotal)} are shown.` : "")));
     pane.append(c1);
-    if (d.section === "services") return;             // services: the sinkhole card is at the top
+    if (d.section === "services" || st.pattern) return;   // services: the sinkhole card is at the top; a pattern: no per-name indicators
     // 2. indicators seen in more than one report
     const c2 = el("article", "ig-card g-net");
     const h2 = el("header", "ig-card-h"), t2 = el("div", "ig-card-t");
@@ -616,7 +653,7 @@
       if (reps) row.append(el("span", "ig-every-in ig-every-reps", `in ${reps}`));
       const cr = el("div", "ig-code-row");
       if (i.code) cr.append(codeChip(i.code, what), noteBtn(i.code, what));
-      else cr.append(el("span", "ig-held", "Fewer than 5 devices: no lasting code. An analyst can drill into it."));
+      else cr.append(el("span", "ig-held", "Fewer than 5 devices: no lasting code for this role. An analyst can drill into it."));
       row.append(cr);
       bi.append(row);
     }
@@ -637,7 +674,7 @@
         const what = `Hosts carrying ${i.name}`;
         const cr = el("div", "ig-code-row");
         if (i.code) cr.append(codeChip(i.code, what), noteBtn(i.code, what));
-        else cr.append(el("span", "ig-held", "Fewer than 5 devices: no lasting code. An analyst can drill into it."));
+        else cr.append(el("span", "ig-held", "Fewer than 5 devices: no lasting code for this role. An analyst can drill into it."));
         row.append(cr);
         ul.append(row);
       });
@@ -681,7 +718,7 @@
         const cr = el("div", "ig-code-row"); cr.append(el("span", "ig-every-n", plural(k.hosts, "host")));
         // fewer than 5 devices: the pattern is shown, without a lasting code (small_codes.py); an analyst drills into it
         if (k.code) cr.append(codeChip(k.code, `${s.title}: ${k.items.join(" + ")}`), noteBtn(k.code, `${s.title}: ${k.items.join(" + ")}`));
-        else cr.append(el("span", "ig-held", `Fewer than 5 devices: no lasting code. An analyst can drill into it.`));
+        else cr.append(el("span", "ig-held", `Fewer than 5 devices: no lasting code for this role. An analyst can drill into it.`));
         row.append(set, cr); r.append(row);
       }
       const shownSets = setsOpen ? sets.length : Math.min(3, sets.length);
@@ -731,7 +768,17 @@
     }
     return box;
   }
-  function pick(i) { if (!st || i === st.i || i < st.min || i >= st.d.reports.length) return; st.i = i; st.focus = null; st.open = {}; paint(true); }
+  // intellink (the user: "grey them out"): a rail entry with nothing in it is disabled; [ ] step over it (dir), a
+  // click cannot reach it
+  function pick(i, dir) {
+    if (!st) return;
+    const off = (k) => !!(st.rail && (st.rail.querySelector(`.ig-rep-btn[data-i="${k}"]`) || {}).disabled);
+    while (dir && off(i) && i + dir >= st.min && i + dir < st.d.reports.length) i += dir;
+    if (i === st.i || i < st.min || i >= st.d.reports.length || off(i)) return;
+    st.i = i; st.focus = null; st.open = {}; paint(true);
+  }
+  // a rail entry with nothing in it: shown with its 0, greyed and disabled (no click, no Tab, no Enter)
+  const railNone = (b) => { b.disabled = true; b.setAttribute("aria-disabled", "true"); b.tabIndex = -1; b.classList.add("ig-rep-none"); b.title = "Nothing of the pattern here"; return b; };
   // services: the extra rail entries (-2 pattern fields, -3 about this report) are not in the [ ] cycle
   function pickExtra(i) { if (!st) return; st.i = i; st.focus = null; paint(true); }
   // the pane is drawn again on every click in it (a focus, "more", a view): the keyboard's place stays, on the same
@@ -748,12 +795,12 @@
     function paintNow(scrollTop) {
     const d = st.d;
     st.rail.querySelectorAll(".ig-rep-btn").forEach((b) => { const on = +b.dataset.i === st.i; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
-    if (st.i === -1) { st.pane.replaceChildren(); (st.match ? compareView : acrossView)(st.pane); if (scrollTop) keepPlace(); return; }
-    if (st.i < -1) { if (scrollTop) servicePane(st.i); if (scrollTop) keepPlace(); return; }    // drawn once (forms keep their state)
+    if (st.i === -1) { st.pane.replaceChildren(); (st.pattern && !st.d.across ? patternAcross : st.match ? compareView : acrossView)(st.pane); if (scrollTop) keepPlace(); return; }
+    if (st.i < -1) { if (scrollTop) (st.pattern ? patternPane : servicePane)(st.i); if (scrollTop) keepPlace(); return; }    // drawn once (forms keep their state)
     const r = d.reports[st.i];
     const pane = st.pane; pane.replaceChildren();
     const path = el("div", "ig-path");
-    path.append(el("code", null, r.name || d.title || d.name), el("span", "ig-sep", "›"), el("b", null, rn(r.report)), el("span", "ig-sep", "›"),
+    path.append(el("code", null, r.name || d.title || d.name), el("span", "ig-sep", "›"), el("b", null, rn(st.pattern ? (r.title && r.rep && r.rep !== r.name ? r.rep : r.report) : r.report)), el("span", "ig-sep", "›"),
       el("span", null, st.match ? `${plural(r.records, "record")} carrying ${st.match.value} · what comes with it` : `${plural(r.records, "record")} · what comes with it here`));
     if (st.match) {                                  // the name's whole picture is one click away
       const all = el("button", "ig-more ig-all", `All of ${r.name}`); all.type = "button";
@@ -767,8 +814,11 @@
       f.addEventListener("click", () => { st.focus = null; paint(); }); path.append(f);
     }
     pane.append(path);
+    // an organisational pattern (openPattern): the item's state when there is nothing to count, then the pattern's own
+    // code bar (its LG-O code: the one code in this window, the Architect's Q2), then the same cards
+    if (st.pattern && r.state !== "ok") { pane.append(el("p", "ig-empty", stateText(r))); if (scrollTop) keepPlace(); return; }
     const ks = [...r.indicators].sort((a, b) => (ORDER.indexOf(a.kind) + 1 || 99) - (ORDER.indexOf(b.kind) + 1 || 99));
-    if (!ks.length) { pane.append(el("p", "ig-empty", "This report carries nothing more for it than the name.")); return; }
+    if (!ks.length) { pane.append(el("p", "ig-empty", st.pattern ? "These records carry nothing more for it than the name." : "This report carries nothing more for it than the name.")); return; }
     if (r.combinations?.length) pane.append(comboCard(r));
     else if (r.single?.code) {
       // one combination only: no card, but its code, so an analyst can still pull exactly these devices
@@ -784,7 +834,7 @@
     // decoded beacons here (5 or more devices per value): each operator's code and "Move to notes", like every other
     // pattern; a note sent on as a finding takes exactly those records to the Findings page (beacon_findings.py)
     const ops = [...((r.indicators.find((k) => k.kind === "Beacon operator") || {}).values || [])].sort((a, b) => (b.count || 0) - (a.count || 0));
-    if (ops.length && (r.section || d.section) !== "services" && (r.section || d.section) !== "issues") {
+    if (ops.length && (r.section || d.section) !== "services" && (r.section || d.section) !== "issues" && (r.section || d.section) !== "pattern") {
       const nm = r.name || d.name;
       const bar = el("div", "ig-sec-block ig-beacon-ops"); bar.append(el("div", "ig-cmp-k", "Decoded beacons here need a serious look"));
       for (const v of ops.slice(0, 6)) {
@@ -860,15 +910,15 @@
       const b = el("button", "ig-rep-btn ig-rep-x"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -1;
       b.append(el("span", "ig-rep-n", "Across reports"), el("span", "ig-rep-m", svc
         ? `${fmt(a.multi_devices || 0)} in other reports · ${fmt(d.sinkholes?.hosts || 0)} calling sinkholes`
-        : `${fmt(a.multi_devices || 0)} devices in 2+ · ${fmt(a.shared_total || 0)} shared`));
+        : `${plural(a.cross_combos_total || 0, "combination")} · ${plural(a.multi_devices || 0, "device")} in 2+`));
       if (svc && d.sinkholes?.hosts) b.classList.add("alert");
-      b.addEventListener("click", () => pick(-1)); rail.append(b);
+      if (a && !(a.multi_devices || 0)) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
     }
     d.reports.forEach((r, i) => {
       const b = el("button", "ig-rep-btn"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = i;
       const kinds = r.indicators.length;
       b.append(el("span", "ig-rep-n", svc ? "Patterns and combinations" : rn(r.report)),
-        el("span", "ig-rep-m", `${fmt(r.records)} · ${kinds ? plural(kinds, svc ? "field" : "kind") : svc ? "tags only" : "name only"}`));
+        el("span", "ig-rep-m", `${plural(r.records, "record")} · ${kinds ? plural(kinds, svc ? "field" : "kind") : svc ? "tags only" : "name only"}`));
       const bar = el("i", "ig-rep-bar"); bar.style.width = `${Math.max(3, (r.records / maxRec) * 100)}%`; b.append(bar);
       if (!kinds) b.classList.add("bare");
       b.addEventListener("click", () => pick(i)); rail.append(b);
@@ -888,6 +938,349 @@
     paint(true);
     // Explore: straight to the reports with the indicator searched, past "Looking Glass asks" above them
     if (st.q) requestAnimationFrame(() => body.scrollTo({ top: Math.max(0, layout.offsetTop - 12), behavior: "instant" }));
+  }
+
+  // ---------------- an organisational pattern in this same window (lgolink2; the user, 2026-12-09: "it should appear
+  // just like this ... when you click open pattern", "and there has to be the organisation pattern tab in there so they
+  // can also send that one as a full finding"). openPattern(code, o) draws the window above with the pattern as its
+  // subject: one rail item per issue of the pattern, its values counted over the pattern's hosts only
+  // (GET /api/intel/patterns/<code>/intel?item=, hostpat_intel.py), "Across reports" first, and "Organisational
+  // pattern": the whole pattern (issues, networks, days as counts) with its LG-O code and Move to notes, so the whole
+  // pattern goes on as ONE finding through the notes route (notes.py accepts an LG-O code of a kept pattern). The page
+  // (org-patterns.js) hands in its own reading of the pattern routes:
+  //   o = { drillUrl, intelUrl(item), keys(j), itemText(k), itemCount(j, k), count(v), nets(j) -> [{asn, label, n}],
+  //         otherNets(j), perDay(j) -> {day: n}, csv(statusEl), analyst, acode(j) -> { target, day, total } or null, start }
+  // No host is listed here, for any role. Make analyst code (analysts, Unusual activity): the network select and the
+  // slot pattern-acode.js fills (event lg:pattern-hosts on o.acode(j).target), the server picking the hosts.
+  const GROUPS = ["Infections", "Issues", "CVEs"];          // the universal kinds, in the platforms' order
+  const STATE_META = { fewer: "fewer than 5 hosts", not_in_memory: "not in memory", report: "a report", error: "could not load" };
+  function stateText(r) {
+    if (r.state === "fewer") return `Fewer than 5 of the pattern's hosts carry ${r.report}, so nothing more is shown here.`;
+    if (r.state === "report") return `${r.text || ""} ${st.pattern.o.count(r.total)} of the pattern's hosts are in it.`.trim();
+    return r.text || "Nothing to show for it right now.";
+  }
+  function patternChip(code, what) {
+    const b = el("button", "ig-code"); b.type = "button";
+    b.title = `Pattern code ${code}: copy it into your note. Sent on as a finding, it stands for the whole organisational pattern.`;
+    b.setAttribute("aria-label", `Copy the pattern code ${code}`);
+    b.append(el("span", "ig-code-k", "Code"), el("code", null, code), svg(ICON.copy, 11));
+    b.addEventListener("click", (e) => { e.stopPropagation(); copy(`${code} (${what})`, `the code ${code}`); });
+    return b;
+  }
+  // the note is kept on the pattern's first infection / category or issue (notes are kept per name), its title the pattern
+  function patternNote(text) {
+    const p = st.pattern, k = p.keys.find((x) => /^(inf|cve):/.test(x)) || p.keys[0] || "";
+    const kind = k.slice(0, k.indexOf(":")), name = k.slice(k.indexOf(":") + 1);
+    const section = kind === "cve" ? "issues" : kind === "rep" ? "services" : "infections";
+    // an LG-O or LG-XO code goes on a note (notes.py PATTERN_RX). An infection combination (LG-AB) has no pattern code:
+    // lgolink3c (S8) it carries the existing combination code of its kind, the LG-X code Across reports already gives
+    // (hostpat_intel across: intel.cross_code, recorded in the code book by on_codes, so notes.py accepts it) for the
+    // cross-report pattern whose infections are exactly the combination's; none at 5 or more devices: words only
+    // a Known pattern carries its own code LG-KP (o.patternCode, from the server; 2026-12-11), so its finding opens in
+    // the Executive portal like any pattern
+    const kp = /^LG-KP-[0-9A-F]{10}$/.test(p.o.patternCode || "") ? p.o.patternCode : "";
+    return noteBtnFor(name, section, `${kindOf(p)} ${kp || p.code}`, kp || (/^LG-(O|XO)-/.test(p.code) ? p.code : comboCode(p)), kp ? `${text} (${kp})` : text);
+  }
+  function comboCode(p) {
+    if (!/^(?:LG-AB|A)-/.test(p.code)) return "";
+    const want = p.keys.filter((k) => k.startsWith("inf:")).map((k) => k.slice(4).toLowerCase()).sort().join("\n");
+    const infs = (x) => [...new Set(x.parts.flatMap((q) => q.items).filter((v) => /^Infection: /.test(v)).map((v) => v.slice(11).toLowerCase()))].sort().join("\n");
+    const hit = ((st.d.across || {}).cross_combos || []).filter((x) => x.code && infs(x) === want).sort((a, b) => b.devices - a.devices)[0];
+    return hit ? hit.code : "";
+  }
+  // a card of counts in the value cards' own look (Value, its count; Lines / One line / copy)
+  function countCard(title, group, rows, col) {
+    const card = el("article", `ig-card g-${group}`);
+    const head = el("header", "ig-card-h");
+    const t = el("div", "ig-card-t"); t.append(el("i"), el("b", null, title), el("span", null, `${fmt(rows.length)} listed`));
+    head.append(t, copySeg(() => rows.map((x) => x.label), title.toLowerCase()));
+    const cols = el("div", "ig-cols"); cols.append(el("span", null, "Value"), el("span", null, col), el("span"), el("span"));
+    const ul = el("ul", "ig-vals"), max = Math.max(1, ...rows.map((x) => (typeof x.n === "number" ? x.n : 0)));
+    for (const x of rows) {
+      const li = el("li", "ig-v"); li.dataset.value = x.label;
+      li.style.setProperty("--w", String(Math.max(1.5, ((typeof x.n === "number" ? x.n : 0) / max) * 100)));
+      const main = el("div", "ig-v-main"); main.append(el("code", null, x.label));
+      const f = el("div", "ig-fig"), rec = el("span", "ig-f-rec"); rec.append(el("b", null, st.pattern.o.count(x.n))); f.append(rec, el("span", "ig-f-host"), el("span", "ig-f-rep none"));
+      li.append(main, f, iconBtn(ICON.copy, `Copy ${x.label}`, () => copy(x.label, "the value"), "ig-v-copy"));
+      // a row that drills down (an issue opens its item, a network the analysts' host view), as a value row focuses
+      if (x.go) { li.classList.add("ig-go"); li.style.cursor = "pointer"; li.title = x.tip || ""; li.addEventListener("click", x.go); }
+      if (st.q && !x.label.toLowerCase().includes(st.q)) li.classList.add("out");
+      ul.append(li);
+    }
+    if (!rows.length) ul.append(el("li", "ig-foot", "Fewer than 5 in every one."));
+    card.append(head, cols, ul);
+    return card;
+  }
+  // what the window names the row it opened: an infection combination (LG-AB, Abnormal issue counts) or a pattern (lgolink3)
+  const patKind = (c) => (/^(?:LG-AB|A)-/.test(c) ? "Abnormal issue count" : /^LG-XO-/.test(c) ? "Cross-organisation pattern" : "Organisational pattern");
+  // a window opened with its own kind (o.kind: a Known pattern, an issue pair with no code; 2026-12-11)
+  const kindOf = (p) => (p.o && p.o.kind) || patKind(p.code);
+  // one organisation of a cross-organisation match (lgolink3, the user's "yes": "a click shows that organisation's
+  // part"): its own count of hosts carrying exactly the set, its share of the match, and for analysts the analyst code
+  // for that organisation (the same slot pattern-acode.js fills)
+  // the organisations a window lists: a Cross-organisation match's, or a Known pattern's networks (o.orgList, 2026-12-11)
+  const orgsOf = (o) => (o.cross ? o.cross.orgs : o.orgList || []);
+  function orgPane(i) {
+    const p = st.pattern, o = p.o, list = orgsOf(o), x = list[i], pane = st.pane; pane.replaceChildren();
+    const path = el("div", "ig-path");
+    path.append(el("code", null, p.code), el("span", "ig-sep", "›"), el("b", null, x.label), el("span", "ig-sep", "›"),
+      el("span", null, `${counted(o, x.n, "host")} carrying ${o.cross ? "exactly the set" : "every item of the pattern"}`));
+    pane.append(path);
+    // its own drill-down (2026-12-11, the user: "the organisations listed are also useless"): the same window on this
+    // organisation's hosts, each issue's analysis and codes, its Across reports
+    if (o.orgOpen) {
+      const go = el("div", "ig-one-code");
+      const b = el("button", "ig-tonote"); b.type = "button";
+      b.append(svg(ICON.search, 13), el("span", null, `Drill down into ${x.label}`));
+      b.title = "This organisation's hosts only: each issue's combinations and values with their codes, and its Across reports";
+      b.addEventListener("click", (e) => { e.stopPropagation(); o.orgOpen(x); });
+      go.append(el("span", null, "Every issue of the pattern on this organisation's hosts, with its own codes"), b);
+      pane.append(go);
+    }
+    const grid = el("div", "ig-grid");
+    grid.append(countCard("This organisation", "net", [{ label: x.label, n: x.n }], "Hosts"),
+      countCard(o.cross ? "Organisations affected" : "Networks", "net", list.map((y) => ({ label: y.label, n: y.n })).concat(o.cross && o.cross.other ? [{ label: "Other networks", n: o.cross.other }] : []), "Hosts"));
+    pane.append(grid);
+    const ac = o.analyst && o.acode ? o.acode(p.j) : null;
+    if (ac) {
+      const ab = el("div", "ig-one-code ig-acode"), slot = el("span", "op-acode");
+      ab.append(el("span", null, `Analysts: pass this organisation's hosts of the pattern on as an analyst code`), slot); pane.append(ab);
+      // lgolink3c (the lead's (d): "the Cross window's organisation item sends LG-XO plus the AS number; the Org window
+      // sends LG-O (the core)"): the server picks that organisation's hosts with exactly the Cross set
+      ac.target.dispatchEvent(new CustomEvent("lg:pattern-hosts", { detail: { slot, code: p.code, ticks: [], asn: String(x.asn), day: ac.day, total: x.n, max: 5000 } }));
+    }
+  }
+  function patternPane() {
+    const p = st.pattern, o = p.o, j = p.j, pane = st.pane; pane.replaceChildren();
+    if (st.i <= -10 && (o.cross || o.orgList)) { orgPane(-10 - st.i); return; }
+    const issues = p.keys.map((k) => (st.d.reports.find((r) => r.item === k) || {}).title || o.itemText(k));   // readable (lgolink3)
+    const path = el("div", "ig-path");
+    if (o.backTo) {                    // one organisation's part (2026-12-11): back to the whole pattern
+      const bk = el("button", "ig-tonote"); bk.type = "button"; bk.append(el("span", null, "‹ The whole pattern"));
+      bk.addEventListener("click", (e) => { e.stopPropagation(); o.backTo(); });
+      path.append(bk);
+    }
+    path.append(el("code", null, p.code), el("span", "ig-sep", "›"), el("b", null, kindOf(p)), el("span", "ig-sep", "›"),
+      el("span", null, o.cross ? `matched in ${plural(o.cross.orgs.length, "organisation")}`
+        : `${counted(o, j.total, "host")} · every issue together`));
+    pane.append(path);
+    const bar = el("div", "ig-one-code");
+    const said = el("span", "ig-held"); said.setAttribute("role", "status");
+    const csv = el("button", "ig-tonote"); csv.type = "button"; csv.append(svg(ICON.copy, 13), el("span", null, "Download the counts (CSV)"));
+    csv.title = "The pattern's counts as a CSV file (issues, networks, days): every download is logged";
+    csv.addEventListener("click", (e) => { e.stopPropagation(); o.csv(said); });
+    bar.append(el("span", null, `Every host here carries this set${issues.length ? `: ${issues.join(" + ")}` : ""}`),
+      // a Known pattern's chip carries its own LG-KP code (the user's screenshot, 2026-12-11: the chip showed the names)
+      patternChip(/^LG-KP-[0-9A-F]{10}$/.test(o.patternCode || "") ? o.patternCode : p.code,
+        `${o.patternCode ? "known" : "organisational"} pattern: ${issues.join(" + ")}`),
+      patternNote(`${kindOf(p)}${o.patternCode ? "" : ` ${p.code}`}: ${issues.join(" + ")} · ${o.cross ? `in ${plural(o.cross.orgs.length, "organisation")}` : counted(o, j.total, "host")}`), ...(o.csv ? [csv] : []), said);
+    pane.append(bar);
+    // analysts (Unusual activity): Make analyst code for the whole pattern or one network, the button pattern-acode.js
+    // puts in the slot; it posts the code, no tick and the network, never an address (the server picks the hosts).
+    // A cross match: per organisation only, on its organisation's item (lgolink3c: no whole-pattern figure here)
+    const ac = o.analyst && o.acode && !o.cross ? o.acode(j) : null;
+    if (ac) {
+      const ab = el("div", "ig-one-code ig-acode");
+      const sel = el("select", "dz-input lg-enhance"); sel.id = "igPatNet"; sel.name = "igPatNet"; sel.setAttribute("aria-label", "Make the analyst code for one network");
+      // E1: an Organisational row's window: only its organisation, the row's own count (the server: exactly the shown set)
+      if (ac.asn) sel.append(new Option(`${(o.nets(j).find((y) => String(y.asn) === String(ac.asn)) || { label: `Name not known (AS${ac.asn})` }).label} · ${counted(o, ac.total, "host")} on ${ac.day}`, String(ac.asn)));
+      else {
+        sel.append(new Option(`Every network · ${counted(o, ac.total, "host")} on ${ac.day}`, ""));
+        for (const x of o.nets(j)) sel.append(new Option(`${x.label} · ${counted(o, x.n, "host")} over the kept days`, x.asn));
+      }
+      const slot = el("span", "op-acode");
+      const fire = () => {
+        const x = o.nets(j).find((y) => String(y.asn) === sel.value);
+        slot.replaceChildren();
+        ac.target.dispatchEvent(new CustomEvent("lg:pattern-hosts", { detail: { slot, code: o.lgo || p.code, ticks: [], asn: sel.value,
+          day: ac.day, total: x ? x.n : ac.total, max: 5000 } }));
+      };
+      sel.addEventListener("change", fire);
+      ab.append(el("span", null, "Analysts: pass the pattern's hosts on as an analyst code"), sel, slot);
+      pane.append(ab); fire();
+    }
+    if (j.items == null && j.per_day == null && !o.analyst) {
+      pane.append(el("p", "ig-empty", "Fewer than 5 hosts carry the whole pattern now, so nothing more is shown."));
+      return;
+    }
+    const grid = el("div", "ig-grid");
+    // the issues by their universal kind (Infections, Issues, CVEs), each row opening its item in the rail
+    for (const grp of GROUPS) {
+      const ks = p.keys.filter((k) => o.groupOf(k) === grp);
+      if (ks.length) grid.append(countCard(grp, grp === "Infections" ? "net" : grp === "CVEs" ? "cve" : "tag", ks.map((k) => ({ label: (st.d.reports.find((r) => r.item === k) || {}).title || o.itemText(k),
+        // lgolink3c: a row's window counts each issue on the row's own base (the intel answer's total)
+        n: o.fromParts ? (st.d.reports.find((r) => r.item === k) || {}).total : o.itemCount(j, k),
+        tip: `Open ${o.itemText(k)}: what comes with it on the pattern's hosts`, go: () => pick(st.d.reports.findIndex((r) => r.item === k)) })), "Hosts"));
+    }
+    const nets = o.nets(j).map((x) => ({ label: x.label, n: x.n, tip: o.openHosts ? `The hosts of the pattern in ${x.label}` : "",
+      go: o.openHosts ? () => { close(); o.openHosts(x.asn); } : null }));
+    if (o.otherNets(j)) nets.push({ label: "Other networks", n: o.otherNets(j) });
+    // a cross match: its Organisations affected (each organisation's own count of hosts carrying exactly the set)
+    if (o.cross) grid.append(countCard("Organisations affected", "net", o.cross.orgs.map((y) => ({ label: y.label, n: y.n }))
+      .concat(o.cross.other ? [{ label: "Other networks", n: o.cross.other }] : []), "Hosts"));
+    else grid.append(countCard("Networks", "net", nets, "Hosts"));
+    const per = o.perDay(j);
+    grid.append(countCard("Days seen", "meta", Object.keys(per).sort().map((d) => ({ label: d, n: per[d] })), "Hosts"));
+    pane.append(grid);
+    // analysts: the pattern's finding (its days, open or closed), as the analysts' drill-down shows it
+    if (o.analyst && j.finding) {
+      const f = j.finding, fd = f.days || [];
+      const fb = el("div", "ig-sec-block"); fb.append(el("div", "ig-cmp-k", "Its finding"),
+        el("p", "ig-foot", `${f.status === "closed" ? "Closed" : "Open"} · seen on ${plural(fd.length, "day")}${f.first ? `, first ${f.first}` : ""}${f.last ? `, last ${f.last}` : ""}`));
+      if (f.hosts_note) fb.append(el("p", "ig-foot", `${counted(o, f.hosts_count, "host")}: ${f.hosts_note}.`));
+      pane.append(fb);
+    }
+  }
+  // "Across reports" for a pattern: its issues side by side (records and devices counted, the top value of each kind)
+  function patternAcross(pane) {
+    const path = el("div", "ig-path");
+    path.append(el("code", null, st.pattern.code), el("span", "ig-sep", "›"), el("b", null, "Across reports"), el("span", "ig-sep", "›"),
+      el("span", null, `${plural(st.d.reports.length, "issue")} of the pattern side by side`));
+    pane.append(path);
+    const grid = el("div", "ig-cmp");
+    st.d.reports.forEach((r, i) => {
+      const col = el("article", "ig-card ig-cmp-col");
+      const head = el("header", "ig-cmp-h"); head.append(el("code", "ig-cmp-name", r.report)); col.append(head);
+      const figs = el("div", "ig-cmp-fig");
+      if (r.state === "ok") figs.append(el("span", null, plural(r.records, "record")), el("span", null, `${plural(r.devices, "device")} (counted)`));
+      else if (r.state === "report" && r.total != null) figs.append(el("span", null, "a report"), el("span", null, `${counted(st.pattern.o, r.total, "host")} of the pattern in it`));
+      else figs.append(el("span", null, STATE_META[r.state] || ""));
+      col.append(figs);
+      if (r.state === "ok" && r.indicators.length) {
+        const ob = el("div", "ig-cmp-sec"); ob.append(el("div", "ig-cmp-k", "Indicators"));
+        const dl = el("dl", "ig-cmp-kinds");
+        for (const k of r.indicators) {
+          const top = k.values[0];
+          dl.append(el("dt", null, k.kind), el("dd", null, top ? `${shownValue(k.kind, top.value)}${k.distinct > 1 ? `  (+${fmt(k.distinct - 1)} more)` : ""}` : `${fmt(k.hidden)} on fewer than 5 devices`));
+        }
+        ob.append(dl); col.append(ob);
+      }
+      const go = el("button", "ig-more", "Open this issue"); go.type = "button"; go.addEventListener("click", () => pick(i));
+      col.append(go); grid.append(col);
+    });
+    pane.append(grid);
+  }
+  async function openPattern(code, o) {
+    const gen = ++openGen;
+    shell();
+    $("igName").textContent = o.title || code; $("igSec").textContent = SEC.pattern; $("igMeta").replaceChildren(); $("igQ").value = "";
+    body.replaceChildren(el("div", "ig-loading lg-loading", "Gathering the pattern's issues and what comes with them…"));
+    back.hidden = false; box.hidden = false; document.documentElement.classList.add("ig-open");
+    const why = (e) => (window.LGLoader?.errorText ? window.LGLoader.errorText(e) : String(e?.message || e));
+    let j, keys;
+    try {
+      j = o.drill ? await o.drill() : await get(o.drillUrl);   // o.drill: a row that carries its own counts (lgolink3)
+      if (gen !== openGen || box.hidden) return;
+      keys = o.keys(j);
+    } catch (e) { if (gen === openGen && !box.hidden) body.replaceChildren(el("p", "ig-empty", `Could not open the pattern: ${why(e)}`)); return; }
+    const order = (k) => GROUPS.indexOf(o.groupOf(k));
+    keys = keys.map((k, i) => [k, i]).sort((a, b) => order(a[0]) - order(b[0]) || a[1] - b[1]).map((x) => x[0]);
+    // lgolink3d (the lead on live, 2026-12-10: one slow item, /intel?item=cve:CVE-2023-48795, held the whole window on
+    // "Gathering…" for over a minute): the window is drawn at once, each item as it arrives with its own state; an
+    // item slower than ITEM_SLOW_MS says so on its own line and still fills in when its answer comes
+    const parts = keys.map(() => ({ state: "loading", text: "Being gathered…" }));
+    let across = null, queued = false;
+    const redraw = () => { if (queued) return; queued = true; queueMicrotask(() => { queued = false; if (gen === openGen && !box.hidden) drawPattern(code, o, j, keys, parts, across, gen); }); };
+    keys.forEach((k, i) => {
+      // no per-issue route (a Known pattern: every one of its hosts carries each issue; 2026-12-11): its count only
+      if (!o.intelUrl) { parts[i] = { state: "report", text: o.itemNote || "", total: j.total }; return; }
+      const slow = setTimeout(() => { if (parts[i].state === "loading") { parts[i] = { state: "loading", text: SLOW_TEXT }; redraw(); } }, ITEM_SLOW_MS);
+      get(o.intelUrl(k)).then((x) => x, (e) => ({ state: "error", text: `Could not gather it: ${why(e)}` }))
+        .then((x) => { clearTimeout(slow); parts[i] = x || { state: "error", text: "Could not gather it." }; redraw(); });
+    });
+    // the pattern's Across reports (lgolink3): the same answer shape as /api/intel's across, on the pattern's hosts
+    if (o.acrossUrl) get(o.acrossUrl).then((x) => { across = x; redraw(); }, () => {});
+    drawPattern(code, o, j, keys, parts, across, gen);
+  }
+  const ITEM_SLOW_MS = 15000;
+  const SLOW_TEXT = "Still being gathered: this issue is slow on the server just now. It fills in here when it arrives; the other issues are ready.";
+  STATE_META.loading = "being gathered…";
+  function drawPattern(code, o, j, keys, parts, across, gen) {
+    const keep = st && st.pattern && st.pattern.gen === gen ? { i: st.i, q: st.q, sort: st.sort, open: st.open } : null;
+    // one rail item per issue and report, as Intel gathered lists a name per report (lgolink3; the user, 2026-12-09: "so
+    // we will have the normal intel page for researchers how the intel pattern analysis and code selection is"): each
+    // entry is /api/intel's report entry (intel.py gathered / services_intel.py intel_view) on the pattern's hosts,
+    // its sets with their own LG-C codes; name and section are the issue's, so Move to notes keeps it on that name
+    const reports = keys.flatMap((k, i) => {
+      const x = parts[i] || {}, label = x.title || o.itemText(k);
+      const base = { item: k, state: x.state || "error", text: x.text || "", total: x.total };
+      const subs = x.state === "ok" && (x.reports || []).length ? x.reports : [x];
+      return subs.map((r) => ({ ...base, report: subs.length > 1 ? `${label} · ${r.title || r.report}` : label, rep: r.report || "",
+        name: r.name || "", section: r.section || "", title: label, records: r.records || 0, devices: r.devices || x.devices || 0,
+        indicators: r.indicators || [], combinations: r.combinations || [], single: r.single || null,
+        combinations_total: r.combinations_total || 0, combinations_small: r.combinations_small || 0, combo_of: r.combo_of }));
+    });
+    const nets = o.nets(j), per = o.perDay(j), meta = $("igMeta"); meta.replaceChildren();
+    if (o.cross) $("igSec").textContent = "cross-organisation pattern";
+    else if (/^(?:LG-AB|A)-/i.test(code)) $("igSec").textContent = "abnormal issue count";   // lgolink3c: an LG-AB row is no pattern
+    else if (o.kind === "Known pattern") $("igSec").textContent = "known pattern";            // not "organisational" (2026-12-11)
+    for (const [n, l] of (o.cross ? [[fmt(o.cross.orgs.length), o.cross.orgs.length === 1 ? " organisation matched" : " organisations matched"]] : []).concat(o.cross ? [] : [[/^LG-O-/.test(code) && nets.length === 1 ? nets[0].label : "", ""], [o.count(j.total), j.total === 1 ? " host" : " hosts"], [fmt(nets.length + (o.otherNets(j) ? 1 : 0)), nets.length + (o.otherNets(j) ? 1 : 0) === 1 ? " network" : " networks"]]).concat([
+                          [fmt(Object.keys(per).length), Object.keys(per).length === 1 ? " day seen" : " days seen"],
+                          [Object.keys(per).sort().map((x) => x.slice(5)).join(" · "), " kept"]]))
+      { if (!n) continue; const s = el("span"); s.append(el("b", null, n), document.createTextNode(l)); meta.append(s); }
+    body.replaceChildren();
+    const layout = el("div", "ig-layout");
+    const rail = el("nav", "ig-rail"); rail.setAttribute("role", "tablist"); rail.setAttribute("aria-label", "Issues of the pattern");
+    // the pattern first, so it is in view and can be sent on as one finding (the user: "there has to be the
+    // organisation pattern tab in there so they can also send that one as a full finding")
+    rail.append(el("div", "ig-rail-h", "The pattern"));
+    const org = el("button", "ig-rep-btn ig-rep-s ig-rep-org"); org.type = "button"; org.setAttribute("role", "tab"); org.dataset.i = -4;
+    org.append(el("span", "ig-rep-n", o.kind || patKind(code)),
+      el("span", "ig-rep-m", o.cross ? `${plural(o.cross.orgs.length, "organisation")} · send it on as one finding` : `${counted(o, j.total, "host")} · send it on as one finding`));
+    org.addEventListener("click", () => pickExtra(-4)); rail.append(org);
+    if (o.cross || (o.orgList || []).length) {     // one item per organisation, with its own count (a Known pattern's too)
+      const list = orgsOf(o);
+      rail.append(el("div", "ig-rail-h", `Organisations ${list.length}`));
+      list.forEach((x, n) => {
+        const b = el("button", "ig-rep-btn ig-rep-s ig-rep-orgx"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -10 - n;
+        b.append(el("span", "ig-rep-n", x.label), el("span", "ig-rep-m", `${counted(o, x.n, "host")} ${o.cross ? "with exactly the set" : "with every item"}`));
+        b.addEventListener("click", () => pickExtra(-10 - n)); rail.append(b);
+      });
+    }
+    rail.append(el("div", "ig-rail-h", `Seen in ${plural(reports.length, "issue")}`));
+    const cross = reports.length > 1 || !!across?.across;
+    if (cross) {
+      const b = el("button", "ig-rep-btn ig-rep-x"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -1;
+      const a = across?.across;
+      // every host in one report only (LG-XO-8C267459: 199 hosts, Sinkhole HTTP only, 2026-12-11): said so, never a
+      // "0 combinations · 0 devices in 2+" that reads as broken
+      const one = a && !(a.multi_devices || 0) && (a.report_sets || []).length === 1 ? a.report_sets[0] : null;
+      b.append(el("span", "ig-rep-n", "Across reports"), el("span", "ig-rep-m", one
+        ? `${one.devices === a.devices ? "all " : ""}${plural(one.devices, "device")} in one report only: ${(a.labels || {})[one.reports[0]] || one.reports[0]}`
+        : a ? `${plural(a.cross_combos_total || 0, "combination")} · ${plural(a.multi_devices || 0, "device")} in 2+`
+        // issues that are reports only (services reports: no records counted here) say their hosts, not "0 records"
+        // (the user, 2026-12-11)
+        : reports.some((r) => r.records) ? `${plural(reports.length, "issue")} side by side · ${fmt(reports.reduce((s, r) => s + r.records, 0))} records`
+          : `${plural(reports.length, "issue")} side by side · ${counted(o, j.total, "host")}`));
+      if (a && !(a.multi_devices || 0)) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
+    }
+    const maxRec = Math.max(1, ...reports.map((r) => r.records));
+    let grpNow = "";
+    reports.forEach((r, i) => {
+      const grp = o.groupOf(r.item);
+      if (grp !== grpNow) { grpNow = grp; rail.append(el("div", "ig-rail-h ig-rail-g", grp)); }
+      const b = el("button", "ig-rep-btn"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = i;
+      const kinds = r.indicators.length;
+      b.append(el("span", "ig-rep-n", r.report),
+        el("span", "ig-rep-m", r.state === "ok" ? `${plural(r.records, "record")} · ${plural(r.devices, "host")} in memory · ${kinds ? plural(kinds, "kind") : "name only"}`
+          : r.state === "report" && r.total != null ? `a report · ${counted(o, r.total, "host")} of the pattern in it` : STATE_META[r.state] || ""));
+      // a bar only for records counted (a report's 3% stub read as a dash under its name; the user, 2026-12-11)
+      if (r.records) { const bar = el("i", "ig-rep-bar"); bar.style.width = `${Math.max(3, (r.records / maxRec) * 100)}%`; b.append(bar); }
+      if (r.state !== "ok" || !kinds) b.classList.add("bare");
+      if (r.state === "ok" && !r.records) { rail.append(railNone(b)); return; }
+      b.addEventListener("click", () => pick(i)); rail.append(b);
+    });
+    rail.append(el("p", "ig-keys", "[ ]  switch issue · /  search · Esc  close"));
+    // an arrival keeps the pane the user is in (a pattern or organisation pane is drawn once: its forms keep their state)
+    const pane = keep && st.pane ? st.pane : el("div", "ig-pane");
+    layout.append(rail, pane);
+    body.append(layout, el("p", "ig-note", "Indicators only: the hosts themselves are never shown here. Addresses inside URLs and banners are masked."));
+    st = { d: { name: code, title: code, section: "pattern", reports, across: across?.across || null, days: across?.across?.days || [], labels: across?.across?.labels || {}, min_hosts: 5 }, pattern: { code, o, j, keys, gen }, i: o.start === "issue" && reports.length ? 0 : -4,   // the pattern first: it is what is sent on
+           q: "", sort: "count", focus: null, open: {}, rail, pane, min: cross ? -1 : 0 };
+    if (keep) { st.i = keep.i >= reports.length || (keep.i < st.min && keep.i > -4) ? st.min : keep.i; st.q = keep.q; st.sort = keep.sort; st.open = keep.open; }   // an arrival keeps the user's place
+    // the pattern's own pane (its figures count every issue) is drawn again as issues arrive, unless the user is typing in it
+    const typing = !!keep && (pane.contains(document.activeElement) || [...pane.querySelectorAll("textarea, input[type=text]")].some((x) => x.value));
+    paint(!keep || (st.i < -1 && !typing));
   }
 
   // ---------------- Explore a match (the user, 2026-11-15): exactly what Looking Glass stated
@@ -928,7 +1321,7 @@
     if (many) {
       const b = el("button", "ig-rep-btn ig-rep-x"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -1;
       b.append(el("span", "ig-rep-n", "Side by side"), el("span", "ig-rep-m", `${plural(places.length, "place")} · tags and patterns compared`));
-      b.addEventListener("click", () => pick(-1)); rail.append(b);
+      if (a && !(a.multi_devices || 0)) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
     }
     const maxRec = Math.max(1, ...places.map((p) => p.records));
     places.forEach((p, i) => {
@@ -1012,8 +1405,18 @@
   let summary = null;
   // the tables' "Seen in" and "Across reports" come from here: the page's logo stays until it is in, so the tables are
   // drawn once with their report cards instead of being drawn plain and then redrawn (2026-11-15)
-  const summaryReady = (window.LGLoader?.wait || ((p) => p))(
-    get("/api/intel/summary").then((s) => { summary = s; decorate(document); return s; }).catch(() => null), "Opening definitions and intel");
+  // Unusual activity (the analysts' patterns card, data-hosts="1") loads this file only for openPattern: no summary is
+  // asked there and no loading screen waits for one (lgolink2)
+  const PATTERNS_ONLY = !!document.querySelector('#cardPat[data-hosts="1"]') && !document.getElementById("cardLeads");
+  // lgolink3d: the loading screen waits for the first answer only; "being worked out" (202) lets the page open, says so,
+  // and the "Seen in" cards are added when the counts arrive (decorate)
+  const summaryReady = PATTERNS_ONLY ? Promise.resolve(null) : (window.LGLoader?.wait || ((p) => p))(new Promise((first) => {
+    get("/api/intel/summary", (what) => {
+      working(document.querySelector("main"), `Intel gathered is being worked out${what ? ` (${what})` : ""}: the "Seen in" cards fill in when the counts arrive.`);
+      first(null);
+    }).then((s) => { summary = s && typeof s === "object" ? s : null; working(null, ""); decorate(document); first(summary); return s; })
+      .catch(() => { working(null, ""); first(null); return null; });
+  }), "Opening definitions and intel");
   function decorate(root) {
     if (!summary) return;
     for (const cell of (root || document).querySelectorAll("[data-intel-name]")) {
@@ -1047,7 +1450,10 @@
     $("leadSub").textContent = "Comparing every indicator across names and reports.";
     const det = window.LGDetective?.mount(card, "comparing every indicator across names and reports");
     if (det) card.querySelector(".dz-head").after(det.el);
-    let d; try { d = await get("/api/intel/leads"); } catch {
+    let d; try {
+      d = await get("/api/intel/leads", (what) => { $("leadSub").textContent = `Being worked out${what ? `: ${what}` : ""}. The asks show here when the counts arrive.`; });
+      if (!d || !Array.isArray(d.leads)) throw new Error("no leads");
+    } catch {
       if (det) await det.nothing("Looking Glass could not compare the reports just now. Open the page again in a moment.");
       else card.hidden = true;
       return;
@@ -1126,6 +1532,6 @@
   // per name: the devices seen in two or more of its reports (the Definitions tables' "Across reports" column)
   const acrossOf = (section, name) => ((summary || {}).across?.[section] || {})[section === "issues" ? name : String(name).toLowerCase()] || null;
   const recordsOf = (section, name) => Object.values(((summary || {})[section] || {})[section === "issues" ? name : String(name).toLowerCase()] || {}).reduce((s, r) => s + (r.records || 0), 0);
-  window.LGIntel = { open, leads, decorate, summaryReady, acrossOf, recordsOf };
+  window.LGIntel = { open, openPattern, leads, decorate, summaryReady, acrossOf, recordsOf };
   leads();
 })();

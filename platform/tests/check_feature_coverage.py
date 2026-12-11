@@ -68,9 +68,9 @@ FEATURES = {
     },
     # r91: the daily code check (layer 3) and the verify command (layer 2)
     "code_integrity": {
-        "tour": [("/settings", "#cardCode")],
+        "tour": [("/security", "#cardCode")],
         "glossary": ["code_check"],
-        "docs": [("docs/OPERATIONS.md", "## The code check (Settings → Code check)"),
+        "docs": [("docs/OPERATIONS.md", "## The code check (Security → Code check)"),
                  ("docs/INSTALLATION.md", "verify_install.py --fetch"),
                  ("docs/TECHNICAL_REFERENCE.md", "code_integrity.py")],
     },
@@ -98,12 +98,34 @@ FEATURES = {
                  ("docs/SECURITY.md", "### Passkeys and the fresh check"),
                  ("docs/TECHNICAL_REFERENCE.md", "stepup.py")],
     },
-    # 2026-11-25: how sign-in is checked, a passkey or the authenticator code (Settings -> General -> Sign-in check)
+    # 2026-11-25: how sign-in is checked, a passkey or the authenticator code (Security -> Sign-in check)
     "signin_check": {
-        "tour": [("/settings", "#cardSigninCheck")],
+        "tour": [("/security", "#cardSigninCheck")],
         "glossary": ["signin_check"],
         "docs": [("docs/USER_GUIDE.md", "### Sign-in check"), ("docs/SECURITY.md", "Sign-in check"),
                  ("docs/TECHNICAL_REFERENCE.md", "signin_check.py"), ("docs/CONFIGURATION.md", "SIGNIN_CHECK")],
+    },
+    # 2026-12-08 (item 8 phase 1): the Security page and the header's grouped menus
+    "security_page": {
+        "tour": [("/security", "#secIntro"), ("/security", "#cardSigninCheck")],
+        "glossary": ["security_page", "header_menus"],
+        "docs": [("docs/USER_GUIDE.md", "### Security page (administrators)"), ("docs/USER_GUIDE.md", "### The header menus"),
+                 ("docs/TECHNICAL_REFERENCE.md", "security_page.py")],
+    },
+    # 2026-12-08: the one name the sign-in pages show, apart from the organisation's; none by default
+    "signin_name": {
+        "tour": [("/security", "#cardSigninName")],
+        "glossary": ["signin_page_name"],
+        "docs": [("docs/USER_GUIDE.md", "### Sign-in page name"), ("docs/SECURITY.md", "Sign-in page name"),
+                 ("docs/TECHNICAL_REFERENCE.md", "signin_name.py")],
+    },
+    # 2026-12-08: the sign-in pages' styles, scripts and globe in the page; nothing under /static/ before sign-in
+    "signin_assets": {
+        "no_ui": "the sign-in pages look and work as before; only where their styles and scripts come from changes",
+        "tour": [],
+        "glossary": [],
+        "docs": [("docs/SECURITY.md", "Nothing under /static/ before sign-in"),
+                 ("docs/TECHNICAL_REFERENCE.md", "signin_assets.py")],
     },
     # 2026-11-25: people codes instead of sign-in names in pages; a new key is said in the bell and the audit log
     "person_code": {
@@ -127,12 +149,70 @@ FEATURES = {
         "docs": [("docs/USER_GUIDE.md", "## Unusual activity (analysts)"), ("docs/USER_GUIDE.md", "### Unusual this week"),
                  ("docs/CONFIGURATION.md", "## Unusual activity"), ("docs/TECHNICAL_REFERENCE.md", "unusual_worker.py")],
     },
-    # 2026-11-29 update: Admin -> Users -> Sign-ups that made no account
+    # 2026-12-08 (the maintainer): organisational patterns and shared addresses; P2 (2026-12-09): the card on the
+    # Definitions page (researchers) and on Unusual activity (analysts), static/js/org-patterns.js
+    "hostpat": {
+        "tour": [("/definitions", "#cardPat"), ("/unusual", "#cardPat")],
+        "glossary": ["org_pattern", "shared_address", "org_pattern_ticks"],
+        "docs": [("docs/USER_GUIDE.md", "## Organisational patterns"), ("docs/USER_GUIDE.md", "**Where you see them.**"),
+                 ("docs/CONFIGURATION.md", "## Organisational patterns"),
+                 ("docs/TECHNICAL_REFERENCE.md", "hostpat_worker.py"), ("docs/TECHNICAL_REFERENCE.md", "org-patterns.js")],
+    },
+    # lgolink2/lgolink3 (hostpat_intel.py): a pattern opened in the Intel gathered window from the patterns card; the
+    # infection combination (A-), the cross-organisation code (LG-XO) and its window
+    "hostpat_intel": {
+        "tour": [("/definitions", "#cardPat"), ("/unusual", "#cardPat")],
+        "glossary": ["infection_combination", "orgs_affected", "cross_org_pattern"],
+        "docs": [("docs/USER_GUIDE.md", "**Cross-organisation code (LG-XO).**"), ("docs/TECHNICAL_REFERENCE.md", "hostpat_intel.py"),
+                 ("docs/TECHNICAL_REFERENCE.md", "**LG-XO.**")],
+    },
+    # lgolink3d (hostpat_table.py): an analyst's pattern in the analysis window, its sections, downloads and report
+    "hostpat_table": {
+        "tour": [("/unusual", "#cardPat")],
+        "glossary": ["pattern_window", "pattern_acode"],
+        "docs": [("docs/USER_GUIDE.md", "**A pattern in the analysis window (analysts).**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "**The analysis window (analysts; lgolink3d).**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "hostpat_table.py")],
+    },
+    # P2 full scope (2026-12-09): the analysts' host table, the Shared address label, Looking Glass asks, known and
+    # cross-organisation patterns, the Growing label, the Today card, logged downloads, the daily timer (hostpat_more.py)
+    "hostpat_more": {
+        "tour": [("/definitions", '#cardPat [data-pat=\\"asks\\"]'), ("/unusual", '#cardPat [data-pat=\\"asks\\"]'),
+                 # P2, the rest of the approved list (QUESTIONS.md 2, 3, 6, 9, 11, 13, 14; proposals 1, 7, 10, 12)
+                 ("/definitions", "#patKinds"), ("/unusual", "#patKinds"),
+                 ("/unusual", "#patDrill .op-acode"), ("/findings", "#fdList .fp-pat")],
+        "glossary": ["lg_asks", "known_pattern", "pattern_growing", "cross_org_pattern", "pattern_host_table",
+                     "asks_kinds", "pattern_acode", "pattern_panel", "pattern_also_seen", "pattern_tiles", "research_page"],
+        "docs": [("docs/USER_GUIDE.md", "**The pattern's hosts (analysts).**"), ("docs/USER_GUIDE.md", "**Looking Glass asks.**"),
+                 ("docs/USER_GUIDE.md", "**Where the asks are.**"), ("docs/USER_GUIDE.md", "**Downloads.**"),
+                 ("docs/CONFIGURATION.md", "HOSTPAT_ASKS_Z"), ("docs/TECHNICAL_REFERENCE.md", "hostpat_more.py"),
+                 ("docs/TECHNICAL_REFERENCE.md", "hostpat_timer.sh"),
+                 ("docs/USER_GUIDE.md", "**Make analyst code (analysts).**"), ("docs/USER_GUIDE.md", "**On the finding.**"),
+                 ("docs/USER_GUIDE.md", "**The advisory.**"), ("docs/USER_GUIDE.md", "**On the map.**"),
+                 ("docs/USER_GUIDE.md", "**Indicators in the asks.**"), ("docs/USER_GUIDE.md", "**The Research page.**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "**One asks list, two kinds**"), ("docs/TECHNICAL_REFERENCE.md", "**Make analyst code**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "**Pattern advisory**"), ("docs/TECHNICAL_REFERENCE.md", "**The usual floored at 1**")],
+    },
+    # lgsearch: a pattern code (LG-O, LG-XO, A-) searched on the Combinations page (combos_pattern.py)
+    "combos_pattern": {
+        "tour": [("/combinations", "#cbCodeForm")],
+        "glossary": ["pattern_code_search"],
+        "docs": [("docs/USER_GUIDE.md", "A pattern's own code (**LG-O**, **LG-XO** or **LG-AB**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "combos_pattern.py")],
+    },
+    # 2026-11-29 update: Admin -> Users -> Sign-ups that made no account; its own tab since 2026-12-08 (the user)
     "signup_conflicts_admin": {
-        "tour": [("/admin", "#signup-conflicts")],
+        "tour": [("/admin", '[data-tab=\\"signup-conflicts\\"]')],
         "glossary": ["signup_conflict"],
-        "docs": [("docs/USER_GUIDE.md", "Users → Sign-ups that made no account"),
+        "docs": [("docs/USER_GUIDE.md", "Admin → Sign-up conflicts"),
                  ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_admin.py")],
+    },
+    # 2026-12-08: Audit portal -> Sign-up conflicts (the auditor's view, 90 days)
+    "signup_conflicts_audit": {
+        "tour": [("/audit", "#pane-signups")],
+        "glossary": ["signup_conflict"],
+        "docs": [("docs/USER_GUIDE.md", "**Sign-up conflicts:**"),
+                 ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_audit.py")],
     },
     # 2026-11-29 update: Settings -> Workers -> Reports not loaded (the domain (TLD) reports kept, not loaded yet)
     "reports_not_loaded": {
@@ -162,12 +242,12 @@ FEATURES = {
         "docs": [("docs/SECURITY.md", "The sandbox self-check"), ("docs/TROUBLESHOOTING.md", "The sandbox self-check failed"),
                  ("docs/TECHNICAL_REFERENCE.md", "sandbox_selfcheck.py")],
     },
-    # Settings -> Service files: the systemd units against this release's, the one command, the bell (unit_check.py)
+    # Security -> Service files: the systemd units against this release's, the one command, the bell (unit_check.py)
     "unit_check": {
-        "tour": [("/settings", "#cardUnits")],
+        "tour": [("/security", "#cardUnits")],
         "glossary": ["service_files"],
-        "docs": [("docs/INSTALLATION.md", "**Settings → Service files**"),
-                 ("docs/TROUBLESHOOTING.md", "Settings → Service files"),
+        "docs": [("docs/INSTALLATION.md", "**Security → Service files**"),
+                 ("docs/TROUBLESHOOTING.md", "Security → Service files"),
                  ("docs/TECHNICAL_REFERENCE.md", "unit_check.py")],
     },
     # the build the running service loaded, recorded in data/served_build.json at each start (served_build.py)

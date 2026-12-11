@@ -13,7 +13,9 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: JSON.stringify(body) });
   const admin = document.body.dataset.admin === "1";
-  const CODE_RX = /^LG-[CXB]-[0-9A-F]{8}$/;   // combinations, and decoded beacons (LG-B)
+  // combinations, decoded beacons (LG-B) and the pattern codes notes.py takes (its PATTERN_RX): a pasted LG-XO was
+  // cut to 13 characters and refused (walkthrough 2026-12-11)
+  const CODE_RX = /^(?:LG-[CXB]-[0-9A-F]{8}|LG-(?:O|XO)-[0-9A-F]{8}|LG-(?:AB|KP)-[0-9A-F]{10})$/;
   // recorded before it is copied, under the person's name (lg-copy.js, insider.py); not recorded = not copied
   async function clip(text) {
     const r = await window.LGCopy.copy({ text, kind: "code", what: "a combination code (notes)", page: "Definitions" });
@@ -137,12 +139,12 @@
   function renderPane() { pastePane(); }
   function pastePane() {
     pane.replaceChildren();
-    const f = el("div", "kbn-paste"), inp = el("input", "kbn-in"); inp.placeholder = "LG-C-1A2B3C4D"; inp.maxLength = 13; inp.spellcheck = false;
+    const f = el("div", "kbn-paste"), inp = el("input", "kbn-in"); inp.placeholder = "LG-C-1A2B3C4D"; inp.maxLength = 16; inp.spellcheck = false;
     inp.setAttribute("aria-label", "Combination code");
     const b = el("button", "lg-btn sm", "Attach"); b.type = "button"; const out = el("div", "kbn-res");
     const run = async () => {
       const code = inp.value.trim().toUpperCase();
-      if (!CODE_RX.test(code)) { out.replaceChildren(el("span", "kbn-msg bad", "A code looks like LG-C-1A2B3C4D, LG-X-1A2B3C4D or LG-B-1A2B3C4D.")); return; }
+      if (!CODE_RX.test(code)) { out.replaceChildren(el("span", "kbn-msg bad", "A code looks like LG-C-1A2B3C4D, LG-X-1A2B3C4D or LG-B-1A2B3C4D, or a pattern's: LG-O-1A2B3C4D, LG-XO-1A2B3C4D, LG-AB-1A2B3C4D5E or LG-KP-1A2B3C4D5E.")); return; }
       if (b.disabled) return;                  // Enter while it runs (review 2026-11-13)
       b.disabled = true;
       try {
@@ -191,13 +193,16 @@
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } });
   // label: the readable title to show (e.g. a report's official name); the notes stay keyed on name
   // attach: [{code, text}] already on the new note ("Move to notes" in Intel gathered)
-  function open(name, section, label, attach) {
+  // prefill: the note's first words (a pattern with no code, e.g. a Known pattern: its whole set and count, so the note
+  // and a finding sent from it name the set; the user 2026-12-11), editable before it is added
+  function open(name, section, label, attach, prefill) {
     opener = document.activeElement;
     cur = { name: name || "", section: section || "infections" }; codes = (attach || []).slice(0, 10);
     const svc = cur.section === "services";              // a services report: its pattern combinations, as for any name
     title.textContent = label || cur.name; eyebrow.textContent = `Notes · ${svc ? "services report" : cur.section === "issues" ? "issue" : "infection / category"}`;
     title.classList.toggle("kbn-title-text", !!label);
-    ta.value = ""; msg.textContent = ""; msg.className = "kbn-msg";
+    ta.value = prefill ? `${String(prefill).slice(0, 500)}\n\n` : ""; msg.textContent = ""; msg.className = "kbn-msg";
+    if (prefill) { tt.value = String(label || "").slice(0, 200); }
     // the list says it is loading, not "No notes yet.", until the notes are in (2026-11-15)
     list.replaceChildren(el("li", "kbn-loading", "Loading the notes…")); listHead.querySelector(".kbn-count").textContent = "";
     renderPicked(); renderPane(); load();

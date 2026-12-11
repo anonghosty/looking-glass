@@ -46,6 +46,9 @@ run these steps in the Ubuntu window. On Ubuntu, run them in a terminal, as the 
      loaded (only AS numbers are sent, to PeeringDB and RIPEstat). Without them, demo mode shows every network as
      "Unlisted network" (the demo masking check then checks exactly that, instead of a network's alias); do it later
      with `platform/manage/asn_registry.py 7` or Settings → Identify networks.
+   - **Malware name lists** (optional, Yes by default): downloads MISP Galaxy, MITRE ATT&CK and MITRE CTID's KEV to
+     ATT&CK mappings, public lists that explain malware names and give ATT&CK techniques. If you skipped it, see
+     [Malware name lists](#malware-name-lists-misp-galaxy-and-mitre-attck) below.
    - **Sign-up on the sign-in page:** *No* (the default, recommended) means only people an administrator invites
      (Admin → Users → Add a person); *Yes* lets anyone who can reach the page ask for an account, which waits for
      approval. The first administrator always signs up with the setup code either way.
@@ -105,7 +108,9 @@ Security is described in [../docs/SECURITY.md](SECURITY.md). Steps marked
 
 ![The guided installer while it installs](media/screens/96-guided-installer-progress.png)
 
-For a plain screen without the logo's movement, use `./install.sh --no-animation`.
+While it installs, the **Details** box under the progress bar shows the newest lines of the installation log as they
+are written; the whole log is in `install-logs/`. For a plain screen without the logo's movement, use
+`./install.sh --no-animation`.
 
 ## What you need
 
@@ -150,7 +155,8 @@ what it is reading in memory.
 After your first week, `tools/resource_check.py` prints what yours actually uses, against the budgets
 `RESOURCE_WEB_MB` and `RESOURCE_MONGO_MB` (4096 each by default; raise them for a large country). To use less memory
 on a small server, lower `MGMT_PAST_RECORDS` (records of past days the Executive portal keeps in memory, 3,000,000 by
-default): older days are then read from MongoDB when needed, a little slower.
+default): older days are then read from MongoDB when needed, a little slower. Lower `ANALYST_DAY_KEEP` to `1` too
+(older days kept for analyst codes, 3 by default, each about as large as a day in memory).
 
 ## Who can reach Looking Glass: `ACCESS_MODE`
 
@@ -314,7 +320,7 @@ deploy/install.sh
 ```
 `deploy/install.sh` checks Python, creates the virtual environment (`.venv`), installs the packages, creates `.env`
 from `.env.example` (mode 600) and the private `data/` folder, and writes the service file `deploy/looking-glass.service`
-for your user and folder. It never uses sudo; it prints the commands that need it.
+for your user and folder. Run it as your own user, never as root.
 
 Then fill in `.env` (all settings: [CONFIGURATION.md](CONFIGURATION.md)):
 ```bash
@@ -323,20 +329,26 @@ nano .env
 At least: `MONGO_USER` / `MONGO_PASSWORD` (the account the pipeline created, replaced by a read-only one in A5),
 `MAPBOX_TOKEN`, and `COUNTRY` (your country's two-letter code, for example `KE`, `NG`, `SN`, `ZA`).
 
-### A4. The service **(security)**
-The service listens on 127.0.0.1 only and runs sandboxed (it can write only to `data/`). Install it:
+### A4. The service and its timers **(security)**
+The service listens on 127.0.0.1 only and runs sandboxed (it can write only to `data/`). With `.env` filled in, run the
+installer once more; this time it ends by installing every unit Looking Glass ships, and asks for your sudo password
+once, for the unit files only:
 ```bash
-sudo cp deploy/looking-glass.service /etc/systemd/system/looking-glass.service
+deploy/install.sh
 ```
-```bash
-sudo systemd-analyze verify /etc/systemd/system/looking-glass.service
-```
-```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now looking-glass
-```
+That last step is `deploy/service_unit.py install --all --add-missing`: it shows each unit file, then copies in and
+starts the web service, the unusual-activity timer, the organisational patterns timer and the update helper's path
+unit (the connectors timer stays opt-in: [CONNECTORS.md](CONNECTORS.md)). It ends with each timer enabled, active and
+with its next run, or names the one that is not, with its fix. Running it again changes only what is missing or out
+of date.
+
+To leave a unit to yourself, add its switch (kept in `.env` as `LG_SKIP_UNITS`, so updates leave it out too):
+`--skip-web`, `--skip-unusual`, `--skip-hostpat`, `--skip-update-helper`, or `--skip-units` for all of them.
+
 Check that it runs, and on 127.0.0.1:`<your port>` only (put your port number in place of `<your port>`):
 ```bash
 systemctl status looking-glass --no-pager | head -5; ss -ltn | grep <your port>; curl -s localhost:<your port>/healthz
+deploy/service_unit.py health          # ok for the service and each timer
 ```
 After changing the code or `.env`, restart it without sudo with `deploy/reload.sh`.
 
@@ -472,12 +484,14 @@ sudoedit /opt/looking-glass/src/platform/.env          # MongoDB, MAPBOX_TOKEN, 
 
 ### B3. Service **(security)**
 `install.sh` wrote `deploy/looking-glass.service` for the `lookingglass` user and the folder above, listening on
-127.0.0.1 only: the reverse proxy (B5) is the only thing that talks to it.
+127.0.0.1 only: the reverse proxy (B5) is the only thing that talks to it. The `lookingglass` account has no sudo, so
+`install.sh` said the units are not installed yet. With `.env` filled in, install them from your own account with the
+same step (as in A4; `LG_SKIP_UNITS` in `.env` leaves units out). Everything but the root steps runs as
+`lookingglass`, and each root step is checked against the short list of steps this needs:
 ```bash
 cd /opt/looking-glass/src/platform
-sudo cp deploy/looking-glass.service /etc/systemd/system/
-sudo systemd-analyze verify /etc/systemd/system/looking-glass.service
-sudo systemctl daemon-reload && sudo systemctl enable --now looking-glass
+sudo .venv/bin/python deploy/service_unit.py install --all --add-missing --as-user lookingglass --name looking-glass --yes
+sudo -u lookingglass .venv/bin/python deploy/service_unit.py health
 systemd-analyze security looking-glass --no-pager | tail -1
 ```
 As in A4, the service may read its code but write only in `data/`, and nothing in `data/` may be run as a program.
@@ -562,7 +576,7 @@ only for what the certificate lists, so a server's address needs to stay the sam
   `deploy/make_tls_cert.sh lookingglass.example.internal` (it runs `sudo deploy/caddy_front.sh sync` for you). A name in the
   server's own `/etc/hosts` does not help: only the screens' DNS does. Without IT's DNS, the same line in each screen's
   hosts file works (`C:\Windows\System32\drivers\etc\hosts` on Windows). A name and a trusted certificate are also what
-  passkeys need (Settings → General → Sign-in check).
+  passkeys need (Security → Sign-in check).
 - **A computer that moves between networks** (a laptop): its address changes, and an address the certificate does not
   list gets a warning. Use its name, or make the certificate again on the new network (below).
 
@@ -633,7 +647,7 @@ server {
 server { listen 80; server_name lookingglass.example.org; return 301 https://$host$request_uri; }
 ```
 In `.env`:
-- `TRUST_PROXY=1`: the real client address and `https` come from the proxy's headers, so session binding, address checks and Secure cookies work. The proxy **must** send `X-Forwarded-For` (Caddy does by itself; for nginx keep the `proxy_set_header` lines above): a request without it is refused, because it would look like it came from the server itself. The headers are believed only from a proxy on this computer. With `TRUST_PROXY=1`, an SSH tunnel to `<your port>` is refused too (it carries no such header): use the proxy's address. **One proxy, on this computer:** Looking Glass takes the **last** address in `X-Forwarded-For` (the one your proxy added) and the last `X-Forwarded-Proto`, so a proxy that appends to what the visitor sent (nginx's `$proxy_add_x_forwarded_for`) still gives the visitor's real address, never a forged `127.0.0.1`. With two proxies in a row (a CDN or load balancer in front of nginx), the last address is the first proxy's: have the outer one's address replace the header at the inner proxy (nginx `real_ip` module), or the sign-in limits and session binding will see that proxy, not your visitors;
+- `TRUST_PROXY=1`: the real client address and `https` come from the proxy's headers, so session binding, address checks and Secure cookies work. The proxy **must** send `X-Forwarded-For` (Caddy does by itself; for nginx keep the `proxy_set_header` lines above): a request without it is refused, because it would look like it came from the server itself. The refusal is a plain "Bad Request." page that names nothing; the journal says what to fix, once every 10 minutes ([Troubleshooting](TROUBLESHOOTING.md#every-page-says-only-bad-request-and-the-journal-says-a-request-did-not-carry-x-forwarded-for)). The headers are believed only from a proxy on this computer. With `TRUST_PROXY=1`, an SSH tunnel to `<your port>` is refused too (it carries no such header): use the proxy's address. **One proxy, on this computer:** Looking Glass takes the **last** address in `X-Forwarded-For` (the one your proxy added) and the last `X-Forwarded-Proto`, so a proxy that appends to what the visitor sent (nginx's `$proxy_add_x_forwarded_for`) still gives the visitor's real address, never a forged `127.0.0.1`. With two proxies in a row (a CDN or load balancer in front of nginx), the last address is the first proxy's: have the outer one's address replace the header at the inner proxy (nginx `real_ip` module), or the sign-in limits and session binding will see that proxy, not your visitors;
 - `ALLOWED_HOSTS=lookingglass.example.org`;
 - `ACCESS_MODE=private` with `VIEWER_NETWORKS=` your CSIRT's address ranges, or `ACCESS_MODE=public` for an internet-facing site.
 
@@ -666,7 +680,7 @@ environment (`tools/envcheck.sh`), the security self-test (`security_testing/sec
 platform and the pipeline the installed code against the release's file list (`deploy/verify_install.py`) and the
 start check (`deploy/verify_install.py --links-only`, what the service runs before every start). In a git checkout it
 also checks the release's signature (`deploy/verify_install.py --fetch`); otherwise it says NOT RUN. The code check is
-the service's own: it runs a few minutes after the service starts, then every day (Settings → Code check). The
+the service's own: it runs a few minutes after the service starts, then every day (Security → Code check). The
 installer never runs the test suite. Otherwise, run them now:
 
 1. Check the security protections (about 10 minutes); it must end with **ALL PASSED**. It creates and removes its own
@@ -696,6 +710,35 @@ installer never runs the test suite. Otherwise, run them now:
    files ([OPERATIONS.md, Encryption at rest](OPERATIONS.md#encryption-at-rest)). **Settings → Task monitor** shows
    whether it is. Day-to-day running: [OPERATIONS.md](OPERATIONS.md).
 
+## Malware name lists (MISP Galaxy and MITRE ATT&CK)
+
+The guided installer asks **Download the public lists that explain malware names now?** (Yes by default).
+
+- **What they give:** MISP Galaxy (Malpedia, Botnet and Tool clusters) and MITRE ATT&CK (malware and tools) explain
+  names that neither the researchers nor Malpedia explain; they appear under "Also described by" on every card.
+  ATT&CK also gives the techniques shown on reports, advisories and CVE cards, and MITRE CTID's KEV to ATT&CK
+  mappings (Mappings Explorer) give the techniques of known exploited CVEs.
+- **What is downloaded, from where:** public files from `raw.githubusercontent.com` (MISP Galaxy, ATT&CK and the KEV
+  mappings) and one repository listing from `api.github.com` (to find the newest KEV mappings file); the largest,
+  ATT&CK Enterprise, is about 55 MB. Only small indexes are kept (`data/names_misp_galaxy.json`,
+  `data/names_attack.json`, `data/attack_kev.json`). Nothing about your reports is sent; look-ups only read these
+  files.
+- **Without them:** a name that neither the researchers nor Malpedia explain shows "No definition yet", and no
+  ATT&CK techniques are shown. Everything else works.
+
+**If you skipped it at installation**, download them and schedule the weekly refresh (Mondays 04:17), from the
+`platform` folder:
+```bash
+manage/fetch_offline_names.py --force --schedule
+```
+**To refresh them by hand** (the weekly refresh does it on its own):
+```bash
+manage/fetch_offline_names.py --force     # download now
+manage/fetch_offline_names.py --status    # what is installed, when, which versions
+```
+Administrators can also refresh from the Research page (**Refresh sources**). More in
+[OPERATIONS.md, Offline name sources](OPERATIONS.md#offline-name-sources-datanames_misp_galaxyjson-datanames_attackjson).
+
 ## The libraries: only files that match the lock
 
 Looking Glass's Python libraries are installed from **lock files**: `platform/requirements.lock`,
@@ -716,7 +759,9 @@ of this Looking Glass folder**:
 2. **The library repository**: each release's library files, attached to that release on
    [github.com/anonghosty/looking-glass-libraries](https://github.com/anonghosty/looking-glass-libraries) as
    `looking-glass-libraries-<release>.tar.gz` (for Python 3.12, 3.13 and 3.14 on x86_64 and aarch64). It is used when
-   PyPI cannot give a matching file. The release is the folder's newest tag (`git describe --tags`).
+   PyPI cannot give a matching file. The release is the folder's newest tag (`git describe --tags`); a release
+   download without git takes it from the first heading of its `CHANGELOG.md` (`## 2026-11-28 (2)` is
+   `v2026.11.28.2`). A copy whose changelog still says `## Unreleased` names no release, and this source is skipped.
 3. **The local copy**: `~/looking-glass/libraries/<release>/platform/` and `.../database/`, with a `SHA256SUMS` file.
    After every successful installation, the files it checked are kept there, read-only, for the last 2 releases. It is
    not part of the encrypted backups (`manage/backup.sh` leaves it out; copy it yourself if you want it elsewhere). For
@@ -726,6 +771,20 @@ of this Looking Glass folder**:
 Only ready-built files (wheels) are used, never source packages that would have to be built. The new environment is
 built **beside** the running one (`.venvs/` next to `.venv`), and `.venv` switches to it only when every file matched,
 installed and loads. Until then the running installation is untouched; the environment before it is kept in `.venvs/`.
+
+### On a slow connection
+
+While a library downloads, the installer says where from, then shows one live line: the file, how much of it has
+arrived, the speed and the time left, at least every 2 seconds (in the progress screen's Details box, under the step in
+a plain window, or on one line in text mode; without a terminal, as plain lines). When less than about 50 KB/s arrives
+for 30 seconds, it says so once: `Your connection is slow (22 KB/s); this step may take about 6 minutes. Nothing is
+stuck.`
+
+A download that fails (no data for 60 seconds, a broken connection) is tried again three times, each time with
+`retrying (1 of 3)` and the reason. If it still fails, the next source is tried; when none had the file, the
+installation stops with `The download failed for: <library> (<reason>)` and changes nothing. That is a connection
+problem, not a file that does not match: run the installer again when the connection is steadier. A file that arrives
+and does not match is still refused, as below.
 
 ### When a library file does not match
 
@@ -771,30 +830,53 @@ anything. To update by hand instead, follow the steps below.
 
 ### Updating by hand
 
+One command, in the platform folder as the installation's user (never root):
+
 ```bash
-manage/backup.sh
-git pull
-deploy/update_libraries.sh            # the libraries from requirements.lock only (and the pipeline's beside it)
-deploy/reload.sh                     # or: sudo systemctl restart looking-glass
-deploy/service_unit.py install --all # only when the update says a unit file is out of date (asks once for sudo)
-deploy/service_unit.py health        # every Looking Glass unit should say ok
+deploy/update.sh                     # to the newest release; or: deploy/update.sh vYYYY.MM.DD
 LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py && tools/envcheck.sh   # never the full test suite on a live server
 ```
+
+`deploy/update.sh` runs the same update as Settings → Update (`deploy/update_run.py --update`): only a release on
+GitHub, newer than the installed one, whose tag is signed with the maintainer's key; a backup first, then the code,
+the libraries, a reload and a health check, and the previous release put back if a step fails. It never runs
+`git pull`. Then it brings the units up to date in one sudo (`deploy/service_unit.py install --all`): each unit file
+that is out of date is replaced, and each unit this release ships that is not installed here (for example the
+organisational patterns timer on an installation from before it existed) is added and started. Last, `health`.
+A folder installed from a release file (no git) is updated the same way: on its first update it is made a git
+checkout of the release it holds, only when every file that signed release tracks is there exactly as the release
+has it (only `.git` is added); a changed file stops it before anything changes, naming the file. A file the new
+release adds that is already in the folder is named and never overwritten.
+This covers a folder from the "Source code" archive of a release on GitHub. To find its release, the first update
+fetches signed releases to compare, the one the folder's name gives first (at most 20, each a full copy: a refusal
+can take a while on a slow line); "Check for an update" makes the checkout too. A server on a release from before
+this one runs that release's update, which refuses: install this release's file the way you installed the one
+before, then run `deploy/update.sh --units-only`, once; later updates work from Settings. Units in `LG_SKIP_UNITS` (`.env`, written
+by `deploy/install.sh --skip-*`) are never added; `deploy/update.sh` takes the same `--skip-*` switches for one run.
 
 `security_testing/security_retest.py` is the security self-test: it creates and removes its own self-test accounts,
 signs in and out, and writes audit entries; it changes none of your data. It refuses to run without
 `LG_LIVE_RETEST=1`, so no stray run or other tool can start it by accident. `tools/envcheck.sh` reads only.
 
 **The unit files.** An update cannot copy Looking Glass's systemd unit files into the system (that needs your sudo
-password), so when a release changes them, the update ends by naming each one that is out of date (the web service,
-the unusual-activity and connectors workers with their timers, the update helper with its path unit). The bell and
-**Settings → Service files** name them too. Then run, in the platform folder as the installation's user:
+password), so when a release changes them or ships a new one, the update ends by naming each one that is out of date
+or MISSING (the web service, the unusual-activity, organisational patterns and connectors workers with their timers,
+the update helper with its path unit). The bell and **Security → Service files** name them too. Then run, in the
+platform folder as the installation's user:
 
 ```bash
-deploy/service_unit.py install --all --dry-run   # shows every change, writes nothing
-deploy/service_unit.py install --all             # shows them again, asks once, then one sudo for every unit
-deploy/service_unit.py health                    # ok for each unit; ERROR names what to do
+deploy/update.sh --units-only                    # shows every change, asks once, one sudo for every unit, then health
 ```
+
+Or step by step: `deploy/service_unit.py install --all --dry-run` (shows every change, writes nothing),
+`deploy/service_unit.py install --all` (asks once, then one sudo), `deploy/service_unit.py health` (ok for each unit;
+ERROR names what to do).
+
+**A unit this release ships that is not installed here** (for example the organisational patterns timer,
+`hostpat_worker.py` every hour, on an installation from before it existed) is added by the same step: written for the
+folder's owner, enabled and started, then checked (enabled, active, with a next run). The connectors timer stays
+opt-in ([CONNECTORS.md](CONNECTORS.md)). Until the organisational patterns worker has run once, its card says "No
+pattern day yet". The first run reads every kept report day; later runs read only what changed.
 
 `install --all` keeps the old files in `backups/service-<time>/`, reloads systemd, restarts the web service when its
 file changed and the timers and the path unit that changed. A worker's own service file is used at its next run; the
@@ -823,6 +905,21 @@ folders are never touched. Your own scripts in the code folders are never moved,
 shipped can be moved. To keep former Looking Glass files where they are as well, run the update with `LG_KEEP_STALE=1`:
 it lists what would move and leaves everything in place. If the release's list is missing or looks wrong, nothing is
 moved and the update says why.
+
+> **Start of work, the hourly pattern worker and `http://` (from the release after 2026-12-10).** After updating:
+>
+> - **Start of work** is new and off: set it in Settings → Country (when your team starts work), and every role
+>   changes to yesterday's report day together, an hour before ([USER_GUIDE.md](USER_GUIDE.md#7-settings-administrators)). Nothing
+>   changes until you set it. A new installation's guided installer asks it.
+> - **The pattern worker now runs every hour** instead of once a day at 06:00 UTC, so a late report is in the pattern
+>   pages within the hour. Its unit file changed, which an update cannot copy into the system: the update's output and
+>   the bell name it as out of date. Run once, in the platform folder, as the installation's user:
+>   `deploy/service_unit.py install --all` (it asks for sudo once). Until then the worker keeps its 06:00 run, and
+>   Start of work does not wait for the pattern pages.
+> - **`http://` is sent to `https://`.** With Caddy in front, an address typed with `http://` now opens the
+>   `https://` page on the same port, instead of the line "Client sent an HTTP request to an HTTPS server". Caddy's
+>   configuration is not changed by an update: run `sudo deploy/caddy_front.sh update` once (it also updates Caddy
+>   from its signed repository, and puts the old configuration back if a step fails). A new installation has it.
 
 > **This release: security and reliability improvements.** After updating (Settings → Update, the guided installer,
 > or the steps above), do these once:
@@ -1039,13 +1136,13 @@ commit signing**, with this fingerprint:
 SHA256:OgsRca17219/hsf7eF8MztBJXbPMgEYzatsAqKWznlU (ED25519)
 ```
 
-To check a release tag (here `v2026.11.16`) in your copy of the repository:
+To check a release tag (here `v2026.11.29`) in your copy of the repository:
 
 ```bash
 curl -s https://api.github.com/users/anonghosty/ssh_signing_keys \
   | python3 -c 'import json,sys; [print("* namespaces=\"git\"", k["key"]) for k in json.load(sys.stdin)]' > allowed_signers
 ssh-keygen -lf <(cut -d' ' -f3- allowed_signers)        # must show the fingerprint above
-git -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2026.11.16
+git -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2026.11.29
 ```
 
 A good tag ends with `Good "git" signature ... with ED25519 key SHA256:OgsRca...`. Compare the fingerprint with the one
@@ -1072,7 +1169,12 @@ it. It shows what it will remove and what it keeps, and asks before it starts.
 | `./uninstall.sh --all` | everything above | system packages (python3, cron, curl…) |
 
 - `./uninstall.sh --dry-run` (with any of the options) shows what would be done and changes nothing.
-- Deleting data needs a typed confirmation: the database name, `remove-mongodb`, or the folder name. Unattended:
+- In a terminal with `whiptail` (as `./install.sh` uses), the questions come in windows with the installer's look: the
+  list of what will be removed and what is kept, with **Go ahead** or **Cancel** (Cancel is the default and changes
+  nothing); then, for each kind of data to delete, a window where you type its word (**Keep it** keeps it and stops
+  there). Without `whiptail`, or without a terminal, the same questions are asked as text, as before.
+- Deleting data needs a typed confirmation, never a yes/no button: the database name, `remove-mongodb`, or the folder
+  name; a word typed wrong keeps the data and stops before anything is changed. Unattended (no terminal, no window):
   `--yes --i-understand-data-loss`.
 - It removes only what belongs to **this** folder. Another installation's service, schedule or command, other cron
   jobs, and a MongoDB that Looking Glass did not install are left alone.

@@ -1,29 +1,40 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-# Install Looking Glass in this folder: Python environment, .env, data folder and the systemd unit file.
-# Run it as the user the service will run as (not root). It never uses sudo itself: the last step prints the
-# sudo commands that install the service, for you to run.
+# Install Looking Glass in this folder: Python environment, .env, data folder, then every unit it ships.
+# Run it as the user the service will run as (never root). Everything runs as you; the last step asks for your sudo
+# password once, for the unit files only (deploy/service_unit.py install --all --add-missing: the web service, the
+# unusual-activity and organisational patterns timers, the update helper; connectors stay opt-in). Run it again after
+# filling in a new .env: a rerun changes only what is missing or out of date.
 #
 #   deploy/install.sh                 this computer only (127.0.0.1:5000)
 #   deploy/install.sh --network       other screens too (0.0.0.0:5000; also set ACCESS_MODE in .env and use HTTPS)
 #   deploy/install.sh --port N        listen on port N instead of 5000
 #   deploy/install.sh --name NAME     service name (default: looking-glass)
 #   deploy/install.sh --no-sources    do not download MISP Galaxy and MITRE ATT&CK now (the weekly refresh does)
+#   deploy/install.sh --skip-web --skip-unusual --skip-hostpat --skip-update-helper    leave that unit to you
+#   deploy/install.sh --skip-units    leave every unit to you (kept in .env as LG_SKIP_UNITS; updates add none of them)
+#   deploy/install.sh --no-unit-step  this run only: no unit step (the guided installer installs each unit itself)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project="$(pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
 if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
 else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
-name="looking-glass"; host="127.0.0.1"; port=5000; sources=1
+name="looking-glass"; host="127.0.0.1"; port=5000; sources=1; skips=""; unit_step=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --network) host="0.0.0.0"; shift ;;
     --no-sources) sources=0; shift ;;
     --port) port="${2:?--port needs a number}"; shift 2 ;;
     --name) name="${2:?--name needs a value}"; shift 2 ;;
-    -h|--help) sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --skip-web) skips="$skips,web"; shift ;;
+    --skip-unusual) skips="$skips,unusual"; shift ;;
+    --skip-hostpat) skips="$skips,hostpat"; shift ;;
+    --skip-update-helper) skips="$skips,update"; shift ;;
+    --skip-units) skips="$skips,all"; shift ;;
+    --no-unit-step) unit_step=0; shift ;;
+    -h|--help) sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option $1 (deploy/install.sh --help)"; exit 1 ;;
   esac
 done
@@ -54,8 +65,9 @@ elif [ "$lib_rc" != 0 ]; then
 fi
 
 step "3. Configuration (.env) and data folder"
+env_new=0
 if [ ! -f .env ]; then
-  cp .env.example .env
+  cp .env.example .env; env_new=1
   echo "created .env from .env.example: fill in MongoDB and MAPBOX_TOKEN (docs/CONFIGURATION.md)"
 else
   echo ".env exists (kept)"
@@ -64,6 +76,13 @@ chmod 600 .env
 if grep -qE '^LG_PORT=' .env; then sed -i "s/^LG_PORT=.*/LG_PORT=$port/" .env; else printf '\n# Port the service listens on (set by deploy/install.sh)\nLG_PORT=%s\n' "$port" >> .env; fi
 # the service's name, so deploy/reload.sh (and the certificate renewal) reload the right one when it is not looking-glass
 if grep -qE '^LG_SERVICE=' .env; then sed -i "s/^LG_SERVICE=.*/LG_SERVICE=$name/" .env; else printf '# Name of the systemd service (set by deploy/install.sh)\nLG_SERVICE=%s\n' "$name" >> .env; fi
+# the units left to you (--skip-*): kept, so a rerun and every update leave them out too; no --skip-* keeps the value
+if [ -n "$skips" ]; then
+  skips="${skips#,}"
+  if grep -qE '^LG_SKIP_UNITS=' .env; then sed -i "s/^LG_SKIP_UNITS=.*/LG_SKIP_UNITS=$skips/" .env
+  else printf '# Units install and update leave to you: web, unusual, hostpat, update or all (set by deploy/install.sh)\nLG_SKIP_UNITS=%s\n' "$skips" >> .env; fi
+  echo "LG_SKIP_UNITS=$skips (in .env): these units are left to you"
+fi
 mkdir -p data && chmod 700 data
 # only the scripts (a first line starting with #!) are made executable; modules stay plain files, as the file-mode
 # check (tests/check_file_modes.py) expects (a fresh installation, 2026-11-19: every .py had been made executable)
@@ -100,18 +119,38 @@ if [ "$sources" = 1 ]; then
   fi
 fi
 
+step "6. The units: the web service and its timers (one sudo)"
+# the same shared step as every update (deploy/service_unit.py install --all): what is missing is added, what is out
+# of date replaced, the rest left alone; LG_SKIP_UNITS in .env leaves kinds out. Never with a .env made just now:
+# the service would start without its MongoDB account; fill it in and run this script again.
+units_rc=0
+if [ "$unit_step" = 0 ]; then
+  # the guided installer (install.sh beside platform/) installs each unit itself, step by step, after this script;
+  # only for this run, nothing kept in .env (updates still add what is missing)
+  echo "left to the guided installer (--no-unit-step): it installs the service and its timers next"
+elif [ "$env_new" = 1 ]; then
+  units_rc=3; echo "not now: .env was just made from the example. Fill it in, then run deploy/install.sh again (it installs the units)."
+elif ! pidof systemd >/dev/null 2>&1 && [ ! -d /run/systemd/system ]; then
+  units_rc=3; echo "not now: systemd is not running here (docs/INSTALLATION.md, part A1)."
+else
+  python3 deploy/service_unit.py install --all --add-missing --name "$name" || units_rc=$?
+fi
+case "$units_rc" in
+  0) [ "$unit_step" = 0 ] || echo "every unit installed and running: deploy/service_unit.py health" ;;
+  6) echo "WARNING: installed, but a timer is not running (named above, with its fix). Then: deploy/service_unit.py health" ;;
+  *) echo "Units NOT installed yet (exit $units_rc). When ready: deploy/service_unit.py install --all --add-missing" ;;
+esac
+
 step "Next steps"
 cat <<EOF
-1. Edit .env (MongoDB address and account, MAPBOX_TOKEN):   nano $project/.env
-2. Install and start the service (needs sudo):
-     sudo cp $project/deploy/$name.service /etc/systemd/system/$name.service
-     sudo systemctl daemon-reload
-     sudo systemctl enable --now $name
-3. Check it:  curl -s localhost:$port/healthz      logs: journalctl -u $name -f
-4. Open http://localhost:$port in a browser and choose "Let's get started" to create the first administrator.
+1. Edit .env if you have not (MongoDB address and account, MAPBOX_TOKEN), then run deploy/install.sh again:
+     nano $project/.env
+2. Check it:  deploy/service_unit.py health      curl -s localhost:$port/healthz      logs: journalctl -u $name -f
+3. Open http://localhost:$port in a browser and choose "Let's get started" to create the first administrator.
    It asks for the one-time setup code: cat $(pwd)/data/setup_code
-5. Other screens: deploy/make_tls_cert.sh (HTTPS), ACCESS_MODE in .env, firewall (docs/INSTALLATION.md).
+4. Other screens: deploy/make_tls_cert.sh (HTTPS), ACCESS_MODE in .env, firewall (docs/INSTALLATION.md).
 EOF
 if [ "$sources" = 0 ] || [ "$sources_ok" = 0 ]; then
-  echo "6. MISP Galaxy and MITRE ATT&CK are not downloaded yet: $project/manage/fetch_offline_names.py (or wait for Monday's refresh)"
+  echo "5. MISP Galaxy and MITRE ATT&CK are not downloaded yet: $project/manage/fetch_offline_names.py (or wait for Monday's refresh)"
 fi
+exit "$units_rc"

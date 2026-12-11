@@ -84,6 +84,8 @@ open(os.path.join(src, "platform", "VERSION"), "w").write("3\n")
 sh("git", "commit", "-qam", "three", cwd=src); sh("git", "tag", "-a", "-m", "unsigned", "v2026.11.26", cwd=src)
 open(os.path.join(src, "platform", "VERSION"), "w").write("4\n")
 sh("git", "commit", "-qam", "four", cwd=src); tag("v2026.11.27", bad_key)
+open(os.path.join(src, "platform", "ADDED"), "w").write("from the release\n")
+sh("git", "add", "-A", cwd=src); sh("git", "commit", "-qm", "five", cwd=src); tag("v2026.11.28")
 hub = os.path.join(tmp, "hub.git")
 sh("git", "clone", "-q", "--bare", src, hub)
 
@@ -157,6 +159,94 @@ os.rename(os.path.join(project, ".release_fingerprints"), os.path.join(tmp, "fp"
 rc, st = request("check")
 ok("a folder not installed from a release is not updated", st.get("state") == "failed" and "not installed from a release" in st.get("result", ""))
 os.rename(os.path.join(tmp, "fp"), os.path.join(project, ".release_fingerprints"))
+print("1b. An installation from a release file (no git): made a checkout of its release, then updated (ISSUES 16)")
+CLONE = (UR.PROJECT, UR.STATE, UR.REQUEST, UR.STATUS, UR.LOG, UR.LOCK)
+AUD = []
+UR.audit = lambda *a, **k: AUD.append(a)
+
+
+def archive(t, name):
+    """A folder as a release file gives it: the tag's files (git archive), no .git; its fingerprints file kept."""
+    top = os.path.join(tmp, "arc", name, "looking-glass")
+    os.makedirs(top)
+    data = subprocess.run(["git", "-C", hub, "archive", t], capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", top], input=data, check=True)
+    p = os.path.join(top, "platform")
+    UR.PROJECT, UR.STATE = p, os.path.join(p, "data", "update")
+    UR.REQUEST, UR.STATUS, UR.LOG, UR.LOCK = (os.path.join(UR.STATE, n) for n in ("request.json", "status.json", "log.jsonl", "lock"))
+    os.makedirs(UR.STATE)
+    return top
+
+
+def files(top):
+    out = {}
+    for d, _, fs in os.walk(top):
+        if "/.git" in d + "/" or "/data" in d[len(top):]:
+            continue
+        for f in fs:
+            out[os.path.relpath(os.path.join(d, f), top)] = open(os.path.join(d, f), "rb").read()
+    return out
+
+
+a = archive("v2026.11.20", "changed")
+open(os.path.join(a, "platform", "VERSION"), "w").write("changed here\n")
+was = files(a)
+rc, st = request("check")
+ok("a changed file: refused, named, no .git left, every file as it was", st.get("state") == "failed"
+   and "not exactly" in st.get("result", "") and "platform/VERSION" in st.get("result", "")
+   and not os.path.lexists(os.path.join(a, ".git")) and files(a) == was, st.get("result"))
+ok("…and no work folder of a release is left", not os.path.lexists(os.path.join(a, ".lg-adopt.git")))
+a = archive("v2026.11.26", "unsigned")
+rc, st = request("check")
+ok("files of an unsigned release: refused, no .git", st.get("state") == "failed" and "not exactly" in st.get("result", "")
+   and not os.path.lexists(os.path.join(a, ".git")), st.get("result"))
+ok("…the unsigned tag was never compared (its signature said first)",
+   any("v2026.11.26: the signature is not good" in x for x in open(UR.LOG).read().splitlines()))
+a = archive("v2026.11.20", "interrupted")
+os.makedirs(os.path.join(a, ".git", "objects"))
+open(os.path.join(a, ".git", UR.ADOPT_MARK), "w").write("x\n")
+rc, st = request("check")
+ok("an unfinished making (marked .git): removed and made again", st.get("state") == "checked"
+   and st.get("installed") == "v2026.11.20" and not os.path.exists(os.path.join(a, ".git", UR.ADOPT_MARK)), st)
+a = archive("v2026.11.20", "foreign")
+os.makedirs(os.path.join(a, ".git"))
+rc, st = request("check")
+ok("a .git that is not this run's (no marker): never removed, refused", st.get("state") == "failed"
+   and os.path.isdir(os.path.join(a, ".git")), st.get("result"))
+a = archive("v2026.11.20", "race")
+real_move = UR.adopt_move
+
+
+def racing(src, dst):
+    open(os.path.join(a, "platform", "VERSION"), "w").write("changed meanwhile\n")
+    real_move(src, dst)
+
+
+UR.adopt_move = racing
+rc, st = request("check")
+UR.adopt_move = real_move
+ok("a file changed between the check and the move: refused, the .git it made removed", st.get("state") == "failed"
+   and "changed while" in st.get("result", "") and not os.path.lexists(os.path.join(a, ".git")), st.get("result"))
+a = archive("v2026.11.20", "good")
+was = files(a)
+del AUD[:]
+rc, st = request("update", "v2026.11.25")
+ok("Update on a release file: made a checkout of v2026.11.20, then updated to v2026.11.25", st.get("state") == "done"
+   and open(os.path.join(a, "platform", "VERSION")).read() == "2\n" and os.path.isdir(os.path.join(a, ".git")), st.get("result"))
+ok("…the audit names the making with its release and count", any(x[0] == "update_adopted" and x[2] == "v2026.11.20"
+   and "files checked" in x[3] for x in AUD), AUD)
+ok("…only .git was added before the update (the other files were the release's)", set(was) <= set(files(a)))
+open(os.path.join(a, "platform", "ADDED"), "w").write("mine\n")
+rc, st = request("update", "v2026.11.28")
+ok("a file the new release adds is already here: refused, named, never overwritten", st.get("state") == "failed"
+   and "platform/ADDED" in st.get("result", "") and open(os.path.join(a, "platform", "ADDED")).read() == "mine\n"
+   and open(os.path.join(a, "platform", "VERSION")).read() == "2\n", st.get("result"))
+os.remove(os.path.join(a, "platform", "ADDED"))
+rc, st = request("update", "v2026.11.28")
+ok("…moved away: the update goes on, the release's file in place", st.get("state") == "done"
+   and open(os.path.join(a, "platform", "ADDED")).read() == "from the release\n", st.get("result"))
+UR.PROJECT, UR.STATE, UR.REQUEST, UR.STATUS, UR.LOG, UR.LOCK = CLONE
+UR.audit = lambda *a, **k: None
 lk = open(UR.LOCK, "w")
 import fcntl  # noqa: E402
 fcntl.flock(lk, fcntl.LOCK_EX)
@@ -246,7 +336,7 @@ ok("the path unit watches only the request file", "PathExists=@PROJECT@/data/upd
 helper = open(os.path.join(ROOT, "deploy", "update_helper.sh")).read()
 ok("the helper runs as the folder's owner, also under sudo, and never as root",
    'user="$(stat -c %U "$project")"' in helper and '[ "$user" != root ]' in helper)
-for t in ("unusual_timer.sh", "connectors_timer.sh"):
+for t in ("unusual_timer.sh", "connectors_timer.sh", "hostpat_timer.sh"):
     src_t = open(os.path.join(ROOT, "deploy", t)).read()
     ok(f"{t}: its service is the folder's owner under sudo too (it was root, as the installer runs it)",
        'user="$(stat -c %U "$project")"' in src_t and 'user="$(id -un)"' not in src_t)

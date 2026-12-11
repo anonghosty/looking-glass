@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A combination code a researcher builds for a note (POST /api/combo-codes/new, combos.py) follows the rule Intel
-gathered follows (small_codes.py): a viewer who does not see hosts gets no lasting code for a combination fewer than 5
-devices carry; the answer gives the counts and no code, and nothing is written to the code book. 5 or more devices: a
-code, as before. Viewers who see hosts (an administrator) keep every code. The route needs a recent sign-in like every
+gathered follows (small_codes.py). The CSIRT's choice of 2026-12-10 (the user: "should researchers get codes under 5
+too? yes"): a researcher gets a code at any count; in demo mode (?demo=1, PUBLIC_DEMO) a combination fewer than 5
+devices carry gets no lasting code, the answer gives the counts and no code, and nothing is written to the code book.
+5 or more devices: a code, as before. Viewers who see hosts (an administrator) keep every code. The route needs a recent sign-in like every
 other change (fresh()). The gate: every POST route in combos.py and acodes.py that writes a code (book.record, book.put,
 new_acode, make_selection) checks fresh(). In-process, made-up data (documentation addresses), throwaway code book.
 Run from the platform's folder: .venv/bin/python tests/check_combo_code_held.py
@@ -90,9 +91,9 @@ c = app.test_client()
 RESEARCHER, ADMIN = {"definitions", "networks"}, {"view", "unmasked", "export", "settings", "users", "definitions"}
 
 
-def new(items, perms, section="infections", fresh=True):
+def new(items, perms, section="infections", fresh=True, query=""):
     WHO["perms"], WHO["fresh"] = perms, fresh
-    r = c.post("/api/combo-codes/new", json={"section": section, "name": NAME, "report": REPORT, "items": items})
+    r = c.post("/api/combo-codes/new" + query, json={"section": section, "name": NAME, "report": REPORT, "items": items})
     return r.status_code, (r.get_json(silent=True) or {})
 
 
@@ -102,20 +103,28 @@ def book_codes():
         return {k: v for k, v in book.data.items() if v.get("name") == NAME or v.get("report") == REPORT}
 
 
-print("== a researcher (no hosts seen)")
+print("== demo mode (?demo=1): no code under 5")
+for n, items in ((1, ["c2-one.example.org"]), (4, ["c2-four.example.org"])):
+    st, d = new(items, RESEARCHER, query="?demo=1")
+    ok(f"demo, {n} device(s): no code, refused with the rule's words", st == 409 and d.get("held") is True and "code" not in d
+       and d.get("error") == small_codes.HELD, (st, d))
+    ok(f"demo, {n} device(s): the counts are still given", d.get("devices") == n and d.get("records") == n * 3, d)
+ok("…and nothing was written to the code book", not book_codes(), book_codes())
+ok("…nor a code in the answer's text", "LG-C-" not in json.dumps(new(["c2-one.example.org"], RESEARCHER, query="?demo=1")[1]))
+SVC["devices"] = 2
+st, d = new(["tag-a"], RESEARCHER, section="services", query="?demo=1")
+ok("demo, services, 2 devices: no code", st == 409 and d.get("held") is True and "code" not in d, (st, d))
+print("== a researcher (the CSIRT's choice 2026-12-10): a code at any count")
 for n, items in ((1, ["c2-one.example.org"]), (4, ["c2-four.example.org"])):
     st, d = new(items, RESEARCHER)
-    ok(f"{n} device(s): no code, refused with the rule's words", st == 409 and d.get("held") is True and "code" not in d
-       and d.get("error") == small_codes.HELD, (st, d))
-    ok(f"{n} device(s): the counts are still given", d.get("devices") == n and d.get("records") == n * 3, d)
-ok("…and nothing was written to the code book", not book_codes(), book_codes())
-ok("…nor a code in the answer's text", "LG-C-" not in json.dumps(new(["c2-one.example.org"], RESEARCHER)[1]))
+    ok(f"{n} device(s): a code, recorded", st == 200 and str(d.get("code", "")).startswith("LG-C-") and d.get("devices") == n
+       and d["code"] in book_codes(), (st, d))
 st, d = new(["c2-five.example.org"], RESEARCHER)
 ok("5 devices: a code, recorded", st == 200 and str(d.get("code", "")).startswith("LG-C-") and d.get("devices") == 5
    and d["code"] in book_codes(), (st, d))
 SVC["devices"] = 2
 st, d = new(["tag-a"], RESEARCHER, section="services")
-ok("services, 2 devices: no code", st == 409 and d.get("held") is True and "code" not in d, (st, d))
+ok("services, 2 devices: a code", st == 200 and str(d.get("code", "")).startswith("LG-C-"), (st, d))
 SVC["devices"] = 6
 st, d = new(["tag-a"], RESEARCHER, section="services")
 ok("services, 6 devices: a code", st == 200 and str(d.get("code", "")).startswith("LG-C-"), (st, d))

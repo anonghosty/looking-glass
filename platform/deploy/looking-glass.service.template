@@ -47,6 +47,10 @@ ProtectHome=tmpfs
 BindReadOnlyPaths=@PROJECT@
 BindPaths=@PROJECT@/data
 @HOME_NEEDS@
+# live_edits/ADDED beside the platform's folder (files added on this server for the next release, listed by the
+# installation's user): that one file, read-only, so Settings -> Code check shows a listed file as kept until the next
+# release. Nothing else of live_edits/ is visible. "-": no error when it is not there
+@ADDED_LIST@
 # the code may be read, never changed: the whole folder is read-only for the service, data/ is the one exception, and
 # nothing in data/ may be run as a program. Updates run as the administrator, outside this sandbox. Every place the
 # service writes is in data/ (tests/check_code_readonly.py fails a release that writes anywhere else). A folder of your

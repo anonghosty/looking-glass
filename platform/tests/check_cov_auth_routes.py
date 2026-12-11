@@ -126,14 +126,35 @@ try:
     ok("the automation key from this computer: the automation account", r.status_code == 200 and r.json["user"] == "automation")
     r = c.get("/api/me", headers=dict(HD, **{"X-LG-Automation": AKEY}), environ_base=FAR)
     ok("…from another computer: nothing (login required)", r.status_code == 401)
-    ok("signed out: the platform's files do not exist (404), the sign-in page's own do (200)",
-       c.get("/static/js/app.js", headers=HD).status_code == 404 and c.get("/static/css/auth.css", headers=HD).status_code == 200)
+    ok("signed out: no file exists (404), the sign-in pages' own included (they carry them in the page since anti-"
+       "fingerprinting A, 2026-12-08)",
+       c.get("/static/js/app.js", headers=HD).status_code == 404 and c.get("/static/css/auth.css", headers=HD).status_code == 404)
     r = c.get("/findings?x=1", headers=HD)
     ok("signed out, a page: to the sign-in, with the page to come back to", r.status_code == 302 and "/login?next=/findings%3Fx%3D1" in r.headers["Location"], r.headers.get("Location"))
     cA, csrfA, tokA = client(ANALYST)
     r = cA.get("/api/me", headers=HD, environ_base=FAR)
     ok("a session cookie used from another address: refused and ended", r.status_code == 401 and auth._h(tokA) not in sessions.s)
     ok("…written down as session misuse", any(e == "session_misuse" and u == ANALYST for e, u, _, _ in logged))
+    # SESS-AUD (suitefix2): the idle timeout and the maximum age end a session AND are written down (they were not)
+    for why, field in (("idle timeout", "seen"), ("maximum age", "created")):
+        cA, csrfA, tokA = client(ANALYST)
+        n_before = len(logged)
+        idle_s, max_s = sessions.limits(sessions.s[auth._h(tokA)])
+        sessions.s[auth._h(tokA)][field] -= (idle_s if field == "seen" else max_s) + 60
+        if field == "created":
+            sessions.s[auth._h(tokA)]["seen"] = time.time()
+        r = cA.get("/api/me", headers=HD)
+        new = [x for x in logged[n_before:] if x[0] == "session_expired"]
+        ok(f"the {why}: refused, ended, and written down once as session_expired with the reason and the account",
+           r.status_code == 401 and auth._h(tokA) not in sessions.s and len(new) == 1 and new[0][1] == ANALYST
+           and why in str(new[0][2:]), (r.status_code, logged[n_before:]))
+    cA, csrfA, tokA = client(ANALYST)
+    n_before = len(logged)
+    ok("a session in use is not written down as timed out (negative)",
+       cA.get("/api/me", headers=HD).status_code == 200 and not [x for x in logged[n_before:] if x[0] == "session_expired"])
+    import audit_portal as _AP
+    ok("the Audit portal files it under Sessions with its own words",
+       _AP.TAB_OF.get("session_expired") == "sessions" and "timed out" in _AP.LABEL.get("session_expired", ""))
     cA, csrfA, tokA = client(ANALYST)
     with users.lock:
         users._load(); users.data["users"][ANALYST]["changed"] = int(time.time()) + 5; users.save()
@@ -199,7 +220,8 @@ try:
     r = c.post("/login", data={"step": "enrol", "code": "123456"}, headers=HD)
     ok("the set-up step without the first step: 401", r.status_code == 401)
     r = c.post("/login", data={"username": REVOKED, "password": PW}, headers=HD)
-    ok("a revoked account with the right password: 403, revoked", r.status_code == 403 and "revoked" in r.get_data(as_text=True))
+    # item 9: the word is "disabled" (Disable / Enable on the Admin page; the stored status was always "disabled")
+    ok("a disabled account with the right password: 403, disabled", r.status_code == 403 and "has been disabled" in r.get_data(as_text=True))
     r = c.post("/login", data={"username": PENDING, "password": PW}, headers=HD)
     # the same 401 as a wrong password (security review, 2026-11-28: "waiting" told that a just-chosen name was free)
     ok("an account waiting for approval: 401, the wrong-password answer (which names it too)",
@@ -346,8 +368,10 @@ try:
     ok("from another computer over plain HTTP: 403", f.post("/forgot", data={"username": ADMIN}, headers=HD, environ_base=FAR).status_code == 403)
     r1 = f.post("/forgot", data={"mode": "ask", "username": RESEARCH}, headers=HD)
     r2 = f.post("/forgot", data={"mode": "ask", "username": "nobody-made-up"}, headers=HD)
+    # the page's scripts carry this answer's own nonce (signin_assets.py): the same answer but for that
+    _nn = lambda r: re.sub(r'nonce="[^"]*"', 'nonce=""', r.get_data(as_text=True))  # noqa: E731
     ok("asking an administrator: the same answer for a real and an unknown name", r1.status_code == r2.status_code == 200
-       and r1.get_data(as_text=True) == r2.get_data(as_text=True))
+       and _nn(r1) == _nn(r2))
     ok("…the real one's request is on the account for the admin page", users.get(RESEARCH).get("reset_requested", {}).get("at"))
     codes = [f.post("/forgot", data={"mode": "ask", "username": "x"}, headers=HD).status_code for _ in range(5)]
     ok("more than five requests from one address in an hour: 429", codes[-1] == 429, str(codes))

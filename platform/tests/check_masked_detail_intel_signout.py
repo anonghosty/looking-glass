@@ -205,7 +205,12 @@ try:
     c2.set_cookie("lg_session", tok)
     ok("…the old cookie no longer signs in", c2.get("/api/me", headers=H).status_code == 401)
     page = A.app.test_client().get("/login", headers=H)
-    ok("the sign-in page loads its script (auth-card.js)", page.status_code == 200 and "js/auth-card.js" in page.get_data(as_text=True))
+    # since 2026-12-08 the sign-in pages carry their scripts in the page (signin_assets.py: static/js/auth-card.js, built
+    # for this installation, in a <script nonce>), no longer a js/auth-card.js reference
+    card = A.FEATURES["signin_assets"]["build"]()["js"]["auth-card"]
+    body_ = page.get_data(as_text=True)
+    ok("the sign-in page loads its script (auth-card.js, in the page)", page.status_code == 200 and len(card) > 200
+       and re.search(r'<script nonce="[^"]+">' + re.escape(card) + "</script>", body_) is not None, len(card))
     held = os.environ.get("LG_HELD_DIR", "")
     js = os.path.join(held, "auth-card.js.new") if held and os.path.exists(os.path.join(held, "auth-card.js.new")) else \
         os.path.join(HERE, "static", "js", "auth-card.js")

@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors */
+/* The map library's controls on the map page (moved out of app.css on 2026-12-08: app.css is served before sign-in,
+   and its class names named the library; neutral.py, anti-fingerprinting). Loaded after app.css, by index.html only. */
+.mapboxgl-ctrl-logo, .mapboxgl-ctrl-attrib { opacity: .5; }
+.mapboxgl-ctrl-bottom-right { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; right: calc(var(--right-w) + var(--gutter) * 2) !important; }
+.mapboxgl-ctrl-bottom-left { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; left: calc(var(--left-w) + var(--gutter) * 2) !important; }
+.mapboxgl-ctrl-group { --mc-r: 4px; border-radius: var(--mc-r); background: var(--surface-solid) !important; border: 1px solid var(--border); box-shadow: none !important; }
+/* nested corners: the first and last button inside the group's 1px border (the library draws them at 4px) */
+.mapboxgl-ctrl-group button:first-child { border-radius: calc(var(--mc-r) - 1px) calc(var(--mc-r) - 1px) 0 0; }
+.mapboxgl-ctrl-group button:last-child { border-radius: 0 0 calc(var(--mc-r) - 1px) calc(var(--mc-r) - 1px); }
+.mapboxgl-ctrl-group button:only-child { border-radius: calc(var(--mc-r) - 1px); }
+.mapboxgl-ctrl-group button + button { border-top: 1px solid var(--border) !important; }
+.mapboxgl-ctrl-group button .mapboxgl-ctrl-icon { filter: invert(.85); }
+@media (max-width: 1439px) {
+  .mapboxgl-ctrl-bottom-right { right: var(--gutter) !important; }
+}
+@media (max-width: 1099px) {
+  .mapboxgl-ctrl-bottom-left { left: var(--gutter) !important; }
+}
+@media (max-width: 700px) {
+  .mapboxgl-ctrl-bottom-right, .mapboxgl-ctrl-bottom-left { bottom: calc(var(--stream-h) + var(--gutter) * 2) !important; }
+  .mapboxgl-ctrl-bottom-right .mapboxgl-ctrl-group { display: none; }
+}
+/* keyboard use: the map's canvas shows where focus is, as every control does (app.css) */
+.mapboxgl-canvas:focus-visible { outline: 2px solid #7c9cff !important; outline-offset: 2px; border-radius: 4px; }
+.mapboxgl-canvas:focus-visible { outline-offset: -3px; }

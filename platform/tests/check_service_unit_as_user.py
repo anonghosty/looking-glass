@@ -15,6 +15,7 @@ Run: .venv/bin/python tests/check_service_unit_as_user.py"""
 import inspect
 import os
 import pwd
+import re
 import subprocess
 import sys
 import tempfile
@@ -94,7 +95,11 @@ try:
     r_src = inspect.getsource(SU.root_as_user)
     ok("the command runs in a forked child after drop_to(); the parent only answers the steps (as_root_refusal)",
        r_src.find("os.fork()") < r_src.find("drop_to(name)") < r_src.find("main(rest)")
-       and "as_root_refusal(step)" in r_src and "sys.dont_write_bytecode = True" in r_src)
+       and re.search(r"as_root_refusal\(step(, name=svc)?\)", r_src) and "sys.dont_write_bytecode = True" in r_src)
+    # suitefix 2026-12-10: hostpat_a/b hold enable --now to the service name (as_root_refusal(step, name=svc)); the
+    # parent must pass the name it read, so a child can never enable another installation's units
+    ok("...the parent holds enable --now to the service name it read (--name, else LG_SERVICE) before the fork",
+       "as_root_refusal(step, name=svc)" in r_src and r_src.find("svc = ") < r_src.find("os.fork()"))
     ok("as root without --as-user, or with a refused name: exit 2 before anything (main)",
        "return root_as_user(argv)" in src and 'print(f"Refused: {why}.")' in src)
 

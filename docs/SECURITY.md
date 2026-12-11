@@ -36,9 +36,30 @@ Registration accepts at most 5 new accounts per address per hour and 100 sign-up
 (accounts waiting for approval and sign-ups that ended without an account, both counted over the same 7 days, so the
 limit says nothing about which names are taken); the e-mail domain
 of a sign-up is looked up in DNS at most 30 times per address per hour, failed attempts included. Registration never
-tells which names or e-mail addresses have accounts: a taken one (any letter case, also a deleted account's name) gets
-the same steps and the same last page as a free one, no account is made, and the administrators are told (the bell,
-the audit log, `data/signup_conflicts.json`). Only administrators (permission `users`) see the list of these
+tells which names or e-mail addresses have accounts: a taken one (any letter case, also a deleted account's name, and
+a deleted account's e-mail address, below) gets the same steps and the same last page as a free one, no account is
+made, and the administrators are told (the bell, the audit log, `data/signup_conflicts.json`). Each entry records the
+state of the account it matched: active, waiting for approval, disabled or deleted (entries from before this was kept say "not recorded").
+What was typed (full name, e-mail address, sign-in name) is cut to a fixed length when it is recorded, kept only in
+`data/signup_conflicts.json` (owner-only, never in the audit log) for `SIGNUP_CONFLICT_KEEP_DAYS` days (default 90, 7
+to 400), and shown to the administrators and to the auditor (Audit portal → Sign-up conflicts, permission `audit`,
+checked on the server; every other role is refused). It is set as text on the page, never as markup or in a link,
+and never in the auditor's bell. Each view of the auditor's tab is in the audit log (who, when, how many rows, never a
+value), always (`DATA_ACCESS_LOG=0` does not turn it off). Older entries are removed on every new one, once a day and
+after each quarterly purge, and those beyond the newest 200 on every new one, with the counts in the audit log;
+backups made earlier still hold older entries until those backups are removed. Each entry is tied to its audit entry
+by a random key in both (an entry from before the key only when exactly one fits each way), so one person's values
+are never shown against another's sign-up.
+
+A deleted account's e-mail address is kept only as a keyed hash: HMAC-SHA256 with the installation's own key
+(`data/person_code.key`, the one the person codes use; it is in the backup), never the address itself, in
+`data/users.json`, for `DELETED_EMAIL_KEEP_MONTHS` months (default 24). Expired hashes are removed whenever the list is
+written and after each quarterly purge, and the removal is in the audit log (with the count). The deletion's own audit entry says until when the
+hash is kept. Every sign-up computes the hash, so a match takes the same time as no match. This covers accounts
+deleted from now on (no earlier address was kept). If the key cannot be read, no hash is kept or matched and sign-up
+works as before (it fails open). Approving an account waiting for approval whose e-mail address is a disabled or a
+deleted account's asks the administrator first; the server refuses it without that, and the approval's audit entry
+says it was approved anyway. Only administrators (permission `users`) see the list of these
 sign-ups, in Admin → Users, with the sign-in name typed: the Admin users table is where sign-in names are shown, and
 the sign-in page itself still tells nothing. An account waiting for approval answers a sign-in like a wrong password,
 so signing in with the password just chosen tells nothing either. Registration can be switched off with
@@ -58,7 +79,7 @@ live on the page with a strength meter and a checklist; the form cannot be sent 
 Every password field has an eye button to show or hide what was typed.
 
 ### Password expiry (optional)
-An administrator can make passwords expire (Settings → Password policy, `password_policy.py`): after N days, and
+An administrator can make passwords expire (Security → Password policy, `password_policy.py`): after N days, and
 "every account now" at any time. Both need the administrator's own password and are in the audit log. An expired
 password is replaced inside the sign-in, after the password AND the authenticator code and before any session exists:
 the new one follows the rules above and cannot be the expired one; the session then opens, the account's other sessions
@@ -79,8 +100,8 @@ The sign-in card opens on a choice: **Sign in** or **Create an account**, plus *
   notices.
 - The page says how many attempts are left before the 15-minute lock (5 per account and address; 20 per address an
   hour).
-- Pending accounts are told they await approval; revoked accounts are told they have been revoked (only after the
-  right password).
+- Disabled accounts are told they have been disabled (only after the right password); a pending account answers like
+  a wrong password (above).
 
 ### No sign-in names in the pages
 - A sign-in name is half of what signs someone in, so no page or answer carries one: page attributes, the Notes
@@ -107,8 +128,21 @@ The sign-in card opens on a choice: **Sign in** or **Create an account**, plus *
   changed, makes a backup first, and puts the previous release back when the new one does not answer. Installing
   asks for the every-time confirmation; every request and how it ended are in the audit log.
 
+### Sign-in page name: nothing to recognise before sign-in
+- The sign-in pages show no logo, no tab icon and no product name. They show a name only when an administrator sets the
+  **Sign-in page name** (Settings → General, `signin_name.py`), its own setting, apart from the organisation's name on
+  the advisories; it is empty by default, so a scanner sees only "Sign in". Setting it needs the 'settings'
+  permission, the page's CSRF token and a recent sign-in, and every change is in the audit log with the old and new
+  name. A name with `<`, `>` or a control character is refused, and never shown even if written into the file by hand.
+- Nothing under /static/ before sign-in: the sign-in pages carry their styles, scripts and globe in the page itself,
+  built for this installation (`signin_assets.py`) with the platform's own names replaced by names made from the
+  installation's secret key, so two installations' sign-in pages share no file and no name. Every file under
+  /static/ needs a signed-in session.
+- No file the browser receives carries the developers' notes: every JavaScript and CSS file is served without its
+  comments (`comment_strip.py`), only licence notices kept, and the pages' notes are template comments, never sent.
+
 ### Passkeys and the fresh check
-- **Passkeys (WebAuthn / FIDO2)** where the sign-in check is Passkey (Settings → General → Sign-in check, one setting
+- **Passkeys (WebAuthn / FIDO2)** where the sign-in check is Passkey (Security → Sign-in check, one setting
   for sign-in and the fresh check, `signin_check.py`; by default a public installation with Caddy in front for a
   domain): at sign-in they replace the authenticator code, and each person registers two before anything else opens.
   Changing the sign-in check asks for a confirmation every time, so with passkeys in force a stolen session cannot
@@ -154,8 +188,9 @@ The sign-in card opens on a choice: **Sign in** or **Create an account**, plus *
 - **Use my authenticator:** user name + a code from the app + **one recovery code** + a new password. Both are needed,
   so a stolen phone alone is not enough.
 - **Ask an administrator:** the request appears in Admin → Users ("Password reset requested", with the address,
-  location and browser it came from). The administrator clicks **Allow password reset**; for 24 hours the user can
-  then set a new password with the authenticator code alone.
+  location and browser it came from) for 7 days; an older request is no longer shown, and the person asks again. The
+  administrator clicks **Allow password reset**; for 24 hours the user can then set a new password with the
+  authenticator code alone.
 - The answers never reveal whether a name exists. Every reset ends the account's sessions, and is audited.
 
 ### Roles and permissions
@@ -226,7 +261,8 @@ so they get the threat data itself; what they never get is who the constituents 
   that sent the message, and the host of a link in the spam is a "Spam link host", masked when it is in the
   constituency.) Management sees no C2 host: it decides on numbers, so the
   Executive portal lists each C2 / sinkhole domain by its name, so the executive can tell what the devices call; a C2 host that is, or holds, an IP address is never shown and reads "IP address 1, 2…", also when the name spells the address (ec2-203-0-113-7.compute.amazonaws.com, an IPv6 address with dashes, a decimal or hex number) (decided 2026-11-13; before, every domain was numbered, which made no sense to the executives). A pattern fewer than 5 hosts carry is shown
-  without a lasting code (`small_codes.py`), so it cannot be followed back to a host over time.
+  without a lasting code to external viewers and in demo mode (`small_codes.py`), so it cannot be followed back to a host
+  over time there; researchers get its code (the CSIRT's choice of 2026-12-10: a small code can be followed day to day).
 - **Team notes and free text** (what people write, not what reports contain) mask more: host names, IP addresses,
   e-mail addresses, dates and long IDs (`hostmask.py`).
 The difference is intended: report data is threat intelligence, notes are analysts' own text and may name a
@@ -237,12 +273,14 @@ software names (for example "nginx 1.18", "Cisco IOS 15.2"), and a device that p
 - **Users:** user name, full name, organisation, email, country; status; role; MFA and recovery codes left; when, where
   (address and location) and with which browser the account registered and last signed in; open sessions. Actions:
   approve (with a role), change role, revoke, restore, allow password reset, reset authenticator (the user sets it up
-  again at the next sign-in and needs approval again), kick (end all sessions), delete. An administrator cannot revoke,
-  delete or reset their own account, and the last administrator cannot be removed or demoted.
+  again at the next sign-in and needs approval again), reset passkeys (removes them and ends the person's sessions; they
+  register new ones at their next sign-in), kick (end all sessions), delete. An administrator cannot revoke,
+  delete or reset their own account, and the last administrator cannot be removed or demoted. A sign-up link is shown
+  once and can be revoked until it is used.
 - **Sessions:** every live session with user, address, location, browser, start and last activity; **End session**.
 - **Audit log:** searchable; sign-ins and failures, lockouts, registrations, approvals, role and permission changes,
-  revocations, kicks, session misuse, password resets, recovery-code use and Settings changes, each with time,
-  account, address, location and browser. Stored in `data/audit.log` (mode 600). **Tamper evident:** each entry
+  revocations, kicks, session misuse, sessions ended by the idle timeout or the maximum age, password resets,
+  recovery-code use and Settings changes, each with time, account, address, location and browser. Stored in `data/audit.log` (mode 600). **Tamper evident:** each entry
   carries the SHA-256 of the entry before it (`audit_chain.py`); changing, inserting or removing an entry breaks the
   chain, and `data/audit.head` (newest link and entry count) catches entries cut from the end. **Retention:** at
   `AUDIT_ROTATE_MB` the file is compressed into `data/audit_archive/` and kept `AUDIT_RETENTION_DAYS` (default 400);
@@ -453,18 +491,22 @@ it was not changed is in [How the audit log proves itself](AUDIT_LOG_PROOF.md).
 
 ## 5. Supported versions and changes
 
-Security fixes are made on the latest version (the `main` branch). Update with the steps in
+Only the latest release is supported. Each release is supported until the next is published; it stops receiving
+security updates that day. Security fixes are made on the latest version (the `main` branch). Update with the steps in
 [INSTALLATION.md](INSTALLATION.md#updating).
 
 ## 6. Reporting a vulnerability
 
-- **In Looking Glass itself:** report it privately through the repository's Security tab (**Report a vulnerability**),
-  not in a public issue. Include the steps to reproduce and the version (commit) you run.
+- **In Looking Glass itself:** report it privately through the repository's Security tab (**Report a vulnerability**,
+  GitHub private vulnerability reporting), not in a public issue. Include the steps to reproduce and the version
+  (commit) you run. This is the preferred channel.
+- **No GitHub account?** E-mail the security contact, **security@p-l-g.org**, with the same details. Please do not put
+  addresses from your reports, tokens or passwords in the e-mail.
 - **In an installation:** report it to the CSIRT team that runs it.
 
 ### How a report is handled
 
-1. **Acknowledged** within 5 working days, in the private report.
+1. **Acknowledged** within 5 working days, in the private report (or by e-mail, for a report sent by e-mail).
 2. **Assessed** within 14 days: whether it is a vulnerability, which versions it affects and how severe it is (CVSS).
    You are told the outcome and the reason.
 3. **Fixed** on the latest version: critical or high severity within 30 days, medium within 60 days, low within 90
@@ -623,3 +665,209 @@ pipeline's secrets and cannot change its own code. The check takes at most a few
 
 When an attempt is not refused, administrators see it in the bell, with what could be reached and the fix. The update
 helper's unit also hides the pipeline's `.env`, `env_backups/` and `secrets/` (it installs code and reads none of them).
+
+### Organisational patterns: what a researcher sees, and known limits
+
+Researchers see organisational patterns as counts only: never an address, a host field or a label for one address.
+Every count is 5 or more, or reads "fewer than 5"; a network is named only with 5 or more hosts. When a pattern's
+hosts outside the named networks number 1 to 4, its total reads "N or more" (for example "10 or more"), so the rest
+cannot be worked out by subtracting the named networks from the total. A drill-down lists, and lets a researcher tick,
+only the issues 5 or more of the pattern's hosts carry; when the ticked issues leave fewer than 5 hosts, the answer is
+"fewer than 5" and nothing else. An analyst's view of these pages, with addresses, is in the data-access log.
+
+**Known limits.** Differencing by ticks is not prevented: a pattern of 12 hosts that reads 11 with one issue ticked
+tells a researcher that exactly one host lacks that issue. The researcher learns nothing more about that host (no
+address, network or other issue of it), and every count stays at the floor of 5 or above. The same holds across days:
+repeated narrow questions on different days are not prevented. This is an accepted remaining risk.
+
+## 7. The project's secrets and credentials
+
+This section is about the project's own secrets: the keys and accounts that make and publish Looking Glass. The
+secrets of an installation (its `.env` files, its keys in `data/`) belong to the CSIRT that runs it and are covered in
+sections 1 to 4 and in [OPERATIONS.md](OPERATIONS.md).
+
+This policy applies from 2026-12-09. Where a line below says "must", it is a requirement the maintainer is bound to;
+it is not a statement that each requirement has already been checked.
+
+**General rules.**
+
+- A project secret must never be in the repository, in a release, in the documentation or in an issue. GitHub secret
+  scanning and push protection are on for the repository (checked through GitHub's API on 2026-12-09) and must stay
+  on, and every release is scanned for secrets before it is
+  published ([For reviewers](REVIEWERS.md)).
+- GitHub's checks use no secret at all: the workflow runs with a read-only token and reads no stored secret.
+- Every project secret is held by the maintainer only (see [Governance, Access to sensitive
+  resources](GOVERNANCE.md#access-to-sensitive-resources)). A secret must not be shared with a contributor, a service
+  or a tool that does not need it.
+- Two-factor sign-in is on for each of these accounts: GitHub, Read the Docs, Cloudflare, the mail provider's
+  account for the project's addresses, the domain's registrar (which also hosts its DNS) and the video channel's
+  account (confirmed by the maintainer, 2026-12-09; this is the maintainer's confirmation, not something the project
+  checked) and must stay on. The OpenSSF Best Practices sign-in is not covered by that confirmation: it must have
+  two-factor sign-in switched on.
+- Every access token must have the smallest scope that does the job and an expiry date.
+- Every secret must be reviewed once a year, with the yearly access review: who holds it, whether it is still needed,
+  and whether it should be replaced. First review: by 2027-12-09. A secret must be replaced at once when it may have
+  leaked, when a device that held it is lost or replaced without being wiped, or when someone who had access no longer
+  should.
+- A leak, or a suspected one, is handled as a vulnerability (section 6): fixed first, then disclosed in a security
+  advisory and in the release notes when users have to act.
+
+### Release signing key
+
+- **What it is:** the maintainer's SSH key that signs every release tag and the maintainer's own commits. Merge
+  commits that GitHub makes on `main` are signed by GitHub, not with this key. Its public part and fingerprint are
+  published in [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature) and on the
+  maintainer's GitHub profile.
+- **Where it is kept:** it must be kept on the maintainer's own computer only, never on a server or in GitHub's
+  checks, and it must never be in a backup that others can read. Note: every program that runs as the maintainer's
+  user on that computer can read the key file.
+- **Who has access:** must be the maintainer only.
+- **Rotation:** must be reviewed yearly (first review by 2027-12-09) and replaced at once on a leak or a suspected
+  leak. A new key is announced in the release notes of the first release it signs, and its fingerprint replaces the
+  old one in the documentation.
+- **On a leak:** remove the key from the GitHub account (signing keys) so GitHub no longer shows its signatures as
+  verified; make a new key and publish its fingerprint; publish a security advisory that names the time of the leak
+  and every tag and commit signed after it; check those tags and commits against the maintainer's own copy. Release
+  tags cannot be moved or deleted (a GitHub ruleset), so a tag made with the stolen key stays visible and is named in
+  the advisory.
+
+### Feed signing key
+
+- **What it is:** the key that signs the report feed (see [Signed report feed](#signed-report-feed)). It signs feeds
+  only: the release check (`deploy/verify_install.py`) never accepts a release or tag signed with it.
+- **Where it is kept:** on the maintainer's own computer, in a private key folder that only the maintainer's account
+  can open, apart from the release signing key. Only its public part is in the code.
+- **Who has access:** the maintainer only.
+- **Rotation:** must be reviewed yearly (first review by 2027-12-09) and replaced at once on a leak or a suspected
+  leak. A planned change ships in a release that lists both public keys for a while, as described in Signed report
+  feed.
+- **On a leak:** stop publishing feeds; publish a release whose code lists a new public key and no longer the leaked
+  one (installations refuse feeds signed with a removed key once updated); publish a security advisory that tells
+  installations to update at once and names the time of the leak: until an installation updates, it still accepts a
+  feed signed with the leaked key.
+
+### GitHub
+
+- **What it is:** the account that owns the repositories (`anonghosty/looking-glass`, `looking-glass-libraries`,
+  `http-requests-decoding`), their settings, rulesets, releases and security advisories, and the access tokens the
+  maintainer's own tools use.
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository; access tokens must
+  be kept only on the maintainer's own computer.
+- **Who has access:** the maintainer only (the only collaborator, with the admin role).
+- **Rotation:** tokens must expire and be renewed with the smallest scope needed; the account, its tokens, its SSH
+  keys, its authorised applications and the repositories' collaborators, deploy keys and webhooks must be reviewed
+  yearly (first review by 2027-12-09).
+- **On a leak:** revoke the token or sign out every session and change the password; check two-factor authentication
+  and the recovery codes; read the account's security log; check the collaborators, deploy keys, webhooks, rulesets,
+  authorised applications, and every commit, tag and release made since the leak; publish a security advisory if
+  anything was changed.
+
+### Read the Docs
+
+- **What it is:** the account that builds the documentation site from the repository and serves it at
+  https://docs.p-l-g.org/ until the site moves to Cloudflare Pages.
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository.
+- **Who has access:** the maintainer only.
+- **Rotation:** must be reviewed yearly with the access review (first review by 2027-12-09).
+- **On a leak:** change the password and sign out every session; check the project's maintainers, its connection to
+  GitHub (webhook), its settings and recent builds; build the site again from `main`.
+
+### Cloudflare
+
+- **What it is:** the account whose Cloudflare Pages project builds the documentation site from `main` and serves
+  it at the project's Cloudflare Pages address. https://docs.p-l-g.org/ is served by Read the Docs until the move.
+  The response headers in `docs/_headers` apply to the Pages site once that file is on `main`, and to
+  https://docs.p-l-g.org/ after the move.
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository; any API token must
+  be kept only on the maintainer's own computer.
+- **Who has access:** the maintainer only.
+- **Rotation:** API tokens must expire and be renewed; the account must be reviewed yearly with the access review
+  (first review by 2027-12-09).
+- **On a leak:** change the password, sign out every session and revoke every API token; check the Pages project's
+  settings, its connection to GitHub, its custom domain and its recent deployments; roll back to a deployment built
+  from a known commit of `main` if anything else was published.
+
+### OpenSSF Best Practices
+
+- **What it is:** the project's entry on [bestpractices.dev](https://www.bestpractices.dev/projects/16699).
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository.
+- **Who has access:** the maintainer only.
+- **Rotation:** the sign-in and the entry's answers must be reviewed with each yearly access review (first review by
+  2027-12-09).
+- **On a leak:** sign out every session and change the sign-in (or revoke bestpractices.dev's authorisation, where it
+  signs in through another account), then check the entry's answers and its change history against the
+  documentation.
+
+### The mail provider's account
+
+- **What it is:** the mail provider's account for the project's addresses on p-l-g.org, among them the security
+  contact security@p-l-g.org (section 6). Reports sent there can hold vulnerability details before a fix is out.
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository.
+- **Who has access:** the maintainer only.
+- **Rotation:** must be reviewed yearly with the access review (first review by 2027-12-09).
+- **On a leak:** change the password and sign out every session; check forwarding rules, aliases and recovery
+  settings; tell the reporters whose unpublished reports could have been read, and treat those reports as possibly
+  public.
+
+### The domain p-l-g.org
+
+- **What it is:** the account at the domain's registrar, which also hosts its DNS. It controls where docs.p-l-g.org
+  points and where mail for the project's addresses goes.
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository.
+- **Who has access:** must be the maintainer only.
+- **Rotation:** must be reviewed yearly with the access review (first review by 2027-12-09), with the domain's
+  renewal date and its transfer lock.
+- **On a leak:** change the password and sign out every session; check the DNS records (the docs site's and the mail
+  records), the contact details, the transfer lock and any pending transfer; if mail or the docs site was pointed
+  elsewhere, publish a security advisory that says from when to when.
+
+### The films' YouTube channel
+
+- **What it is:** the video channel's account: the YouTube channel the project's films are published on (the docs
+  site embeds them).
+- **Where it is kept:** the sign-in must be held by the maintainer alone, outside the repository.
+- **Who has access:** must be the maintainer only.
+- **Rotation:** must be reviewed yearly with the access review (first review by 2027-12-09).
+- **On a leak:** change the password and sign out every session; check the channel's managers, its videos and their
+  descriptions; take down anything that was not published by the maintainer.
+
+## 8. Dependency policy
+
+It covers every third-party component a release depends on: the Python libraries in the lock files
+(`platform/requirements.lock`, `database/requirements.lock`, `docs/requirements.lock`), the tools GitHub's checks
+install (`.github/ci-tools/*.lock`) and the GitHub Actions the checks use (pinned by commit).
+
+**Known vulnerabilities.** pip-audit checks the locked libraries on every push and pull request, and again before
+every release ([Updating the libraries on purpose](OPERATIONS.md#updating-the-libraries-on-purpose)). A known
+vulnerability in a dependency must be fixed (by updating, replacing or removing the dependency) within these limits
+from the day it is known, by the advisory's severity. The limits are set by the maintainer (decided 2026-12-09) and
+are changed only by changing this table:
+
+| Severity | Fixed within |
+|---|---|
+| Critical | 7 days |
+| High | 14 days |
+| Medium | 30 days |
+| Low | 90 days |
+
+A release must not be published while a known critical or high vulnerability in a locked dependency is open, unless
+it is shown not to affect Looking Glass (VEX, below). Medium and low ones follow their limits above and do not hold
+up a release. The maintainer checks this before each release: no build step enforces it, and GitHub's pip-audit run
+fails on a finding of any severity but does not stop a release. A finding must never be silenced in the checks
+without that statement.
+
+**Licences.** Every dependency must have an OSI-approved licence that is compatible with the AGPL-3.0, the project's
+own licence. The maintainer must check the licence when a dependency is added or an update changes it. A dependency
+whose licence does not qualify must not be added, or must be replaced before the next release.
+
+**Malicious packages.** Libraries are installed only from the lock files, every file checked against its sha256 value
+and only as a ready-built file, so a changed or swapped file is refused
+([When a library file does not match](INSTALLATION.md#when-a-library-file-does-not-match)). GitHub's checks run
+pip-audit against PyPI's advisory service, which does not carry OSV's malicious-package advisories (the MAL entries),
+so those are not read today; a run against OSV (`pip-audit -s osv`) is planned. A dependency named in a
+malicious-package advisory must be removed at once, and a security advisory published if a release shipped it.
+
+**Findings that do not affect Looking Glass (VEX).** When a known vulnerability is reported in a dependency but does
+not affect Looking Glass (the vulnerable code is not used, or cannot be reached), that is recorded as an OpenVEX
+statement with the reason, in `.github/vex/looking-glass.openvex.json`, published with the release. That file is not
+yet created: no such finding has been made so far.

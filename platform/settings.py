@@ -23,7 +23,11 @@ import os
 import threading
 import time
 
+import schedule as ops_day  # Operations start lives in schedule.py
 import timezones
+
+# what data/settings.json holds (ops_start, ops_missing: Operations start, 2026-12-11)
+SAVED_KEYS = ("country", "timezone", "networks", "cidrs", "ops_start", "ops_missing", "updated_at")
 
 
 def _csv(v):
@@ -72,10 +76,15 @@ class Settings:
     def _defaults():
         country = (os.environ.get("COUNTRY") or "GH").upper()
         zone = os.environ.get("TIMEZONE") or timezones.default_zone(country)
+        ops = (os.environ.get("OPS_START") or "").strip()
+        miss = (os.environ.get("OPS_MISSING") or "wait").strip().lower()
         return {"country": country,
                 "timezone": zone if timezones.valid(country, zone) else timezones.default_zone(country),
                 "networks": [a.upper().replace("AS", "") for a in _csv(os.environ.get("CONSTITUENT_ASNS"))],
                 "cidrs": _csv(os.environ.get("CONSTITUENT_CIDRS")),
+                # Operations start (ops_day.py): "" = off; "HH:MM" in the time zone above (installer: OPS_START)
+                "ops_start": ops if ops_day.valid_time(ops) else "",
+                "ops_missing": miss if miss in ops_day.MISSING_CHOICES else "wait",
                 "updated_at": None, "source": "environment (.env)"}
 
     def _load(self):
@@ -84,13 +93,17 @@ class Settings:
         try:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
-            self.data.update({k: saved[k] for k in ("country", "timezone", "networks", "cidrs", "updated_at") if k in saved})
+            self.data.update({k: saved[k] for k in SAVED_KEYS if k in saved})
             self.data["source"] = "settings page (data/settings.json)"
         except (OSError, ValueError):
             pass
         # a file saved before time zones existed, or a zone not (or no longer) offered: the country's usual zone
         if not timezones.valid(self.data["country"], self.data.get("timezone")):
             self.data["timezone"] = timezones.default_zone(self.data["country"])
+        if not (self.data.get("ops_start") == "" or ops_day.valid_time(self.data.get("ops_start"))):
+            self.data["ops_start"] = ""
+        if self.data.get("ops_missing") not in ops_day.MISSING_CHOICES:
+            self.data["ops_missing"] = "wait"
 
     def _compile(self):
         # one form on both sides (in_scope): a list saved before validate wrote str(int(a)) ("064500") still matches
@@ -122,7 +135,17 @@ class Settings:
         elif not isinstance(zone, str) or not timezones.valid(country, zone):
             errors.append(f"time zone must be one of {', '.join(timezones.choices(country))} for {country}")
             zone = timezones.default_zone(country)
-        base = {"country": country, "timezone": zone, "networks": [], "cidrs": []}
+        # Operations start (ops_day.py): "" or absent = off; HH:MM on the 24-hour clock; late reports: wait or switch
+        ops = d.get("ops_start")
+        ops = "" if ops in (None, "", "off") else ops
+        if ops and not ops_day.valid_time(ops):
+            errors.append("the start of work must be HH:MM on the 24-hour clock (for example 08:00), or empty for off")
+            ops = ""
+        miss = d.get("ops_missing") or "wait"
+        if miss not in ops_day.MISSING_CHOICES:
+            errors.append("if the reports are late: wait or switch")
+            miss = "wait"
+        base = {"country": country, "timezone": zone, "networks": [], "cidrs": [], "ops_start": ops, "ops_missing": miss}
         if not isinstance(d.get("networks") or [], list) or not isinstance(d.get("cidrs") or [], list):
             errors.append("networks and cidrs must be lists")
             return base, errors
@@ -148,14 +171,15 @@ class Settings:
                 cidrs.append(str(_network_key(ipaddress.ip_network(c, strict=False))))
             except ValueError:
                 errors.append(f"not an address range: {c}")
-        return {"country": country, "timezone": zone, "networks": sorted(set(networks), key=int), "cidrs": cidrs}, errors
+        return {"country": country, "timezone": zone, "networks": sorted(set(networks), key=int), "cidrs": cidrs,
+                "ops_start": ops, "ops_missing": miss}, errors
 
     def save(self, clean):
         with self.lock:
             self.data.update(clean, updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), source="settings page (data/settings.json)")
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({k: self.data[k] for k in ("country", "timezone", "networks", "cidrs", "updated_at")}, f, indent=2)
+                json.dump({k: self.data[k] for k in SAVED_KEYS if k in self.data}, f, indent=2)
             os.replace(tmp, self.path)
             self._compile()
             self.version += 1

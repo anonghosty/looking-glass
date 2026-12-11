@@ -1,0 +1,39 @@
+{# SPDX-License-Identifier: AGPL-3.0-only
+   SPDX-FileCopyrightText: the Looking Glass contributors -#}
+{#- The two platforms' gear (n8c, the user 2026-12-08), as on the other pages (_page_nav.html, n8b): Settings, Security,
+    Admin and the Audit portal in one menu, each only for the roles with its permission (Settings and Security:
+    'settings'; Admin: 'users'; the Audit portal: 'audit'). Settings stays the #btnSettings button that app.js and
+    services.js open with this platform's part of Settings (/settings?for=...); the others are links. Two or more:
+    a <details> menu with the gear as its button; one: that page's plain button, as before; none: nothing.
+    services.js wires #btnSettings without a check, so a role without Settings still gets it, hidden (as before).
+    Its place before Log out: app.css (.hud-right > details.nav-menu-settings, #btnSettings). -#}
+{%- set _gd = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" -%}
+{#- (key, shown, address, name, tooltip, icon); "settings" is the button, the rest links -#}
+{%- set _all = [
+  ("settings", "settings" in lg_perms, "", "Settings", "Settings for both platforms: country and constituency", _gd),
+  ("security", "settings" in lg_perms, "/security", "Security", "Security: the sign-in check, the sign-in page name, the password policy, the code check and the service files",
+   "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9.5 11V9.5a2.5 2.5 0 0 1 5 0V11M9 11h6v5H9z"),
+  ("admin", "users" in lg_perms, "/admin", "Admin", "Users, sessions, roles and Peace of mind",
+   "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9 12l2 2 4-4"),
+  ("audit", "audit" in lg_perms, "/audit", "Audit portal", "The Audit portal: the audit log by tab, the dashboard and control checks, access review, integrity and evidence exports",
+   "M8 4h8l3 3v13H5V4h3zM9 10h6M9 14h6M9 18h4"),
+] -%}
+{%- set _in = [] -%}{%- for it in _all if it[1] %}{% set _ = _in.append(it) %}{% endfor -%}
+{%- macro _pg(it, cls) -%}
+{%- set key, ok, href, name, tip, d = it -%}
+{% if key == "settings" %}<button type="button" class="{{ cls }}" id="btnSettings" title="{{ tip }}">{% else %}<a class="{{ cls }}" href="{{ href }}" title="{{ tip }}">{% endif %}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="{{ d }}"/></svg><span>{{ name }}</span>{% if key == "settings" %}</button>{% else %}</a>{% endif %}
+{%- endmacro -%}
+{%- if _in|length == 1 %}
+      {{ _pg(_in[0], "demo-btn account-btn") }}
+{%- elif _in|length > 1 %}
+      <details class="nav-menu nav-menu-settings"><summary class="demo-btn nav-menu-btn" title="Settings and administration: {{ _in|map(attribute=3)|join(', ') }}" aria-label="Settings"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="{{ _gd }}"/></svg><span>Settings</span><svg class="nav-menu-caret" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg></summary>
+        <div class="nav-menu-list">
+        {%- for it in _in %}
+          {{ _pg(it, "nav-menu-item") }}
+        {%- endfor %}
+        </div>
+      </details>
+{%- endif %}
+{%- if "settings" not in lg_perms and gear_hidden_settings %}
+      <button type="button" class="demo-btn" id="btnSettings" hidden></button>
+{%- endif %}

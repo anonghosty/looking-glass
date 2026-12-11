@@ -50,7 +50,22 @@ DAYS = 8                     # today and the 7 days it is compared with
 ROW_CAP = 20000              # rows read per report and day at most (a report this size would be unusual)
 SHOW_CAP = 500               # rows sent to the page per view (the export carries them all)
 CODE_HOSTS = 150             # devices an analyst code may be made of from one view
-TTL = 120                    # seconds the counts are kept
+TTL = 120                    # seconds the counts are kept; then the latest day is counted again, an earlier day only
+                             # when its report's change marker moved (change_marker; svcwarm3, 2026-12-10)
+
+
+def change_marker(coll):
+    """A report's change marker: its row count from the collection's metadata (estimated_document_count, no scan; one
+    call per report when TTL runs out, none on a cached answer). An insert raises it and a delete lowers it, so a late
+    file for any earlier day moves it; only as many rows deleted as were inserted within one TTL would leave it
+    unchanged (rows are deleted only by the retention purge, of rows older than the kept days). None: unknown, so the
+    report's days are all counted again. tests/check_intel_totals.py replaces it for its negative case."""
+    try:
+        return coll.estimated_document_count()
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
 GROUP_ORDER = ["Compromised systems and victims", "Malicious content hosted in the constituency",
                "Reputation: listed or targeted", "Leaked accounts and credentials", "Attacker infrastructure found in the constituency"]
 SKIP = {"_id", "line_hash", "filename", "category", "extracted_date", "logged_date"}
@@ -240,39 +255,65 @@ def install(app, ctx):
         except Exception:                                   # noqa: BLE001
             return set()
 
-    def counts():
-        """{report: {day: rows}} for the 8 days, kept TTL seconds (the constituency's version in the key)."""
+    def counts(legacy=False):
+        """{report: {day: rows}} for the 8 days, kept TTL seconds (the constituency's version in the key).
+        svcwarm3 (2026-12-10; /api/intelligence/totals median 3.54 s on live): when TTL runs out the latest report day
+        is counted again, and an earlier day only when its report's change marker (change_marker: the row count from
+        the collection's metadata) moved since it was counted; so a late file for an earlier day shows within TTL, as
+        before, and an unchanged report costs one metadata call instead of 7 counts (the test system, measured: a cold
+        count was 24 count_documents, 8 per report).
+        legacy=True: as before, every day counted again when TTL runs out, kept apart ("legacy_counts")
+        (tests/check_intel_totals.py compares the two, byte for byte)."""
         key = (today().isoformat(), getattr(ctx["settings"], "version", 0))
+        slot = "legacy_counts" if legacy else "counts"
         with lock:
-            hit = cache.get("counts")
+            hit = cache.get(slot)
             if hit and hit[0] == key and time.time() - hit[1] < TTL:
                 return hit[2]
+            past = cache.get("past")
+            keep = dict(past[1]) if (past and past[0] == key and not legacy) else {}
         have = names()
-        out = {}
+        latest = days()[0]
+        out, kept = {}, {}
+        restricted = getattr(ctx["settings"], "restricted", False)
         for e in all_entries():
             n = e["name"]
             if n not in have:
                 continue
+            # the marker is read BEFORE the counts: a row arriving while they run moves it for the next count
+            mark = None if legacy else change_marker(db[n])
+            was = keep.get(n)                               # (marker, {earlier day: rows}) from the last count
+            same = was is not None and mark is not None and was[0] == mark
             per = {}
-            restricted = getattr(ctx["settings"], "restricted", False)
             for d in days():
+                if d != latest and same and d in was[1]:
+                    per[d] = was[1][d]
+                    continue
                 q = {"filename": {"$regex": "^" + re.escape(d)}}
                 # every row in the constituency (the scope first: never the scoped part of the first ROW_CAP rows)
                 per[d] = count_scoped(n, q) if restricted else db[n].count_documents(q)
             out[n] = per
+            kept[n] = (mark, {d: per[d] for d in per if d != latest})
         with lock:
-            cache["counts"] = (key, time.time(), out)
+            cache[slot] = (key, time.time(), out)
+            if not legacy:
+                cache["past"] = (key, kept)
         return out
 
-    def ever(name):
-        """Has this report ever been received (any row kept, any day)?"""
+    def ever(name, have=None):
+        """Has this report ever been received (any row kept, any day)? have: the collection names, when the caller
+        has them already (summary() asks once, not once per report: 15 list_collection_names calls per summary on the
+        test system, measured, svcwarm3)."""
         try:
-            return name in names() and db[name].estimated_document_count() > 0
+            return name in (names() if have is None else have) and db[name].estimated_document_count() > 0
         except Exception:                                   # noqa: BLE001
             return False
 
-    def summary():
-        ds, c = days(), counts()
+    def summary(legacy=False):
+        """legacy=True: as before svcwarm3 (every day counted again, the collection names asked per report), for the
+        byte-equal check (tests/check_intel_totals.py)."""
+        ds, c = days(), counts(legacy)
+        have = None if legacy else names()
         t, before = ds[0], ds[1:]
         groups, not_received, arrived_today, usual = OrderedDict(), [], 0, []
         for d in before:                                    # how many Intelligence reports usually arrive a day
@@ -285,7 +326,7 @@ def install(app, ctx):
                     "no_ip": no_ip, "fields": [{"key": f, "label": NAMES.get(f, f)} for f in FIELDS.get(n, [])],
                     "per_day": [{"day": d, "rows": per.get(d, 0)} for d in reversed(ds)],
                     "today": per.get(t, 0), "median": statistics.median([per.get(d, 0) for d in before]),
-                    "received": any(per.values()), "kept": ever(n)}
+                    "received": any(per.values()), "kept": ever(n, have)}
             if per.get(t):
                 arrived_today += 1
             gr = groups.setdefault(card["group"], {"group": card["group"], "reports": [], "today": 0, "per_day": Counter()})
@@ -588,13 +629,17 @@ def install(app, ctx):
         """For the Executive portal (and anyone who may open the Intelligence portal): counts only, never a host."""
         if not (hp("management") or analyst() or external()):
             return jsonify(error="Not for this role."), 403
-        s = summary()
-        return jsonify(today=s["today"], days=s["days"], arriving=s["arriving"],
-                       groups=[{"group": gr["group"], "today": gr["today"], "median": gr["median"], "per_day": gr["per_day"],
-                                "received": gr["received"], "reports": len(gr["reports"])} for gr in s["groups"]],
-                       not_received=len(s["not_received"]))
+        return jsonify(**totals_of(summary()))
+
+    def totals_of(s):
+        """The counts the Executive portal gets from a summary: never a host."""
+        return dict(today=s["today"], days=s["days"], arriving=s["arriving"],
+                    groups=[{"group": gr["group"], "today": gr["today"], "median": gr["median"], "per_day": gr["per_day"],
+                             "received": gr["received"], "reports": len(gr["reports"])} for gr in s["groups"]],
+                    not_received=len(s["not_received"]))
 
     api = type("IntelligenceAPI", (), {})()
     api.summary, api.counts, api.read, api.entries = summary, counts, read, all_entries
+    api.totals_of = totals_of                               # tests/check_intel_totals.py
     api.reset = lambda: cache.clear()
     return api

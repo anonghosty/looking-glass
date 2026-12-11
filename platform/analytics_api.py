@@ -10,6 +10,7 @@ same order, and keeps every name defined here under its old name.
 _A = None          # the app module (app.py), set by install()
 from shares import pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 import counting_keys as _ck  # noqa: E402  (the one counting rule: what reads as no network)
+import followup_signs  # noqa: E402  (the follow-up signs: the ONE function this window and the pattern window call)
 
 
 class _Recorder:
@@ -169,25 +170,62 @@ def _slice_on(day, kind, value):
 
 
 def _rhythm(ts):
-    """(median gap in seconds, coefficient of variation) for a host's event times, or (None, None)."""
-    if len(ts) < 3:
-        return None, None
-    d = [b - a for a, b in zip(ts, ts[1:]) if b > a]
-    if len(d) < 2:
-        return None, None
-    mean = sum(d) / len(d)
-    sd = (sum((x - mean) ** 2 for x in d) / len(d)) ** 0.5
-    return _A._median(d), (sd / mean if mean else None)
+    """(median gap in seconds, coefficient of variation) for a host's event times, or (None, None): followup_signs.rhythm,
+    the one rule the pattern window uses too (suitefix2, item 11; the name stays: app.py keeps it)."""
+    return followup_signs.rhythm(ts)
 
 
 def _hhmmss(t):
     return _A.datetime.fromtimestamp(t, _A.timezone.utc).strftime("%H:%M:%S")
 
 
+# ---------------------------------------------------------------- svcwarm (2026-12-10): one pass, kept per loaded day
+# On live the map's All events analysis left its figures on "Loading the details..." for seconds: each request went
+# over the selection AND over the whole day again (the hosts' other reports and infections), and nothing was kept
+# (slow_requests.jsonl, 7 days: /api/insight/drill median 7.43 s, slowest 9.71 s; /api/insight median 2.93 s,
+# slowest 15.51 s). The whole-day facts per host are now made once per loaded copy of the day (_day_hosts), and each
+# answer is kept per copy of the day, viewer and selection (_VIEW, _view_key), as the services analysis is.
+from respcache import ResultCache as _ResultCache, day_key as _resp_day_key  # noqa: E402
+_VIEW = _ResultCache(size=64)          # the analysis and its drill-down lists: one per day, viewer and selection
+
+
+def _day_hosts(day):
+    """(ip -> (first index, reports, infections) over the WHOLE day, every report's events in first-seen order): made
+    once per loaded copy of the day and kept on it (a new copy or more rows make it again). The sets are built in the
+    day's order, as the per-request pass built them, so every answer is the same, byte for byte."""
+    key = (len(day.events), id(day.events))
+    hit = getattr(day, "_svcwarm_hosts", None)
+    if hit is not None and hit[0] == key:
+        return hit[1], hit[2]
+    per, count = {}, _A.Counter()
+    for i, e in enumerate(day.events):
+        count[e["source"]] += 1
+        h = per.get(e["src_ip"])
+        if h is None:
+            h = per[e["src_ip"]] = (i, set(), set())
+        h[1].add(e["source"])
+        h[2].add(e["infection"] or "unknown")
+    day._svcwarm_hosts = (key, per, count)
+    return per, count
+
+
+def _view_key(name, day, demo, *selection):
+    """A kept answer's key: the loaded copy of the day, the viewer's masking view (masked or not, and for a masked
+    viewer whether the report text is shown: privacy.viewer_sees_free_text, as /api/stats keys on it), whether the
+    day's beacons are decoded (shown to unmasked viewers only), the constituency, the network names, the reports,
+    and the whole selection. One viewer's answer is never another's (tests/check_svc_onepass.py)."""
+    import privacy
+    sees = bool(demo) and privacy.viewer_sees_free_text()
+    beacons = (not demo) and bool(_A.beacon_stats.ready(day))
+    return (name, _resp_day_key(day), bool(demo), sees, beacons, _A.settings.version, _A.asn_registry.mtime,
+            getattr(_A.registry, "version", None)) + tuple(selection)
+
+
 @_R.route("/api/insight/drill")
 def api_insight_drill():
     """The list behind one figure of the analysis view: which hosts, domains, reports or destinations it counts,
-    with follow-up priorities for hosts. Demo mode masks IPs, networks and domains like everywhere else."""
+    with follow-up priorities for hosts. Demo mode masks IPs, networks and domains like everywhere else.
+    Worked out once per loaded day, viewer and selection (_view_key), then kept; all=1 (the CSV) gets every row."""
     kind = _A.request.args.get("kind", "")
     value = _A.request.args.get("value", "")
     metric = _A.request.args.get("metric", "")
@@ -195,7 +233,21 @@ def api_insight_drill():
         return _A.jsonify(error="unknown kind or metric"), 400
     rn = _A.parse_iso(_A.request.args.get("at"), _A.replay_now())
     demo = _A.is_demo()
-    day, sofar, ev = _A._select_slice(kind, value, rn)
+    day = _A.store.get(rn)
+    key = _view_key("drill", day, demo, kind, value, metric)
+    out = dict(_VIEW.get(key, lambda: _drill_core(day, kind, value, metric, demo, beacons=key[4])))
+    rows = out.get("rows", [])
+    out["rows"] = rows if _A.request.args.get("all") == "1" else rows[:_A.DRILL_LIMIT]   # all=1: CSV export
+    return _A.jsonify(out)
+
+
+def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
+    """The drill-down list, every row (the route cuts it). onepass=False: the earlier pass over the whole day, kept as
+    the reference tests/check_svc_onepass.py compares against, byte for byte. beacons: whether the day's beacons are
+    decoded, as the key says (None: asked here), so the answer matches its key."""
+    if beacons is None:
+        beacons = (not demo) and bool(_A.beacon_stats.ready(day))
+    day, sofar, ev = _A._slice_on(day, kind, value)
     mip = _A.mask_ip if demo else (lambda s: s)
     mt = _A.mask_text if demo else (lambda s: s)
     import privacy
@@ -217,10 +269,17 @@ def api_insight_drill():
         if e["severity"] == "critical":
             h["crit"] += 1
     day_src, day_inf = {}, {}
-    for e in sofar:
-        if e["src_ip"] in hosts:
-            day_src.setdefault(e["src_ip"], set()).add(e["source"])
-            day_inf.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
+    if onepass:                      # the whole day's facts of these hosts, made once per loaded day
+        per = _day_hosts(day)[0]
+        for ip in hosts:
+            h = per.get(ip)
+            if h is not None:
+                day_src[ip], day_inf[ip] = h[1], h[2]
+    else:
+        for e in sofar:
+            if e["src_ip"] in hosts:
+                day_src.setdefault(e["src_ip"], set()).add(e["source"])
+                day_inf.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
 
     def host_row(ip):
         h = hosts[ip]
@@ -228,17 +287,7 @@ def api_insight_drill():
         med, cv = _A._rhythm(h["ts"])
         srcs, infs = day_src.get(ip, set()), day_inf.get(ip, set())
         kinds = {classes.get(x) for x in srcs} - {None}
-        reasons, score = [], 0
-        if len(kinds) > 1:
-            reasons.append("Several kinds of activity"); score += 4
-        if len(srcs) > 1:
-            reasons.append(f"In {len(srcs)} reports"); score += 2
-        if len(infs) > 1:
-            reasons.append(f"{len(infs)} infections / categories"); score += 2
-        if cv is not None and cv < 0.5:
-            reasons.append("Regular beaconing"); score += 1
-        if h["crit"]:
-            reasons.append("Critical"); score += 1
+        reasons, score = followup_signs.signs(kinds, srcs, infs, cv, h["crit"])
         return {
             "ref": s["src_ref"], "ip": mip(ip), "followup": reasons, "score": score, "events": len(h["ts"]),
             "infections": sorted(infs), "reports": sorted(labels.get(x, x) for x in srcs),
@@ -340,7 +389,7 @@ def api_insight_drill():
                        rows=rows)
     elif metric == "share":
         mine = _A.Counter(e["source"] for e in ev)
-        allc = _A.Counter(e["source"] for e in sofar)
+        allc = _day_hosts(day)[1] if onepass else _A.Counter(e["source"] for e in sofar)
         tot = max(1, len(sofar))
         rows = [{"value": src, "report": labels.get(src, src), "kind": classes.get(src, ""), "all": k,
                  "share_all": pct(k / tot, 1), "mine": mine.get(src, 0),
@@ -380,7 +429,7 @@ def api_insight_drill():
     elif metric == "beacons":
         if demo:                          # analysts and admins only, like the figure
             out.update(title="Decoded beacons", rows=[], empty="Decoded beacons are shown to analysts and administrators.")
-        elif not _A.beacon_stats.ready(day):
+        elif not beacons:
             out.update(title="Decoded beacons", rows=[], empty="The day's beacons are still being decoded. Try again in a minute.")
         else:
             out.update(_A.beacon_stats.drill(ev, mt))
@@ -396,11 +445,10 @@ def api_insight_drill():
                     r[k] = privacy.kept_value(f, r[k])
             if out.get("row_kind") == "infection" and "value" in r:
                 r["value"] = privacy.kept_value("infection", r["value"])
-    rows = out.get("rows", [])
-    out["total"] = len(rows)
-    out["rows"] = rows if _A.request.args.get("all") == "1" else rows[:_A.DRILL_LIMIT]   # all=1: CSV export
+    out["total"] = len(out.get("rows", []))
+    out.setdefault("rows", [])
     out.setdefault("columns", [])
-    return _A.jsonify(out)
+    return out
 
 
 def install(flask_app, app_module):

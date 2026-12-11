@@ -204,7 +204,7 @@ ok("…so never No HTTPS, never self-signed, never a proxy of its own", not re.s
    and "CONFIRM_SELF_SIGNED" not in s)
 ok("port 443 gets only the one capability it needs", "CAP_NET_BIND_SERVICE" in open(os.path.join(HERE, "deploy", "install.sh")).read())
 # a service named otherwise than looking-glass (the installer asks): reload.sh, and with it a renewal, reloads the right
-# one (2026-11-15 on lg-fresh: "no Looking Glass service installed", so the renewed certificate was not served)
+# one (2026-11-15 on a fresh test machine, "no Looking Glass service installed", so the renewed certificate was not served)
 ok("deploy/install.sh notes the service's name in .env, and reload.sh reads it",
    "LG_SERVICE=%s" in open(os.path.join(HERE, "deploy", "install.sh")).read()
    and "^LG_SERVICE=" in open(os.path.join(HERE, "deploy", "reload.sh")).read())
@@ -213,7 +213,7 @@ ok("the renewal reloads the service and checks the site with the new certificate
 ok("it checks itself over real HTTPS for the domain (no -k)", "--resolve" in s and "SELF_CHECK_HTTPS" in s)
 ok("it recommends Block for the sender check in production", "Recommended: No at first, Yes in production" in s)
 # the security retest and the checks talk to this server over HTTPS: they must accept a bought certificate's chain too,
-# not only a self-signed one (2026-11-15, the fresh install on lg-fresh: every retest check failed "unable to get issuer")
+# not only a self-signed one (2026-11-15, the fresh install on a test machine, every retest check failed "unable to get issuer")
 for f in ("security_testing/security_retest.py", "tests/lgauth.py"):
     src = open(os.path.join(HERE, f), encoding="utf-8").read()
     ok(f"{f} trusts the server's own certificate with its chain (partial chain), not only a self-signed one",

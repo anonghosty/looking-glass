@@ -4,12 +4,14 @@
 """Every Looking Glass unit file at once: deploy/service_unit.py check --all names each installed unit (the web
 service, the unusual-activity and connectors workers with their timers, the update helper with its path unit) that is
 out of date and writes data/units_state.json; the administrators' bell (system_alerts.py, unit_check.py) and
-Settings -> Service files then name them and the one command; install --all shows every change, asks once, keeps the
+Security -> Service files then name them and the one command; install --all shows every change, asks once, keeps the
 old files, and runs ONE sudo that copies them in, reloads systemd and restarts the web service (its file changed) and
 the timers and path unit that changed, never a worker's or the update helper's own .service; --dry-run changes
 nothing; health reports a unit its start check refused ("skipped due to exec condition", ConditionResult=no) as an
 ERROR. Gates: the update runs check --all; reload.sh and the installer report a refused start as an ERROR;
-TROUBLESHOOTING.md quotes systemd's line; Updating gives install --all.
+TROUBLESHOOTING.md quotes systemd's line; Updating gives install --all. F: a unit kind that is not installed (the
+organisational patterns timer on an updated installation) is left out by check --all and never added by install --all;
+Updating and TROUBLESHOOTING give its one sudo step.
 No sudo and no real systemd: a temporary unit folder (LG_SYSTEMD_DIR) and stand-ins for sudo and systemctl that only
 write what they were asked.
 Run: .venv/bin/python tests/check_units_install_all.py"""
@@ -60,7 +62,9 @@ try:
     with open(os.path.join(fake, "systemctl"), "w") as fh:
         fh.write(f'#!/bin/sh\necho "systemctl $*" >> {log}\n'
                  f'if [ "$1" = show ]; then if [ -f {mode} ]; then cat {mode}; else printf "LoadState=loaded\\nActiveState=active\\n'
-                 f'SubState=running\\nResult=success\\nNRestarts=0\\nConditionResult=yes\\n"; fi; fi\nexit 0\n')
+                 f'SubState=running\\nResult=success\\nNRestarts=0\\nConditionResult=yes\\n'
+                 # a timer's and the path unit's health (service_unit.py unit_started): enabled, a next run
+                 f'UnitFileState=enabled\\nNextElapseUSecRealtime=Thu 2026-12-10 06:00:00 UTC\\n"; fi; fi\nexit 0\n')
     with open(os.path.join(fake, "journalctl"), "w") as fh:
         fh.write("#!/bin/sh\necho 'Looking Glass not started: a code file links to a writable place: platform/evil.py -> /tmp/x'\n")
     for n in ("sudo", "systemctl", "journalctl"):
@@ -88,7 +92,7 @@ try:
         "looking-glass.service": "\n".join(ln for ln in web_new.splitlines() if not ln.startswith("ExecCondition=")) + "\n",
     }
     for kind, part in (("unusual", "service"), ("unusual", "timer"), ("connectors", "service"), ("connectors", "timer"),
-                       ("update", "service"), ("update", "path")):
+                       ("update", "service"), ("update", "path"), ("hostpat", "service"), ("hostpat", "timer")):
         name = f"looking-glass-{kind}"
         new = SU.render_unit(read(os.path.join(plat, "deploy", f"{SU.HELPER_TEMPLATES[kind]}.{part}.template")), kind, user,
                              plat, SU._helper_root(plat) if kind == "update" else None, name, pdir="")
@@ -118,7 +122,7 @@ try:
     b = unit_check.bell(plat)
     ok("the bell: one problem alert for the administrators naming the units and install --all, linking to Settings",
        len(b) == 1 and b[0]["problem"] and b[0]["perms"] == ("settings",) and "install --all" in b[0]["text"]
-       and all(u in b[0]["text"] for u in old_ones) and b[0]["link"] == "/settings#cardUnits", b)
+       and all(u in b[0]["text"] for u in old_ones) and b[0]["link"] == "/security#cardUnits", b)
     try:
         import system_alerts
         cur = system_alerts.Alerts(plat).current()
@@ -127,8 +131,8 @@ try:
     except Exception as e:                                   # noqa: BLE001
         ok("system_alerts: the alert is among the bell's", False, f"{type(e).__name__}: {e}")
     v = unit_check.view(plat)
-    html = read(os.path.join(PLAT, "templates", "settings.html"))
-    ok("Settings -> Service files: a card for administrators with the units, what changed, the command and health",
+    html = read(os.path.join(PLAT, "templates", "security.html"))     # the card is on the Security page (item 8 phase 1)
+    ok("Security -> Service files: a card for administrators with the units, what changed, the command and health",
        'id="cardUnits"' in html and "lg_units()" in html and "u.out_of_date" in html and "u.command" in html
        and "service_unit.py health" in html and set(v["out_of_date"]) == old_ones and v["command"].endswith("install --all"), v)
     try:
@@ -152,7 +156,8 @@ try:
        rc == 3 and "+ExecCondition=" in out and "Dry run" in out and not os.path.exists(log)
        and before == {n: read(os.path.join(sysd, n)) for n in olds}, (rc, out[-500:]))
     rc, out = su_run("install", "--all")
-    ok("without --yes and no terminal: nothing changed, exit 1", rc == 1 and not os.path.exists(log)
+    ok("without --yes and no terminal: nothing changed, the steps shown, exit 3", rc == 3 and not os.path.exists(log)
+       and "systemctl daemon-reload" in out
        and before == {n: read(os.path.join(sysd, n)) for n in olds}, (rc, out[-300:]))
     rc, out = su_run("install", "--all", "--yes")
     calls = read(log).splitlines()
@@ -167,7 +172,8 @@ try:
        and "systemctl restart looking-glass-unusual.timer" in calls, calls)
     ok("...never a worker's or the update helper's own .service restarted or started",
        not any(c.startswith("systemctl restart") and c.split()[-1] in ("looking-glass-unusual.service",
-               "looking-glass-connectors.service", "looking-glass-update.service") for c in calls)
+               "looking-glass-connectors.service", "looking-glass-update.service", "looking-glass-hostpat.service")
+               for c in calls)
        and not any(c.startswith("systemctl start") for c in calls), calls)
     kept = [d for d in os.listdir(os.path.join(plat, "backups")) if d.startswith("service-")]
     ok("the old files kept in backups/service-<time>/", len(kept) == 1 and sorted(os.listdir(os.path.join(plat, "backups", kept[0])))
@@ -209,6 +215,50 @@ try:
     upd_part = ins[at:end if end > 0 else len(ins)] if at >= 0 else ""
     ok("docs/INSTALLATION.md, Updating: the install --all step", "service_unit.py install --all" in upd_part)
     ok("no em dash in the new troubleshooting page", chr(0x2014) not in tr)
+
+    print("\nF. a unit kind not installed (the organisational patterns timer on an updated installation): REQUIRED now")
+    # (reversed 2026-12-09, hostpat_inst part B: install and every update set up every unit the product ships)
+    if os.path.exists(mode):
+        os.remove(mode)
+    hp = ("looking-glass-hostpat.service", "looking-glass-hostpat.timer")
+    for n in hp:
+        os.remove(os.path.join(sysd, n))
+    if os.path.exists(log):
+        os.remove(log)
+    rc, out = su_run("check", "--all")
+    ok("check --all: both hostpat units named MISSING, exit 3, with the one command (install --all)",
+       rc == 3 and all(f"{n}" in out for n in hp) and out.count("MISSING") >= 2 and "install --all" in out, (rc, out[-600:]))
+    st = json.loads(read(os.path.join(plat, "data", "units_state.json")) or "{}")
+    ok("data/units_state.json: missing = the two, also named for the bell (out_of_date)",
+       sorted(st.get("missing") or []) == sorted(hp) and set(hp) <= set(st.get("out_of_date") or []), st)
+    rc, out = su_run("install", "--all", "--yes")
+    calls = read(log).splitlines()
+    sudos = [c for c in calls if c.startswith("sudo ")]
+    ok("install --all ADDS them: exit 0, ONE sudo, both files written as this release renders them",
+       rc == 0 and len(sudos) == 1 and all(os.path.isfile(os.path.join(sysd, n)) for n in hp)
+       and "OnUnitActiveSec=1h" in read(os.path.join(sysd, "looking-glass-hostpat.timer")), (rc, out[-600:], calls))
+    # (every hour since 2026-12-11, Start of work: it was a daily OnCalendar= before)
+    ok("...the timer enabled and started (enable --now), its worker's .service never started or enabled by name",
+       "systemctl enable --now looking-glass-hostpat.timer" in calls
+       and not any(("start" in c or "enable" in c) and c.split()[-1] == "looking-glass-hostpat.service" for c in calls), calls)
+    os.remove(log)
+    rc, out = su_run("install", "--all", "--yes")
+    ok("run again: up to date, exit 0, no sudo", rc == 0 and "up to date" in out and not os.path.exists(log), (rc, out[-300:]))
+    for n in hp:
+        os.remove(os.path.join(sysd, n))
+    with open(os.path.join(plat, ".env"), "w") as fh:
+        fh.write("LG_SKIP_UNITS=hostpat\n")
+    rc, out = su_run("check", "--all")
+    ok("LG_SKIP_UNITS=hostpat: check --all says skipped, not MISSING (exit 0)",
+       rc == 0 and "skipped (LG_SKIP_UNITS)" in out and "MISSING" not in out, (rc, out[-400:]))
+    rc, out = su_run("install", "--all", "--yes")
+    ok("...and install --all adds nothing: no sudo, no hostpat file", rc == 0 and not os.path.exists(log)
+       and not any("hostpat" in n for n in os.listdir(sysd)), (rc, out[-300:]))
+    os.remove(os.path.join(plat, ".env"))
+    ok("docs/INSTALLATION.md, Updating: one command (deploy/update.sh), the skip switches, no manual hostpat step",
+       "deploy/update.sh" in upd_part and "LG_SKIP_UNITS" in upd_part and "never adds a new one" not in upd_part)
+    ok("docs/TROUBLESHOOTING.md: 'No pattern day yet' gives deploy/update.sh --units-only",
+       "### No pattern day yet" in tr and "deploy/update.sh --units-only" in tr.split("### No pattern day yet", 1)[-1][:1500])
 finally:
     shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

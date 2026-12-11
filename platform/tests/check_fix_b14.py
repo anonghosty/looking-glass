@@ -419,7 +419,17 @@ try:
             d = os.path.join(t, "database")
             write(os.path.join(d, ".venv", "bin", "python"), '#!/bin/bash\nexec python3 "$@"\n', 0o755)
             write(os.path.join(d, "tests", "test_report_names.py"), f"print({pipeline!r})\n")
-        stub(os.path.join(t, "bin"), "sudo", 'echo "MONGO_USER=admin"')
+        # the one-run account (PLANTED-ACCT, 2026-12-10): the script needs deploy/throwaway_account_root.py and asks
+        # sudo for a folder, a copy of it, the account (create gives RUN=), the account file and the drop. A stand-in
+        # sudo: no root, no administrator file, no database; the folder is a real /tmp/lg-admin-db-* one, removed after
+        write(os.path.join(p, "deploy", "throwaway_account_root.py"), "# made-up stand-in: sudo below answers for it\n")
+        stub(os.path.join(t, "bin"), "sudo",
+             'case "$1" in\n'
+             '  mktemp|rm) exec "$@" ;;\n'
+             '  install) shift; while [ "${1:-}" = -o ] || [ "${1:-}" = -g ]; do shift 2; done; exec install "$@" ;;\n'
+             '  cat) echo "MONGO_USER=admin" ;;\n'
+             '  *) case " $* " in *" create "*) echo "RUN=0123abcd" ;; esac ;;\n'
+             'esac')
         stub(os.path.join(t, "bin"), "shred", 'rm -f "${@: -1}"')
         env = dict(os.environ, PATH=os.path.join(t, "bin") + ":" + os.environ["PATH"])
         r = subprocess.run(["bash", os.path.join(p, "tests", "run_admin_db_tests.sh")], env=env, capture_output=True, text=True, timeout=60)
@@ -500,6 +510,9 @@ try:
         b = os.path.join(t, "bin")
         stub(b, "sudo", f'echo "sudo $*" >> "{t}/calls.log"; exit 0')
         stub(b, "chown", f'echo "chown $*" >> "{t}/calls.log"; exit 0')
+        # install ends with service_unit.py started (the timer enabled, active, a next run): the stand-in says so
+        stub(b, "systemctl", 'if [ "$1" = show ]; then printf "LoadState=loaded\\nUnitFileState=enabled\\nActiveState=active\\n'
+                             'SubState=waiting\\nNextElapseUSecRealtime=Thu 2026-12-10 06:00:00 UTC\\n"; fi; exit 0')
         r = subprocess.run(["bash", os.path.join(p, "deploy", script), "install"], env=dict(os.environ, PATH=b + ":" + os.environ["PATH"]),
                            capture_output=True, text=True, timeout=60)
         calls = read(os.path.join(t, "calls.log"))

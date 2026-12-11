@@ -46,7 +46,9 @@ def hz():
 proxy_guard.install(pa, True)
 c = pa.test_client()
 r = c.get("/who", environ_base={"REMOTE_ADDR": "127.0.0.1"})
-ok("from the proxy's address without X-Forwarded-For: refused (would look like this computer)", r.status_code == 400 and b"X-Forwarded-For" in r.data)
+import neutral  # noqa: E402
+ok("from the proxy's address without X-Forwarded-For: refused (would look like this computer), with the plain 400 page",
+   r.status_code == 400 and r.get_data(as_text=True) == neutral.plain_page(400))
 ok("/healthz still answers without it (service checks)", c.get("/healthz", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 200)
 r = c.get("/who", headers={"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "https"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
 ok("through the proxy: the visitor's real address and https", r.data == b"203.0.113.5 https", r.data.decode())
@@ -54,6 +56,24 @@ r = c.get("/who", headers={"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": 
 ok("straight to the app port from elsewhere: forwarded headers ignored, cannot claim 127.0.0.1", r.data == b"198.51.100.7 http", r.data.decode())
 r = c.get("/who", headers={"X-Forwarded-For": "  "}, environ_base={"REMOTE_ADDR": "::1"})
 ok("an empty X-Forwarded-For counts as missing (IPv6 loopback too)", r.status_code == 400)
+# what to fix goes to the server log only: one fixed line per interval, nothing from the request (n22)
+_lines = []
+_h = logging.Handler()
+_h.emit = lambda rec: _lines.append(rec.getMessage())
+logging.getLogger("looking-glass.proxy").addHandler(_h)
+proxy_guard._log_last[0] = float("-inf")
+for _ in range(3):
+    c.get("/who?marker-in-the-request=1", headers={"User-Agent": "marker-agent", "X-Forwarded-Proto": "https"},
+          environ_base={"REMOTE_ADDR": "127.0.0.1"})
+ok("the server log says what to fix, once per interval however many are refused",
+   len(_lines) == 1 and "X-Forwarded-For" in _lines[0] and "TROUBLESHOOTING" in _lines[0], _lines)
+ok("…with nothing from the request in it (path, query, agent, address)",
+   _lines and not any(m in _lines[0] for m in ("marker", "/who", "127.0.0.1 ", "https")), _lines)
+ok("…and again after the interval", proxy_guard.log_once(now=10**9) and not proxy_guard.log_once(now=10**9 + 1))
+r = c.get("/who", headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "evil.example"},
+          environ_base={"REMOTE_ADDR": "127.0.0.1"})
+ok("a refused request with other forwarded headers: still the plain 400", r.status_code == 400
+   and r.get_data(as_text=True) == neutral.plain_page(400))
 pb = Flask("noproxy")
 pb.add_url_rule("/who", "who", who)
 ok("without TRUST_PROXY nothing changes", proxy_guard.install(pb, False) is False and
@@ -87,11 +107,13 @@ try:
     app = Flask("firstadmin", root_path=ROOT)
     app.secret_key = "unit-test"
     auth.install(app, base, logging.getLogger("t"))
+    import signin_assets  # noqa: E402   (the sign-in pages carry their look in the page: signin_css() and the rest)
+    signin_assets.install(app, {"base_dir": ROOT})   # built in memory from static/, nothing written
     sc = first_run.SetupCode(os.path.join(base, "data"))
     code = sc.read()
     ok("a fresh install has a setup code at start", bool(code))
     c = app.test_client()
-    page = c.get("/login").get_data(as_text=True)
+    page = c.get("/register").get_data(as_text=True)          # the form is on /register (/login links to it)
     ok("the first-run page asks for it (never shows it)", 'name="setup_code"' in page and code not in page)
     form = {"full_name": "Grace Example", "organisation": "Example CSIRT", "email": "grace@example.org", "country": "GH",
             "username": "grace", "password": "Correct-Horse-Battery-9", "password2": "Correct-Horse-Battery-9"}
@@ -114,7 +136,7 @@ try:
     u = users.data["users"].get("grace") or {}
     ok("the first account is an active administrator", u.get("role") == "admin" and u.get("status") == "active", str({k: u.get(k) for k in ("role", "status")}))
     ok("the setup code is gone", not os.path.exists(sc.path))
-    page = c.get("/login").get_data(as_text=True)
+    page = c.get("/register").get_data(as_text=True)
     ok("the page asks for no setup code any more", 'name="setup_code"' not in page)
 finally:
     shutil.rmtree(base, ignore_errors=True)

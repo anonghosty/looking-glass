@@ -20,31 +20,46 @@ out of date until it is copied again; this script says so and does it, with sudo
   deploy/service_unit.py check --all [--name NAME]
         every Looking Glass unit installed here: the web service, the unusual-activity and connectors workers with
         their timers, the update helper with its path unit; exit 0 only when every one was compared and is up to
-        date, 3 when any is out of date, 4 when none is installed here, 5 when any was not compared (it runs another
+        date, 3 when any is out of date or MISSING (a unit install --all adds), 4 when none is installed here, 5 when any was not compared (it runs another
         folder, or deploy/install.sh did not write it): not confirmed. Writes what it found to
         data/units_state.json (the administrators' bell and Settings read it)
-  deploy/service_unit.py install --all [--name NAME] [--yes] [--dry-run]
-        rewrite every out-of-date unit of those at once: shows each change, asks once, keeps the old files in
-        backups/service-<time>/, then ONE sudo: copies them in, reloads systemd, restarts the web service (when its
-        file changed) and the timers and path unit that changed (a worker's own .service is used at its next run;
-        the update helper is never started by this). --dry-run shows the changes and stops (nothing written)
+  deploy/service_unit.py install --all [--name NAME] [--yes] [--dry-run] [--add-missing] [--skip-web]
+        [--skip-unusual] [--skip-hostpat] [--skip-update-helper] [--skip-units]
+        rewrite every out-of-date unit of those at once and ADD every missing one of the web service, the unusual
+        and organisational patterns timers and the update helper (connectors stay opt-in): shows each change, asks
+        once, keeps the old files in backups/service-<time>/, then ONE sudo: copies them in, reloads systemd,
+        restarts the web service (when its file changed) and the timers and path unit that changed, and enables and
+        starts each added one (systemctl enable --now; a worker's own .service is used at its next run; the update
+        helper is never started by this). Missing units are added when this folder's web service is installed here,
+        or with --add-missing (deploy/install.sh, the first installation). A kind in LG_SKIP_UNITS (.env: web,
+        unusual, hostpat, update or all) or given with --skip-* is never added. --dry-run shows the changes and stops
+        (nothing written); no terminal and no --yes: shows the steps, changes nothing, exit 3. Exit 1: a step failed
+        and the old files were put back; 6: an added timer is not running (named, with the fix)
   deploy/service_unit.py health [--name NAME]
         the state of every Looking Glass unit installed here: a unit whose start check refused it (systemd: "Skipped
         due to 'exec-condition'", ConditionResult=no) is an ERROR, with the checker's line from the journal; a failed
-        unit is an ERROR; exit 5 when there is an ERROR, else 0
+        unit is an ERROR; an installed timer or path unit that is not enabled and active, or a timer with no next
+        run, is an ERROR; exit 5 when there is an ERROR, else 0
+  deploy/service_unit.py started UNIT...
+        each timer or path unit enabled, active and (a timer) with a next run; exit 0, else 6 with the fix. The
+        timer scripts' install ends with it (deploy/unusual_timer.sh, hostpat_timer.sh, connectors_timer.sh,
+        update_helper.sh)
 
 NAME is LG_SERVICE from .env, else looking-glass. Your own additions made with `sudo systemctl edit NAME` live in
 /etc/systemd/system/NAME.service.d/ and are kept: only NAME.service itself is replaced.
 """
-import difflib
-import json
-import os
-import re
-import shlex
-import shutil
-import subprocess  # nosec B404  # fixed commands only (systemd-analyze, sudo install, systemctl), no shell
 import sys
-import time
+sys.dont_write_bytecode = True        # never a compiled file beside the code, also when run as `python3 deploy/...` (the
+                                      # shebang's pycache_prefix then does not apply; the architect, 2026-12-08); before
+                                      # any other import, as in deploy/quarantine_run.py
+import difflib  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402  # nosec B404  # fixed commands only (systemd-analyze, sudo install, systemctl), no shell
+import time  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
@@ -409,6 +424,18 @@ def home_needs(project, user, unit="web"):
     return "\n".join(dict.fromkeys(lines)) or NO_HOME_NEEDS
 
 
+def added_list_line(project):
+    """The web service's line for live_edits/ADDED beside the platform's folder (the Looking Glass folder's
+    live_edits/, as deploy/quarantine_run.py keep_list reads it): that one file bound in read-only, "-": no error when it
+    is not there (the maintainer, 2026-12-08: Settings -> Code check shows a listed file as kept). A comment when the
+    path cannot be carried in a unit file."""
+    try:
+        p = _unit_path(os.path.join(os.path.dirname(os.path.normpath(project)), "live_edits", "ADDED"), "live_edits/ADDED")
+    except ValueError:
+        return "# live_edits/ADDED: its path cannot be carried in a service file; the code check reads no list"
+    return f"BindReadOnlyPaths=-{p}"
+
+
 def render(template_text, user, project, bind, pdir=None):
     """The service file for this user, folder and address. A port under 1024 (443 for a domain with its certificate)
     gets the one capability needed to listen on it, CAP_NET_BIND_SERVICE, and nothing else. pdir: the database
@@ -424,14 +451,14 @@ def render(template_text, user, project, bind, pdir=None):
     secrets_line = pipeline_secrets_line(pipeline_dir(project) if pdir is None else (pdir or None))
     text = template_text.replace("@USER@", user).replace("@PROJECT@", project).replace("@BIND@", bind) \
         .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
-        .replace("@HOME_NEEDS@", home_needs(project, user, "web"))
+        .replace("@HOME_NEEDS@", home_needs(project, user, "web")).replace("@ADDED_LIST@", added_list_line(project))
     if int(bind.rsplit(":", 1)[1]) < 1024:
         text = re.sub(r"(?m)^CapabilityBoundingSet=$", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", text)
         text = re.sub(r"(?m)^AmbientCapabilities=$", "AmbientCapabilities=CAP_NET_BIND_SERVICE", text)
     return text
 
 
-HELPER_TEMPLATES = {"connectors": "looking-glass-connectors", "unusual": "looking-glass-unusual",
+HELPER_TEMPLATES = {"connectors": "looking-glass-connectors", "unusual": "looking-glass-unusual", "hostpat": "looking-glass-hostpat",
                     "update": "looking-glass-update"}
 
 
@@ -570,11 +597,20 @@ def ask_root(step):
 UNIT_FILE_RE = re.compile(r"[A-Za-z0-9_.@-]{1,200}\.(service|timer|path)")
 
 
-def as_root_refusal(step, project=None):
+def as_root_refusal(step, project=None, name=None):
     """'' when the --as-user parent may run this step as root: exactly one of the steps the sudo path runs, else why
     not. install -m 644 <a file in deploy/> <a unit file in the systemd folder>; systemctl daemon-reload; systemctl
-    restart <units>; this file's ca-copy and audit_key_place.py's move, run with python -I."""
+    restart <units>; systemctl enable --now <units>, each one of this installation's own (enable_allowed(name), the
+    whole name compared, one argument each; any other word refuses the whole call); this file's ca-copy and
+    audit_key_place.py's move, run with python -I. install --all checks every step of its one sudo with this, in
+    both paths (sudo and --as-user)."""
     project = os.path.abspath(project or PROJECT)
+    if isinstance(step, list) and step[:3] == ["systemctl", "enable", "--now"]:
+        units = step[3:]
+        allowed = enable_allowed(name or service_name())
+        if not units or len(set(units)) != len(units) or not all(isinstance(u, str) and u in allowed for u in units):
+            return "enable --now takes only this installation's own units, by their whole names"
+        return ""
     if not isinstance(step, list) or not step or not all(isinstance(a, str) for a in step):
         return "not a list of words"
     if step[0] == "install":
@@ -654,6 +690,11 @@ def root_as_user(argv):
         return 2
     name = argv[argv.index("--as-user") + 1]
     rest = [a for i, a in enumerate(argv) if a != "--as-user" and (i == 0 or argv[i - 1] != "--as-user")]
+    # the service name enable --now is held to: --name, else LG_SERVICE in .env (read here, by root, before the child)
+    svc = rest[rest.index("--name") + 1] if "--name" in rest and rest.index("--name") + 1 < len(rest) else service_name()
+    if not re.fullmatch(r"[A-Za-z0-9_.@-]+", svc):
+        print(f"Refused: not a service name: {svc!r}.")
+        return 2
     sys.dont_write_bytecode = True                   # root writes no compiled file anywhere
     req_r, req_w = os.pipe()
     resp_r, resp_w = os.pipe()
@@ -681,7 +722,7 @@ def root_as_user(argv):
                 step = json.loads(line)
             except ValueError:
                 step = None
-            why = as_root_refusal(step)
+            why = as_root_refusal(step, name=svc)
             if why:
                 print(f"Refused as root: {why}: {line.strip()[:200]}", flush=True)
                 rc = 2
@@ -749,8 +790,40 @@ def cmd_install(name, yes):
 # ------------------------------------------------------------------------------------------------ every unit at once
 STATE_FILE = os.path.join(PROJECT, "data", "units_state.json")       # check --all writes it; the bell reads it
 # (kind, suffix of the unit's name, the unit files of that kind); "web" is the service of render() above
-UNIT_KINDS = (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")),
+UNIT_KINDS = (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")), ("hostpat", "-hostpat", ("service", "timer")),
               ("connectors", "-connectors", ("service", "timer")), ("update", "-update", ("service", "path")))
+# the kinds install --all adds when they are missing (connectors stay opt-in: deploy/connectors_timer.sh install)
+ADD_KINDS = ("web", "unusual", "hostpat", "update")
+SKIP_FLAGS = {"--skip-web": "web", "--skip-unusual": "unusual", "--skip-hostpat": "hostpat", "--skip-update-helper": "update"}
+
+
+def skipped_kinds(argv=()):
+    """The kinds never added here: LG_SKIP_UNITS in .env (a comma list of web, unusual, hostpat, update, or all;
+    deploy/install.sh writes it) plus the --skip-* flags of this run (--skip-units: all). An unknown word is said and
+    ignored (it skips nothing)."""
+    words = set()
+    for w in (env_values(PROJECT, ["LG_SKIP_UNITS"]).get("LG_SKIP_UNITS") or "").replace(" ", "").split(","):
+        if w:
+            words.add(w)
+    words |= {k for f, k in SKIP_FLAGS.items() if f in argv}
+    if "--skip-units" in argv or "all" in words:
+        return set(ADD_KINDS)
+    unknown = words - set(ADD_KINDS)
+    if unknown:
+        print(f"LG_SKIP_UNITS: not a unit kind, ignored: {', '.join(sorted(unknown))} (web, unusual, hostpat, update, all)")
+    return words & set(ADD_KINDS)
+
+
+def enable_allowed(name):
+    """The units `systemctl enable --now` may name as root: this installation's own web service, timers and update
+    path unit, built from its service name; nothing else (H1: compared whole, never a pattern or a prefix)."""
+    out = {f"{name}.service"}
+    for kind, suffix, parts in UNIT_KINDS:
+        if kind in ADD_KINDS and kind != "web":
+            out |= {f"{name}{suffix}.{p}" for p in parts if p in ("timer", "path")}
+    return out
+
+
 WHAT_CHANGED = ("the start check before every start (ExecCondition: deploy/verify_install.py --links-only)",
                 "the home folder hidden but the installation (~/.ssh and the rest out of reach)",
                 "the database pipeline's .env, env_backups/ and secrets/ out of reach")
@@ -767,15 +840,45 @@ def _helper_root(project):
     return parent if os.path.isfile(os.path.join(parent, "database", "shadowserver_pipeline.py")) else project
 
 
-def compare_all(name):
+def _this_user():
+    """The user a unit added here runs as: the project folder's owner (as the *_timer.sh scripts: stat -c %U), else
+    this process's user."""
+    import pwd
+    try:
+        return pwd.getpwuid(os.stat(PROJECT).st_uid).pw_name
+    except (OSError, KeyError):
+        return pwd.getpwuid(os.geteuid()).pw_name
+
+
+def compare_all(name, add_missing=False, skip=()):
     """Every Looking Glass unit file installed here, against this release: [{unit, path, kind, part, state ('same',
-    'old', 'none'), cur, new, msg}]. A unit not installed is left out; one that runs another folder is 'none'."""
+    'old', 'none', 'missing', 'skipped'), cur, new, msg}]. One that runs another folder is 'none'. A unit of ADD_KINDS
+    that is not installed is 'missing' (with this release's file as new) when the web service is installed here, or
+    when add_missing (deploy/install.sh: the first installation); 'skipped' when its kind is in skip; connectors and
+    every unit on a computer without this folder's web service are left out."""
+    web_state, web_cur = compare(name)[:2]
+    adding = add_missing or web_state in ("same", "old")     # this folder's web service is installed here
+    user = (directives(web_cur).get("User") or [""])[-1] if web_cur else ""
+    user = user or _this_user()
     out = []
     for kind, suffix, parts in UNIT_KINDS:
         unit_name = f"{name}{suffix}"
         if kind == "web":
             state, cur, new, msg = compare(name)
             if state == "none" and not cur:
+                if adding and kind in ADD_KINDS:
+                    path = os.path.join(SYSTEMD_DIR, f"{unit_name}.service")
+                    row = {"unit": f"{unit_name}.service", "path": path, "kind": kind, "part": "service", "cur": ""}
+                    rendered = os.path.join(HERE, f"{unit_name}.service")     # written by deploy/install.sh (render)
+                    if kind in skip:
+                        row.update(state="skipped", new="", msg="LG_SKIP_UNITS")
+                    elif os.path.isfile(rendered) and not os.path.islink(rendered):
+                        with open(rendered, encoding="utf-8") as f:
+                            row.update(state="missing", new=f.read(), msg=path)
+                    else:
+                        row.update(state="none", new="", msg=f"{path} is not installed and {rendered} is not written: run "
+                                   "deploy/install.sh first.")
+                    out.append(row)
                 continue
             out.append({"unit": f"{unit_name}.service", "path": os.path.join(SYSTEMD_DIR, f"{unit_name}.service"),
                         "kind": kind, "part": "service", "state": state, "cur": cur, "new": new, "msg": msg})
@@ -787,7 +890,7 @@ def compare_all(name):
         except OSError:
             svc_text = ""
         d = directives(svc_text)
-        user = (d.get("User") or [""])[-1]
+        unit_user = (d.get("User") or [""])[-1]
         wd = (d.get("WorkingDirectory") or [""])[-1].rstrip("/")
         for part in parts:
             path = os.path.join(SYSTEMD_DIR, f"{unit_name}.{part}")
@@ -795,14 +898,25 @@ def compare_all(name):
                 with open(path, encoding="utf-8") as f:
                     cur = f.read()
             except OSError:
+                if not (adding and kind in ADD_KINDS) or os.path.lexists(path):
+                    continue
+                row = {"unit": f"{unit_name}.{part}", "path": path, "kind": kind, "part": part, "cur": ""}
+                if kind in skip:
+                    row.update(state="skipped", new="", msg="LG_SKIP_UNITS")
+                else:
+                    with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
+                        row.update(state="missing", msg=path,
+                                   new=render_unit(f.read(), kind, user, PROJECT,
+                                                   _helper_root(PROJECT) if kind == "update" else None, unit_name))
+                out.append(row)
                 continue
             row = {"unit": f"{unit_name}.{part}", "path": path, "kind": kind, "part": part, "cur": cur, "new": ""}
-            if not user or not wd or os.path.realpath(wd) != os.path.realpath(PROJECT):
+            if not unit_user or not wd or os.path.realpath(wd) != os.path.realpath(PROJECT):
                 row.update(state="none", msg=f"{path} does not run this folder ({PROJECT}): not compared.")
                 out.append(row)
                 continue
             with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
-                new = render_unit(f.read(), kind, user, PROJECT,
+                new = render_unit(f.read(), kind, unit_user, PROJECT,
                                   _helper_root(PROJECT) if kind == "update" else None, unit_name)
             same = [ln.rstrip() for ln in cur.strip().splitlines()] == [ln.rstrip() for ln in new.strip().splitlines()]
             row.update(state="same" if same else "old", new=new, msg=path)
@@ -816,8 +930,11 @@ def write_state(rows, now=None):
     d = os.path.dirname(STATE_FILE)
     if not os.path.isdir(d) or os.path.islink(d):
         return False
+    # a missing unit is named with the out-of-date ones: the bell and Security -> Service files give the same one
+    # command for both (install --all adds it); "missing" says which of them are not installed at all
     body = {"at": round(now or time.time()), "units": [{"unit": r["unit"], "state": r["state"]} for r in rows],
-            "out_of_date": [r["unit"] for r in rows if r["state"] == "old"],
+            "out_of_date": [r["unit"] for r in rows if r["state"] in ("old", "missing")],
+            "missing": [r["unit"] for r in rows if r["state"] == "missing"],
             "command": "deploy/service_unit.py install --all"}
     tmp = f"{STATE_FILE}.{os.getpid()}.tmp"
     try:
@@ -834,17 +951,19 @@ def write_state(rows, now=None):
         return False
 
 
-def cmd_check_all(name):
-    rows = compare_all(name)
+def cmd_check_all(name, skip=()):
+    rows = compare_all(name, skip=skip)
     write_state(rows)
     if not rows:
         print("No Looking Glass unit is installed here (a developer copy, or another computer runs the service).")
         return 4
-    old = [r for r in rows if r["state"] == "old"]
-    same = [r for r in rows if r["state"] == "same"]
-    none = [r for r in rows if r["state"] not in ("old", "same")]
+    old = [r for r in rows if r["state"] in ("old", "missing")]
+    same = [r for r in rows if r["state"] in ("same", "skipped")]
+    none = [r for r in rows if r["state"] not in ("old", "same", "missing", "skipped")]
+    words = {"old": "OUT OF DATE", "same": "up to date", "missing": "MISSING (not installed; install --all adds it)",
+             "skipped": "skipped (LG_SKIP_UNITS)"}
     for r in rows:
-        print(f"  {r['unit']:<40} {'OUT OF DATE' if r['state'] == 'old' else 'up to date' if r['state'] == 'same' else 'not compared: ' + r['msg']}")
+        print(f"  {r['unit']:<40} {words.get(r['state']) or 'not compared: ' + r['msg']}")
     if not old and none:
         # "up to date" is said only of what was compared: a unit not compared (it runs another folder, or was not
         # written by deploy/install.sh) leaves this check unconfirmed (exit 5), and nothing compared at all says so
@@ -856,9 +975,10 @@ def cmd_check_all(name):
         print("Every Looking Glass unit is up to date.")
         return 0
     for r in old:
-        sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
-                                                   f"installed {r['unit']}", f"this release {r['unit']}"))
-    print(f"\n{len(old)} unit file(s) out of date. This release's protections apply only once they are copied again.\n"
+        if r["state"] == "old":
+            sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
+                                                       f"installed {r['unit']}", f"this release {r['unit']}"))
+    print(f"\n{len(old)} unit file(s) out of date or missing. This release's protections apply only once they are copied again.\n"
           "To update them all at once (shows the changes, asks once for your sudo password, keeps the old files):\n"
           f"    deploy/service_unit.py install --all{'' if name == 'looking-glass' else ' --name ' + name}")
     return 3
@@ -894,6 +1014,72 @@ def unit_health(unit):
     return "ok", f"{v.get('ActiveState')} ({v.get('SubState')})"
 
 
+NO_NEXT = ("", "0", "n/a", "infinity")
+RUNNING = ("activating", "active", "reloading")
+
+
+def _run_going(timer, unit_prop):
+    """The words for a timer whose run is going right now, else "". While its service runs, systemd gives the timer no
+    next elapse (infinity) until that run ends; `enable --now` on a machine up for longer than OnBootSec starts the
+    first run at once (lastfix 2026-12-10: unusual_timer.sh's install read "no next run" and ended with exit 6)."""
+    svc = unit_prop if re.fullmatch(r"[\w@.:-]+\.service", unit_prop or "") else timer[:-len(".timer")] + ".service"
+    try:
+        r = subprocess.run(_systemctl() + ["show", svc, "-p", "ActiveState"], capture_output=True, text=True,  # nosec B603 B607
+                           timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    st = dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln).get("ActiveState", "")
+    return f"after the run going now ({svc} {st})" if st in RUNNING else ""
+
+
+def unit_started(unit):
+    """(True, words) when a timer or path unit is enabled and active and, a timer, has a next run; else (False, why
+    and the fix). Not installed: (False, 'not installed here (...)'). The timer scripts' install ends with it (their
+    'Installed' only after it), and health reports a timer or path unit that fails it as an ERROR (2026-12-09: the
+    organisational patterns timer was found stopped after its install, and nothing said so)."""
+    keys = ("LoadState", "UnitFileState", "ActiveState", "SubState", "NextElapseUSecRealtime", "NextElapseUSecMonotonic",
+            "Unit")
+    try:
+        r = subprocess.run(_systemctl() + ["show", unit, "-p", ",".join(keys)], capture_output=True, text=True,  # nosec B603 B607
+                           timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f"systemctl could not be asked ({type(e).__name__})"
+    v = dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
+    if v.get("LoadState") != "loaded":
+        return False, f"not installed here ({v.get('LoadState') or 'unknown'})"
+    why = []
+    if v.get("UnitFileState") != "enabled":
+        why.append(f"not enabled ({v.get('UnitFileState') or 'unknown'})")
+    if v.get("ActiveState") != "active":
+        why.append(f"not active ({v.get('ActiveState') or 'unknown'})")
+    nxt = ""
+    if unit.endswith(".timer"):
+        real, mono = (v.get("NextElapseUSecRealtime") or "").strip(), (v.get("NextElapseUSecMonotonic") or "").strip()
+        nxt = real if real not in NO_NEXT else (f"{mono} after boot" if mono not in NO_NEXT else "")
+        if not nxt and v.get("ActiveState") == "active":
+            nxt = _run_going(unit, (v.get("Unit") or "").strip())       # its run is going: started, not stopped
+        if not nxt:
+            why.append("no next run")
+    if why:
+        return False, "; ".join(why) + f". Fix: sudo systemctl enable --now {unit}"
+    return True, f"enabled, active ({v.get('SubState')})" + (f", next run {nxt}" if nxt else "")
+
+
+def cmd_started(units):
+    """started UNIT...: each a timer or path unit; exit 0 when every one is enabled, active and (a timer) has a next
+    run, else 6 (the timer scripts' install ends with it)."""
+    bad = 0
+    for unit in units:
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,200}\.(timer|path)", unit):
+            print(f"  ERROR  {unit!r}: not a timer or path unit name")
+            bad += 1
+            continue
+        good, words = unit_started(unit)
+        bad += not good
+        print(f"  {'ok' if good else 'ERROR':<6} {unit}: {words}")
+    return 6 if bad or not units else 0
+
+
 def cmd_health(name):
     units = [f"{name}{suffix}.service" for _k, suffix, _p in UNIT_KINDS]
     errors = 0
@@ -903,6 +1089,17 @@ def cmd_health(name):
             continue
         errors += level == "ERROR"
         print(f"  {level:<6} {unit}: {words}")
+    # the timers and the path unit: installed means enabled, active and (a timer) a next run, else an ERROR
+    for _k, suffix, parts in UNIT_KINDS:
+        for part in parts:
+            if part not in ("timer", "path"):
+                continue
+            unit = f"{name}{suffix}.{part}"
+            good, words = unit_started(unit)
+            if not good and words.startswith("not installed"):
+                continue
+            errors += not good
+            print(f"  {'ok' if good else 'ERROR':<6} {unit}: {words}")
     return 5 if errors else 0
 
 
@@ -929,17 +1126,30 @@ def _service_user(rows):
     return pwd.getpwuid(os.geteuid()).pw_name
 
 
-def cmd_install_all(name, yes, dry_run=False):
+def cmd_install_all(name, yes, dry_run=False, add_missing=False, skip=()):
+    """install --all: every out-of-date unit replaced and every missing unit of ADD_KINDS added (skip: never added),
+    with ONE sudo. Every step of that sudo is checked by as_root_refusal() first, in both paths (H1). The web unit,
+    the copies, systemd's reload and the restarts run as one chain: when it fails, the old files are put back
+    (backups/service-<time>/) and the exit is 1. Each added timer or path unit is then enabled on its own (`systemctl
+    enable --now`); one that fails, or is not enabled, active and (a timer) with a next run afterwards (unit_started),
+    is named with its fix and the exit is 6, the others go on. Exit 3: not asked (dry run, or no terminal and no
+    --yes), nothing changed."""
     sudo_sh = ["sudo", "/bin/sh", "-c"]       # the one sudo of install --all (each run of it asks once)
-    rows = compare_all(name)
+    rows = compare_all(name, add_missing=add_missing, skip=skip)
+    if rows and all(r["state"] == "skipped" for r in rows):
+        print("Every unit is skipped (LG_SKIP_UNITS or --skip-*): nothing to do; the units are yours to install.")
+        return 0
     if not rows:
         print("Nothing installed to update: no Looking Glass unit here.\nA first installation: deploy/install.sh "
               "(docs/INSTALLATION.md).")
         return 4
     changed = [r for r in rows if r["state"] == "old"]
+    added = [r for r in rows if r["state"] == "missing"]
     for r in rows:
         if r["state"] == "none":
             print(f"Not compared: {r['msg']}")
+        elif r["state"] == "skipped":
+            print(f"Skipped, not added (LG_SKIP_UNITS or --skip-*): {r['unit']}")
     # the certificates-only copy of a MONGO_TLS_CA_FILE that holds a key: written (or removed) in the same one sudo,
     # also when every unit is up to date but the file's certificates changed
     copy = ca_copy_steps(PROJECT, _service_user(rows))
@@ -947,25 +1157,31 @@ def cmd_install_all(name, yes, dry_run=False):
     if keymove:
         print("The audit signing key moves out of data/ as root (the same key; the service reads it, cannot change "
               "it): " + " ".join(keymove[0][-2:]) + ".")
-    if not changed and not copy and not keymove:
+    if not changed and not added and not copy and not keymove:
         write_state(rows)
         print("Every Looking Glass unit is up to date; nothing to do.")
         return 0
     if copy:
         print("The certificates-only copy of MONGO_TLS_CA_FILE is written again (or removed) as root: "
               + "; ".join(" ".join(s[-2:]) for s in copy) + ".")
-    print("What this release changes in the units (among others): " + "; ".join(WHAT_CHANGED) + ".\n")
+    if changed:
+        print("What this release changes in the units (among others): " + "; ".join(WHAT_CHANGED) + ".\n")
     for r in changed:
         sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
                                                    f"installed {r['unit']}", f"this release {r['unit']}"))
     restart = _restart_list(changed, name)
-    print(f"\nTo be replaced: {', '.join(r['unit'] for r in changed)}.\nThen: systemctl daemon-reload"
-          + (f"; systemctl restart {' '.join(restart)}" if restart else "") + ".")
+    web_added = [r["unit"] for r in added if r["kind"] == "web"]
+    enable = [r["unit"] for r in added if r["part"] in ("timer", "path")]
+    print((f"\nTo be replaced: {', '.join(r['unit'] for r in changed)}." if changed else "")
+          + (f"\nTo be added (not installed here): {', '.join(r['unit'] for r in added)}." if added else "")
+          + "\nThen: systemctl daemon-reload"
+          + (f"; systemctl restart {' '.join(restart)}" if restart else "")
+          + (f"; systemctl enable --now {' '.join(web_added + enable)}" if web_added or enable else "") + ".")
     if dry_run:
         print("Dry run: nothing was written or changed.")
         return 3
     staged = []
-    for r in changed:
+    for r in changed + added:
         out = os.path.join(HERE, r["unit"])
         with open(out, "w", encoding="utf-8") as f:
             f.write(r["new"])
@@ -977,11 +1193,24 @@ def cmd_install_all(name, yes, dry_run=False):
             if problems:
                 print(f"systemd-analyze found a problem in the new {r['unit']}; nothing was changed:\n  " + "\n  ".join(problems))
                 return 1
+    # ONE sudo for every step (one password prompt); each argument quoted, no value from outside this folder's files
+    steps = list(copy) + keymove                              # the CA copy first: the new units bind it
+    steps += [["install", "-m", "644", src, dst] for src, dst in staged] + [["systemctl", "daemon-reload"]]
+    steps += [["systemctl", "restart", u] for u in restart]
+    if web_added:
+        steps.append(["systemctl", "enable", "--now", *web_added])
+    each = [["systemctl", "enable", "--now", u] for u in enable]
+    for s in steps + each:                                    # H1: every root step, both paths, before any sudo
+        why = as_root_refusal(s, name=name)
+        if why:
+            print(f"Refused before any change: {why}: {' '.join(shlex.quote(a) for a in s)}")
+            return 2
     if not yes:
         if not sys.stdin.isatty():
-            print("Not asked on a terminal: run it again with --yes to go ahead. Nothing was changed.")
-            return 1
-        if input(f"\nReplace these {len(changed)} file(s) and restart as shown? Type yes: ").strip().lower() != "yes":
+            print("Not asked on a terminal: nothing was changed. Run it again on a terminal, or with --yes; the steps "
+                  "as root would be:\n  " + "\n  ".join(" ".join(shlex.quote(a) for a in s) for s in steps + each))
+            return 3
+        if input(f"\nReplace {len(changed)} and add {len(added)} unit file(s) as shown? Type yes: ").strip().lower() != "yes":
             print("Nothing was changed.")
             return 1
     keep = os.path.join(PROJECT, "backups", "service-" + time.strftime("%Y%m%d-%H%M%S"))
@@ -989,29 +1218,49 @@ def cmd_install_all(name, yes, dry_run=False):
     for r in changed:
         with open(os.path.join(keep, r["unit"]), "w", encoding="utf-8") as f:
             f.write(r["cur"])
-    print(f"The old files are kept in {keep}/")
-    # ONE sudo for every step (one password prompt); each argument quoted, no value from outside this folder's files
-    steps = list(copy) + keymove                              # the CA copy first: the new units bind it
-    steps += [["install", "-m", "644", src, dst] for src, dst in staged] + [["systemctl", "daemon-reload"]]
-    steps += [["systemctl", "restart", u] for u in restart]
-    script = " && ".join(" ".join(shlex.quote(a) for a in s) for s in steps)
+    if changed:
+        print(f"The old files are kept in {keep}/")
+    q = lambda s: " ".join(shlex.quote(a) for a in s)  # noqa: E731
+    failed_each = []
     if ROOT_PIPE:                                    # --as-user: the root parent runs each step, checked one by one
         failed = False
         for s in steps:
-            print(f"  $ {SUDO} " + " ".join(shlex.quote(a) for a in s), flush=True)
+            print(f"  $ {SUDO} {q(s)}", flush=True)
             if ask_root(s) != 0:
                 failed = True
                 break
+        if not failed:
+            for s in each:
+                print(f"  $ {SUDO} {q(s)}", flush=True)
+                if ask_root(s) != 0:
+                    failed_each.append(s[-1])
     else:
-        failed = run(sudo_sh + [script]) != 0
+        # the chain first (exit 1 when any of it fails), then each added timer or path unit (a failure there: exit 6,
+        # the others still enabled)
+        script = "{ " + " && ".join(q(s) for s in steps) + "; } || exit 1; r=0"
+        script += "".join(f"; {q(s)} || {{ echo 'not enabled: {s[-1]}'; r=6; }}" for s in each) + "; exit $r"
+        rc = run(sudo_sh + [script])
+        failed = rc not in (0, 6)
+        if rc == 6:
+            failed_each = [u for u in enable if not unit_started(u)[0]] or ["(see above)"]
     if failed:
-        back = " && ".join(f"sudo install -m 644 {shlex.quote(os.path.join(keep, r['unit']))} {shlex.quote(r['path'])}"
-                           for r in changed)
-        print(f"Stopped. To go back: {back} && sudo systemctl daemon-reload"
-              + (f" && sudo systemctl restart {' '.join(restart)}" if restart else ""))
+        if changed:
+            back = [["install", "-m", "644", os.path.join(keep, r["unit"]), r["path"]] for r in changed]
+            back += [["systemctl", "daemon-reload"]] + [["systemctl", "restart", u] for u in restart]
+            print("A step failed: the old unit files are put back.")
+            if ROOT_PIPE:
+                rb = 0
+                for s in back:
+                    rb = ask_root(s) or rb
+            else:
+                rb = run(sudo_sh + [" && ".join(q(s) for s in back)])
+            print("Put back." if rb == 0 else "NOT put back; do it by hand: " + " && ".join(f"sudo {q(s)}" for s in back))
+        else:
+            print("A step failed; nothing installed was replaced.")
+        write_state(compare_all(name, skip=skip))
         return 1
-    write_state(compare_all(name))
-    if f"{name}.service" in restart:
+    write_state(compare_all(name, skip=skip))
+    if f"{name}.service" in restart or web_added:
         for _ in range(20):
             time.sleep(1)
             if subprocess.run(_systemctl() + ["is-active", "--quiet", name], check=False).returncode == 0:  # nosec B603 B607
@@ -1020,6 +1269,16 @@ def cmd_install_all(name, yes, dry_run=False):
         if level != "ok":
             print(f"{level}: {name}.service {words}")
             return 1
+    bad = []
+    for u in enable:
+        good, words = unit_started(u)
+        print(f"  {'ok' if good else 'ERROR':<6} {u}: {words}")
+        if not good or u in failed_each:
+            bad.append(u)
+    if bad:
+        print("WARNING: not running: " + ", ".join(bad) + ". Fix: sudo systemctl enable --now " + " ".join(bad)
+              + "; then deploy/service_unit.py health (docs/TROUBLESHOOTING.md, 'A timer is not running').")
+        return 6
     print("Every Looking Glass unit now has this release's file. Check: deploy/service_unit.py health")
     return 0
 
@@ -1058,13 +1317,13 @@ def main(argv):
             sys.stdout.write(text)
         return 0
     if argv[0] == "render-unit":
-        # render-unit --kind connectors|unusual|update --part service|timer|path --user U --project DIR [--root DIR]
+        # render-unit --kind connectors|unusual|hostpat|update --part service|timer|path --user U --project DIR [--root DIR]
         #             [--name NAME] --out FILE: a helper's unit file (the .timer and .path files have no placeholder
         #             but @USER@, @PROJECT@ and @NAME@)
         kind, part = opt("--kind"), opt("--part") or "service"
         user, project, out = opt("--user"), opt("--project"), opt("--out")
         if kind not in HELPER_TEMPLATES or part not in ("service", "timer", "path") or not (user and project and out):
-            print("render-unit needs --kind connectors|unusual|update, --user, --project and --out (--part service|timer|path)")
+            print("render-unit needs --kind connectors|unusual|hostpat|update, --user, --project and --out (--part service|timer|path)")
             return 2
         with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
             text = render_unit(f.read(), kind, user, project.rstrip("/"), opt("--root"), opt("--name"))
@@ -1090,15 +1349,17 @@ def main(argv):
         print(f"{dst}: the certificates of {argv[1]} without its private key; the units bind it over that path. "
               f"Split {argv[1]} (certificates only) and run deploy/service_unit.py install --all again.")
         return 0
+    if argv[0] == "started":
+        return cmd_started(argv[1:])
     name = opt("--name") or service_name()
     if not re.fullmatch(r"[A-Za-z0-9_.@-]+", name):
         print(f"not a service name: {name!r}")
         return 2
     if argv[0] == "check":
-        return cmd_check_all(name) if "--all" in argv else cmd_check(name)
+        return cmd_check_all(name, skipped_kinds(argv)) if "--all" in argv else cmd_check(name)
     if argv[0] == "install":
         if "--all" in argv:
-            return cmd_install_all(name, "--yes" in argv, "--dry-run" in argv)
+            return cmd_install_all(name, "--yes" in argv, "--dry-run" in argv, "--add-missing" in argv, skipped_kinds(argv))
         return cmd_install(name, "--yes" in argv)
     if argv[0] == "health":
         return cmd_health(name)

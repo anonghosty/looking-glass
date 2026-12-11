@@ -35,8 +35,44 @@
   const target = (e) => e.target.closest?.(SEL);
   document.addEventListener("mouseover", (e) => { const b = target(e); if (b && b !== cur) { hide(); show(b); } });
   document.addEventListener("mouseout", (e) => { const b = target(e); if (b && b === cur && !b.contains(e.relatedTarget)) hide(); });
-  document.addEventListener("focusin", (e) => { const b = target(e); if (b) { hide(); if (b.matches(":focus-visible")) show(b); } });
+  // focus put back on a button by an Escape that closed something (the bell, a menu) shows no label: the next Escape
+  // must reach the layer under it, not a label that just appeared (n20d)
+  let escAt = -1e9;
+  addEventListener("keydown", (e) => { if (e.key === "Escape") escAt = performance.now(); }, true);
+  document.addEventListener("focusin", (e) => {
+    const b = target(e); if (!b) return;
+    hide(); if (b.matches(":focus-visible") && performance.now() - escAt > 100) show(b);
+  });
   document.addEventListener("focusout", hide);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+  // Escape dismisses a showing label and is used up by it (n20d: one Escape, one layer); first (capture)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !tip || tip.hidden) return;
+    e.preventDefault(); hide();
+  }, true);
   addEventListener("scroll", hide, true);
+})();
+
+/* The header's grouped menus (_page_nav.html; item 8 phase 1, 2026-12-08). Each is a <details>: it opens and closes
+   with a click, Enter or Space without any script. This keeps one open at a time, and closes it on Escape (focus back
+   on its button) or a click anywhere else. Nothing is fetched. */
+(() => {
+  const menus = () => document.querySelectorAll("details.nav-menu");
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("nav-menu") || !d.open) return;
+    for (const m of menus()) if (m !== d) m.open = false;
+  }, true);
+  document.addEventListener("click", (e) => {
+    for (const m of menus()) if (m.open && !m.contains(e.target)) m.open = false;
+  });
+  // first (capture), and used up when it closed a menu (n20d: one Escape, one layer)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    for (const m of menus()) {
+      if (!m.open) continue;
+      m.open = false; e.preventDefault();
+      const s = m.querySelector("summary");
+      if (s) s.focus();
+    }
+  }, true);
 })();

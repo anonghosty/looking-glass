@@ -104,6 +104,13 @@
       for (const i of items) box.append(row(i));
       out.push(box);
     }
+    // the values kept here are NOT in use (config_page.apply_problem, also in the bell): said first, so "applies after a
+    // restart" below is never read as the whole story (tracking row 20, the Architect)
+    if (S.apply_problem) {
+      const warn = el("p", "cf-alert", `Settings kept on this page are NOT in use: ${S.apply_problem}; fix it and restart.`);
+      warn.setAttribute("role", "alert");
+      out.unshift(warn);
+    }
     body.replaceChildren(...out);
     filter();
     state();

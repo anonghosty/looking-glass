@@ -129,6 +129,16 @@ try:
         ok("main() looks for links in the finished folder before it may be marked clean",
            "symlinks_under(out, hard=True)" in body
            and body.find("symlinks_under(out, hard=True)") < body.rfind(".looking-glass-clean"))
+        # the build markers are main()'s own: a copy left in tools/release_root never reaches a new release folder
+        # (suitefix 2026-12-10: release_root held a .looking-glass-clean, copied in before the secret scan)
+        rr = os.path.join(W, "rr")
+        for r in ("README.md", "docs/a.md", ".looking-glass-clean", ".looking-glass-release", "site/x.html", "feed/README.md"):
+            put(rr, r)
+        got = MR.root_entries(rr) if hasattr(MR, "root_entries") else None
+        ok("release_root's copy leaves out both build markers (and site/), keeps the rest",
+           got == ["README.md", "docs", "feed"], got)
+        ok("main() copies the top of the release only through root_entries()",
+           "for f in root_entries(root_src)" in body and "os.listdir(root_src)" not in body, body[:120])
 
     print("\nS. what the release ships: deploy/stale_files.checked_links() (verify_install --links-only, the code check)"
           " names every link in an installed release")

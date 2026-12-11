@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-# The tests that need a throwaway database, run with the MongoDB administrator account.
+# The tests that need a throwaway database, run with a ONE-RUN MongoDB account (PLANTED-ACCT, 2026-12-10).
 #
 # The everyday accounts cannot create a database (the platform's is read-only, the pipeline's writes only its own), and
 # the administrator account is in /etc/looking-glass/mongo-admin.env, readable only by root. So run_all_checks.sh
-# skips these unless sudo works without a password. This script reads that file once with sudo (asking for the
-# password), hands it to the tests through a private temporary file (LG_MONGO_ADMIN_FILE), and removes it afterwards.
+# skips these unless sudo works without a password. This script never hands the tests the administrator: with sudo
+# (asking for the password) it copies deploy/throwaway_account_root.py into a root-owned folder and runs that copy with
+# the SYSTEM Python, isolated (/usr/bin/python3 -I), which reads the administrator file and makes this run's own account
+# (rights on its own lg_tw_<run>_* databases only). The tests get only that account, through a private temporary file
+# (LG_MONGO_ADMIN_FILE), each test its own database (LG_THROWAWAY_SLOT); on every way out the account, its role and its
+# databases are dropped again (the trap) and the drop is verified ("left behind: 0", else this run FAILS).
 # Its result, with the fingerprint of the code the tests ran on, goes to data/admin_db_tests.json (served_build.py;
 # mode 600): the maintainer's publish step reads it.
 #
@@ -17,15 +21,43 @@ cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 if [ -f "deploy/pycache.sh" ]; then . "deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
 else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 ETC=/etc/looking-glass/mongo-admin.env
+DRV=deploy/throwaway_account_root.py
+SYSPY=/usr/bin/python3
+fail=0; RUN=""; RT=""
 tmp=$(umask 077; mktemp)
-trap 'shred -u "$tmp" 2>/dev/null || rm -f "$tmp"' EXIT
+cleanup() {
+  if [ -n "$RUN" ]; then
+    # the one-run account, its role and its databases: dropped and verified, on every way out
+    if sudo "$SYSPY" -I -B -X pycache_prefix=/dev/null/looking-glass-no-pycache "$RT/drv.py" drop --admin-file "$ETC" --run "$RUN"; then :
+    else echo "FAILED: the one-run account lg_tw_$RUN was not fully dropped (above); drop it with $DRV drop --run $RUN"; fail=1; fi
+  fi
+  case "$RT" in /tmp/lg-admin-db-*) sudo rm -rf -- "${RT:?}" ;; esac
+  shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
+  exit "$fail"
+}
+trap cleanup EXIT
+trap 'fail=1; exit 1' INT TERM HUP
+[ -x "$SYSPY" ] || { echo "No system Python ($SYSPY)."; fail=1; exit 1; }
+[ -f "$DRV" ] || { echo "No $DRV here."; fail=1; exit 1; }
+RT=$(sudo mktemp -d /tmp/lg-admin-db-XXXXXX) || { echo "sudo is needed (the administrator file is root's)."; fail=1; exit 1; }
+case "$RT" in /tmp/lg-admin-db-*) ;; *) echo "STOP: unexpected folder $RT"; RT=""; fail=1; exit 1 ;; esac
+# root runs only its own copy of the driver (root 700), with the system Python, isolated
+sudo install -o root -g root -m 700 "$DRV" "$RT/drv.py" || { fail=1; exit 1; }
+made=$(sudo "$SYSPY" -I -B -X pycache_prefix=/dev/null/looking-glass-no-pycache "$RT/drv.py" create --admin-file "$ETC" \
+       --out "$RT/acct.env") || { echo "$made" | grep -v '^RUN='; echo "Could not make the one-run account."; fail=1; exit 1; }
+RUN=$(printf '%s\n' "$made" | sed -n 's/^RUN=\([0-9a-f]\{8\}\)$/\1/p')
+printf '%s\n' "$made" | grep -v '^RUN='
+[ -n "$RUN" ] || { echo "The one-run account gave no run id."; fail=1; exit 1; }
 # shellcheck disable=SC2024  # only reading needs root; the copy goes to this user's own 0600 temporary file
-sudo cat "$ETC" > "$tmp" || { echo "Could not read $ETC with sudo."; exit 1; }
+sudo cat "$RT/acct.env" > "$tmp" || { fail=1; exit 1; }
 export LG_MONGO_ADMIN_FILE=$tmp
-fail=0
+# the database's address as the account file names it, unless given
+MONGO_HOST=${MONGO_HOST:-$(sed -n 's/^MONGO_HOST=//p' "$tmp")}; MONGO_PORT=${MONGO_PORT:-$(sed -n 's/^MONGO_PORT=//p' "$tmp")}
+export MONGO_HOST MONGO_PORT
+slot=0
 FP=$(.venv/bin/python -I served_build.py fingerprint 2>/dev/null); RES=()
 for t in tests/test_new_collections.py tests/test_new_service_collections.py tests/check_quarterly.py tests/check_quarterly_purge_e2e.py; do
-  printf '%-45s ' "$t"; out=$(.venv/bin/python "$t" 2>&1); rc=$?
+  printf '%-45s ' "$t"; out=$(LG_THROWAWAY_SLOT=$slot .venv/bin/python "$t" 2>&1); rc=$?; slot=$((slot + 1))
   # 77 is a skip: WE DO NOT SKIP, so it fails here like any other exit code that is not 0
   if [ $rc = 0 ]; then echo passed; RES+=("$t=passed")
   elif [ $rc = 77 ]; then echo "FAILED (skipped, exit 77)"; echo "$out" | tail -5; fail=1; RES+=("$t=failed")

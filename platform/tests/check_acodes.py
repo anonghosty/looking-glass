@@ -193,8 +193,9 @@ try:
         r1 = A.ACODES.records(entry)
         first = len(loads)
         r2 = A.ACODES.records(entry)
-        ok("a 5-day code: each day read once, never two days in memory together",
-           first == 5 and peak[0] == 1, f"{first} reads, at most {peak[0]} days held at once")
+        cap = max(1, A.RECENT_DAYS.keep)          # ANALYST_DAY_KEEP (default 3, 2026-12-08): never more held at once
+        ok(f"a 5-day code: each day read once, never more than {cap} days (ANALYST_DAY_KEEP) in memory together",
+           first == 5 and peak[0] <= cap, f"{first} reads, at most {peak[0]} days held at once")
         ok("…viewed again within minutes: no day read again, the same records", len(loads) == first and len(r1) == len(r2) == 5 * len(want),
            f"{len(loads) - first} more reads, {len(r1)}/{len(r2)} records")
         # 2026-11-18: an analyst code's page loaded its older day twice, and each count again

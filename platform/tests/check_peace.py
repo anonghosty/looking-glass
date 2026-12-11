@@ -82,15 +82,16 @@ try:
     ok("the map goes to the Overview (\"/\"), never the map", r.status_code == 302 and __import__("urllib.parse").parse.urlsplit(r.headers["Location"]).path == "/", r.headers.get("Location", ""))
     html = get("/").get_data(as_text=True)
     ok("the Overview keeps an eye on the database, the platforms not offered",
-       'data-itab="glossary" hidden' in html and 'id="btnExplore" hidden' in html and 'id="btnServices" href="/publicly-accessible-services" hidden' in html)
+       'data-itab="glossary" hidden' in html and 'id="introStats"' in html          # the Overview's own page (2026-12-09)
+       and 'id="btnExplore"' not in html and 'href="/publicly-accessible-services"' not in html and "mapbox-gl" not in html)
     import needs_db  # noqa: E402
     if needs_db.reachable()[0]:          # its figures need the reports database (none on a fresh clone or in CI)
         ok("…and its figures load", get("/api/clock").status_code == 200)
     cards = set(re.findall(r'class="portal-card pc-\w+" href="([^"]+)"', html))
     # Your account (passkeys) is on every Overview, Peace of mind too, wherever the page file offers it
     with open(os.path.join(A.app.root_path, A.app.template_folder or "templates", "_portal_cards.html"), encoding="utf-8") as f:
-        want = {"/settings", "/admin", "/audit"} | ({"/account"} if '"/account"' in f.read() else set())
-    ok("its Overview: Settings, Admin, the audit log and Your account only", cards == want, ", ".join(sorted(cards)))
+        want = {"/settings", "/security", "/admin", "/audit"} | ({"/account"} if '"/account"' in f.read() else set())
+    ok("its Overview: Settings, Security, Admin, the audit log and Your account only", cards == want, ", ".join(sorted(cards)))
     ok("…saying Peace of mind is on", "Peace of mind is on" in html)
     nav = set(re.findall(r'aria-label="([^"]+)"', get("/audit").get_data(as_text=True)))
     ok("its header: Overview, Settings, Admin; no Findings, Definitions, platforms or portals", {"Overview", "Settings", "Admin"} <= nav

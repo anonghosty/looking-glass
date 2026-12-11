@@ -143,7 +143,9 @@ ok("the CVE card hands every reference to refList (no .slice(0, 6))",
 
 print("11-7 review.js: the researchers' notes never cut without a word")
 ok("review.js reads notes_total and says 'The first 12 of N notes', with Show all for notes sent beyond 12",
-   "d.researcher.notes_total" in RV and "of ${notesTotal} notes on this combination" in RV
+   # lgsearch: "combination", or a pattern code's kind (`word`, the lead's 2)
+   "d.researcher.notes_total" in RV and "of ${notesTotal} notes on this ${word}" in RV
+   and ': "combination";' in RV
    and "Show all ${notes.length}" in RV and "notes.slice(0, 12)" in RV)
 
 print("11-8 pdf.js: the report button keeps its own label")

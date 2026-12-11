@@ -72,6 +72,9 @@ FIRST_DAYS=7
 # it, or give it too: Africa, Asia, Europe, North America, South America, Oceania, Antarctica)
 COUNTRY=GH
 #CONTINENT=Africa
+# Start of work: HH:MM (24-hour, in the country's time); yesterday's reports are ready for every role an hour before,
+# once complete. off (the default) = the replay starts whenever the reports arrive. Changeable later in Settings > Country.
+OPS_START=off
 MAPBOX_TOKEN=
 MALPEDIA_TOKEN=
 # optional: a free NVD API key (50 CVE look-ups per 30 s instead of 5): https://nvd.nist.gov/developers/request-an-api-key

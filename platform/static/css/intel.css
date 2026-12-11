@@ -126,6 +126,9 @@ html.ig-open { overflow: hidden; }
 .ig-rep-btn[aria-selected="true"] .ig-rep-m { color: #a9c4ff; }
 .ig-rep-bar { position: absolute; left: 11px; bottom: 6px; height: 2px; border-radius: 2px; background: var(--accent); opacity: .55; max-width: calc(100% - 22px); }
 .ig-rep-btn.bare .ig-rep-bar { background: var(--muted); }
+/* intellink (the user: "grey them out"): an entry with nothing in it, greyed but readable, not clickable */
+.ig-rep-btn.ig-rep-none, .ig-rep-btn.ig-rep-none:hover { cursor: not-allowed; background: transparent; color: var(--muted); border-style: dashed; }
+.ig-rep-btn.ig-rep-none .ig-rep-bar { display: none; }
 .ig-keys { margin: 6px 4px 0; color: var(--muted); line-height: 1.6; }
 .ig-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ig-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 13px; color: var(--muted); padding: 2px 2px 0; }

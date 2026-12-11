@@ -384,6 +384,31 @@ try:
         exact = [p for p, _a, _w in getattr(SF, "MAINTAINER_PATHS", ()) if not p.endswith("/")]
         missing = [p for p in exact if not any(fnmatch.fnmatch(p, s) for s in MR.PLATFORM_SKIP)]
         ok("every named maintainer file is left out of the release by make_release.py PLATFORM_SKIP", not missing, missing)
+
+    # MP-GLOB (suitefix2, the lead 2026-12-10): the landing guard leaves the list's paths out with tar --exclude, which
+    # reads each as a pattern: a line with [ ] * or ? would not be left out as the exact path it names, and the guard
+    # would stop every landing. No line of the list may hold one of them.
+    print("\nMP-GLOB. No line of the working copy's own list holds a pattern character ([ ] * ?)")
+
+    def glob_lines(folder):
+        path = os.path.join(folder, getattr(SF, "MAINTAINER_LIST", ".maintainer_paths"))
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return [f"{n}: {raw.rstrip()}" for n, raw in enumerate(fh, 1) if any(ch in raw for ch in "[]*?")]
+
+    found = glob_lines(PLAT)
+    if found is None:
+        print("  no list here (.maintainer_paths): a release or CI, nothing to check")
+        ok("no list here: nothing to check", True)
+    else:
+        ok("no line of .maintainer_paths holds [ ] * or ?", found == [], found)
+    planted = os.path.join(W, "mp_glob")
+    put(planted, getattr(SF, "MAINTAINER_LIST", ".maintainer_paths"),
+        "# made-up names\ndeploy/fine_tool.sh  a plain line\ndeploy/notes[1].md  a line with a pattern character\n")
+    pf = glob_lines(planted) or []
+    ok("planted: a line with [1] is caught (and only that line)", len(pf) == 1 and "[1]" in pf[0], pf)
+    ok("planted: a folder without the list gives 'no list here'", glob_lines(os.path.join(W, "mp_glob_none")) is None)
 except Exception as e:                                    # noqa: BLE001  (a crash is a failure, never a skip)
     import traceback
     traceback.print_exc()

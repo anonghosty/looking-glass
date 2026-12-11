@@ -3,6 +3,9 @@
 # (tests/check_libraries.py checks the caps and the parts of each library the platform uses; it needs no data).
 flask>=3.0,<4
 werkzeug>=3.0,<4
+# markupsafe: imported by signin_assets.py itself (Markup for the inline sign-in scripts), not only through Flask and
+# Jinja; the version is the one requirements.lock already pins (3.0.4)
+markupsafe>=3.0,<4
 pymongo>=4.8,<5
 python-dotenv>=1.0,<2
 # gunicorn: 26.2 is the version tested (no known advisory from 23.0 to 26.2, pip-audit 2026-11-15); 27 waits for its

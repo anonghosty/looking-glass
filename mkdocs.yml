@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-# The documentation site (Read the Docs, or any MkDocs host), built from the same docs/ folder GitHub shows.
+# The documentation site (https://docs.p-l-g.org/; Read the Docs, Cloudflare Pages or any MkDocs host), built from the
+# same docs/ folder GitHub shows. Response headers for Cloudflare Pages: docs/_headers.
 # Local preview (in a virtual environment):  pip install --require-hashes -r docs/requirements.lock && mkdocs serve
 site_name: Looking Glass
 site_description: Your Shadowserver reports, replayed as a living picture of your country. Free and open source, built in Africa, for CSIRTs in every country.
 site_author: Ike Owuraku Amponsah
-site_url: !ENV [READTHEDOCS_CANONICAL_URL, ""]
+# the site's address: SITE_URL when the host sets it, else Read the Docs' own, else the project's docs domain
+site_url: !ENV [SITE_URL, READTHEDOCS_CANONICAL_URL, 'https://docs.p-l-g.org/']
 repo_url: https://github.com/anonghosty/looking-glass
 repo_name: anonghosty/looking-glass
 edit_uri: blob/main/docs/

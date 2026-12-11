@@ -138,7 +138,7 @@ def bell(base_dir, now=None):
             fix = f"If it holds a secret, move it into secrets/ (owner only), else remove it: {path} in the pipeline's folder."
         out.append({"key": f"pipeline-secret:{path}:{f.get('kind')}", "problem": True, "title": title,
                     "text": f"database/{path}: {f.get('why')} (found by {found_by}). {readable_text(f)} {fix}",
-                    # Settings -> Code check lists them (the maintainer, 2026-12-02: #monitor showed nothing)
-                    "at": float(f.get("since") or (now or time.time())), "link": "/settings#cardCode",
+                    # Security -> Code check lists them (the maintainer, 2026-12-02: #monitor showed nothing)
+                    "at": float(f.get("since") or (now or time.time())), "link": "/security#cardCode",
                     "perms": ("settings",)})
     return out

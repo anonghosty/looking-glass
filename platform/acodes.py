@@ -17,14 +17,16 @@ The code is a hash of the platform, the day and the selection; what it stands fo
 (data/combo_codes.json, kind "a") with a description in which every host address is replaced by a count.
 
 API: POST /api/analyst-codes {platform, kind, value | query, at, title, text} (analysts, admins: roles that see
-addresses), GET /api/intel/acode/<code> (researchers, management, analysts, admins: no address), page /intel/<code>.
+addresses), or {pattern: LG-O code, ticks, asn, title, text, to} for an organisational pattern's ticked hosts (the
+server picks the hosts through PATTERN_HOSTS, hostpat_more.py), GET /api/intel/acode/<code> (researchers, management,
+analysts, admins: no address), page /intel/<code>.
 Installed from app.py: acodes.install(app, ctx).
 """
 import collections
-import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -38,6 +40,29 @@ import reqjson
 import small_codes
 
 ACODE_RX = re.compile(r"^LG-A-[0-9A-F]{8}$")
+PAGE_CODE_MAX = 24        # intellink: the longest code is LG-AB-<10 hex> (16); the old cut at 13 mangled it
+
+
+def page_code(code):
+    """The code as /intel/<code> shows it (intellink): upper case, only letters, digits and hyphens (anything else
+    dropped, so nothing reaches the page but a code's own characters; the template escapes it as well), at most
+    PAGE_CODE_MAX characters. A longer code (LG-AB-...) arrives whole, so its refusal names it as typed."""
+    return re.sub(r"[^A-Z0-9-]", "", str(code or "").strip().upper())[:PAGE_CODE_MAX]
+# "Make analyst code" from an organisational pattern's ticked hosts (patterns_spec.md :150; QUESTIONS.md 9, taken):
+# hostpat_more.install sets PATTERN_HOSTS(code, ticks, asn) -> ({day, hosts, code, ticks, asn, comms}, None) or
+# (None, error words). The pattern only chooses WHICH hosts; this route's own checks (permission, demo mode, CSRF,
+# fresh session, recipient, audit) run first, unchanged. None: patterns not installed (the request is refused).
+PATTERN_HOSTS = None
+# the pattern codes whose finding gets the pattern panel (hostpat_more.py /api/findings/<id>/pattern; lgolink3d: LG-O,
+# LG-XO and A-, the user via the lead 2026-12-09); any other or malformed code: no panel
+PANEL_CODE_RX = re.compile(r"(?:LG-(?:O|XO)-[0-9A-F]{8}|LG-AB-[0-9A-F]{10})")
+# "Make analyst code" from Abnormal issue count rows (the Architect's point 3, rules a-c): hostpat_more.install sets
+# ABNORMAL_HOSTS(rows, digest) -> ({day, hosts, n, all, comms}, None) or (None, error words). The rows only choose
+# WHICH hosts; this route's own checks run first, unchanged. None: patterns not installed (the request is refused).
+ABNORMAL_HOSTS = None
+# "Make analyst code" from a Looking Glass asks row with no pattern code (a listed pair): hostpat_more.install sets
+# PAIR_HOSTS(key, asn) -> ({day, hosts, pair, kind, asn, comms}, None) or (None, error words). Same rule as above.
+PAIR_HOSTS = None
 # what the analyst asked for when making the code (the two choices on "Make an analyst code"), shown on the finding
 ASKED = {"everything": "Everything: every category (infections, CVEs and issues, services, across reports)",
          "across": "Just across-report combinations: what these hosts carry in each report, with the LG-X codes"}
@@ -107,8 +132,8 @@ def masked_names(obj, items_as_shown=False):
         if key in ("name", "names") and s in table:
             return table[s]
         if key == "items":
-            # a combination's parts ("Tag: botnet", a user agent): researchers read a combination code's parts as
-            # Intel gathered shows them (items_as_shown), an analyst code's masked by the rules; every other masked
+            # a combination's parts ("Tag: botnet", a user agent): researchers read them as Intel gathered shows them
+            # (items_as_shown: combination and analyst codes alike, 2026-12-08); every other masked
             # viewer gets the record's words through privacy.free_text (its label kept)
             if sees:
                 return s if items_as_shown else privacy.mask_text(s, role="researcher")
@@ -124,6 +149,10 @@ def masked_names(obj, items_as_shown=False):
     def walk(o, key=""):
         if isinstance(o, dict):
             return {k: walk(v, k if isinstance(k, str) else "") for k, v in o.items()}
+        if key == "parts" and isinstance(o, (list, tuple)):
+            # lgxmask: a cross-report code's parts are [report, items] pairs (combos.CodeBook.record); their items get
+            # the "items" rule above, as the same items do in a one-report code (the report kept, as "report" is there)
+            return [[p[0], walk(p[1], "items")] if isinstance(p, (list, tuple)) and len(p) == 2 else walk(p, key) for p in o]
         if isinstance(o, list):
             return [walk(v, key) for v in o]
         if isinstance(o, tuple):
@@ -140,18 +169,23 @@ def day_span(entry):
     return days[0] if len(days) == 1 else f"{days[0]} to {days[-1]}"
 
 
-def acode(platform, day, sel):
-    raw = json.dumps([platform, day, sel], sort_keys=True)
-    return "LG-A-" + hashlib.sha256(raw.encode()).hexdigest()[:8].upper()
+def acode(platform=None, day=None, sel=None):
+    """A new analyst code: LG-A- and 8 random hexadecimal digits from the system's random source. Nothing of the
+    selection is in it (the maintainer, 2026-12-08, "yes go ahead fix it now"): it was a plain SHA-256 of [platform,
+    day, selection], and a selection can hold an address (a "Source host" or "Destination IP" pick, a services query's
+    ip= or hostname=), so a researcher who sees a code and its day could test a guessed address offline. A code is
+    found again only through the code book (book.get), never worked out again; codes made before keep working.
+    The arguments are kept for the callers and are not used."""
+    return "LG-A-" + secrets.token_hex(4).upper()
 
 
 def new_acode(book, platform, day, sel):
     """A code not in use yet: the same selection asked for twice gets two codes, one per finding (external review,
     2026-11-12: the second request overwrote the first code's records, and the second finding's page answered 404)."""
-    code, n = acode(platform, day, sel), 1
+    code, n = acode(), 1
     while book.get(code) and n < 1000:
         n += 1
-        code = acode(platform, day, dict(sel, request=n))
+        code = acode()
     return code
 
 
@@ -265,6 +299,38 @@ def install(app, ctx):
             parts.append(f"{n} {HELD_FIELDS[k][0 if n == 1 else 1]} (held back)")
         return " · ".join(parts) or ("Whole day, all reports" if platform == "comms" else "Whole day, all services")
 
+    def pattern_label(pat):
+        """"Organisational pattern LG-O-… (N issues ticked) · " for a code made from a pattern, else "". The LG-O code
+        is a hash of the pattern's issue names only (hostpat_detect.pattern_code): no host in it."""
+        if not isinstance(pat, dict):
+            return ""
+        from hostpat_detect import canon_code   # lgolink3d: a stored A- key is shown as LG-AB
+        code = canon_code(pat.get("code"))
+        # lgolink3d: the analysis window's codes (cross-organisation, an Abnormal row's combination) and its section
+        sec = str(pat.get("section") or "")
+        part = "" if sec in ("", "all") else " · across reports" if sec == "across" else \
+            " · one combination across reports" if sec.startswith("across:") else \
+            " · one organisation" if sec.startswith("org:") else " · one issue" if sec.startswith("item:") else ""
+        if re.fullmatch(r"LG-XO-[0-9A-F]{8}", code):
+            if not sec and pat.get("asn"):              # lgolink3c (d): the Cross window's organisation item
+                return f"Cross-organisation pattern {pat['code']} · one organisation · "
+            return f"Cross-organisation pattern {code}{part} · "
+        if re.fullmatch(r"LG-AB-[0-9A-F]{10}", code):
+            return f"Abnormal issue count {code}{part} · "          # the lead: "Name it "Abnormal issue count" everywhere"
+        if not re.fullmatch(r"LG-O-[0-9A-F]{8}", code):
+            return ""
+        n = len(pat.get("ticks") or [])
+        return f"Organisational pattern {code}" + (f" ({n} issue{'s' if n != 1 else ''} ticked)" if n else "") + part + " · "
+
+    def head_label(entry):
+        """Where a code's hosts came from, as the start of its label: a pattern (pattern_label), Abnormal issue count
+        rows ("Abnormal issue counts · ": no address, no name; the hosts follow as a count, label() below), else ""."""
+        if isinstance(entry.get("abnormal"), dict):
+            return "Abnormal issue counts · "
+        if isinstance(entry.get("pair"), dict):
+            return "Looking Glass asks: issues seen together · "
+        return pattern_label(entry.get("pattern"))
+
     def label_of(entry, labels=None):
         """The label of a code as it is served: for a code made from a selection (no from_code), worked out again from
         its selection with today's rule, so a label stored before a masking fix never shows what the rule now holds
@@ -273,7 +339,9 @@ def install(app, ctx):
         if entry.get("kind") != "a" or sel.get("from_code") or not ("query" in sel or "kind" in sel):
             return entry.get("label", "")
         try:
-            return label(entry["platform"], pairs_of(entry), ctx["labels"]() if labels is None else labels)
+            # a code made from a pattern: the pattern's code first (no host in it), then the hosts as a count
+            head = head_label(entry)
+            return head + label(entry["platform"], pairs_of(entry), ctx["labels"]() if labels is None else labels)
         except Exception:                              # noqa: BLE001 (a selection that cannot be read: masked, never raw)
             import hostmask
             return hostmask.mask(entry.get("label", "") or "")
@@ -391,7 +459,53 @@ def install(app, ctx):
         except ValueError:
             at = datetime.now(timezone.utc)
         day_iso = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).date().isoformat()
-        if platform == "comms":
+        pat = None
+        # lgolink3d: from the analysis window, the section shown ("all", "across", "item:..", "org:<asn>"); the server
+        # selects exactly that section's hosts (hostpat_table.select); checked there against its own list of shapes
+        section = b.get("section")
+        if section is not None and (not isinstance(section, str) or len(section) > 220):
+            return jsonify(error="No such section."), 400
+        sec = {} if section is None else {"section": section}
+        if b.get("pattern") is not None:
+            # from an organisational pattern (spec :150): the server picks the hosts the pattern's host table shows for
+            # these ticks and this network on its latest kept day; the page never sends an address
+            if PATTERN_HOSTS is None:
+                return jsonify(error="Organisational patterns are not installed here."), 404
+            pat, perr = PATTERN_HOSTS(b.get("pattern"), b.get("ticks") if isinstance(b.get("ticks"), list) else [],
+                                      str(b.get("asn") or ""), **sec)
+            if perr:
+                return jsonify(error=perr), 400
+            day_iso = pat["day"]
+            platform = "comms" if pat["comms"] else "services"
+        abn = None
+        if pat is None and b.get("abnormal") is not None:
+            # from Abnormal issue count rows: the server picks the addresses of the rows named by place in the latest
+            # kept day's list (with its digest); the page never sends an address
+            if ABNORMAL_HOSTS is None:
+                return jsonify(error="Organisational patterns are not installed here."), 404
+            abn, aerr = ABNORMAL_HOSTS(b.get("abnormal"), b.get("digest"))
+            if aerr:
+                return jsonify(error=aerr), 400
+            day_iso = abn["day"]
+            platform = "comms"
+        pair = None
+        if pat is None and abn is None and b.get("pair") is not None:
+            # from a listed asks row with no pattern code: the server picks the hosts its pair host table shows
+            if PAIR_HOSTS is None:
+                return jsonify(error="Organisational patterns are not installed here."), 404
+            pair, qerr = PAIR_HOSTS(b.get("pair"), str(b.get("asn") or ""), **sec)
+            if qerr:
+                return jsonify(error=qerr), 400
+            day_iso = pair["day"]
+            platform = "comms" if pair["comms"] else "services"
+        picked = pat if pat is not None else abn if abn is not None else pair
+        if picked is not None:
+            from urllib.parse import urlencode
+            if platform == "comms":
+                sel = {"kind": "filters", "value": urlencode([("src_ip", ip) for ip in picked["hosts"]])}
+            else:
+                sel = {"query": sorted(("ip", ip) for ip in picked["hosts"])}
+        elif platform == "comms":
             kind, value = str(b.get("kind") or "")[:40], str(b.get("value") or "")[:2000]
             if not kind:
                 return jsonify(error="No selection to make a code of."), 400
@@ -407,12 +521,26 @@ def install(app, ctx):
         entry = {"kind": "a", "platform": platform, "day": day_iso, "sel": sel, "code": "-"}     # "-": apply the selection
         if focus:
             entry["focus"] = focus
+        if pat is not None:
+            # which pattern, ticks and network the hosts came from (the pattern panel on the finding, the advisory's
+            # "also seen" sentence); no host in it
+            entry["pattern"] = {"code": pat["code"], "ticks": list(pat["ticks"]), "asn": pat["asn"], "day": pat["day"]}
+            if pat.get("section"):
+                entry["pattern"]["section"] = pat["section"]           # lgolink3d: which section of the window
+        if abn is not None:
+            # which rows: the day, how many addresses, the whole tab or a choice; no host in it
+            entry["abnormal"] = {"day": abn["day"], "n": abn["n"], "all": bool(abn["all"])}
+        if pair is not None:
+            # which listed row: its key, kind, network and day; no host in it
+            entry["pair"] = {"key": pair["pair"], "kind": pair["kind"], "asn": pair["asn"], "day": pair["day"]}
+            if pair.get("section"):
+                entry["pair"]["section"] = pair["section"]             # lgolink3d
         evs = records(entry)
         entry.pop("code")
         if not evs:
             return jsonify(error="This selection has no records on its day: nothing to pass on."), 400
         labels = ctx["labels"]()
-        entry["label"] = label(platform, pairs_of(entry), labels)
+        entry["label"] = head_label(entry) + label(platform, pairs_of(entry), labels)
         host = (lambda e: e.get("src_ip")) if platform == "comms" else (lambda e: e.get("ip"))
         names = collections.Counter(n for e in evs for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
         entry.update(records=len(evs), hosts=len({host(e) for e in evs if host(e)}), names=[n for n, _ in names.most_common(12)])
@@ -427,7 +555,9 @@ def install(app, ctx):
             me, role = user()
             item = ctx["findings"].create_analyst(code, "issues" if platform == "services" else "infections", entry["label"], title, text,
                                                   me, role, to, "researcher")
-        ctx["audit"].add("analyst_code", user=me, target=code, detail=f"#{item['id']} to {to} · {title[:60]} · {entry['label'][:80]}")
+        # one audit line per code made (the Architect's rule b), with the count of addresses and never an address
+        ctx["audit"].add("analyst_code", user=me, target=code,
+                         detail=f"#{item['id']} to {to} · {title[:60]} · {entry['label'][:80]} · {entry['hosts']:,} addresses")
         return jsonify(code=code, finding=f"#{item['id']}", label=entry["label"], records=entry["records"], hosts=entry["hosts"],
                        to=ctx["people_name"](to))
 
@@ -449,6 +579,11 @@ def install(app, ctx):
         if not j or not j.get("inputs"):
             return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404
         src, found = j["inputs"][0], j["inputs"][1]
+        if src.get("kind") == "p":
+            # a pattern code's search (lgsearch): the user, "isnt it already a finding"; the lead, "A pattern code already
+            # IS the researcher's finding." It goes to management for the advisory only (combo_review's /review)
+            import combos_pattern
+            return jsonify(error=combos_pattern.REFUSE_ACODE), 400
         if not found:
             return jsonify(error="The search found no device: nothing to pass on."), 400
         b = reqjson.obj()
@@ -533,28 +668,32 @@ def install(app, ctx):
         per = collections.defaultdict(lambda: {"records": 0, "hosts": set(), "reports": collections.Counter(),
                                                "combos": collections.defaultdict(lambda: {"records": 0, "hosts": collections.Counter()}),
                                                "dev": collections.defaultdict(lambda: collections.defaultdict(set))})
-        for e in evs:
-            for n in names_of(e):
-                p, r, h = per[n], rep(e), host(e)
-                items = I.record_items(section, e, I._norm(n))
-                p["records"] += 1; p["reports"][r] += 1
-                c = p["combos"][(r, items)]; c["records"] += 1
-                if h:
-                    p["hosts"].add(h); c["hosts"][h] += 1; p["dev"][h][r].update(items)
-        # across reports: the same devices in the name's other reports that day, beyond the selection (a selection is
-        # often one report): what each device carried there, as the cross-report patterns Intel gathered shows
-        mine = {n: p["hosts"] for n, p in per.items()}
-        # no device to match (a code made from a search whose kept records are gone: records() gave none): no day is
-        # read for nothing (audit 2026-11-28, r1-3)
-        for d in (each_day() if any(mine.values()) else ()):
-            for e in d.events:
-                h = host(e)
-                if not h:
-                    continue
+        # record_items masks a constituency name: the shared list built (ensure_constituency), and, for this request
+        # only, the names the code's own records carry (its days may be ones the last count did not cover)
+        I.ensure_constituency()
+        with I.with_records(evs, svc=section == "issues"):
+            for e in evs:
                 for n in names_of(e):
-                    if n in mine and h in mine[n]:
-                        per[n]["dev"][h][rep(e)].update(I.record_items(section, e, I._norm(n)))
-            d = None                                       # let go of this day before the next is read
+                    p, r, h = per[n], rep(e), host(e)
+                    items = I.record_items(section, e, I._norm(n))
+                    p["records"] += 1; p["reports"][r] += 1
+                    c = p["combos"][(r, items)]; c["records"] += 1
+                    if h:
+                        p["hosts"].add(h); c["hosts"][h] += 1; p["dev"][h][r].update(items)
+            # across reports: the same devices in the name's other reports that day, beyond the selection (a selection
+            # is often one report): what each device carried there, as the cross-report patterns Intel gathered shows
+            mine = {n: p["hosts"] for n, p in per.items()}
+            # no device to match (a code made from a search whose kept records are gone: records() gave none): no day
+            # is read for nothing (audit 2026-11-28, r1-3)
+            for d in (each_day() if any(mine.values()) else ()):
+                for e in d.events:
+                    h = host(e)
+                    if not h:
+                        continue
+                    for n in names_of(e):
+                        if n in mine and h in mine[n]:
+                            per[n]["dev"][h][rep(e)].update(I.record_items(section, e, I._norm(n)))
+                d = None                                   # let go of this day before the next is read
         out = []
         # every code stays here, small patterns too: this is a selection an analyst handed to this researcher in the
         # finding's channel, and the researcher answers with these codes (Intel gathered holds small ones back: small_codes.py)
@@ -669,9 +808,11 @@ def install(app, ctx):
         """{code: devices}: for an analyst code, how many of its devices each code the researcher can answer with stands
         for (the same figures as its page), and the code itself with all its devices. Kept ten minutes, per viewer level:
         what is worked out for a viewer who sees hosts is never served to one who does not (security review of 04696d5:
-        a beacon selection's small patterns keep no code for researchers)."""
+        a beacon selection's small patterns keep no code for researchers). Since 2026-12-10 researchers get small codes
+        and management, the external role and demo mode do not: the level is also whether the viewer gets them."""
         sees = bool(small_codes.viewer_sees_hosts())
-        return _cd.get((code, sees), lambda: _code_devices(code, sees))
+        small = bool(small_codes.viewer_gets_small_codes())
+        return _cd.get((code, sees, small), lambda: _code_devices(code, sees))
 
     def _code_devices(code, sees):
         v = view(code, sees_hosts=sees, with_chain=False)       # the counts need neither the chain nor a signed-in user
@@ -714,13 +855,16 @@ def install(app, ctx):
             return jsonify(error="Analyst codes are for researchers, management, analysts and admins."), 403
         code = (code or "").strip().upper()
         if not ACODE_RX.match(code):
-            return jsonify(error="An analyst code looks like LG-A-1A2B3C4D."), 400
+            return jsonify(error="This page is for analyst codes (LG-A). A combination code (LG-C, LG-X, LG-O, LG-XO, LG-AB) "
+                                 "opens on the Combinations page."), 400
         if not in_channel(code):                           # only the people of its finding (and admins)
             return jsonify(error=f"{code} is not an analyst code known here."), 404
         v = view(code)
         if v is None:
             return jsonify(error=f"{code} is not an analyst code known here."), 404
-        return jsonify(v if small_codes.viewer_sees_hosts() else masked_names(v))
+        # the items as Intel gathered shows them (record_items already masked a constituency name), as combos.py does:
+        # a sinkholed domain stays readable (the maintainer, 2026-12-08)
+        return jsonify(v if small_codes.viewer_sees_hosts() else masked_names(v, items_as_shown=True))
 
     @app.route("/api/analyst-codes")
     def api_acode_list():
@@ -743,7 +887,7 @@ def install(app, ctx):
                         "finding": {"number": f"#{f['id']}", "title": finding_text(f, "title"), "status": f["status"],
                                     "by": ctx["people_name"](f["user"])} if f else None})
         out.sort(key=lambda x: (x["first"], x["day"]), reverse=True)
-        return jsonify(codes=out if small_codes.viewer_sees_hosts() else masked_names(out))
+        return jsonify(codes=out if small_codes.viewer_sees_hosts() else masked_names(out, items_as_shown=True))
 
     @app.route("/api/intel/acode/<code>/issue", methods=["POST"])
     def api_acode_issue(code):
@@ -804,7 +948,7 @@ def install(app, ctx):
     def acode_page(code):
         if not reader():
             return render_template("denied.html", message="Analyst codes are for researchers, management, analysts and admins."), 403
-        return render_template("acode.html", code=(code or "").strip().upper()[:13])
+        return render_template("acode.html", code=page_code(code))
 
     class API:
         pass
@@ -841,6 +985,21 @@ def install(app, ctx):
             pass
     api.make_selection = make_selection
     api.paths = paths
+
+    def pattern_of(code):
+        """{code, ticks, asn, day} of the organisational pattern an analyst code was made from (hostpat_more.py: the
+        pattern panel on its finding), else None. No host in it."""
+        code = str(code or "").upper()
+        e = book.get(code) if ACODE_RX.match(code) else None
+        p = (e or {}).get("pattern") if (e or {}).get("kind") == "a" else None
+        # lgolink3d: LG-O, LG-XO and LG-AB codes all get the finding's pattern panel (the user via the lead, 2026-12-09:
+        # "the SAME pattern panel as LG-O findings"); any other or malformed code gets none
+        if not isinstance(p, dict):
+            return None
+        from hostpat_detect import canon_code   # lgolink3d: a stored A- key (never rewritten) is read as LG-AB
+        p = dict(p, code=canon_code(p.get("code")))
+        return p if PANEL_CODE_RX.fullmatch(p["code"]) else None
+    api.pattern_of = pattern_of
     api.describe = lambda entry: f"Analyst selection on {day_span(entry)} ({'network communications' if entry['platform'] == 'comms' else 'services'}): {label_of(entry)}"
     api.days_of = days_of
     api.allowed = lambda code: in_channel(code)            # combos.py, the Executive filter: the channel rule
@@ -858,12 +1017,17 @@ def install(app, ctx):
                 if stop is not None and stop():
                     return made
                 try:
-                    _cd.get((code, sees), lambda c=code, s=sees: _code_devices(c, s))
+                    # warmed outside a request: small_codes gives the small codes there, the analysts' and
+                    # researchers' level (code_devices' key); management's level is worked out when it asks
+                    _cd.get((code, sees, True), lambda c=code, s=sees: _code_devices(c, s))
                     made += 1
                 except Exception:                              # noqa: BLE001  (one code that fails never stops the others)
                     app.logger.exception("Analyst code %s: counts not worked out ahead", code)
         return made
     api.warm = warm
     api.code_devices = code_devices                         # tests/check_acode_warm.py
-    api.cached = lambda code, sees: _cd._fresh((code, sees)) is not None
+    # the key code_devices and warm() keep (code, sees, small): small=True is the analysts' and researchers' level that
+    # warm() works out; management's level (small=False) is its own entry, never a researcher's (suitefix2 found the
+    # 2-part key here: cached() was always False)
+    api.cached = lambda code, sees, small=True: _cd._fresh((code, sees, small)) is not None
     return api

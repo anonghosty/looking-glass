@@ -338,8 +338,8 @@ for f in sorted(set(os.listdir(jdir)) | {n[:-4] for n in os.listdir(S) if n.ends
             direct.append(f)
 ok("no page script writes to the clipboard except through LGCopy (the enrolment page aside: before sign-in)", not direct, str(direct))
 said = "Everything you view, copy or export on Looking Glass is recorded under your name."
-ok("the Overview says it, in the user's words: overview.html and the map's intro (the Overview of the roles that see the platforms)",
-   all(said in open(held(n, "templates"), encoding="utf-8").read() for n in ("overview.html", "index.html")))
+ok("the Overview says it, in the user's words: overview.html, the Overview of every role (2026-12-09: no Overview in the map page)",
+   said in open(held("overview.html", "templates"), encoding="utf-8").read())
 import auth  # noqa: E402
 ok("every role with a fixed list of addresses may record a copy",
    all("/api/copy/" in L for L in (auth.AUDIT_PATHS, auth.ADVISORY_PATHS, auth.DEFINITIONS_PATHS, auth.MANAGEMENT_PATHS)))

@@ -180,6 +180,8 @@ def install(app, ctx):
         name = re.sub(r"\s+", " ", str(b.get("name") or "")).strip()
         if len(name) > 100 or re.search(r"[<>\x00-\x1f]", name):
             return jsonify(error="The name: at most 100 characters, without < or >."), 400
+        if name.startswith("-"):                       # never read as an option where a name is passed on (n9b)
+            return jsonify(error="The name cannot start with a dash."), 400
         try:
             token, e = inv.make(role, name, me())
         except TooManyOpen:

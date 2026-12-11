@@ -31,9 +31,28 @@ from findings import role_label   # one role label for notes and findings (findi
 MAX_LEN = 2000
 MAX_CODES = 10                 # combination codes on one note (combos.py)
 CODE_RX = re.compile(r"^LG-[CXB]-[0-9A-F]{8}$")   # combinations, and decoded beacons (beacon_findings.py)
+# an organisational pattern's own code (hostpat_detect.PATTERN_CODE_RX; the Architect, lgolink2 L1: its own exact
+# pattern, CODE_RX unchanged): the whole pattern sent on as one finding from the Intel gathered window. Accepted only
+# when PATTERN_KEPT (set by hostpat_intel.install) says the pattern is in the kept days with the floor or more hosts
+# lgolink3 (the user's "yes", 2026-12-09): a cross-organisation match's own code LG-XO under the same rule (L1)
+# lgolink3c (the lead's decision): an abnormal row's own key A- (10 hex, over its full set) under the same rule: accepted
+# only when PATTERN_KEPT finds that row on a kept day
+# 2026-12-11 (the user: "Yes, build it"): a Known pattern's code LG-KP under the same rule (its row on the asks list)
+PATTERN_RX = re.compile(r"^(?:LG-(?:O|XO)-[0-9A-F]{8}|LG-(?:AB|KP)-[0-9A-F]{10})$")
+PATTERN_KEPT = None
 
 
 SECTIONS = ("infections", "issues", "services")       # services: the reports themselves (services_kb.py)
+
+
+def _pattern_kept(code):
+    """True only when the hook is set and says the pattern is kept at the floor at this moment; any error: refused."""
+    if PATTERN_KEPT is None:
+        return False
+    try:
+        return bool(PATTERN_KEPT(code))
+    except Exception:  # noqa: BLE001  (refused with the same words as an unknown code)
+        return False
 
 
 def _section(v):
@@ -122,6 +141,17 @@ class Notes:
             items = list(self.data.get(section, {}).get(self._key(name), []))
         return [self.shown(n, (name,)) for n in sorted(items, key=lambda n: n.get("at", 0), reverse=True)]
 
+    def with_code(self, code):
+        """Every note that carries this code, on any name, newest first, as the viewer may see it, each with the name
+        it is on (lgsearch: a pattern code's researchers' notes, the lead's 9)."""
+        code = str(code or "").strip().upper()
+        with self.lock:
+            self._load()
+            hits = [(n, key) for sec in SECTIONS
+                    for key, items in (self.data.get(sec) or {}).items()   # the name it is on (n["name"] is its author's)
+                    for n in items if code in (n.get("codes") or [])]
+        return [dict(self.shown(n, (nm,)), name=nm) for n, nm in sorted(hits, key=lambda t: t[0].get("at", 0), reverse=True)]
+
     def add(self, section, name, text, user, role, codes=()):
         import findings as _findings
         if not _findings.storable(section, name, text, list(codes or ())):
@@ -192,7 +222,8 @@ def install(app, ctx):
         if not name or not text:
             return jsonify(error="Write the note first."), 400
         # combination codes attached to the note: each must be one this platform knows (combos.py)
-        codes = list(dict.fromkeys(str(c).strip().upper() for c in (b.get("codes") or []) if str(c).strip()))
+        from hostpat_detect import canon_code   # lgolink3d: an old A- key is stored as its LG-AB form
+        codes = list(dict.fromkeys(canon_code(c) for c in (b.get("codes") or []) if str(c).strip()))
         if len(codes) > MAX_CODES:
             return jsonify(error=f"At most {MAX_CODES} combinations on one note."), 400
         import findings as _findings
@@ -201,6 +232,10 @@ def install(app, ctx):
             return jsonify(error=_findings.UNSTORABLE), 400
         book = getattr(notes, "codes", None)
         for c in codes:
+            if PATTERN_RX.match(c):
+                if not _pattern_kept(c):
+                    return jsonify(error=f"{c} is not a combination code known here."), 400
+                continue
             hidden = c.startswith("LG-B-") and hasattr(book, "beacon_visible") and not book.beacon_visible(c)
             if not CODE_RX.match(c) or not (book and book.resolve(c)) or hidden:
                 return jsonify(error=f"{c} is not a combination code known here."), 400

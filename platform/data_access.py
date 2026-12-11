@@ -46,7 +46,31 @@ SENSITIVE = {
     "/api/intelligence/report": ("data_viewed", "a report's records (Abused or Compromised)"),
     # the devices behind decoded beacons handed over as a finding (beacon_findings.py): their addresses for analysts
     "/api/beacon/finding/<fid>": ("data_viewed", "the devices behind decoded beacons (finding)"),
+    # organisational patterns (hostpat.py): an analyst sees abnormal issue counts and a pattern's hosts (the Architect,
+    # 2026-12-08); a researcher's answer there is counts only and is not logged (g.data_access_skip)
+    "/api/intel/patterns": ("data_viewed", "abnormal issue counts and patterns (organisational patterns)"),
+    "/api/intel/patterns/<pid>": ("data_viewed", "the hosts of a pattern (organisational patterns)"),
+    # P2: the analysts' host table of a pattern (hostpat_more.py): addresses, cities, first and last seen
+    "/api/intel/patterns/<pid>/hosts": ("data_viewed", "a pattern's host table (organisational patterns)"),
+    # the same host table for a Looking Glass asks row with no pattern code (hostpat_more.py, the pair route)
+    "/api/intel/pattern-pairs/hosts": ("data_viewed", "the hosts carrying a pair (Looking Glass asks)"),
+    # lgolink3d: an analyst's pattern in the analysis window (hostpat_table.py): the host table, and its section's
+    # report (PDF + CSV), an export every time (the one log entry of that download)
+    "/api/intel/patterns/<code>/table": ("data_viewed", "a pattern in the analysis window (organisational patterns)"),
+    "/api/intel/pattern-pairs/table": ("data_viewed", "a pair in the analysis window (Looking Glass asks)"),
+    "/api/intel/patterns/<code>/table/report": ("data_exported", "pattern report download (PDF + CSV)"),
+    "/api/intel/pattern-pairs/table/report": ("data_exported", "Looking Glass asks pair report download (PDF + CSV)"),
+    # the list behind a pattern tile of the All events window (hostpat_table.py): codes, organisations and, for the
+    # Abnormal issue counts, the addresses; its report (PDF + CSV) an export every time
+    "/api/intel/pattern-lists/<tab>": ("data_viewed", "a pattern list in the analysis window (organisational patterns)"),
+    "/api/intel/pattern-lists/<tab>/report": ("data_exported", "pattern list report download (PDF + CSV)"),
+    # lgxmask (the lead, 2026-12-10, insider deterrence): every look-up of a combination code, the page and its answer
+    "/api/combo-codes/<code>": ("data_viewed", "a combination code looked up"),
+    "/intel/<code>": ("data_viewed", "a code's page opened"),
 }
+# the look-ups above: one entry for EVERY look-up (no repeat window), a refused one too (401/403, "(refused)"), each
+# with the viewer's role in the selection
+LOOKUPS = frozenset(("/api/combo-codes/<code>", "/intel/<code>"))
 # Every request parameter says what was looked at, except these display and time options (review 2026-11-13: a list
 # of the parameters to keep missed src_ip and most services filters, so different hosts' views were one "whole
 # selection" and the repeats were dropped). A parameter added later is logged by default.
@@ -54,7 +78,15 @@ IGNORE = frozenset(("at", "demo", "from", "to", "limit", "latest", "since", "tim
 # views whose selection is sent in the request body (POST), never in the URL: logged from the body
 BODY_VIEWS = frozenset(("/api/intelligence/report",))
 # the lists the pages save as CSV files (download=1): an export, every time
-DOWNLOADS = {"/api/insight/drill": "host list download (map CSV)", "/api/svc/drill": "host list download (services CSV)"}
+DOWNLOADS = {"/api/insight/drill": "host list download (map CSV)", "/api/svc/drill": "host list download (services CSV)",
+             # P2, organisational patterns as an analyst saves them (a researcher's counts: hostpat.py "pattern_export")
+             "/api/intel/patterns": "organisational patterns download (CSV)",
+             "/api/intel/patterns/<pid>": "one organisational pattern download (CSV)",
+             "/api/intel/patterns/<pid>/hosts": "host list download (organisational pattern CSV)",
+             "/api/intel/pattern-pairs/hosts": "host list download (Looking Glass asks pair CSV)",
+             "/api/intel/patterns/<code>/table": "host list download (pattern in the analysis window, CSV)",
+             "/api/intel/pattern-pairs/table": "host list download (Looking Glass asks pair in the analysis window, CSV)",
+             "/api/intel/pattern-lists/<tab>": "pattern list download (analysis window, CSV)"}
 SHOWN_MAX = 60         # each value is cut to this BEFORE the address finder reads it (a long value costs nothing)
 _TAIL = re.compile(r"[0-9A-Fa-f:.]+$")
 
@@ -141,8 +173,9 @@ def enabled():
 
 
 class DataAccessLog:
-    def __init__(self, audit_add, user_of, host_ref):
+    def __init__(self, audit_add, user_of, host_ref, role_of=None):
         self.add, self.user_of, self.host_ref = audit_add, user_of, host_ref
+        self.role_of = role_of or (lambda: "")
         # (person, path, selection) -> when last logged, oldest first: forgetting the old ones costs only them
         self.seen, self.lock = collections.OrderedDict(), threading.Lock()
 
@@ -167,9 +200,12 @@ class DataAccessLog:
         return (_cut(sel, 400) if sel else "") or "the whole selection"
 
     def record(self, path, args, status):
-        if status != 200 or path not in SENSITIVE:
+        lookup = path in LOOKUPS
+        if path not in SENSITIVE or (status != 200 and not (lookup and status in (401, 403))):
             return False
         event, what = SENSITIVE[path]
+        if lookup and status != 200:
+            what = f"{what} (refused)"
         if args.get("download") == "1" and path in DOWNLOADS:
             # the drill-down list saved as a CSV in the browser: the page fetches it for the file, so the download is
             # logged as an export (review 2026-11-13: a list that fitted on screen was saved with no request at all)
@@ -182,12 +218,15 @@ class DataAccessLog:
         if not user or user.startswith("lg-selftest"):
             return False
         sel = self.selection(args)
+        if lookup:
+            sel = f"{sel}, role={_cut(str(self.role_of() or 'unknown'), 30)}"
         key = (user, path, sel)
         now = time.time()
         with self.lock:
             # every download is its own audit line: each copy of host data leaving the platform counts, even the same
-            # list twice (review 2026-11-13); only VIEWS are written once per person and selection per window
-            if event != "data_exported":
+            # list twice (review 2026-11-13); only VIEWS are written once per person and selection per window, and a
+            # code look-up (LOOKUPS) every time
+            if event != "data_exported" and not lookup:
                 # a download is never looked up here, so it leaves no key (audit 2026-11-27: each one was stored)
                 if now - self.seen.get(key, 0) < REPEAT_WINDOW:
                     return False
@@ -206,12 +245,15 @@ class DataAccessLog:
 
 def register(app, audit_add, user_of, host_ref):
     """Log host-level data views after each request (Flask after_request); returns the logger."""
-    log = DataAccessLog(audit_add, user_of, host_ref)
-    from flask import request
+    from flask import g, request
+    log = DataAccessLog(audit_add, user_of, host_ref, role_of=lambda: (getattr(g, "user", None) or {}).get("role") or "")
 
     @app.after_request
     def _data_access(resp):
         try:
+            if getattr(g, "data_access_skip", False):
+                # a route that answered this person without host-level data (a researcher's counts, hostpat.py)
+                return resp
             if request.method == "POST" and request.path in BODY_VIEWS:
                 # a view sent in the request body, so its addresses and searches stay out of URLs and the access log
                 # (2026-11-14): logged from the body, the same way

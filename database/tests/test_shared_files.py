@@ -217,6 +217,26 @@ try:
     ok("…and so is a value that only starts like a place's name", "near.py" in found, sorted(found))
     for f in ("mover.py", "real.py", "near.py"):
         (p / f).unlink()
+    # documentation placeholders (2026-12-08: docs/MAIL_SETUP.md was reported for "<...>" values): not a finding; a
+    # real-looking value on the same line still is. Names and values built here, so this file itself does not look like one.
+    pw, cs = "IMAP_" + "PASS" + "WORD", "MS_CLIENT_" + "SEC" + "RET"
+    (p / "guide.md").write_text(f"{pw}=<your app password>\n{cs}=<the client secret value>\n  {pw}: '<app-password>'\n"
+                                f"{cs}=\n{pw}:** see below\n")
+    real = "Zq7" + "x9LmP2vRt4KwYb8N"                     # 19 characters, no angle brackets
+    (p / "guide_real.md").write_text(f"{pw}=<your app password>\n{cs}={real}\n")
+    (p / "guide_half.md").write_text(f"{pw}=<{real}\n")      # an opening bracket only: not a placeholder
+    (p / "guide_after.md").write_text(f"{pw}=<placeholder> {real}\n")   # something after the placeholder
+    (p / "guide_comment.md").write_text(f"{pw}=<your-app-password>  # {real}\n")   # a value in a comment after it
+    (p / "guide_token.md").write_text(f"{pw}=<{real}>\n")   # a token-shaped value inside the brackets
+    found = {f["path"] for f in SG.check(p)["findings"]}
+    ok("documentation placeholders (<...>, quoted; markdown ** prose) are not a finding", "guide.md" not in found, sorted(found))
+    ok("…a placeholder with a comment after it still is (a comment may hold a value)", "guide_comment.md" in found, sorted(found))
+    ok("…and a token-shaped value inside <> (16+ characters, letters and digits) still is", "guide_token.md" in found, sorted(found))
+    ok("…a real-looking value (16+ characters, no angle brackets) beside them still is", "guide_real.md" in found, sorted(found))
+    ok("…so is a value that only opens a bracket", "guide_half.md" in found, sorted(found))
+    ok("…and a value after a placeholder on the same line", "guide_after.md" in found, sorted(found))
+    for f in ("guide.md", "guide_real.md", "guide_half.md", "guide_after.md", "guide_comment.md", "guide_token.md"):
+        (p / f).unlink()
     # every code file of the pipeline (.py, .sh) passes the content rule on its own (no list needed): the made-up secrets
     # of the tests are built at run time, and code that names the places of secrets is not counted
     flagged = []

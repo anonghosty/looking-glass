@@ -237,6 +237,12 @@ ALLOW = [
     ("check_unit_home_allowlist.py", '127.0.0.1:5000', "a unit file rendered as text"),
     ("check_unit_pipeline_secrets.py", '"127.0.0.1:5000"', "a unit file rendered as text"),
     ("check_unit_sandbox.py", '"127.0.0.1:5000"', "a unit file rendered as text"),
+    # suitefix 2026-12-10: two more unit files rendered as text, never asked (service_unit.render in-process; the
+    # render command with --out into the check's scratch folder)
+    ("check_code_integrity.py", 'SU.render(open(SU.TEMPLATE, encoding="utf-8").read(), getpass.getuser(), base, "127.0.0.1:5001", pdir="")',
+     "a unit file rendered as text (service_unit.render), only its live_edits line is read"),
+    ("check_install_timers.py", '"render", "--user", ME, "--project", p, "--bind", "127.0.0.1:5000",',
+     "a unit file rendered as text into the check's scratch folder (service_unit.py render --out)"),
     ("check_cov_security.py", 'localhost:5000', "a Host header sent to the in-process app"),
     ("check_cov_security.py", '[::1]:5000', "a Host header sent to the in-process app"),
     ("check_dbsc.py", '_local_host("localhost:5000")', "a host name judged as text"),
@@ -267,21 +273,71 @@ ALLOW = [
     ("db_target.py", "", "the rule itself (LIVE_PORTS)"),
     ("check_no_default_db.py", "", "this check"),
 ]
-found, unlisted = [], []
-for sub in ("platform/tests", "database/tests"):
-    for dp, dn, fn in os.walk(os.path.join(ROOT, sub)):
-        dn[:] = [d for d in dn if d != "__pycache__"]
-        for n in sorted(fn):
-            if not n.endswith((".py", ".sh", ".js")):
-                continue
-            for i, ln in enumerate(open(os.path.join(dp, n), encoding="utf-8", errors="replace"), 1):
-                if re.search(r"\b(27017|5000|5001)\b", ln) and RX.search(ln):
-                    found.append((n, i, ln.strip()))
-                    if not any(n == f and piece in ln for f, piece, _why in ALLOW):
-                        unlisted.append(f"{sub}/{n}:{i}: {ln.strip()[:140]}")
+def test_dirs(plat):
+    """The test folders to scan, in BOTH layouts (suitefix 2026-12-10: the scan named ROOT/platform/tests, the release
+    layout only, so on the maintainer's tree it found 0 files): this platform's own tests/ always; the pipeline's
+    tests/ beside it in a release (../database/tests), and in the maintainer's tree the pipeline named by PIPELINE_DIR
+    when it is set and has tests/."""
+    out = [("platform/tests", os.path.join(plat, "tests"))]
+    beside = os.path.join(os.path.dirname(plat), "database", "tests")
+    pipe = os.environ.get("PIPELINE_DIR") or ""
+    if os.path.isdir(beside):
+        out.append(("database/tests", beside))
+    elif pipe and os.path.isdir(os.path.join(pipe, "tests")):
+        out.append(("pipeline tests", os.path.join(pipe, "tests")))
+    return out
+
+
+def scan(dirs):
+    """(files scanned, mentions found, mentions not on the allow-list) in these folders."""
+    files, found, unlisted = 0, [], []
+    for label, top in dirs:
+        for dp, dn, fn in os.walk(top):
+            dn[:] = [d for d in dn if d != "__pycache__"]
+            for n in sorted(fn):
+                if not n.endswith((".py", ".sh", ".js")):
+                    continue
+                files += 1
+                for i, ln in enumerate(open(os.path.join(dp, n), encoding="utf-8", errors="replace"), 1):
+                    if re.search(r"\b(27017|5000|5001)\b", ln) and RX.search(ln):
+                        found.append((n, i, ln.strip()))
+                        if not any(n == f and piece in ln for f, piece, _why in ALLOW):
+                            unlisted.append(f"{label}/{os.path.relpath(os.path.join(dp, n), top)}:{i}: {ln.strip()[:140]}")
+    return files, found, unlisted
+
+
+DIRS = test_dirs(PLAT)
+nfiles, found, unlisted = scan(DIRS)
+print(f"  scanned {nfiles} files in: {', '.join(lb for lb, _ in DIRS)}")
 ok("no 27017, 5000 or 5001 fallback in any test file (every mention is on the allow-list, with its reason)",
    not unlisted, unlisted[:25])
 ok("...the scan finds what it is for (it sees the allowed mentions)", len(found) >= 10, len(found))
+ok("...this platform's own tests/ is scanned and is not empty (never 0 files, in either layout)",
+   os.path.isdir(os.path.join(PLAT, "tests")) and nfiles >= 50, nfiles)
+# both layouts, made up: a planted default-database line is caught in each, and the folders are found (never 0)
+PLANT = 'MONGO_PORT = int(os.environ.get("MONGO_PORT", 27017))\n'
+with tempfile.TemporaryDirectory() as td:
+    rel = os.path.join(td, "release", "looking-glass")           # the release package: platform/ and database/ side by side
+    mnt = os.path.join(td, "maintainer", "platform-tree")            # the maintainer's tree: the platform folder alone
+    for d in (os.path.join(rel, "platform", "tests"), os.path.join(rel, "database", "tests"), os.path.join(mnt, "tests")):
+        os.makedirs(d)
+        with open(os.path.join(d, "check_clean.py"), "w", encoding="utf-8") as fh:
+            fh.write("x = 1\n")
+    for layout, plat, where in (("release, platform/tests", os.path.join(rel, "platform"), os.path.join(rel, "platform", "tests")),
+                                ("release, database/tests", os.path.join(rel, "platform"), os.path.join(rel, "database", "tests")),
+                                ("maintainer tree, tests/", mnt, os.path.join(mnt, "tests"))):
+        planted = os.path.join(where, "check_planted_default.py")
+        with open(planted, "w", encoding="utf-8") as fh:
+            fh.write(PLANT)
+        keep = os.environ.pop("PIPELINE_DIR", None)
+        try:
+            nf, _fd, un = scan(test_dirs(plat))
+        finally:
+            if keep is not None:
+                os.environ["PIPELINE_DIR"] = keep
+        os.remove(planted)
+        ok(f"planted: a 27017 fallback in the {layout} is caught (and the folders are found)",
+           nf >= 2 and any("check_planted_default.py" in u for u in un), (nf, un))
 
 print("\n4. The rule for a live port: one place, the words, the switches")
 if DT is None:

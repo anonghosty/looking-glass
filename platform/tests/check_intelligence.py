@@ -98,6 +98,10 @@ class Settings:
 
 audited, demo = [], [False]
 app = Flask(__name__, template_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templates"))
+# the refusal page draws the sign-in look, whose styles and scripts are in the page since 2026-12-08 (signin_assets.py),
+# as the service installs it (features.py); tests/check_nav_menus.py does the same
+import signin_assets  # noqa: E402
+signin_assets.install(app, {"base_dir": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))})
 api = I.install(app, {"db": FakeDB(DB), "report_map": type("M", (), {"get": lambda self: MAP})(), "settings": Settings(),
                       "has_perm": lambda p: p in g.user["perms"], "is_demo": lambda: demo[0],
                       "audit": type("A", (), {"add": lambda self, ev, **k: audited.append((ev, k))})(),
@@ -152,6 +156,8 @@ ok("a researcher gets no totals either", call("/api/intelligence/totals", RS)[0]
 import auth as _auth  # noqa: E402
 # the sign-in path gate lets the management role through to it (sweep 2026-11-14: the route allowed management, but
 # the gate refused it before, so the Executive portal never showed the totals)
+ok("the Executive's late-report notices pass the management gate, exactly (2026-12-11)",
+   "/api/day/updates" in _auth.MANAGEMENT_PATHS and not any(p.startswith("/api/day/") for p in _auth.MANAGEMENT_PATHS if p != "/api/day/updates"))
 ok("…and the management role's path gate lets it through", "/api/intelligence/totals".startswith(_auth.MANAGEMENT_PATHS)
    and not "/api/intelligence/report".startswith(_auth.MANAGEMENT_PATHS) and not "/api/intelligence?x".startswith(_auth.MANAGEMENT_PATHS))
 ok("an administrator opens it too", call("/api/intelligence", AN | {"settings", "users"}, role="admin")[0] == 200)

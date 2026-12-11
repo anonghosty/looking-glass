@@ -74,6 +74,18 @@ def acted_role(item, step=None):
     return ""
 
 
+_PATTERN_KIND_RX = re.compile(r"^(?:LG-(O|XO)-[0-9A-F]{8}|(?:LG-(AB|KP)|(A))-[0-9A-F]{10})$")   # LG-AB- (old: A-), LG-KP
+
+
+def _pattern_kind(code):
+    """The kind of a pattern code as people read it, "" for any other code (combos_pattern.KINDS' words)."""
+    m = _PATTERN_KIND_RX.match(str(code or "").upper())
+    if not m:
+        return ""
+    return {"O": "Organisational pattern", "XO": "Cross-organisation pattern", "AB": "Abnormal issue count",
+            "A": "Abnormal issue count", "KP": "Known pattern"}[m.group(1) or m.group(2) or m.group(3)]
+
+
 def role_label(role, acted=""):
     """"Researcher/TI", or for an administrator doing a role's work "Administrator acting as Researcher/TI" (a role's own name;
     the other roles keep their key there, as before)."""
@@ -102,8 +114,8 @@ class RecipientGone(Exception):
 HANDOVER_LOCK = threading.RLock()
 PEACE_REPLY = "The requester is in Peace of mind (stepped out of the work): send it to another manager."
 PEACE_WRITE = "That administrator is in Peace of mind (stepped out of the work): nothing was sent. Choose someone else."
-KEY_DAMAGED = ("The people codes cannot be read just now (data/person_code.key is damaged): nothing was sent. An "
-               "administrator replaces that file on the server (the administrators' bell says how), then try again.")
+KEY_DAMAGED = ("The people codes cannot be read just now: nothing was sent. An administrator has been told (the "
+               "administrators' bell says how to mend it); try again later.")
 
 
 def handover(store):
@@ -919,6 +931,11 @@ class Findings:
                              **who(h["user"], h["role"], h)} for h in x["history"]],
                 "updated": day(x["history"][-1]["at"]),
                 "display_name": self.title_of(name) if x.get("section") == "services" else name,
+                # a review sent from a pattern code's search (lgsearch): the card names the pattern's kind (the lead's 11)
+                # (a case of several organisations carries the code first in its codes, create_case; its sub-findings
+                # are drawn inside it)
+                "pattern_kind": _pattern_kind((x.get("review") or {}).get("source")
+                                              or ((x.get("codes") or [""])[0] if x.get("kind") == "case" else "")),
                 # the review without "sent" (the devices' addresses, kept for the analyst's report only: never on this page)
                 "review": ({k: v for k, v in x["review"].items() if k not in ("by", "sent", "sent_infections", "sent_issues")}
                            | {"by": self.people.name(x["review"]["by"]) if x["review"].get("by") else ""})

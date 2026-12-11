@@ -11,7 +11,8 @@
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const MAX = +document.body.dataset.maxDays || 31;
-  const CODE_RX = /^LG-[CXA]-[0-9A-F]{8}$/;
+  // combinations, analyst codes, and the patterns' own codes (lgsearch: LG-O, LG-XO, A-), each found exactly
+  const CODE_RX = /^(?:LG-(?:[CXA]|O|XO)-[0-9A-F]{8}|(?:LG-AB-|A-|LG-KP-)[0-9A-F]{10})$/;   // LG-KP: a Known pattern (2026-12-11)
   // opened from a finding: its devices reported again in the latest report are marked in the lists (finding_watch.py)
   const FINDING = (new URLSearchParams(location.search).get("finding") || "").match(/^\d{1,9}$/)?.[0] || "";
   let againP = null;
@@ -28,7 +29,7 @@
     clearTimeout(timer); job = null; done();
     code = code.trim().toUpperCase(); $("cbCode").value = code;
     $("cbEntry").hidden = true; $("cbStep2Box").hidden = true; $("cbStep3Box").hidden = true; entry = null;
-    if (!CODE_RX.test(code)) { say($("cbCodeMsg"), "A code looks like LG-C-1A2B3C4D (one report), LG-X-1A2B3C4D (across reports) or LG-A-1A2B3C4D (an analyst's selection).", "bad"); return; }
+    if (!CODE_RX.test(code)) { say($("cbCodeMsg"), "A code looks like LG-C-1A2B3C4D (one report), LG-X-1A2B3C4D (across reports), LG-A-1A2B3C4D (an analyst's selection), or a pattern's: LG-O-1A2B3C4D (organisational), LG-XO-1A2B3C4D (cross-organisation), LG-AB-1A2B3C4D5E (abnormal issue count) or LG-KP-1A2B3C4D5E (known pattern).", "bad"); return; }
     say($("cbCodeMsg"), `Looking up ${code}…`); $("cbCodeMsg").classList.add("lg-loading");     // the searching logo meanwhile
     let r, d;
     try {
@@ -53,7 +54,8 @@
     // the report day first (2026-11-17: the same devices the researcher counted); an analyst code: its own day
     document.querySelector(`input[name="cbWhere"][value="${isA ? "memory" : "report"}"]`).checked = true; $("cbDates").hidden = true;
     const rep = d.memory_days?.length ? d.memory_days[d.memory_days.length - 1] : "";
-    $("cbRepDay").textContent = rep ? `${d.report_day || rep}: exactly the devices the researcher counted; each says whether it carried the same combination on the other days in memory, or what changed`
+    const word = d.kind === "p" ? "pattern" : "combination";
+    $("cbRepDay").textContent = rep ? `${d.report_day || rep}: exactly the devices ${d.kind === "p" ? "carrying this pattern that day" : "the researcher counted"}; each says whether it carried the same ${word} on the other days in memory, or what changed`
       : "no day in memory yet";
     document.querySelector('input[name="cbWhere"][value="memory"]').nextElementSibling.querySelector("b").textContent = isA ? `The selection on ${d.day}` : "The days in memory";
     $("cbMemDays").textContent = isA ? "exactly the records the analysis window showed, read again from that day"
@@ -79,6 +81,7 @@
       if (facts.length) box.append(el("p", "cb-hint", facts.join(" · ")));
       return;
     }
+    if (d.kind === "p") return drawPattern(d, box);    // a pattern's own code (lgsearch)
     const h = el("div", "cb-entry-h");
     h.append(el("code", "cb-code", d.code), el("span", `cb-kind ${d.kind}`, d.kind === "x" ? "Across reports" : "One report"),
       el("span", "cb-sec", d.section === "issues" ? "Publicly accessible services · issue" : "Network communications · infection / category"));
@@ -90,24 +93,47 @@
       : "the record carries these indicators and no other C2 domain, DNS lookup, TLS name, user agent or tag.")
       + (d.kind === "x" ? " Across reports: the device carried, in each of these reports, exactly what is listed." : "")
       + (d.first ? ` First shown to a researcher on ${d.first}.` : "")));
-    if (d.notes?.length) {
-      // the first 6, then how many more and a button for every one (2026-11-26: the rest went unsaid)
-      const n = el("div", "cb-notes"); n.append(el("h3", null, `Researchers' notes on ${d.name} (${fmt(d.notes.length)})`));
-      const note = (x) => {
-        const li = el("div", `cb-note${x.codes?.some((c) => c.code === d.code) ? " this" : ""}`);
-        li.append(el("b", null, `${x.role}: ${x.by}${x.date ? ` (${x.date})` : ""}`), el("p", null, x.text));
-        if (x.codes?.some((c) => c.code === d.code)) li.append(el("span", "cb-tag", "points at this combination"));
-        return li;
-      };
-      for (const x of d.notes.slice(0, 6)) n.append(note(x));
-      if (d.notes.length > 6) {
-        const more = el("button", "lg-btn ghost", `Show the other ${fmt(d.notes.length - 6)} note${d.notes.length - 6 === 1 ? "" : "s"}`); more.type = "button";
-        const hint = el("p", "cb-hint", `The first 6 of ${fmt(d.notes.length)} notes are shown.`);
-        more.addEventListener("click", () => { for (const x of d.notes.slice(6)) hint.before(note(x)); hint.remove(); more.remove(); });
-        n.append(hint, more);
-      }
-      box.append(n);
+    if (d.notes?.length) box.append(notesBox(d, `Researchers' notes on ${d.name} (${fmt(d.notes.length)})`, "points at this combination"));
+  }
+  function notesBox(d, title, tag) {
+    // the first 6, then how many more and a button for every one (2026-11-26: the rest went unsaid)
+    const n = el("div", "cb-notes"); n.append(el("h3", null, title));
+    const note = (x) => {
+      const li = el("div", `cb-note${x.codes?.some((c) => c.code === d.code) ? " this" : ""}`);
+      li.append(el("b", null, `${x.role}: ${x.by}${x.date ? ` (${x.date})` : ""}${x.name && d.kind === "p" ? ` · on ${x.name}` : ""}`), el("p", null, x.text));
+      if (x.codes?.some((c) => c.code === d.code)) li.append(el("span", "cb-tag", tag));
+      return li;
+    };
+    for (const x of d.notes.slice(0, 6)) n.append(note(x));
+    if (d.notes.length > 6) {
+      const more = el("button", "lg-btn ghost", `Show the other ${fmt(d.notes.length - 6)} note${d.notes.length - 6 === 1 ? "" : "s"}`); more.type = "button";
+      const hint = el("p", "cb-hint", `The first 6 of ${fmt(d.notes.length)} notes are shown.`);
+      more.addEventListener("click", () => { for (const x of d.notes.slice(6)) hint.before(note(x)); hint.remove(); more.remove(); });
+      n.append(hint, more);
     }
+    return n;
+  }
+  // a pattern's own code (lgsearch): its kind, its exact set by group, the organisations it is for, the kept day listing it
+  function drawPattern(d, box) {
+    const h = el("div", "cb-entry-h");
+    // a Known pattern (LG-KP) is named as one, with its own rule (the user, 2026-12-11: it read "organisational")
+    const kp = d.pattern_kind === "KP";
+    h.append(el("code", "cb-code", d.code), el("span", "cb-kind p", d.kind_label),
+      el("span", "cb-sec", "Both platforms · " + (kp ? "known pattern" : d.pattern_kind === "A" ? "abnormal issue count" : d.pattern_kind === "LG-XO" ? "cross-organisation" : "organisational")));
+    box.append(h, el("div", "cb-name", d.text));
+    for (const [g, names] of [["Infections", d.groups?.infections], ["Services issues", d.groups?.issues], ["CVEs", d.groups?.cves]]) {
+      if (!names?.length) continue;
+      const p = el("div", "cb-part"); p.append(el("span", "cb-rep", g), chips(names)); box.append(p);
+    }
+    if (d.organisations?.length) {
+      const p = el("div", "cb-part"); p.append(el("span", "cb-rep", d.organisations.length === 1 ? "Organisation" : "Organisations"),
+        chips(d.organisations.map((o) => (o.name ? `${o.name} (AS${o.asn})` : `AS${o.asn}`)))); box.append(p);
+    }
+    box.append(el("p", "cb-hint", (kp ? "On each day searched, the device carries EVERY item of this set (it may carry others too), in any network."
+      : "Exactly: on each day searched, the device's whole set of infections, services issues and CVEs EQUALS this set, no item more and none less"
+      + (d.pattern_kind === "A" ? ", on an address with an abnormal issue count that day." : (d.organisations || []).length === 1 ? ", in this organisation." : ", in one of these organisations."))
+      + (d.row_day ? (kp ? ` Listed among the Known patterns for ${d.row_day}.` : ` Listed on Unusual activity for ${d.row_day}.`) : "")));
+    if (d.notes?.length) box.append(notesBox(d, `Researchers' notes carrying ${d.code} (${fmt(d.notes.length)})`, "carries this code"));
   }
 
   // ---------------- where to look
@@ -199,6 +225,11 @@
       } finally { sel.disabled = false; note.classList.remove("lg-loading"); note.querySelector(".lg-logo-wrap")?.remove(); }
     });
   }
+  // the analysis across every category arrived (combos-enrich.js): the whole search's figures again, with its count
+  document.addEventListener("lg:enriched", () => {
+    const sel = $("cbFilter")?.querySelector("select");
+    if (full && (!sel || !sel.value)) figures(full);
+  });
   function show(d) {
     const s = d.summary || {};
     full = s;
@@ -216,10 +247,17 @@
   function figures(s) {
     const tiles = $("cbTiles"); tiles.replaceChildren();
     const known = (s.regions || []).filter((r) => r.value !== "Unknown region");
-    for (const [v, l, sub] of [[s.devices, "devices", "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
+    for (const [v, l, sub] of [[s.devices, "devices", entry?.code?.startsWith("LG-KP-") ? "carry every item of it" : "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
       [s.repeat, "repeating it", s.devices ? `${window.LGShare.of(s.repeat || 0, s.devices)} of the devices, on more than one day` : ""],
       [s.same_day || 0, "several records, one day", "more ports or reports, the same day: not a repeat"],
-      [(s.across || {}).multi, "also in other reports", "see Across reports"], [s.networks, "networks", ""], [known.length, "regions", `${fmt(s.cities)} cities`],
+      // a pattern code's search has no one name to follow across its reports: the figure comes from the analysis across
+      // every category (its devices in two or more services reports), never a 0 that reads as "none" (2026-12-11)
+      ...(entry?.kind === "p"
+        ? [s !== full ? ["–", "also in other reports", "see Across every category (the whole search)"]
+          : !s.devices ? [0, "also in other reports", ""]
+          : [s.enrich ? s.enrich.multi_hosts || 0 : "…", "also in other reports", s.enrich ? "see Across every category" : "being worked out below"]]
+        : [[(s.across || {}).multi, "also in other reports", "see Across reports"]]),
+      [s.networks, "networks", ""], [known.length, "regions", `${fmt(s.cities)} cities`],
       [s.peak_hour == null ? "–" : `${String(s.peak_hour).padStart(2, "0")}:00`, "peak hour (UTC)", ""]]) {
       const t = el("div", "cb-tile"); t.append(el("b", null, typeof v === "number" ? fmt(v) : v ?? "–"), el("span", null, l));
       if (sub) t.append(el("small", null, sub)); tiles.append(t);
@@ -248,7 +286,7 @@
       days.append(ul);
       if (x.patterns_total > x.patterns.length) days.append(el("p", "cb-hint", `The ${x.patterns.length} most frequent of ${fmt(x.patterns_total)} patterns; the devices CSV gives each device's pattern code.`));
     } else if (s.devices && entry?.kind === "r") days.append(el("p", "cb-hint", "Across reports: none of these devices was seen in another report of this name in this period."));
-    if (!s.devices) days.append(el("p", "cb-hint", "No device carried exactly this combination in this period. Try the stored history over a longer range."));
+    if (!s.devices) days.append(el("p", "cb-hint", `No device carried exactly this ${entry?.kind === "p" ? "pattern" : "combination"} in this period. Try the stored history over a longer range.`));
   }
   function afterShow(s) {
     // the report for one network provider (to attach to the advisory sent to that operator), or for all of them
@@ -504,7 +542,7 @@
   $("cbAcQ").addEventListener("keydown", (e) => {
     const items = [...$("cbAcList").querySelectorAll(".cb-ac-item")];
     if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[0].focus(); }
-    if (e.key === "Escape") { $("cbAcList").hidden = true; }
+    if (e.key === "Escape" && !$("cbAcList").hidden) { e.preventDefault(); $("cbAcList").hidden = true; }
   });
   $("cbAcList").addEventListener("keydown", (e) => {
     const items = [...$("cbAcList").querySelectorAll(".cb-ac-item")], i = items.indexOf(document.activeElement);
@@ -512,6 +550,9 @@
     if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? items[i - 1] : $("cbAcQ")).focus(); }
   });
   (window.LGLoader?.wait || ((p) => p))(loadAcodes(), "Opening the combination search");   // the picker is in before the page shows
+  // lgsearch: an LG-AB code is 16 characters (LG-AB- and 10 hex). Page scripts are served at once and the template only
+  // after the restart, whose box allowed 13: widened here too (guarded: a missing box never stops the page)
+  { const ci = $("cbCode"); if (ci && ci.maxLength > 0 && ci.maxLength < 16) ci.maxLength = 16; }
   $("cbCodeForm").addEventListener("submit", (e) => { e.preventDefault(); look($("cbCode").value); });
   $("cbSearch").addEventListener("click", () => { autoDownload = false; start(); });   // a search the analyst starts never downloads on its own
   $("cbStop").addEventListener("click", async () => {

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+[Unit]
+Description=Looking Glass organisational patterns: read the report days, find patterns, abnormal issue counts and asks (hostpat_worker.py)
+After=network-online.target
+Wants=network-online.target
+
+# Template: deploy/service_unit.py render-unit (run by deploy/hostpat_timer.sh) fills in @USER@, @PROJECT@,
+# the pipeline's lines and the extra paths. Started once a day by its timer; a run that
+# is still busy makes the next one wait (systemd does not start a oneshot service twice).
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@PROJECT@
+# compiled Python: kept in this unit's own folder on /run (a tmpfs), made empty at every start and removed at
+# every stop; Python never reads a compiled file beside the code (deploy/stale_files.py COMPILED_WHY). The
+# commands run with -I (which ignores the environment) are given the same folder with -X pycache_prefix.
+RuntimeDirectory=%N-pycache
+RuntimeDirectoryMode=0700
+Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache
+# the start check and every tool print file names in one known encoding, whatever the system's locale
+Environment=LANG=C.UTF-8
+# the web service's start check: any symbolic link or second name of a code file in the platform's folder, and this
+# run is skipped with one line in the journal (deploy/verify_install.py --links-only, exit 4)
+ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform
+# its own sandbox checked from inside, before each run (sandbox_selfcheck.py: data/sandbox_selfcheck.json and the
+# administrators' bell; "-": the run goes on whatever it finds, at most a few seconds)
+ExecStartPre=-@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/sandbox_selfcheck.py run --kind hostpat
+ExecStart=@PROJECT@/.venv/bin/python @PROJECT@/hostpat_worker.py
+TimeoutStartSec=3h
+UMask=0077
+# the same sandbox as the web service: the code read-only, data/ the one place it writes, nothing there run
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# the home folders: an empty read-only folder in their place; only the platform's folder is bound back in (read-only,
+# data/ writable), the pipeline's shared/ (the pipeline's lines below) and the certificate files .env names (the extra lines just below)
+ProtectHome=tmpfs
+BindReadOnlyPaths=@PROJECT@
+BindPaths=@PROJECT@/data
+@HOME_NEEDS@
+ReadOnlyPaths=@PROJECT@
+ReadWritePaths=@PROJECT@/data
+NoExecPaths=@PROJECT@/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+# sockets: MongoDB and DNS (netlink for the C library's name lookups); it sends nothing anywhere
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictRealtime=true
+ProtectClock=true
+ProtectKernelLogs=true
+ProtectHostname=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
+# the database pipeline's folder: nothing of it but shared/ (deploy/service_unit.py, as for the web service)
+@PIPELINE_SECRETS@

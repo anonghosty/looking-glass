@@ -56,7 +56,7 @@
     const c = e.target.closest(".ax-f"); if (!c || !main.contains(c)) return;
     focus = focus === c.dataset.v ? null : c.dataset.v; applyFocus();
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && focus) { focus = null; applyFocus(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && focus) { e.preventDefault(); focus = null; applyFocus(); } });
 
   function pick(cb, c, text) {
     cb.addEventListener("change", () => { if (cb.checked) picked.set(c, text); else picked.delete(c); drawPicked(); });
@@ -73,7 +73,7 @@
     const li = el("li");
     if (!codeText) {                // fewer than 5 devices: shown without a lasting code (small_codes.py); nothing to tick
       const held = el("span", "ax-tick ax-held", "No code");
-      held.title = "Fewer than 5 devices carry this pattern: it has no lasting code. The analyst can drill into those devices.";
+      held.title = "Fewer than 5 devices carry this pattern: no lasting code for this role. The analyst can drill into those devices.";
       li.append(held, what, el("span", "ax-fig", fig)); return li;
     }
     const lab = el("label", "ax-tick"), cb = el("input"); cb.type = "checkbox";

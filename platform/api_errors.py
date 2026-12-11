@@ -60,5 +60,6 @@ def install(app):
     return {"words": WORDS}
 
 
-KEY_DAMAGED = ("The people codes cannot be read just now (data/person_code.key is damaged), so this could not be done. "
-               "An administrator replaces that file on the server (the administrators' bell says how), then try again.")
+# shown to the person in the browser: no file name (the administrators' bell names the file and how to mend it)
+KEY_DAMAGED = ("The people codes cannot be read just now, so this could not be done. An administrator has been told "
+               "(the administrators' bell says how to mend it); try again later.")

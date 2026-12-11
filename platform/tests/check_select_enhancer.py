@@ -49,7 +49,13 @@ def page_sources(name, seen=None):
 
 
 def scripts_of(srcs):
-    return {m for s in srcs for m in re.findall(r"""filename=['"]js/([\w.-]+\.js)['"]""", s)}
+    """js/<name>.js files a page loads: by url_for(filename=...), or inline on the sign-in pages through
+    signin_js("lg-select", ...) (signin_assets.py: static/js/<name>.js written into a <script nonce>)."""
+    out = {m for s in srcs for m in re.findall(r"""filename=['"]js/([\w.-]+\.js)['"]""", s)}
+    for s in srcs:
+        for args in re.findall(r"""signin_js\(([^)]*)\)""", s):
+            out |= {n + ".js" for n in re.findall(r"""['"]([\w.-]+)['"]""", args)}
+    return out
 
 
 print("Every page that asks for the Looking Glass drop-downs loads lg-select.js")

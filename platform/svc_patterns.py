@@ -28,6 +28,46 @@ from report_map import sibling
 import filesig  # noqa: E402
 
 MIN_HOSTS = 5
+
+# ---- "Across reports" (lgolink3d). The user: "5 host rule for across reports should also be lifted its across reports"
+# and "so cut across them intel.py, services.py, hostpat_intel.py will it be done". In EVERY Across reports view
+# (hostpat_intel.across, ServicesIntel.gathered's across, intel.Intel._across) a combination or set of reports is listed
+# from ACROSS_MIN_DEVICES devices, and a value is shown by its group below. Each group flips with ONE constant here (the
+# lead, 2026-12-10, under the user's rule "researchers never see host identities"; the user may overrule):
+#   (a) ACROSS_SHOW_VALUES: products and versions (kind "product"), short configuration values (kind "exact"), tags,
+#       JARM and HASSH, intel.py's Server software, SSH software, Product, tags, Certificate issuer: any count.
+#   (R1) ACROSS_SHOW_HOST_FINGERPRINTS: a certificate's SHA-256, an SSH host key, a web page hash identify ONE host (a
+#       look-up on a search engine gives its address): the MIN_HOSTS floor kept ("KEEP the floor ... they identify a host").
+#   (R2, R3) ACROSS_SHOW_FREE_TEXT: free text (kind "template": banners, certificate and organisation names, raw replies;
+#       intel.py's Certificate name): hostmask cannot find a machine name written plainly (hostmask.py, ROLES), so the
+#       MIN_HOSTS floor and MIN_NETWORKS kept ("KEEP the floor for template free text"; "MIN_NETWORKS stays").
+#   ACROSS_SHOW_BEACONS: a decoded beacon's format, operator, version and OS (threat side): any count ("LIFT ... for
+#       everyone").
+#   (b) never: the fields Patterns.never() refuses (addresses, host names, MAC, serials, device IDs, e-mail...) are never
+#       pattern fields, and beacon_decode.DEVICE_FIELDS never leave beacon_decode; no constant can show them.
+# A CVE name is shown at any count (the lead: "YES: a whole CVE id under 5 hosts shows").
+ACROSS_MIN_DEVICES = 1
+ACROSS_SHOW_VALUES = True
+ACROSS_SHOW_HOST_FINGERPRINTS = False
+ACROSS_SHOW_FREE_TEXT = False
+ACROSS_SHOW_BEACONS = True
+HOST_FINGERPRINT_FIELDS = frozenset({"sha256_fingerprint", "server_host_key_sha256", "page_sha256fp"})
+FREE_TEXT_FIELDS = frozenset({"raw_response"})          # kind "exact", but a whole reply: free text
+
+
+def across_shows(kind, field, value, wide=True):
+    """Whether an Across reports view names a pattern item under MIN_HOSTS hosts (the groups above). kind and field: the
+    item's pattern field (None when unknown: then never, it fails closed); wide: the value spans MIN_NETWORKS networks
+    (free text only)."""
+    if CVE.match(str(value or "")):
+        return True
+    if not kind or not field:
+        return False
+    if field in HOST_FINGERPRINT_FIELDS:
+        return ACROSS_SHOW_HOST_FINGERPRINTS
+    if kind == "template" or field in FREE_TEXT_FIELDS:
+        return ACROSS_SHOW_FREE_TEXT and bool(wide)
+    return ACROSS_SHOW_VALUES and kind in KINDS
 HEX = re.compile(r"^(?:0x)?[0-9a-f]{8,}$", re.I)
 CVE = re.compile(r"(?i)^cve-\d{4}-\d{4,7}$")
 VERSION = re.compile(r"\d+(?:\.\d+)+[\w.()+-]*|\d{4}\.\d+")
