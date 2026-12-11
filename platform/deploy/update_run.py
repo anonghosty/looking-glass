@@ -599,7 +599,10 @@ def adopt(run):
                 run.finish("failed", f"Not updated: git could not make its folder in data/update ({r.stderr.strip()[:160]}). "
                                      "Nothing was changed.")
                 return ""
-            open(os.path.join(work, ADOPT_MARK), "w").write("made by deploy/update_run.py; not finished\n")
+            # the marker: never through a link, never over a file already there (check_update_state_files)
+            mfd = os.open(os.path.join(work, ADOPT_MARK), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            with os.fdopen(mfd, "w", encoding="utf-8") as mf:
+                mf.write("made by deploy/update_run.py; not finished\n")
             adopt_git(work, ["config", "core.bare", "false"])
             try:
                 f = adopt_git(work, ["fetch", "-q", "--depth", "1", "--no-tags", VI.REPO, f"refs/tags/{tag}:refs/tags/{tag}"])

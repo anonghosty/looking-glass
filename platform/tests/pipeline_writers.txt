@@ -236,3 +236,6 @@ install-logs/	install.sh	<top>	printf '%s\n' "$_why" | tee -a "$LOG"
 install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	open(a.out, "w", encoding="utf-8")
 not a writer (a > in a message, or a read)	install.sh	CONT_OF	Leave it at off to keep the replay starting whenever the reports arrive. Changeable later in Settings > Country." "$(p="$(prev OPS_START)"; printf '%s' "${p:-off}")" v_time
+the code	platform/deploy/update_run.py	adopt	os.open(os.path.join(work, ADOPT_MARK), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	adopt	tempfile.TemporaryDirectory(prefix="lg-adopt-")
+the code	platform/deploy/update_run.py	adopt_move	os.rename(src, dst)
