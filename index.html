@@ -52,7 +52,9 @@ background:radial-gradient(70% 60% at 50% 42%,rgba(91,141,239,.13),transparent 7
 h1{font-size:clamp(1.9rem,3.6vw,3.1rem);line-height:1.06;font-weight:650;letter-spacing:-.035em;margin:0 0 16px}
 h1 span{background:linear-gradient(90deg,#8fb4ff,var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
 .lede{font-size:clamp(.98rem,1.2vw,1.06rem);color:var(--text-2);margin:0}
-.actions{display:flex;flex-direction:column;gap:10px;min-width:250px}
+/* the buttons sit under the words, side by side: the main action first */
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.actions .btn{min-width:220px}
 .btn{display:flex;align-items:center;justify-content:center;gap:9px;height:48px;padding:0 22px;border-radius:10px;border:1px solid var(--line-2);background:rgba(20,20,23,.7);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--text);font-weight:600;font-size:14px;transition:border-color .18s,background .18s,transform .18s}
 .btn:hover{border-color:var(--accent);transform:translateY(-1px)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -74,7 +76,7 @@ h1{animation:lift .9s cubic-bezier(.2,.8,.2,1) .7s both}
 .actions{animation:lift .9s cubic-bezier(.2,.8,.2,1) 1.2s both}
 footer{animation:lift .8s ease 1.4s both}
 @media (prefers-reduced-motion:reduce){.veil{display:none}.top,h1,.lede,.actions,footer{animation:none}}
-@media (max-width:860px){.stage{top:34%;width:min(96vw,60vh)}.bottom{flex-direction:column;align-items:stretch;gap:22px}.actions{min-width:0}.screen::after{height:65%}}
+@media (max-width:860px){.stage{top:34%;width:min(96vw,60vh)}.screen::after{height:65%}.actions{flex-direction:column}.actions .btn{min-width:0}}
 </style>
 </head>
 <body>
@@ -90,17 +92,15 @@ footer{animation:lift .8s ease 1.4s both}
       <h1>Your Shadowserver reports, <span>replayed as a living picture of your country.</span></h1>
       <p class="lede">Looking Glass turns a CSIRT's daily Shadowserver reports into one place to see, follow up and act:
       a replayed map, analysis, findings handed between named people, and advisories to the affected organisations.</p>
-    </div>
     <div class="actions">
       <a class="btn primary" href="https://docs.p-l-g.org/">Read the documentation</a>
       <a class="btn" href="https://github.com/anonghosty/looking-glass"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source code on GitHub</a>
     </div>
+    </div>
   </div>
 </main>
 <footer>
-  <span class="eco"><i aria-hidden="true"></i>Part of the <a href="https://phosvista.org">PhosVista</a> ecosystem</span>
   <span>Free and open source, <a href="https://github.com/anonghosty/looking-glass/blob/main/LICENSE">GNU AGPL-3.0</a></span>
-  <span>Data: the Shadowserver Foundation</span>
   <span>Globe: Natural Earth (public domain), geoBoundaries (CC BY 4.0 / CC BY-SA 2.0)</span>
   <span>Typefaces: Inter, Geist Mono (<a href="fonts/LICENSES.txt">SIL OFL</a>)</span>
 </footer>
