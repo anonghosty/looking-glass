@@ -6,15 +6,15 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Looking Glass: Shadowserver reports, replayed for CSIRTs</title>
-<meta name="description" content="Free and open-source platform that turns a national CSIRT's daily Shadowserver reports into one place to see, follow up and act.">
-<link rel="canonical" href="https://looking-glass.p-l-g.org/">
+<meta name="description" content="Free and open-source platform that turns a national CSIRT's daily Shadowserver reports into one place to see, follow up and act. A PhosVista Community project.">
+<link rel="canonical" href="https://p-l-g.org/">
 <link rel="icon" href="logo-mark.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://looking-glass.p-l-g.org/">
+<meta property="og:url" content="https://p-l-g.org/">
 <meta property="og:site_name" content="Looking Glass">
 <meta property="og:title" content="Looking Glass: Shadowserver reports, replayed for CSIRTs">
 <meta property="og:description" content="Free and open-source platform that turns a national CSIRT's daily Shadowserver reports into one place to see, follow up and act.">
-<meta property="og:image" content="https://looking-glass.p-l-g.org/img/og.png">
+<meta property="og:image" content="https://p-l-g.org/img/og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -23,261 +23,87 @@
 <style>
 @font-face{font-family:"Inter";src:url(fonts/ui.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Geist Mono";src:url(fonts/mono.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{--bg:#0b0b0d;--surface:rgba(20,20,23,.86);--surface-solid:#141417;--surface-2:#1b1b1f;--hover:rgba(255,255,255,.045);
---border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.14);--text:#ededef;--text-2:#b4b4bb;--muted:#8a8a93;
---accent:#5b8def;--accent-soft:rgba(91,141,239,.14);--crit:#e5484d;--high:#f76b15;--med:#ffc53d;--ok:#30a46c;--pin:#9e8cfc;
---font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"Geist Mono",ui-monospace,"SF Mono",Consolas,monospace;--r:10px}
+/* Looking Glass blue and violet on PhosVista's near-black, with PhosVista's gold for the ecosystem mark */
+:root{--bg:#050506;--text:#ededef;--text-2:#b4b4bb;--muted:#6b6b74;--line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.16);
+--accent:#5b8def;--violet:#9e8cfc;--gold:#ffc53d;--font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+--mono:"Geist Mono",ui-monospace,"SF Mono",Consolas,monospace;--pad:clamp(20px,5vw,72px)}
 *{box-sizing:border-box}
-html{background:var(--bg);scroll-behavior:smooth}
-body{margin:0;color:var(--text);font:15px/1.6 var(--font);background:var(--bg);-webkit-font-smoothing:antialiased}
-a{color:var(--accent);text-decoration:none}
-a:hover{text-decoration:underline}
-.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
-.eyebrow{margin:0 0 12px;font-size:12px;font-weight:600;color:var(--accent);letter-spacing:.06em;text-transform:uppercase}
-/* header bar: like the app's HUD */
-.hud{position:sticky;top:0;z-index:10;height:56px;background:rgba(11,11,13,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
-.hud .wrap{height:100%;display:flex;align-items:center;gap:12px}
-.hud img{width:26px;height:26px}
-.hud b{font-weight:600;letter-spacing:-.01em}
-.hud .pill{margin-left:auto;font:500 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);border:1px solid var(--border-strong);border-radius:999px;padding:7px 12px}
-/* hero */
-.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--border);
-background:radial-gradient(900px 600px at 75% 45%,rgba(91,141,239,.12),transparent 65%),
-linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px) 0 0/48px 48px,
-linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px) 0 0/48px 48px,var(--bg)}
-.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);align-items:center;gap:32px;padding:56px 0 64px}
-h1{font-size:clamp(2rem,3.4vw,2.9rem);line-height:1.06;font-weight:650;letter-spacing:-.035em;margin:0 0 20px}
-h1 span{background:linear-gradient(90deg,#8fb4ff,#9e8cfc);-webkit-background-clip:text;background-clip:text;color:transparent}
-.lede{font-size:1.06rem;color:var(--text-2);max-width:540px;margin:0 0 30px}
-.actions{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:10px;margin-bottom:16px}
-.btn{display:flex;align-items:center;justify-content:center;gap:8px;height:44px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-solid);color:var(--text);font-weight:600;font-size:14px;transition:border-color .18s,background .18s}
-.btn:hover{border-color:var(--accent);background:var(--surface-2);text-decoration:none}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.6 var(--font);-webkit-font-smoothing:antialiased;min-height:100vh;min-height:100svh;display:flex;flex-direction:column}
+a{color:inherit;text-decoration:none}
+/* one screen: the globe behind, the words bottom left, the buttons bottom right */
+.screen{position:relative;flex:1;min-height:100vh;min-height:100svh;overflow:hidden;
+background:radial-gradient(70% 60% at 50% 42%,rgba(91,141,239,.13),transparent 70%),var(--bg)}
+.stage{position:absolute;left:50%;top:44%;width:min(92vw,86vh,820px);aspect-ratio:1/1;transform:translate(-50%,-50%)}
+.stage::before{content:"";position:absolute;inset:8%;border-radius:50%;box-shadow:0 0 140px 14px rgba(91,141,239,.16);pointer-events:none}
+.stage canvas{position:relative;display:block;width:100%;height:100%;cursor:grab;opacity:0;transition:opacity 1.4s ease}
+.stage.ready canvas{opacity:1}
+.stage.no-webgl{display:none}
+/* a dark fall-off at the bottom so the words read over the globe */
+.screen::after{content:"";position:absolute;inset:auto 0 0 0;height:55%;background:linear-gradient(transparent,rgba(5,5,6,.92) 70%);pointer-events:none}
+.top{position:absolute;z-index:3;top:0;left:0;right:0;display:flex;align-items:center;gap:12px;padding:22px var(--pad)}
+.top img{width:26px;height:26px}
+.top b{font-weight:600;letter-spacing:-.01em}
+/* the PhosVista Community name: plain white text, the V in gold */
+.top .pv{margin-left:auto;font-weight:600;font-size:15px;letter-spacing:-.01em;color:var(--text)}
+.top .pv em{font-style:normal;color:var(--gold)}
+.bottom{position:absolute;z-index:3;left:0;right:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;gap:32px;padding:0 var(--pad) clamp(28px,6vh,64px)}
+.words{max-width:640px}
+h1{font-size:clamp(1.9rem,3.6vw,3.1rem);line-height:1.06;font-weight:650;letter-spacing:-.035em;margin:0 0 16px}
+h1 span{background:linear-gradient(90deg,#8fb4ff,var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:clamp(.98rem,1.2vw,1.06rem);color:var(--text-2);margin:0}
+.actions{display:flex;flex-direction:column;gap:10px;min-width:250px}
+.btn{display:flex;align-items:center;justify-content:center;gap:9px;height:48px;padding:0 22px;border-radius:10px;border:1px solid var(--line-2);background:rgba(20,20,23,.7);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--text);font-weight:600;font-size:14px;transition:border-color .18s,background .18s,transform .18s}
+.btn:hover{border-color:var(--accent);transform:translateY(-1px)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.primary:hover{background:#6d9af1}
 .btn svg{width:16px;height:16px}
-.sublinks{display:flex;gap:22px;font-size:14px}
-.sublinks a{color:var(--text-2)}
-.sublinks a::after{content:" →";color:var(--accent)}
-.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
-.facts div{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-2);border:1px solid var(--border);border-radius:999px;padding:7px 11px;background:var(--surface)}
-.facts b{color:var(--text);font-weight:600;margin-right:4px}
-.stage{position:relative;aspect-ratio:1/1;width:100%;max-width:600px;justify-self:center}
-.stage::before{content:"";position:absolute;inset:7%;border-radius:50%;box-shadow:0 0 120px 10px rgba(91,141,239,.16);pointer-events:none}
-.stage canvas{position:relative;display:block;width:100%;height:100%;cursor:grab;opacity:0;transition:opacity .9s}
-.stage.ready canvas{opacity:1}
-.stage.no-webgl{display:none}
-/* sections */
-section{padding:88px 0;border-bottom:1px solid var(--border)}
-h2{font-size:clamp(1.6rem,2.8vw,2.1rem);line-height:1.15;font-weight:650;letter-spacing:-.025em;margin:0 0 14px;max-width:760px}
-.intro{color:var(--text-2);max-width:720px;margin:0 0 40px;font-size:1.02rem}
-.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
-.window{border:1px solid var(--border-strong);border-radius:12px;overflow:hidden;background:var(--surface-solid);box-shadow:0 40px 100px rgba(0,0,0,.55)}
-.window .bar{height:34px;display:flex;align-items:center;gap:7px;padding:0 14px;border-bottom:1px solid var(--border);font:11px var(--mono);color:var(--muted);letter-spacing:.06em}
-.window .bar i{width:9px;height:9px;border-radius:50%;background:#2a2a30}
-.window .bar span{margin-left:10px}
-.window img{display:block;width:100%;height:auto}
-.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.steps .panel{padding:22px 20px}
-.steps em{font:500 12px var(--mono);color:var(--accent);font-style:normal}
-.steps h3{margin:10px 0 6px;font-size:16px;font-weight:600}
-.steps p{margin:0;color:var(--muted);font-size:14px}
-.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.feature{overflow:hidden;display:flex;flex-direction:column}
-.feature .shot{aspect-ratio:16/9;overflow:hidden;border-bottom:1px solid var(--border);background:#0e0e11}
-.feature .shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top left}
-.feature div.t{padding:18px 20px 20px}
-.feature h3{margin:0 0 6px;font-size:16px;font-weight:600}
-.feature p{margin:0;color:var(--muted);font-size:14px}
-.not{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}
-.not .panel{padding:16px 18px;color:var(--muted);font-size:14px}
-.not b{color:var(--text);display:block;margin-bottom:2px}
-.roles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.roles .panel{padding:18px}
-.roles b{display:block;font-size:15px;margin-bottom:4px}
-.roles span{color:var(--muted);font-size:13.5px}
-.two{display:grid;grid-template-columns:1.1fr 1fr;gap:40px;align-items:center}
-.film{display:block;position:relative;border:1px solid var(--border-strong);border-radius:12px;overflow:hidden}
-.film img{display:block;width:100%;height:auto}
-.film span{position:absolute;left:16px;bottom:16px;background:rgba(11,11,13,.88);border:1px solid var(--border-strong);padding:9px 14px;border-radius:8px;color:var(--text);font-weight:600;font-size:14px}
-.trust{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
-.trust .panel{padding:20px}
-.trust h3{margin:0 0 6px;font-size:15px;font-weight:600}
-.trust p{margin:0;color:var(--muted);font-size:14px}
-.links{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;list-style:none;padding:0;margin:0}
-.links a{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);color:var(--text);font-weight:500}
-.links a:hover{border-color:var(--accent);text-decoration:none}
-.links a::after{content:"→";color:var(--accent)}
-.zoomable{cursor:zoom-in;position:relative}
-.zoomable:hover img{opacity:.92}
-.zoomable:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-html.viewing{overflow:hidden}
-.viewer{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:56px 24px 28px;background:rgba(6,6,8,.92);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:zoom-out}
-.viewer[hidden]{display:none}
-.viewer img{max-width:min(1400px,100%);max-height:calc(100vh - 130px);width:auto;height:auto;border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.6)}
-.viewer p{margin:0;color:var(--text-2);font-size:14px;text-align:center}
-.viewer-close{position:absolute;top:14px;right:18px;width:40px;height:40px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-solid);color:var(--text);font:400 24px/1 var(--font);cursor:pointer}
-.viewer-close:hover{border-color:var(--accent)}
-footer{padding:40px 0 56px;color:var(--muted);font-size:13px}
-footer .wrap{display:grid;gap:6px}
-footer .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:600;font-size:14px;margin-bottom:8px}
-footer .brand img{width:22px;height:22px}
-@media (max-width:980px){.hero-grid,.two{grid-template-columns:1fr}.stage{order:-1;max-width:460px}.steps,.roles{grid-template-columns:repeat(2,1fr)}
-.features,.trust,.links,.not{grid-template-columns:1fr}}
-@media (max-width:560px){.wrap{padding:0 20px}.actions{grid-template-columns:1fr}.hud .pill{display:none}.steps,.roles{grid-template-columns:1fr}}
+footer{position:relative;z-index:3;border-top:1px solid var(--line);padding:18px var(--pad) 22px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center}
+footer .eco{display:flex;align-items:center;gap:8px;color:var(--text-2);font-weight:500}
+footer .eco i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px var(--gold)}
+footer .eco a{color:var(--gold)}
+footer a{color:var(--text-2)}
+footer a:hover{color:var(--text)}
+/* on load: like PhosVista, the page comes out of black, then the words rise, then the buttons */
+@keyframes lift{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes clear{from{opacity:1}to{opacity:0;visibility:hidden}}
+.veil{position:fixed;inset:0;z-index:20;background:var(--bg);pointer-events:none;animation:clear 1.1s ease .15s forwards}
+.top{animation:lift .8s ease .5s both}
+h1{animation:lift .9s cubic-bezier(.2,.8,.2,1) .7s both}
+.lede{animation:lift .9s cubic-bezier(.2,.8,.2,1) .95s both}
+.actions{animation:lift .9s cubic-bezier(.2,.8,.2,1) 1.2s both}
+footer{animation:lift .8s ease 1.4s both}
+@media (prefers-reduced-motion:reduce){.veil{display:none}.top,h1,.lede,.actions,footer{animation:none}}
+@media (max-width:860px){.stage{top:34%;width:min(96vw,60vh)}.bottom{flex-direction:column;align-items:stretch;gap:22px}.actions{min-width:0}.screen::after{height:65%}}
 </style>
 </head>
 <body>
-<header class="hud"><div class="wrap"><img src="logo-mark.svg" alt="" width="26" height="26"><b>Looking Glass</b><span class="pill">Open source · AGPL-3.0</span></div></header>
-
-<div class="hero">
-  <div class="wrap hero-grid">
-    <div>
+<div class="veil" aria-hidden="true"></div>
+<main class="screen">
+  <header class="top"><img src="logo-mark.svg" alt="" width="26" height="26"><b>Looking Glass</b>
+    <span class="pv">Phos<em>V</em>ista Community</span></header>
+  <div class="stage" role="img" aria-label="A turning globe of the world's countries made of particles, which scatter under the cursor">
+    <canvas id="lg-globe" aria-hidden="true"></canvas>
+  </div>
+  <div class="bottom">
+    <div class="words">
       <h1>Your Shadowserver reports, <span>replayed as a living picture of your country.</span></h1>
       <p class="lede">Looking Glass turns a CSIRT's daily Shadowserver reports into one place to see, follow up and act:
       a replayed map, analysis, findings handed between named people, and advisories to the affected organisations.</p>
-      <div class="actions">
-        <a class="btn primary" href="https://docs.p-l-g.org/">Read the documentation</a>
-        <a class="btn" href="https://github.com/anonghosty/looking-glass"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source code on GitHub</a>
-      </div>
-      <div class="sublinks"><a href="https://docs.p-l-g.org/INSTALLATION/">Install guide</a><a href="https://github.com/anonghosty/looking-glass/releases">Releases</a><a href="https://docs.p-l-g.org/SECURITY/">Security</a></div>
-      <div class="facts">
-        <div><b>1</b>server</div>
-        <div><b>7</b>roles</div>
-        <div>Guided installer</div>
-      </div>
     </div>
-    <div class="stage" role="img" aria-label="A turning globe of the world's countries made of particles, which scatter under the cursor">
-      <canvas id="lg-globe" aria-hidden="true"></canvas>
+    <div class="actions">
+      <a class="btn primary" href="https://docs.p-l-g.org/">Read the documentation</a>
+      <a class="btn" href="https://github.com/anonghosty/looking-glass"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source code on GitHub</a>
     </div>
   </div>
-</div>
-
-<main>
-<section>
-  <div class="wrap">
-    <p class="eyebrow">The platform</p>
-    <h2>A folder of zipped CSV files is not a picture.</h2>
-    <p class="intro">The <a href="https://www.shadowserver.org/">Shadowserver Foundation</a> sends free daily reports to over 201 national
-    CSIRTs in 176 countries, in more than 80 report types. A national CSIRT can receive well over a hundred report e-mails
-    and tens of thousands of rows a day. Looking Glass makes them one picture.</p>
-    <div class="window"><div class="bar"><i></i><i></i><i></i><span>Network communications</span></div>
-      <img src="img/map.jpg" width="1400" height="788" alt="Looking Glass: reported network communications replayed on a map" loading="lazy"></div>
-    <div class="not">
-      <div class="panel"><b>Not a scanner</b>It never touches a device.</div>
-      <div class="panel"><b>Not a SIEM</b>It reads only Shadowserver's reports, not your own logs.</div>
-      <div class="panel"><b>Not a mailer</b>Advisories are sent by people, not by Looking Glass.</div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">How it works</p>
-    <h2>From the reports in your mailbox to advisories that go out.</h2>
-    <p class="intro">One pipeline and one web platform, on one server you control. Self-hosted: your reports stay in your installation. This page sets no cookies and loads nothing from other sites.</p>
-    <div class="steps">
-      <div class="panel"><em>01</em><h3>Collect</h3><p>Fetches your reports with your Shadowserver API key, or reads the mailbox that receives them, skipping what it already has.</p></div>
-      <div class="panel"><em>02</em><h3>Load</h3><p>Each report goes into MongoDB, one collection per report type, without duplicates.</p></div>
-      <div class="panel"><em>03</em><h3>Replay</h3><p>Each day is replayed in full, at the same time of day, so the map always shows a living picture.</p></div>
-      <div class="panel"><em>04</em><h3>Analyse and share</h3><p>Analysts drill down and export; management gets aggregates; advisors write to the affected organisations.</p></div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Capabilities</p>
-    <h2>Everything a CSIRT does with the reports, in one place.</h2>
-    <p class="intro">Every figure, region and row opens an analysis, and every finding is handed on to a named person. The screenshots show demonstration data; click one to see it full size.</p>
-    <div class="features">
-      <div class="panel feature"><div class="shot"><img src="img/services.jpg" width="1400" height="788" alt="Publicly accessible and vulnerable services" loading="lazy"></div>
-        <div class="t"><h3>Exposed and vulnerable services</h3><p>What anyone on the internet can reach in your constituency, by service, region, network and issue.</p></div></div>
-      <div class="panel feature"><div class="shot"><img src="img/analysis.jpg" width="1400" height="788" alt="Analysis window" loading="lazy"></div>
-        <div class="t"><h3>One click to analyse</h3><p>Key findings, breakdowns and the hosts to follow up first, with CSV and PDF reports.</p></div></div>
-      <div class="panel feature"><div class="shot"><img src="img/executive.jpg" width="1400" height="788" alt="Executive portal" loading="lazy"></div>
-        <div class="t"><h3>Executive portal</h3><p>Aggregated figures only, never an address, compared with their own 7-day average.</p></div></div>
-      <div class="panel feature"><div class="shot"><img src="img/findings.jpg" width="759" height="1400" alt="A finding moving through the team" loading="lazy"></div>
-        <div class="t"><h3>Findings, handed on</h3><p>From the analyst to a named person in management, who approves it to an advisor or rejects it.</p></div></div>
-      <div class="panel feature"><div class="shot"><img src="img/advisory.jpg" width="1400" height="990" alt="Advisory" loading="lazy"></div>
-        <div class="t"><h3>Advisories with TLP</h3><p>One advisory per organisation, with its TLP, signed by the CSIRT; the finding then closes.</p></div></div>
-      <div class="panel feature"><div class="shot"><img src="img/audit.jpg" width="1400" height="788" alt="Audit portal" loading="lazy"></div>
-        <div class="t"><h3>Audit portal</h3><p>A tamper-evident log, the sessions and the control checks, read only.</p></div></div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Roles</p>
-    <h2>Each person sees what their role needs, and no more.</h2>
-    <p class="intro">Every role has an Overview. Administrators can build custom roles from the other permissions.</p>
-    <div class="roles">
-      <div class="panel"><b>Analyst</b><span>Everything, unmasked: analyse, export CSV and PDF.</span></div>
-      <div class="panel"><b>Researcher / TI</b><span>The Definitions page, no addresses: define malware names and issues.</span></div>
-      <div class="panel"><b>Management</b><span>The Executive portal, aggregates only; approves or rejects findings.</span></div>
-      <div class="panel"><b>Advisor</b><span>The Advisory portal: one advisory per organisation, signed by the CSIRT.</span></div>
-      <div class="panel"><b>Auditor</b><span>Only the Audit portal; reads and exports evidence, changes nothing.</span></div>
-      <div class="panel"><b>External</b><span>Three pages, always masked, view only.</span></div>
-      <div class="panel"><b>Admin</b><span>Settings, accounts, roles and every portal.</span></div>
-      <div class="panel"><b>Custom</b><span>Built by an administrator from the other permissions.</span></div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap two">
-    <div>
-      <p class="eyebrow">The story behind it</p>
-      <h2>The devices that kept calling.</h2>
-      <p class="intro" style="margin-bottom:0">Botnets get taken down; the infected devices don't get cleaned. They keep calling, now to a sinkhole,
-      and Shadowserver reports those calls to national CSIRTs every day. A 4:54 film, narrated, with captions; it opens on YouTube.</p>
-    </div>
-    <a class="film" href="https://www.youtube.com/watch?v=PndLu4TlK3A"><img src="img/film.jpg" width="1280" height="720" alt="The devices that kept calling: the story of Looking Glass" loading="lazy"><span>▶ Watch the film</span></a>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Security</p>
-    <h2>Built to be checked.</h2>
-    <p class="intro">Found a vulnerability? Report it privately through
-    <a href="https://github.com/anonghosty/looking-glass/security/advisories/new">GitHub private vulnerability reporting</a>
-    or to <a href="mailto:security@p-l-g.org">security@p-l-g.org</a>. Please do not open a public issue.</p>
-    <div class="trust">
-      <div class="panel"><h3>Passkeys and two-factor sign-in</h3><p>A password and a code from an authenticator app, or a passkey (Windows Hello, a phone or a security key) where administrators choose it. New accounts wait for an administrator's approval.</p></div>
-      <div class="panel"><h3>Tamper-evident audit log</h3><p>An auditor role that reads the log, the sessions and the control checks, and changes nothing.</p></div>
-      <div class="panel"><h3>Signed releases and SBOM</h3><p>Every <a href="https://github.com/anonghosty/looking-glass/releases">release</a> and the <a href="https://github.com/anonghosty/looking-glass/blob/main/looking-glass-sbom.spdx.json">current code</a> carry an SPDX SBOM listing every library with its exact version and hash, checked against the locked requirements. Every release tag is signed (<a href="https://docs.p-l-g.org/INSTALLATION/#checking-a-releases-signature">how to check it</a>).</p></div>
-      <div class="panel"><h3>Open to review</h3><p>All code is public under AGPL-3.0, with a <a href="https://docs.p-l-g.org/SECURITY/">security policy</a>, a <a href="https://docs.p-l-g.org/REVIEWERS/">guide for reviewers</a> and an <a href="https://www.bestpractices.dev/projects/16699">OpenSSF Best Practices entry</a>.</p></div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Get started</p>
-    <h2>Read, install, review.</h2>
-    <p class="intro">Ubuntu 24.04 or later, at least 6 GB RAM, and your Shadowserver API key or the mailbox that receives your reports.</p>
-    <ul class="links">
-      <li><a href="https://docs.p-l-g.org/">Documentation</a></li>
-      <li><a href="https://docs.p-l-g.org/INSTALLATION/">Installing and updating</a></li>
-      <li><a href="https://docs.p-l-g.org/USER_GUIDE/">User guide</a></li>
-      <li><a href="https://docs.p-l-g.org/REVIEWERS/">For reviewers</a></li>
-      <li><a href="https://docs.p-l-g.org/COMPARISON/">Comparison with IntelMQ and Elastic</a></li>
-      <li><a href="https://github.com/anonghosty/looking-glass/releases">Releases</a></li>
-    </ul>
-  </div>
-</section>
 </main>
-
 <footer>
-  <div class="wrap">
-    <div class="brand"><img src="logo-mark.svg" alt="" width="22" height="22">Looking Glass</div>
-    <div>Built by Ike Owuraku Amponsah, Cybersecurity Threat Intelligence Analyst. Built in Africa, for CSIRTs in every country.</div>
-    <div>Free and open-source software under the <a href="https://github.com/anonghosty/looking-glass/blob/main/LICENSE">GNU AGPL-3.0</a>. Data: the Shadowserver Foundation (mappings, report definitions).</div>
-    <div>Globe: Natural Earth (public domain) via world-atlas; country boundaries from geoBoundaries (CC BY 4.0 / CC BY-SA 2.0) and public-domain sources. Typefaces: Inter and Geist Mono, <a href="fonts/LICENSES.txt">SIL Open Font License</a>.</div>
-  </div>
+  <span class="eco"><i aria-hidden="true"></i>Part of the <a href="https://phosvista.org">PhosVista</a> ecosystem</span>
+  <span>Free and open source, <a href="https://github.com/anonghosty/looking-glass/blob/main/LICENSE">GNU AGPL-3.0</a></span>
+  <span>Data: the Shadowserver Foundation</span>
+  <span>Globe: Natural Earth (public domain), geoBoundaries (CC BY 4.0 / CC BY-SA 2.0)</span>
+  <span>Typefaces: Inter, Geist Mono (<a href="fonts/LICENSES.txt">SIL OFL</a>)</span>
 </footer>
 <script src="globe.js"></script>
-<script src="view.js"></script>
 </body>
 </html>
