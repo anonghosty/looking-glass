@@ -406,7 +406,7 @@
           + (analyst ? "" : tab === "cross" || tab === "shared" ? " · counts only, exact, every organisation named"
             : " · counts only, each 5 or more or \"fewer than 5\"");
     }
-    for (const id of ["patTickH", "patAsksTickH", "patKnownTickH"]) $(id).hidden = !analyst;
+    for (const id of ["patTickH", "patAsksTickH", "patKnownTickH"]) $g(id).hidden = !analyst;
     drawFilter();
     drawList(st);
     drawAsks();

@@ -4,9 +4,11 @@
 """Findings over time (finding_watch.py, 2026-11-14): the day a finding's records were reported, its devices in the
 latest report again, who sees which addresses, and closing a finding whose time to act has passed.
 Run: .venv/bin/python tests/check_finding_watch.py"""
+import atexit
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -63,7 +65,34 @@ class People:
         return {GRACE: "Grace", RACHEL: "Rachel"}.get(u, default)
 
 
-tmp = tempfile.mkdtemp()
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        for _ in range(50):                    # the finding-watch worker (a thread) may still be saving into it: again
+            shutil.rmtree(p, ignore_errors=True)
+            if not os.path.exists(p):
+                break
+            time.sleep(0.1)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-finding-watch-"))
 path = os.path.join(tmp, "findings.json")
 now = time.time()
 old = (datetime.now(UTC) - timedelta(days=45)).date().isoformat()

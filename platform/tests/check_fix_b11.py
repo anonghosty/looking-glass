@@ -25,7 +25,9 @@ checked by calling the server's own function.
 Run: .venv/bin/python tests/check_fix_b11.py   (LG_HELD_DIR=<folder of the held copies> for the held page files)"""
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -88,6 +90,12 @@ ok("task-monitor.js: requests and users by user_label, else 'a signed-in person'
    WHO in body(TM, "function drawProcesses(d)") and WHO in body(TM, "function drawUsers(d)") and "user: who(p)" in TM and "user: who(u)" in TM and "user: p.user," not in TM)
 ok("task-monitor.js: the note no longer says 'Account names as on the Admin page'",
    "Account names as on the Admin page" not in TM and "no sign-in name" in TM)
+# the person code's key: a temporary folder of this check's own when the suite gave none (Ponytail batch 5 M5: run by
+# hand, person_code used, and made, the installation's data/person_code.key), removed at the end
+_PC_OWN = None
+if not os.environ.get("LG_PERSON_CODE_DIR"):
+    _PC_OWN = tempfile.mkdtemp(prefix="lg-b11-pc-")
+    os.environ["LG_PERSON_CODE_DIR"] = _PC_OWN
 try:
     import password_policy
     users = {"jdoe": {"profile": {"full_name": "Ada Admin"}}, "nofull": {"profile": {}}}
@@ -96,6 +104,9 @@ try:
        a == "Ada Admin" and b and b != "nofull" and "${P.by}" in page("password-policy.js"), (a, b))
 except Exception as e:                   # noqa: BLE001  (the check fails, it never skips)
     ok("password-policy.js shows the server's 'by' (password_policy.shown_name)", False, repr(e))
+finally:
+    if _PC_OWN:
+        shutil.rmtree(_PC_OWN, ignore_errors=True)
 
 print("11-2 management.js: one map, never a doubled one")
 rm = body(MG, "async function regionMap(")
@@ -199,6 +210,17 @@ for name in ("management.js", "net-editor.js", "notifications.js", "organisation
         if CUT.search(ln) and 'return t.slice(0, n) + "…"' not in ln:      # fit(): 11-5, accepted
             left.append(f"{name}: {ln.strip()[:80]}")
 ok("no page script of the batch cuts a name or value with \"…\" (only fit()'s canvas labels, accepted)", not left, "; ".join(left[:6]))
+
+print("Nice findings B13-3, B14-2, B14-3, B15-3 (page scripts)")
+CE, OPS, PI = page("combos-enrich.js"), page("org-patterns.js"), page("portal-intel.js")
+ok("combos-enrich.js: after the analysis the button says 'Analysis added: refresh it' (was inside a // comment) (B13-3)",
+   re.search(r'^\s*go\.textContent = "Analysis added: refresh it";', body(CE, "const enrich = async"), re.M) is not None)
+dashed = {n: page(n).count("\u2014") for n in ("kb-services.js", "management.js", "kb-settings.js", "net-editor.js")}
+ok("no em dash in kb-services.js, management.js, kb-settings.js, net-editor.js (B14-2)", not any(dashed.values()), dashed)
+ok("org-patterns.js: the tick headers found with $g, as the rest of the page does (B14-3)",
+   '"patKnownTickH"]) $g(id).hidden' in OPS and '"patKnownTickH"]) $(id).hidden' not in OPS)
+ok("portal-intel.js: no 'undefined' when the totals carry no arrivals: the line only with both numbers (B15-3)",
+   "a.in != null && a.usual != null ? ` · today's reports so far: ${a.in} of the usual ${a.usual}`" in PI)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

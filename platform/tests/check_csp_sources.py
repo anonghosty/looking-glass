@@ -38,9 +38,13 @@ sri = re.search(r'LAND_SRI\s*=\s*"sha384-([^"]+)"', js)
 ok("auth-bg.js reads it from Looking Glass itself", url and url.group(1).startswith("/static/"), url and url.group(1))
 path = os.path.join(ROOT, url.group(1).lstrip("/")) if url else ""
 ok("the file is there", path and os.path.isfile(path))
-if path and os.path.isfile(path) and sri:
-    got = base64.b64encode(hashlib.sha384(open(path, "rb").read()).digest()).decode()
-    ok("it is the file the integrity hash pins", got == sri.group(1))
+got = None
+if path and os.path.isfile(path):
+    with open(path, "rb") as fh:
+        got = base64.b64encode(hashlib.sha384(fh.read()).digest()).decode()
+# no LAND_SRI, or no file: this row fails too (before, it was not run at all)
+ok("it is the file the integrity hash pins (LAND_SRI)", bool(sri) and got is not None and got == sri.group(1),
+   "no LAND_SRI in auth-bg.js" if not sri else got)
 
 print("The sign-in globe marks countries all over the world (the user, 2026-11-20: a global tool, not one country)")
 ok("no single fixed country to aim at", "const HUB =" not in js and "ll(7.9, -1.0)" not in js)

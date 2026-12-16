@@ -93,6 +93,21 @@ out["data"] = sorted(os.listdir(d))
 print(json.dumps(out))
 '''
 
+# what the copy for the probe account leaves out: never the installation's secrets, which the copy hands to that
+# account (review 2026-12-15, B21-1): .env and every copy of it (an editor's swap file, a .env.bak), env_backups/,
+# keys and certificates, and the folders lg_pack.sh refuses: the one list in tests/_secret_names.py
+from _secret_names import ignore, secret_name  # noqa: E402
+
+IGNORE = ignore(".venv", ".venvs", "__pycache__", "data", "backups", "tests", "static", "templates")
+
+_planted = [".env", "..env.swp", ".env.bak", "env_backups", "feed.key", "tls.pem", "keys", "secrets", "FEED.KEY",
+            "id_ed25519", "store.p12", ".netrc", "credentials.json", "feed_signing_ed25519"]
+_code = ["app.py", "report_map.py", "deploy", "pipeline_secrets.py", "counting_keys.py"]
+_left_out = set(IGNORE(PLAT, _planted + _code))
+ok("the copy for the probe account leaves out .env, its copies, env_backups/ and keys (and keeps the code)",
+   set(_planted) <= _left_out and not (_left_out & set(_code)) and all(map(secret_name, _planted))
+   and not any(map(secret_name, _code)), sorted(_left_out))
+
 good_sys, why = SYS.need_system()
 ok("root with a running system manager (a real system unit can run here)", good_sys, why)
 if not good_sys:
@@ -107,8 +122,10 @@ W = os.path.join(_home, f"lg-feed-sandbox-{os.urandom(4).hex()}")
 os.makedirs(W, mode=0o750)
 try:
     plat = os.path.join(W, "lg", "platform")
-    shutil.copytree(PLAT, plat, symlinks=True, ignore=shutil.ignore_patterns(".venv", ".venvs", "__pycache__", "data", "backups",
-                                                                              "tests", "static", "templates"))
+    shutil.copytree(PLAT, plat, symlinks=True, ignore=IGNORE)
+    secrets_in = [os.path.relpath(os.path.join(dp, x), plat) for dp, dn, fn in os.walk(plat) for x in dn + fn
+                  if secret_name(x)]
+    ok("…and the copy holds no .env, no copy of it, no env_backups/ and no key", secrets_in == [], secrets_in)
     os.makedirs(os.path.join(W, "lg", "database"))
     d = os.path.join(plat, "data")
     os.makedirs(d)

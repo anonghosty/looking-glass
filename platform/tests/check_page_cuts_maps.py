@@ -51,7 +51,8 @@ def rows(n, first, step, prefix, last=None):
 APP = H.page_src("app.js")
 print(f"== app.js ({os.path.basename(H.page_path('app.js'))})")
 app_defs = H.extract(APP, ["pct", "tipLine", "TOP_SHOWN", "top", "OTHER", "donutChart", "severityMix", "drawDonut", "drawSeverity",
-                           "renderIntel", "BREAK_TITLES", "PIVOT_KEYS", "PIVOTS", "card", "renderInsight"], optional=("TOP_SHOWN", "OTHER"))
+                           "renderIntel", "cityCountry", "drawCities", "BREAK_TITLES", "PIVOT_KEYS", "PIVOTS", "card", "renderInsight"],
+                     optional=("TOP_SHOWN", "OTHER", "cityCountry", "drawCities"))   # the city list's helpers (newer app.js)
 APP_STUBS = r"""
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

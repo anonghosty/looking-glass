@@ -1,8 +1,8 @@
 # Connecting OpenCTI and MISP
 
 Looking Glass can send its own analysis of your Shadowserver reports to your CSIRT's OpenCTI or MISP. It sends;
-nothing ever comes back in. Looking Glass stays standalone: OpenCTI and MISP run on their own servers, and a
-connector only needs Looking Glass to reach them over HTTPS.
+nothing ever comes back in. OpenCTI and MISP run on their own servers; a connector only needs Looking Glass to reach
+them over HTTPS.
 
 ## What is sent, and what never is
 
@@ -25,13 +25,13 @@ OpenCTI the address has no score.
 ## Before you start
 
 - **Outbound HTTPS** from the Looking Glass server to the platform. Connectors work in every `ACCESS_MODE`,
-  `local` included: the access mode is about who can reach Looking Glass, and a connector only goes out.
+  `local` included.
 - **A certificate Looking Glass trusts.** A public certificate works as it is. For your organisation's own
   certificate authority, put its certificate (PEM) in `CONNECTOR_CA_FILE` in `.env`. The authority's certificate
   needs the *key usage* extension: newer Python versions refuse one without it.
 - **A name or an address.** The platform can be reached by its host name or, on an internal network, by its IP
-  address, as long as its certificate names that address. Addresses such as the loopback, link-local and cloud
-  metadata addresses are always refused. The connection goes straight to the platform, without a proxy.
+  address, if its certificate names that address. Loopback, link-local and cloud metadata addresses are always
+  refused. The connection goes straight to the platform, without a proxy.
 - **`CONNECTOR_KEY_SECRET`** in `.env`, set by the installer: the keys you enter are stored encrypted with it.
   If it is missing: `openssl rand -hex 32`, then `deploy/reload.sh`.
 - **The sender.** Sending runs as its own service, every 15 minutes, never inside the web service:
@@ -39,7 +39,7 @@ OpenCTI the address has no score.
   ```bash
   deploy/connectors_timer.sh install    # once (sudo)
   deploy/connectors_timer.sh status     # whether it runs, and when next
-  deploy/connectors_timer.sh run        # send now, for a first look (through its service; asks for sudo)
+  deploy/connectors_timer.sh run        # send now (through its service; asks for sudo)
   ```
 
   Settings → Connectors says when the sender is not installed.
@@ -59,7 +59,7 @@ Written for OpenCTI 7. An administrator of your OpenCTI does this once.
 4. **A user** in that group only. OpenCTI adds new users to its default group as well: remove that group from the
    user, or set the user's own maximum confidence to 50, otherwise Looking Glass's objects arrive at confidence 100.
 5. **Three labels** (Settings → Taxonomies → Labels): `looking-glass`, `victim-device`, `looking-glass-analysis`.
-   Looking Glass sends only these; without them OpenCTI leaves the labels off and nothing else changes.
+   Without them OpenCTI leaves the labels off and nothing else changes.
 6. **An API token** for that user. OpenCTI shows it once: copy it then.
 7. **A TAXII Push ingester** (Data → Ingestion → TAXII Push) owned by that user, and **start it**: a new one is
    stopped, and while it is stopped its address answers "not found". Its address, for Looking Glass, is
@@ -69,9 +69,9 @@ What arrives, per report day:
 
 - one **grouping** per device ("198.18.17.101: 6 report(s) on 2026-11-23"), marked with the target's TLP and signed
   by your organisation;
-- one **note** per device and report, laid out as a list: the report (linked to Shadowserver's page), records, days
-  seen, impact, infections, CVEs, the ATT&CK suggestion with its reason, the recommended action;
-- the **address**, with a short description saying it is a victim, linked to its malware, CVEs and techniques.
+- one **note** per device and report, as a list: the report (linked to Shadowserver's page), records, days seen,
+  impact, infections, CVEs, the ATT&CK suggestion with its reason, the recommended action;
+- the **address**, described as a victim, linked to its malware, CVEs and techniques.
 
 ![OpenCTI: one grouping per device and report day, marked TLP:AMBER and signed by the CSIRT](media/connectors/opencti-groupings.png)
 
@@ -97,8 +97,7 @@ The key is used for MISP's API only, never to sign in to MISP's pages.
 What arrives: one **event** per report day ("Looking Glass analysis 2026-11-23: 7 device(s)"), shared with your
 organisation only and never published by Looking Glass. It holds one device object per address (MISP's ip-port
 object, with tags for the reports, relation, impact, infections and CVEs), the ATT&CK suggestions as galaxy
-entries, and an **event report**: a summary with every device, then per device a table of its reports and the
-details as a list. In the report, each address and technique links to its entry in the event.
+entries, and an **event report**: a summary of every device, then per device a table of its reports and the details.
 
 ![MISP: the day's event, shared with your organisation only and not published](media/connectors/misp-event.png)
 
@@ -114,11 +113,11 @@ Settings → Connectors → **Add a target** (administrators):
 
 1. Choose OpenCTI or MISP, give the address and the key, and pick the TLP (AMBER unless you choose otherwise).
 2. **Test.** Looking Glass checks the address, the certificate, the key and its rights, then sends one test object
-   ("Looking Glass connector test"). A target can only be saved after its test passed, so a wrong address, key or
-   right is found here, not later.
+   ("Looking Glass connector test"). A target is saved only after its test passes.
 3. The target is saved **off**. Tick what it receives: networks of your constituency (whole, or some of their address
-   blocks) and other ranges. A new target receives nothing until you tick something.
-4. **Turn it on.** The next run sends the last 30 days, then each new day once its reports have arrived.
+   blocks) and other ranges. It receives no reports until you tick something.
+4. **Turn it on.** It is checked again; if changed or deleted meanwhile, nothing is turned on. The next run sends the
+   last 30 days, then each new day once its reports have arrived.
 
 Adding, changing and removing a target, and giving it a new key, ask you to confirm with your passkey or
 authenticator code every time. Every send, failure and revocation is in the audit log.
@@ -135,16 +134,16 @@ Each **report day** is sent as its own unit:
 | A day the quarterly purge removed | its event deleted | revoked |
 
 **A new day never overwrites an earlier one.** A device seen on the 23rd and the 24th is in both days' events in
-MISP (MISP's correlation links them), and in both days' groupings in OpenCTI. The note of the 23rd keeps saying
-"seen on 8 days"; the note of the 24th says 9. That is the history, not a duplicate.
+MISP and in both days' groupings in OpenCTI. The note of the 23rd keeps saying "seen on 8 days"; the note of the 24th
+says 9. That is the history, not a duplicate.
 
 **Within a day, nothing is ever doubled.** Every object has a fixed id, so sending a day again updates what is
-there. A day is worked out again when late records for it arrive, when Looking Glass's knowledge changes (an
-ATT&CK suggestion confirmed, a recommended action reworded), or when the target's TLP or what it receives changes.
-Only the objects that changed are sent.
+there. A day is worked out again when late records arrive, when Looking Glass's knowledge changes (an ATT&CK
+suggestion confirmed, a recommended action reworded), or when the target's TLP or what it receives changes. Only the
+objects that changed are sent.
 
 **What is shared across days exists once in OpenCTI:** the address, the malware, the CVEs and MITRE's techniques.
-Each day adds its links to them, so the address's page shows every day it appeared.
+Each day adds its links to them.
 
 **OpenCTI imports after it accepted a send.** Ten minutes later Looking Glass asks OpenCTI which of its objects it
 holds and sends any missing one again, up to three times. One still missing is reported in the connector's log and
@@ -167,6 +166,5 @@ again, sent back to a page or written to a log. To keep it outside Looking Glass
 `LG_TARGET_<ID>_KEY` (the exact name is on the target's card), then `deploy/reload.sh`: a key there is used in place
 of the stored one. To replace a key, use **New key** on the target: the new one is tested before it is kept.
 
-A stored key works only for the target's address it was stored for: when the address changes, the card asks for the
-key again ("This target has no usable key: enter it again"). Keys stored by a release before this one are asked for
-once more after the update.
+A stored key works only for the address it was stored for: when the address changes, the card asks for the key again
+("This target has no usable key: enter it again").

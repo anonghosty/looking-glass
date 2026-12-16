@@ -175,7 +175,7 @@
       if (x.defined) def.append(el("b", null, x.title || x.malpedia || "Defined"), el("small", null, `${x.malpedia ? `Malpedia ${x.malpedia} · ` : ""}${x.references.length} reference${x.references.length === 1 ? "" : "s"}${x.by ? ` · ${x.by}` : ""}${x.updated ? `, ${x.updated}` : ""}${known ? ` · also ${known.slice(10)}` : ""}`));
       else if (x.family_found) def.append(el("b", "mono", x.family_found.replace("actor:", "")), el("small", null, known || "found in Malpedia"));
       else if (srcs.length) def.append(el("b", null, srcs.join(", ")), el("small", null, "describe this name (open Define to see what they say)"));
-      else def.append(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "—"));
+      else def.append(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "-"));
       const act = el("td", "dz-act"), b = el("button", `lg-btn sm${x.defined || x.family_found || srcs.length ? "" : " primary"}`, x.defined ? "Edit" : "Define"); b.type = "button";
       b.addEventListener("click", () => openEditor(x.name, "infections"));
       act.append(intelBtn(x.name, "infections"), notesBtn(x.name, "infections"), b);
@@ -186,7 +186,7 @@
       else if (x.last_seen?.length) {
         seen.append(el("span", "muted", "Last seen in "), document.createTextNode(x.last_seen[0].report), el("span", "muted", ` on ${x.last_seen[0].date}`));
         if (x.last_seen.length > 1) seen.title = x.last_seen.map((s) => `${s.report}: ${s.date}`).join("\n");
-      } else seen.append(el("span", "muted", x.seen_days ? `Not seen in the last ${x.seen_days} day${x.seen_days === 1 ? "" : "s"}` : "—"));
+      } else seen.append(el("span", "muted", x.seen_days ? `Not seen in the last ${x.seen_days} day${x.seen_days === 1 ? "" : "s"}` : "-"));
       tr.append(el("td", "mono dz-name", x.name), seen, status, def, acrossCell("infections", x.name), act);
       tb.append(tr);
     }
@@ -249,7 +249,7 @@
         if (x.defined) status.append(pill("Note", "ok"));
       } else status.append(pill(x.defined ? "Defined" : "Needs a definition", x.defined ? "ok" : "warn"));
       const what = el("td", "dz-def");
-      what.append(el("b", null, x.title || (x.cve ? "CVE" : "—")));
+      what.append(el("b", null, x.title || (x.cve ? "CVE" : "-")));
       // what it is, in full: a CVE's public description (NVD / CVE.org / CISA), another issue's definition (2026-11-19)
       if (x.description) what.append(el("p", "dz-what-d", x.description));
       if (x.by) what.append(el("small", null, `${x.cve ? "Note" : "Definition"} by ${x.by}${x.updated ? `, ${x.updated}` : ""}`));

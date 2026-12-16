@@ -21,6 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = os.path.dirname(HERE)
 DEPLOY = os.path.join(PLATFORM, "deploy")
 TOOL = os.path.join(DEPLOY, "verify_install.py")
+sys.path.insert(0, HERE)
+from _secret_names import secret_name  # noqa: E402  (never the installation's secrets in the copy, review 2026-12-15)
 checks, fails = 0, []
 
 
@@ -37,7 +39,7 @@ tmp = tempfile.mkdtemp(prefix="lg-start-locale-")
 try:
     copy = os.path.join(tmp, "platform")
     shutil.copytree(PLATFORM, copy, symlinks=True,
-                    ignore=lambda d, names: [n for n in names if n in SKIP_DIRS or n.endswith(".pyc")])
+                    ignore=lambda d, names: [n for n in names if n in SKIP_DIRS or n.endswith(".pyc") or secret_name(n)])
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "PYTHON")) and k not in ("LANG", "LANGUAGE")}
     env.update(LANG="en_US.UTF-8", PYTHONIOENCODING="utf-8:strict")
     cmd = [sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", TOOL, "--folder", copy,

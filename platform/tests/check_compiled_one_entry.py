@@ -14,6 +14,7 @@ An installation made in a temporary folder (the release's lists written by deplo
 6. Security -> Code check still lists every file (the state keeps each finding); the event is labelled in the Audit
    portal.
 Run: .venv/bin/python tests/check_compiled_one_entry.py"""
+import atexit
 import os
 import shutil
 import sys
@@ -70,7 +71,30 @@ def compiled_name(s):
     return ".pyc" in s or "__pycache__" in s
 
 
-W = tempfile.mkdtemp(prefix="lg-compiled-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+W = _tmp(tempfile.mkdtemp(prefix="lg-compiled-"))
 root = os.path.join(W, "platform")
 SHIPPED = ["app.py", "auth.py", "findings.py", "tools/helper.py", "manage/region_aliases.py", "deploy/update_libraries.sh"]
 for r in SHIPPED:
@@ -142,6 +166,5 @@ ok("Security → Code check: every compiled file is still a finding in the state
 ok("code_integrity_compiled has a readable name and a tab in the Audit portal",
    "code_integrity_compiled" in audit_portal.LABEL and audit_portal.TAB_OF.get("code_integrity_compiled") == "system")
 
-shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} compiled-files summary checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

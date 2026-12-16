@@ -21,7 +21,8 @@ out of date until it is copied again; this script says so and does it, with sudo
         every Looking Glass unit installed here: the web service, the unusual-activity and connectors workers with
         their timers, the update helper with its path unit; exit 0 only when every one was compared and is up to
         date, 3 when any is out of date or MISSING (a unit install --all adds), 4 when none is installed here, 5 when any was not compared (it runs another
-        folder, or deploy/install.sh did not write it): not confirmed. Writes what it found to
+        folder, or deploy/install.sh did not write it): not confirmed, 7 when any was REFUSED (a setting in .env
+        it cannot carry, such as a relative BACKUP_DIR; install --all too). Writes what it found to
         data/units_state.json (the administrators' bell and Settings read it)
   deploy/service_unit.py install --all [--name NAME] [--yes] [--dry-run] [--add-missing] [--skip-web]
         [--skip-unusual] [--skip-hostpat] [--skip-update-helper] [--skip-units]
@@ -34,12 +35,15 @@ out of date until it is copied again; this script says so and does it, with sudo
         or with --add-missing (deploy/install.sh, the first installation). A kind in LG_SKIP_UNITS (.env: web,
         unusual, hostpat, update or all) or given with --skip-* is never added. --dry-run shows the changes and stops
         (nothing written); no terminal and no --yes: shows the steps, changes nothing, exit 3. Exit 1: a step failed
-        and the old files were put back; 6: an added timer is not running (named, with the fix)
+        and the old files were put back, the added ones removed; 6: an added timer is not running (named, with the fix)
   deploy/service_unit.py health [--name NAME]
         the state of every Looking Glass unit installed here: a unit whose start check refused it (systemd: "Skipped
         due to 'exec-condition'", ConditionResult=no) is an ERROR, with the checker's line from the journal; a failed
         unit is an ERROR; an installed timer or path unit that is not enabled and active, or a timer with no next
         run, is an ERROR; exit 5 when there is an ERROR, else 0
+  deploy/service_unit.py name-check [--name NAME]
+        every entry point's name check (the installers, the unit scripts): exit 2 with "not a service name: ..." or
+        "refused: ..." (another service's units, name_refusal); else exit 0, with a WARNING for an installed old name
   deploy/service_unit.py started UNIT...
         each timer or path unit enabled, active and (a timer) with a next run; exit 0, else 6 with the fix. The
         timer scripts' install ends with it (deploy/unusual_timer.sh, hostpat_timer.sh, connectors_timer.sh,
@@ -64,7 +68,10 @@ import time  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 TEMPLATE = os.path.join(HERE, "looking-glass.service.template")
-SYSTEMD_DIR = os.environ.get("LG_SYSTEMD_DIR") or "/etc/systemd/system"   # another folder only in the checks
+# the checks' folder switches (LG_SYSTEMD_DIR, LG_SYSTEMD_VENDOR_DIRS) are never taken as root: a site's sudoers may
+# keep the environment, so root always uses the real folders
+AS_ROOT = os.geteuid() == 0
+SYSTEMD_DIR = (not AS_ROOT and os.environ.get("LG_SYSTEMD_DIR")) or "/etc/systemd/system"   # another folder only in the checks
 
 
 def home_of(user):
@@ -165,8 +172,28 @@ CA_COPY = object()                           # ca_file_ok's answer: bind the cop
 PEM_CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\r?\n((?:[A-Za-z0-9+/=]{1,76}\r?\n){1,4000})-----END CERTIFICATE-----")
 
 
-def ca_copy_path():
-    return os.path.join(CA_COPY_DIR, CA_COPY_NAME)
+def ca_copy_dir(project=None):
+    """This installation's own folder for the copy: CA_COPY_DIR/<the first 16 hex digits of the SHA-256 of this
+    platform folder's real path>. One per installation (a second installation on the computer has its own), the same
+    after a rename of the service (the folder and its .env do not change); its mongo_ca.json names the folder."""
+    import hashlib
+    return os.path.join(CA_COPY_DIR, hashlib.sha256(os.path.realpath(project or PROJECT).encode()).hexdigest()[:16])
+
+
+def ca_copy_path(project=None):
+    return os.path.join(ca_copy_dir(project), CA_COPY_NAME)
+
+
+def legacy_ca_copy(src):
+    """The one copy for the whole computer of releases before 2026-12-15 (CA_COPY_DIR/mongo_ca.pem) when its
+    mongo_ca.json names src as its source, else None: only then is it this installation's to move."""
+    try:
+        with open(os.path.join(CA_COPY_DIR, CA_COPY_META), encoding="utf-8") as f:
+            if json.load(f).get("source") == src and os.path.isfile(os.path.join(CA_COPY_DIR, CA_COPY_NAME)):
+                return os.path.join(CA_COPY_DIR, CA_COPY_NAME)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
 
 
 def _der_items(der, start, end):
@@ -248,19 +275,11 @@ def place_ca_copy(src, folder=None):
     and the copy's SHA-256). The folder is made root's and 755 when missing; one that is a link, not root's (when run as
     root) or writable by others is refused. Returns the copy's path; ValueError when refused (nothing written)."""
     import hashlib
-    import stat as st_
-    folder = folder or CA_COPY_DIR
+    folder = folder or ca_copy_dir()
     body = cert_only(read_ca_source(src))
-    if os.path.lexists(folder):
-        s = os.lstat(folder)
-        if not st_.S_ISDIR(s.st_mode):
-            raise ValueError(f"{folder} is not a folder (a link is not followed)")
-        if (os.geteuid() == 0 and s.st_uid != 0) or s.st_mode & 0o022:
-            raise ValueError(f"{folder} must be root's and writable by root alone")
-    else:
-        os.mkdir(folder, 0o755)
-        os.chmod(folder, 0o755)  # nosec B103: public certificates only; the units must read it
-    meta = json.dumps({"source": src, "sha256": hashlib.sha256(body).hexdigest(), "at": round(time.time())}).encode()
+    _ca_folder(folder)
+    meta = json.dumps({"source": src, "sha256": hashlib.sha256(body).hexdigest(), "at": round(time.time()),
+                       "project": os.path.realpath(PROJECT)}).encode()
     for name, data in ((CA_COPY_NAME, body), (CA_COPY_META, meta)):
         tmp = os.path.join(folder, f".{name}.{os.getpid()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
@@ -276,13 +295,47 @@ def place_ca_copy(src, folder=None):
     return os.path.join(folder, CA_COPY_NAME)
 
 
+def _ca_folder(folder):
+    """CA_COPY_DIR, then folder (this installation's, inside it): made root's and 755 when missing; one that is a link,
+    not root's (when run as root) or writable by others is refused (ValueError, nothing written)."""
+    import stat as st_
+    for d in (CA_COPY_DIR, folder):
+        if os.path.lexists(d):
+            s = os.lstat(d)
+            if not st_.S_ISDIR(s.st_mode):
+                raise ValueError(f"{d} is not a folder (a link is not followed)")
+            if (os.geteuid() == 0 and s.st_uid != 0) or s.st_mode & 0o022:
+                raise ValueError(f"{d} must be root's and writable by root alone")
+        else:
+            os.mkdir(d, 0o755)
+            os.chmod(d, 0o755)  # nosec B103: public certificates only; the units must read it
+
+
+def migrate_ca_copy(src, project=None):
+    """As root: the computer's one old copy (legacy_ca_copy) moved into this installation's folder when its record
+    names src; any other one is left for the installation it belongs to. Returns the new path, or '' (nothing moved)."""
+    old = legacy_ca_copy(src)
+    if not old:
+        return ""
+    folder = ca_copy_dir(project)
+    _ca_folder(folder)
+    for name in (CA_COPY_NAME, CA_COPY_META):
+        os.replace(os.path.join(CA_COPY_DIR, name), os.path.join(folder, name))
+    return os.path.join(folder, CA_COPY_NAME)
+
+
 def remove_ca_copy(folder=None):
-    folder = folder or CA_COPY_DIR
+    """This installation's own copy and record (never another installation's), then its folder when empty."""
+    folder = folder or ca_copy_dir()
     for name in (CA_COPY_NAME, CA_COPY_META):
         try:
             os.unlink(os.path.join(folder, name))
         except FileNotFoundError:
             pass
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass
 
 
 def ca_copy_source(project, user):
@@ -312,18 +365,24 @@ def ca_copy_steps(project, user):
         spec.loader.exec_module(sf)
         return sf.isolated(sys.executable if os.path.isabs(sys.executable or "") else "/usr/bin/python3",
                            os.path.abspath(__file__), other_account=True)
+    own = ca_copy_path(project)
     if src:
+        # the computer's one old copy, when its record names this source: moved into this installation's folder first
+        steps, have_at = [], own
+        if not os.path.lexists(own) and legacy_ca_copy(src):
+            steps, have_at = [me() + ["ca-copy", "--migrate", src]], legacy_ca_copy(src)
         try:
             want = cert_only(read_ca_source(src))
         except ValueError:
             want = None
         try:
-            with open(ca_copy_path(), "rb") as f:
+            with open(have_at, "rb") as f:
                 have = f.read()
         except OSError:
             have = None
-        return [] if want is not None and want == have else [me() + ["ca-copy", src]]
-    return [me() + ["ca-copy", "--remove"]] if os.path.lexists(ca_copy_path()) else []
+        return steps if want is not None and want == have else steps + [me() + ["ca-copy", src]]
+    # only this installation's own copy: another installation's, or the old one copy, is never removed here
+    return [me() + ["ca-copy", "--remove"]] if os.path.lexists(own) else []
 
 
 def audit_key_steps(project, user):
@@ -418,7 +477,7 @@ def home_needs(project, user, unit="web"):
             v2 = ca_file_ok(v, k, copy_ok=(k == "MONGO_TLS_CA_FILE")) if k in CA_KEYS else key_file_ok(v, k, user)
             if v2 is CA_COPY:
                 # the certificates-only copy over the original path (no "-": a unit never starts with the original)
-                lines.append(f"BindReadOnlyPaths={_unit_path(ca_copy_path(), 'the copy')}:{_unit_path(v, k)}")
+                lines.append(f"BindReadOnlyPaths={_unit_path(ca_copy_path(project), 'the copy')}:{_unit_path(v, k)}")
             else:
                 lines.append(f"BindReadOnlyPaths=-{_unit_path(v2, k)}")
     return "\n".join(dict.fromkeys(lines)) or NO_HOME_NEEDS
@@ -459,7 +518,42 @@ def render(template_text, user, project, bind, pdir=None):
 
 
 HELPER_TEMPLATES = {"connectors": "looking-glass-connectors", "unusual": "looking-glass-unusual", "hostpat": "looking-glass-hostpat",
-                    "update": "looking-glass-update"}
+                    "update": "looking-glass-update", "backup": "looking-glass-backup"}
+
+
+def backup_dir_refusal(path, project, home):
+    """Why a folder is refused as the backup folder, or "" (manage/backup.sh bk_dest_refusal: the same rule). The unit
+    binds it writable, so never /, the home itself or a dot-folder in it (.ssh...), the platform's folder or a folder in
+    it but its backups/ (the archive would hold the archives before it), or a folder above the platform's folder."""
+    d, p, h = (os.path.realpath(x) for x in (path, project, home or "/"))
+    if d == "/":
+        return "the root folder"
+    if home and d == h:
+        return "the home folder itself"
+    if (d + "/").startswith(os.path.join(p, "backups") + "/"):
+        return ""                                    # also when the platform is in a dot-folder
+    if home and (d + "/").startswith(h.rstrip("/") + "/."):
+        return f"a dot-folder of the home ({h})"
+    if (d + "/").startswith(p + "/"):
+        return "the platform's folder or a folder in it (only its backups/ is left out of the archive)"
+    if (p + "/").startswith(d + "/"):
+        return "a folder above the platform's folder"
+    return ""
+
+
+def backup_dir(project, user):
+    """The daily backup's folder: BACKUP_DIR in .env (a full path, or ~/... in the service user's home), else
+    ~/backups. ValueError for a relative path, one a unit file cannot carry, or one backup_dir_refusal() refuses."""
+    v = (env_values(project, ["BACKUP_DIR"]).get("BACKUP_DIR") or "~/backups").strip()
+    if v == "~" or v.startswith("~/"):
+        v = home_of(user) + v[1:]
+    if not os.path.isabs(v):
+        raise ValueError(f"BACKUP_DIR must be a full path, not {v!r}")
+    v = _unit_path(os.path.normpath(v), "BACKUP_DIR")
+    why = backup_dir_refusal(v, project, home_of(user))
+    if why:
+        raise ValueError(f"BACKUP_DIR {v!r} is refused: {why}")
+    return v
 
 
 def render_unit(template_text, kind, user, project, root=None, name=None, pdir=None):
@@ -477,6 +571,8 @@ def render_unit(template_text, kind, user, project, root=None, name=None, pdir=N
     the_pdir = pipeline_dir(project) if pdir is None else (pdir or None)
     secrets_line = pipeline_secrets_line(the_pdir)
     template_text = template_text.replace("@PIPELINE_SECRETS_HIDDEN@", pipeline_hidden_line(the_pdir))
+    if "@BACKUP_DIR@" in template_text:
+        template_text = template_text.replace("@BACKUP_DIR@", backup_dir(project, user))
     return template_text.replace("@USER@", user).replace("@PROJECT@", project) \
         .replace("@ROOT@", _unit_path(root or project, "the Looking Glass folder")).replace("@NAME@", name or "") \
         .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
@@ -595,19 +691,115 @@ def ask_root(step):
 
 
 UNIT_FILE_RE = re.compile(r"[A-Za-z0-9_.@-]{1,200}\.(service|timer|path)")
+# where the system's own units live (never written here); LG_SYSTEMD_VENDOR_DIRS only in the checks, as LG_SYSTEMD_DIR
+VENDOR_DIRS_DEFAULT = ("/run/systemd/transient", "/run/systemd/generator.early", "/run/systemd/system",
+                       "/run/systemd/generator", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
+                       "/lib/systemd/system", "/run/systemd/generator.late")
+VENDOR_DIRS = tuple(d for d in os.environ["LG_SYSTEMD_VENDOR_DIRS"].split(":") if d) \
+    if os.environ.get("LG_SYSTEMD_VENDOR_DIRS") and not AS_ROOT else VENDOR_DIRS_DEFAULT
+
+
+UNIT_TYPES = ("service", "socket", "device", "mount", "automount", "swap", "target", "path", "timer", "slice", "scope")
+
+
+# THE service-name rule, the only copy: deploy/install.sh, the guided installer and the five unit scripts ask
+# `service_unit.py name-check` (tests/check_install_timers.py PB-G6 feeds them all the same names)
+NAME_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,149}"
+
+
+def installed_legacy(name, project=None):
+    """True for a name made before NAME_PATTERN (a "." or a first "_") whose own .service in the systemd folder runs
+    this folder (WorkingDirectory=). Never an "@" (systemd reads x@y as an instance of the template x@.service and adds
+    that template's drop-ins), a unit type ending (systemctl restart x.socket acts on x.socket), a first "-" (systemctl
+    reads -x as an option) or a first "." (a hidden file)."""
+    if not isinstance(name, str) or re.fullmatch(NAME_PATTERN, name) \
+            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,149}", name) \
+            or name.rsplit(".", 1)[-1] in UNIT_TYPES:
+        return False
+    project = os.path.realpath(project or PROJECT)
+    for u in sorted(own_units(name)):
+        unit = os.path.join(SYSTEMD_DIR, u)
+        if u.endswith(".service") and os.path.lexists(unit):
+            try:
+                with open(unit, encoding="utf-8") as f:
+                    wd = (directives(f.read()).get("WorkingDirectory") or [""])[-1]
+            except OSError:
+                continue
+            if wd and os.path.realpath(wd) == project:
+                return True
+    return False
+
+
+def name_charset_refusal(name, project=None):
+    """'' for a name of NAME_PATTERN, or an installed_legacy() one (it goes on with name_warning()); else why not:
+    every place a name enters (--name, LG_SERVICE) checks this first."""
+    if isinstance(name, str) and re.fullmatch(NAME_PATTERN, name) or installed_legacy(name, project):
+        return ""
+    return (f"not a service name: {name!r} (letters, digits, _ and - only, starting with a letter or digit; for "
+            "example looking-glass or lg_prod)")
+
+
+def name_warning(name, project=None):
+    """The WARNING, with the rename steps, for an installed_legacy() name; else ''."""
+    if not installed_legacy(name, project):
+        return ""
+    units = [u for u in sorted(own_units(name)) if os.path.lexists(os.path.join(SYSTEMD_DIR, u))]
+    new = re.sub(r"[^A-Za-z0-9_-]", "_", name).lstrip("_-")[:150] or "looking-glass"
+    try:                                       # the web service under the new name, from the old one's own values
+        with open(os.path.join(SYSTEMD_DIR, f"{name}.service"), encoding="utf-8") as f:
+            user, folder, bind = installed_values(f.read()) or ("<user>", PROJECT, "<host:port>")
+    except OSError:
+        user, folder, bind = "<user>", PROJECT, "<host:port>"
+    q = shlex.quote
+    return (f"WARNING: the service name {name!r} breaks the name rule: this installation goes on, a new one is refused. "
+            f"To rename: deploy/service_unit.py render --user {q(user)} --project {q(folder)} --bind {q(bind)} --out "
+            f"{q(os.path.join(HERE, new + '.service'))}; sudo systemctl disable --now {' '.join(units)}; sudo rm -f "
+            f"{' '.join(q(os.path.join(SYSTEMD_DIR, u)) for u in units)}; set LG_SERVICE={new} in .env; "
+            "deploy/service_unit.py install --all --add-missing; then deploy/backup_timer.sh install and "
+            "deploy/connectors_timer.sh install, if you use them.")
+
+
+def name_refusal(name, project=None):
+    """'' when NAME (--name, else LG_SERVICE in .env) may name this installation's units as root; else why not. Refused:
+    a name name_charset_refusal() refuses (an "@" instance, a unit type ending as in "ssh.service"), a unit of
+    one of its names (own_units) that the system ships or generates (VENDOR_DIRS), or a .service of its names in the
+    systemd folder that does not run this folder (WorkingDirectory=): LG_SERVICE=ssh never makes ssh.service "own" for
+    install, restart, enable, disable or rm (PONY_BK3 nice 1, PONY_BK6)."""
+    project = os.path.realpath(project or PROJECT)
+    if name_charset_refusal(name, project):
+        return name_charset_refusal(name, project)
+    why = f"{name!r} names another service's units: give --name with this installation's own service name"
+    if any(os.path.lexists(os.path.join(d, u)) for d in VENDOR_DIRS for u in own_units(name)):
+        return why
+    for u in sorted(own_units(name)):
+        unit = os.path.join(SYSTEMD_DIR, u)
+        if not u.endswith(".service") or not os.path.lexists(unit):
+            continue
+        try:
+            with open(unit, encoding="utf-8") as f:
+                wd = (directives(f.read()).get("WorkingDirectory") or [""])[-1]
+        except OSError:
+            wd = ""
+        if not wd or os.path.realpath(wd) != project:
+            return why
+    return ""
 
 
 def as_root_refusal(step, project=None, name=None):
     """'' when the --as-user parent may run this step as root: exactly one of the steps the sudo path runs, else why
-    not. install -m 644 <a file in deploy/> <a unit file in the systemd folder>; systemctl daemon-reload; systemctl
-    restart <units>; systemctl enable --now <units>, each one of this installation's own (enable_allowed(name), the
-    whole name compared, one argument each; any other word refuses the whole call); this file's ca-copy and
-    audit_key_place.py's move, run with python -I. install --all checks every step of its one sudo with this, in
-    both paths (sudo and --as-user)."""
+    not. install -m 644 <a file in deploy/, or one kept in backups/service-<time>/ with the target's name> <one of
+    this installation's own unit files (own_units(name)) in the systemd folder>; rm -f|-rf -- <a unit file this
+    installation adds, or its .d>; systemctl daemon-reload; systemctl restart <own_units(name)>; systemctl
+    disable|enable --now <enable_allowed(name)>: the whole name compared, one argument each, any other word refuses
+    the whole call, and never under a name name_refusal() refuses; this file's ca-copy and audit_key_place.py's move,
+    run with python -I. install --all checks every step of its one sudo with this, in both paths (sudo and --as-user)."""
     project = os.path.abspath(project or PROJECT)
+    n = name or service_name()
     if isinstance(step, list) and step[:3] == ["systemctl", "enable", "--now"]:
         units = step[3:]
-        allowed = enable_allowed(name or service_name())
+        if name_refusal(n, project):                                  # the name itself first (PONY_BK3 nice 1)
+            return name_refusal(n, project)
+        allowed = enable_allowed(n)
         if not units or len(set(units)) != len(units) or not all(isinstance(u, str) and u in allowed for u in units):
             return "enable --now takes only this installation's own units, by their whole names"
         return ""
@@ -617,21 +809,48 @@ def as_root_refusal(step, project=None, name=None):
         if len(step) != 5 or step[1:3] != ["-m", "644"]:
             return "install takes -m 644 SOURCE TARGET only"
         src, dst = os.path.realpath(step[3]), step[4]
-        if os.path.dirname(src) != os.path.realpath(HERE) or not UNIT_FILE_RE.fullmatch(os.path.basename(src)):
-            return f"the source is not a unit file in {HERE}"
+        kept = os.path.dirname(src)          # install --all's put-back: the old file kept in backups/service-<time>/
+        is_kept = (os.path.dirname(kept) == os.path.realpath(os.path.join(project, "backups"))
+                   and re.fullmatch(r"service-\d{8}-\d{6}", os.path.basename(kept)) is not None
+                   and os.path.basename(src) == os.path.basename(dst))
+        if not (os.path.dirname(src) == os.path.realpath(HERE) or is_kept) or not UNIT_FILE_RE.fullmatch(os.path.basename(src)):
+            return f"the source is not a unit file in {HERE} (or one kept in backups/service-<time>/ under the same name)"
         if os.path.dirname(os.path.abspath(dst)) != os.path.abspath(SYSTEMD_DIR) \
                 or not UNIT_FILE_RE.fullmatch(os.path.basename(dst)):
             return f"the target is not a unit file in {SYSTEMD_DIR}"
+        if os.path.basename(dst) not in own_units(n):      # never another service's unit
+            return "install writes only this installation's own unit files, by their whole names"
+        if name_refusal(n, project):
+            return name_refusal(n, project)
         return ""
     if step == ["systemctl", "daemon-reload"]:
         return ""
+    if step[:3] == ["systemctl", "disable", "--now"]:            # install --all's rollback of a unit it enabled
+        units = step[3:]
+        if not units or len(set(units)) != len(units) or not all(u in enable_allowed(n) for u in units):
+            return "disable --now takes only this installation's own units, by their whole names"
+        return name_refusal(n, project)
+    if step[0] == "rm" and len(step) == 4 and step[1:3] in (["-f", "--"], ["-rf", "--"]):
+        # install --all's rollback (B07-3): a unit file it added, or that unit's .d; the whole name, in the systemd
+        # folder itself (rm takes the name: a link is removed, never followed)
+        base = os.path.basename(step[3])
+        unit = base if step[1] == "-f" else (base[:-2] if base.endswith(".d") else "")
+        own = {f"{n}{sfx}.{ext}" for k, sfx, exts in UNIT_KINDS if k in ADD_KINDS for ext in exts}   # what it adds
+        if step[3] != os.path.join(SYSTEMD_DIR, base) or unit not in own:
+            return "rm takes only this installation's own unit file (or its .d) in the systemd folder"
+        return name_refusal(n, project)
     if step[:2] == ["systemctl", "restart"] and len(step) > 2:
-        return "" if all(UNIT_FILE_RE.fullmatch(u) or re.fullmatch(r"[A-Za-z0-9_.@-]{1,200}", u) for u in step[2:]) \
-            else "not a unit name"
+        units, own = step[2:], own_units(n)     # the web install names its service bare
+        if len(set(units)) != len(units) or not all(u in own or f"{u}.service" in own for u in units):
+            return "restart takes only this installation's own units, by their whole names"
+        if name_refusal(n, project):
+            return name_refusal(n, project)
+        return ""
     if len(step) >= 6 and step[1:3] == ["-I", "-X"] and step[3].startswith("pycache_prefix=") \
             and step[0] in (sys.executable, "/usr/bin/python3"):
         script, rest = os.path.abspath(step[4]), step[5:]
-        if script == os.path.abspath(__file__) and rest[:1] == ["ca-copy"] and len(rest) == 2:
+        if script == os.path.abspath(__file__) and rest[:1] == ["ca-copy"] \
+                and (len(rest) == 2 or (len(rest) == 3 and rest[1] == "--migrate")):
             return ""
         if script == os.path.join(project, "audit_key_place.py") and rest[:1] == ["move"] and len(rest) == 3:
             return ""
@@ -692,8 +911,8 @@ def root_as_user(argv):
     rest = [a for i, a in enumerate(argv) if a != "--as-user" and (i == 0 or argv[i - 1] != "--as-user")]
     # the service name enable --now is held to: --name, else LG_SERVICE in .env (read here, by root, before the child)
     svc = rest[rest.index("--name") + 1] if "--name" in rest and rest.index("--name") + 1 < len(rest) else service_name()
-    if not re.fullmatch(r"[A-Za-z0-9_.@-]+", svc):
-        print(f"Refused: not a service name: {svc!r}.")
+    if name_charset_refusal(svc):
+        print(f"Refused: {name_charset_refusal(svc)}.")
         return 2
     sys.dont_write_bytecode = True                   # root writes no compiled file anywhere
     req_r, req_w = os.pipe()
@@ -791,8 +1010,10 @@ def cmd_install(name, yes):
 STATE_FILE = os.path.join(PROJECT, "data", "units_state.json")       # check --all writes it; the bell reads it
 # (kind, suffix of the unit's name, the unit files of that kind); "web" is the service of render() above
 UNIT_KINDS = (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")), ("hostpat", "-hostpat", ("service", "timer")),
-              ("connectors", "-connectors", ("service", "timer")), ("update", "-update", ("service", "path")))
-# the kinds install --all adds when they are missing (connectors stay opt-in: deploy/connectors_timer.sh install)
+              ("connectors", "-connectors", ("service", "timer")), ("update", "-update", ("service", "path")),
+              ("backup", "-backup", ("service", "timer")))
+# the kinds install --all adds when they are missing (connectors and backup stay opt-in: deploy/connectors_timer.sh
+# install, deploy/backup_timer.sh install)
 ADD_KINDS = ("web", "unusual", "hostpat", "update")
 SKIP_FLAGS = {"--skip-web": "web", "--skip-unusual": "unusual", "--skip-hostpat": "hostpat", "--skip-update-helper": "update"}
 
@@ -812,6 +1033,13 @@ def skipped_kinds(argv=()):
     if unknown:
         print(f"LG_SKIP_UNITS: not a unit kind, ignored: {', '.join(sorted(unknown))} (web, unusual, hostpat, update, all)")
     return words & set(ADD_KINDS)
+
+
+def own_units(name):
+    """Every unit file name of this installation, built from its service name (all UNIT_KINDS: install --all replaces a
+    changed connectors or backup unit too): what install -m 644 may write and systemctl restart may name as root (H1,
+    compared whole)."""
+    return {f"{name}{sfx}.{ext}" for _k, sfx, exts in UNIT_KINDS for ext in exts}
 
 
 def enable_allowed(name):
@@ -848,6 +1076,22 @@ def _this_user():
         return pwd.getpwuid(os.stat(PROJECT).st_uid).pw_name
     except (OSError, KeyError):
         return pwd.getpwuid(os.geteuid()).pw_name
+
+
+REFUSED = []      # the unit files compare_all() could not render (a setting in .env they cannot carry), its last call
+
+
+def _refusal(path, e):
+    return f"{path}: REFUSED, {e}; fix .env, then run deploy/service_unit.py install --all again."
+
+
+def refused_exit(rc):
+    """check --all / install --all: a unit refused by compare_all() makes the exit 7 where it would be 0 or 5 (not
+    compared); the other units were handled as usual."""
+    if REFUSED and rc in (0, 5):
+        print(f"{len(REFUSED)} unit file(s) REFUSED (named above): exit 7.")
+        return 7
+    return rc
 
 
 def compare_all(name, add_missing=False, skip=()):
@@ -904,10 +1148,14 @@ def compare_all(name, add_missing=False, skip=()):
                 if kind in skip:
                     row.update(state="skipped", new="", msg="LG_SKIP_UNITS")
                 else:
-                    with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
-                        row.update(state="missing", msg=path,
-                                   new=render_unit(f.read(), kind, user, PROJECT,
-                                                   _helper_root(PROJECT) if kind == "update" else None, unit_name))
+                    try:
+                        with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
+                            row.update(state="missing", msg=path,
+                                       new=render_unit(f.read(), kind, user, PROJECT,
+                                                       _helper_root(PROJECT) if kind == "update" else None, unit_name))
+                    except ValueError as e:
+                        row.update(state="none", refused=True, new="",
+                                   msg=_refusal(path, e))
                 out.append(row)
                 continue
             row = {"unit": f"{unit_name}.{part}", "path": path, "kind": kind, "part": part, "cur": cur, "new": ""}
@@ -915,12 +1163,19 @@ def compare_all(name, add_missing=False, skip=()):
                 row.update(state="none", msg=f"{path} does not run this folder ({PROJECT}): not compared.")
                 out.append(row)
                 continue
-            with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
-                new = render_unit(f.read(), kind, unit_user, PROJECT,
-                                  _helper_root(PROJECT) if kind == "update" else None, unit_name)
+            try:
+                with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
+                    new = render_unit(f.read(), kind, unit_user, PROJECT,
+                                      _helper_root(PROJECT) if kind == "update" else None, unit_name)
+            except ValueError as e:
+                # a setting the unit cannot carry (a relative BACKUP_DIR): this unit refused, the others go on
+                row.update(state="none", refused=True, msg=_refusal(path, e))
+                out.append(row)
+                continue
             same = [ln.rstrip() for ln in cur.strip().splitlines()] == [ln.rstrip() for ln in new.strip().splitlines()]
             row.update(state="same" if same else "old", new=new, msg=path)
             out.append(row)
+    REFUSED[:] = [r["msg"] for r in out if r.get("refused")]
     return out
 
 
@@ -984,9 +1239,24 @@ def cmd_check_all(name, skip=()):
     return 3
 
 
+def _ever_tried(v):
+    """Did systemd try this unit since it loaded it? Its condition's own time (ConditionTimestampMonotonic), a Result
+    other than success, or its ExecCondition's start time or pid. ConditionResult is "no" before the first try too, so
+    a worker whose timer has not fired yet looked refused (2026-12-16, a test install: three such units read ERROR)."""
+    if (v.get("ConditionTimestampMonotonic") or "0") != "0":
+        return True
+    if v.get("Result") not in ("success", "", None):
+        return True
+    ec = v.get("ExecCondition") or ""
+    pid = re.search(r"\bpid=(\d+)", ec)
+    st = re.search(r"\bstart_time=\[([^\]]*)\]", ec)
+    return bool((pid and pid.group(1) != "0") or (st and st.group(1).strip() not in ("", "n/a")))
+
+
 def unit_health(unit):
     """(level 'ok' | 'ERROR' | 'note', words) for one installed unit, from systemctl show (and the journal)."""
-    keys = ("LoadState", "ActiveState", "SubState", "Result", "NRestarts", "ConditionResult")
+    keys = ("LoadState", "ActiveState", "SubState", "Result", "NRestarts", "ConditionResult",
+            "ConditionTimestampMonotonic", "ExecCondition")
     try:
         r = subprocess.run(_systemctl() + ["show", unit, "-p", ",".join(keys)], capture_output=True, text=True,  # nosec B603 B607
                            timeout=30, check=False)
@@ -1005,6 +1275,9 @@ def unit_health(unit):
             line = hits[-1] if hits else ""
         except (OSError, subprocess.SubprocessError):
             pass
+        if not line and not _ever_tried(v):        # never ran: no start check ran, so nothing was refused
+            return "note", ("not run yet since systemd loaded it (no start recorded; a worker runs at its timer's next "
+                            "run). docs/TROUBLESHOOTING.md, 'skipped due to exec condition'")
         return "ERROR", ("skipped due to exec condition: its start check refused it (systemd: \"Skipped due to "
                          "'exec-condition'\", NRestarts=" + v.get("NRestarts", "?") + ")"
                          + (f". The check said: {line}" if line else ". See: journalctl -u " + unit + " -n 20")
@@ -1128,9 +1401,10 @@ def _service_user(rows):
 
 def cmd_install_all(name, yes, dry_run=False, add_missing=False, skip=()):
     """install --all: every out-of-date unit replaced and every missing unit of ADD_KINDS added (skip: never added),
-    with ONE sudo. Every step of that sudo is checked by as_root_refusal() first, in both paths (H1). The web unit,
+    with ONE sudo. Every step of that sudo, and of the put-back after a failure, is checked by as_root_refusal()
+    first, in both paths (H1). The web unit,
     the copies, systemd's reload and the restarts run as one chain: when it fails, the old files are put back
-    (backups/service-<time>/) and the exit is 1. Each added timer or path unit is then enabled on its own (`systemctl
+    (backups/service-<time>/), the ones it added removed, and the exit is 1. Each added timer or path unit is then enabled on its own (`systemctl
     enable --now`); one that fails, or is not enabled, active and (a timer) with a next run afterwards (unit_started),
     is named with its fix and the exit is 6, the others go on. Exit 3: not asked (dry run, or no terminal and no
     --yes), nothing changed."""
@@ -1221,6 +1495,7 @@ def cmd_install_all(name, yes, dry_run=False, add_missing=False, skip=()):
     if changed:
         print(f"The old files are kept in {keep}/")
     q = lambda s: " ".join(shlex.quote(a) for a in s)  # noqa: E731
+    had_d = {r["path"] for r in added if os.path.lexists(r["path"] + ".d")}     # a .d there before: never removed
     failed_each = []
     if ROOT_PIPE:                                    # --as-user: the root parent runs each step, checked one by one
         failed = False
@@ -1244,17 +1519,31 @@ def cmd_install_all(name, yes, dry_run=False, add_missing=False, skip=()):
         if rc == 6:
             failed_each = [u for u in enable if not unit_started(u)[0]] or ["(see above)"]
     if failed:
-        if changed:
-            back = [["install", "-m", "644", os.path.join(keep, r["unit"]), r["path"]] for r in changed]
+        if changed or added:
+            # the replaced files put back, and the files this run ADDED removed (B07-3): each added unit stopped and
+            # disabled first when it may have been enabled (a failure there is no error: it may never have started),
+            # then its file and a .d that was not there before, by their exact names; then one reload
+            stop = [["systemctl", "disable", "--now", *web_added, *enable]] if web_added or enable else []
+            rm = [["rm", "-f", "--", r["path"]] for r in added]
+            rm += [["rm", "-rf", "--", r["path"] + ".d"] for r in added if r["path"] not in had_d]
+            back = [["install", "-m", "644", os.path.join(keep, r["unit"]), r["path"]] for r in changed] + rm
             back += [["systemctl", "daemon-reload"]] + [["systemctl", "restart", u] for u in restart]
-            print("A step failed: the old unit files are put back.")
+            # H1 for the put-back too: every step checked by as_root_refusal() before the sudo, in both paths
+            bad = [s for s in stop + back if as_root_refusal(s, name=name)]
+            stop, back = [s for s in stop if s not in bad], [s for s in back if s not in bad]
+            for s in bad:
+                print(f"Refused, not run: {as_root_refusal(s, name=name)}: {q(s)}")
+            print("A step failed: the old unit files are put back" + (" and the added ones removed." if added else "."))
             if ROOT_PIPE:
+                for s in stop:
+                    ask_root(s)
                 rb = 0
                 for s in back:
                     rb = ask_root(s) or rb
             else:
-                rb = run(sudo_sh + [" && ".join(q(s) for s in back)])
-            print("Put back." if rb == 0 else "NOT put back; do it by hand: " + " && ".join(f"sudo {q(s)}" for s in back))
+                rb = run(sudo_sh + ["".join(f"{q(s)} || true; " for s in stop) + " && ".join(q(s) for s in back)])
+            print("Put back." if rb == 0 else "NOT put back; do it by hand: "
+                  + " && ".join(f"sudo {q(s)}" for s in stop + back))
         else:
             print("A step failed; nothing installed was replaced.")
         write_state(compare_all(name, skip=skip))
@@ -1317,13 +1606,13 @@ def main(argv):
             sys.stdout.write(text)
         return 0
     if argv[0] == "render-unit":
-        # render-unit --kind connectors|unusual|hostpat|update --part service|timer|path --user U --project DIR [--root DIR]
+        # render-unit --kind connectors|unusual|hostpat|update|backup --part service|timer|path --user U --project DIR [--root DIR]
         #             [--name NAME] --out FILE: a helper's unit file (the .timer and .path files have no placeholder
         #             but @USER@, @PROJECT@ and @NAME@)
         kind, part = opt("--kind"), opt("--part") or "service"
         user, project, out = opt("--user"), opt("--project"), opt("--out")
         if kind not in HELPER_TEMPLATES or part not in ("service", "timer", "path") or not (user and project and out):
-            print("render-unit needs --kind connectors|unusual|hostpat|update, --user, --project and --out (--part service|timer|path)")
+            print("render-unit needs --kind connectors|unusual|hostpat|update|backup, --user, --project and --out (--part service|timer|path)")
             return 2
         with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
             text = render_unit(f.read(), kind, user, project.rstrip("/"), opt("--root"), opt("--name"))
@@ -1332,10 +1621,18 @@ def main(argv):
         os.chmod(out, 0o644)
         return 0
     if argv[0] == "ca-copy":
-        # ca-copy SOURCE | --remove (as root, from the sudo step of install / install --all and the installer): the
-        # certificates-only copy of a MONGO_TLS_CA_FILE that holds a private key (place_ca_copy)
+        # ca-copy SOURCE | --remove | --migrate SOURCE (as root, from the sudo step of install / install --all and the
+        # installer): this installation's certificates-only copy of a MONGO_TLS_CA_FILE that holds a private key
+        if argv[1:2] == ["--migrate"] and len(argv) == 3:
+            try:
+                dst = migrate_ca_copy(os.path.normpath(argv[2]))
+            except (ValueError, OSError) as e:
+                print(f"REFUSED: the old copy was not moved: {e}")
+                return 1
+            print(f"the old certificates-only copy moved to {dst}" if dst else "no old copy of this source to move")
+            return 0
         if len(argv) != 2:
-            print("ca-copy needs the CA file, or --remove")
+            print("ca-copy needs the CA file, --remove, or --migrate and the CA file")
             return 2
         if argv[1] == "--remove":
             remove_ca_copy()
@@ -1352,14 +1649,23 @@ def main(argv):
     if argv[0] == "started":
         return cmd_started(argv[1:])
     name = opt("--name") or service_name()
-    if not re.fullmatch(r"[A-Za-z0-9_.@-]+", name):
-        print(f"not a service name: {name!r}")
+    bad = name_charset_refusal(name)
+    if bad:
+        print(bad)
         return 2
+    if name_warning(name):
+        print(name_warning(name))
+    if argv[0] == "name-check":
+        why = name_refusal(name)
+        if why:
+            print(f"refused: {why}")
+        return 2 if why else 0
     if argv[0] == "check":
-        return cmd_check_all(name, skipped_kinds(argv)) if "--all" in argv else cmd_check(name)
+        return refused_exit(cmd_check_all(name, skipped_kinds(argv))) if "--all" in argv else cmd_check(name)
     if argv[0] == "install":
         if "--all" in argv:
-            return cmd_install_all(name, "--yes" in argv, "--dry-run" in argv, "--add-missing" in argv, skipped_kinds(argv))
+            return refused_exit(cmd_install_all(name, "--yes" in argv, "--dry-run" in argv, "--add-missing" in argv,
+                                                skipped_kinds(argv)))
         return cmd_install(name, "--yes" in argv)
     if argv[0] == "health":
         return cmd_health(name)

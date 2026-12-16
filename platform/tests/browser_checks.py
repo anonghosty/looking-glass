@@ -25,16 +25,273 @@ Needs Playwright with Chromium, a test system and its test accounts (never produ
 accounts.json: {"analyst": {"name": "...", "pw": "...", "secret": "<TOTP secret>"}, ...}. Without Playwright in .venv
 the file runs itself again with the test tools' Python (~/lg-shots/venv) when that is there. Without these the check
 is skipped (exit 77, SKIPPED), so the suite runs anywhere; a release run (LG_NO_SKIP=1) counts that as a failure.
-Exit 1 when a page has a problem."""
+Exit 1 when a page has a problem.
+`browser_checks.py --layout-keys` needs no browser: it reads the platform's routes and shows that check 8's two
+platform pages are real pages with the figures strip and the rows (not a redirect, not the Overview), and proves the
+rules check 8 fails by (a 'view' role not answered 200, a platform page measured for no role, no rows, no detail window)."""
 import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import struct
 import sys
 import time
 from urllib.parse import urljoin, urlparse
+
+# 8. the two platform pages (the map left "/" for /network-communications, services left "/services" for
+# /publicly-accessible-services on 2026-12-02; "/" is the Overview and "/services" a 302 since)
+LAYOUT_PATHS = ("/network-communications", "/publicly-accessible-services")
+
+
+MEASURED = set()                                       # the LAYOUT_PATHS check 8 ran on, by any role
+
+
+def layout_access_problems(perms, peace, statuses):
+    """A role with 'view' and Peace of mind off must be answered 200 on each LAYOUT_PATH (statuses: path -> status,
+    asked without following redirects); a role without 'view', or in Peace of mind, is refused or redirected: fine."""
+    if "view" not in perms or peace:
+        return []
+    return [f"check 8: {p} answered {statuses.get(p)} to a role with 'view' (not 200)" for p in LAYOUT_PATHS
+            if statuses.get(p) != 200]
+
+
+def unmeasured(measured):
+    """The LAYOUT_PATHS check 8 measured for no role: the run fails on any (check 8 did not run there)."""
+    return [p for p in LAYOUT_PATHS if p not in measured]
+
+
+def route_problem(n_rows, r):
+    """The first row's connector (ROUTE_JS's answer r): no rows is its own line (the data), no window a layout problem."""
+    if not n_rows:
+        return "no rows to open (data): counted as a FAIL, the connector was not measured"
+    if not r:
+        return "no detail window with its connector opened from the first row (no visible #modal .m-route)"
+    if r["off"] > 4 or r["gapL"] > 40 or r["gapR"] > 40:
+        return f"the detail window's connector is not centred between the two places ({r})"
+    return ""
+
+
+def held_or(pf, name, rel):
+    """The held copy (LG_HELD_DIR/<name>.new) when there is one, else the tree's file: the rule of the other checks."""
+    held = os.environ.get("LG_HELD_DIR", "")
+    h = os.path.join(held, name + ".new") if held else ""
+    return h if h and os.path.isfile(h) else os.path.join(pf, rel)
+
+
+def platform_page_of(path, pf):
+    """The template the route `path` answers with in the platform at `pf`, read from its code, or why not: the handler's
+    last return must render a template (directly, or through a helper the app hands in), never redirect. Only the
+    platform's own top-level modules (every route lives there; never .venv*, tests/ or site-packages), each the held
+    copy when LG_HELD_DIR holds one."""
+    srcs = {}
+    for f in sorted(os.listdir(pf)):
+        if f.endswith(".py") and os.path.isfile(os.path.join(pf, f)):
+            srcs[f] = open(held_or(pf, f, f), encoding="utf-8").read()
+    for src in srcs.values():
+        m = re.search(r'^([ \t]*)@app\.route\("' + re.escape(path) + r'"[,)].*?\n(?:\1@.*\n)*\1def \w+\(.*\n((?:\1[ \t]+.*\n|\s*\n)*)', src, re.M)
+        if not m:
+            continue
+        rets = re.findall(r"^\s*return (.*)$", m.group(2), re.M)
+        last = rets[-1] if rets else ""
+        if not last or "redirect(" in last:
+            return None, f"{path} answers with {last or 'nothing'}"
+        t = re.match(r'render_template\("([^"]+)"', last)
+        if t:
+            return t.group(1), ""
+        c = re.match(r"(\w+)\(", last)                    # a helper handed in: page = ctx["platform_page"], then its def
+        key = None
+        for lhs, rhs in re.findall(r"^\s*([\w ,]+?)\s*=\s*(ctx\[.*)$", src, re.M):
+            names, keys = [n.strip() for n in lhs.split(",")], re.findall(r'ctx\["(\w+)"\]', rhs)
+            if c and c.group(1) in names and len(names) == len(keys):
+                key = keys[names.index(c.group(1))]
+        fn = None
+        for s in srcs.values():
+            fm = key and re.search(r'"' + key + r'":\s*(\w+)', s)
+            fn = fn or (fm and fm.group(1))
+        for s in srcs.values():
+            dm = fn and re.search(r"^def " + fn + r"\(.*\n((?:[ \t]+.*\n|\s*\n)*)", s, re.M)
+            t = dm and re.search(r'render_template\("([^"]+)"', dm.group(1))
+            if t:
+                return t.group(1), ""
+        return None, f"{path}: cannot tell what {last[:60]} renders"
+    return None, f"{path} is no route"
+
+
+def layout_keys_check(paths, pf):
+    """[] when every path is a platform page check 8 can measure, else the problems: HUD_JS needs `.hud > .kpis` (the
+    figures strip a direct child of the top bar) and the rows (#rows)."""
+    probs = []
+    for p in paths:
+        tpl, why = platform_page_of(p, pf)
+        html = open(held_or(pf, tpl, os.path.join("templates", tpl)), encoding="utf-8").read() if tpl else ""
+        if not tpl:
+            probs.append(why)
+        elif not (hud_kpis_child(html) and 'id="rows"' in html):
+            probs.append(f"{p} renders {tpl}: no figures strip right inside the top bar and rows (not a platform page)")
+    return probs
+
+
+def hud_kpis_child(html):
+    """True when an element of class "kpis" is a direct child of the <header class="hud"> (what `.hud > .kpis` finds)."""
+    m = re.search(r'<(\w+)[^>]*\bclass="(?:[^"]* )?hud(?: [^"]*)?"[^>]*>', html)
+    if not m:
+        return False
+    depth, voids = 0, {"br", "img", "input", "meta", "link", "hr", "source", "wbr", "area", "col", "embed", "track"}
+    for t in re.finditer(r"<!--.*?-->|<(/?)(\w+)([^>]*?)(/?)>", html[m.end():], re.S):
+        if not t.group(2):
+            continue
+        closing, tag, attrs = t.group(1), t.group(2).lower(), t.group(3)
+        if closing:
+            depth -= 1
+            if depth < 0:
+                return False                               # the top bar ended
+        elif tag not in voids and not t.group(4):
+            if depth == 0 and re.search(r'\bclass="(?:[^"]* )?kpis(?: [^"]*)?"', attrs):
+                return True
+            depth += 1
+        elif depth == 0 and re.search(r'\bclass="(?:[^"]* )?kpis(?: [^"]*)?"', attrs):
+            return True
+    return False
+
+
+VIEWPORT = {"width": 1400, "height": 900}             # each role's browser window (new_context), and after a failed page
+
+
+def run_pages(role, paths, check, out=print, page=None):
+    """Each page its own result: check(path) -> (problems, words for an ok line). An exception on one page (a goto
+    timeout, a script run after it navigated away) is a FAIL line for that page, counted, and the next page and the
+    next roles still run; the page's window is put back to VIEWPORT and Escape pressed (a check left it resized or a
+    window open), each step guarded. Returns the number of pages that failed."""
+    failed = 0
+    for path in paths:
+        try:
+            probs, tail = check(path)
+        except Exception as e:                          # noqa: BLE001 (counted as a FAIL: never a silent pass)
+            probs, tail = [f"the page could not be checked: {type(e).__name__}: {str(e)[:200]}"], ""
+            if page is not None:
+                try:
+                    page.set_viewport_size(dict(VIEWPORT))
+                except Exception:                       # noqa: BLE001 (the FAIL above is already counted)
+                    pass
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:                       # noqa: BLE001
+                    pass
+        if probs:
+            failed += 1
+            out(f"  FAIL {role} {path}: " + " | ".join(probs))
+        else:
+            out(f"  ok   {role} {path} {tail}".rstrip())
+    return failed
+
+
+def code_words(src):
+    """The code's tokens, comments and line breaks left out, one space apart: a wiring check that does not hang on
+    whitespace, line wrapping or a comment (a fragment's unclosed bracket ends the list there)."""
+    import io
+    import tokenize
+    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+    out = []
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(src).readline):
+            if t.type not in skip:
+                out.append(t.string)
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return " ".join(out)
+
+
+def code_depths(src, needle):
+    """The columns at which the logical lines holding `needle` (as code_words) start: the block depth, which
+    code_words leaves out (a line moved under another block starts further right; a wrapped line does not)."""
+    import io
+    import tokenize
+    want, cols, cur, col = f" {code_words(needle)} ", [], [], None
+    skip = {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT}
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(src).readline):
+            if t.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if cur and want in f" {' '.join(cur)} ":
+                    cols.append(col)
+                cur, col = [], None
+            elif t.type not in skip:
+                col = t.start[1] if col is None else col
+                cur.append(t.string)
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return cols
+
+
+if sys.argv[1:2] == ["--layout-keys"]:
+    _pf = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _new, _old = layout_keys_check(LAYOUT_PATHS, _pf), layout_keys_check(("/", "/services"), _pf)
+    _nest = (hud_kpis_child('<header class="hud"><a href="/">x</a><div class="kpis" id="kpis"></div></header>'),
+             hud_kpis_child('<header class="hud"><div class="wrap"><div class="kpis" id="kpis"></div></div></header>'),
+             hud_kpis_child('<header class="hud"></header><div class="kpis" id="kpis"></div>'))
+    print(f"  {'ok  ' if not _new else 'FAIL'} 8. check 8's pages {LAYOUT_PATHS} are platform pages" + (f": {_new}" if _new else ""))
+    print(f"  {'ok  ' if len(_old) == 2 else 'FAIL'} ...the planted negative (the old keys '/', '/services') is caught: {_old}")
+    print(f"  {'ok  ' if _nest == (True, False, False) else 'FAIL'} ...a figures strip wrapped or outside the top bar is "
+          f"caught, one right inside passes (.hud > .kpis): {_nest}")
+    _ok200 = dict.fromkeys(LAYOUT_PATHS, 200)
+    _acc = (layout_access_problems(["view"], False, _ok200), layout_access_problems(["view"], False, {**_ok200, LAYOUT_PATHS[0]: 403}),
+            layout_access_problems(["view", "users"], False, {**_ok200, LAYOUT_PATHS[0]: 302}),
+            layout_access_problems(["view", "users"], True, dict.fromkeys(LAYOUT_PATHS, 302)), layout_access_problems(["audit"], False, dict.fromkeys(LAYOUT_PATHS, 403)))
+    _acc_ok = [bool(a) for a in _acc] == [False, True, True, False, False]
+    print(f"  {'ok  ' if _acc_ok else 'FAIL'} ...a 'view' role refused (403) or redirected (302) on a platform page fails; 200, "
+          f"Peace of mind and a role without 'view' do not: {[len(a) for a in _acc]}")
+    _um = (unmeasured(set()), unmeasured({LAYOUT_PATHS[0]}), unmeasured(set(LAYOUT_PATHS)))
+    _um_ok = [len(u) for u in _um] == [2, 1, 0]
+    print(f"  {'ok  ' if _um_ok else 'FAIL'} ...a platform page check 8 measured for no role fails the run: {_um}")
+    _rt = (route_problem(0, None), route_problem(5, None), route_problem(5, {"off": 9, "gapL": 0, "gapR": 0}), route_problem(5, {"off": 1, "gapL": 3, "gapR": 3}))
+    _rt_ok = _rt[0].startswith("no rows to open (data): counted as a FAIL") and _rt[1].startswith("no detail window") and "not centred" in _rt[2] and _rt[3] == ""
+    print(f"  {'ok  ' if _rt_ok else 'FAIL'} ...no rows is its own line (data), no detail window and an off-centre connector "
+          f"are layout problems: {_rt}")
+    _src = open(os.path.abspath(__file__), encoding="utf-8").read().split("\nBASE = os.environ", 1)[-1]   # the browser part
+    _me = code_words(_src)
+    _wired = [w for w in ("try:\n    paths, access = pages_of(pg)\nexcept Exception as e:", "if access:", "MEASURED.add(path)",
+                          "rp = route_problem(n_rows, r)", "if unmeasured(MEASURED):", 'pg.wait_for_selector("#modal .m-route", state="visible"',
+                          "fails += run_pages(role, paths,")
+              if f" {_me} ".count(f" {code_words(w)} ") != 1]
+    # the block each sits in (code_words has no depth): in the role loop (8), the page list inside its try (12)
+    _wired += [f"{w} at column {code_depths(_src, w)}, not [{c}]" for w, c in
+               (("if access:", 8), ("paths, access = pages_of(pg)", 12), ("fails += run_pages(role, paths,", 8))
+               if code_depths(_src, w) != [c]]
+    print(f"  {'ok  ' if not _wired else 'FAIL'} ...the browser run uses them (each once, in its block)" + (f": missing {_wired}" if _wired else ""))
+
+    class _StubPage:                                   # a page object whose goto times out on one page; records the reset
+        def __init__(self, broken=False):
+            self.went, self.reset, self.broken = [], [], broken
+            self.keyboard = self
+
+        def goto(self, url, **_k):
+            if url.endswith("/b"):
+                raise TimeoutError("made-up goto timeout")
+            self.went.append(url)
+
+        def set_viewport_size(self, size):
+            self.reset.append(("viewport", size))
+            if self.broken:
+                raise RuntimeError("made-up closed page")
+
+        def press(self, key):
+            self.reset.append(("key", key))
+            if self.broken:
+                raise RuntimeError("made-up closed page")
+    _sp, _sb, _lines = _StubPage(), _StubPage(broken=True), []
+    _n = run_pages("stub", ["/a", "/b", "/c"], lambda path: (_sp.goto("http://x" + path), ([], "(stub)"))[1], _lines.append, _sp)
+    _n2 = run_pages("stub", ["/a"], lambda path: (["a made-up problem"], ""), _lines.append, _sp)
+    _n3 = run_pages("stub", ["/b", "/c"], lambda path: (_sb.goto("http://x" + path), ([], "(stub)"))[1], _lines.append, _sb)
+    _reset = [("viewport", VIEWPORT), ("key", "Escape")]
+    _pg_ok = ((_n, _n2, _n3, _sp.went, _sp.reset, _sb.reset, _sb.went) == (1, 1, 1, ["http://x/a", "http://x/c"], _reset, _reset, ["http://x/c"])
+              and _lines[1].startswith("  FAIL stub /b: the page could not be checked: TimeoutError"))
+    print(f"  {'ok  ' if _pg_ok else 'FAIL'} ...a page that raises (a goto timeout) is a FAIL line for that page, counted, its window "
+          f"reset ({VIEWPORT}, Escape; a reset that raises too ends nothing), and the next page still runs; a page with a problem "
+          f"is counted: {(_n, _n2, _n3, _sp.went)} {_sp.reset} {_lines[:3]}")
+    _bad = bool(_new) + (len(_old) != 2) + (_nest != (True, False, False)) + (not _acc_ok) + (not _um_ok) + (not _rt_ok) + bool(_wired) + (not _pg_ok)
+    print(f"\n{8 - _bad}/8 checks passed" + (f"; {_bad} FAILED" if _bad else ""))
+    sys.exit(1 if _bad else 0)
 
 BASE = os.environ.get("LG_BROWSER_BASE", "")
 ACC = os.environ.get("LG_BROWSER_ACCOUNTS", "")
@@ -210,13 +467,19 @@ def pages_of(pg):
         raise RuntimeError(f"/overview answered {r.status if r else 'nothing'}")
     time.sleep(3)
     hrefs = pg.eval_on_selector_all("a[href]", "as => as.map(a => a.getAttribute('href'))")
-    out = ["/overview", "/"]                              # the map page is the home page: not always among the links
+    # "/" is the Overview (the map moved to /network-communications on 2026-12-02); check 8's two platform pages come
+    # first for every role they open for, so the page cap never leaves check 8 out. A role that should see them
+    # ('view' in /api/me, Peace of mind not on: the Overview's .ov-peace line) and is not answered 200 is a problem
+    perms = (pg.request.get(urljoin(BASE, "/api/me")).json() or {}).get("perms") or []
+    peace = pg.evaluate("!!document.querySelector('.ov-peace')")
+    st = {p: pg.request.get(urljoin(BASE, p), max_redirects=0).status for p in LAYOUT_PATHS}
+    out = ["/overview", "/"] + [p for p in LAYOUT_PATHS if st[p] == 200]
     for h in hrefs:
         u = urlparse(urljoin(BASE, h))
         if u.netloc != urlparse(BASE).netloc or any(w in u.path for w in NEVER) or u.path in out:
             continue
         out.append(u.path)
-    return out[:MAX_PAGES]
+    return out[:MAX_PAGES], layout_access_problems(perms, peace, st)
 
 
 def tour_walk(pg):
@@ -244,8 +507,17 @@ def tour_walk(pg):
     # explains that dialog then)
     btn.evaluate("b => { b.focus(); b.click(); }")    # focused first, as a click or Enter on it leaves it
     time.sleep(.4)
+    # the steps the tour walks are the ones start() lists at the click (tour.js: list = steps(), its card says
+    # "1 of <n>"), not `have` above, read before the click: the page can change in between (a test system 2026-12-16, admin
+    # on /management: `have` held 30 with the 8 items of the two header menus, open at that moment; at the click the
+    # tour listed and walked 22, the menus' items not among them)
+    n_tour = pg.evaluate("""() => { const c = document.querySelector('.lg-tour-count');
+        const m = c && /^1 of (\\d+)$/.exec(c.textContent.trim()); return m ? +m[1] : null; }""")
+    if n_tour is None:
+        probs.append("the tour did not open at its first step (no '1 of <n>' on its card)")
+        n_tour = len(have)
     seen, bad = 0, []
-    for _ in range(len(have) + 2):
+    for _ in range(n_tour + 2):
         st = pg.evaluate("""() => { const c = document.querySelector('.lg-tour-card'); if (!c) return null;
             const s = document.querySelector('.lg-tour-spot').getBoundingClientRect(), r = c.getBoundingClientRect();
             return {t: c.querySelector('.lg-tour-title').textContent, x: (c.querySelector('.lg-tour-text').textContent || '').length,
@@ -258,8 +530,8 @@ def tour_walk(pg):
             bad.append(st["t"])
         pg.keyboard.press("ArrowRight")
         time.sleep(.35)                      # as a person reads: the step settled (scrolled, placed) before it is measured
-    if seen != len(have):
-        probs.append(f"the tour showed {seen} of its {len(have)} steps")
+    if seen != n_tour:
+        probs.append(f"the tour showed {seen} of its {n_tour} steps")
     if pg.evaluate("!!document.querySelector('.lg-tour')"):
         probs.append("the tour did not end after its last step")
     if bad:
@@ -495,18 +767,33 @@ SPOT_JS = """(t) => { const r = t.getBoundingClientRect(); if (r.width < 1 || r.
 def layout_checks(pg, path):
     """8. what a person sees fit together (the user, 2026-11-23): see the module's docstring."""
     probs = []
-    if path in ("/", "/services"):
+    if path in LAYOUT_PATHS:
         for w, h in ((1536, 860), (1680, 900), (1920, 1000)):
             pg.set_viewport_size({"width": w, "height": h}); time.sleep(1.2)
             r = pg.evaluate(HUD_JS)
-            if r and not (r["inside"] and r["under"]):
+            if not r:                                      # a platform page always has its figures strip
+                probs.append(f"at {w}px no figures strip right inside the top bar (.hud > .kpis) to measure")
+            elif not (r["inside"] and r["under"]):
                 probs.append(f"at {w}px the figures strip is outside the top bar or something starts under it ({r})")
-        pg.evaluate("() => { const r = document.querySelector('#rows li'); if (r) r.click(); }"); time.sleep(2.5)
-        r = pg.evaluate(ROUTE_JS)
-        if r and (r["off"] > 4 or r["gapL"] > 40 or r["gapR"] > 40):
-            probs.append(f"the detail window's connector is not centred between the two places ({r})")
+        MEASURED.add(path)
+        try:                                               # the first row, as soon as the page has one (15 s at most)
+            pg.wait_for_selector("#rows li", state="attached", timeout=15000)
+        except Exception:                                  # noqa: BLE001 (none came: counted below)
+            pass
+        n_rows = pg.locator("#rows li").count()
+        r = None
+        if n_rows:
+            pg.evaluate("() => { const r = document.querySelector('#rows li'); if (r) r.click(); }")
+            try:                                           # its detail window, both pages have .m-route (10 s at most)
+                pg.wait_for_selector("#modal .m-route", state="visible", timeout=10000); time.sleep(.4)
+            except Exception:                              # noqa: BLE001 (not shown: ROUTE_JS answers null)
+                pass
+            r = pg.evaluate(ROUTE_JS)
+        rp = route_problem(n_rows, r)
+        if rp:
+            probs.append(rp)
         pg.keyboard.press("Escape"); time.sleep(.5)
-        pg.set_viewport_size({"width": 1400, "height": 900}); time.sleep(.8)
+        pg.set_viewport_size(dict(VIEWPORT)); time.sleep(.8)
     if path == "/management":
         pg.set_viewport_size({"width": 1920, "height": 1100}); time.sleep(2)
         n = pg.evaluate("""() => { let i = 0; for (const e of document.querySelectorAll('.mg-card [title], .mg-card [data-tip], .mg-card svg title')) {
@@ -541,7 +828,7 @@ def layout_checks(pg, path):
                 mute.append(loc.get_attribute("aria-label"))
         if mute:
             probs.append(f"map regions show no figures on hover: {mute[:6]}")
-        pg.set_viewport_size({"width": 1400, "height": 900}); time.sleep(.8)
+        pg.set_viewport_size(dict(VIEWPORT)); time.sleep(.8)
     return probs
 
 
@@ -549,7 +836,7 @@ fails = 0
 with sync_playwright() as p:
     br = p.chromium.launch()
     for role in ROLES:
-        ctx = br.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 900})
+        ctx = br.new_context(ignore_https_errors=True, viewport=dict(VIEWPORT))
         ctx.add_init_script(LOAD_WATCH)                   # before the page's own scripts, on every page
         # the tour's first-visit offer (tour.js) is not shown, so it never covers what is checked; the tour itself is
         # walked below on every page
@@ -562,7 +849,14 @@ with sync_playwright() as p:
         pg.on("pageerror", lambda e: errs.append(f"script error: {str(e)[:120]}"))
         pg.on("response", lambda r: errs.append(f"server error {r.status} {urlparse(r.url).path}") if r.status >= 500 else None)
         pg.evaluate("try { sessionStorage.setItem('lg.introSeen', '1') } catch (e) {}")
-        for path in pages_of(pg):
+        try:                                              # one role's page list never ends the run for the others
+            paths, access = pages_of(pg)
+        except Exception as e:                          # noqa: BLE001 (/overview 400 or more, /api/me not JSON)
+            print(f"  FAIL {role}: its page list (/overview, /api/me): {str(e)[:200]}"); fails += 1; ctx.close(); continue
+        if access:                                        # 8. a role that should open the platform pages and does not
+            fails += 1
+            print(f"  FAIL {role}: " + " | ".join(access))
+        def check(path):                                  # one page (run_pages: an exception here is that page's FAIL)
             errs.clear()
             # arriving as a person does from a page button (LGLoader.go): the logo the last page drew carries on
             pg.evaluate("try { sessionStorage.setItem('lg.arrive', 'Opening') } catch (e) {}")
@@ -617,11 +911,8 @@ with sync_playwright() as p:
                     ([f"cut off with '…': {info['cut']}"] if info["cut"] else []) + \
                     ([f"MITRE ATT&CK shown twice: {info['dup']}"] if info.get("dup") else []) + \
                     (["a header button shows no hover label"] if info.get("tip") == "" else []) + load_probs + errs[:4]
-            if probs:
-                fails += 1
-                print(f"  FAIL {role} {path}: " + " | ".join(probs))
-            else:
-                print(f"  ok   {role} {path} ({len([r for r in reached if r.isdigit()])}/{info['n']} controls by keyboard)")
+            return probs, f"({len([r for r in reached if r.isdigit()])}/{info['n']} controls by keyboard)"
+        fails += run_pages(role, paths, check, page=pg)
         if role == "external":                            # 7. the external account's masking audit (r90)
             probs = external_audit(pg)
             if probs:
@@ -631,5 +922,8 @@ with sync_playwright() as p:
                 print("  ok   external masking: the three pages and their APIs carry nothing of a host; every other route refused")
         ctx.close()
     br.close()
+if unmeasured(MEASURED):                                  # 8. never a silent pass: each platform page measured once
+    fails += 1
+    print(f"  FAIL check 8 (layout) ran for no role on {unmeasured(MEASURED)}")
 print(f"\n{'all pages passed' if not fails else f'{fails} page(s) with a problem'}")
 sys.exit(1 if fails else 0)

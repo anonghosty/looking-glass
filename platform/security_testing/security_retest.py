@@ -286,17 +286,25 @@ def client():
 OPS = {}    # id(opener) -> (account, authenticator secret): the fresh check before high-value actions (stepup.py)
 
 
-def req(op, path, data=None, headers=None, method=None, base=B, stepup=True):
+def req(op, path, data=None, headers=None, method=None, base=B, stepup=True, hold=None):
     """A request; a high-value one the server refuses until the person confirms (stepup.py) is confirmed with a fresh
-    authenticator code, as a person would, and sent once more (stepup=False: the refusal itself, unanswered)."""
+    authenticator code, as a person would, and sent once more (stepup=False: the refusal itself, unanswered).
+    hold (RunRecords.record_post): stops are held only while a request that may save is out, never over the step-up
+    wait (up to 30 s): the refusal asking for it saved nothing, so a stop then is acted on at once (round 5, N1)."""
+    if hold is not None:
+        hold.on()
     out = _req(op, path, data, headers, method, base)
     if stepup and out[0] == 403 and id(op) in OPS and '"stepup"' in out[2]:
+        if hold is not None:
+            hold.off()
         m = (method or ("POST" if data is not None else "GET")).upper()
         grant = _stepup(op, m, urllib.parse.urlsplit(path).path)
         if grant is not None:
             h = dict(headers or {})
             if grant:
                 h["X-LG-Stepup"] = grant
+            if hold is not None:
+                hold.on()
             return _req(op, path, data, h, method, base)
     return out
 
@@ -510,7 +518,10 @@ if _left:
 #   (data/tour_seen.json) of its own temporary accounts: removed, exactly those this run made (an entry that was there
 #   when it started, an earlier run's, is left as it is: its clean-up is the administrator's);
 # - data/settings.json and data/roles.json: the run saves Settings with the same values (which still writes a new
-#   updated_at) and roles with one change it takes back; both files are put back byte for byte as they were.
+#   updated_at) and roles with one change it takes back; both files are put back byte for byte as they were, but only
+#   when they hold the run's own last save (kept_post, RunRecords.record_post): a save by someone else is left as it
+#   is. The same for data/constituency_blocks.json, which every accepted Settings save rewrites
+#   (address_blocks.remember).
 # The service has no route that removes these records, so the files are written here as the service writes them (the
 # whole file beside it, then renamed over it, owner-only), as remove_selftest_accounts() does for data/users.json.
 RUN_NAMES = (ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-inv", "lg-selftest-res", "lg-selftest-ext",
@@ -552,7 +563,8 @@ def _write_whole(name, data, mode=0o600):
 
 class RunRecords:
     """The records as they were when this run started; forget() removes what this run added."""
-    KEPT = ("settings.json", "roles.json")
+    KEPT = ("settings.json", "roles.json", "constituency_blocks.json")   # the last: written by every accepted Settings
+    #                                                     save (address_blocks.remember, app.py api_settings_save)
 
     def __init__(self):
         self.greeted = set(_json_of("greetings.json"))
@@ -562,9 +574,64 @@ class RunRecords:
         for n in self.KEPT:
             p = os.path.join(_DATA, n)
             self.kept[n] = (_bytes_of(n), (os.stat(p).st_mode & 0o777) if os.path.exists(p) else 0o600)
+        self.last = {n: raw for n, (raw, _) in self.kept.items()}   # each file as this run last left it
+        self.foreign = set()                                        # saved by someone else before one of the run's saves
+
+    def before_save(self, n):
+        """Right before one of the run's own saves of n: a file that is not as the run last left it was saved by someone
+        else meanwhile (an administrator on Settings): forget() then leaves it as it is."""
+        if _bytes_of(n) != self.last[n]:
+            self.foreign.add(n)
+
+    class _Hold:
+        """Stops (SIGTERM, SIGHUP, Ctrl-C) held from on() to off(); off() acts on one that came meanwhile."""
+        def __init__(self, stops):
+            self.stops, self.prev = stops, None
+
+        def on(self):
+            if self.prev is None:
+                import signal as _sg
+                self.prev = _sg.pthread_sigmask(_sg.SIG_BLOCK, self.stops)
+
+        def off(self):
+            if self.prev is not None:
+                import signal as _sg
+                prev, self.prev = self.prev, None
+                _sg.pthread_sigmask(_sg.SIG_SETMASK, prev)
+
+    def record_post(self, names, do):
+        """One of the run's own posts that may save the files `names`: do(hold) sends it and returns (status, headers,
+        body). A stop (SIGTERM, SIGHUP, Ctrl-C) that comes while a request that may save is out (do() calls hold.on()
+        right before it, req() does) waits until the post is recorded, so a stop right after a save never makes forget()
+        take the run's own save for someone else's (B11-2 round 2). The step-up wait before such a request is not held
+        (req() calls hold.off() first): a stop there is acted on at once, nothing saved (round 5, N1). Recorded by the
+        answer (round 4, S1):
+        - 200 (the service saved): the bytes the files hold now are the run's own last save;
+        - anything else (refused, or no answer): the service saved nothing for the run, so a file that changed during
+          the request was saved by someone else (an administrator's Apply during the run's refused upload): forget()
+          leaves it as it is; the run's own last save stays what it was.
+        What remains: a save by someone else during a request the service accepts (the whole request) is taken for the
+        run's own."""
+        import signal as _sg
+        hold = self._Hold({_sg.SIGTERM, _sg.SIGHUP, _sg.SIGINT})
+        pre, saved = {n: _bytes_of(n) for n in names}, False
+        try:
+            out = do(hold)
+            saved = out[0] == 200
+            return out
+        finally:
+            hold.on()                                           # recorded with stops held (also after a stop)
+            for n in names:
+                now = _bytes_of(n)
+                if saved:
+                    self.last[n] = now
+                elif now != pre[n]:
+                    self.foreign.add(n)
+            hold.off()                                          # a stop that came meanwhile is acted on now
 
     def forget(self):
-        """{what: how many entries removed}, and whether settings.json and roles.json are as they were."""
+        """{what: how many entries removed}, and whether settings.json, roles.json and constituency_blocks.json are as
+        they were (the key keeps its name: "settings and roles as before")."""
         out = {}
         for name, before, mine in (("greetings.json", self.greeted, lambda k, v: k in RUN_NAMES),
                                    ("tour_seen.json", self.toured, lambda k, v: k in RUN_NAMES),
@@ -577,21 +644,69 @@ class RunRecords:
                     d.pop(k, None)
                 _write_whole(name, json.dumps(d).encode("utf-8"))
             out[name] = len(gone)
-        same = True
+        same, others = True, []
         for n, (raw, mode) in self.kept.items():
             now = _bytes_of(n)
             if now == raw:
+                continue
+            # put back only what this run itself left: the file's bytes are those its own last save left (recorded
+            # right after each accepted save, record_post()). Anything else, or a file someone else saved before or
+            # during one of the run's posts (before_save(), record_post()), is a change made by someone else during the
+            # run: left as it is, never overwritten. A comparison of values could not tell: the service's save fills
+            # in what the run did not send (time zone, start of work) and sorts lists (review 2026-12-15, B11-2).
+            # No lock is shared with the service (its lock is inside its own process): a save made between the read
+            # above and the rename in _write_whole (microseconds) would still be overwritten.
+            if n in self.foreign or now != self.last[n]:
+                others.append(n)
                 continue
             if raw is None:                            # the run made the file: it goes again
                 os.unlink(os.path.join(_DATA, n))
             else:
                 _write_whole(n, raw, mode)
             same = same and _bytes_of(n) == raw
-        out["settings and roles as before"] = same
+        out["settings and roles as before"] = same and not others
+        out["changed by someone else during the run, left as it is"] = others
         return out
 
 
+SETTINGS_KEYS = ("country", "timezone", "networks", "cidrs", "ops_start", "ops_missing")
+
+
+def _settings_body(st):
+    """What the run posts to Settings: every key a save writes, as the service has them (GET /api/settings). A key left
+    out is filled in by the service's save with its default (the country's usual time zone, the start of work off)."""
+    return {k: st[k] for k in SETTINGS_KEYS if k in st}
+
+
+def _roles_back(before, now):
+    """The roles that take the run's auditor role back: the roles as they are now, the auditor role as it was before."""
+    back = {k: v for k, v in now.items() if k != "auditor"}
+    if "auditor" in before:
+        back["auditor"] = before["auditor"]
+    return back
+
+
+def kept_post(op, path, make, headers, reader):
+    """A POST to Settings or to roles, whose files RunRecords puts back. make: the body, or a function that makes it
+    from what the service has right now (read just before with `reader`, an administrator's session), so a save someone
+    else made meanwhile is not overwritten with older values. RunRecords.before_save() notes such a save, record_post()
+    records what this post leaves. What remains: the service has no "only if unchanged" save, so a save by someone else
+    between that read and the end of an accepted post is overwritten and taken for the run's own (forget() then puts
+    the run-start file back)."""
+    names = ("settings.json", "constituency_blocks.json") if path == "/api/settings" else ("roles.json",)
+    for n in names:
+        _RUN.before_save(n)
+    if callable(make):
+        if path == "/api/settings":
+            now = _settings_body(json.loads(req(reader, "/api/settings")[2])["settings"])
+        else:
+            now = json.loads(req(reader, "/api/admin/roles")[2])["roles"]
+        make = make(now)
+    return _RUN.record_post(names, lambda hold: req(op, path, make, headers, "POST", hold=hold))
+
+
 _RUN = RunRecords()
+_TAKEBACK = {"sent": False, "ok": False}            # the run's role change made, and taken back (said at the end)
 
 try:
     apw, asec, acodes = make_user(ADMIN, "admin")
@@ -716,12 +831,13 @@ try:
     # rotation of long sessions (unit check of the session store; on the server it happens every 12 hours)
     from auth import Sessions as _S
     import tempfile
-    st_ = _S(os.path.join(tempfile.mkdtemp(), "s.json"), idle=3600, maximum=43200)
-    t1 = st_.create("u", "127.0.0.1", "ua", persist=True)
-    k1 = __import__("hashlib").sha256(t1.encode()).hexdigest()
-    t2 = st_.rotate(k1)
-    ok("rotation: the old id stops working, the new one works, same login", st_.check(t1, "127.0.0.1", "ua")[0] is None and st_.check(t2, "127.0.0.1", "ua")[0] is not None)
-    ok("stay-signed-in sessions are capped at 5 days", st_.limits({"persist": True}) == (432000, 432000))
+    with tempfile.TemporaryDirectory(prefix="lg-retest-sessions-") as _sd:     # removed again (B26-6/B26-5 class)
+        st_ = _S(os.path.join(_sd, "s.json"), idle=3600, maximum=43200)
+        t1 = st_.create("u", "127.0.0.1", "ua", persist=True)
+        k1 = __import__("hashlib").sha256(t1.encode()).hexdigest()
+        t2 = st_.rotate(k1)
+        ok("rotation: the old id stops working, the new one works, same login", st_.check(t1, "127.0.0.1", "ua")[0] is None and st_.check(t2, "127.0.0.1", "ua")[0] is not None)
+        ok("stay-signed-in sessions are capped at 5 days", st_.limits({"persist": True}) == (432000, 432000))
 
     print("\nRoles and Settings (report #2, #6, #7, #11)")
     vop, (s, _), _ = login(VIEWER, vpw, vsec)
@@ -732,22 +848,24 @@ try:
     cur = None
     aop, (s, _), _ = login(ADMIN, apw, asec)
     must("admin logged in", s)
-    st = json.loads(req(aop, "/api/settings")[2])["settings"]; cur = {"country": st["country"], "networks": st["networks"], "cidrs": st["cidrs"]}
-    body = json.dumps(cur)
-    s, _, _ = req(vop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": csrf(vop)}, "POST"); ok("viewer cannot change settings", s == 403, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json"}, "POST"); ok("admin without CSRF token -> refused", s == 403, str(s))
+    # every key a save writes (the time zone and the start of work too: left out, the service's save would put its
+    # defaults in their place), read again right before each post (kept_post) (review 2026-12-15, B11-2 round 2)
+    cur = _settings_body(json.loads(req(aop, "/api/settings")[2])["settings"])
+    as_now = json.dumps                                        # the body: the settings as the service has them now
+    s, _, _ = kept_post(vop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": csrf(vop)}, aop); ok("viewer cannot change settings", s == 403, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json"}, aop); ok("admin without CSRF token -> refused", s == 403, str(s))
     t = csrf(aop)
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "text/plain", "X-CSRF-Token": t}, "POST"); ok("text/plain body (cross-site simple request) -> 415", s == 415, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "https://evil.example"}, "POST"); ok("foreign Origin -> 403", s == 403, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t, "Sec-Fetch-Site": "cross-site"}, "POST"); ok("Sec-Fetch-Site cross-site -> 403", s == 403, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "null", "Sec-Fetch-Site": "cross-site"}, "POST"); ok("Origin: null from another site -> 403", s == 403, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "null", "Sec-Fetch-Site": "same-origin"}, "POST"); ok("Origin: null on a same-site form (no-referrer pages) -> accepted", s == 200, str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t, "Host": "rebind.evil.example"}, "POST"); ok("DNS rebinding (foreign Host) -> 400", s == 400, str(s))
-    s, _, _ = req(aop, "/api/settings", "[1,2]", {"Content-Type": "application/json", "X-CSRF-Token": t}, "POST"); ok("JSON array body -> 400 (was 500)", s == 400, str(s))
-    s, _, _ = req(aop, "/api/settings", json.dumps(dict(cur, country="ZZ")), {"Content-Type": "application/json", "X-CSRF-Token": t}, "POST"); ok("unknown country ZZ -> 400", s == 400, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "text/plain", "X-CSRF-Token": t}, aop); ok("text/plain body (cross-site simple request) -> 415", s == 415, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "https://evil.example"}, aop); ok("foreign Origin -> 403", s == 403, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t, "Sec-Fetch-Site": "cross-site"}, aop); ok("Sec-Fetch-Site cross-site -> 403", s == 403, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "null", "Sec-Fetch-Site": "cross-site"}, aop); ok("Origin: null from another site -> 403", s == 403, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t, "Origin": "null", "Sec-Fetch-Site": "same-origin"}, aop); ok("Origin: null on a same-site form (no-referrer pages) -> accepted", s == 200, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t, "Host": "rebind.evil.example"}, aop); ok("DNS rebinding (foreign Host) -> 400", s == 400, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", "[1,2]", {"Content-Type": "application/json", "X-CSRF-Token": t}, aop); ok("JSON array body -> 400 (was 500)", s == 400, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", lambda now: json.dumps(dict(now, country="ZZ")), {"Content-Type": "application/json", "X-CSRF-Token": t}, aop); ok("unknown country ZZ -> 400", s == 400, str(s))
     big = json.dumps({"country": cur["country"], "networks": [str(i) for i in range(1, 300001)], "cidrs": []})
-    s, _, _ = req(aop, "/api/settings", big, {"Content-Type": "application/json", "X-CSRF-Token": t}, "POST"); ok(f"{len(big) / 1e6:.1f} MB body -> refused (413, or connection closed mid-upload)", s in (413, -1), str(s))
-    s, _, _ = req(aop, "/api/settings", body, {"Content-Type": "application/json", "X-CSRF-Token": t}, "POST"); ok("admin + CSRF token + same values -> saved (200)", s == 200, str(s))
+    s, _, _ = kept_post(aop, "/api/settings", big, {"Content-Type": "application/json", "X-CSRF-Token": t}, aop); ok(f"{len(big) / 1e6:.1f} MB body -> refused (413, or connection closed mid-upload)", s in (413, -1), str(s))
+    s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t}, aop); ok("admin + CSRF token + same values -> saved (200)", s == 200, str(s))
 
     print("\nPassword change ends sessions")
     users._load(); users.data["users"][VIEWER]["changed"] = int(time.time()) + 1; users.save()
@@ -881,11 +999,16 @@ try:
     s, _, b_ = req(aop2, f"/api/admin/users/{ADMIN}", json.dumps({"action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     ok("an admin cannot revoke their own account", s == 400, str(s))
     rl = json.loads(req(aop2, "/api/admin/roles")[2])["roles"]
-    s, _, _ = req(aop2, "/api/admin/roles", json.dumps({"roles": {k: v for k, v in rl.items() if k != "analyst"}}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = kept_post(aop2, "/api/admin/roles", lambda now: json.dumps({"roles": {k: v for k, v in now.items() if k != "analyst"}}), {"Content-Type": "application/json", "X-CSRF-Token": at}, aop2)
     ok("a role in use cannot be removed", s == 400, str(s))
-    s, _, _ = req(aop2, "/api/admin/roles", json.dumps({"roles": dict(rl, auditor=["view", "audit"])}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    s, _, _ = kept_post(aop2, "/api/admin/roles", lambda now: json.dumps({"roles": dict(now, auditor=["view", "audit"])}), {"Content-Type": "application/json", "X-CSRF-Token": at}, aop2)
     ok("admin adds a custom role (auditor: view + audit)", s == 200, str(s))
-    req(aop2, "/api/admin/roles", json.dumps({"roles": rl}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
+    _TAKEBACK["sent"] = s == 200                    # the service now holds the run's role change
+    # taken back from the roles as they are now (a change someone else made meanwhile stays), its answer checked: a
+    # failed take-back is a FAIL row, and forget() still puts the file back (it holds the run's own last save)
+    s, _, _ = kept_post(aop2, "/api/admin/roles", lambda now: json.dumps({"roles": _roles_back(rl, now)}), {"Content-Type": "application/json", "X-CSRF-Token": at}, aop2)
+    _TAKEBACK["ok"] = s == 200
+    ok("...and takes the role back (the roles as they were)", s == 200, str(s))
     s, _, _ = req(aop2, "/api/admin/users/lg-selftest-new", json.dumps({"action": "revoke"}), {"Content-Type": "application/json", "X-CSRF-Token": at}, "POST")
     _, (s2, _), _ = login("lg-selftest-new", npw, nsec)
     ok("revoked account cannot log in", s == 200 and s2 == 403, f"{s} {s2}")
@@ -1012,8 +1135,11 @@ try:
     rop, (s, _), _ = login(RES, rpw, rsec)
     must("researcher logged in", s)
     for p in ("/api/events", "/api/svc/events?latest=1&limit=1", "/api/intelligence", "/api/svc/hosts.csv", "/api/geo",
-              "/api/svc/drill?metric=hosts", "/api/insight", "/api/combos/search"):
-        s, _, _ = req(rop, p); ok(f"researcher: host-level {p.split('?')[0]} refused", s in (403, 405), str(s))
+              "/api/svc/drill?metric=hosts", "/api/insight"):
+        # a refusal is the role check's 403 only: a 404 or 405 means the route was missed (review 2026-12-15, B11-1)
+        s, _, _ = req(rop, p); ok(f"researcher: host-level {p.split('?')[0]} refused", s == 403, str(s))
+    s, _, _ = req(rop, "/api/combos/search", json.dumps({"q": "x"}), {"Content-Type": "application/json", "X-CSRF-Token": csrf(rop)}, "POST")
+    ok("researcher: host-level /api/combos/search (POST, its method) refused", s == 403, str(s))
     try:
         names = list(json.load(open(os.path.join(ROOT, "reference", "service_reports.json"))).get("reports") or {})
     except (OSError, ValueError):
@@ -1031,7 +1157,7 @@ try:
     eop, (s, _), _ = login(EXT, epw, esec)
     must("external logged in", s)
     for p in ("/api/intelligence/export.csv", "/api/svc/report.pdf", "/api/insight/report.pdf", "/api/networks", "/api/combo-codes/LG-C-00000000"):
-        s, _, _ = req(eop, p); ok(f"external: {p.split('?')[0]} refused", s in (403, 404) and s != 200, str(s))
+        s, _, _ = req(eop, p); ok(f"external: {p.split('?')[0]} refused", s == 403, str(s))
     evx = json.loads(req(eop, "/api/events?mask=0&raw=1&unmask=1&reveal=1&unmasked=1&unmasked=1&demo=0")[2] or "{}").get("events") or []
     svx = events(eop, "/api/svc/events?latest=1&limit=20&demo=0&unmask=1&mask=0", tries=2)
     if evx or svx:
@@ -1097,11 +1223,17 @@ finally:
     try:
         _f = _RUN.forget()                         # this run's invite, welcome and tour records; settings and roles
         print(f"this run's records removed: sign-up links {_f['invites.json']}, welcome records {_f['greetings.json']}, "
-              f"tour records {_f['tour_seen.json']}; settings.json and roles.json as before: "
+              f"tour records {_f['tour_seen.json']}; settings.json, roles.json and constituency_blocks.json as before: "
               f"{_f['settings and roles as before']}")
+        if _f["changed by someone else during the run, left as it is"]:
+            print("  saved by someone else during the run, left as it is (not put back): "
+                  + ", ".join(_f["changed by someone else during the run, left as it is"]))
+        if _TAKEBACK["sent"] and not _TAKEBACK["ok"]:   # the file is put back on disk, the service's memory is not
+            print("  NOTE: the take-back of the run's auditor role failed: data/roles.json is put back on disk, but the "
+                  "running service still holds the run's roles until it is restarted")
     except OSError as _e:
         print(f"WARNING: this run's records could not all be removed ({type(_e).__name__}: {_e}); look at data/ "
-              "(invites.json, greetings.json, tour_seen.json, settings.json, roles.json)")
+              "(invites.json, greetings.json, tour_seen.json, settings.json, roles.json, constituency_blocks.json)")
 _code, _line = verdict(fails, SKIPS)
 print("\n" + _line)
 sys.exit(_code)

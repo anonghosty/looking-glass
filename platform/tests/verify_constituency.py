@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-"""Check that both platforms show exactly the constituency set in Settings (AS numbers only; address ranges are
-not counted here): every count is compared with MongoDB directly. Read-only.
+"""Check that both platforms show exactly the constituency (Settings, or CONSTITUENT_ASNS / CONSTITUENT_CIDRS in .env
+when there is no data/settings.json: tests/_constituency.py, the service's own decision): a record counts when its AS
+number OR its address is in it, as the platform keeps it (settings.in_scope, 2026-12-15). Every count is compared with
+MongoDB directly. Read-only.
 
 Usage: .venv/bin/python tests/verify_constituency.py [YYYY-MM-DD]   (default: the day the service replays)
 The service asked: LG_BASE (for example http://127.0.0.1:5088) when set, else this installation's own address
 (tests/lgauth.py: LG_PORT from the environment or .env, https when data/tls/cert.pem is there).
 Exit code: 0 both platforms match MongoDB, 1 either differs (so tests/run_all_checks.sh reports it), 77 skipped (no
-constituency networks set, or no data for the day yet). Before 2026-11-11 it always exited 0.
+data for the day yet). Before 2026-11-11 it always exited 0.
 
 On a TEST system with made-up data (LG_TEST_SYSTEM=1, and the installation's MONGO_DB is LG_TEST_SYSTEM_DB, default
 lg_demo; refused otherwise) the check is never skipped (2026-11-26: "we do not skip"): it backs up data/settings.json,
@@ -88,27 +90,49 @@ def in_day(d):
 
 q = lambda: {"$or": [{"filename": {"$regex": "^" + re.escape(p)}} for p in (day, end.strftime("%Y-%m-%d"))]}
 ROW = {"filename": 1, "line_hash": 1}
+# each host side's AS number and address, in every layout (sides below)
+SIDES = {k: 1 for k in ("src_asn", "src_ip", "dst_asn", "dst_ip", "dst_network", "asn", "ip", "http_referer_asn",
+                        "http_referer_ip")}
 
 
-def check(asns):
-    """Both platforms against MongoDB for these networks: the number of platforms that differ, or None (no records).
-    asns None: no constituency is set, so every record of the day counts (and both platforms must show all of them)."""
+def sides(layout, d):
+    """(AS number, address) of the source and the destination host, read per report layout as sources.normalise reads
+    them (legacy: the source is asn/ip; referer: http_referer_*; inbound: the destination falls back to asn/ip; a
+    destination given as a network: its first address). Values as text, as normalise's _s: an AS number 0 is "0", kept,
+    never the fallback."""
+    def g(k):
+        v = d.get(k)
+        return "" if v is None else str(v)
+    src = (g("asn"), g("ip")) if layout == "legacy" else (
+        (g("http_referer_asn"), g("http_referer_ip")) if layout == "referer" else (g("src_asn"), g("src_ip")))
+    dst = (g("dst_asn") or g("asn"), g("dst_ip") or g("ip")) if layout == "inbound" else (g("dst_asn"), g("dst_ip"))
+    if not dst[1] and d.get("dst_network"):
+        dst = (dst[0], g("dst_network").split("/")[0])
+    return src, dst
+
+
+def check(scope):
+    """Both platforms against MongoDB for this constituency: the number of platforms that differ, or None (no records).
+    scope None: no constituency is set, so every record of the day counts (and both platforms must show all of them);
+    else the service's own settings (tests/_constituency.py), whose in_scope(asn, address) is the platform's rule:
+    the AS number OR the address range (B29-2: this check counted AS numbers only)."""
+    keep = (lambda _asn, _ip: True) if scope is None else scope.in_scope
     # a row sent in two files of one report day is counted once (counting_keys.row_key), as the platform counts it
     once = mongo_derive.Once()
-    # communications: source or destination network in the constituency
+    # communications: the source or the destination host in the constituency
     comms_expected = 0
     for s in get(f"/api/sources?at={at}")["sources"]:
-        for d in db[s["name"]].find(q(), {"extracted_date": 1, "src_asn": 1, "dst_asn": 1, **ROW}):
-            if in_day(d) and once.first(s["name"], d) and (asns is None or str(d.get("src_asn") or "") in asns
-                                                           or str(d.get("dst_asn") or "") in asns):
+        lay = s.get("layout") or "standard"
+        for d in db[s["name"]].find(q(), {"extracted_date": 1, **SIDES, **ROW}):
+            if in_day(d) and once.first(s["name"], d) and any(keep(a, ip) for a, ip in sides(lay, d)):
                 comms_expected += 1
     comms = get(f"/api/stats?at={at}")["total"]
     print(f"communications: MongoDB {comms_expected:,} · platform {comms:,} · {'match' if comms == comms_expected else 'DIFFERENT'}")
-    # services: the host's network in the constituency
+    # services: the host (its AS number or its address) in the constituency
     svc_expected = 0
     for r in get(f"/api/svc/facets?at={at}")["reports"]:
-        for d in db[r["name"]].find(q(), {"extracted_date": 1, "asn": 1, **ROW}):
-            if in_day(d) and once.first(r["name"], d) and (asns is None or str(d.get("asn") or "") in asns):
+        for d in db[r["name"]].find(q(), {"extracted_date": 1, "asn": 1, "ip": 1, **ROW}):
+            if in_day(d) and once.first(r["name"], d) and keep(d.get("asn"), d.get("ip")):
                 svc_expected += 1
     svc = get(f"/api/svc/stats?at={at}&n=200")
     print(f"services: MongoDB {svc_expected:,} · platform {svc['total']:,} · {'match' if svc['total'] == svc_expected else 'DIFFERENT'}")
@@ -124,20 +148,17 @@ def report(problems):
 
 
 if not TEST_SYSTEM:
-    st = json.load(open(SETTINGS))
-    asns = {str(a) for a in st["networks"]}
-    if not asns and not st.get("cidrs"):
+    # the service's own decision: data/settings.json, or .env's CONSTITUENT_ASNS / CIDRS without one (B29-1)
+    import _constituency  # noqa: E402
+    sc = _constituency.scope(ROOT)
+    if not sc.restricted:
         # no constituency set (a new installation): both platforms show every network, and that is what is compared,
         # record for record with MongoDB, never skipped (2026-11-26: "we do not skip")
-        print("constituency: none set in Settings, so every network counts: both platforms must show every record of the day")
+        print("constituency: none set (Settings or .env), so every network counts: both platforms must show every record of the day")
         problems = check(None)
-    elif not asns:
-        # address ranges only: this check compares AS numbers (tests/check_address_blocks.py covers the ranges)
-        print("SKIPPED: the constituency is address ranges only; this check compares AS numbers")
-        sys.exit(77)
     else:
-        print(f"constituency: {len(asns)} network(s), {len(st['cidrs'])} range(s)")
-        problems = check(asns)
+        print(f"constituency: {len(sc.asns)} network(s), {len(sc.nets)} range(s), from {sc.data.get('source')}")
+        problems = check(sc)
     if problems is None:
         print(f"SKIPPED: no records for {day} yet")
         sys.exit(77)
@@ -260,7 +281,8 @@ try:
         os.replace(tmp.name, F)
         if restart() and wait_scope(nets):
             print(f"constituency: {len(nets)} network(s), 0 range(s)")
-            problems = check(set(nets))
+            import _constituency  # noqa: E402  the temporary file as the service now reads it
+            problems = check(_constituency.scope(ROOT))
             if problems is None:
                 print(f"FAILED: no records for {day} on either platform, though the networks came from that day's data")
             else:

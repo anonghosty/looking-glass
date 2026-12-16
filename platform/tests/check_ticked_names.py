@@ -23,7 +23,7 @@ import secrets  # noqa: E402
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 from flask import g  # noqa: E402
 
-fails, checks = [], 0
+fails, checks, not_run = [], 0, []
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 CVE_RX = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 ANALYST, MGMT, ADVISOR = {"view", "unmasked", "export", "malpedia"}, {"management"}, {"advisory"}
@@ -89,15 +89,35 @@ def candidates():
 try:
     print("An analyst searches a researcher's code and finds other infections or CVEs/issues on its devices")
     jid = s = None
+    names_only = None                                       # the first candidate with names but no across-report pattern
+    no_pattern = False                                      # True when that candidate is the one searched
     for code in candidates():
         jid, s = search(code)
         pv = s.get("preview") or {}
+        # an across-report pattern too: with none, nothing ticked is not refused (the combination goes as it is), so the
+        # refusal row below would test nothing (it read "True" there before)
         if s.get("state") == "done" and (pv.get("infections") or pv.get("issues")):
-            break
+            if pv.get("cross"):
+                break
+            names_only = names_only or (code, jid, s)
         jid = None
+    if not jid and names_only:
+        # no pattern anywhere: the names-only candidate runs every row that does not need one; those that do are named
+        code, jid, s = names_only
+        no_pattern = True
+        for x in ("nothing ticked is refused (no candidate with an across-report pattern here)",
+                  "a researcher's code searched within the analyst's selection (no across-report pattern here)"):
+            not_run.append(x)
+            print(f"  NOT RUN {x}")
     if not jid:
-        # nothing to search with: an honest skip (77), never a pass that tried nothing; LG_NO_SKIP=1 makes it a failure
-        print("SKIPPED: no researcher's code here whose devices carry another infection or CVE/issue")
+        # nothing to search with: an honest skip (77), never a pass that tried nothing; under LG_NO_SKIP=1 or
+        # LG_SUITE=all a failure, as a row not run is at the end
+        why = "no researcher's code here whose devices carry another infection or CVE/issue"
+        if os.environ.get("LG_NO_SKIP") == "1" or os.environ.get("LG_SUITE") == "all":
+            ok("a researcher's code to search here (LG_NO_SKIP=1 or LG_SUITE=all: a check that cannot run fails)", False, why)
+            print(f"\n{checks - len(fails)} of {checks} ticked-name checks passed; FAILED: {fails}")
+            sys.exit(1)
+        print(f"SKIPPED: {why}")
         sys.exit(77)
     pv = s["preview"]
     inf, iss = pv.get("infections") or [], pv.get("issues") or []
@@ -109,8 +129,9 @@ try:
     body = {"codes": [], "infections": t_inf, "issues": t_iss, "title": "Ticked names", "to": f"{RUN}-management"}
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", dict(body, issues=t_iss + ["CVE-1999-0001-not-here"]))
     ok("a name these devices do not carry is refused", st == 400 and "Not on these devices" in d.get("error", ""), d.get("error", ""))
-    st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", dict(body, infections=[], issues=[]))
-    ok("nothing ticked is refused when there is something to tick", st == 400 if pv.get("cross") else True, d.get("error", "") or f"HTTP {st}")
+    if pv.get("cross"):
+        st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", dict(body, infections=[], issues=[]))
+        ok("nothing ticked is refused when there is something to tick", st == 400, d.get("error", "") or f"HTTP {st}")
     st, d = call(f"/api/combos/search/{jid}/review", ANALYST, "POST", body)
     ok("the analyst sends only names (no across-report pattern) to the manager named", st == 200 and d.get("finding") == "#1", d.get("error", ""))
     ok("…and it is logged with the counts", any("infection(s)" in str(x[1]) and "CVE/issue(s)" in str(x[1]) for x in audited), f"{audited[-1:]}")
@@ -141,6 +162,9 @@ try:
         st, mg2 = call(f"/api/mgmt/{plat}?code={dcode}&day={day0}", MGMT, role="management", user=f"{RUN}-other-manager")
         got2 = (mg2.get("kpis") or {}).get("records", (mg2.get("kpis") or {}).get("events"))
         ok("…a manager outside the finding's channel gets nothing from that code", not got2, str(got2))
+    elif dcode:                                            # no drill-down code already FAILS above
+        not_run.append("the Executive portal rows (the drill-down has no records per day here)")
+        print(f"  NOT RUN {not_run[-1]}")
     # a review sent before the drill-down had figures of its own: opening its review page works them out, once
     with F.lock:
         F._load()
@@ -206,6 +230,12 @@ try:
             with_inf = {d["ip"] for d in devs3 if t_inf[0] in (d.get("infections") or [])}
             ok("the advisory's device list has an Infections column: the ticked infection on exactly its devices",
                with_inf and with_inf <= inf_ips and with_inf == {d["ip"] for d in devs3} & inf_ips, f"{len(with_inf)} devices on {net_i}")
+        else:
+            not_run.append("the advisory's Infections column (no organisation of the finding carries the ticked infection)")
+            print(f"  NOT RUN {not_run[-1]}")
+    else:
+        not_run.append("the advisory's Infections column (no infection to tick on this candidate's devices)")
+        print(f"  NOT RUN {not_run[-1]}")
 
     print("The analyst's view only: the report is about the devices behind what was ticked, alone")
     A2 = f"{RUN}-analyst2"
@@ -268,20 +298,23 @@ try:
     ok("the analyst makes an analyst code of a search's devices", st == 200 and acode.startswith("LG-A-"), d.get("error", ""))
     sel = {e.get("ip") for e in A.ACODES.records(A.COMBOS.get(acode))} if acode else set()
     xc = (pv3.get("cross") or [{}])[0].get("code")
-    st, j = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user=A3)
-    for _ in range(600):
-        st2, sw = call(f"/api/combos/search/{j.get('id')}", ANALYST, user=A3)
-        if sw.get("state") != "running":
-            break
-        time.sleep(0.2)
-    with A.app.test_request_context("/"):
-        g.user = {"user": A3}
-        job = A.COMBOS.own_job(j.get("id"))
-    hosts = {e.get("ip") for e in (job or {}).get("inputs", [None, []])[1]}
-    ok("…the search runs within it and finds only the selection's devices", st == 200 and j.get("within") == acode and hosts and hosts <= sel,
-       f"{len(hosts)} found · {len(sel)} in the selection")
-    st, j2 = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user=f"{RUN}-someone-else")
-    ok("…another analyst cannot search within a selection outside their channels", st == 404, j2.get("error", ""))
+    if xc:                                                 # the researcher's code searched within: a pattern's code
+        st, j = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user=A3)
+        for _ in range(600):
+            st2, sw = call(f"/api/combos/search/{j.get('id')}", ANALYST, user=A3)
+            if sw.get("state") != "running":
+                break
+            time.sleep(0.2)
+        with A.app.test_request_context("/"):
+            g.user = {"user": A3}
+            job = A.COMBOS.own_job(j.get("id"))
+        hosts = {e.get("ip") for e in (job or {}).get("inputs", [None, []])[1]}
+        ok("…the search runs within it and finds only the selection's devices", st == 200 and j.get("within") == acode and hosts and hosts <= sel,
+           f"{len(hosts)} found · {len(sel)} in the selection")
+        st, j2 = call("/api/combos/search", ANALYST, "POST", {"code": xc, "within": acode}, user=f"{RUN}-someone-else")
+        ok("…another analyst cannot search within a selection outside their channels", st == 404, j2.get("error", ""))
+    elif not no_pattern:                                   # (not_run now also names rows of other parts)
+        ok("…the search within it has a researcher's code to search (an across-report pattern)", False, "none on the second search")
     st, j3 = call("/api/combos/search", ANALYST, "POST", {"code": acode, "within": acode}, user=A3)
     ok("…and an analyst code is never searched within another", st == 400)
 finally:
@@ -292,5 +325,12 @@ finally:
     A.ADVISORIES.dir, A.ORG.path = real_adv, real_org
     book.path, book.data, book.loaded, F.path, F.mtime, F.data, F.people_of = saved
     import shutil; shutil.rmtree(tmp, ignore_errors=True)
-print(f"\n{checks - len(fails)} of {checks} ticked-name checks passed" + (f"; FAILED: {fails}" if fails else ""))
-sys.exit(1 if fails else 0)
+# the release run (LG_NO_SKIP=1) and the maintainer's suite (LG_SUITE=all): a row that did not run is a failure;
+# elsewhere the check ends with 77 (counted as skipped, never as passed)
+if not_run and (os.environ.get("LG_NO_SKIP") == "1" or os.environ.get("LG_SUITE") == "all"):
+    ok("every row ran (LG_NO_SKIP=1 or LG_SUITE=all: a row that did not run is a failure)", False, "; ".join(not_run))
+print(f"\n{checks - len(fails)} of {checks} ticked-name checks passed" + (f"; FAILED: {fails}" if fails else "")
+      + (f"; not run here: {'; '.join(not_run)}" if not_run else ""))
+if not_run and not fails:
+    print(f"SKIPPED: {len(not_run)} row(s) not run here: {'; '.join(not_run)}")
+sys.exit(1 if fails else 77 if not_run else 0)

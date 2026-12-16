@@ -280,6 +280,9 @@ def install(app, ctx):
                     try:
                         r = make_response(answer())
                         job["out"] = (r.get_data(), r.status_code, r.mimetype)
+                        # this thread's g is its own (Flask 3): the answer's "not in the data-access log" goes back
+                        # with the job and is set on the request's g below (B08-1, audit log accuracy)
+                        job["skip"] = bool(getattr(g, "data_access_skip", False))
                     except Exception as e:  # noqa: BLE001  (an abort or a fault: answered as the route answers it)
                         code = getattr(e, "code", 500)
                         job["out"] = (json.dumps({"error": "The patterns could not be read."}).encode(), code if isinstance(code, int) else 500, "application/json")
@@ -291,6 +294,8 @@ def install(app, ctx):
                 if job["out"] and job["out"][1] != 200:
                     POLL_JOBS.pop(key, None)              # a failure is asked again, never kept
             body, status_, mime = job["out"]
+            if job.get("skip"):
+                g.data_access_skip = True
             return make_response(body, status_, {"Content-Type": mime or "application/json"})
         r = jsonify(working=True, what=what, retry_after=3)
         r.status_code, r.headers["Retry-After"] = 202, "3"

@@ -565,7 +565,7 @@
   for (const f of ["dialog-focus.js", "lg-stepup.js"]) {
     if (document.querySelector(`script[src*="${f}"]`)) continue;
     const s = document.createElement("script");
-    s.src = (document.currentScript?.src || "/static/js/loader.js").replace(/loader\.js(\?.*)?$/, f);
+    s.src = (document.currentScript?.src || "/static/js/loader.js").replace(/loader\.js(\?.*)?$/, `${f}$1`);   // the same ?v= (static_cache.py)
     s.defer = true;
     document.head.append(s);
   }

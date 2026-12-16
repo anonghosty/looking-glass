@@ -15,6 +15,7 @@
 - Settings: HH:MM or empty only, wait or switch only; saved and read back; an older settings file without them: off
 - the administrators' bell: a held day and a wrong clock are items, for the settings permission only
 Run: .venv/bin/python -B tests/check_ops_start.py"""
+import atexit
 import json
 import os
 import shutil
@@ -244,11 +245,34 @@ class _Set:
     data = {"ops_start": "", "timezone": "UTC", "ops_missing": "wait"}
 
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
 import threading as _th  # noqa: E402
 _real_start = _th.Thread.start
 _th.Thread.start = lambda self: None                       # no clock thread in the check
 try:
-    O.install(fa, {"schedule": S.ReplaySchedule(os.path.join(tempfile.mkdtemp(prefix="lg-ops3-"), "s.json"), 24, 600,
+    O.install(fa, {"schedule": S.ReplaySchedule(os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-ops3-")), "s.json"), 24, 600,
                                                 has_data=lambda d: 0), "settings": _Set(), "db": None,
                    "has_perm": lambda p: p in perms["p"],
                    "updates": lambda: {"replay_day": "2026-12-10", "version": "v1",

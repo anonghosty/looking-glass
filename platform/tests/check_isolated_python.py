@@ -122,10 +122,15 @@ else:
         with open(os.path.join(d, "__pycache__", f"mod_x.{sys.implementation.cache_tag}.pyc"), "wb") as fh:
             fh.write(BE._code_to_timestamp_pyc(compile("X = 'forged'\n", src, "exec"), int(st.st_mtime), st.st_size))
         code = f"import sys; sys.path.insert(0, {d!r}); import mod_x; print(mod_x.X)"
-        plain = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True).stdout.strip()
+        # -S: no site, so no .pth of the environment (deploy/safe_libraries.py lg_no_pycache.pth sets a pycache_prefix
+        # in every start, -I included): a bare interpreter, the control; -B: it writes none (review 2026-12-16)
+        plain = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code], capture_output=True, text=True).stdout.strip()
+        own = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True).stdout.strip()
         guarded = subprocess.run(iso(sys.executable, "-c", code, other_account=True), capture_output=True,
                                  text=True).stdout.strip()
-        ok("python -I reads a forged compiled file beside the module (the control)", plain == "forged", plain)
+        ok("python -I -S reads a forged compiled file beside the module (the control: no .pth)", plain == "forged", plain)
+        ok("this environment's own python -I does not (its lg_no_pycache.pth; an environment without it fails here)",
+           own == "source", own)
         ok("isolated() (NO_PYCACHE): the source runs, the forged file is not read, nothing written", guarded == "source"
            and not os.path.exists("/dev/null/looking-glass-no-pycache"), guarded)
 
@@ -182,10 +187,12 @@ ok(f"every shell script that runs Python ({n_sh}) sources deploy/pycache.sh or s
 
 print("\n6. A working copy stays free of compiled Python after a check, a tool and a deploy script run")
 import shutil  # noqa: E402
+sys.path.insert(0, os.path.join(PLAT, "tests"))
+from _secret_names import ignore  # noqa: E402  (never the installation's secrets in the copy, review 2026-12-15)
 with tempfile.TemporaryDirectory(prefix="lg-nobyte-") as d:
     wc = os.path.join(d, "platform")
-    shutil.copytree(PLAT, wc, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".venv", ".venvs", "data",
-                                                                           "logs", "backups", "node_modules"))
+    shutil.copytree(PLAT, wc, symlinks=True, ignore=ignore("__pycache__", ".venv", ".venvs", "data", "logs", "backups",
+                                                           "node_modules"))
     os.makedirs(os.path.join(wc, "tools", "release_root"), exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}    # as a maintainer's own shell
     env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "/usr/bin:/bin")

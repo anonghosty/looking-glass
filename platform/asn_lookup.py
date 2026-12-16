@@ -70,16 +70,35 @@ class SameHostOnly(dict):
         return super().get(url, default) if self.allowed(url) else 1 << 30
 
 
+# A look-up asked from a page (a request thread) ends by this time (time.monotonic()): each wait and each answer is cut
+# to what is left, and identify() stops looking up when it has passed (review B04-4: retries and Retry-After could hold
+# a request thread for minutes). Set by identify() for its own thread only; the background job has none.
+_DEADLINE = threading.local()
+PAGE_LOOKUP_SECONDS = 30
+
+
+def _left():
+    at = getattr(_DEADLINE, "at", None)
+    return None if at is None else at - time.monotonic()
+
+
 def _get(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     req.redirect_dict = SameHostOnly(url)            # no redirect to another host, nor away from https
     for attempt in range(4):
+        left = _left()
+        if left is not None and left <= 0:
+            raise TimeoutError("the look-up's time is up")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # fixed https sources (RIPEstat, PeeringDB)
+            with urllib.request.urlopen(req, timeout=timeout if left is None else max(1, min(timeout, left))) as r:  # nosec B310  # fixed https sources (RIPEstat, PeeringDB)
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (429, 502, 503, 504) and attempt < 3:
-                time.sleep(min(60, int(e.headers.get("Retry-After") or 0) or 5 * (attempt + 1)))
+                wait = min(60, int(e.headers.get("Retry-After") or 0) or 5 * (attempt + 1))
+                left = _left()
+                if left is not None and wait >= left:
+                    raise                                 # no time left to wait: this one is tried again next time
+                time.sleep(wait)
                 continue
             raise
     return None
@@ -159,7 +178,76 @@ def save(path, reg):
 # answers are merged into the file as it is THEN (never a copy read minutes before): Identify networks, a look-up of a
 # few networks and a name corrected by hand no longer write over each other (audit 2026-11-27, 1-6). The slow outside
 # look-ups run outside it, so nothing waits on them (1-7). app.py's _NET_LOCK is this lock.
-FILE_LOCK = threading.RLock()
+# Another process writes the file too (manage/asn_registry.py; a second worker), so the lock also holds a lock file
+# beside the registry, data/asns.json.lock, with flock (review B04-5: a thread lock alone let such an edit be lost).
+REGISTRY_LOCK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "asns.json.lock")
+
+
+_LOCK_WARNED = set()
+
+
+def lock_file_failed(path, err):
+    """A lock file that cannot be opened or locked (e.g. made by a run as another user): the thread lock alone, one
+    warning per file, never an error to the page. connectors.py uses it too."""
+    if path not in _LOCK_WARNED:
+        _LOCK_WARNED.add(path)
+        import logging
+        logging.getLogger(__name__).warning("lock file %s unusable (%s): this process's own lock only", path, err)
+
+
+class _RegistryLock:
+    """A re-entrant thread lock that, held by the outermost owner, also holds flock on REGISTRY_LOCK_PATH. Without a
+    data folder (a bare copy of the code) the thread lock alone."""
+
+    def __init__(self, path):
+        self.path, self._t, self._depth, self._fd = path, threading.RLock(), 0, None
+
+    def acquire(self, blocking=True, timeout=-1):
+        end = None if blocking and timeout < 0 else time.monotonic() + (max(0, timeout) if blocking else 0)
+        if not self._t.acquire(blocking, timeout):
+            return False
+        self._depth += 1
+        if self._depth == 1:
+            import fcntl
+            try:
+                fd = os.open(self.path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            except OSError as e:
+                lock_file_failed(self.path, e)
+                return True
+            while True:                                    # with a timeout: try again until it ends (N1)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX if end is None else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        os.close(fd)
+                        self._depth -= 1
+                        self._t.release()
+                        return False
+                    time.sleep(0.05)
+                except OSError as e:
+                    os.close(fd)
+                    lock_file_failed(self.path, e)
+                    return True
+            self._fd = fd
+        return True
+
+    def release(self):
+        if self._depth == 1 and self._fd is not None:
+            fd, self._fd = self._fd, None
+            os.close(fd)                                   # closing it lets the other process in
+        self._depth -= 1
+        self._t.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+FILE_LOCK = _RegistryLock(REGISTRY_LOCK_PATH)
 
 
 def _merge(path, counts, found, aliases=True):
@@ -199,10 +287,21 @@ def assign_aliases(asns, data_dir=None):
         used.add(v["demo_alias"])
 
 
-def identify(path, counts, meta=None, progress=None, stop=None):
+def identify(path, counts, meta=None, progress=None, stop=None, seconds=None):
     """Look up every AS number in `counts` (asn -> events) that the registry lacks; update the registry file.
     `meta` gives {asn: {'country', 'role'}}; `progress(dict)` is called as it goes; `stop` (Event) ends it early.
-    Returns the final progress dict."""
+    `seconds`: the most it may take; a call with neither progress nor stop (a page's look-up, in a request thread)
+    gets PAGE_LOOKUP_SECONDS. Returns the final progress dict."""
+    if seconds is None and progress is None and stop is None:
+        seconds = PAGE_LOOKUP_SECONDS
+    _DEADLINE.at = None if seconds is None else time.monotonic() + seconds
+    try:
+        return _identify(path, counts, meta, progress, stop)
+    finally:
+        _DEADLINE.at = None
+
+
+def _identify(path, counts, meta, progress, stop):
     meta = meta or {}
     st = {"state": "running", "total": 0, "done": 0, "added": 0, "known": 0, "failed": 0, "current": "", "log": [],
           "message": ""}
@@ -232,6 +331,9 @@ def identify(path, counts, meta=None, progress=None, stop=None):
     for a in todo:
         if stop is not None and stop.is_set():
             st["message"] = "Stopped."; break
+        left = _left()
+        if left is not None and left <= 0:
+            st["message"] = "Stopped: the time for one look-up is up; the rest are looked up next time."; break
         st["current"] = f"AS{a}"; tell()
         try:
             holder = ripestat(a)

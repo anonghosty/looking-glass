@@ -413,7 +413,8 @@ try:
         p = os.path.join(t, "platform")
         write(os.path.join(p, "tests", "run_admin_db_tests.sh"), read(RADT), 0o755)
         write(os.path.join(p, ".venv", "bin", "python"), '#!/bin/bash\nexec python3 "$@"\n', 0o755)
-        for n in ("test_new_collections.py", "test_new_service_collections.py", "check_quarterly.py", "check_quarterly_purge_e2e.py"):
+        for n in ("test_new_collections.py", "test_new_service_collections.py", "check_quarterly.py", "check_quarterly_purge_e2e.py",
+                  "check_count_keys.py"):         # every test run_admin_db_tests.sh runs
             write(os.path.join(p, "tests", n), f"import sys\nsys.exit({platform_rc if n == 'check_quarterly.py' else 0})\n")
         if pipeline is not None:
             d = os.path.join(t, "database")
@@ -518,8 +519,12 @@ try:
         calls = read(os.path.join(t, "calls.log"))
         suffix = tmpl.split("-")[-1]
         me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
-        ok(f"{script}: deploy/lgq-{suffix}.service and .timer handed to the folder's user ({me}) after they are written",
-           r.returncode == 0 and f"chown {me}: {p}/deploy/lgq-{suffix}.service {p}/deploy/lgq-{suffix}.timer" in calls, (calls, r.stderr[-300:]))
+        # written as the folder's user (render-unit as that user), so the user's already; no chown at all (as root it
+        # would follow a link planted in deploy/: the Architect, 2026-12-16)
+        own = [os.stat(os.path.join(p, "deploy", f"lgq-{suffix}.{x}")).st_uid if os.path.isfile(os.path.join(p, "deploy", f"lgq-{suffix}.{x}"))
+               else None for x in ("service", "timer")]
+        ok(f"{script}: deploy/lgq-{suffix}.service and .timer written as the folder's user ({me}), and no chown",
+           r.returncode == 0 and own == [os.getuid()] * 2 and "chown" not in calls, (own, calls, r.stderr[-300:]))
         ok(f"…LG_SERVICE='lgq' (quoted): the unit is lgq-{suffix}, never a name with quotes in it",
            f"/etc/systemd/system/lgq-{suffix}.timer" in calls and "'" not in calls, calls[-300:])
     line = re.search(r'^\s*run "platform install \(deploy/install.sh\)".*$', INST, re.M)

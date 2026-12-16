@@ -4,13 +4,17 @@
 """The backup public key is read from a place the service cannot write: BACKUP_PUBLIC_KEY in .env, else
 backup_public_key at the top of the platform folder (manage/backup_crypt.sh); data/backup_public_key is never read.
 The update (deploy/update_libraries.sh) moves a key an earlier release kept in data/ to the new place once, a plain file
-only, never through a link. In temporary folders, with stand-ins for the library steps.
+only, never through a link. The same update removes the pipeline's OLD run lock (<pipeline>/.pipeline.lock; the lock
+is shared/.pipeline.lock) beside it as ../database or ../shadowserver: never a held one, never through a link, never
+for a pipeline without shared/ (a real folder).
+In temporary folders, with stand-ins for the library steps.
 Run: .venv/bin/python tests/check_backup_key_place.py"""
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 checks, fails = 0, []
@@ -109,6 +113,72 @@ try:
     r = update(q)
     ok("a key already beside .env is never replaced by data/'s", open(os.path.join(q, "backup_public_key")).read() == KEY
        and "no longer read" in r.stdout, r.stdout)
+
+    print("3. The update removes the pipeline's old run lock (the lock is shared/.pipeline.lock)")
+    def pipeline(top, name, marker=True, shared=True):
+        d = os.path.join(W, top, name)
+        if shared:
+            write(os.path.join(d, "shared", ".pipeline.lock"), "")
+        write(os.path.join(d, ".pipeline.lock"), "")
+        write(os.path.join(d, "requirements.lock"), "")
+        if marker:
+            write(os.path.join(d, "shadowserver_pipeline.py"), "")
+        return d
+    for top, name in (("l1", "shadowserver"), ("l2", "database")):
+        d = pipeline(top, name)
+        r = update(project(f"{top}/platform"))
+        ok(f"../{name}: its old .pipeline.lock removed, shared/.pipeline.lock kept, said",
+           r.returncode == 0 and not os.path.lexists(os.path.join(d, ".pipeline.lock"))
+           and os.path.isfile(os.path.join(d, "shared", ".pipeline.lock")) and "old run lock" in r.stdout,
+           r.stdout + r.stderr)
+    d = pipeline("l3", "shadowserver")
+    os.remove(os.path.join(d, ".pipeline.lock"))
+    os.symlink(os.path.join(d, "shared", ".pipeline.lock"), os.path.join(d, ".pipeline.lock"))
+    r = update(project("l3/platform"))
+    ok("../shadowserver/.pipeline.lock a link: left, not followed, said",
+       os.path.islink(os.path.join(d, ".pipeline.lock")) and os.path.isfile(os.path.join(d, "shared", ".pipeline.lock"))
+       and "symbolic link" in r.stdout, r.stdout + r.stderr)
+    d = pipeline("l4", "shadowserver")
+    q = project("l4/platform")
+    # -o: the sleep does not inherit the lock, so killing flock frees it
+    holder = subprocess.Popen(["flock", "-o", os.path.join(d, ".pipeline.lock"), "sleep", "60"],
+                              stdin=subprocess.DEVNULL)
+    took = None
+    try:
+        r = None
+        for _ in range(50):                    # wait until the holder has it
+            if subprocess.run(["flock", "-n", os.path.join(d, ".pipeline.lock"), "true"]).returncode != 0:
+                t0 = time.monotonic()
+                r = update(q)
+                took = time.monotonic() - t0
+                break
+            time.sleep(0.1)
+    finally:
+        holder.kill(); holder.wait()
+    # never waited for: the whole update (stand-ins) takes about 0.2 s; 5 s leaves 25x room for a slow machine and still
+    # catches a bounded wait (flock -w 10); the holder keeps the lock 60 s
+    ok("../shadowserver/.pipeline.lock held by a run: kept, never waited for (the update returns within 5 s), said",
+       r is not None and r.returncode == 0 and os.path.isfile(os.path.join(d, ".pipeline.lock"))
+       and took is not None and took < 5 and "holds the old run lock" in r.stdout,
+       (took, r and (r.stdout + r.stderr)))
+    d = pipeline("l5", "shadowserver", marker=False)
+    r = update(project("l5/platform"))
+    ok("a ../shadowserver with requirements.lock but no shadowserver_pipeline.py: its .pipeline.lock untouched",
+       os.path.isfile(os.path.join(d, ".pipeline.lock")) and "old run lock" not in r.stdout, r.stdout + r.stderr)
+    # a pipeline older than shared/: the top-level file is still its run lock (pipeline_link.lock_path), kept
+    for top, name in (("l6", "shadowserver"), ("l7", "database")):
+        d = pipeline(top, name, shared=False)
+        r = update(project(f"{top}/platform"))
+        ok(f"../{name} without shared/: its .pipeline.lock kept, no 'the lock is ... now' line",
+           r.returncode == 0 and os.path.isfile(os.path.join(d, ".pipeline.lock")) and "old run lock" not in r.stdout
+           and "/shared/.pipeline.lock now" not in r.stdout, r.stdout + r.stderr)
+    d = pipeline("l8", "shadowserver", shared=False)
+    write(os.path.join(W, "l8", "elsewhere", ".pipeline.lock"), "")
+    os.symlink(os.path.join(W, "l8", "elsewhere"), os.path.join(d, "shared"))
+    r = update(project("l8/platform"))
+    ok("../shadowserver/shared a link (not a real folder): its .pipeline.lock kept",
+       r.returncode == 0 and os.path.isfile(os.path.join(d, ".pipeline.lock")) and "old run lock" not in r.stdout,
+       r.stdout + r.stderr)
 finally:
     shutil.rmtree(W, ignore_errors=True)
 

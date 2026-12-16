@@ -14,6 +14,7 @@ worst order).
 Needs Playwright with Chromium: without it in .venv the file runs itself again with the test tools' Python
 (~/lg-shots/venv); without either it is skipped (exit 77), which a release run (LG_NO_SKIP=1) counts as a failure.
 Run: .venv/bin/python tests/check_escape_layers_browser.py"""
+import ast
 import json
 import os
 import sys
@@ -77,7 +78,8 @@ class Pages(BaseHTTPRequestHandler):
         body, kind = None, "text/html"
         if u.startswith("/static/") and ".." not in u:
             try:
-                body = open(os.path.join(PLAT, u[1:]), "rb").read()
+                with open(os.path.join(PLAT, u[1:]), "rb") as fh:
+                    body = fh.read()
                 kind = "text/css" if u.endswith(".css") else "application/javascript"
             except OSError:
                 body = None
@@ -178,5 +180,10 @@ try:
         run(p, f"http://127.0.0.1:{srv.server_address[1]}")
 finally:
     srv.shutdown()
+with open(os.path.abspath(__file__), encoding="utf-8") as _fh:
+    _pages = next(n for n in ast.walk(ast.parse(_fh.read())) if isinstance(n, ast.ClassDef) and n.name == "Pages")
+_bare = [n.lineno for n in ast.walk(_pages) if isinstance(n, ast.Attribute) and n.attr == "read"
+         and isinstance(n.value, ast.Call) and getattr(n.value.func, "id", "") == "open"]
+ok("the made-up page server closes every file it reads (open() in a with block, never open().read())", not _bare, _bare)
 print(f"\n{checks - len(fails)}/{checks} Escape layers browser checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -5,8 +5,11 @@ records per report (extracted_date on the day), total, hosts, and that demo mode
 
 Usage: .venv/bin/python tests/verify_services.py [YYYY-MM-DD]   (default: the day the service replays). Read-only.
 Exit code: 0 everything matches, 1 any mismatch or an address shown in demo mode (so tests/run_all_checks.sh reports
-it), 77 skipped (no services data for the day yet). Before 2026-11-11 it always exited 0, and its demo check still
-expected the old x.161.x.34 masking; masked views now show "Host <reference>" (host_label.py).
+it), 77 skipped (no services data for the day yet, or none in the demo-mode window). Before 2026-11-11 it always
+exited 0, and its demo check still expected the old x.161.x.34 masking; masked views now show "Host <reference>"
+(host_label.py).
+With a constituency set (in Settings or in .env: tests/_constituency.py) the platform shows only that part: the counts
+against MongoDB are left to tests/verify_constituency.py, and the demo-mode check still runs (2026-12-15).
 """
 import ipaddress
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
@@ -33,16 +36,24 @@ from pymongo import MongoClient
 import mongo_derive  # the one rule's row key (counting_keys.row_key)
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+# the counts below are for the whole country; with a constituency (in Settings or .env) they are
+# tests/verify_constituency.py's, and only the demo-mode check runs here (B29-1)
+import _constituency  # noqa: E402
+SCOPE = _constituency.scope()
 day = sys.argv[1] if len(sys.argv) > 1 else lgauth.replay_day(BASE)    # the day the service replays (lgauth.replay_day)
 start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
 end = start + timedelta(days=1)
 at = (start + timedelta(hours=12)).isoformat().replace("+00:00", "Z")
 import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
-_DB = db_target.mongo()
-client = MongoClient(host=_DB[0], port=_DB[1],
-                     username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
-                     authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)
-db = client[os.environ["MONGO_DB"]]
+# with a constituency no record is read here: the demo-mode check runs with no database set (need=False; a live
+# port set is still refused)
+_DB = db_target.mongo(need=not SCOPE.restricted)
+db = None
+if not SCOPE.restricted:
+    client = MongoClient(host=_DB[0], port=_DB[1],
+                         username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
+                         authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)
+    db = client[os.environ["MONGO_DB"]]
 get = lambda p: json.load(urllib.request.urlopen(f"{BASE}{p}", timeout=180))
 once = mongo_derive.Once()      # a row in two files of one report day counted once (counting_keys.row_key)
 
@@ -55,7 +66,7 @@ if facets.get("day") and facets["day"] != day:
 app_rows = {r["name"]: r["rows"] for r in facets["reports"]}
 nxt = end.strftime("%Y-%m-%d")
 total_db, ips, bad = 0, set(), 0
-for name in sorted(app_rows):
+for name in ([] if SCOPE.restricted else sorted(app_rows)):
     n = 0
     for d in db[name].find({"$or": [{"filename": {"$regex": "^" + re.escape(p)}} for p in (day, nxt)]},
                            {"extracted_date": 1, "ip": 1, "filename": 1, "line_hash": 1}):
@@ -77,13 +88,21 @@ for name in sorted(app_rows):
         bad += 1
         print(f"  MISMATCH {name}: MongoDB {n}, platform {app_rows[name]}")
 stats = get(f"/api/svc/stats?at={at}")
-if not total_db and not stats["total"]:
-    print(f"SKIPPED: no services records for {day} yet")
-    sys.exit(77)
-print(f"{day}: {len(app_rows)} reports, {sum(1 for v in app_rows.values() if v)} with data, mismatching reports: {bad}")
-rec_ok, host_ok = total_db == stats["total"], len(ips - {""}) == stats["hosts"]
-print(f"records: MongoDB {total_db:,} · platform {stats['total']:,} · {'match' if rec_ok else 'DIFFERENT'}")
-print(f"hosts:   MongoDB {len(ips - {''}):,} · platform {stats['hosts']:,} · {'match' if host_ok else 'DIFFERENT'}")
+if SCOPE.restricted:
+    if not stats["total"]:
+        print(f"SKIPPED: no services records for {day} yet")
+        sys.exit(77)
+    print(f"counts: not compared here, a constituency is set ({len(SCOPE.asns)} AS numbers, {len(SCOPE.nets)} address "
+          f"ranges, from {SCOPE.data.get('source')}); tests/verify_constituency.py compares it with MongoDB")
+    rec_ok = host_ok = True
+else:
+    if not total_db and not stats["total"]:
+        print(f"SKIPPED: no services records for {day} yet")
+        sys.exit(77)
+    print(f"{day}: {len(app_rows)} reports, {sum(1 for v in app_rows.values() if v)} with data, mismatching reports: {bad}")
+    rec_ok, host_ok = total_db == stats["total"], len(ips - {""}) == stats["hosts"]
+    print(f"records: MongoDB {total_db:,} · platform {stats['total']:,} · {'match' if rec_ok else 'DIFFERENT'}")
+    print(f"hosts:   MongoDB {len(ips - {''}):,} · platform {stats['hosts']:,} · {'match' if host_ok else 'DIFFERENT'}")
 demo = get(f"/api/svc/events?from={start.isoformat().replace('+00:00', 'Z')}&to={(start + timedelta(minutes=30)).isoformat().replace('+00:00', 'Z')}&demo=1")
 
 
@@ -101,5 +120,10 @@ leak = [e for e in demo["events"] if shows_address(e.get("ip"))]
 labels = sum(1 for e in demo["events"] if str(e.get("ip") or "").startswith("Host "))
 print(f"demo mode: {len(demo['events'])} records checked, shown as host labels: {labels}, addresses shown: {len(leak)}")
 problems = bad + (not rec_ok) + (not host_ok) + bool(leak) + (labels != len(demo["events"]))
+if not demo["events"] and not problems:
+    # 0 records in the demo window compared nothing: not a pass (a count difference above still fails)
+    print(f"SKIPPED: no services records in the demo-mode window ({start:%H:%M} to {start + timedelta(minutes=30):%H:%M} "
+          "UTC), so the demo-mode check compared nothing")
+    sys.exit(77)
 print("ALL MATCH" if not problems else f"{problems} PROBLEM(S)")
 sys.exit(1 if problems else 0)

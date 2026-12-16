@@ -22,6 +22,8 @@ PLAT = os.path.dirname(HERE)
 ROOT = os.path.dirname(PLAT)
 sys.path.insert(0, PLAT)
 sys.path.insert(0, os.path.join(PLAT, "deploy"))
+sys.path.insert(0, HERE)
+from _secret_names import ignore  # noqa: E402
 B = "build" + "er"
 RX = re.compile("|".join((r"feed[\s_-]?" + B, "Feed" + B.capitalize(), "build-" + "feed", "run_" + "feed", "pages-" + "only",
                           r"\bthe " + B + r"\b", r"\b" + B + "'s state", "FEED_" + B.upper())), re.I)
@@ -69,6 +71,11 @@ def scan(top, rel_to):
     out = {}
     for d, dirs, files in os.walk(top):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".venv")]
+        if d == top:
+            # the top-level feed/ of the published repository is the received feed itself (the signed file and its
+            # .sig, kept on main for older installations), not a file of the release: its _about line credits the
+            # source by design (2026-12-11: CI failed on it)
+            dirs[:] = [x for x in dirs if x != "feed"]
         for f in files:
             p = os.path.join(d, f)
             if os.path.islink(p) or THIRD_PARTY.match(f):
@@ -87,6 +94,26 @@ def scan(top, rel_to):
     return out
 
 
+def release_layout(root, plat):
+    """"" when root is a release (root/platform is this platform, with its app.py), else why not."""
+    if os.path.realpath(plat) != os.path.realpath(os.path.join(root, "platform")):
+        return f"{plat} is not {os.path.join(root, 'platform')}"
+    if not os.path.isfile(os.path.join(plat, "app.py")):
+        return f"{os.path.join(plat, 'app.py')} is missing"
+    return ""
+
+
+# the release's layout FIRST (Ponytail batch 5 M4, 2026-12-15): from the maintainer's tree ROOT is the home folder, and
+# parts 1 and 2 would read every text file there and copy all of it to the temporary folder. Nothing is read or copied:
+# the check stops here, a failure.
+_why = release_layout(ROOT, PLAT)
+if _why:
+    print(f"== not a release ({_why}); nothing was read or copied")
+    ok("this platform is the release's platform/ (ROOT/platform/app.py)", False, ROOT)
+    print(f"\n0 of {checks} checks passed; FAILED: {fails}")
+    sys.stdout.flush()
+    sys.exit(1)
+
 print("1. The release as it ships")
 shipped = scan(ROOT, ROOT)
 ok("no file of the release names how the feed is made (code, comments, docs, change log, tests, templates)", not shipped,
@@ -96,7 +123,9 @@ print("2. An installation made from it, run briefly")
 W = tempfile.mkdtemp(prefix="lg-no-feed-tool-")
 try:
     top = os.path.join(W, "lg")
-    shutil.copytree(ROOT, top, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", ".venvs", "__pycache__"))
+    # never the installation's secrets: platform/.env and database/.env, their copies, env_backups/, secrets/, keys
+    # (tests/_secret_names.py, review 2026-12-15); the platform gets the made-up .env below, the pipeline none (not run)
+    shutil.copytree(ROOT, top, symlinks=True, ignore=ignore(".git", ".venv", ".venvs", "__pycache__"))
     plat, db = os.path.join(top, "platform"), os.path.join(top, "database")
     os.makedirs(os.path.join(plat, "data"), exist_ok=True)
     os.makedirs(os.path.join(plat, "logs"), exist_ok=True)

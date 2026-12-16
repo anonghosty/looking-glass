@@ -11,8 +11,10 @@ Flask app; the installation's data/ is never read or written:
    rating is used and the researcher's is shown as replaced;
 6. the page: the card only for researchers and administrators, its script sets text only.
 Run: .venv/bin/python tests/check_severity_map.py"""
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -21,7 +23,30 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("LG_QUIET", "1")
 import pdf_refs as R  # noqa: E402
 
-tmp = tempfile.mkdtemp()
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-severity-map-"))
 R.KNOWN["path"] = os.path.join(tmp, "name_levels.json")      # never the installation's own files
 R.SEEN["path"] = os.path.join(tmp, "name_kinds.json")
 R.DAYS.clear()

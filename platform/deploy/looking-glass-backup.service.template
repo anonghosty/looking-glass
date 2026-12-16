@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+[Unit]
+Description=Looking Glass daily backup: the platform folder and the report database, encrypted (manage/backup.sh)
+After=network-online.target
+Wants=network-online.target
+# the backup folder's mount (a second disk, a network share) is there before the run, or the run waits for it
+RequiresMountsFor=@BACKUP_DIR@
+
+# Template: deploy/service_unit.py render-unit (run by deploy/backup_timer.sh) fills in @USER@, @PROJECT@,
+# @BACKUP_DIR@ (BACKUP_DIR in .env, else ~/backups), the pipeline's lines and the extra paths. Started once a day by
+# its timer; a run that is still busy makes the next one wait (systemd does not start a oneshot service twice).
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@PROJECT@
+RuntimeDirectory=%N-pycache
+RuntimeDirectoryMode=0700
+Environment=PYTHONPYCACHEPREFIX=%t/%N-pycache
+Environment=LANG=C.UTF-8
+# the web service's start check: any symbolic link or second name of a code file, and this run is skipped
+ExecCondition=@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/deploy/verify_install.py --links-only --part platform
+# its own sandbox checked from inside, before each run (sandbox_selfcheck.py: data/update/sandbox_selfcheck.json and
+# the administrators' bell); the leading "-": the run goes on whatever the check finds
+ExecStartPre=-@PROJECT@/.venv/bin/python -I -X pycache_prefix=%t/%N-pycache @PROJECT@/sandbox_selfcheck.py run --kind backup
+# --prune: only the daily run deletes older archives (a run by hand never does)
+ExecStart=/bin/bash @PROJECT@/manage/backup.sh --with-db --prune
+# job_schedule.py BACKUP_MAX_MIN (60) less the timer's 20 minutes of delay: done by 05:40, before working hours; a run
+# still busy then is stopped, its partial file removed, and the bell says "backup stopped: timeout" (manage/backup.sh)
+TimeoutStartSec=40min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# the home folders: an empty read-only folder in their place; the platform's folder bound back in read-only (data/
+# too). Writable: the backup folder (it must exist: deploy/backup_timer.sh install makes it) and data/update/ only,
+# where backup.sh writes its status files, the self-check its entry, and the signing step queues its audit entry when
+# the log is read-only (audit_checkpoint.py _CliAudit.add -> audit_queue.enqueue), as for the update helper
+ProtectHome=tmpfs
+BindReadOnlyPaths=@PROJECT@
+BindPaths=-@PROJECT@/data/update
+BindPaths=@BACKUP_DIR@
+@HOME_NEEDS@
+ReadOnlyPaths=@PROJECT@
+ReadWritePaths=-@PROJECT@/data/update @BACKUP_DIR@
+NoExecPaths=@PROJECT@/data @BACKUP_DIR@
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+# sockets: MongoDB (mongodump) and DNS; it sends nothing anywhere else
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictRealtime=true
+ProtectClock=true
+ProtectKernelLogs=true
+ProtectHostname=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/run/user -/run/dbus -/var/run/dbus
+# the database pipeline's folder: nothing of it but shared/ (deploy/service_unit.py, as for the web service)
+@PIPELINE_SECRETS@

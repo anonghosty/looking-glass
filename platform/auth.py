@@ -181,7 +181,8 @@ PERMS = {
                   "Only the management role (and admins, to preview it) can have it",
     "users": "Manage accounts, roles and sessions (approve, revoke, kick)",
     "audit": "The Audit portal, read only: the audit log by tab, the dashboard and control checks, the access review, who is "
-             "signed in, the log's integrity and evidence exports. Ending a session needs 'users'",
+             "signed in, the log's integrity and evidence exports. Ending a session needs 'users'. Only the Auditor role "
+             "(and admins) can have it",
     "advisory": "Write and generate advisories: the findings management sends them, the advisory page (description, "
                 "recommended actions) and the final report with the affected devices",
 }
@@ -197,8 +198,10 @@ FIXED_ROLES = {"management": ["management"], AUDITOR_ROLE: list(AUDITOR_PERMS), 
 # Permissions that belong to one role only (and admin): they cannot be ticked onto any other role.
 # 'settings' runs the installation (see PERMS): administrators only (the maintainer, 2026-11-30). A custom role that held
 # it loses it at the next start, audited (Roles.removed, install()); the role editor's save refuses it (admin_roles).
+# 'audit': the Auditor role only (the user, 2026-12-15): /api/audit opens for that role alone, so on a custom role it
+# only half worked; it is taken off one the same way.
 EXCLUSIVE_PERMS = {"management": "management", "definitions": "researcher", "advisory": "advisor", "users": "admin",
-                   "settings": "admin"}
+                   "settings": "admin", "audit": AUDITOR_ROLE}
 AUDIT_PATHS = ("/audit", "/api/audit/", "/api/copy/", "/api/admin/audit", "/api/admin/sessions", "/api/admin/sessions/",
                "/overview", "/welcome", "/api/notifications", "/api/notifications/")   # all an auditor opens
 # /welcome (the page right after signing in, signin_welcome.py) is in every portal role's list: without it management,
@@ -580,9 +583,9 @@ class Roles:
                 pass
         for r, ps in FIXED_ROLES.items():                # fixed: whatever roles.json says
             self.roles[r] = list(ps)
-        # [(role, [permissions taken away])]: an exclusive permission found on another role (a roles file from before
-        # 'settings' became administrators' only). install() writes each into the audit log; the file is rewritten
-        # without them, so it is said once.
+        # [(role, [permissions taken away])]: an exclusive permission found on another role (a permission that became
+        # one role's only: 'settings' administrators, 'audit' the Auditor role). install() writes each into the audit
+        # log; the file is rewritten without them, so it is said once.
         self.removed = self._exclusive()
         self.roles["admin"] = list(PERMS)
         if self.removed:
@@ -1368,14 +1371,17 @@ def install(app, base_dir, logger):
                 v["role"] = "external"
         _u.save()
     audit = Audit(os.path.join(data_dir, "audit.log"), logger)
-    # permissions taken off a role at start because they belong to one role only ('settings': administrators only),
-    # each in the audit log with how many accounts have that role (their sessions lose it at their next request)
+    # permissions taken off a role at start because they belong to one role only ('settings': administrators only,
+    # 'audit': the Auditor role only), each in the audit log with how many accounts have that role (their sessions
+    # lose it at their next request)
     for r, gone in roles.removed:
         n = sum(1 for v in _u.data.get("users", {}).values() if isinstance(v, dict) and v.get("role") == r)
         audit.add("role_permission_removed", user="Looking Glass", target=r, ip="", ua="",
                   detail=f"{', '.join(gone)} taken off the role {r} ({n} account{'s' if n != 1 else ''} with it): "
                          + ("'settings' is for administrators only; make a person an administrator to keep these pages"
-                            if "settings" in gone else "a permission that belongs to another role only"))
+                            if "settings" in gone else
+                            "'audit' is the Auditor role's only: give a person the Auditor role for the Audit portal"
+                            if "audit" in gone else "a permission that belongs to another role only"))
     if roles.removed:
         note_roles_removed(data_dir, [(r, gone, sum(1 for v in _u.data.get("users", {}).values()
                                                  if isinstance(v, dict) and v.get("role") == r))
@@ -1576,7 +1582,8 @@ def install(app, base_dir, logger):
                         abort(403)
                     # advisors: their portal, the advisory pages and Findings (the start page sends them to their portal)
                     if "advisory" in g.user["perms"] and not ({"definitions", "networks"} & g.user["perms"]):
-                        if path_in(p, ADVISORY_PATHS):
+                        # ...and a decided review's report (combo_review.py), that exact shape only: never /review/ whole
+                        if path_in(p, ADVISORY_PATHS) or re.fullmatch(r"/review/[0-9]{1,9}/report", p):
                             return None
                         if p in (*PLATFORM_PAGES, "/definitions", "/settings", "/management"):
                             return redirect("/advisory")
@@ -2612,7 +2619,8 @@ def install(app, base_dir, logger):
             if r != "admin" and r not in FIXED_ROLES:
                 wrong = sorted(p for p in new[r] if EXCLUSIVE_PERMS.get(p, r) != r)
                 if wrong:
-                    owners = ", ".join(f"'{p}' only on {EXCLUSIVE_PERMS[p]}" for p in wrong)
+                    from findings import ACTED_NAME   # the roles' display names, as the Roles page shows them
+                    owners = ", ".join(f"'{p}' only on {ACTED_NAME.get(EXCLUSIVE_PERMS[p], EXCLUSIVE_PERMS[p])}" for p in wrong)
                     return jsonify(error=f"The role {r} cannot have {', '.join(wrong)}: {owners}. To give a person these "
                                          "pages, give them that role."), 400
         used ={u.get("role") for u in users.all().values()}

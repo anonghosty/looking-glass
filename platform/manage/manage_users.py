@@ -138,21 +138,33 @@ def main(a):
     name = a[1] if len(a) > 1 else ""
     if cmd == "add":
         need(name, exists=False)
-        if reserved(name):
-            if "--reuse-name" not in a:
-                sys.exit(f"{name} belonged to a deleted account; its findings, notes and audit history still name it. "
-                         "Choose another name, or add --reuse-name if this is the same person.")
-            users.data["deleted_names"].remove(name.lower()); users.save()
+        reuse = reserved(name)
+        if reuse and "--reuse-name" not in a:
+            sys.exit(f"{name} belonged to a deleted account; its findings, notes and audit history still name it. "
+                     "Choose another name, or add --reuse-name if this is the same person.")
         role = "admin" if "--admin" in a else LOWEST_ROLE   # "viewer" was renamed "external"
-        users.set_password(name, ask_password(name), role)
-        print(f"Account {name} ({role}) created.")
+        pw = ask_password(name)                             # asked first: no password given, the name stays reserved
+        released = False
         try:
+            # read users.json again (reserved() loads it): the web may have changed it while the password was typed,
+            # and saving the earlier copy would undo that; a name no longer listed is not removed again
+            released = reuse and reserved(name)
+            if released:
+                users.data["deleted_names"].remove(name.lower()); users.save()
+            users.set_password(name, pw, role)
+            print(f"Account {name} ({role}) created.")
             setup_mfa(name)
-        except (SystemExit, KeyboardInterrupt, EOFError):
-            # no authenticator confirmed: the account goes again, never left with a password and no second factor
-            # (external review, 2026-11-12)
-            users._load(); users.data["users"].pop(name, None); users.save()
-            sys.exit(f"Authenticator not confirmed: account {name} was not kept. Run add again.")
+        except (SystemExit, KeyboardInterrupt, EOFError, OSError) as stop:
+            # no authenticator confirmed (or a stop before it): the account goes again, never left with a password and
+            # no second factor (external review, 2026-11-12); a name released here is reserved again (Ponytail B09-1,
+            # 2026-12-15). One fresh read of users.json, both changes, one save: nothing the web wrote is undone.
+            if released:
+                reserve(name)                               # reads users.json afresh
+            else:
+                users._load()
+            users.data["users"].pop(name, None); users.save()
+            sys.exit(("Authenticator not confirmed" if isinstance(stop, SystemExit) else f"Stopped ({type(stop).__name__})")
+                     + f": account {name} was not kept. Run add again.")
         audit("registered", name, f"created on the server (manage_users.py), role {role}")
     elif cmd == "passwd":
         need(name); users.set_password(name, ask_password(name)); print("Password changed; the account's sessions have ended.")

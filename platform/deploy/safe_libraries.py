@@ -996,10 +996,10 @@ def install(a):
             new = None                               # kept for the switch: never removed below
             return FLAGGED if events else OK
         switch(venv, new)
+        in_use, new = new, None                      # in use from here: never removed below, even if pruning fails
         outcome = "installed with a matching file from another source"
-        prune_venvs(keep_dir, os.path.basename(venv), new)
-        say(f"{a.part}: installed; {os.path.basename(venv)} now uses .venvs/{os.path.basename(new)}")
-        new = None                                   # in use: never removed below
+        prune_venvs(keep_dir, os.path.basename(venv), in_use)
+        say(f"{a.part}: installed; {os.path.basename(venv)} now uses .venvs/{os.path.basename(in_use)}")
         if not a.no_local_copy:
             try:
                 d = save_local(stage, sources.local_dir, release or f"unreleased-{time.strftime('%Y-%m-%d')}", a.part)

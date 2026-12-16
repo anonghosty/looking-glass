@@ -37,7 +37,8 @@ ASK_MAX = 5000                   # asked requests kept at most (the oldest go fi
 # (methods, path pattern, extra test or None, kind, every time). The kinds' plain words are in WORDS.
 RULES = [
     ({"GET"}, r"/api/svc/hosts\.csv", None, "export", False),
-    ({"GET", "POST"}, r"/api/.*", lambda: request.args.get("all") == "1", "export", False),
+    # all=1 is read only by GET routes (the complete-list downloads); a POST is never a list, so never this rule
+    ({"GET"}, r"/api/.*", lambda: request.args.get("all") == "1", "export", False),
     ({"GET"}, r"/api/combos/search/[^/]+/download", None, "export", False),
     ({"GET", "POST"}, r"/api/intelligence/export\.csv", None, "export", False),
     ({"GET"}, r"/api/advisory/[^/]+/export", None, "export", False),
@@ -141,11 +142,18 @@ def _arg(name):
 
 
 def rule_for(method, path):
-    """(kind, every_time) of the first rule this request matches, else None."""
+    """(kind, every_time) of the rule this request matches, else None. An every-time rule that matches always wins,
+    whatever its place in RULES: a broader window rule above it (a query string added to the request) can never turn
+    an every-time action into a window action. Otherwise the first matching rule."""
+    first = None
+    if method == "HEAD":                 # Flask answers HEAD with the GET view: the same rules (review 2026-12-15)
+        method = "GET"
     for methods, rx, test, kind, every in _RULES:
         if method in methods and rx.match(path) and (test is None or test()):
-            return kind, every
-    return None
+            if every:
+                return kind, every
+            first = first or (kind, every)
+    return first
 
 
 _HARNESS_OFF = False        # set only in the process by the checks' harness (harness_off); nothing else reaches it
@@ -262,7 +270,10 @@ def install(app, ctx):
                     asked.pop(k, None)
                 if len(asked) >= ASK_MAX:
                     asked.pop(min(asked, key=lambda k: asked[k]["at"]), None)
-                asked[(skey(), request.method, p)] = {"body": body, "at": now}
+                # the kind is kept with the asked request: the grant is made from this entry, never from the rules
+                # read again during the check's own request (its body is the check's, so a rule that tests the body,
+                # Update's, never matched there and no grant was made; review 2026-12-15)
+                asked[(skey(), request.method, p)] = {"body": body, "at": now, "kind": kind}
         elif window_left() > 0:
             return None
         h, also = how()
@@ -274,17 +285,16 @@ def install(app, ctx):
         """After a passed check: the window (10 minutes), and for an every-time action a grant for that one request."""
         method, path = kind_path
         mark(stepup_at=time.time())
-        hit = rule_for(method, path) if method and path else None
         out = {"ok": True, "window": WINDOW}
-        if hit and hit[1]:
+        if method and path:
             with glock:
                 now = time.time()
-                a = asked.pop((skey(), method, path), None)
-                if a and now - a["at"] <= ASK_SECONDS:      # a grant only for the request that was asked about
+                a = asked.pop((skey(), method, path), None)      # only every-time requests are kept as asked
+                if a and now - a["at"] <= ASK_SECONDS and a.get("kind"):   # a grant only for the request asked about
                     tok = secrets.token_urlsafe(24)
                     for k in [k for k, v in grants.items() if now - v["at"] > GRANT_SECONDS]:
                         grants.pop(k, None)
-                    grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": hit[0], "method": method,
+                    grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": a["kind"], "method": method,
                                                                         "path": path, "body": a["body"], "at": now}
                     out["grant"] = tok
         return out

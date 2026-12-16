@@ -141,6 +141,130 @@ def last_json(out):
         return {}
 
 
+PLANTED_SECRETS = ("platform/.env", "platform/..env.swp", "platform/.env.bak", "platform/env_backups/old",
+                   "platform/deploy/feed.key", "platform/keys/k", "platform/FEED.KEY", "platform/id_ed25519",
+                   "platform/store.p12", "platform/.netrc", "platform/credentials.json", "database/.env",
+                   "database/..env.swp", "database/secrets/s", "database/tls.pem", "database/feed_signing_ed25519")
+# the pipeline's held-back reports and its mail and load state: never in the probe account's copy either
+PLANTED_PIPELINE = ("database/backups/quarantine-x/r.csv", "database/.mail_state.sqlite",
+                    "database/.pipeline_state.sqlite")
+
+
+def copy_leaks():
+    """Install.copy (the copy handed to the probe account) run on a planted made-up tree, no root needed: (the secret
+    names it took, by secret_name() and by each planted path, every name it took). Review 2026-12-15, B21-1."""
+    import shutil
+    import tempfile
+    from _secret_names import secret_name
+    t = tempfile.mkdtemp(prefix="lg-check-copy-secrets-")
+    real = SYS.PLAT
+    try:
+        for rel in ("platform/app.py", "database/worker.py") + PLANTED_SECRETS + PLANTED_PIPELINE:
+            p = os.path.join(t, *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("made-up\n")
+        SYS.PLAT = os.path.join(t, "platform")
+        i = object.__new__(SYS.Install)
+        i.top = os.path.join(t, "copy")
+        i.plat, i.db = os.path.join(i.top, "platform"), os.path.join(i.top, "database")
+        i.copy(database=True, venv=False)
+        got = sorted(os.path.relpath(os.path.join(dp, x), i.top).replace(os.sep, "/")
+                     for dp, dn, fn in os.walk(i.top) for x in dn + fn)
+        # each planted secret by its own path as well: the list is not its own judge
+        return sorted({g for g in got if any(map(secret_name, g.split("/")))} | (set(PLANTED_SECRETS) & set(got))
+                      | ((set(PLANTED_PIPELINE) | {"database/backups"}) & set(got))), got
+    finally:
+        SYS.PLAT = real
+        shutil.rmtree(t, ignore_errors=True)
+
+
+try:
+    _leaked, _got = copy_leaks()
+except Exception as e:                         # a failing row, never a crash: done() and its result still follow
+    _leaked, _got = [f"the copy could not be tried: {type(e).__name__}: {e}"], []
+ok("the probe account's copy (Install.copy, planted tree) holds no .env, no copy of it, no env_backups/, no key, "
+   "not the pipeline's backups/ or mail and load state; the code is kept", not _leaked and "platform/app.py" in _got and "database/worker.py" in _got, _leaked or _got)
+
+# every unit file deploy/service_unit.py install --all can write for an installation named NAME (UNIT_KINDS)
+CLEAN_KINDS = (".service", "-unusual.service", "-unusual.timer", "-hostpat.service", "-hostpat.timer",
+               "-connectors.service", "-connectors.timer", "-update.service", "-update.path",
+               "-backup.service", "-backup.timer")
+
+
+def clean_calls():
+    """Install.clean() and left() on a made-up systemd folder with a stand-in systemctl that records its calls (no root,
+    no system manager): (calls, unit files left() saw before clean(), paths left after it, unrelated paths gone, the
+    file behind a linked .d gone). Every unit kind install --all writes for this installation is planted, none
+    registered (as install leaves them), with a .d, a .d that is a link and a *.wants link; beside them another
+    installation's lg-probe-<other id>-hostpat.timer and -update.path, an lg-probe-<id>2.service and
+    looking-glass.service."""
+    import shutil
+    import stat
+    import tempfile
+    t = tempfile.mkdtemp(prefix="lg-check-clean-")
+    real, path_env = SYS.SYSTEMD_DIR, os.environ.get("PATH", "")
+    me, other = "lg-probe-aaaaaaaa", "lg-probe-bbbbbbbb"
+    try:
+        d, b, log, outside = (os.path.join(t, x) for x in ("systemd", "bin", "calls.log", "outside"))
+        for x in (d, b, outside, os.path.join(d, f"{me}.service.d"), os.path.join(d, "timers.target.wants")):
+            os.makedirs(x)
+        mine = tuple(me + k for k in CLEAN_KINDS) + (f"{me}.service.d/x.conf",)
+        unrelated = (f"{other}-hostpat.timer", f"{other}-update.path", f"{me}2.service", "looking-glass.service")
+        for n in mine + unrelated + ("../outside/keep.conf",):
+            with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
+                fh.write("[Unit]\n")
+        os.symlink(outside, os.path.join(d, f"{me}-unusual.timer.d"))
+        os.symlink(os.path.join(d, f"{me}-hostpat.timer"), os.path.join(d, "timers.target.wants", f"{me}-hostpat.timer"))
+        os.symlink(os.path.join(d, f"{other}-hostpat.timer"), os.path.join(d, "timers.target.wants", f"{other}-hostpat.timer"))
+        sc = os.path.join(b, "systemctl")
+        with open(sc, "w", encoding="utf-8") as fh:
+            fh.write('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$LG_FAKE_SYSTEMCTL_LOG"\n')
+        os.chmod(sc, stat.S_IRWXU)
+        SYS.SYSTEMD_DIR = d
+        os.environ["PATH"], os.environ["LG_FAKE_SYSTEMCTL_LOG"] = b + os.pathsep + path_env, log
+        i = object.__new__(SYS.Install)
+        i.name, i.top = me, os.path.join(t, "top")
+        i.units, i.names, i.extra = [], [], []
+        before = [os.path.basename(p) for p in i.left() if os.path.dirname(p) == d]
+        i.clean()
+        after = i.left()
+        calls = open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
+        gone = [n for n in unrelated if not os.path.exists(os.path.join(d, n))]
+        if not os.path.lexists(os.path.join(d, "timers.target.wants", f"{other}-hostpat.timer")):
+            gone.append(f"timers.target.wants/{other}-hostpat.timer")
+        return calls, before, after, gone, not os.path.exists(os.path.join(outside, "keep.conf"))
+    finally:
+        SYS.SYSTEMD_DIR = real
+        os.environ["PATH"] = path_env
+        os.environ.pop("LG_FAKE_SYSTEMCTL_LOG", None)
+        shutil.rmtree(t, ignore_errors=True)
+
+
+try:
+    _calls, _before, _after, _gone, _through = clean_calls()
+except Exception as e:                         # a failing row, never a crash
+    _calls, _before, _after, _gone, _through = [f"clean() could not be tried: {type(e).__name__}: {e}"], [], ["?"], [], True
+_me = "lg-probe-aaaaaaaa"
+_mine = {_me + k for k in CLEAN_KINDS}
+_stops = [c.split(" ", 1)[1] for c in _calls if c.startswith("stop ")]
+_dis = [c.split(" ", 1)[1] for c in _calls if c.startswith("disable ")]
+_named = {w for c in _calls for w in c.split()[1:]}
+_trig = [i for i, u in enumerate(_stops) if u.endswith((".timer", ".path"))]
+_svc = [i for i, u in enumerate(_stops) if u.endswith(".service")]
+ok("clean()'s unit kinds are deploy/service_unit.py's UNIT_KINDS, and CLEAN_KINDS here names every unit file of them",
+   hasattr(SYS, "unit_kinds") and tuple(SYS.unit_kinds()) == tuple(SU.UNIT_KINDS)
+   and set(CLEAN_KINDS) == {f"{sfx}.{ext}" for _k, sfx, exts in SU.UNIT_KINDS for ext in exts},
+   (SYS.unit_kinds() if hasattr(SYS, "unit_kinds") else "no unit_kinds() in _system_units", SU.UNIT_KINDS))
+ok("clean() on a made-up systemd folder: left() sees every unit install --all wrote and nobody registered (the web, "
+   "unusual, hostpat, connectors and update units, timers and path); clean() stops (timers and paths before services) "
+   "and disables exactly these, removes their files, .d folders and *.wants links (a linked .d as a link only), "
+   "reloads; another installation's units, an lg-probe-<id>2 unit and looking-glass.service are untouched",
+   set(_before) >= _mine and set(_stops) == _mine and set(_dis) == _mine and len(_stops) == len(_mine)
+   and _trig and _svc and max(_trig) < min(_svc) and _named <= _mine and "daemon-reload" in _calls
+   and not _after and not _gone and not _through,
+   {"calls": _calls, "before": _before, "after": _after, "unrelated gone": _gone, "through the link": _through})
+
 good, why = SYS.need_system()
 ok("root with a running system manager (real system units can be installed here)", good, why)
 if not good:
@@ -291,7 +415,7 @@ try:
        '"v": 2' in str(res.get(f"text:{db}/shared/web_settings.json")), res)
 
     print("5. The CA file that holds a private key: the units see the certificates-only copy")
-    copy = os.path.join(ca_dir, SU.CA_COPY_NAME)
+    copy = os.path.join(ca_dir, os.path.basename(SU.ca_copy_dir(plat)), SU.CA_COPY_NAME)    # the installation's own
     cst = os.stat(copy) if os.path.exists(copy) else None
     ok("the sudo step wrote the copy (root's, 644) in its own folder", cst is not None and cst.st_uid == 0
        and (cst.st_mode & 0o777) == 0o644, cst)
@@ -403,5 +527,9 @@ finally:
     left = inst.left()
     ok("every unit, unit file, state folder, the CA copy and the throwaway installation are removed", not left, left)
     rc, out, _ = SYS.run(["systemctl", "list-units", "--all", "--no-legend", f"{inst.name}*"], 30)
-    ok("...and no unit of it is loaded any more", not out.strip(), out)
+    import glob
+    on_disk = sorted(glob.glob(os.path.join(SYS.SYSTEMD_DIR, glob.escape(inst.name) + "*"))
+                     + glob.glob(os.path.join(SYS.SYSTEMD_DIR, "*.wants", glob.escape(inst.name) + "*")))
+    ok(f"...and no unit of it ({inst.name}*: web, unusual, hostpat, connectors, update; services, timers, path) is "
+       "loaded any more (list-units --all) or on disk", not out.strip() and not on_disk, (out, on_disk))
 done()

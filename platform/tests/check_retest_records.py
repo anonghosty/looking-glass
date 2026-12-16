@@ -14,6 +14,13 @@ free port; the retest runs against it from that copy. Never a live installation.
 2. its clean-up (RunRecords, its own code) on a made-up data/ folder: the invite, welcome and tour records the run
    added for its accounts go; an earlier run's leftovers and every person's records stay; settings.json (a Settings
    save writes a new updated_at) and roles.json (made by the run) are put back byte for byte; files written 600;
+   with the platform's real Settings.validate/save and Roles.save (the service's own code: a save fills in the time
+   zone and the start of work, sorts the lists): the run's own saves are put back byte for byte (a non-default time
+   zone, a file without the start of work, unsorted networks; a roles file the save rewrites), also after a stop or a
+   failed take-back right after its role save; an administrator's save during the run (also during one of the run's
+   refused posts) is left as it is, and one made before the run's own save keeps its values; constituency_blocks.json
+   (written by every accepted Settings save) is put back too; the service lines these rows copy are still in app.py
+   and auth.py; every POST to Settings and roles goes through kept_post (read as Python reads it, planted too);
 3. it refuses to run unless told (LG_LIVE_RETEST=1 in the environment, or --live): without it, a one-line refusal
    that names LG_LIVE_RETEST and a non-zero exit, with zero contacts (a stand-in opener, an audit hook, records any
    request, connection or file read of the installation; a stand-in listener on its port counts connections); with
@@ -24,16 +31,45 @@ Run: .venv/bin/python tests/check_retest_records.py"""
 import ast
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import atexit
+import shutil
+import signal
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
 RETEST = os.path.join(PLAT, "security_testing", "security_retest.py")
 checks, fails = 0, []
+# every folder and file this check makes goes in one private folder, removed at its end (B26-5c, B26-6: a port folder
+# and the throwaway service's platform copy were left in /tmp, a ready-file name came from tempfile.mktemp)
+SCRATCH = tempfile.mkdtemp(prefix="lg-retest-records-")
+MAIN_PID = os.getpid()
+
+
+@atexit.register
+def _remove_scratch():
+    if os.getpid() != MAIN_PID:                    # a forked child never removes its parent's folder
+        return
+    r = os.path.realpath(SCRATCH)
+    if not os.path.islink(SCRATCH) and r.startswith(os.path.realpath(tempfile.gettempdir()) + os.sep) \
+            and os.path.basename(r).startswith("lg-retest-records-"):
+        shutil.rmtree(r, ignore_errors=True)
+
+
+def _exit_on_stop(signum, _frame):
+    """A stop (the suite's timeout sends SIGTERM; a closed terminal SIGHUP) leaves through sys.exit: part 4's finally
+    stops the throwaway service, atexit removes SCRATCH (Python's default would end without either; round 6, NICE-1)."""
+    sys.exit(128 + signum)
+
+
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_sig, _exit_on_stop)
 
 
 def ok(label, cond, info=""):
@@ -54,7 +90,7 @@ ok("security_retest.py imports neither lgauth nor db_target (preview-4: 'from lg
 fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_service_port"), None)
 got = None
 if fn is not None:
-    ns = {"os": os, "ROOT": tempfile.mkdtemp(prefix="lg-retest-port-")}
+    ns = {"os": os, "ROOT": tempfile.mkdtemp(prefix="lg-retest-port-", dir=SCRATCH)}
     keep = os.environ.get("LG_PORT")
     os.environ["LG_PORT"] = "5000"
     try:
@@ -92,13 +128,15 @@ ok("no file outside tests/ (platform: tools/, security_testing/, deploy/, manage
 
 print("\n2. Its clean-up (RunRecords), run on a made-up data/ folder: what a run adds goes, nothing else")
 WANT = {"_json_of", "_bytes_of", "_write_whole", "RunRecords", "RUN_NAMES", "_DATA"}
-nodes = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in WANT)
-         or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in WANT for t in n.targets))]
+TAKE = WANT | {"_values", "SETTINGS_KEYS", "_settings_body", "_roles_back", "req", "kept_post"}   # its helpers, taken
+#                     when there (B11-2's rows below judge forget() by what it does; 2c runs its own kept_post and req)
+nodes = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in TAKE)
+         or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in TAKE for t in n.targets))]
 found = {getattr(n, "name", None) or n.targets[0].id for n in nodes}
 ok("security_retest.py has its clean-up of the run's records (RunRecords: snapshot at the start, forget() at the end)",
    WANT <= found and "_RUN.forget()" in src and "_RUN = RunRecords()" in src, sorted(WANT - found))
 if WANT <= found:
-    root = tempfile.mkdtemp(prefix="lg-retest-records-")
+    root = tempfile.mkdtemp(prefix="lg-retest-data-", dir=SCRATCH)
     data = os.path.join(root, "data")
     os.makedirs(data)
 
@@ -120,8 +158,32 @@ if WANT <= found:
     put("tour_seen.json", {"lg-selftest-admin": {"pages": ["overview"], "never": False}, "made-up-person": {"pages": [], "never": True}})
     SET0 = b'{\n  "country": "GH",\n  "timezone": "UTC",\n  "networks": [],\n  "cidrs": [],\n  "updated_at": "2026-01-01T00:00:00Z"\n}'
     put("settings.json", None, mode=0o644, raw=SET0)
-    ns = {"os": os, "json": json, "ROOT": root, "ADMIN": "lg-selftest-admin", "VIEWER": "lg-selftest-viewer"}
+    ns = {"os": os, "json": json, "ROOT": root, "ADMIN": "lg-selftest-admin", "VIEWER": "lg-selftest-viewer",
+          "urllib": urllib, "B": "http://stand-in.invalid", "OPS": {}}     # what its req() needs (2c: no network)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), RETEST, "exec"), ns)      # its own code, nothing else of it
+    import contextlib
+
+    def own_save(run, names, do, status=200):
+        """One of the run's own posts as security_retest.py makes it (kept_post): do() is what the service does for it,
+        status its answer. Round 4: before_save() for each file it keeps, then record_post() (judged by the answer);
+        rounds 2-3: saving() around it, whatever the answer; before round 2: a bare post."""
+        names = (names,) if isinstance(names, str) else tuple(names)
+        mine = [n for n in names if n in run.kept]
+        if hasattr(run, "before_save"):
+            for n in mine:
+                run.before_save(n)
+        if hasattr(run, "record_post"):
+            def send(hold=None):                       # as req() sends it: stops held from right before the request
+                if hold is not None:                   # (round 5; round 4's record_post held them itself)
+                    hold.on()
+                do()
+                return status, {}, ""
+            return run.record_post(mine, send)
+        with contextlib.ExitStack() as held_:
+            if hasattr(run, "saving"):
+                for n in mine:
+                    held_.enter_context(run.saving(n))
+            do()
     run = ns["RunRecords"]()
     # the run: its accounts' records, its invite, a Settings save (a new updated_at), roles saved (the file made)
     inv = get("invites.json")
@@ -131,8 +193,9 @@ if WANT <= found:
     put("greetings.json", dict(get("greetings.json"), **{"lg-selftest-viewer": 3.0, "lg-selftest-new": 4.0,
                                                          "made-up-other": 5.0}))
     put("tour_seen.json", dict(get("tour_seen.json"), **{"lg-selftest-viewer": {"pages": ["map"], "never": False}}))
-    put("settings.json", None, mode=0o644, raw=SET0.replace(b"2026-01-01T00:00:00Z", b"2026-12-02T00:00:00Z"))
-    put("roles.json", {"admin": ["view"], "auditor": ["view", "audit"]})
+    own_save(run, "settings.json",
+             lambda: put("settings.json", None, mode=0o644, raw=SET0.replace(b"2026-01-01T00:00:00Z", b"2026-12-02T00:00:00Z")))
+    own_save(run, "roles.json", lambda: put("roles.json", {"admin": ["view"], "auditor": ["view", "audit"]}))
     res = run.forget()
     ok("forget(): the run's invite, welcome and tour records counted (1, 2, 1)",
        (res.get("invites.json"), res.get("greetings.json"), res.get("tour_seen.json")) == (1, 2, 1), res)
@@ -149,11 +212,623 @@ if WANT <= found:
     ok("...every file it wrote is owner-only (600) and no temporary file is left",
        all(os.stat(os.path.join(data, n)).st_mode & 0o777 == 0o600 for n in ("invites.json", "greetings.json", "tour_seen.json"))
        and not [n for n in os.listdir(data) if n.endswith(".tmp")], os.listdir(data))
-    import shutil
+    # an administrator saves Settings (another country) while the run goes on: that save is left, never put back
+    # (review 2026-12-15, B11-2); the run's own Settings save (only a new updated_at) is still put back
+    run = ns["RunRecords"]()
+    ADMIN_SAVE = SET0.replace(b'"GH"', b'"NG"').replace(b"2026-01-01T00:00:00Z", b"2026-12-03T00:00:00Z")
+    put("settings.json", None, mode=0o644, raw=ADMIN_SAVE)
+    own_save(run, "roles.json", lambda: put("roles.json", {"admin": ["view"], "auditor": ["view", "audit"]}))
+    res = run.forget()
+    ok("an administrator's Settings save made during the run is not overwritten by the clean-up (the file's bytes)",
+       open(os.path.join(data, "settings.json"), "rb").read() == ADMIN_SAVE, open(os.path.join(data, "settings.json"), "rb").read()[:60])
+    ok("...it is left as it is and said",
+       open(os.path.join(data, "settings.json"), "rb").read() == ADMIN_SAVE
+       and res.get("changed by someone else during the run, left as it is") == ["settings.json"]
+       and res.get("settings and roles as before") is False, res)
+    ok("...the run's own roles file still goes again", not os.path.exists(os.path.join(data, "roles.json")), res)
+
+    # B11-2 round 2: the run's saves as the service really makes them (its own Settings.validate/save and Roles.save,
+    # from this tree): a save fills in what the run did not send and sorts the lists, so the file's values change
+    print("\n2b. The run's own saves through the service's real Settings and Roles code (this tree's settings.py, auth.py)")
+    sys.path.insert(0, PLAT)
+    import settings as settings_mod
+    import timezones
+    import auth
+    SP, RP = os.path.join(data, "settings.json"), os.path.join(data, "roles.json")
+    raw_of = ns["_bytes_of"]
+
+    import address_blocks
+    SNAMES = ("settings.json", "constituency_blocks.json")       # what an accepted Settings save writes
+    CB = os.path.join(data, "constituency_blocks.json")
+
+    def svc_settings_post(svc, body):
+        """app.py api_settings_save, the lines that make and write the files (the start of work kept when not sent;
+        the chosen blocks' networks beside settings.json). Those lines are checked to be in app.py below."""
+        body = dict(body)
+        for k in ("ops_start", "ops_missing"):
+            body.setdefault(k, svc.data.get(k, ""))
+        clean, errors = settings_mod.Settings.validate(body)
+        if errors:
+            raise ValueError(errors)
+        svc.save(clean)
+        address_blocks.remember(address_blocks.chosen_path(svc), clean["cidrs"], body.get("block_networks"))
+
+    def run_body(svc, early):
+        """What security_retest.py posts: every key a save writes, as the service has them now (_settings_body); the
+        code before round 2 posted country, networks and cidrs as read once, at the start (early)."""
+        return ns["_settings_body"](svc.public()) if "_settings_body" in ns else early
+
+    def settings_case(raw_d, blocks=None):
+        for n in ("settings.json", "roles.json", "constituency_blocks.json"):
+            if os.path.exists(os.path.join(data, n)):
+                os.unlink(os.path.join(data, n))
+        put("settings.json", None, mode=0o640, raw=json.dumps(raw_d, indent=2).encode())
+        if blocks is not None:                          # a chosen-blocks file as an earlier version or a person wrote it
+            put("constituency_blocks.json", None, mode=0o600, raw=blocks)
+        svc = settings_mod.Settings(SP)                 # the service, started before the run
+        st = svc.public()
+        return svc, ns["RunRecords"](), {k: st[k] for k in ("country", "networks", "cidrs")}
+
+    # the lines svc_settings_post copies from app.py, and svc_roles_post from auth.py, are still there (round 4, N4)
+    plat_src = {n: open(os.path.join(PLAT, n), encoding="utf-8").read() for n in ("app.py", "auth.py")}
+
+    def body_of(n, fname):
+        t = ast.parse(plat_src[n])
+        f = next((x for x in ast.walk(t) if isinstance(x, ast.FunctionDef) and x.name == fname), None)
+        return ast.get_source_segment(plat_src[n], f) if f else ""
+    COPIED = {("app.py", "api_settings_save"): ('for k in ("ops_start", "ops_missing"):',
+                                                'body.setdefault(k, settings.data.get(k, ""))',
+                                                "clean, errors = Settings.validate(body, countries=set(_country_index()))",
+                                                "settings.save(clean)",
+                                                '_address_blocks.remember(_address_blocks.chosen_path(settings), clean["cidrs"], '
+                                                'body.get("block_networks"))'),
+              ("auth.py", "admin_roles"): ("new[r] = [p for p in ps if p in PERMS]", "roles.save(new)")}
+    gone = [(n, f, line) for (n, f), lines in COPIED.items() for line in lines if line not in body_of(n, f)]
+    ok("the service's lines these rows copy are still in app.py (api_settings_save) and auth.py (admin_roles)",
+       not gone, gone)
+    ok("the run's Settings body has every key a save writes (SETTINGS_KEYS == settings.SAVED_KEYS without updated_at)",
+       set(ns.get("SETTINGS_KEYS", ())) == set(settings_mod.SAVED_KEYS) - {"updated_at"},
+       (ns.get("SETTINGS_KEYS"), settings_mod.SAVED_KEYS))
+
+    zc = next(((c, z) for c in ("GH", "NG", "US", "AU", "BR") for z in timezones.choices(c)
+               if z != timezones.default_zone(c) and timezones.valid(c, z)), (None, None))
+    ok("a country with a time zone that is not its usual one (the made-up installation below)", zc[0] is not None, zc)
+    CASES = (("a time zone that is not the country's usual one",
+              {"country": zc[0], "timezone": zc[1], "networks": ["64500"], "cidrs": [], "ops_start": "08:00",
+               "ops_missing": "switch", "updated_at": "2026-01-01T00:00:00Z"}),
+             ("a file saved before the start of work existed (no ops_start, no ops_missing)",
+              {"country": zc[0], "timezone": timezones.default_zone(zc[0]), "networks": ["64500"], "cidrs": [],
+               "updated_at": "2026-01-01T00:00:00Z"}),
+             ("networks not in the order the save writes them (64501 before 64500)",
+              {"country": zc[0], "timezone": timezones.default_zone(zc[0]), "networks": ["64501", "64500"], "cidrs": [],
+               "ops_start": "", "ops_missing": "wait", "updated_at": "2026-01-01T00:00:00Z"}))
+    for label, raw_d in CASES:
+        svc, run, early = settings_case(raw_d)
+        raw = raw_of("settings.json")
+        changed = False
+        for _ in range(2):                              # the run saves twice (Origin: null same-site, then same values)
+            own_save(run, SNAMES, lambda svc=svc, early=early: svc_settings_post(svc, run_body(svc, early)))
+            changed = changed or raw_of("settings.json") != raw
+        res = run.forget()
+        ok(f"the run's own Settings saves are put back byte for byte: {label}",
+           changed and raw_of("settings.json") == raw and res.get("settings and roles as before") is True,
+           (changed, res, (raw_of("settings.json") or b"")[:160]))
+    # an administrator's save during the run (after the run's own): left as it is, and said
+    svc, run, early = settings_case(CASES[0][1])
+    for _ in range(2):
+        own_save(run, SNAMES, lambda: svc_settings_post(svc, run_body(svc, early)))
+    svc_settings_post(svc, dict(ns["_settings_body"](svc.public()) if "_settings_body" in ns else svc.public(),
+                                ops_start="09:30"))
+    admin_bytes = raw_of("settings.json")
+    res = run.forget()
+    ok("an administrator's Settings save after the run's own (the service's real save) is left as it is, and said",
+       raw_of("settings.json") == admin_bytes and "settings.json" in res.get("changed by someone else during the run, left as it is", []),
+       res)
+    # an administrator's save BEFORE the run's own save: the run posts what the service has now, so the administrator's
+    # network stays, and the file is left as it is at the end (SHOULD-2)
+    svc, run, early = settings_case(CASES[2][1])
+    svc_settings_post(svc, dict(svc.public(), networks=["64500", "64501", "64999"]))
+    own_save(run, SNAMES, lambda: svc_settings_post(svc, run_body(svc, early)))
+    res = run.forget()
+    nets = json.loads(raw_of("settings.json") or b"{}").get("networks")
+    ok("an administrator's Settings save made before the run's own keeps its values (64999 still there) and is left as it is",
+       nets == ["64500", "64501", "64999"] and "settings.json" in res.get("changed by someone else during the run, left as it is", []),
+       (nets, res))
+    # round 4, S1: an administrator's Apply DURING one of the run's refused posts (the multi-megabyte upload, answered
+    # 413): the service saved nothing for the run, so that save is someone else's and is left as it is
+    svc, run, early = settings_case(CASES[0][1])
+    own_save(run, SNAMES, lambda: svc_settings_post(svc, run_body(svc, early)))
+    own_save(run, SNAMES, lambda: svc_settings_post(svc, dict(svc.public(), ops_start="09:30")), status=413)
+    admin_bytes = raw_of("settings.json")
+    res = run.forget()
+    ok("an administrator's Settings save made during one of the run's refused posts (413) is left as it is, and said",
+       raw_of("settings.json") == admin_bytes and "settings.json" in res.get("changed by someone else during the run, left as it is", []),
+       (res, (raw_of("settings.json") or b"")[:120]))
+    # round 4, N7: every accepted Settings save rewrites data/constituency_blocks.json (address_blocks.remember)
+    WITH_CIDR = dict(CASES[2][1], networks=["64500"], cidrs=["10.0.0.0/24"])
+    svc, run, early = settings_case(WITH_CIDR)
+    own_save(run, SNAMES, lambda: svc_settings_post(svc, run_body(svc, early)))
+    made = os.path.exists(CB)
+    res = run.forget()
+    ok("constituency_blocks.json made by the run's own Settings save goes again (it was not there before)",
+       made and not os.path.exists(CB) and res.get("settings and roles as before") is True, (made, res))
+    CB0 = b'{"10.0.0.0/24": "64500"}'                   # as a person or an earlier version wrote it (not indent=1)
+    svc, run, early = settings_case(WITH_CIDR, blocks=CB0)
+    own_save(run, SNAMES, lambda: svc_settings_post(svc, run_body(svc, early)))
+    changed = raw_of("constituency_blocks.json") != CB0
+    res = run.forget()
+    ok("constituency_blocks.json rewritten by the run's own Settings save is put back byte for byte",
+       changed and raw_of("constituency_blocks.json") == CB0 and res.get("settings and roles as before") is True,
+       (changed, res))
+
+    def svc_roles_post(roles, body):
+        """auth.py admin_roles, the lines that make and write the file (Roles.save); checked to be there above."""
+        roles.save({r: [p for p in ps if p in auth.PERMS] for r, ps in body.items()})
+
+    def roles_case():
+        for n in ("settings.json", "roles.json", "constituency_blocks.json"):
+            if os.path.exists(os.path.join(data, n)):
+                os.unlink(os.path.join(data, n))
+        # a roles file as an older version or a person wrote it: admin without every permission, lists not sorted
+        put("roles.json", None, mode=0o600, raw=json.dumps(
+            {"admin": ["view", "users"], "analyst": ["view", "unmasked", "export", "malpedia"], "external": ["view"],
+             "researcher": ["definitions", "networks"], "management": ["management"], "advisor": ["advisory"],
+             "auditor": ["audit"], "night-shift": ["view", "export"]}, indent=1).encode())
+        roles = auth.Roles(RP)                         # the service, started before the run
+        return roles, ns["RunRecords"](), json.loads(json.dumps(roles.roles))
+
+    def take_back(rl, now):
+        return ns["_roles_back"](rl, now) if "_roles_back" in ns else rl
+
+    roles, run, rl = roles_case()
+    raw = raw_of("roles.json")
+    own_save(run, "roles.json", lambda: svc_roles_post(roles, dict(roles.roles, auditor=["view", "audit"])))
+    changed = raw_of("roles.json") != raw
+    own_save(run, "roles.json", lambda: svc_roles_post(roles, take_back(rl, json.loads(json.dumps(roles.roles)))))
+    res = run.forget()
+    ok("the run's own roles saves (the service's real Roles.save rewrites the file) are put back byte for byte",
+       changed and raw_of("roles.json") == raw and res.get("settings and roles as before") is True, (changed, res))
+    # a stop (SIGTERM) right after the run's role save, before its take-back: the file is still the run's, put back
+    roles, run, rl = roles_case()
+    raw = raw_of("roles.json")
+
+    def _stop(signum, _frame):
+        raise SystemExit(128 + signum)                 # as security_retest.py's _stopped
+    held = signal.signal(signal.SIGTERM, _stop)
+    stopped = False
+    try:
+        own_save(run, "roles.json", lambda: (svc_roles_post(roles, dict(roles.roles, auditor=["view", "audit"])),
+                                             os.kill(os.getpid(), signal.SIGTERM)))
+    except SystemExit:
+        stopped = True
+    finally:
+        signal.signal(signal.SIGTERM, held)
+    res = run.forget()
+    ok("a stop (SIGTERM) right after the run's role save, before its take-back: roles.json still put back byte for byte",
+       stopped and raw_of("roles.json") == raw and res.get("settings and roles as before") is True, (stopped, res))
+    # the take-back refused (a failed request): nothing written, the file is still the run's last save, put back
+    roles, run, rl = roles_case()
+    raw = raw_of("roles.json")
+    own_save(run, "roles.json", lambda: svc_roles_post(roles, dict(roles.roles, auditor=["view", "audit"])))
+    own_save(run, "roles.json", lambda: None, status=400)   # the take-back's request failed: the service wrote nothing
+    res = run.forget()
+    ok("a failed take-back after the run's role save: roles.json still put back byte for byte",
+       raw_of("roles.json") == raw and res.get("settings and roles as before") is True, res)
+
+    # round 5, S2 + N1: the retest's OWN kept_post and req (taken from its source), the service a stand-in for its _req
+    # with the real Settings and Roles saves behind it; an administrator's save made between or during the run's posts
+    print("\n2c. The retest's own kept_post and req, against a stand-in service (the real Settings and Roles saves)")
+    have_kp = "kept_post" in ns and "req" in ns
+    ok("security_retest.py's kept_post and req are taken from its source (the rows below run them)", have_kp,
+       sorted({"kept_post", "req"} - set(ns)))
+    OP = object()                                       # the run's administrator session (a stand-in)
+    HJ = {"Content-Type": "application/json"}
+
+    def stand_in(svc=None, roles=None, plan=()):
+        """The service behind req(): a GET answers what it has; each POST does the next step of plan: "save" (the real
+        save, 200), "save+stop" (saved, then a SIGTERM arrives), ("refuse", status, also) (nothing saved for the run;
+        also(): someone else's save during that request), "stepup" (403: confirm first)."""
+        plan, posts = list(plan), []
+
+        def _req(op, path, data=None, headers=None, method=None, base=None):
+            if (method or ("POST" if data is not None else "GET")).upper() == "GET":
+                return 200, {}, json.dumps({"settings": svc.public()} if path == "/api/settings" else {"roles": roles.roles})
+            posts.append(path)
+            step = plan.pop(0) if plan else "save"
+            if step == "stepup":
+                return 403, {}, '{"error": "confirm it is you", "stepup": true}'
+            if isinstance(step, tuple):
+                if step[2] is not None:
+                    step[2]()
+                return step[1], {}, "{}"
+            body = json.loads(data)
+            if path == "/api/settings":
+                svc_settings_post(svc, body)
+            else:
+                svc_roles_post(roles, body["roles"])
+            if step == "save+stop":
+                os.kill(os.getpid(), signal.SIGTERM)
+            return 200, {}, "{}"
+        ns["_req"] = _req
+        return posts
+
+    def kp(path, make):
+        return ns["kept_post"](OP, path, make, HJ, OP)[0]
+
+    def admin_apply(svc):
+        return lambda: svc_settings_post(svc, dict(ns["_settings_body"](svc.public()), ops_start="09:30"))
+    if have_kp:
+        # S2: an administrator applies Settings after the run's accepted post and before its next, refused one; the
+        # run then posts again (values read from the service: the administrator's) and is accepted
+        svc, run, early = settings_case(CASES[0][1])
+        ns["_RUN"] = run
+        stand_in(svc=svc, plan=["save", ("refuse", 413, None), "save"])
+        got = [kp("/api/settings", json.dumps)]
+        admin_apply(svc)()
+        got += [kp("/api/settings", json.dumps), kp("/api/settings", json.dumps)]
+        res = run.forget()
+        st = json.loads(raw_of("settings.json") or b"{}")
+        ok("kept_post: an administrator's Settings save after the run's accepted post and before a refused one is left "
+           "as it is (09:30 still there), and said",
+           got == [200, 413, 200] and st.get("ops_start") == "09:30"
+           and "settings.json" in res.get("changed by someone else during the run, left as it is", []),
+           (got, st.get("ops_start"), res))
+        # the 413 case: the administrator's Apply lands DURING the run's refused upload
+        svc, run, early = settings_case(CASES[0][1])
+        ns["_RUN"] = run
+        stand_in(svc=svc, plan=["save", ("refuse", 413, admin_apply(svc))])
+        got = [kp("/api/settings", json.dumps), kp("/api/settings", json.dumps)]
+        admin_bytes = raw_of("settings.json")
+        res = run.forget()
+        ok("kept_post: an administrator's Settings save made during the run's refused post (413) is left as it is, "
+           "and said", got == [200, 413] and raw_of("settings.json") == admin_bytes
+           and "settings.json" in res.get("changed by someone else during the run, left as it is", []), (got, res))
+        # its own posts only: put back byte for byte through the same path (the rows above are not just "never put back")
+        svc, run, early = settings_case(CASES[0][1])
+        raw = raw_of("settings.json")
+        ns["_RUN"] = run
+        stand_in(svc=svc, plan=["save", ("refuse", 413, None), "save"])
+        got = [kp("/api/settings", json.dumps) for _ in range(3)]
+        res = run.forget()
+        ok("kept_post: the run's own Settings posts alone (200, 413, 200) are put back byte for byte",
+           got == [200, 413, 200] and raw_of("settings.json") == raw and res.get("settings and roles as before") is True,
+           (got, res))
+        # a stop right after the service saved the run's role: req() holds it until the post is recorded
+        roles, run, rl = roles_case()
+        raw = raw_of("roles.json")
+        ns["_RUN"] = run
+        posts = stand_in(roles=roles, plan=["save+stop"])
+        held = signal.signal(signal.SIGTERM, _stop)
+        stopped = False
+        try:
+            kp("/api/admin/roles", lambda now: json.dumps({"roles": dict(now, auditor=["view", "audit"])}))
+        except SystemExit:
+            stopped = True
+        finally:
+            signal.signal(signal.SIGTERM, held)
+        res = run.forget()
+        ok("kept_post + req: a stop (SIGTERM) right after the service saved the run's role is held until the post is "
+           "recorded: roles.json put back byte for byte", stopped and posts == ["/api/admin/roles"]
+           and raw_of("roles.json") == raw and res.get("settings and roles as before") is True, (stopped, posts, res))
+        # round 6, SHOULD-1: the roles post as the real service takes it (an every-time step-up: refused, confirmed,
+        # sent again): a stop right after the service saved the SECOND request is held until the post is recorded
+        roles, run, rl = roles_case()
+        raw = raw_of("roles.json")
+        ns["_RUN"] = run
+        posts = stand_in(roles=roles, plan=["stepup", "save+stop"])
+        ns["OPS"][id(OP)] = ("lg-selftest-admin", "stand-in")
+        ns["_stepup"] = lambda op, method, path: ""      # confirmed at once (no stop in the wait)
+        held = signal.signal(signal.SIGTERM, _stop)
+        stopped = False
+        try:
+            kp("/api/admin/roles", lambda now: json.dumps({"roles": dict(now, auditor=["view", "audit"])}))
+        except SystemExit:
+            stopped = True
+        finally:
+            signal.signal(signal.SIGTERM, held)
+            ns["OPS"].pop(id(OP), None)
+        res = run.forget()
+        ok("kept_post + req: after the step-up, a stop (SIGTERM) right after the service saved the run's role is held "
+           "until the post is recorded: roles.json put back byte for byte",
+           stopped and posts == ["/api/admin/roles", "/api/admin/roles"] and raw_of("roles.json") == raw
+           and res.get("settings and roles as before") is True, (stopped, posts, res))
+        # N1: a stop during the step-up wait (the refusal asking for it saved nothing) is acted on at once: the post
+        # is never sent again; before round 5 the whole wait was held (up to 30 s), then the post went out anyway
+        roles, run, rl = roles_case()
+        raw = raw_of("roles.json")
+        ns["_RUN"] = run
+        posts = stand_in(roles=roles, plan=["stepup", "save"])
+        ns["OPS"][id(OP)] = ("lg-selftest-admin", "stand-in")
+
+        def stepup_wait(op, method, path):
+            os.kill(os.getpid(), signal.SIGTERM)         # Ctrl-C or a supervisor's stop while waiting for the code
+            time.sleep(0.3)
+            return ""
+        ns["_stepup"] = stepup_wait
+        held = signal.signal(signal.SIGTERM, _stop)
+        stopped = False
+        try:
+            kp("/api/admin/roles", lambda now: json.dumps({"roles": dict(now, auditor=["view", "audit"])}))
+        except SystemExit:
+            stopped = True
+        finally:
+            signal.signal(signal.SIGTERM, held)
+            ns["OPS"].pop(id(OP), None)
+        res = run.forget()
+        ok("kept_post + req: a stop during the step-up wait is acted on at once (the post is not sent again), nothing "
+           "of the run's is left", stopped and posts == ["/api/admin/roles"] and raw_of("roles.json") == raw
+           and res.get("settings and roles as before") is True, (stopped, posts, res))
+
+    # round 5, S1: every way of writing a POST to Settings or roles outside kept_post is found (req() posts whenever a
+    # body is given; _req is the same request without the step-up; the path as a variable, f-string, with a query)
+    ROUTES = ("/api/settings", "/api/admin/roles")
+    TRANSPORT = ("kept_post", "req", "_req")             # the one way a post goes out, and the request itself
+
+    def bare_posts(text):
+        """Lines of req/_req calls (also as an attribute) outside kept_post whose path is (or may be) Settings or roles,
+        with a query string or a trailing "/" too, and that POST: method POST (any case), or no method and a body.
+        Round 6: a name is resolved in its own scope (the function or lambda around the call, then the ones around
+        that, then the module); a parameter, and a name bound by with, except, import, global, nonlocal or unpacking,
+        is not known; an f-string or "+" part that is not known is a wildcard. Round 7: a call with *args or **kwargs
+        counts; a name bound to req or _req is req; nonlocal makes the name not known in every function around it."""
+        t = ast.parse(text)
+        parent = {id(ch): p for p in ast.walk(t) for ch in ast.iter_child_nodes(p)}
+        SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        UNKNOWN, ANY = object(), "\x00"
+        binds = {}                                       # id(scope) -> {name: [value nodes] or UNKNOWN}
+
+        def scope_of(node):
+            p = parent.get(id(node))
+            while p is not None and not isinstance(p, SCOPES):
+                p = parent.get(id(p))
+            return t if p is None else p
+
+        def bind(scope, name, value):
+            d = binds.setdefault(id(scope), {})
+            if value is UNKNOWN or d.get(name) is UNKNOWN:
+                d[name] = UNKNOWN
+            else:
+                d.setdefault(name, []).append(value)
+
+        def target(scope, x, value):
+            if isinstance(x, ast.Name):
+                bind(scope, x.id, value)
+            elif isinstance(x, ast.Starred):
+                target(scope, x.value, UNKNOWN)
+            elif isinstance(x, (ast.Tuple, ast.List)):
+                for e in x.elts:
+                    target(scope, e, UNKNOWN)
+        for n in ast.walk(t):
+            s = scope_of(n)
+            if isinstance(n, SCOPES):
+                a = n.args
+                for x in a.posonlyargs + a.args + a.kwonlyargs + [v for v in (a.vararg, a.kwarg) if v]:
+                    bind(n, x.arg, UNKNOWN)
+                if not isinstance(n, ast.Lambda):
+                    bind(s, n.name, UNKNOWN)
+            elif isinstance(n, ast.ClassDef):
+                bind(s, n.name, UNKNOWN)
+            elif isinstance(n, ast.Assign):
+                for x in n.targets:
+                    target(s, x, n.value)
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                target(s, n.target, n.value)
+            elif isinstance(n, ast.AugAssign):
+                target(s, n.target, UNKNOWN)
+            elif isinstance(n, ast.NamedExpr):
+                target(s, n.target, n.value)
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+                for v in (n.iter.elts if isinstance(n.iter, (ast.Tuple, ast.List, ast.Set)) else [n.iter]):
+                    target(s, n.target, v)
+            elif isinstance(n, (ast.With, ast.AsyncWith)):
+                for it in n.items:
+                    if it.optional_vars is not None:
+                        target(s, it.optional_vars, UNKNOWN)
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                bind(s, n.name, UNKNOWN)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                for al in n.names:
+                    bind(s, (al.asname or al.name).split(".")[0], UNKNOWN)
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                for nm in n.names:
+                    bind(s, nm, UNKNOWN)
+                    bind(t, nm, UNKNOWN)
+                    e = s                                # round 7, N1: nonlocal also in every function around it
+                    while isinstance(n, ast.Nonlocal) and e is not t:
+                        e = scope_of(e)
+                        bind(e, nm, UNKNOWN)
+
+        def lookup(name, node):
+            s = scope_of(node)
+            while True:
+                d = binds.get(id(s), {})
+                if name in d:
+                    return d[name]
+                if s is t:
+                    return UNKNOWN
+                s = scope_of(s)
+
+        def texts(v, depth=0):
+            """The strings v can be (ANY marks a part not known); None: not known at all (then taken as a match)."""
+            if depth > 8:
+                return None
+            if isinstance(v, ast.Constant):
+                return [v.value]
+            if isinstance(v, ast.JoinedStr):
+                outs = [""]
+                for p in v.values:
+                    if isinstance(p, ast.Constant):
+                        parts = [str(p.value)]
+                    else:
+                        got = texts(p.value, depth + 1)
+                        parts = [ANY] if got is None else [str(g) for g in got]
+                    outs = [o + q for o in outs for q in parts][:256]
+                return outs
+            if isinstance(v, ast.IfExp):
+                a, b = texts(v.body, depth + 1), texts(v.orelse, depth + 1)
+                return None if a is None or b is None else a + b
+            if isinstance(v, ast.BinOp) and isinstance(v.op, ast.Add):
+                a, b = texts(v.left, depth + 1), texts(v.right, depth + 1)
+                return [f"{x}{y}" for x in (a or [ANY]) for y in (b or [ANY])][:256]
+            if isinstance(v, ast.Name):
+                vals = lookup(v.id, v)
+                if vals is UNKNOWN:
+                    return None
+                out = []
+                for w in vals:
+                    got = texts(w, depth + 1)
+                    if got is None:
+                        return None
+                    out += got
+                return out
+            return None
+
+        def route(s):
+            if not isinstance(s, str):
+                return False
+            p = s.split("?")[0].split("#")[0].strip().lower()
+            if ANY not in p:
+                p = p.rstrip("/")
+                return any(p == r or p.endswith(r) for r in ROUTES)
+            rx = ".*".join(re.escape(x) for x in p.split(ANY))
+            return any(re.fullmatch(rx, r) or re.fullmatch(rx, r + "/") for r in ROUTES)
+
+        def arg(c, i, kw):
+            return next((k.value for k in c.keywords if k.arg == kw), c.args[i] if len(c.args) > i else None)
+
+        def none(v):
+            return v is None or (isinstance(v, ast.Constant) and v.value is None)
+
+        def is_req(f, depth=0):
+            """req / _req, also as an attribute, or a name bound to one of them (round 7, N1: r = req; r(...))."""
+            if isinstance(f, ast.Attribute):
+                return f.attr in ("req", "_req")
+            if not isinstance(f, ast.Name) or depth > 8:
+                return False
+            if f.id in ("req", "_req"):
+                return True
+            vals = lookup(f.id, f)
+            return vals is not UNKNOWN and any(is_req(v, depth + 1) for v in vals)
+        inside = {id(x) for f in ast.walk(t) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and f.name in TRANSPORT for x in ast.walk(f)}
+        out = []
+        for c in ast.walk(t):
+            if not isinstance(c, ast.Call) or id(c) in inside:
+                continue
+            if not is_req(c.func):
+                continue
+            # round 7, N1: *args or **kwargs: the path and method are not known, so it counts
+            if any(isinstance(x, ast.Starred) for x in c.args) or any(k.arg is None for k in c.keywords):
+                out.append(c.lineno)
+                continue
+            if none(arg(c, 1, "path")):
+                continue
+            paths = texts(arg(c, 1, "path"))
+            if paths is not None and not any(route(p) for p in paths):
+                continue
+            m = arg(c, 4, "method")
+            if not none(m):
+                ms = texts(m)
+                post = ms is None or any(isinstance(x, str) and (ANY in x or x.upper() == "POST") for x in ms)
+            else:
+                post = not none(arg(c, 2, "data"))
+            if post:
+                out.append(c.lineno)
+        return sorted(set(out))
+    PLANTED = {'s = req(aop,\n        "/api/settings",\n        body,\n        {"Content-Type": "application/json"},\n        "POST")\n': [1],
+               'req(aop2, "/api/admin/roles", b, h, method="POST")\n': [1],
+               'req(aop, "/api/settings", body, {"Content-Type": "application/json"})\n': [1],   # a body: req() POSTs
+               '_req(aop, "/api/admin/roles", b, h, "POST")\n': [1],
+               'req(aop, "/api/settings?x=1", body)\n': [1],
+               'P = "/api/admin/roles"\nreq(aop, P, b, h, "POST")\n': [2],
+               'req(aop, f"/api/admin/roles", b)\n': [1],
+               'req(aop, f"/api/settings?u={u}", b, h)\n': [1],
+               'req(aop, "/api/settings", b, h, "post")\n': [1],
+               'req(aop, path="/api/settings", data=b)\n': [1],
+               'req(aop, "/api/admin/roles/", b, h, "POST")\n': [1],
+               'req(aop, "/api/" + "settings", b)\n': [1],
+               'R.req(aop, "/api/settings", b)\n': [1],
+               'def f(p):\n    return req(aop, p, b, h, "POST")\n': [2],              # a path not known: counted
+               'for p in ("/api/clock", "/api/settings"):\n    req(aop, p, b)\n': [2],
+               # round 6, SHOULD-2: names by scope, f-string parts resolved or wildcards
+               'path = "/api/clock"\ndef post(op, path, b):\n    return req(op, path, b)\n': [3],   # a parameter
+               'p = "/api/clock"\ndef g(paths):\n    for p in paths:\n        req(aop, p, b)\n': [4],  # a loop value
+               'w = "settings"\nreq(aop, f"/api/{w}", b)\n': [2],
+               'req(aop, f"/api/{w}", b)\n': [1],                                                  # w not known
+               'm = "GET"\ndef f(m):\n    req(aop, "/api/settings", b, h, m)\n': [3],              # a method parameter
+               'with open(x) as p:\n    req(aop, p, b)\n': [2],
+               'p = "/api/clock"\ndef g():\n    global p\n    req(aop, p, b)\n': [4],
+               # round 7, N1: *args, **kwargs, an alias of req, a nonlocal rebinding
+               'a = (aop, "/api/settings", b)\nreq(*a)\n': [2],
+               'kw = {"path": "/api/settings", "data": b}\nreq(aop, **kw)\n': [2],
+               'r = req\nr(aop, "/api/settings", b)\n': [2],
+               'r = req\nr2 = r\nr2(aop, "/api/admin/roles", b, h, "POST")\n': [3],
+               'def outer():\n    p = "/api/clock"\n    def inner():\n        nonlocal p\n        p = "/api/settings"\n'
+               '    inner()\n    req(aop, p, b)\n': [7],
+               'r = print\nr(aop, "/api/settings", b)\n': [],
+               'w = "clock"\nreq(aop, f"/api/{w}", b)\n': [],
+               'def g():\n    p = "/api/clock"\n    req(aop, p, b)\n': [],
+               'kept_post(aop, "/api/settings", as_now, h, aop)\n': [],
+               'req(aop, "/api/settings")\n': [],
+               'req(aop, "/api/settings", None, h)\n': [],
+               'req(aop, "/api/settings", method="GET")\n': [],
+               'req(aop, "/api/admin/users/x", b, h, "POST")\n': [],
+               'req(aop, f"/api/admin/sessions/{i}/end", b"{}", h, "POST")\n': []}
+    pgot = {k: bare_posts(k) for k in PLANTED}
+    ok(f"planted ({len(PLANTED)}): a bare POST is caught however written (over several lines, method= or lower case, a "
+       "body and no method, _req, a query string, a trailing /, a variable, an f-string, a + b, an unknown path; a "
+       "parameter, loop value, with, global or nonlocal name shadowing a constant; an f-string part known or not; "
+       "*args, **kwargs, an alias of req); kept_post, a GET, no body, other routes, another function and a local "
+       "constant are not", pgot == PLANTED,
+       [(k[:48], v, PLANTED[k]) for k, v in pgot.items() if v != PLANTED[k]])
+    bare = bare_posts(src)
+    ok("every POST to Settings and roles in the retest goes through kept_post (values read right before, the run's own "
+       "bytes recorded)", "def kept_post(" in src and not bare and src.count('kept_post(') >= 16, bare[:12])
+
+    # round 5, N3: the take-back's row looks at its answer (read as Python reads it, not a text search)
+    def takeback_checked(text):
+        for c in ast.walk(ast.parse(text)):
+            if (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "ok" and len(c.args) >= 2
+                    and isinstance(c.args[0], ast.Constant) and "takes the role back" in str(c.args[0].value)):
+                k = c.args[1]
+                return (isinstance(k, ast.Compare) and len(k.ops) == 1 and isinstance(k.ops[0], ast.Eq)
+                        and {type(k.left), type(k.comparators[0])} == {ast.Name, ast.Constant}
+                        and {getattr(k.left, "id", None), getattr(k.comparators[0], "id", None)} >= {"s"}
+                        and 200 in (getattr(k.left, "value", None), getattr(k.comparators[0], "value", None)))
+        return False
+    TB = {'ok("...and takes the role back (the roles as they were)", s == 200, str(s))\n': True,
+          'ok("...and takes the role back (the roles as they were)", True)\n': False,
+          'ok("...and takes the role back (the roles as they were)", s in (200, 400), str(s))\n': False,
+          'ok("...and takes the role back (the roles as they were)", x == 200)\n': False}
+    tgot = {k: takeback_checked(k) for k in TB}
+    ok(f"planted ({len(TB)}): the take-back row's condition must be s == 200 (True, another name, any answer: caught)",
+       tgot == TB, [(k[:70], v) for k, v in tgot.items() if v != TB[k]])
+    ok("...and the take-back of its role is a checked row (its answer compared: s == 200), taken back from the roles "
+       "as they are now", "_roles_back(rl, now)" in src and takeback_checked(src))
+
+    # B26-6, B26-5c and the same in the retest: no temporary folder or name left behind
+    def called(c):                                   # tempfile.mkdtemp(...) and, imported by name, mkdtemp(...)
+        return c.func.attr if isinstance(c.func, ast.Attribute) else c.func.id if isinstance(c.func, ast.Name) else ""
+    tmp_calls = [c.lineno for c in ast.walk(tree) if isinstance(c, ast.Call) and called(c) in ("mkdtemp", "mktemp")]
+    ok("security_retest.py leaves no temporary folder behind (no tempfile.mkdtemp or mktemp; a TemporaryDirectory "
+       "removes its own)", not tmp_calls, tmp_calls)
+    me = ast.parse(open(os.path.abspath(__file__), encoding="utf-8").read())
+    loose = [c.lineno for c in ast.walk(me) if isinstance(c, ast.Call)
+             and (called(c) == "mktemp" or (called(c) == "mkdtemp" and not any(k.arg == "dir" for k in c.keywords)))]
+    TMPP = {'import tempfile\nd = tempfile.mkdtemp()\n': [2], 'from tempfile import mkdtemp\nd = mkdtemp()\n': [2],
+            'from tempfile import mktemp\nn = mktemp()\n': [2], 'with tempfile.TemporaryDirectory() as d:\n    pass\n': []}
+    tpgot = {k: [c.lineno for c in ast.walk(ast.parse(k)) if isinstance(c, ast.Call) and called(c) in ("mkdtemp", "mktemp")]
+             for k in TMPP}
+    ok(f"planted ({len(TMPP)}): mkdtemp and mktemp are seen as tempfile.x() and by name (from tempfile import ...)",
+       tpgot == TMPP, tpgot)
+    ok("this check makes every temporary folder inside its one private folder, removed at its end (no mktemp name)",
+       len(loose) == 1 and any(isinstance(f, ast.FunctionDef) and f.name == "_remove_scratch"         # registered to
+                               and any(ast.unparse(d) == "atexit.register" for d in f.decorator_list)  # run at the end
+                               for f in me.body), loose)
     shutil.rmtree(root, ignore_errors=True)
 
 print("\n3. It refuses to run unless told: LG_LIVE_RETEST=1 or --live, checked before anything is read or asked")
-gate = tempfile.mkdtemp(prefix="lg-retest-gate-")      # a made-up platform copy: the retest, a stand-in auth, data/, .env
+gate = tempfile.mkdtemp(prefix="lg-retest-gate-", dir=SCRATCH)      # a made-up platform copy: the retest, a stand-in auth, data/, .env
 gplat = os.path.join(gate, "platform")
 os.makedirs(os.path.join(gplat, "security_testing"))
 os.makedirs(os.path.join(gplat, "data", "tls"))
@@ -230,7 +905,6 @@ try:
        "STAND-IN AUTH REACHED" in out and "REFUSED" not in out, (rc, out[-300:]))
 finally:
     lsock.close()
-    import shutil
     shutil.rmtree(gate, ignore_errors=True)
 gsrc = src.split('"""', 2)[-1] if src.count('"""') >= 2 else src          # after the docstring
 first = next((ln for ln in gsrc.splitlines() if ln.strip() and not ln.lstrip().startswith("#")), "")
@@ -242,11 +916,14 @@ ok("in the source, the switch is checked before any other import, port, key or f
    (first, gate_at))
 
 print("\n4. A whole run against a throwaway service")
+ok("a stop (SIGTERM, SIGHUP) ends this check through sys.exit, so the service below is stopped and its folder removed "
+   "(its handler is set)", all(signal.getsignal(x) is _exit_on_stop for x in (signal.SIGTERM, signal.SIGHUP)),
+   [signal.getsignal(x) for x in (signal.SIGTERM, signal.SIGHUP)])
 port = socket.socket()
 port.bind(("127.0.0.1", 0))
 PORT = port.getsockname()[1]
 port.close()
-READY = tempfile.mktemp(prefix="lg-retest-records-ready-")
+READY = os.path.join(SCRATCH, "ready")            # inside the private folder (was tempfile.mktemp: B26-6)
 SERVE = f"""
 import os, sys
 sys.path.insert(0, {HERE!r})
@@ -260,7 +937,7 @@ open({READY!r}, 'w').write(plat)
 srv.serve_forever()
 """
 env = dict(os.environ, MONGO_HOST="127.0.0.1", MONGO_PORT="1", LG_QUIET="1", THREATMAP_SCHEDULE="0", TRUST_PROXY="0",
-           ACCESS_MODE="local", PYTHONDONTWRITEBYTECODE="1")
+           ACCESS_MODE="local", PYTHONDONTWRITEBYTECODE="1", TMPDIR=SCRATCH)   # its platform copy lands in SCRATCH
 for k in ("LG_PORT", "LG_BASE", "SIGNIN_CHECK", "VIEWER_NETWORKS"):
     env.pop(k, None)
 srv = subprocess.Popen([sys.executable, "-c", SERVE], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -314,7 +991,7 @@ try:
         tr["lg-selftest-admin"] = {"pages": ["overview"], "never": False}
         jsave("tour_seen.json", tr)
         before = {n: (open(os.path.join(data, n), "rb").read() if os.path.exists(os.path.join(data, n)) else None)
-                  for n in ("settings.json", "roles.json")}
+                  for n in ("settings.json", "roles.json", "constituency_blocks.json")}
         # the retest from the copy (its ROOT is the copy: its data/ is the service's)
         target = os.path.join(copy, "security_testing", "security_retest.py")
         if os.path.islink(os.path.join(copy, "security_testing")):

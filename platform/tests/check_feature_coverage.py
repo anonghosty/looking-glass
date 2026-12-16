@@ -252,9 +252,22 @@ FEATURES = {
     },
     # the build the running service loaded, recorded in data/served_build.json at each start (served_build.py)
     "served_build": {
-        "no_ui": "a record in data/ (mode 600) read on this computer only; nothing new is served and no page shows it",
+        "no_ui": "a record in data/ (mode 600) read on this computer only; the record is never served, but "
+                 "static_cache.py's ?v= tag, derived from it, lets signed-in users tell builds apart",
         "docs": [("docs/OPERATIONS.md", "data/served_build.json"),
                  ("docs/TECHNICAL_REFERENCE.md", "served_build.py")],
+    },
+    # the platform's own files kept by the browser under ?v=<the served build's tag> (static_cache.py, 2026-12-15)
+    "static_cache": {
+        "no_ui": "a response header and ?v= in file addresses; every page looks and works as before (signed-in users "
+                 "can tell builds apart by the tag)",
+        "docs": [("docs/TECHNICAL_REFERENCE.md", "static_cache.py")],
+    },
+    # compressed answers: JSON and the platform's own text files, never a page or the form token (response_compress.py)
+    "response_compress": {
+        "no_ui": "answers travel compressed; every page looks and works as before",
+        "docs": [("docs/TECHNICAL_REFERENCE.md", "response_compress.py"),
+                 ("docs/TECHNICAL_REFERENCE.md", "SameSite=Strict")],
     },
     # 2026-11-29 update: Audit portal -> Sender check -> Quarantined e-mail (PDF, CSV) (sender_quarantine_pdf.py)
     "sender_quarantine_pdf": {

@@ -18,14 +18,13 @@ database that is dropped afterwards (the real database is never touched). Only d
 Run: .venv/bin/python tests/test_quarterly_purge.py"""
 import atexit
 import datetime as dt
-import importlib.util
 import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
-import uuid
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -70,18 +69,32 @@ for y in range(2026, 2030):
                 and (d["purge_day"] - d["cutoff"]).days == 31 and (last + dt.timedelta(days=1)).day == 1):
             bad.append(f"{y}Q{q}")
 ok("every quarter of 2026 to 2029: the 15th and 16th weekday after its last day, counted independently", not bad, ", ".join(bad))
-plat = next((p for p in (os.path.join(os.path.dirname(HERE), n, "quarterly.py") for n in ("platform", "threatmap")) if os.path.exists(p)), None)
-if plat:
-    spec = importlib.util.spec_from_file_location("lg_platform_quarterly", plat)
+# the platform's quarterly.py agrees: run with the platform's own Python (its libraries are not in this venv), in its
+# own process, found by test_report_names.platform_dir (LG_PLATFORM_DIR, ../platform, or HQ's ../threatmap). No platform
+# beside it, or it does not run: a FAILURE, never passed over
+import test_report_names as trn  # noqa: E402
+_pd, _tried = trn.platform_dir()
+if not _pd or not os.path.isfile(os.path.join(_pd, "quarterly.py")):
+    ok("the platform's quarterly.py is beside this pipeline", False, "tried: " + ", ".join(_tried))
+else:
+    _probe = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport quarterly as pq\n"
+              "print(json.dumps({'dates': {f'{y}Q{q}': pq.purge_dates(y, q) for y in range(2026, 2030) for q in range(1, 5)},"
+              " 'filter': pq.purge_filter('2026-12-22')}, default=str))\n")
+    _ppy = os.path.join(_pd, ".venv", "bin", "python")
+    _r = subprocess.run([_ppy if os.path.isfile(_ppy) else sys.executable, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
+                         "-c", _probe, _pd], cwd=_pd, capture_output=True, text=True, timeout=120)
     try:
-        sys.path.insert(0, os.path.dirname(plat))
-        pq = importlib.util.module_from_spec(spec); spec.loader.exec_module(pq)
+        _got = json.loads(_r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        _got = None
+    ok("the platform's quarterly.py runs (with the platform's own Python)", _got is not None, (_r.returncode, _r.stderr[-300:]))
+    if _got is not None:
+        def _j(x):
+            return json.loads(json.dumps(x, default=str))
         diff = [f"{y}Q{q}" for y in range(2026, 2030) for q in range(1, 5)
-                if {k: v for k, v in pq.purge_dates(y, q).items() if k in qp.dates(y, q)} != qp.dates(y, q)]
+                if {k: v for k, v in _got["dates"][f"{y}Q{q}"].items() if k in qp.dates(y, q)} != _j(qp.dates(y, q))]
         ok("the platform's quarterly.py works out the same dates for every quarter of 2026 to 2029", not diff, ", ".join(diff))
-        ok("...and selects the same rows (the same filter)", pq.purge_filter("2026-12-22") == qp.purge_filter("2026-12-22"))
-    except Exception as exc:  # noqa: BLE001  (the platform's own libraries are not in this venv: its own test checks it)
-        print(f"  (the platform's quarterly.py could not be loaded here: {exc.__class__.__name__}; its own check compares)")
+        ok("...and selects the same rows (the same filter)", _got["filter"] == _j(qp.purge_filter("2026-12-22")))
 ok("the quarter due on its purge day is that quarter; the day before, the one before",
    qp.due_quarter(D(2027, 1, 22)) == (2026, 4) and qp.due_quarter(D(2027, 1, 21)) == (2026, 3))
 ok("the quarter waiting after the due one, in words: 21 January 2027 (2026Q3 due) names 2026Q4 and Friday 22 January 2027",
@@ -255,14 +268,15 @@ finally:
 # only the throwaway given explicitly (test_report_names.throwaway_db: LG_THROWAWAY_MONGO and LG_MONGO_ADMIN_FILE);
 # not given: skipped (77); a live port: refused (3); a refused sign-in or no answer: FAILED (1), never a pass
 import test_report_names as trn  # noqa: E402
+# the database: a one-run account's own (LG_THROWAWAY_DBS, slot LG_THROWAWAY_SLOT), else lg_test_purge_<token>
 try:
-    s0, client = trn.throwaway_db()
+    DBN = trn.db_name("lg_test_purge_")
+    s0, client = trn.throwaway_db(name=DBN)
 except trn.NotUsable as n:
     print("\n" + n.why)
     print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
     sys.exit(1 if fails and n.code == trn.SKIP_EXIT else n.code)
 
-DBN = f"lg_test_purge_{uuid.uuid4().hex[:8]}"
 tmp = tempfile.mkdtemp(prefix="lg-purge-")
 plat_data = os.path.join(tmp, "platform", "data")
 base = os.path.join(tmp, "pipeline")

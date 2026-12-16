@@ -10,11 +10,13 @@
    so the list answers "who asked" and "what was done" together.
 In-process on a temporary audit log (the real data/audit.log is never written); made-up accounts; no database.
 Run: .venv/bin/python tests/check_audit_queue_display.py"""
+import atexit
 import csv
 import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -50,7 +52,30 @@ except ImportError as e:
     print(f"\n{checks - len(fails)} of {checks} queue display checks passed; FAILED: {fails}")
     sys.exit(1)
 
-tmp = tempfile.mkdtemp(prefix="lg-queue-display-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-queue-display-"))
 audit, users, sessions = A.AUTH["audit"], A.AUTH["users"], A.AUTH["sessions"]
 real = (audit.chain, audit.path, audit.gap_path, audit.failing, users.get, sessions.path, dict(sessions.s))
 audit.path = os.path.join(tmp, "audit.log")
@@ -132,5 +157,7 @@ finally:
     sessions.s.update(real[6])
 
 print(f"\n{checks - len(fails)} of {checks} queue display checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

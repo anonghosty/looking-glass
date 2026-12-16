@@ -83,7 +83,7 @@ NOT_SHOWN = {"platform/static/js/loader.js", "platform/static/js/dialog-focus.js
 INCLUDE_RX = re.compile(r"""\{%-?\s*(?:extends|include)\s+["']([^"']+)["']""")
 STATIC_RX = re.compile(r"""filename=['"]((?:js|css)/[\w.-]+\.(?:js|css))['"]""")
 STATIC_LITERAL_RX = re.compile(r"""["'`]/static/((?:js|css)/[\w.-]+\.(?:js|css))["'`]""")
-DOC_REF_RX = re.compile(r"media/screens/([\w.-]+\.png)")
+DOC_REF_RX = re.compile(r"(?<![\w.-])screens/([\w.-]+\.png)")  # media/screens/<name>.png, and docs/media/README.md's screens/<name>.png
 
 
 def local_path(rel):

@@ -182,6 +182,27 @@ def run(base_dir=HERE, now=None, log=print):
     def write_log(**e):
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(dict(at=int(time.time()), **e)) + "\n")
+
+    # A run takes minutes; an administrator may delete, switch off or change a target meanwhile (review 2026-12-15,
+    # B06-2: the run saved its own copy back at the end, so a deleted target came back switched on and the rest of the
+    # run was sent). So: before each day, the target as Settings has it NOW must still be on, not paused and the same
+    # target (platform, address, TLP, scope), or the run stops for it; and the run only ever writes its own fields
+    # (paused, last) onto the target as it is now, never re-creating one that was deleted.
+    SAME = ("kind", "address", "tlp", "scope")
+
+    def still_wanted(tid, t):
+        now_t = targets.get(tid)
+        if not now_t or not now_t.get("on") or now_t.get("paused") or any(now_t.get(k) != t.get(k) for k in SAME):
+            write_log(target=tid, status="stopped", detail="the target was deleted, switched off, paused or changed "
+                      "during the run: nothing more sent in this run")
+            return False
+        return True
+
+    def mark(tid, same_as=None, **fields):
+        """Write the run's own fields onto the target as it is now; never a deleted one. With same_as (a pause): only
+        when the target is still the one the run worked with (same platform, address, TLP and scope), so a pause
+        earned by the old setup never lands on a changed one. Read and written under the file's lock (B06-4)."""
+        return targets.update(tid, same_as=same_as, same=SAME, **fields) is not None
     db = MongoClient(**db_connect.kwargs(os.environ.get), username=os.environ.get("MONGO_USER") or None,
                      password=os.environ.get("MONGO_PASSWORD") or None, authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"),
                      serverSelectionTimeoutMS=8000)[os.environ.get("MONGO_DB", "shadowserver")]
@@ -197,11 +218,16 @@ def run(base_dir=HERE, now=None, log=print):
     today = (now or dt.datetime.now(dt.timezone.utc)).date()
     sent_total = 0
     for tid, t in on.items():
+        if not still_wanted(tid, t):                      # changed while an earlier target ran: not even probed
+            continue
         key, _ = C.key_of(vault, tid)
         ok, checks = C.probe(t["kind"], t["address"], key or "", t["tlp"], send_test=False) if key else (False, [{"text": "no key"}])
         if not ok:
             t["paused"] = "The checks before sending did not pass: " + checks[-1]["text"]
-            targets.save(tid, t)
+            if not mark(tid, same_as=t, paused=t["paused"]):  # deleted or changed meanwhile: nothing to pause
+                write_log(target=tid, status="stopped", detail="not paused: the target was deleted or changed while "
+                          "it was checked")
+                continue
             write_log(target=tid, status="paused", detail=t["paused"])
             audit.add("connector_paused", user="looking-glass", target=t["name"], detail=t["paused"][:200])
             continue
@@ -227,11 +253,15 @@ def run(base_dir=HERE, now=None, log=print):
         # (it keeps the last 31 days), so they are looked at too, or a purged day would never be revoked. Looked at
         # once a day (the purge runs at most daily), not every 15 minutes: the day checked is kept in the target's
         # state, and only once every revocation went through (a failed one is tried again next run; audit 2026-11-28, r1-4)
+        stopped = False
         if st.get("old_checked") != today.isoformat():
             old_ok = True
             for day in sorted(d for d in list(st["days"]) if d not in window and re.match(r"\d{4}-\d{2}-\d{2}$", d)):
                 prev = st["days"].get(day) or {}
                 if prev.get("objects") and not day_signature(db, cols, day):
+                    if not still_wanted(tid, t):
+                        stopped, old_ok = True, False
+                        break
                     gone_ok = gone(day, prev)
                     failed |= not gone_ok
                     old_ok &= gone_ok
@@ -239,7 +269,10 @@ def run(base_dir=HERE, now=None, log=print):
             if old_ok:
                 st["old_checked"] = today.isoformat()
                 state.save()
-        for i in range((today - start).days):
+        for i in range(0 if stopped else (today - start).days):
+            if not still_wanted(tid, t):
+                stopped = True
+                break
             day = (start + dt.timedelta(days=i)).isoformat()
             sig = day_signature(db, cols, day)
             prev = st["days"].get(day) or {}
@@ -276,6 +309,14 @@ def run(base_dir=HERE, now=None, log=print):
                 continue
             devs = devices_of(db, cols, day, lambda asn, ip, s=scope: C.in_scope(s, asn, ip), base_dir, beacons)
             devices = list(devs.values())
+            if not still_wanted(tid, t):                  # again right before the send: working out a day takes time
+                if retrying:                              # the resend did not happen: ask OpenCTI again next run
+                    prev["verify_at"] = time.time()
+                    prev["retries"] = max(0, prev.get("retries", 0) - 1)
+                    st["days"][day] = prev
+                    state.save()
+                stopped = True
+                break
             try:
                 if t["kind"] == "opencti":
                     bundle = cp.stix_bundle(devices, day, t["tlp"], know, _now_iso())
@@ -308,6 +349,9 @@ def run(base_dir=HERE, now=None, log=print):
                 audit.add("connector_sent", user="looking-glass", target=t["name"], detail=f"{day}: {len(devices)} device(s), TLP:{t['tlp'].upper()}")
                 st["fails"] = 0
             except (ValueError, net.Refused) as e:
+                if retrying:                              # the resend failed: ask OpenCTI again next run
+                    prev["verify_at"] = time.time()
+                    st["days"][day] = prev
                 failed = True
                 write_log(target=tid, day=day, status="failed", detail=str(e)[:300])
                 audit.add("connector_failed", user="looking-glass", target=t["name"], detail=f"{day}: {str(e)[:200]}")
@@ -316,12 +360,15 @@ def run(base_dir=HERE, now=None, log=print):
         if failed:
             st["fails"] = st.get("fails", 0) + 1           # once per run
         if failed and st.get("fails", 0) >= 3:
-            t["paused"] = "Three runs in a row failed; the last: " + (C.read_log(log_path, tid, 1) or [{}])[0].get("detail", "")
-            targets.save(tid, t)
-            audit.add("connector_paused", user="looking-glass", target=t["name"], detail=t["paused"][:200])
-        t2 = targets.get(tid) or t
-        t2["last"] = {"at": int(time.time()), "ok": not failed}
-        targets.save(tid, t2)
+            last_fail = next((e for e in C.read_log(log_path, tid, 50) if e.get("status") == "failed"), {})
+            t["paused"] = "Three runs in a row failed; the last: " + last_fail.get("detail", "")
+            if mark(tid, same_as=t, paused=t["paused"]):
+                audit.add("connector_paused", user="looking-glass", target=t["name"], detail=t["paused"][:200])
+            else:                                         # changed meanwhile: the new setup starts with no failures
+                st["fails"] = 0
+                write_log(target=tid, status="stopped", detail="not paused: the target was deleted or changed during "
+                          "the run; its failure count starts again")
+        mark(tid, last={"at": int(time.time()), "ok": not failed})          # never re-creates a deleted target
         state.save()
     log(f"connectors: {sent_total} object(s) sent")
     return sent_total

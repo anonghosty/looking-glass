@@ -1321,7 +1321,7 @@
     if (many) {
       const b = el("button", "ig-rep-btn ig-rep-x"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -1;
       b.append(el("span", "ig-rep-n", "Side by side"), el("span", "ig-rep-m", `${plural(places.length, "place")} · tags and patterns compared`));
-      if (a && !(a.multi_devices || 0)) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
+      b.addEventListener("click", () => pick(-1)); rail.append(b);   // compareView draws the places, always 2+ here
     }
     const maxRec = Math.max(1, ...places.map((p) => p.records));
     places.forEach((p, i) => {

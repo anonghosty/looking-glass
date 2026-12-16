@@ -410,6 +410,8 @@ def write_env(path, updates):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())   # on disk before it replaces .env: a crash never leaves an empty .env
         os.chmod(tmp, mode or 0o600)
         os.replace(tmp, path)
     except BaseException:
@@ -447,10 +449,17 @@ def make_request(platform_data_dir, kind: str, payload: dict, by: str) -> str:
     rid = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(6)
     body = {"id": rid, "kind": kind, "by": str(by)[:120], "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **payload}
     fd, tmp = tempfile.mkstemp(dir=str(d), prefix=".req.", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(body, fh)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, d / f"{rid}.json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(body, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, d / f"{rid}.json")
+    except BaseException:
+        try:
+            os.unlink(tmp)      # a failed write leaves no part of the request (it may hold the API secret)
+        except OSError:
+            pass
+        raise
     return rid
 
 

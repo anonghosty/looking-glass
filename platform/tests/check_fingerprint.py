@@ -12,7 +12,7 @@
 2. no file is served signed out, services.css and the ten files the sign-in pages loaded before included (the sign-in
    pages carry their styles, scripts and globe in the page: signin_assets.py, anti-fingerprinting A, 2026-12-08), and
    the sign-in pages name no "lg-" class, animation or global; signed in, every file is (any role); file tags are
-   neutral and answered 304 as before;
+   neutral and answered 304 as before; /welcome's globe fetches its land file with the session (2b);
 3. /healthz answers this computer only; behind a proxy, the app port asked without X-Forwarded-For answers the plain
    400 page (proxy_guard.py, n22);
 4. the sign-in pages: no logo and no image at all; no name by default, not even the organisation's; only the sign-in
@@ -220,15 +220,50 @@ if key:
     ok("…an SVG, signed in: the full policy (an SVG opened on its own can run script)", rs.status_code == 200 and
        "script-src" in rs.headers.get("Content-Security-Policy", "") and "Permissions-Policy" in rs.headers, rs.status_code)
 else:
-    ok("signed in, every file is served (no automation key here: skipped as passed)", True)
+    # auth.install makes the key in the copy's data/ when there is none, so this is never a skip (as part 1's HEAD row)
+    ok("signed in, every file is served: needs data/automation.key in the platform copy (none here)", False)
 ok("the restricted roles reach files before their path lists are checked", "if p.startswith(\"/static/\"):\n                    return None" in open(os.path.join(HERE, "auth.py"), encoding="utf-8").read())
+
+print("2b. The globe on /welcome (signed in, no land data block) fetches its land file with the session (2026-12-15)")
+# auth-bg.js fetched it with credentials "omit": no cookie went, so the signed-in page got the signed-out 404 and the
+# dive showed no continents
+import base64  # noqa: E402
+import hashlib  # noqa: E402
+import page_harness as PH  # noqa: E402   (the page file that ships: the held copy in $LG_HELD_DIR when there is one)
+_bg = PH.page_src("auth-bg.js")
+_fetch = re.search(r"fetch\(LAND_URL,\s*\{([^}]*)\}", _bg)
+_cred = re.search(r'credentials:\s*"([^"]+)"', _fetch.group(1)) if _fetch else None
+_cred = _cred.group(1) if _cred else None
+_sri = re.search(r'LAND_SRI\s*=\s*"sha384-([^"]+)"', _bg)
+_integ = bool(_fetch) and re.search(r"(?<![\w$])integrity:\s*LAND_SRI\s*(?:,|$)", _fetch.group(1).strip()) is not None
+ok("auth-bg.js fetches the land file with credentials \"same-origin\" (the session cookie goes with it) and "
+   "integrity: LAND_SRI (the browser checks the file against the pinned hash)",
+   _cred == "same-origin" and _integ, (_cred, "integrity: LAND_SRI" if _integ else "no integrity: LAND_SRI"))
+LAND = "/static/data/land-110m.json"
+_UA = "lg-check-fingerprint-welcome"
+_WENV = dict(ENV, HTTP_USER_AGENT=_UA)
+_wtmp = tempfile.mkdtemp(prefix="lg-fingerprint-welcome-", dir=os.path.dirname(PLAT))   # inside the copy, as below
+_sc = lg_inproc.accounts(A, auth, _wtmp, auth.CHECK_PREFIX + "fpwelcome", _UA, ["admin"])["admin"][0]
+_w = _sc.get("/welcome?next=/overview", environ_base=_WENV)
+_wb = _w.get_data(as_text=True)
+ok("signed in, /welcome loads auth-bg.js and carries no land data block (so the page fetches the file)",
+   _w.status_code == 200 and "js/auth-bg.js" in _wb and 'type="application/json"' not in _wb, _w.status_code)
+# the fetch as the page makes it: same origin, mode cors; a browser sends the session cookie for "same-origin" and
+# "include", never for "omit"
+_FH = {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}
+_r = (_sc if _cred in ("same-origin", "include") else A.app.test_client()).get(LAND, environ_base=_WENV, headers=_FH)
+_got = base64.b64encode(hashlib.sha384(_r.get_data()).digest()).decode() if _r.status_code == 200 else None
+ok("…that fetch answers 200 with the file the integrity hash pins (LAND_SRI)",
+   _r.status_code == 200 and bool(_sri) and _got == _sri.group(1), _r.status_code)
+_n = A.app.test_client().get(LAND, environ_base=_WENV, headers=_FH)
+ok("…the same request without a credential still answers 404", _n.status_code == 404, _n.status_code)
 
 print("3-4. /healthz and the sign-in pages' logo (a throwaway app)")
 from flask import Flask, g, render_template_string  # noqa: E402
 import neutral as N  # noqa: E402
 import signin_name as SN  # noqa: E402
 from organisation import Organisation  # noqa: E402
-tmp = tempfile.mkdtemp()
+tmp = tempfile.mkdtemp(prefix="lg-fingerprint-", dir=os.path.dirname(PLAT))   # inside the copy: its watcher removes it
 fa = Flask("fp-check")
 who = {"user": "", "perms": set(), "csrf": True, "fresh": True}
 audit = []

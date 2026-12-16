@@ -93,8 +93,21 @@ for k, v in (("MONGO_USER", NEW_USER), ("MONGO_PASSWORD", pw), ("MONGO_AUTH_SOUR
         text = re.sub(rf"^{k}=.*$", f"{k}={v}", text, flags=re.M)
     else:
         text += f"\n{k}={v}\n"
-with open(ENV_PATH, "w", encoding="utf-8") as f:
-    f.write(text)
+# written whole beside it, then put in place with one rename: a failure part-way never leaves half a .env
+tmp = f"{ENV_PATH}.{os.getpid()}.tmp"
+owner = os.stat(ENV_PATH)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+try:
+    if os.geteuid() == 0:                            # a run as root keeps .env's owner (the rename would make it root's)
+        os.fchown(fd, owner.st_uid, owner.st_gid)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, ENV_PATH)
+finally:
+    if os.path.lexists(tmp):
+        os.remove(tmp)
 os.chmod(ENV_PATH, 0o600)
 print(".env now uses the read-only account. Reload: bash deploy/reload.sh")
 # the copy holds the administrator password: move it where only root can read it (the database pipeline's

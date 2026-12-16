@@ -260,8 +260,20 @@ $site {
 		-Via
 		-Alt-Svc
 	}
+	# compressed answers: only those Looking Glass marks as safe (Vary: Accept-Encoding; never a page or an answer
+	# with the form token, response_compress.py) and not already encoded; it leaves the compressing to Caddy when
+	# told so (header_up below)
+	encode {
+		zstd
+		gzip 6
+		minimum_length 1024
+		match {
+			header Vary *Accept-Encoding*
+		}
+	}
 	reverse_proxy https://127.0.0.1:$bport {
 		header_up Host {host}
+		header_up X-LG-Front-Encode 1
 		transport http {
 			tls_server_name $back$trust
 			# fewer connections to Looking Glass than its threads (gunicorn: 1 process, 8 threads), as a browser

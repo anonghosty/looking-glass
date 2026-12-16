@@ -66,6 +66,12 @@ def layout(name, part="platform"):
     return root
 
 
+def run_sh_places(env):
+    """Where the pipeline's run.sh is looked for: beside the platform, then $LG_PIPELINE_DIR when it is set."""
+    return [os.path.join(PLAT, "..", "database", "run.sh")] + (
+        [os.path.join(env["LG_PIPELINE_DIR"], "run.sh")] if env.get("LG_PIPELINE_DIR") else [])
+
+
 def start(root, part="platform"):
     lines = []
     code = getattr(VI, "links_only", lambda *a, **k: None)(root, part, out=lines.append)
@@ -123,12 +129,12 @@ try:
            for r in (f"__pycache__/json.{TAG}.pyc", "deploy/stray.pyc")), sorted(ents))
     lines = []
     SF.run(root, "platform", out=lines.append)
+    bk = os.path.join(root, "backups")
     ok("the update's step moves them aside (never deleted), the source untouched",
        not os.path.exists(os.path.join(root, "__pycache__")) and not os.path.exists(os.path.join(root, "deploy", "stray.pyc"))
        and os.path.isfile(os.path.join(root, "auth.py"))
-       and any(os.path.isfile(os.path.join(d, "__pycache__", f"json.{TAG}.pyc"))
-               for d in [os.path.join(root, "backups", x) for x in os.listdir(os.path.join(root, "backups"))]
-               if os.path.isdir(os.path.join(root, "backups"))), "\n".join(lines))
+       and os.path.isdir(bk)                     # no backups/ at all: a failed row, not a crash of the whole check
+       and any(os.path.isfile(os.path.join(bk, x, "__pycache__", f"json.{TAG}.pyc")) for x in os.listdir(bk)), "\n".join(lines))
 
     print("\nC. The units and the pipeline's run keep compiled Python in a private folder")
     tdir = os.path.join(PLAT, "deploy")
@@ -143,7 +149,9 @@ try:
                 bad.append(f"{f}: {ln.strip()[:80]}")
     ok(f"every service template ({len(temps)}) sets the private folder, and every python -I gets it", temps and not bad, bad)
     rs = None
-    for c in (os.path.join(PLAT, "..", "database", "run.sh"), os.environ.get("LG_PIPELINE_DIR", "") + "/run.sh"):
+    ok("an empty LG_PIPELINE_DIR names no run.sh (never /run.sh)", "/run.sh" not in run_sh_places({"LG_PIPELINE_DIR": ""})
+       and run_sh_places({"LG_PIPELINE_DIR": "/x/p"})[-1] == "/x/p/run.sh", run_sh_places({"LG_PIPELINE_DIR": ""}))
+    for c in run_sh_places(os.environ):
         if os.path.isfile(c):
             rs = open(c, encoding="utf-8").read()
             break
@@ -184,7 +192,9 @@ try:
                 os.remove(marker)
             env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
             env.update(env_extra)
-            r = subprocess.run([sys.executable, *args, "-c", f"import sys; sys.path.insert(0, {mod!r}); import auth; "
+            # -S: no site.py, so no .pth file of the environment (deploy/safe_libraries.py lg_no_pycache.pth sets a
+            # pycache_prefix in every start) hides the forged file; the env and -X given here are the only difference
+            r = subprocess.run([sys.executable, "-S", *args, "-c", f"import sys; sys.path.insert(0, {mod!r}); import auth; "
                                 "print(auth.X)"], cwd=mod, env=env,
                                capture_output=True, text=True, timeout=60)
             return r.stdout.strip(), os.path.exists(marker)

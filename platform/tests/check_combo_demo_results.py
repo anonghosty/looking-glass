@@ -12,10 +12,12 @@
 Offline and in-process: the code book, the searches and the kept downloads are in a temporary folder, the audit
 entries are caught here, and the codes are made up.
 Run: .venv/bin/python tests/check_combo_demo_results.py"""
+import atexit
 import json
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -69,7 +71,30 @@ def demo_refusal(res):
     return c == 403 and isinstance(d, dict) and "Demo mode is on" in str(d.get("error"))
 
 
-tmp = tempfile.mkdtemp(prefix="lg-combo-demo-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-combo-demo-"))
 book = A.COMBOS
 real_exports = book.export_paths["dir"]
 book.export_paths["dir"] = EXPORTS = os.path.join(tmp, "combo_exports")
@@ -163,5 +188,7 @@ finally:
     audit.add = real_add
 
 print(f"\n{checks - len(fails)} of {checks} combination demo checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

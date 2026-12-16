@@ -119,6 +119,21 @@ def may_create(c, name=None):
     return False
 
 
+def refused_address(port, base=None):
+    """LG_THROWAWAY_MONGO's port under db_target's rule; stops with db_target.REFUSED_EXIT (3) when refused: MongoDB's
+    standard port, or the port the installed platform's own .env names (that server is the installation's, whatever
+    its number). LG_TEST_SYSTEM=1 allows both, as everywhere."""
+    import sys
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import db_target
+    env_port = str(db_target._dotenv(base or PLATFORM).get("MONGO_PORT") or "").strip()
+    source = os.path.join(base or PLATFORM, ".env") if env_port and env_port == str(port).strip() else db_target.ENVIRONMENT
+    why = db_target.refusal("MONGO_PORT", port, source=source)
+    if why:
+        db_target.refuse(f"LG_THROWAWAY_MONGO: {why}")
+
+
 def client(host, port, factory=None, name=None):
     """The throwaway's client (see above). factory: a stand-in for MongoClient (tests). name: the database the test
     will use (db_name), which a one-run account must hold."""
@@ -130,6 +145,9 @@ def client(host, port, factory=None, name=None):
     given = os.environ.get("LG_THROWAWAY_MONGO", "")
     if given:
         host, _, port = given.rpartition(":")
+        # the same rule as every check's address (tests/db_target.py), before any client is made (Ponytail batch 5 M2,
+        # 2026-12-15): MongoDB's standard port, or the port the installation's own .env names, is refused (exit 3)
+        refused_address(port)
     c = (factory or MongoClient)(host=host, port=int(port), serverSelectionTimeoutMS=8000, **creds)
     try:
         allowed = may_create(c, name)

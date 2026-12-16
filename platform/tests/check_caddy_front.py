@@ -20,6 +20,27 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "deploy", "caddy_front.sh")
 checks, fails = 0, []
+import atexit  # noqa: E402
+import tempfile  # noqa: E402
+MAIN_PID = os.getpid()
+MADE = []          # the throwaway folders this check makes, removed at its end (a root run left them, root-owned)
+
+
+def scratch(prefix):
+    d = tempfile.mkdtemp(prefix=prefix)
+    MADE.append(d)
+    return d
+
+
+@atexit.register
+def _remove_scratch():
+    if os.getpid() != MAIN_PID:      # a forked child never removes its parent's folders
+        return
+    top = os.path.realpath(tempfile.gettempdir()) + os.sep
+    for d in MADE:                   # only the folders made above, under the temporary folder, never through a link
+        r = os.path.realpath(d)
+        if not os.path.islink(d) and r.startswith(top) and os.path.basename(r).startswith("lg-caddy-"):
+            shutil.rmtree(r, ignore_errors=True)
 
 
 def ok(label, cond, info=""):
@@ -79,15 +100,21 @@ for args, why in ((["--domain", "bad domain", "--public-port", "443", "--backend
                   (["--domain", "x.example.org", "--public-port", "443", "--backend-port", "5000", "--ca-bundle", "/no/such"], "a missing CA file")):
     rc, out, _ = run("render", *args)
     ok(f"refused: {why}", rc != 0 and not out)
-rc, out, err = run("setup", "--domain", "x.example.org", "--public-port", "443", "--backend-port", "5000")
-ok("setup needs root (nothing is changed without sudo)", (rc != 0 and "sudo" in err) or os.geteuid() == 0, err)
+# as root the real setup and update would run and change this machine's Caddy: not run, and the check ends as an
+# honest skip (exit 77), never a pass (review 2026-12-15, B18-1)
+AS_ROOT = os.geteuid() == 0
+NOT_HERE = []      # parts that cannot run here: the run then exits 77, never a pass
+if AS_ROOT:        # said once, at the end, with exit 77
+    NOT_HERE.append("the setup row (as root it would change this machine)")
+else:
+    rc, out, err = run("setup", "--domain", "x.example.org", "--public-port", "443", "--backend-port", "5000")
+    ok("setup needs root (nothing is changed without sudo)", rc != 0 and "sudo" in err, err)
 
 print("Internal installations (ACCESS_MODE=private): Caddy in front too, with the installation's own certificate")
-import tempfile  # noqa: E402
 for san, first in (("IP:10.20.0.5,DNS:lg-ops", "lg-ops"), ("IP:10.20.0.5", "10.20.0.5"),
                    ("DNS:localhost,IP:127.0.0.1,DNS:lg-ops,IP:10.20.0.5", "lg-ops"),   # make_tls_cert.sh's order
                    ("DNS:localhost,IP:127.0.0.1,IP:10.20.0.5", "10.20.0.5"), ("DNS:localhost,IP:127.0.0.1", "localhost")):
-    proj = tempfile.mkdtemp(prefix="lg-caddy-int-")
+    proj = scratch("lg-caddy-int-")
     os.makedirs(os.path.join(proj, "data", "tls"))
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=lg-made-up",
                     "-addext", f"subjectAltName={san}", "-keyout", os.path.join(proj, "data", "tls", "key.pem"),
@@ -104,7 +131,7 @@ import time  # noqa: E402
 
 sys.path.insert(0, ROOT)
 import system_alerts  # noqa: E402
-bd = tempfile.mkdtemp(prefix="lg-caddy-bell-")
+bd = scratch("lg-caddy-bell-")
 os.makedirs(os.path.join(bd, "data"), exist_ok=True)
 cf = os.path.join(bd, "Caddyfile")
 system_alerts.Alerts.CADDYFILE = cf
@@ -213,7 +240,7 @@ fr = task_monitor._front()
 ok("Settings -> Task monitor knows whether Caddy is in front, and shows the command when not",
    fr["needed"] is True and fr["caddy"] is False and fr["command"] == "sudo deploy/caddy_front.sh adopt", fr)
 os.environ.pop("ACCESS_MODE", None)
-rc, out, err = run("render", "--internal", "--project", tempfile.mkdtemp(), "--public-port", "8443", "--backend-port", "5001")
+rc, out, err = run("render", "--internal", "--project", scratch("lg-caddy-nocert-"), "--public-port", "8443", "--backend-port", "5001")
 ok("refused: an internal installation without its certificate", rc != 0 and not out and "make_tls_cert" in err, err)
 rc, out, _ = run("render", "--internal", "--domain", "x.example.org", "--project", proj, "--public-port", "8443", "--backend-port", "5001")
 ok("refused: --internal and --domain together", rc != 0 and not out)
@@ -266,8 +293,11 @@ ok("the repository is Caddy's stable one, signed-by that keyring, and preferred 
    "signed-by=$KEYRING" in src and "dl.cloudsmith.io/public/caddy/stable/deb/debian" in src and "Pin-Priority: 900" in src)
 
 print("Keeping Caddy up to date (update, status, the administrators' bell)")
-rc, out, err = run("update")
-ok("update needs root (nothing is changed without sudo)", (rc != 0 and "sudo" in err) or os.geteuid() == 0, err)
+if AS_ROOT:
+    NOT_HERE.append("the update row (as root it would change this machine)")
+else:
+    rc, out, err = run("update")
+    ok("update needs root (nothing is changed without sudo)", rc != 0 and "sudo" in err, err)
 upd = src.split("  update)", 1)[1].split(";;", 1)[0] if "  update)" in src else ""
 ok("update: only where Looking Glass set Caddy up", 'grep -qF "$MARK" || die "Caddy is not set up by Looking Glass here' in upd)
 ok("…the repository key checked against the pinned fingerprint before anything is fetched",
@@ -291,10 +321,9 @@ ok("status: the installed and the newest version, and whether automatic updates 
    and "available: sudo deploy/caddy_front.sh update" in st_part and "automatic updates: OFF for Caddy" in st_part)
 
 sys.path.insert(0, ROOT)
-import tempfile  # noqa: E402
 
 import caddy_watch  # noqa: E402
-tmp = tempfile.mkdtemp()
+tmp = scratch("lg-caddy-watch-")
 mine, other, auto = (os.path.join(tmp, n) for n in ("Caddyfile", "Caddyfile.other", "52looking-glass-caddy"))
 open(mine, "w").write(caddy_watch.MARK + ": changes here are replaced\n{\n}\n")
 open(other, "w").write("example.org {\n}\n")
@@ -368,4 +397,7 @@ if not inst:
     print("  (the installer is not in this tree: its checks counted as failed)")
 
 print(f"\n{checks - len(fails)} of {checks} Caddy front checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE) + "; run it as a normal account")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

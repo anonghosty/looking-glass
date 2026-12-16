@@ -218,7 +218,9 @@ def _view_key(name, day, demo, *selection):
     sees = bool(demo) and privacy.viewer_sees_free_text()
     beacons = (not demo) and bool(_A.beacon_stats.ready(day))
     return (name, _resp_day_key(day), bool(demo), sees, beacons, _A.settings.version, _A.asn_registry.mtime,
-            getattr(_A.registry, "version", None)) + tuple(selection)
+            getattr(_A.registry, "version", None)) + tuple(selection) + (
+        # a Beacon-filtered selection is kept apart until the day is labelled, for masked viewers too (key[4] is not)
+        _A.beacon_stats.names_beacon("".join(map(str, selection))) and bool(_A.beacon_stats.ready(day)),)
 
 
 @_R.route("/api/insight/drill")

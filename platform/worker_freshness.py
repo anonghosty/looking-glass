@@ -6,7 +6,8 @@
 The web service checks its sandbox at its own start (sandbox_selfcheck.py, kind "web"). The workers check theirs at
 THEIR next start, which their timer or path unit decides: the unusual-activity worker (looking-glass-unusual.timer),
 the organisational patterns worker (looking-glass-hostpat.timer), the connectors worker
-(looking-glass-connectors.timer) and the update helper (looking-glass-update.path). So after a restart each worker is
+(looking-glass-connectors.timer), the daily backup (looking-glass-backup.timer) and the update helper
+(looking-glass-update.path). So after a restart each worker is
 "pending until its next run", with a deadline:
     an interval timer: deadline = since + its interval (OnUnitActiveSec= of the rendered unit in /etc/systemd/system)
                                   + MARGIN
@@ -44,7 +45,8 @@ import sandbox_selfcheck  # noqa: E402
 MARGIN_S = 600
 UNIT_DIR = "/etc/systemd/system"
 WORKERS = (("unusual", "looking-glass-unusual.timer"), ("hostpat", "looking-glass-hostpat.timer"),
-           ("connectors", "looking-glass-connectors.timer"), ("update", "looking-glass-update.path"))
+           ("connectors", "looking-glass-connectors.timer"), ("update", "looking-glass-update.path"),
+           ("backup", "looking-glass-backup.timer"))           # daily (OnCalendar), set BK
 # not_installed(): the workers every installation needs, each with the unit it is started by and the one command
 NEEDED = (("unusual", "looking-glass-unusual.timer", "deploy/unusual_timer.sh"),
           ("hostpat", "looking-glass-hostpat.timer", "deploy/hostpat_timer.sh"),

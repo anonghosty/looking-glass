@@ -44,6 +44,17 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:3000]}]" if info != "" and not cond else ""), flush=True)
 
 
+# the release's layout FIRST, before anything is walked or read (Ponytail batch 6 M5, 2026-12-15): run from a tree that
+# is not a release (the maintainer's tests/ folder, where ROOT is the home folder), the walk below would read every
+# text file there and print its hits with paths. Nothing is read: the check stops here, a failure.
+if not (os.path.isdir(os.path.join(ROOT, "platform")) and os.path.isdir(os.path.join(ROOT, "database"))):
+    print(f"== not a release: {ROOT} has no platform/ and database/; nothing was read")
+    ok("the release is there (platform/ and database/)", False, ROOT)
+    print(f"\n0 of {checks} example-value checks passed; FAILED: {fails} (give the release folder as the argument)")
+    sys.stdout.flush()
+    sys.exit(1)
+
+
 SALT = "lg-no-real-examples:"
 # deployment, machine and organisation names that must never be in a shipped file (salted SHA-256, first 24 hex);
 # a word, two words with a space, or a domain suffix (the last labels of a dotted name) is looked up here
@@ -188,6 +199,29 @@ def hyphen_hits(text, deny):
     return out
 
 
+def deny_words(text, deny):
+    """[(offset, hash)]: each word, pair of words, domain suffix, or part of a joined word that is on the deny-list (rule
+    2), one per word. The parts: WORD takes "-", "_" and ".", so a listed name in "<name>-backup", "<name>_data" or
+    "<name>.example.org" was never hashed alone (review 2026-12-15, B24-1)."""
+    out = []
+    words = [(m.group(0).lower().rstrip("."), m.start(), m.end()) for m in WORD.finditer(text)]
+    for i, (w, s0, e0) in enumerate(words):
+        if text[e0:e0 + 1] in ("-", "_") or (s0 and text[s0 - 1] in "-_"):
+            continue                                   # part of a longer name (rule 5 looks at hyphenated ones)
+        cands = [w]
+        if "." in w:
+            labels = w.split(".")
+            cands += [".".join(labels[k:]) for k in range(1, len(labels) - 1)]
+        cands += [p for p in re.split(r"[-_.]", w) if p and p != w]
+        if i + 1 < len(words) and text[e0:words[i + 1][1]] == " ":
+            cands.append(f"{w} {words[i + 1][0]}")
+        for c in cands:
+            if h(c) in deny:
+                out.append((s0, h(c)))
+                break
+    return out
+
+
 def former_count(text):
     """How often the former name stands in the text, in any case, apart from the former environment setting (rule 6)."""
     low, n, at = text.lower(), 0, 0
@@ -226,14 +260,15 @@ def listed(part):
 
 def shipped_files():
     for part in PARTS:
-        # every file of the part except an installation's own (data/, backups/, .env), and of data/ only what the
-        # release lists (its .release_files)
+        # every file of the part except an installation's own (data/, backups/, logs/, .venvs/ the installed libraries,
+        # .env), and of data/ only what the release lists (its .release_files)
         yield from (n for n in (listed(part) or []) if n.startswith(f"{part}/data/"))
         for dp, dn, fn in os.walk(os.path.join(ROOT, part)):
             rel_dir = os.path.relpath(dp, ROOT).replace(os.sep, "/")
             # database/shared/: the pipeline's run-time folder an installation makes (shared_files.py copies
             # worker_settings.py there), never shipped code; nothing else is left out
-            dn[:] = sorted(d for d in dn if d not in SKIP_DIRS and not (rel_dir == part and d in ("data", "backups"))
+            own = ("data", "backups", "logs", ".venvs")
+            dn[:] = sorted(d for d in dn if d not in SKIP_DIRS and not (rel_dir == part and d in own)
                            and not (rel_dir == "database" and d == "shared"))
             for f in sorted(fn):
                 if not (rel_dir == part and f.startswith(".env") and f != ".env.example"):
@@ -296,21 +331,8 @@ for rel in shipped_files():
             used_allowed.add(key)
             continue
         addr_hits.append(f"{rel}: {key}")
-    words = [(m.group(0).lower().rstrip("."), m.start(), m.end()) for m in WORD.finditer(text)]
-    for i, (w, s0, e0) in enumerate(words):
-        if text[e0:e0 + 1] in ("-", "_") or (s0 and text[s0 - 1] in "-_"):
-            continue                                   # part of a longer name (rule 5 looks at hyphenated ones)
-        cands = [w]
-        if "." in w:
-            labels = w.split(".")
-            cands += [".".join(labels[k:]) for k in range(1, len(labels) - 1)]
-        if i + 1 < len(words) and text[e0:words[i + 1][1]] == " ":
-            cands.append(f"{w} {words[i + 1][0]}")
-        for c in cands:
-            if h(c) in DENY:
-                line = text.count("\n", 0, s0) + 1
-                name_hits.append(f"{rel}:{line}: a name on the deny-list ({h(c)[:8]})")
-                break
+    for s0, hh in deny_words(text, DENY):
+        name_hits.append(f"{rel}:{text.count(chr(10), 0, s0) + 1}: a name on the deny-list ({hh[:8]})")
     for at, hh in hyphen_hits(text, DENY):
         hyph_hits.append(f"{rel}:{text.count(chr(10), 0, at) + 1}: a hyphenated name on the deny-list ({hh[:8]}) "
                          "not followed by '-'")
@@ -350,6 +372,12 @@ ok("…every exemption still covers a file", all(pre in used_exempt for pre, _ i
 probe = [v4_value(".".join(["041", "066", "001", "002"])), ipaddress.IPv6Address("::ffff:" + ".".join(["41", "66", "1", "2"]))]
 ok("…the scanner reads leading zeros and IPv4-mapped IPv6 as the public address they are", all(public(a) for a in probe), probe)
 ok("…documentation addresses are never counted", not any(public(ipaddress.ip_address(a)) for a in ("192.0.2.1", "198.51.100.7", "203.0.113.9", "2001:db8::5")))
+word_deny = {h("examplecorp")}                  # a made-up listed name
+ok("…rule 2 on a made-up name: alone, in a pair, and as a part of a joined word ('-', '_', '.') is a hit; another word is not",
+   all(len(deny_words(t, word_deny)) == 1 for t in ("examplecorp", "at examplecorp today", "examplecorp-backup",
+                                                     "/srv/examplecorp_data", "examplecorp.example.org", "mail.examplecorp.org"))
+   and not deny_words("examplecorporate example corp", word_deny),
+   [(t, deny_words(t, word_deny)) for t in ("examplecorp-backup", "/srv/examplecorp_data", "examplecorp.example.org")])
 probe_deny = {h("ab-cd")}
 ok("…rule 5 on a made-up name: a prefix passes, the name alone or before '.', '_' or a space is a hit",
    not hyphen_hits("ab-cd-1 x-ab-cd-y 'ab-cd-'", probe_deny)

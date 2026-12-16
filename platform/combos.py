@@ -1220,7 +1220,7 @@ def install(app, ctx):
                                "listed under Across reports with their devices by IP address")
                      .replace("For a cross-report code,", "For a pattern across reports,")
                      .replace("both CSV files are limited to its devices and records", "the devices CSV is limited to its devices"))
-                t = re.sub(r"\b(?:LG-(?:[ACX]|O|XO)-[0-9A-F]{8}|(?:LG-AB-|A-)[0-9A-F]{10})\s*", "", t)     # pattern codes too
+                t = re.sub(r"\b(?:LG-(?:[ABCX]|O|XO)-[0-9A-F]{8}|(?:LG-AB-|LG-KP-|A-)[0-9A-F]{10})\s*", "", t)     # pattern codes too
                 return re.sub(r"\s{2,}", " ", t).strip()
             pts = [no_codes(p_) for p_ in pts]
         enr = job.get("enrich")
@@ -1712,8 +1712,14 @@ def install(app, ctx):
                 if _verify:
                     job["verify"] = True        # read-only: no earlier review applied, nothing sent (combo_review.py)
         def in_app():
-            with app.app_context():           # the explanation look-ups and the PDF builder run as in a request
-                run(job, entry, days, scope)
+            try:
+                with app.app_context():       # the explanation look-ups and the PDF builder run as in a request
+                    run(job, entry, days, scope)
+            except Exception as exc:          # noqa: BLE001  (a setup step before run's own try: never left "running")
+                if ctx.get("logger"):
+                    ctx["logger"].exception("combination search failed")
+                job["state"], job["error"] = "failed", "The search failed; the service log has the details."
+                job["log"].append(f"Failed: {type(exc).__name__}")
         threading.Thread(target=in_app, daemon=True, name=f"combo-{jid}").start()
         return jsonify(id=jid, entry=public_entry(entry), within=within or None)
 

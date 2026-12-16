@@ -424,7 +424,8 @@
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Failed (HTTP ${r.status})`; return; }
         draw(out, d.enrich, pat || undefined, pat); s.enrich = d.enrich;
-        out.dispatchEvent(new Event("change", { bubbles: true }));       // the organisations' "what they carry" again go.textContent = "Analysis added: refresh it";
+        out.dispatchEvent(new Event("change", { bubbles: true }));       // the organisations' "what they carry" again
+        go.textContent = "Analysis added: refresh it";
         msg.textContent = "Added to the report: download it below.";
         document.dispatchEvent(new CustomEvent("lg:enriched"));      // combos.js: the figures' "also in other reports"
       } catch { msg.textContent = "The connection was interrupted. Try again."; }

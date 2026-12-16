@@ -5,7 +5,7 @@
 page (config_page.py: data/config.json) refuses them and a data/config.json that names them applies nothing; the
 pipeline's settings that Settings -> Workers may change (worker_settings.FIELDS) and the settings the pipeline passes
 to the web app (web_settings.KEYS) do not hold them; and no page, script or template of the platform names
-MONGO_ALLOW_PLAINTEXT. In a scratch folder; .env and data/ of the installation are not touched.
+MONGO_ALLOW_PLAINTEXT but backup_db.py, which reads it from the .env file only. In a scratch folder; .env and data/ of the installation are not touched.
 Run: .venv/bin/python tests/check_mongo_plaintext_env_only.py"""
 import glob
 import json
@@ -57,15 +57,27 @@ try:
        not set(web_settings.KEYS) & set(KEYS), sorted(set(web_settings.KEYS) & set(KEYS)))
 except ImportError as e:
     ok("the pipeline's settings modules are there to check", False, str(e))
+# backup_db.py (manage/backup.sh --with-db, never the web) names it in KEYS and reads it only from the .env FILE
+# (read_env), to give mongodump the same TLS settings; it is allowed only while it reads no other source
+ENV_FILE_ONLY = {"backup_db.py": "manage/backup.sh's mongodump settings, read from the .env file by read_env"}
+OTHER_SOURCES = ("environ", "getenv", "request", "config_page", "config.json", "worker_settings", "web_settings")
 named = []
 for pat in ("*.py", "templates/*.html", "static/js/*.js"):
     for p in glob.glob(os.path.join(HERE, pat)):
-        if os.path.basename(p) == "db_connect.py":
+        if os.path.basename(p) == "db_connect.py" or os.path.basename(p) in ENV_FILE_ONLY:
             continue
         if "MONGO_ALLOW_PLAINTEXT" in open(p, encoding="utf-8", errors="replace").read():
             named.append(os.path.relpath(p, HERE))
 ok("no page, script, template or web module of the platform names MONGO_ALLOW_PLAINTEXT (db_connect.py reads it "
    "from the environment that .env sets)", not named, named)
+for name, why in ENV_FILE_ONLY.items():
+    p = os.path.join(HERE, name)
+    if not os.path.isfile(p):
+        continue
+    src = open(p, encoding="utf-8", errors="replace").read()
+    other = [w for w in OTHER_SOURCES if w in src]
+    ok(f"{name} reads MONGO_ALLOW_PLAINTEXT from the .env file only ({why}): no other source named",
+       'open(os.path.join(project, ".env")' in src and not other, other or "no .env file read")
 
 print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

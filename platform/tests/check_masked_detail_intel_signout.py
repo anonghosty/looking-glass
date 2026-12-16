@@ -15,7 +15,6 @@ made-up records in memory (tests/madeup_days.py; no database, the accounts' file
    (auth-card.js, the held copy with LG_HELD_DIR) removes every pinned item (tm.pins, tm.pins:<account>) from the
    browser's storage and nothing else (run in Node with a stand-in storage).
 Run: .venv/bin/python tests/check_masked_detail_intel_signout.py"""
-import glob
 import json
 import os
 import re
@@ -34,7 +33,7 @@ os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
 
-checks, fails = 0, []
+checks, fails, maint = 0, [], []
 
 
 def ok(label, cond, info=""):
@@ -214,14 +213,17 @@ try:
     held = os.environ.get("LG_HELD_DIR", "")
     js = os.path.join(held, "auth-card.js.new") if held and os.path.exists(os.path.join(held, "auth-card.js.new")) else \
         os.path.join(HERE, "static", "js", "auth-card.js")
-    # as the other page checks find it (tests/page_harness.py): LG_NODE, then PATH, then the project's own copy
-    node = os.environ.get("LG_NODE") or shutil.which("node") or next(iter(sorted(glob.glob(os.path.expanduser("~/lg-node/*/bin/node")))), None)
+    # the one rule of the page checks (tests/page_harness.py): Node found as they find it; without it a failure in
+    # LG_SUITE=all and under LG_NO_SKIP=1, one plain line on an installation, and the part named on the last line
+    # (never a silent pass)
+    import page_harness as PH  # noqa: E402
+    node = PH.NODE
     if not node:
-        # a maintainer's part (tests/page_harness.py): fails in LG_SUITE=all, one plain line on an installation
-        if os.environ.get("LG_SUITE") == "all":
-            ok("Node is available for the page check (LG_NODE)", False)
+        if os.environ.get("LG_NO_SKIP") == "1" and not PH.MAINTAINER:   # LG_SUITE=all fails in PH.no_node itself
+            ok("Node is available for the page check (LG_NODE; LG_NO_SKIP=1)", False, "no node")
         else:
-            print("  (its page-script part runs under Node: a maintainer's check, run by LG_SUITE=all; not part of an installation's checks)")
+            PH.no_node(ok, "Node is available for the page check (LG_NODE)")
+        maint.append("the sign-in page script's part (Node)")
     else:
         runner = r"""
 const fs = require("fs"), vm = require("vm");
@@ -260,5 +262,6 @@ finally:
     sessions.s.update(saved["s"])
     shutil.rmtree(tmp, ignore_errors=True)
 
-print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {'; '.join(fails)}" if fails else ""))
+print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {'; '.join(fails)}" if fails else "")
+      + (f"; the maintainer's part (LG_SUITE=all): {'; '.join(maint)}" if maint else ""))
 sys.exit(1 if fails else 0)

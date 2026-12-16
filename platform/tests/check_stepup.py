@@ -71,7 +71,8 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:600]}]" if info != "" and not cond else ""), flush=True)
 
 
-tmp = tempfile.mkdtemp(prefix="lg-stepup-")
+# the check's scratch folders lie inside the platform copy's own folder: removed with it when this process ends
+tmp = tempfile.mkdtemp(prefix="lg-stepup-", dir=os.path.dirname(PLAT))
 # the pages that ship next: the held templates (<name>.html.new in LG_HELD_DIR) over the installed ones
 HELD = os.environ.get("LG_HELD_DIR", "")
 if HELD and os.path.isdir(HELD):
@@ -99,12 +100,14 @@ ST = A.FEATURES["stepup"]
 store = ST["store"]
 store.path = os.path.join(tmp, "passkeys.json")
 # made-up accounts, lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once per run
-ADMIN, ANALYST, EXT, OTHER = ("lg-test-" + str(secrets.randbelow(10**9)) for _ in range(4))
-assert len({ADMIN, ANALYST, EXT, OTHER}) == 4
+# ADMIN2: a second made-up administrator, for "a grant is never usable from another person's session" (Ponytail
+# batch 6 M6: an analyst's session was refused by the permission check whatever the grant did)
+ADMIN, ANALYST, EXT, OTHER, ADMIN2 = ("lg-test-" + str(secrets.randbelow(10**9)) for _ in range(5))
+assert len({ADMIN, ANALYST, EXT, OTHER, ADMIN2}) == 5
 PW = "Steady-Harbour-Lantern-63!"
 H = generate_password_hash(PW)
-SECRET = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in (ADMIN, ANALYST, EXT, OTHER)}
-ROLE = {ADMIN: "admin", ANALYST: "analyst", EXT: "external", OTHER: "analyst"}
+SECRET = {n: base64.b32encode(os.urandom(20)).decode().rstrip("=") for n in (ADMIN, ANALYST, EXT, OTHER, ADMIN2)}
+ROLE = {ADMIN: "admin", ANALYST: "analyst", EXT: "external", OTHER: "analyst", ADMIN2: "admin"}
 with open(os.path.join(tmp, "users.json"), "w") as fh:
     json.dump({"users": {n: {"hash": H, "role": ROLE[n], "status": "active", "totp": SECRET[n], "changed": 0, "created": 1,
                              "pw_set_at": int(time.time()), "profile": {"full_name": n}} for n in SECRET}}, fh)
@@ -184,6 +187,39 @@ with A.app.test_request_context("/api/svc/stats"):
 every = {k for _, _, _, k, e in stepup.RULES if e}
 ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass",
    every == {"accounts", "connector", "passkeys", "password", "signin", "update"}, every)
+# a query string never turns an every-time action into a window action (review 2026-12-15, B15-1: POST ...?all=1 was
+# taken by the complete-list rule above the every-time rules): every every-time rule, on every real route it covers,
+# with all=1, reveal=1 and as=pdf added, still gives its own kind, every time
+walked = 0
+for methods, rx, test, kind, every_t in stepup._RULES:
+    if not every_t:
+        continue
+    hit = sorted({sample(rule) for m, rule in routes if m in methods and rx.match(sample(rule))})
+    ok(f"every-time rule {rx.pattern}: real routes to walk", bool(hit), rx.pattern)
+    for p in hit:
+        for m in sorted(methods):
+            for qs in ("", "?all=1", "?reveal=1", "?as=pdf", "?all=1&reveal=1&as=pdf"):
+                body = {"kind": "update"} if kind == "update" else {}
+                with A.app.test_request_context(p + qs, method=m, json=body):
+                    got = stepup.rule_for(m, p)
+                walked += 1
+                if got != (kind, True):
+                    ok(f"{m} {p}{qs} stays every time ({kind})", False, got)
+ok(f"…{walked} requests walked, each still every time with its own kind", walked > 0 and not any("stays every time" in f for f in fails), walked)
+with A.app.test_request_context("/api/svc/events?all=1", method="POST", json={}):
+    ok("all=1 on a POST is not the complete-list rule (only GET routes read it)", stepup.rule_for("POST", "/api/svc/events") is None,
+       stepup.rule_for("POST", "/api/svc/events"))
+# HEAD: Flask answers it with the GET view (its audit entries and side effects too), so it follows the GET rules
+with A.app.test_request_context("/api/svc/hosts.csv", method="HEAD"):
+    ok("HEAD on a complete-list download is asked like GET", stepup.rule_for("HEAD", "/api/svc/hosts.csv") == ("export", False),
+       stepup.rule_for("HEAD", "/api/svc/hosts.csv"))
+with A.app.test_request_context("/api/svc/drill?all=1", method="HEAD"):
+    ok("HEAD on a ?all=1 list is asked like GET", stepup.rule_for("HEAD", "/api/svc/drill") == ("export", False),
+       stepup.rule_for("HEAD", "/api/svc/drill"))
+for p in ("/api/admin/roles", "/api/admin/users/x", "/api/connectors/x/tlp"):
+    with A.app.test_request_context(p, method="HEAD"):
+        ok(f"HEAD on the every-time POST path {p} changes nothing (no rule, as GET)",
+           stepup.rule_for("HEAD", p) == stepup.rule_for("GET", p), (stepup.rule_for("HEAD", p), stepup.rule_for("GET", p)))
 
 # ---------------- 2. internal installation: authenticator codes
 print("== internal installation (ACCESS_MODE=local): authenticator codes")
@@ -195,8 +231,14 @@ ok("…in plain words, naming the action", "download a complete or unmasked list
 ok("…and audited", any(e == "stepup_asked" for e, _ in AUDIT))
 r = call(an, "", "POST", "/api/stepup/code", {"code": code(ANALYST)})
 ok("a code without the form token: refused", r.status_code == 403, r.status_code)
-r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": "000000"})
-ok("a wrong code: refused and audited", r.status_code == 401 and any(e == "stepup_failed" for e, _ in AUDIT), r.status_code)
+# a code that is surely wrong (none of the steps around now, nor the next: a fixed "000000" is right about once in a
+# million runs), and this refusal's own audit entry (not one from earlier in the run)
+near = {auth.totp_at(SECRET[ANALYST], s) for s in range(int(time.time() // 30) - 2, int(time.time() // 30) + 3)}
+wrong = next(w for w in ("000000", "111111", "222222", "333333", "444444", "555555") if w not in near)
+n_failed = sum(1 for e, _ in AUDIT if e == "stepup_failed")
+r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": wrong})
+ok("a wrong code: refused and audited", r.status_code == 401 and sum(1 for e, _ in AUDIT if e == "stepup_failed") == n_failed + 1,
+   r.status_code)
 good = code(ANALYST)
 r = call(an, an_csrf, "POST", "/api/stepup/code", {"code": good, "method": "GET", "path": "/api/svc/hosts.csv"})
 ok("the right code: accepted (10 minutes)", r.status_code == 200 and (r.get_json() or {}).get("window") == stepup.WINDOW, r.get_json())
@@ -228,8 +270,49 @@ ok("…the 10-minute window does not cover an every-time action", asked(r)[0], r
 g2 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
 r = call(ad, ad_csrf, "POST", "/api/admin/invites", {}, {"X-LG-Stepup": g2.get("grant", "")})
 ok("a grant for one path does not open another", asked(r)[0], r.status_code)
-r = call(an, an_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g2.get("grant", "")})
-ok("…nor another person's session", asked(r)[0] or r.status_code == 403, r.status_code)
+# another person's session: a second administrator (who may change roles, so only the grant decides), with a FRESH
+# grant (g2 was used up by the request above: a grant is taken whether it fits or not)
+ad2, ad2_csrf, _ad2_key = client(ADMIN2)
+call(ad, ad_csrf, "POST", "/api/admin/roles", {})
+g2b = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
+r = call(ad2, ad2_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g2b.get("grant", "")})
+ok("…nor another person's session (a second administrator, a fresh grant: asked)", bool(g2b.get("grant")) and asked(r)[0],
+   (bool(g2b.get("grant")), r.status_code, r.get_json(silent=True)))
+with sessions.lock:
+    sessions.s[ad_key]["stepup_at"] = time.time()          # an open 10-minute window
+for qs in ("?all=1", "?reveal=1", "?as=pdf"):
+    r = call(ad, ad_csrf, "POST", "/api/admin/roles" + qs, {})
+    a, j = asked(r)
+    ok(f"changing roles with {qs} added, inside an open window: still asked, every time",
+       a and j.get("every_time") is True and j.get("kind") == "accounts", (r.status_code, j))
+# Settings -> Update: asked every time, confirmed, then sent again with the grant (review 2026-12-15: the grant was made
+# from the rules read again during the check's own request, whose body is the check's, so Update's rule, which tests
+# the body, never matched there: no grant, and the update was asked again for ever). A tag that is not a release's:
+# the route refuses it with its own words (400), so nothing is ever installed here.
+UPD = {"kind": "update", "tag": "not-a-release"}
+r = call(ad, ad_csrf, "POST", "/api/admin/update", UPD)
+a, j = asked(r)
+ok("updating Looking Glass: asked, every time", a and j.get("every_time") is True and j.get("kind") == "update", (r.status_code, j))
+g3 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/update"}).get_json() or {}
+ok("…the check gives a one-time grant for the update", bool(g3.get("grant")), g3)
+r = call(ad, ad_csrf, "POST", "/api/admin/update", UPD, {"X-LG-Stepup": g3.get("grant", "")})
+ok("…the update sent again with the grant passes the check (the route answers it: no release by that name)",
+   not asked(r)[0] and r.status_code == 400 and "Check for an update first" in ((r.get_json(silent=True) or {}).get("error") or ""),
+   (r.status_code, r.get_json(silent=True)))
+r = call(ad, ad_csrf, "POST", "/api/admin/update", dict(UPD, tag="another"), {"X-LG-Stepup": g3.get("grant", "")})
+ok("…the grant used once is not used again", asked(r)[0], r.status_code)
+# that request (tag "another") was asked just now: a grant for it does not let the first body through
+g5 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/update"}).get_json() or {}
+r = call(ad, ad_csrf, "POST", "/api/admin/update", UPD, {"X-LG-Stepup": g5.get("grant", "")})
+ok("…a grant for one update request does not let another body through", bool(g5.get("grant")) and asked(r)[0], (r.status_code, g5))
+g4 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/config"}).get_json() or {}
+ok("a check for a window action gives no grant (the window only)", g4.get("ok") and not g4.get("grant"), g4)
+g6 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/lockouts/unlock"}).get_json() or {}
+ok("a check for an every-time action that was never asked gives no grant", g6.get("ok") and not g6.get("grant"), g6)
+n_asked = sum(1 for e, _ in AUDIT if e == "stepup_asked")
+r = an.open("/api/svc/hosts.csv", method="HEAD", headers={"User-Agent": UA, "X-CSRF-Token": an_csrf})
+ok("HEAD on a complete-list download without a check: refused by the step-up like GET (asked, and audited)",
+   r.status_code == 403 and sum(1 for e, _ in AUDIT if e == "stepup_asked") == n_asked + 1, r.status_code)
 
 # ---------------- 4. public installation: passkeys
 print("== public installation (ACCESS_MODE=public): passkeys")
@@ -430,7 +513,9 @@ ok("…but still not the Findings", ex.get("/api/findings", headers={"User-Agent
 
 # ---------------- 7. the bell
 print("== the bell: sign-ins from the internet on an internal installation")
-bd = tempfile.mkdtemp(prefix="lg-stepup-bell-")
+bd = tempfile.mkdtemp(prefix="lg-stepup-bell-", dir=os.path.dirname(PLAT))
+ok("the check's scratch folders lie inside the platform copy's folder (removed with it)",
+   os.path.dirname(tmp) == os.path.dirname(bd) == os.path.dirname(PLAT), (tmp, bd))
 os.makedirs(os.path.join(bd, "data"))
 with open(os.path.join(bd, "data", "users.json"), "w") as fh:
     json.dump({"users": {ANALYST: {"last_login": {"at": time.time() - 3600, "ip": "8.8.8.8"}},

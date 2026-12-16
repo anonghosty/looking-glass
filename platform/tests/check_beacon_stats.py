@@ -7,7 +7,9 @@ and its Details list. Made-up check-ins only (tests/beacon_samples.py, addresses
 2. the map's filter logic (app.py matches/parse_filters/public): the beacon filter narrows, the label never reaches the
    browser
 3. who sees it: analysts get the options, the figure and the list; masked viewers none of them
-Part 2 and 3 need the platform (MongoDB); without it they are skipped and part 1 still runs.
+Part 2 and 3 need the platform, part 3 also MongoDB. LG_UNIT_ONLY=1 (GitHub's no-database run) asks for part 1 only and
+says so on its last line. A platform that does not start is a failure; part 3 with no day loaded ends the run with
+exit 77 (counted by the suite, never a pass).
 Run: .venv/bin/python tests/check_beacon_stats.py"""
 import json
 import os
@@ -31,6 +33,8 @@ RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up p
 ANALYST, RESEARCHER = RUN + "-analyst", RUN + "-researcher"
 
 checks, fails = 0, []
+NOT_HERE = []      # parts that cannot run here: the run then exits 77, never a pass (review 2026-12-15, B17-3)
+UNIT_ONLY = os.environ.get("LG_UNIT_ONLY") == "1"
 
 
 def ok(label, cond, info=""):
@@ -116,15 +120,17 @@ ok("...every record then has its label", all("_bc" in e for e in day.events)
    and [BS.state(e) for e in day.events] == [BS.state(e) for e in events])
 
 print("2. The map's filter logic")
-try:
-    if os.environ.get("LG_UNIT_ONLY") == "1":                # the module part only (no platform, no database)
-        raise RuntimeError("LG_UNIT_ONLY")
-    import app as A  # noqa: E402
-    from flask import g  # noqa: E402
-    from werkzeug.datastructures import MultiDict  # noqa: E402
-except Exception as e:                                       # no MongoDB here (the no-database CI run)
-    A = None
-    print(f"  skipped: the platform did not start ({type(e).__name__})")
+A = None
+if UNIT_ONLY:                                                # asked for: part 1 only (GitHub's no-database run); the
+    print("  LG_UNIT_ONLY=1: part 1 only, as asked")          # suite runs 2 and 3 (run_all_checks.sh)
+else:
+    try:
+        import app as A  # noqa: E402
+        from flask import g  # noqa: E402
+        from werkzeug.datastructures import MultiDict  # noqa: E402
+    except Exception as e:                                   # app.py imports without MongoDB (measured 2026-12-15): an
+        A = None                                             # import error is broken code, a failure, never a pass (B17-3)
+        ok("the platform starts (the filter and masked-viewer rows need it)", False, f"{type(e).__name__}: {str(e)[:160]}")
 if A is not None:
     with A.app.test_request_context("/"):
         flt = A.parse_filters(MultiDict([("beacon", la)]))
@@ -159,7 +165,8 @@ if A is not None:
     ok("masked viewers do not", "beacon" not in fm)
     src = (fa.get("source") or [{}])[0].get("value")
     if not src:
-        print("  no day loaded: the figure checks are skipped")
+        NOT_HERE.append(                                     # said once, at the end, with exit 77
+"3's figure and Details rows (no day loaded in the database)")
     else:
         _, ia = call(f"/api/insight?kind=source&value={src}", False)
         _, im = call(f"/api/insight?kind=source&value={src}", True)
@@ -173,5 +180,9 @@ if A is not None:
            or da.get("total", 0) > len(da.get("rows", [])))
         ok("masked viewers get an empty list", dm.get("rows") == [] and dm.get("total") == 0, dm.get("total"))
 
-print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
+print(f"\n{checks - len(fails)}/{checks} passed" + (" (part 1 only: LG_UNIT_ONLY=1)" if UNIT_ONLY else "")
+      + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

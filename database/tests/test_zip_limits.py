@@ -149,6 +149,20 @@ class ZipLimits(unittest.TestCase):
         d = zl.Limits.from_env({}.get)
         self.assertEqual((d.max_unpacked, d.max_ratio, d.max_files, d.keep_free), (2048 * MB, 200.0, 100, 1024 * MB))
 
+    def test_quarantine_never_replaces_an_earlier_one(self):
+        """Three refusals of the same name in one second: three zips and three notes kept (review 2026-12-15: the
+        third went over the second)."""
+        with mock.patch.object(zl.time, "time", return_value=1765000000):
+            for i in range(3):
+                z = self.att / "same.zip"
+                z.write_bytes(b"zip %d" % i)
+                zl.quarantine(z, self.base, f"reason {i}")
+        q = self.base / "quarantine"
+        zips = sorted(p for p in q.iterdir() if p.suffix == ".zip")
+        self.assertEqual(sorted(p.read_bytes() for p in zips), [b"zip 0", b"zip 1", b"zip 2"])
+        notes = sorted(p.read_text().split("refused: ")[1].split("\n")[0] for p in q.glob("*.reason.txt"))
+        self.assertEqual(notes, ["reason 0", "reason 1", "reason 2"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -20,7 +20,8 @@
   const fmt = (n) => Math.round(n || 0).toLocaleString("en-US");
   const titleCase = (s) => (s || "").toLowerCase().replace(/(^|[\s-])\w/g, (c) => c.toUpperCase());
   // "UK" is how some reports write the United Kingdom; its flag file is "gb" (r90: the UK flag never loaded)
-  const flagUrl = (cc) => (cc && /^[a-z]{2}$/i.test(cc) && cc !== "EU" ? `/static/img/flags/${cc.toLowerCase() === "uk" ? "gb" : cc.toLowerCase()}.png` : "");
+  const flagV = ((document.querySelector('script[src*="/static/js/"]')?.src || "").match(/\?v=[^&#]*/) || [""])[0];   // the same ?v= (static_cache.py)
+  const flagUrl = (cc) => (cc && /^[a-z]{2}$/i.test(cc) && cc !== "EU" ? `/static/img/flags/${cc.toLowerCase() === "uk" ? "gb" : cc.toLowerCase()}.png${flagV}` : "");
   const flagImg = (cc) => { const i = el("img", "flag"); i.alt = ""; const u = flagUrl(cc); if (u) { i.src = u; i.loading = "lazy"; } else i.style.visibility = "hidden"; return i; };
   const SEV = { critical: "#e5484d", high: "#f76b15", medium: "#ffc53d", low: "#3e8ef7", info: "#8b8d98" };
   const SEV_ORDER = ["critical", "high", "medium", "low", "info"];

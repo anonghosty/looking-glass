@@ -5,7 +5,9 @@
 For each one: rows for a day (filename prefix), whether it has a filename index, and its field names
 (from the newest documents). Then which fields are common across them.
 
-Usage: .venv/bin/python tools/analyze_services.py [YYYY-MM-DD]   (default: yesterday UTC). Read-only.
+Usage: .venv/bin/python tools/analyze_services.py [YYYY-MM-DD] [--out FILE]   (default: yesterday UTC). Read-only:
+nothing is written into the code folder; --out FILE (or --out=FILE) also writes the counts as JSON to FILE. Any
+other option (any word starting with -), --out without a name, or more than one day stops with a nonzero exit.
 """
 import json
 import os
@@ -20,7 +22,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import db_connect  # noqa: E402  (where the database is; TLS for one on another computer)
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
-day = sys.argv[1] if len(sys.argv) > 1 else (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+args, out_file = list(sys.argv[1:]), None
+while any(a.startswith("-") for a in args):           # any dash-led word is an option (-h too), never the day
+    i = next(n for n, a in enumerate(args) if a.startswith("-"))
+    if args[i] == "--out" and i + 1 < len(args) and not args[i + 1].startswith("-"):
+        out_file = args[i + 1]
+        del args[i:i + 2]
+    elif args[i].startswith("--out="):
+        out_file = args.pop(i)[len("--out="):]
+    else:
+        sys.exit(f"{args[i][:40]}: unknown option, or --out without a file name (usage: [YYYY-MM-DD] [--out FILE])")
+    if not out_file:
+        sys.exit("--out needs a file name")
+if len(args) > 1:
+    sys.exit("one day only (YYYY-MM-DD)")
+day = args[0] if args else (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
 client = MongoClient(**db_connect.kwargs(os.environ.get),
                      username=os.environ.get("MONGO_USER"), password=os.environ.get("MONGO_PASSWORD"),
                      authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"), serverSelectionTimeoutMS=8000)
@@ -61,5 +77,6 @@ print(f"\nField frequency across {len(cand)} collections (fields in at least 20%
 for f, k in field_cols.most_common():
     if k >= 0.2 * len(cand):
         print(f"  {f:28s} {k:3d}  ({k / len(cand):.0%})  e.g. {examples.get(f, '')!r}")
-json.dump({"day": day, "collections": [r[0] for r in cand], "fields": dict(field_cols)},
-          open(os.path.join(os.path.dirname(__file__), "services_fields.json"), "w"), indent=1)
+if out_file:
+    with open(out_file, "w", encoding="utf-8") as fh:
+        json.dump({"day": day, "collections": [r[0] for r in cand], "fields": dict(field_cols)}, fh, indent=1)

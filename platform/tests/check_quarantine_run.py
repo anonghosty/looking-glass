@@ -72,6 +72,70 @@ try:
     pyc = [os.path.join(d, n) for d, _, ns in os.walk(plat) for n in ns if n.endswith(".pyc") and "backups" not in d]
     ok("a run leaves no compiled Python beside the code (the tool writes no bytecode)", not pyc and r.returncode == 0,
        (pyc, r.stdout + r.stderr))
+    print("== marks the service did not write as expected (review 2026-12-15, B07-1)")
+    with open(os.path.join(plat, "shipped.py"), "w") as fh:
+        fh.write("S = 1\n")                                  # stands for a shipped file such as auth.py
+    with open(os.path.join(plat, "planted3.py"), "w") as fh:
+        fh.write("P = 3\n")
+    with open(os.path.join(plat, "odd.py"), "w") as fh:
+        fh.write("O = 1\n")
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": {"platform/shipped.py": {"kind": "unknown"}, "platform/odd.py": "x",
+                               "platform/planted3.py": {"sha256": sha(os.path.join(plat, "planted3.py")), "kind": "unknown"}}}, fh)
+    r = run()
+    ok("a mark without its fingerprint moves nothing (the file stays), and says so",
+       os.path.exists(os.path.join(plat, "shipped.py")) and "Not moved: platform/shipped.py" in r.stdout, r.stdout + r.stderr)
+    ok("…a mark that is not a record is said and skipped; the run goes on and moves the proper mark; exit 2",
+       "Not moved: platform/odd.py" in r.stdout and not os.path.exists(os.path.join(plat, "planted3.py"))
+       and r.returncode == 2, (r.returncode, r.stdout + r.stderr))
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": ["platform/shipped.py"]}, fh)
+    r = run()
+    ok("a state whose marks are not a mapping: nothing moved, said, exit 2",
+       os.path.exists(os.path.join(plat, "shipped.py")) and r.returncode == 2 and "nothing was moved" in r.stdout,
+       (r.returncode, r.stdout + r.stderr))
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump([], fh)
+    r = run()
+    ok("a state that is not a record at all: nothing moved, said, exit 2 (no traceback)",
+       os.path.exists(os.path.join(plat, "shipped.py")) and r.returncode == 2 and "nothing was moved" in r.stdout
+       and "Traceback" not in r.stderr, (r.returncode, r.stdout + r.stderr))
+    print("== a file with two names marked Not ours (review 2026-12-15, set L reread)")
+    with open(os.path.join(plat, "twin.py"), "w") as fh:
+        fh.write("T = 1\n")
+    os.link(os.path.join(plat, "twin.py"), os.path.join(tmp, "twin_other_name.py"))
+    with open(os.path.join(plat, "plainlink.py"), "w") as fh:
+        fh.write("Q = 1\n")                                 # was a link when marked, a plain file now
+    lmark = hashlib.sha256(b"hardlink\0twin_other_name.py").hexdigest()
+    os.makedirs(os.path.join(plat, "adir"))                   # a link mark on what is now a real folder
+    os.mkfifo(os.path.join(plat, "afifo"))                    # a special entry (a named pipe), never opened
+    os.symlink("own_new.py", os.path.join(plat, "sl_same"))   # a symbolic link still pointing where it did
+    os.symlink("planted2.py", os.path.join(plat, "sl_moved"))  # ... and one retargeted since it was marked
+    smark = hashlib.sha256(b"symlink\0" + b"own_new.py").hexdigest()
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": {"platform/twin.py": {"sha256": lmark, "kind": "link"},
+                               "platform/plainlink.py": {"sha256": lmark, "kind": "link"},
+                               "platform/adir": {"sha256": lmark, "kind": "link"},
+                               "platform/afifo": {"sha256": lmark, "kind": "link"},
+                               "platform/sl_same": {"sha256": smark, "kind": "link"},
+                               "platform/sl_moved": {"sha256": smark, "kind": "link"},
+                               "platform/gone.py": {"kind": "unknown"}}}, fh)
+    r = run("--dry-run")
+    ok("…a link mark on what is now a real folder is not moved; a special entry would be (the release's tool decides)",
+       "Not moved: platform/adir" in r.stdout and "Would move: platform/afifo" in r.stdout, r.stdout)
+    ok("…a symbolic link still pointing where it did would be moved; one pointing elsewhere since is not",
+       "Would move: platform/sl_same" in r.stdout and "Not moved: platform/sl_moved" in r.stdout, r.stdout)
+    ok("a link mark on a file that still has two names would be moved (its content is not compared)",
+       "Would move: platform/twin.py" in r.stdout, r.stdout + r.stderr)
+    ok("…a link mark on what is now a plain file is not moved, and says so",
+       "Not moved: platform/plainlink.py" in r.stdout and "Would move: platform/plainlink.py" not in r.stdout, r.stdout)
+    ok("…a bad mark for a file already gone is not a failure", "platform/gone.py" not in r.stdout, r.stdout)
+    for f in ("twin.py", "plainlink.py", "afifo", "sl_same", "sl_moved"):
+        os.remove(os.path.join(plat, f))
+    os.rmdir(os.path.join(plat, "adir"))
+    os.remove(os.path.join(tmp, "twin_other_name.py"))
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": dec}, fh)
     print("== without an ADDED list")
     os.remove(os.path.join(tmp, "live_edits", "ADDED"))
     r = run("--dry-run")

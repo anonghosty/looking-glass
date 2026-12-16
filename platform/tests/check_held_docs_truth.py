@@ -221,11 +221,16 @@ ok("TECHNICAL_REFERENCE (both copies) names the damaged-key bell titles, the log
 
 print("5. CHANGELOG.md, Unreleased")
 cl = src(os.path.join(REL, "CHANGELOG.md"))
-un = flat(cl[cl.find("## Unreleased"):cl.find("\n## ", cl.find("## Unreleased") + 5)]) if "## Unreleased" in cl else ""
+# under Unreleased, or (once the release is stamped: the stamp of 2026-12-11 renamed Unreleased to its dated headings)
+# under the current releases above "## Older releases"; never in Older releases
+if "## Unreleased" in cl:
+    un = flat(cl[cl.find("## Unreleased"):cl.find("\n## ", cl.find("## Unreleased") + 5)])
+else:
+    un = flat(cl[cl.find("\n## "):cl.find("\n## Older releases")]) if "\n## Older releases" in cl else ""
 ok("the auditor's line, and the two Fixed lines",
    "**The auditor sees what was typed at sign-ups that made no account.**" in un
    and "**Settings read from `.env` in every start mode:**" in un
-   and "**Settings → Configuration says when its values are not in use:**" in un)
+   and "**Settings → Configuration says when its values are not in use**" in un, un[:200])
 
 print(f"\n{checks - len(fails)} of {checks} held-docs checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

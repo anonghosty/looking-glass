@@ -29,6 +29,20 @@ elif [ -f data/backup_public_key ] && [ ! -e backup_public_key ] && [ ! -L backu
 elif [ -f data/backup_public_key ]; then
   echo "NOTE: data/backup_public_key is no longer read (the key is $project/backup_public_key); remove it once you have checked."
 fi
+# data/ holds the installation's own records: 700 (a release file unpacked over the folder may have opened it). Only
+# as the folder's user, never as root, never through a link; said when changed
+if [ -L data ]; then
+  echo "WARNING: data is a symbolic link: its mode is left alone (it should be a folder of $(stat -c %U .))."
+elif [ -d data ] && [ "$(stat -c %a data)" != 700 ]; then
+  dm="$(stat -c %a data)"
+  if [ "$(id -u)" = 0 ]; then
+    echo "NOTE: data/ is $dm, not 700: not changed as root. As $(stat -c %U .): chmod 700 $project/data"
+  elif [ -O data ]; then
+    chmod 700 data && echo "data/ was $dm: set to 700 (only $(id -un) reads the installation's records)."
+  else
+    echo "WARNING: data/ is $dm and belongs to $(stat -c %U data), not $(id -un): not changed."
+  fi
+fi
 # copies of .env an earlier release or tool left beside .env (.env.before-*: the database administrator account can be
 # in them) move once into env_backups/ (700, files 600), which the web service's unit hides from it; never deleted
 python3 deploy/env_backups.py --record "$project/data/env_backups_moved.json" "$project" "$(dirname "$project")/database" "$(dirname "$project")/shadowserver" \
@@ -55,20 +69,28 @@ stale() {  # FOLDER PART
     || echo "WARNING: old code files in $1 were not checked (see above); the libraries are updated."
 }
 stale "$project" platform
-if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
-  stale "$db" database
-  # the run lock is one file now, shared/.pipeline.lock (run.sh, the pipeline, the platform): the old database/.pipeline.lock
-  # is removed once, only while no run holds it (taken here first, never waited for); a run holding it keeps it until the
-  # next update. A link in its place is left and said.
-  if [ -L "$db/.pipeline.lock" ]; then
-    echo "NOTE: $db/.pipeline.lock is a symbolic link: left where it is (remove it by hand)."
-  elif [ -f "$db/.pipeline.lock" ]; then
-    if flock -n "$db/.pipeline.lock" rm -f "$db/.pipeline.lock"; then
-      echo "The pipeline's old run lock ($db/.pipeline.lock) was removed: the lock is $db/shared/.pipeline.lock now."
+# the run lock is one file now, shared/.pipeline.lock (run.sh, the pipeline, the platform): the old top-level
+# <pipeline>/.pipeline.lock is removed once, only while no run holds it (taken here first, never waited for); a run
+# holding it keeps it until the next update. A link in its place is left and said. Only a pipeline with shared/ (a real
+# folder, not a link) has moved its lock there; for one without, the top-level file is still its lock and stays.
+has_shared() { [ -d "$1/shared" ] && [ ! -L "$1/shared" ]; }  # PIPELINE_FOLDER
+old_lock() {  # PIPELINE_FOLDER
+  if [ -L "$1/.pipeline.lock" ]; then
+    echo "NOTE: $1/.pipeline.lock is a symbolic link: left where it is (remove it by hand)."
+  elif [ -f "$1/.pipeline.lock" ]; then
+    if flock -n "$1/.pipeline.lock" rm -f "$1/.pipeline.lock"; then
+      echo "The pipeline's old run lock ($1/.pipeline.lock) was removed: the lock is $1/shared/.pipeline.lock now."
     else
-      echo "NOTE: a pipeline run holds the old run lock ($db/.pipeline.lock): it stays until the next update."
+      echo "NOTE: a pipeline run holds the old run lock ($1/.pipeline.lock): it stays until the next update."
     fi
   fi
+}
+# a pipeline beside it under its older folder name, ../shadowserver (pipeline_link.find_dir): its old lock too
+sv="$(dirname "$project")/shadowserver"
+if [ -f "$sv/requirements.lock" ] && [ -f "$sv/shadowserver_pipeline.py" ] && has_shared "$sv"; then old_lock "$sv"; fi
+if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
+  stale "$db" database
+  if has_shared "$db"; then old_lock "$db"; fi
   # shared/, the one folder of the pipeline the platform's services read (database/shared_files.py): filled now, so
   # the platform shows the pipeline at once; else at the pipeline's next run (until then the pages say so)
   if [ -f "$db/shared_files.py" ]; then

@@ -26,6 +26,7 @@ import verify_install as VI  # noqa: E402
 
 checks, fails = 0, []
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -165,9 +166,10 @@ try:
         ok(f"cert.pem -> {sys_cert} (root's, through a link): accepted, nothing said", rc == 0 and not lines, (rc, lines))
         clear()
     else:
-        ok("a root-owned certificate under /etc/ssl/certs to check the real owner rule with", not NO_SKIP,
-           "none found here")
+        if NO_SKIP:
+            ok("a root-owned certificate under /etc/ssl/certs to check the real owner rule with", False, "none found here")
         print("  note: no root-owned certificate under /etc/ssl/certs here; D not run")
+        NOT_HERE.append("D, a root-owned system certificate (none under /etc/ssl/certs here)")
 
     print("\nE. gate: the rule stays in one place")
     src = open(os.path.join(PLAT, "deploy", "stale_files.py"), encoding="utf-8").read()
@@ -181,4 +183,7 @@ finally:
     if "outside" in globals():
         shutil.rmtree(outside, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

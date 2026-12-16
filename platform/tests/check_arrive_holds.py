@@ -280,6 +280,23 @@ def ok(label, cond, info=""):
     return bool(cond)
 
 
+def negative_caught(r, key=None):
+    """A negative row's verdict: the changed file is caught only when the scenario answered and one of its own rows (the
+    row named by key, when given) came out false. A scenario that broke ({"error": ...}), a row it never reported, or an
+    answer with no row at all is not a catch (before, each counted as one: a negative could pass on a crash)."""
+    if key:
+        r = {key: r[key]} if key in r else {}
+    vals = [v for v in r.values() if isinstance(v, bool)]
+    return bool(vals) and not all(vals)
+
+
+def negative_verdict_ok():
+    """The verdict on made-up answers (tests/check_arrive_logo_loop.py uses it too)."""
+    return (not negative_caught({"error": "broke"}) and not negative_caught({"error": "broke"}, "L1")
+            and not negative_caught({"L2": False}, "L1") and not negative_caught({"x": "text"})
+            and negative_caught({"a": True, "b": False}) and negative_caught({"L1": False, "L2": True}, "L1"))
+
+
 MGMT = ["^/api/mgmt/comms(\\?|$)"]
 STATS = ["^/api/stats(\\?|$)"]
 ALL_API = ["^/api/"]
@@ -599,6 +616,7 @@ def driver(origin, ck, ua):
         ok("SAME no script error on any page", not errors, errors[:5])
         safely(throw_ready, b, "9")
         print("\n== negatives: a changed loader.js must make its check fail", flush=True)
+        ok("the negatives' verdict: a scenario that broke, or a row it never reported, is not a catch", negative_verdict_ok())
         negs = [
             ("holdArrival made a pass-through", [(slow3, None)],
              changed("    holdArrival(p, label) {\n", "    holdArrival(p, label) {\n      return p;\n")),
@@ -613,6 +631,10 @@ def driver(origin, ck, ua):
             ("the markup's hold ignored", [(slow_script, None)],
              changed('declared = !calm() && !!document.body?.hasAttribute("data-lg-hold-arrival")', "declared = false")),
         ]
+        try:                               # goto()/expect_navigation() time out with Playwright's own error class
+            from playwright.sync_api import TimeoutError as PwTimeout
+        except ImportError:
+            PwTimeout = TimeoutError
         for name, scen, src in negs:
             if src is None:
                 ok(f"negative: {name}: its anchor is in loader.js", False, "anchor not found")
@@ -620,11 +642,11 @@ def driver(origin, ck, ua):
             for fn, key in scen:
                 try:
                     r = fn(b, loader=src, say=False)
-                except Exception as e:     # noqa: BLE001 (a scenario that could not finish has not passed)
-                    r = {"ran to its end": False, "error": str(e)[:200]}
-                if key and key in r:
-                    r = {key: r[key]}
-                ok(f"negative: {name}: {fn.__name__} fails", not all(v for v in r.values() if isinstance(v, bool)), r)
+                except (TimeoutError, PwTimeout) as e:  # the page never reached what the scenario waits for: the change shows
+                    r = {key or "ran to its end": False, "timed out": str(e)[:200]}
+                except Exception as e:     # noqa: BLE001 (a scenario that broke shows nothing about the change)
+                    r = {"error": str(e)[:200]}
+                ok(f"negative: {name}: {fn.__name__} fails", negative_caught(r, key), r)
         b.close()
     print(f"\n{checks - len(fails)}/{checks} arrival hold checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)
     return 1 if fails else 0

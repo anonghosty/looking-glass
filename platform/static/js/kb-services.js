@@ -173,7 +173,7 @@
       const iv = all ? x.issues : x.issues.slice(0, 4);
       for (const i of iv) {
         const b = el("button", `dz-pill svc-ip ${i.exploited ? "bad" : i.cve ? "info" : i.defined ? "ok" : "warn"}`, i.name); b.type = "button";
-        b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"}${i.exploited ? " · actively exploited (CISA KEV)" : ""}${i.cvss != null ? ` · CVSS ${i.cvss}` : ""} — show it in Issues`;
+        b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"}${i.exploited ? " · actively exploited (CISA KEV)" : ""}${i.cvss != null ? ` · CVSS ${i.cvss}` : ""}: show it in Issues`;
         if (i.exploited) b.prepend(el("i", "svc-kev", "KEV"));
         b.append(el("em", "svc-n", fmt(i.hosts)));
         b.addEventListener("click", () => toIssue(i.name)); iss.append(b);
@@ -186,7 +186,7 @@
           const b = el("button", "dz-pill svc-ip svc-inf", i.name); b.type = "button";
           b.prepend(el("i", "svc-sinkdot", ""));
           b.append(el("em", "svc-n", fmt(i.hosts)));
-          b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"} of this report also call a botnet sinkhole as ${i.name} — open Intel gathered for ${i.name}`;
+          b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"} of this report also call a botnet sinkhole as ${i.name}: open Intel gathered for ${i.name}`;
           b.addEventListener("click", () => window.LGIntel?.open(i.name, "infections")); iw.append(b);
         }
         iss.append(iw);
@@ -194,7 +194,7 @@
       const hiddenN = Math.max(0, Math.min(x.issues.length, x.issues_total) - 4) + Math.max(0, infs.length - 4);
       if (hiddenN) iss.append(more(hiddenN));
       const what = el("td", "dz-def svc-def");
-      what.append(el("span", null, x.def || "—"));
+      what.append(el("span", null, x.def || "-"));
       const src = el("small", "svc-src");
       if (httpUrl(x.url)) { const a = el("a", null, "Shadowserver's page ↗"); a.href = x.url; a.target = "_blank"; a.rel = "noopener"; src.append(a); }
       if (x.page?.last_updated) src.append(document.createTextNode(` · updated ${x.page.last_updated}`));

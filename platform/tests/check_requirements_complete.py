@@ -1,3 +1,4 @@
+#!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # runs itself with the project's own Python (.venv), from wherever it is called
@@ -264,6 +265,11 @@ for rel in (os.path.join(ROOT, ".."), os.path.join(ROOT, "tools", "release_root"
         break
 else:
     ok("docs site: docs/requirements.txt and mkdocs_hooks.py found (release top or tools/release_root)", False)
+
+with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+    first = fh.readline()
+ok("this file runs itself: its first line is #!/bin/sh, so the exec line below the header finds the project's Python",
+   first == "#!/bin/sh\n", first.strip())
 
 print(f"\n{checks - len(fails)} of {checks} passed")
 if fails:

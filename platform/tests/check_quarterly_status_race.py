@@ -10,8 +10,10 @@ quarters:
 3. the rules in the code: _write_json uses a temporary file of its own per thread under _STATUS_LOCK; the swap of a
    quarter's folder, the list of quarters and the permits' sync hold the same lock.
 Run: .venv/bin/python tests/check_quarterly_status_race.py"""
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -33,7 +35,30 @@ def ok(label, cond, info=""):
 
 import quarterly as Q  # noqa: E402
 
-base = tempfile.mkdtemp(prefix="lg-q-race-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-q-race-"))
 qd = os.path.join(base, "data", "quarterly", "2099Q1")
 os.makedirs(qd)
 status = os.path.join(qd, "status.json")

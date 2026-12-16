@@ -11,9 +11,11 @@ new_acode, make_selection) checks fresh(). In-process, made-up data (documentati
 Run from the platform's folder: .venv/bin/python tests/check_combo_code_held.py
 """
 import ast
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -63,7 +65,30 @@ class Audit:
         self.events.append(event)
 
 
-base = tempfile.mkdtemp(prefix="lg-g3combo-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-g3combo-"))
 os.makedirs(os.path.join(base, "data"))
 WHO = {"perms": set(), "fresh": True}
 FRESH = {"fn": None}

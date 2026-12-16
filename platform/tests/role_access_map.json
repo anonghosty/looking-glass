@@ -1910,9 +1910,12 @@
  },
  "GET /review/<fid>/report": {
   "open_to_any_signed_in": false,
-  "opened_by": [],
+  "opened_by": [
+   "advisory"
+  ],
   "roles": [
-   "admin"
+   "admin",
+   "advisor"
   ]
  },
  "GET /security": {
@@ -3069,6 +3072,6 @@
    "external_access.PAGES",
    "external_access.SERVICES_API"
   ],
-  "sha256": "00a163a4991298a8e3b26b3180e5d0762fee557a35a1b9f7177cf880013818d6"
+  "sha256": "b77208e055410564ffdbdced3c1f66b6b644f24d8d8a645d3fd444e284156d67"
  }
 }

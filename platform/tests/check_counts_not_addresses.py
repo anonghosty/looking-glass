@@ -29,11 +29,12 @@ KEEP = [
 for s in KEEP:
     got = M.no_address(s)
     check(f"kept as written: {s[:60]}", got == s, got)
-MASK = [("seen from 192.0.2.10 today", "<address>"), ("host 3405803783 seen", "<address>"), ("0xcb007107", "<address>"),
-        ("10-0-0-1.sslip.io", "<address>"), ("192[.]0[.]2[.]1 again", "<address>"), ("2001-db8--1.sslip.io", "<address>")]
-for s, want in MASK:
+# each spelling with the part that must be gone from the answer (its own address, not only the first three's)
+MASK = [("seen from 192.0.2.10 today", "192.0.2.10"), ("host 3405803783 seen", "3405803783"), ("0xcb007107", "0xcb007107"),
+        ("10-0-0-1.sslip.io", "10-0-0-1"), ("192[.]0[.]2[.]1 again", "192[.]0[.]2[.]1"), ("2001-db8--1.sslip.io", "2001-db8--1")]
+for s, secret in MASK:
     got = M.no_address(s)
-    check(f"masked: {s}", want in got and not any(p in got for p in ("192.0.2.10", "3405803783", "0xcb007107")), got)
+    check(f"masked: {s}", "<address>" in got and secret not in got, got)
 
 print(f"\n{ok}/{ok + fail} checks passed" + (f"; FAILED: {fail}" if fail else ""))
 sys.exit(1 if fail else 0)

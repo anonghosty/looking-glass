@@ -1923,7 +1923,7 @@ def prune_sorted_backup(s: Settings, stats: Counter) -> None:
 
 
 def hold_run_lock(path) -> int | None:
-    """One run at a time, on the folder's run lock (.pipeline.lock, the one run.sh and bin/shadowserver take with flock
+    """One run at a time, on the run lock (shared/.pipeline.lock, the one run.sh and bin/shadowserver take with flock
     and the platform's job_schedule.py looks at). Returns the descriptor that holds it, or None when another run holds
     it. A run started by run.sh already holds it through the descriptor it inherited: that one is used (flock on the same
     open file is this run's own lock). Audit 2026-11-27: only run.sh took it, so the script started by itself (cron, by

@@ -49,7 +49,11 @@
     box.classList.remove("st-loading", "lg-has-logo");
     box.replaceChildren();
     const s = D.status || {};
-    box.append(el("p", "st-meta", `Installed: ${D.installed || "no release tag on this checkout"}`));
+    // patch1215: what the update helper last recorded (data/update/installed.json; the page never runs git)
+    const known = D.installed_known;
+    box.append(el("p", "st-meta", `Installed: ${known === "none" ? "not checked yet; press Check for updates"
+      : known !== "ok" ? "not known" : D.installed || (D.built_on ? `a commit after ${D.built_on} (no release tag of its own)`
+      : "no release tag on this checkout")}`));
     if (!D.release_install) {
       box.append(el("p", "st-access", "This folder was not installed from a release (for example a developer's working copy), so it is not updated from here: its maintainer updates it."));
     } else if (!D.helper) {

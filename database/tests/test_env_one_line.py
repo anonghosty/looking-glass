@@ -116,6 +116,110 @@ try:
         got = pipeline_reads(P)
         ok(f"U+{ord(sep):04X}: IMAP_VERIFY_TLS stays true (never set from inside a value)",
            got.get("IMAP_VERIFY_TLS") == "true", got)
+
+    print("6. create_pipeline_db_user writes the account where every reader finds it (Ponytail B01-1, 2026-12-15)")
+    import re, subprocess, types  # noqa: E401,E402
+    MK = ("MONGO_USER", "MONGO_PASSWORD", "MONGO_AUTH_SOURCE")
+    with open(Path(__file__).resolve().parent.parent / "deploy.sh", encoding="utf-8") as f:
+        m = re.search(r"(?ms)^env_get\(\) \{\n.*?^\}\n", f.read())
+    ENV_GET = m.group(0) if m else ""
+    ok("deploy.sh's env_get found (the third reader)", bool(ENV_GET))
+
+    def every_reader(path):
+        """{reader: {key: value}} of the MONGO_ keys, as parse_env, load_env_file and deploy.sh env_get read them."""
+        for k in MK:
+            os.environ.pop(k, None)
+        sp.load_env_file(Path(path))
+        lf = {k: os.environ.pop(k) for k in MK if k in os.environ}
+        sh = {}
+        for k in MK:
+            r = subprocess.run(["bash", "-c", ENV_GET + f'env_get {k}'], cwd=os.path.dirname(path), capture_output=True,
+                               text=True, timeout=30)
+            if r.stdout:
+                sh[k] = r.stdout
+        with open(path, encoding="utf-8", newline="") as f:
+            pe = {k: v for k, v in cpu.parse_env(f.read()).items() if k in MK}
+        return {"parse_env": pe, "load_env_file": lf, "env_get": sh}
+
+    class FakeMongo:
+        def __init__(self, user, pw):
+            self.user, self.pw = user, pw
+
+        def command(self, name, *a, **k):
+            if name in ("createUser", "updateUser"):
+                made.append(k.get("pwd"))
+            if name == "connectionStatus":
+                return {"authInfo": {"authenticatedUserPrivileges": [
+                    {"resource": {"db": "shadowserver", "collection": ""}, "actions": cpu.ROLE_ACTIONS},
+                    {"resource": {"cluster": True}, "actions": ["serverStatus"]}]}}
+            return {"ok": 1}
+
+    saved_cpu = (cpu.ENV_PATH, cpu.client, cpu.keep_admin_copy, sys.argv)
+    cpu.client = lambda e, user, pw, source: types.SimpleNamespace(admin=FakeMongo(user, pw))
+    cpu.keep_admin_copy = lambda: None                   # no copy of the made-up administrator kept
+    cpu.ENV_PATH, sys.argv = P, ["create_pipeline_db_user.py", "--keep-copy"]
+    try:
+        for label, body in (("'KEY = value' (spaces around =)", "MONGO_USER = madeupadmin\nMONGO_PASSWORD = made-up-admin-pw\n"),
+                            ("leading spaces and a tab", "  MONGO_USER=madeupadmin\n\tMONGO_PASSWORD=made-up-admin-pw\n"
+                             "MONGO_AUTH_SOURCE = admin\n"),
+                            ("CRLF lines", "MONGO_USER=madeupadmin\r\nMONGO_PASSWORD=made-up-admin-pw\r\n")):
+            with open(P, "w", encoding="utf-8", newline="") as f:
+                f.write("# made up\nMONGO_DB=shadowserver\n" + body)
+            made = []
+            try:
+                rc = cpu.main()
+            except SystemExit as e:
+                rc = f"exit {e.code}"
+            want = {"MONGO_USER": cpu.NEW_USER, "MONGO_PASSWORD": made[-1] if made else "?", "MONGO_AUTH_SOURCE": "admin"}
+            got = every_reader(P)
+            ok(f"{label}: every reader reads the pipeline account and its new password", rc == 0 and len(made) == 1
+               and all(v == want for v in got.values()), (rc, {r: v.get("MONGO_USER") for r, v in got.items()}))
+        # the read-back stops the tool: .env byte for byte as it was, no administrator copy kept, no password reset
+        body = b"# made up\r\nMONGO_DB=shadowserver\nMONGO_USER = madeupadmin\nMONGO_PASSWORD=made-up-admin-pw\n"
+        with open(P, "wb") as f:
+            f.write(body)
+        real_parse, copies, made = cpu.parse_env, [], []
+        cpu.parse_env = lambda text: {} if cpu.NEW_USER in text else real_parse(text)   # the new account never reads back
+        cpu.keep_admin_copy = lambda: copies.append(1)
+        try:
+            cpu.main()
+            msg = "returned"
+        except SystemExit as e:
+            msg = str(e.code)
+        finally:
+            cpu.parse_env = real_parse
+        with open(P, "rb") as f:
+            after = f.read()
+        ok("a failed read-back: stops with '.env was not changed', .env byte-identical, no copy kept, no password reset",
+           "would not read back" in msg and after == body and not copies and not made, (msg, after == body, copies, len(made)))
+        # the second read-back (on .env as it is just before the write) also comes before the administrator copy
+        # (Ponytail delta reread, nice-3): it passes the first time and fails the second
+        with open(P, "wb") as f:
+            f.write(body)
+        backs, copies, made = [], [], []
+
+        def second_fails(text):
+            if cpu.NEW_USER in text:
+                backs.append(1)
+                if len(backs) >= 2:
+                    return {}
+            return real_parse(text)
+        cpu.parse_env = second_fails
+        try:
+            cpu.main()
+            msg = "returned"
+        except SystemExit as e:
+            msg = str(e.code)
+        finally:
+            cpu.parse_env = real_parse
+        with open(P, "rb") as f:
+            after = f.read()
+        ok("the second read-back fails: stops before the administrator copy, .env byte-identical",
+           "would not read back" in msg and len(backs) == 2 and after == body and not copies, (msg, len(backs), after == body, copies))
+    finally:
+        cpu.ENV_PATH, cpu.client, cpu.keep_admin_copy, sys.argv = saved_cpu
+        for k in MK:
+            os.environ.pop(k, None)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
     for k in KEYS:

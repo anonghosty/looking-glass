@@ -16,7 +16,7 @@ time it reads them anew, as before.
    busy thread holding the gate, at the service's 1 ms switch interval: p99 of 60 requests under 20 ms, the median of
    5 runs (a timing row; measured: live's code p99 31-45 ms; with the fix 6-9 ms).
 Run: .venv/bin/python tests/check_bell_during_loads.py"""
-import builtins, json, os, sys, tempfile, threading, time
+import atexit, builtins, json, os, shutil, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tests"))
@@ -35,8 +35,34 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+
 def done():
     print(f"\n{checks - len(fails)}/{checks} bell-during-loads checks passed" + (f"; FAILED: {fails}" if fails else ""))
+    _tmp_rm()
+    _tmp_left()
     sys.stdout.flush()
     os._exit(1 if fails else 0)
 
@@ -136,6 +162,20 @@ if HAS:
             restart(t2)
             ok("...a newer alert waits for the next read (at most BUSY_REUSE_S)", f"sys:restart:{t2}" not in keys(al.for_user("lg-test-admin")))
             ok("...an explicit time is always read anew", f"sys:restart:{t2}" in keys(al.for_user("lg-test-admin", now=time.time())))
+            # the data guard's items depend on who asks: an administrator's read is never handed to the next person
+            # (review 2026-12-15, B15-2). A stand-in data guard that answers by "who asks" (VIEWER).
+            VIEWER = {"admin": True}
+            al._data_guard = lambda now: ([{"key": "data-guard:x:1", "problem": True, "title": "HIGH", "text": "",
+                                            "at": 0.0, "perms": ("settings",)}] if VIEWER["admin"] else [])
+            al._last_current = None
+            first = {a["key"] for a in al._bell_current()}
+            VIEWER["admin"] = False
+            reused = {a["key"] for a in al._bell_current()}
+            VIEWER["admin"] = True
+            again = {a["key"] for a in al._bell_current()}
+            ok("...the data guard's item is never handed from one person's read to another's during a load",
+               "data-guard:x:1" in first and "data-guard:x:1" not in reused and "data-guard:x:1" in again, (first, reused, again))
+            del al._data_guard
             al._last_current = (time.monotonic() - SA.BUSY_REUSE_S - 1, al._last_current[1])
             ok(f"...a list older than BUSY_REUSE_S ({SA.BUSY_REUSE_S} s) is read anew", f"sys:restart:{t2}" in keys(al.for_user("lg-test-admin")))
             restart(time.time() - 10)
@@ -169,7 +209,7 @@ if HAS:
 print("3. Timing: an administrator's bell beside a busy load, at the service's 1 ms switch interval")
 import app as A  # noqa: E402
 import auth  # noqa: E402
-acc = lg_inproc.accounts(A, auth, tempfile.mkdtemp(prefix="lg-bell-loads-"), auth.CHECK_PREFIX + "bell-loads", "lg-check-bell-loads", ["admin"])
+acc = lg_inproc.accounts(A, auth, _tmp(tempfile.mkdtemp(prefix="lg-bell-loads-")), auth.CHECK_PREFIX + "bell-loads", "lg-check-bell-loads", ["admin"])
 cl = acc["admin"][0]
 
 

@@ -7,10 +7,12 @@
   6-2/6-3 quarterly guards and figures: linear, not O(n^2) (timed on a made-up large quarter);
   6-4  pdf_refs: two threads writing the names files lose nothing and leave no cut file.
 LG_FIX_B06_SRC: the code folder to test (default: this tree)."""
+import atexit
 import collections
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -18,6 +20,11 @@ import time
 
 ROOT = os.environ.get("LG_FIX_B06_SRC") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# one scratch folder for the whole check: every mkdtemp() below lands in it; removed at the end (a row says so) and,
+# should the check stop early on an error, when the interpreter exits
+TOP = tempfile.mkdtemp(prefix="lg-fix-b06-")
+atexit.register(shutil.rmtree, TOP, True)
+tempfile.tempdir = TOP
 os.environ.setdefault("LG_PERSON_CODE_DIR", tempfile.mkdtemp())
 import auth  # noqa: E402
 import person_code  # noqa: E402
@@ -112,17 +119,31 @@ def counting_sum(it, *x):
     return real_sum(it, *x)
 
 
+class CountedRows(collections.Counter):
+    """The records per (report, month, network): every row handed out by items() is counted (a guard that sums the
+    rows again per report or network reads them N times over)."""
+    reads = 0
+
+    def items(self):
+        for kv in super().items():
+            CountedRows.reads += 1
+            yield kv
+
+
+R["rep_recs"] = CountedRows(R["rep_recs"])
 quarterly.sum = counting_sum
 try:
-    t0 = time.time()
+    t0 = time.perf_counter()
     try:
         quarterly.guards(None, dict(R, lo=quarterly.date(2026, 7, 1), hi=quarterly.date(2026, 10, 1)), {}, {}, {}, {})
-    except Exception:                     # noqa: BLE001  (guards 3+ need a database: only 1 and 2 are timed)
+    except Exception:                     # noqa: BLE001  (guards 3+ need a database: only 1 and 2 are counted)
         pass
-    dt = time.time() - t0
+    dt = time.perf_counter() - t0
 finally:
     del quarterly.sum
-ok(f"guards 1 and 2: linear in the rows ({calls['n']} sums, {dt:.2f}s for {N} report networks)", dt < 2.0, dt)
+# counted, not timed: a wall-clock limit passes slow code on a fast machine and fails good code on a loaded one
+ok(f"guards 1 and 2: linear in the rows (each of the {N} record rows read {CountedRows.reads / N:.1f} times; "
+   f"{calls['n']} sums; {dt:.2f}s, not a limit)", 0 < CountedRows.reads <= 3 * N, CountedRows.reads)
 
 print("6-4 pdf_refs: two writers at once")
 import pdf_refs  # noqa: E402
@@ -376,6 +397,13 @@ ok("a reference issued just before the table was full still resolves", refs.reso
 ok("...the newest too", refs.resolve(issued[-1]).startswith("10."))
 ok("...the table stays bounded", len(refs.to_ip) <= 500001, len(refs.to_ip))
 del issued, refs
+
+print("The check's own scratch folders")
+ok("every scratch folder of this check was made inside its one folder", all(p.startswith(TOP + os.sep) for p in (tmp, base3, base6)),
+   (TOP, tmp, base3, base6))
+tempfile.tempdir = None
+shutil.rmtree(TOP, ignore_errors=True)
+ok("...and that folder is removed", not os.path.exists(TOP), TOP)
 
 print(f"{checks - len(fails)}/{checks} checks passed")
 sys.exit(1 if fails else 0)

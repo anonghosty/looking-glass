@@ -263,8 +263,16 @@ class Chain:
         self.path = path
         self.dir = os.path.join(os.path.dirname(path), "audit_archive")
         self.head_path = os.path.join(os.path.dirname(path), "audit.head")
-        self.retention_days = int(_env_num("AUDIT_RETENTION_DAYS", 400))
-        self.rotate_bytes = int(_env_num("AUDIT_ROTATE_MB", 5) * 1_000_000)
+        try:
+            days = int(_env_num("AUDIT_RETENTION_DAYS", 400))
+        except (ValueError, OverflowError):           # "inf", "nan": not a number of days either
+            days = 400
+        # 0 or below would delete every archive at the next rotation (review B04-3): read as not set, like a non-number
+        self.retention_days = days if days >= 1 else 400
+        try:
+            self.rotate_bytes = int(_env_num("AUDIT_ROTATE_MB", 5) * 1_000_000)
+        except (ValueError, OverflowError):           # "inf", "nan": not set (5 MB)
+            self.rotate_bytes = 5_000_000
         self._cache = {}                      # archive name -> (mtime, lines), the newest AUDIT_CACHE_ARCHIVES (_keep)
         self.cache_archives = int(_env_num("AUDIT_CACHE_ARCHIVES", 60))
         self._adopt_old_copy()
@@ -401,6 +409,7 @@ class Chain:
                 rotated = self.rotate()
                 if rotated:                   # the first entry of the new file: what was archived (external review)
                     self._write(rotated)
+            self._write_missing_rotation()
             notes = self.removed()
             done = self._recorded_count()
             if len(notes) > done:             # archives removed by the retention since the last write
@@ -426,6 +435,7 @@ class Chain:
         lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            self._write_missing_rotation()
             hist = retention_history(self.lines())
             if hist and hist[-1][1] == self.retention_days:
                 return None
@@ -439,21 +449,56 @@ class Chain:
                 "detail": f"audit retention set to {self.retention_days} days (AUDIT_RETENTION_DAYS){before}",
                 "ip": "", "location": "", "ua": ""}
 
+    def _write_missing_rotation(self):
+        """The rotation entry again when its write failed (a full disk, review B04-1): the current file is empty or
+        missing although an archive exists, so the entry that names the newest archive is not in the kept log. Written
+        from the archive itself, chained like any entry (the caller holds the lock)."""
+        try:
+            if os.path.getsize(self.path) > 0:
+                return
+        except OSError:
+            pass                              # no current file: rotate() removed it
+        arch = self.archives()
+        if not arch or arch[-1].endswith("-old.log.gz"):
+            return                            # none, or an older version's adopted copy: never had a rotation entry
+        try:
+            lines = self._lines_of(arch[-1])
+        except (OSError, EOFError, ValueError, gzip.zlib.error):
+            return                            # a damaged archive: the check reports it as the break
+        if lines and "prev" in _rec(lines[-1]):  # a rotated chained log (rotate() archives only those)
+            self._write(archived_record(os.path.basename(arch[-1]), lines))
+
     def _write(self, rec):
         """One chained line (the caller holds the lock)."""
         last = self._tail()
         rec = dict(rec, prev=sha(last) if last else (self.removed()[-1]["last_hash"] if self.removed() else ZERO))
         line = json.dumps(rec, ensure_ascii=False)
         fd = os.open(self.path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        was, size = (self.last, self.count), None
         try:
-            with open(self.head_path) as f:
-                count = int(json.load(f).get("entries", 0)) + 1
-        except (OSError, ValueError, TypeError, AttributeError):
-            count = len(self.lines()) + self._gone()     # the entries removed by the retention count too
-        self.last, self.count = sha(line), count
-        self._write_head()
+            size = os.fstat(fd).st_size
+            with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as f:
+                f.write(line + "\n")
+            try:
+                with open(self.head_path) as f:
+                    count = int(json.load(f).get("entries", 0)) + 1
+            except (OSError, ValueError, TypeError, AttributeError):
+                count = len(self.lines()) + self._gone()     # the entries removed by the retention count too
+            self.last, self.count = sha(line), count
+            self._write_head()
+        except BaseException:
+            # the line or audit.head not written (a full disk): the line is taken back, so the log never stays one
+            # entry ahead of audit.head; the caller counts the entry as not written (auth.py) and records the gap.
+            # Under the lock, so the bytes after `size` are this line's only (review B04-1, 2026-12-15)
+            self.last, self.count = was
+            if size is not None:
+                try:
+                    os.ftruncate(fd, size)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(fd)
         return line
 
     # how many retention notes (removed.jsonl, append-only) are already recorded in the chain: only to know which are

@@ -15,8 +15,10 @@ Page files are read from the held copies ($LG_HELD_DIR/<name>.new) when there is
 9. 13-12/13/14: .pill-btn.primary once; the dead and shadowed rules removed stay removed.
 Source checks of page files: CSS and templates cannot be run in-process beyond the Jinja render.
 Run: .venv/bin/python tests/check_fix_b13.py"""
+import atexit
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -56,6 +58,29 @@ def rule_bodies(css, selector):
     return out
 
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
 TEMPLATES = sorted(n for n in os.listdir(os.path.join(HERE, "templates")) if n.endswith(".html"))
 
 print("1. 13-1: the sign-in card shows every view, the passkey one too")
@@ -69,7 +94,7 @@ for v in views:
     ok(f"auth.css shows the {v} view", any(re.search(r"display:\s*flex", b) for b in bodies), sel)
 try:
     import jinja2
-    tmp = tempfile.mkdtemp()
+    tmp = _tmp(tempfile.mkdtemp(prefix="lg-fix-b13-"))
     for n in ("login.html", "_login_card.html", "auth_base.html", "_pw.html"):
         open(os.path.join(tmp, n), "w", encoding="utf-8").write(page(n))
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(tmp), autoescape=True)

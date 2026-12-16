@@ -9,6 +9,7 @@ same records for many random filter sets; the map page asks again when a filter 
 Usage: tests/check_facet_counts.py"""
 import os
 import random
+import re
 import sys
 from collections import Counter
 
@@ -70,7 +71,10 @@ print("2. The service and the map page")
 src = open(os.path.join(HERE, "app.py"), encoding="utf-8").read()
 ok("/api/facets reads the filters and caches per filter set",
    # (2026-11-20: through narrow_filters, which adds "carrying every ticked infection" only when the map asks)
-   "flt = narrow_filters(parse_filters(request.args), day, request.args)" in src and 'beacons, filters_key(flt))' in src
+   # (the key goes on after filters_key(flt): the beacon part as "stats" has it, app.py api_facets)
+   "flt = narrow_filters(parse_filters(request.args), day, request.args)" in src
+   and re.search(r'key = \("facets", .*beacons, filters_key\(flt\)[,)]', src) is not None
+   and "RCACHE.get(key, lambda: _facets_core(day, demo, beacons, flt))" in src
    and "_facets_core(day, demo, beacons, flt)" in src)
 ok("…every field, the networks and the beacons use the other filters' records",
    "for e in pool.of(field)" in src and 'pool.of(f"{side}_asn")' in src and 'facet_rows(pool.of("beacon"))' in src)

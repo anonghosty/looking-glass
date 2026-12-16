@@ -17,8 +17,10 @@ and the review page (combo_review.py), the advisory portal (advisory.py) and the
   values comes back.
 DB-free. Run from the platform's folder: .venv/bin/python tests/check_served_text_masked.py
 """
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -55,7 +57,30 @@ PLANTED = ["192.0.2.7", "198.51.100.4", "203.0.113.9", "c2.example.org", "host-1
 NET = "Example Telecom"
 NAME = "win.emotet"
 now = time.time()
-base = tempfile.mkdtemp(prefix="lg-g3mask-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-g3mask-"))
 os.makedirs(os.path.join(base, "data"))
 item = {
     "id": "1", "note": "n1", "origin": "analyst", "kind": "review", "section": "infections", "name": NAME, "network": NET,

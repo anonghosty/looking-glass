@@ -65,6 +65,19 @@ ok("the key is made once, owner-only, and kept", len(k) > 40 and oct(os.stat(kp)
 os.environ["COPY_SEAL_KEY"] = "from-the-env-file-test-only"
 ok("COPY_SEAL_KEY in .env wins", I.load_key(key_dir) == b"from-the-env-file-test-only")
 os.environ.pop("COPY_SEAL_KEY")
+seen_days = {}
+for v in ("0", "-5", "x", "inf", "nan", "30"):
+    os.environ["AUDIT_RETENTION_DAYS"] = v
+    try:
+        seen_days[v] = I.seal_retention_days() if hasattr(I, "seal_retention_days") else None
+    except (ValueError, OverflowError) as e:
+        seen_days[v] = type(e).__name__
+    finally:
+        os.environ.pop("AUDIT_RETENTION_DAYS", None)
+isrc = open(I.__file__, encoding="utf-8").read()
+ok("seals' retention: AUDIT_RETENTION_DAYS 0 or below (or not a number) is not set, 400 days, as for the audit log; "
+   "the daily prune uses it", seen_days == {"0": 400, "-5": 400, "x": 400, "inf": 400, "nan": 400, "30": 30} and "sealer.prune(seal_retention_days())" in isrc,
+   seen_days)
 
 print("2. A copy, recorded first")
 from flask import Flask, Response, g, render_template_string, request  # noqa: E402

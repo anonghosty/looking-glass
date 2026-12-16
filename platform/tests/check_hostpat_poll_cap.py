@@ -11,7 +11,9 @@ On a made-up day in a temp folder (documentation addresses only, no live data, n
  3. the route (/api/intel/patterns with X-LG-Poll: 1, caps 2 per viewer and 3 in all): the kept answers never pass
     either cap while two viewers ask many questions; a dropped answer asked again is made again and is the same answer
     the route gives without polling (still correct);
- 4. NEGATIVE: the same asks with poll_trim taken out keep every answer (more than the caps): the check can fail.
+ 4. NEGATIVE: the same asks with poll_trim taken out keep every answer (more than the caps): the check can fail;
+ 5. the data-access log (B08-1): a researcher's polled counts answer is not logged as a view of host data (the flag
+    is set in the answer's thread, which has its own g under Flask 3), the body unchanged; an analyst's still is.
 Run: tests/check_hostpat_poll_cap.py   (its own #! line: compiled files kept away from the code)
 """
 import datetime
@@ -158,6 +160,36 @@ try:
         hostpat.poll_trim = real
     ok(f"without it every answer is kept ({worst_all2} in all, {worst_viewer2} for one viewer): the check fails then",
        worst_all2 > 3 and worst_viewer2 > 2, (worst_all2, worst_viewer2))
+
+    print("5. The data-access log of a polled answer (B08-1)")
+    import data_access
+    hostpat.POLL_PER_VIEWER, hostpat.POLL_TOTAL = 32, 512
+    logged = []
+    app3 = Flask("check-hostpat-poll-audit")
+    app3.config["TESTING"] = True
+
+    @app3.before_request
+    def _who3():
+        role = request.headers.get("X-Role", "researcher")
+        g.user = {"user": request.headers.get("X-Who", "rita"), "role": role,
+                  "perms": {"view", "definitions"} if role == "researcher" else {"view", "unmasked"}}
+    hostpat.install(app3, {"base_dir": tmp, "has_perm": lambda p: p in g.user["perms"], "network": lambda a: f"Net {a}"})
+    data_access.register(app3, lambda event, **kw: logged.append((event, kw.get("user"), kw.get("target"))),
+                         lambda: (getattr(g, "user", None) or {}).get("user", ""), lambda ip: "h1")
+    c3 = app3.test_client()
+    r = c3.get("/api/intel/patterns", headers={"X-Who": "rita"})
+    ok("a researcher's counts, not polled: 200 and not in the data-access log (as before)",
+       r.status_code == 200 and (r.get_json() or {}).get("analyst") is False and logged == [], (r.status_code, logged))
+    plain_r = r.get_json()
+    r = c3.get("/api/intel/patterns", headers={"X-Who": "rosa", "X-LG-Poll": "1"})
+    ok("a researcher's counts, polled (X-LG-Poll: 1, org-patterns.js): 200 and NOT in the data-access log",
+       r.status_code == 200 and logged == [], (r.status_code, logged))
+    ok("the polled answer is the same body as without polling (only the log changed)", r.get_json() == plain_r)
+    r = c3.get("/api/intel/patterns", headers={"X-Who": "rosa", "X-LG-Poll": "1"})
+    ok("the same researcher polls again (the kept answer): still not in the log", r.status_code == 200 and logged == [], logged)
+    r = c3.get("/api/intel/patterns", headers={"X-Who": "ann", "X-Role": "analyst", "X-LG-Poll": "1"})
+    ok("an analyst's polled answer (host-level) is still logged: one data_viewed line for ann",
+       r.status_code == 200 and [(e, u) for e, u, _t in logged] == [("data_viewed", "ann")], logged)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -247,6 +247,12 @@ try:
                        capture_output=True, text=True, timeout=60)
     ok("verify --need connectors: exit 1 (this run had no sandbox: the code folder could be written)",
        p.returncode == 1 and "FAIL connectors" in p.stdout, (p.returncode, p.stdout, p.stderr))
+    # an unknown name is an error, never dropped: "--need connectorz" checked nothing and passed (review 2026-12-15, B11-3)
+    for need in ("connectorz", "web,connectorz", ""):
+        p = subprocess.run([sys.executable, "-I", os.path.join(plat, "sandbox_selfcheck.py"), "verify", "--need", need],
+                           capture_output=True, text=True, timeout=60)
+        ok(f"verify --need {need!r}: refused (exit 2), the unknown or missing name said", p.returncode == 2
+           and "--need" in p.stdout + p.stderr, (p.returncode, p.stdout, p.stderr))
 finally:
     for dp, dn, fn in os.walk(W):
         for n in dn:

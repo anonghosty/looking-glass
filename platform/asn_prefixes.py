@@ -365,11 +365,17 @@ def install(app, ctx):
     def who():
         return (getattr(g, "user", None) or {}).get("user", "")
 
+    def shown(by):
+        """Who added a range, as pages name people: the full name, else the person code, never the sign-in name (the
+        sign-in name stays in the stored file and the audit trail; review 2026-12-15, B13-1)."""
+        import people
+        return people._DEFAULT[-1].name(by) if people._DEFAULT else people.person_label(by)
+
     def view():
         asns = sorted(getattr(st, "asns", set()) or (), key=lambda x: (len(x), x))
         derived, state = derived_by_asn(asns, data_dir)
         return {"asns": [{"asn": a, "derived": derived.get(a), "in_table": derived.get(a) is not None} for a in asns],
-                "added": added(data_dir), "table": state,
+                "added": [dict(r, by=shown(r["by"])) if r.get("by") else r for r in added(data_dir)], "table": state,
                 "mode": "asn" if getattr(st, "restricted", False) and not list(getattr(st, "nets", []) or []) else "other",
                 "max_added": MAX_ADDED, "floor": {"ipv4": MIN_V4, "ipv6": MIN_V6}}
 

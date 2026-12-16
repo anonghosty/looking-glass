@@ -124,9 +124,30 @@ def copy_file(pdir, src, name):
     return True
 
 
+NOT_SHARED = ("messages", "links", "files", "refetched")     # the mailbox reader's own tables (mail_sources.MailState)
+API_FILES_SHARED = ("at", "file", "bytes")                  # the columns of api_files the platform reads (sender_audit)
+
+
+def _cut_for_platform(con):
+    """The copy without what the platform never reads: the mailbox reader's tables (links holds the download URLs)
+    dropped, and api_files cut to at, file and bytes. Then VACUUM, so no dropped row stays in the file's free pages."""
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for t in NOT_SHARED:
+        if t in have:
+            con.execute(f"DROP TABLE {t}")      # nosec B608  # fixed names above
+    if "api_files" in have:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(api_files)")}
+        keep = ", ".join(c for c in API_FILES_SHARED if c in cols)
+        con.execute(f"CREATE TABLE api_files_shared AS SELECT {keep} FROM api_files")   # nosec B608  # fixed names above
+        con.execute("DROP TABLE api_files")
+        con.execute("ALTER TABLE api_files_shared RENAME TO api_files")
+    con.commit()
+    con.execute("VACUUM")
+
+
 def copy_sqlite(pdir, src, name="mail_state.sqlite"):
     """A consistent copy of the SQLite database src (its own backup API), in rollback-journal mode, so the platform
-    reads it on a read-only folder."""
+    reads it on a read-only folder. What the platform never reads is left out (_cut_for_platform)."""
     if not Path(src).is_file() or Path(src).is_symlink():
         return False
     d = folder(pdir)
@@ -140,6 +161,7 @@ def copy_sqlite(pdir, src, name="mail_state.sqlite"):
                 con.backup(out)
                 out.execute("PRAGMA journal_mode=DELETE")
                 out.commit()
+                _cut_for_platform(out)
             finally:
                 out.close()
         finally:

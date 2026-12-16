@@ -175,6 +175,7 @@ def driver(origin, ck, ua):
             t.close()
         ok("SAME no script error on any page", not H.errors, H.errors[:5])
         print("\n== negatives: a changed app.css must make its row fail", flush=True)
+        ok("the negatives' verdict: a run that broke, or a row it never reported, is not a catch", H.negative_verdict_ok())
         css = files["app.css"]
         a1 = "animation: lgl-bob 2.4s ease-in-out var(--logo-phase, 0s) infinite; transform-origin: 50% 50%; will-change: transform; }"
         a2 = ".lg-transition.on .lg-logo-wrap.drawn .lgl-records { animation: lgl-scroll 1.6s linear infinite; }\n"
@@ -188,9 +189,9 @@ def driver(origin, ck, ua):
                 continue
             try:
                 r = page_run(b, tok, ua, origin, dict(files, **{"app.css": src}), PAGES[0], say=False)
-            except Exception as e:                # noqa: BLE001
-                r = {row: False, "error": str(e)[:200]}
-            ok(f"negative: {name}: the map's {row} fails", not r.get(row), r)
+            except Exception as e:                # noqa: BLE001 (a run that broke shows nothing about the change: not caught)
+                r = {"error": str(e)[:200]}
+            ok(f"negative: {name}: the map's {row} fails", H.negative_caught(r, row), r)
         b.close()
     print(f"\n{checks - len(fails)}/{checks} loading-logo checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)
     return 1 if fails else 0

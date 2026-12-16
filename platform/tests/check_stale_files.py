@@ -358,10 +358,15 @@ def first(*cands):
 inst = first(os.path.join(HERE, "..", "docs", "INSTALLATION.md"), os.path.join(HERE, "docs", "INSTALLATION.md"))
 tech = first(os.path.join(HERE, "..", "docs", "TECHNICAL_REFERENCE.md"), os.path.join(HERE, "docs", "TECHNICAL_REFERENCE.md"))
 chlog = first(os.path.join(HERE, "..", "CHANGELOG.md"), os.path.join(HERE, "tools", "release_root", "CHANGELOG.md"))
-it = open(inst, encoding="utf-8").read() if inst else ""
+_raw = open(inst, encoding="utf-8").read() if inst else ""
+# only the Updating section (from "## Updating" to the next "## " heading): the same words elsewhere in the guide (the
+# uninstall table's "(never touched)") must not stand in for it
+_upd = _raw.split("\n## Updating\n", 1)[1].split("\n## ", 1)[0] if "\n## Updating\n" in _raw else ""
+it = " ".join(_upd.split())   # the guide wraps its lines anywhere
 ok("INSTALLATION (Updating) says old files are moved aside, never deleted, how to keep them, and what is never touched",
    "**Old files are moved aside.**" in it and "backups/stale-<date>-<time>/" in it and "LG_KEEP_STALE=1" in it
-   and "Nothing is deleted" in it and "never touched" in it, inst or "INSTALLATION.md not found")
+   and "Nothing is deleted" in it and "certificates and report folders are never touched" in it,
+   (inst and "the Updating section lacks one of them") or "INSTALLATION.md not found")
 ok("TECHNICAL_REFERENCE describes .release_files and deploy/stale_files.py",
    bool(tech) and ".release_files" in open(tech, encoding="utf-8").read() and "deploy/stale_files.py" in open(tech, encoding="utf-8").read())
 ok("the CHANGELOG has it (Updating tidies old files)",

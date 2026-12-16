@@ -299,6 +299,25 @@ def nearest_tag(top):
     return t if VERSION_RE.match(t) else ""
 
 
+def shipped_changes(top):
+    """(deleted, changed) tracked paths from git status (untracked files left out), or None when git could not tell.
+    deleted: removed from the folder only (" D"); changed: everything else (modified, added, renamed, staged)."""
+    r = VI.git(["-C", top, "status", "--porcelain=v1", "-z", "--untracked-files=no"], timeout=TIMEOUTS["git"])
+    if r.returncode:
+        return None
+    deleted, changed, parts, i = [], [], r.stdout.split("\0"), 0
+    while i < len(parts):
+        e = parts[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        xy, path = e[:2], e[3:]
+        if xy[0] in "RC":            # a rename or copy: its source path follows as the next entry
+            i += 1
+        (deleted if xy == " D" else changed).append(path)
+    return sorted(deleted), sorted(changed)
+
+
 def dirty(top):
     """True when tracked files differ from HEAD (git status, untracked files left out), or git status could not tell."""
     r = VI.git(["-C", top, "status", "--porcelain", "--untracked-files=no"], timeout=TIMEOUTS["git"])
@@ -596,8 +615,8 @@ def adopt(run):
                                env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
                                | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
             if r.returncode:
-                run.finish("failed", f"Not updated: git could not make its folder in data/update ({r.stderr.strip()[:160]}). "
-                                     "Nothing was changed.")
+                run.finish("failed", f"Not updated: git could not make its folder {os.path.basename(work)} in the folder above "
+                                     f"platform/ ({r.stderr.strip()[:160]}). Nothing was changed.")
                 return ""
             # the marker: never through a link, never over a file already there (check_update_state_files)
             mfd = os.open(os.path.join(work, ADOPT_MARK), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -718,23 +737,75 @@ def remote_tags(run):
     return sorted((t for t in tags if VI.TAG_RE.match(t) and version_key(t) > (0,)), key=version_key)
 
 
+def is_descendant(top, tag):
+    """True only when the release tag's commit (here, in this checkout) comes AFTER the installed commit: a release
+    the installed code does not lead to (a tag already contained, or one on another line) is never newer."""
+    r = VI.git(["-C", top, "rev-parse", "--verify", "-q", f"refs/tags/{tag}^{{commit}}"], timeout=30)
+    head = VI.git(["-C", top, "rev-parse", "--verify", "-q", "HEAD"], timeout=30)
+    c, h = r.stdout.strip(), head.stdout.strip()
+    if r.returncode or head.returncode or not c or c == h:
+        return False
+    return VI.git(["-C", top, "merge-base", "--is-ancestor", h, c], timeout=30).returncode == 0
+
+
+def newer_tags(top, tags, floor):
+    """The releases to offer: named after floor (the installed tag, or the nearest one the installed commit contains)
+    AND descendants of the installed commit (a server ahead of the newest tag is offered nothing)."""
+    return [t for t in tags if version_key(t) > version_key(floor) and is_descendant(top, t)]
+
+
+def write_installed(installed, floor):
+    """data/update/installed.json: what this run found installed, for the Settings page to SHOW (display only; the update
+    decision is this helper's own git). The web service never runs git: its sandbox shows only the platform folder
+    (looking-glass.service.template :46-47), so a release install's .git is not there."""
+    try:      # through replace_state, as every state file (never through a link); the service runs as this user
+        replace_state("installed.json", json.dumps({"installed": installed, "built_on": floor, "t": round(time.time(), 3)}))
+    except (OSError, StateRefused):
+        pass
+
+
 def check(run):
     top = preflight(run)
     if not top:
         return 1
     installed = VI.installed_tag(PROJECT)
+    # an installed commit without its own tag (a git pull of untagged main): the nearest release tag it contains is the
+    # floor, as update() uses (2026-12-11: untagged main was offered v2026.11.29, a downgrade, as "newer")
+    floor = installed or nearest_tag(top)
     run.status["installed"] = installed
-    run.say(f"installed: {installed or 'no release tag on this commit'}", step="check")
+    write_installed(installed, floor)
+    run.say(f"installed: {installed or 'no release tag on this commit' + (f' (built on {floor})' if floor else '')}",
+            step="check")
     try:
         tags = remote_tags(run)
     except RuntimeError as e:
         run.finish("failed", str(e))
         return 1
-    newer = [t for t in tags if version_key(t) > version_key(installed)]
+    # each release named after the floor is fetched (its tag only, as update() does) so its place can be checked
+    for t in (t for t in tags if version_key(t) > version_key(floor)):
+        try:      # one slow tag skips that tag; it never ends the whole check (Ponytail P2, 2026-12-15)
+            if VI.git(["-C", top, "rev-parse", "--verify", "-q", f"refs/tags/{t}"], timeout=30).returncode:
+                f = VI.git(["-C", top, "fetch", "-q", "--no-tags", VI.REPO, f"refs/tags/{t}:refs/tags/{t}"], timeout=TIMEOUTS["git"])
+                if f.returncode:
+                    run.say(f"{t} could not be fetched to check where it stands: not offered", step="check", level="bad")
+        except subprocess.TimeoutExpired:
+            run.say(f"{t} could not be fetched in time to check where it stands: not offered", step="check", level="bad")
+    newer = newer_tags(top, tags, floor)
     run.status["newest"], run.status["newer"] = (tags[-1] if tags else ""), newer[-10:]
     run.finish("checked", f"A newer release is out: {newer[-1]}." if newer else "This is the newest release.")
     return 0
 
+
+def name_missing(run, top, tag):
+    """Shipped files missing from the checkout (deleted here; a git pull never brings a deleted file back: 2026-12-15,
+    10.0.0.220, tests/check_counts_not_addresses.py) are NAMED, each with how to put it back. Nothing is restored
+    automatically (the Architect and the user, 2026-12-15: a later release's design). Returns the names."""
+    r = VI.git(["-C", top, "ls-files", "-z", "--deleted"], timeout=TIMEOUTS["git"])
+    gone = sorted({p for p in r.stdout.split("\0") if p}) if r.returncode == 0 else []
+    for p in gone:
+        run.say(f"missing here: {p} (put it back: git -C {top} checkout {tag} -- {p})", step="code", level="bad")
+    run.status["missing_shipped"] = gone
+    return gone
 
 def update(run):
     top = preflight(run)
@@ -782,10 +853,15 @@ def update(run):
         run.finish("failed", f"Not updated: the reference files in data/ could not be kept aside ({type(e).__name__}: "
                              f"{str(e)[:160]}). Nothing was changed.")
         return 1
-    rc, out = run.cmd(["git", "-C", top, "status", "--porcelain", "--untracked-files=no"], quiet=True)
-    if rc or out.strip():
+    st = shipped_changes(top)
+    if st is None or st[1]:
         run.finish("failed", "Not updated: shipped files were changed here (git status). Security → Code check shows "
                              "which; put them back first.")
+        return 1
+    if st[0]:      # only deletions (2026-12-15, 10.0.0.220): each named with how to put it back; never restored here
+        name_missing(run, top, "HEAD")
+        run.finish("failed", f"Not updated: {len(st[0])} shipped file(s) are missing here (named above, each with how to "
+                             f"put it back): {', '.join(st[0][:10])}. Put them back, then update. Nothing was changed.")
         return 1
 
     run.say("a backup first (manage/backup.sh)", step="backup")
@@ -805,6 +881,12 @@ def update(run):
         return 1
     if rc:
         run.finish("failed", f"Not updated: {tag} could not be fetched. Nothing was changed.")
+        return 1
+    # the rule Check uses (newer_tags): only a release that comes after the installed code, whatever its name; a tag
+    # asked for by name (deploy/update.sh <tag>, a request file) that is not a descendant is refused here
+    if not is_descendant(top, tag):
+        run.finish("failed", f"Not updated: {tag} does not come after the installed code (it is not a descendant of "
+                             "this commit). Nothing was changed.")
         return 1
     with tempfile.TemporaryDirectory(prefix="lg-update-") as tmp:
         allowed = os.path.join(tmp, "allowed_signers")
@@ -961,6 +1043,17 @@ def update(run):
         return back("the new release did not answer")
     now = VI.installed_tag(PROJECT)
     run.status["installed"] = now
+    write_installed(now, now or tag)
+    try:      # the update is done: naming missing files is a report only and never turns it into "failed" (Ponytail P2)
+        missing = name_missing(run, top, tag)
+    except Exception as e:                      # noqa: BLE001 (said, the update stands)
+        run.say(f"the missing shipped files could not be listed ({type(e).__name__}); the update itself is done",
+                step="code", level="bad")
+        missing = []
+    if missing:
+        run.finish("done", f"Updated to {now or tag}; Looking Glass answers. {len(missing)} shipped file(s) are missing here "
+                           f"(named above, each with how to put it back): {', '.join(missing[:10])}.")
+        return 0
     run.finish("done", f"Updated to {now or tag}; Looking Glass answers. The backup is in {os.path.relpath(dest, PROJECT)}.")
     return 0
 

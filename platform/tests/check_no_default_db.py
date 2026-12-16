@@ -264,7 +264,7 @@ ALLOW = [
     ("test_throwaway_target.py", '"LG_THROWAWAY_MONGO": "127.0.0.1:27017", "LG_MONGO_ADMIN_FILE": admin, "LG_TEST_SYSTEM": "1"}, factory=good',
      "the refusal rule's own case: 27017 allowed only with LG_TEST_SYSTEM=1, through a stand-in MongoClient (factory=good): "
      "no connection is made"),
-    ("test_throwaway_target.py", 'LG_THROWAWAY_MONGO="127.0.0.1:27017",',
+    ("test_throwaway_target.py", 'LG_THROWAWAY_MONGO="127.0.0.1:27017"',
      "a throwaway named on 27017 without LG_TEST_SYSTEM=1, to prove the test exits 3 (refused) and asks nothing"),
     ("check_feed_received_only.py", "records and BLOCKS every connection to 27017, 5000 or 5001",
      "a comment on its stand-in that blocks the live ports in the child (the B3 row), no fallback"),
@@ -458,7 +458,42 @@ if DT is not None:
 else:
     ok("tests/db_target.py: the .env rule", False, "missing")
 
-print("\n5. The refusal counts as a failure in run_all_checks.sh; lgauth asks no service by guess")
+print("\n4c. A check that reads the .env never turns its port into 'the environment' (Ponytail batch 6 M2)")
+# a copy of the platform whose .env is made up: its port (27018) is no live port by number, so only the .env rule can
+# refuse it. Any connection at all, to any port, is caught by a stand-in and stops the program (exit 99): nothing is
+# reached here, whatever the check does.
+ANY = os.path.join(W, "trap_any")
+os.makedirs(ANY)
+with open(os.path.join(ANY, "sitecustomize.py"), "w") as fh:
+    fh.write(f"""import os, socket
+_R = {RECORD!r}
+def _stop(self, addr, *a, **k):
+    if isinstance(addr, tuple):
+        with open(_R, "a") as f:
+            f.write(f"{{addr[0]}}:{{addr[1]}}\\n")
+        os._exit(99)
+    return _c(self, addr, *a, **k)
+_c = socket.socket.connect
+socket.socket.connect = _stop
+socket.socket.connect_ex = _stop
+""")
+cpe = copy_platform()
+with open(os.path.join(cpe, ".env"), "w") as fh:
+    fh.write("MONGO_HOST=127.0.0.1\nMONGO_PORT=27018\nMONGO_DB=lg_made_up\nMONGO_USER=made-up\nMONGO_PASSWORD=made-up\n")
+for name in ("verify_beacon_decode.py",):
+    open(RECORD, "w").close()
+    try:
+        p = subprocess.run([sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", os.path.join("tests", name)],
+                           cwd=cpe, env=clean_env(PYTHONPATH=ANY, LG_QUIET="1"), capture_output=True, text=True, timeout=300,
+                           stdin=subprocess.DEVNULL)
+        rc, out = p.returncode, p.stdout + p.stderr
+    except subprocess.TimeoutExpired:
+        rc, out = "timeout", ""
+    reached = open(RECORD).read().strip()
+    ok(f"{name}: a made-up .env with port 27018 is refused as the installation's own (exit 3), nothing connected",
+       rc == 3 and "comes from" in out and ".env" in out and not reached, (rc, reached, out[-300:]))
+
+print("\n5.The refusal counts as a failure in run_all_checks.sh; lgauth asks no service by guess")
 src = open(os.path.join(HERE, "run_all_checks.sh"), encoding="utf-8").read()
 m = re.search(r"^run\(\) \{\n.*?^\}\n", src, re.M | re.S)
 if not m:

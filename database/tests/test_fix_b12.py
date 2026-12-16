@@ -378,7 +378,7 @@ def t_12_4():
             os.environ.pop("DATA_DIR", None)
         else:
             os.environ["DATA_DIR"] = keep_env
-    # run.sh's way: the lock taken in the shell (exec 9>.pipeline.lock; flock -n 9), the script inherits it
+    # run.sh's way: the lock taken in the shell (exec 9<shared/.pipeline.lock; flock -n 9), the script inherits it
     lock2 = os.path.join(root, "inherited.lock")
     code = ("import sys; sys.path.insert(0, %r); import shadowserver_pipeline as sp; "
             "print(sp.hold_run_lock(%r) is not None)" % (HERE, lock2))

@@ -15,7 +15,17 @@ if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # 
 else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
 # (quotes and spaces taken off, as deploy/reload.sh and update_helper.sh read it: LG_SERVICE='lg' is the service lg)
 name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d '"'"'"' \r')"; name="${name:-looking-glass}-connectors"
+# before $name is used (sudo install, rm, systemctl): service_unit.py name-check, as the folder's owner, holds the
+# one name rule and refuses another service's units
+base="${name%-connectors}"
+name_check() {
+  local u; u="$(stat -c %U "$project")"
+  [ "$u" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+  if [ "$(id -u)" = 0 ]; then sudo -u "$u" python3 -I -X "$LG_PYX_OTHER" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2
+  else python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2; fi
+}
 unit_dir=/etc/systemd/system
+case "${1:-}" in install|status|remove|run) name_check ;; esac
 case "${1:-}" in
   install)
     # the installation's user: the folder's owner, also when this runs with sudo (never root: 2026-11-25)
@@ -30,9 +40,8 @@ case "${1:-}" in
       "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" render-unit --kind connectors --part "$x" --user "$user" \
         --project "$project" --name "$name" --out "$project/deploy/$name.$x"
     done
-    # the two files belong to the installation's user, so its updates can replace them (audit 2026-11-27; rendered as
-    # that user since P02-1, the chown is kept as update_helper.sh keeps its own)
-    chown "$user:" "$project/deploy/$name.service" "$project/deploy/$name.timer" 2>/dev/null || true
+    # the two files belong to the installation's user, so its updates can replace them (audit 2026-11-27): rendered
+    # as that user (P02-1); never a chown as root here (it would follow a link planted in deploy/)
     grep -q '^CONNECTOR_KEY_SECRET=.\{64\}' "$project/.env" || echo "Note: CONNECTOR_KEY_SECRET is not set in .env: keys cannot be stored until it is (openssl rand -hex 32)."
     sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
     sudo install -m 644 "$project/deploy/$name.timer" "$unit_dir/$name.timer"

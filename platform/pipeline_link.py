@@ -187,7 +187,8 @@ def code_check(pdir):
 
 
 def lock_path(pdir):
-    """The pipeline's run lock: shared/.pipeline.lock (a second name of the folder's .pipeline.lock), else the folder's."""
+    """The pipeline's run lock: shared/.pipeline.lock, the one file run.sh takes; else (a pipeline older than shared/,
+    whose run.sh took it there) the folder's own .pipeline.lock."""
     return shared_path(pdir, LOCK_NAME) if shared_mode(pdir) else Path(pdir) / LOCK_NAME
 
 

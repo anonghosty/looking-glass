@@ -248,6 +248,10 @@ def install(app, core):
     import served_build
     out["served_build"] = served_build.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)),
                                                      "serving": bool(core.get("serving")), "logger": core.get("app_logger")})
+    # the platform's own files kept by the browser for a year under ?v=<that build's tag> (static_cache.py, 2026-12-15)
+    import static_cache
+    out["static_cache"] = static_cache.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)),
+                                                     "served": out["served_build"], "logger": core.get("app_logger")})
 
     # the web service's own sandbox, checked from inside at each start (sandbox_selfcheck.py; the workers and the update
     # helper do the same from their unit files): data/sandbox_selfcheck.json, the administrators' bell on a failure
@@ -439,5 +443,11 @@ def install(app, core):
     if core.get("acodes") is not None:
         import acode_warm
         out["acode_warm"] = acode_warm.install(app, {"acodes": core["acodes"], "logger": core.get("app_logger")})
+
+    # compressed answers (response_compress.py, 2026-12-15): JSON and the platform's own text files, never a page or an
+    # answer with the form token. LAST, so its after-request step runs after every other one (static_cache.py's style
+    # sheet rewrite, neutral.py, the security headers) and its If-None-Match step right after proxy_guard.py's
+    import response_compress
+    out["response_compress"] = response_compress.install(app, {"logger": core.get("app_logger")})
 
     return out

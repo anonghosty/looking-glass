@@ -12,9 +12,11 @@ platform too ... also add a test to check these").
 4. /api/tour: signed in only, CSRF on changes, a page key is checked, per person, nothing else kept, owner-only file.
 Made-up users only. Run from the platform's folder: .venv/bin/python tests/check_tour.py (LG_HELD_DIR: held .new files).
 """
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -147,7 +149,30 @@ import auth  # noqa: E402
 import secrets  # noqa: E402
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<who>, once per run
 GRACE, DANIEL = f"{RUN}-grace", f"{RUN}-daniel"
-tmp = tempfile.mkdtemp()
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-tour-"))
 app = Flask(__name__)
 who = {"user": None, "csrf": True, "automation": False}
 

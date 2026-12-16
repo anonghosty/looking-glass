@@ -73,12 +73,15 @@
     box.replaceChildren();
     if (!d.found) { box.append(el("p", "fd-empty", d.message)); return; }
     const k = d.kpis, mode = { enforce: "Blocking", log: "Record only", off: "Off" }[d.mode] || d.mode;
+    // one number for the tile and the list's heading (sender_audit.did_not_pass: any result but a pass, and a DNS that
+    // did not answer); the list holds the newest 300 and its heading says so
+    const oddN = d.totals?.odd ?? k.not_passed ?? Math.max(0, (k.checked || 0) - (k.pass || 0) - (k.temperror || 0));
     const top = el("div", "au-kpis");
     top.append(kpi("Mode now", mode, d.mode === "enforce" ? "reports that do not pass are held back" : d.mode === "log" ? "results recorded, nothing held back" : "not checked"),
       kpi("Reports checked", fmt(k.checked), `${d.period.from} to ${d.period.to}, Shadowserver's mail only`),
       // LGShare (loader.js): never "100.0%" while some checks failed, never "0.0%" when some passed (2026-11-26)
       kpi("Valid, expected signer", k.pass_rate == null ? "–" : window.LGShare.pct(k.pass_rate, 1), `${fmt(k.pass)} signed by ${d.domain}`, k.checked && k.pass < k.checked ? "warn" : "good"),
-      kpi("Did not pass", fmt(k.checked - k.pass - k.temperror), `${fmt(k.fail)} fail · ${fmt(k.none)} unsigned · ${fmt(k.other)} other signer · ${fmt(k.permerror)} cannot be checked`, (k.fail || k.none || k.other) ? "warn" : ""),
+      kpi("Did not pass", fmt(oddN), `${fmt(k.fail)} fail · ${fmt(k.none)} unsigned · ${fmt(k.other)} other signer · ${fmt(k.permerror)} cannot be checked`, (k.fail || k.none || k.other) ? "warn" : ""),
       kpi("Held back", fmt(k.held_back), `${fmt(k.released)} released · ${fmt(k.held_now)} held now`, k.held_now ? "warn" : ""),
       kpi("DNS did not answer", fmt(k.temperror), "not held against the report"),
       kpi("Fetched through the API", fmt(d.api.files), d.source === "api" ? "the pipeline fetches by API now: requests signed with the API secret, files from Shadowserver over HTTPS (no e-mail, so no DKIM)" : "the pipeline fetches by e-mail now"));
@@ -137,13 +140,10 @@
     }
     box.append(st);
 
-    // the server lists the newest 300: the heading gives every report that did not pass (the checks minus the passes),
-    // and says when the list holds fewer (2026-11-26: it read "300, newest 300" for 1,200)
-    const oddN = d.totals?.odd ?? Math.max(d.odd.length, (k.checked || 0) - (k.pass || 0));
     box.append(el("h3", "au-sub-h", `Reports that did not pass (${fmt(oddN)}${oddN > d.odd.length ? `: the newest ${fmt(d.odd.length)} are listed` : ""})`),
       d.odd.length ? table(["Checked (UTC)", "Result", "What it means", "What happened", "From", "Signer", "Why", "Subject", "Files"],
         d.odd.map((x) => [x.at.replace("T", " ").slice(0, 16), x.result, x.meaning, x.action_label, x.from_domain || "?", x.signer || "–", x.reason + (x.weak ? ` (${x.weak})` : ""), x.subject, x.files]))
-        : el("p", "muted", "Every report in the period passed."));
+        : el("p", "muted", k.temperror ? `No report in the period failed; DNS did not answer for ${fmt(k.temperror)} (not held against them).` : "Every report in the period passed."));
 
     // the server sends the newest 100 changes; their full count when it gives one, else "the newest 100" at the cap
     const chN = d.totals?.changes ?? d.changes.length;

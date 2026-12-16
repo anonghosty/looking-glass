@@ -42,9 +42,11 @@ case "$port" in ''|*[!0-9]*) echo "--port needs a number"; exit 1 ;; esac
 bind="$host:$port"
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 [ "$(id -u)" != 0 ] || { echo "Run this as the user the service will run as, not as root."; exit 1; }
+# --name: the one name rule (deploy/service_unit.py name-check; it says why when it refuses)
+command -v python3 >/dev/null || { echo "python3 is missing: sudo apt install python3 python3-venv"; exit 1; }
+python3 -I -X "$LG_PYX" deploy/service_unit.py name-check --name "$name" || exit 1
 
 step "1. This computer and Python"
-command -v python3 >/dev/null || { echo "python3 is missing: sudo apt install python3 python3-venv"; exit 1; }
 # Ubuntu 24.04 or later, Python 3.12, 3.13 or 3.14, an x86_64 or aarch64 processor: anything else is refused here,
 # before anything is installed (deploy/safe_libraries.py, the one place these rules live)
 python3 deploy/safe_libraries.py check-machine

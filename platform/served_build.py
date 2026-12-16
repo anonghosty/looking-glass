@@ -6,9 +6,11 @@ At each start of the service (features.py, only in the running service) this wri
 of every file the service loads from its folder (the top-level *.py modules and every file under templates/, static/js/
 and static/css/), one fingerprint over them, the time and the process id. The maintainer's go-live reads it on this
 computer and compares it with the staged build (compare()): a record that is missing, older than the reload, or naming
-other contents fails the go-live. Nothing new is served over the web: /healthz and every page stay as they were
-(anti-fingerprinting). The file is the service user's own (mode 600), written atomically: a temporary file opened with
-O_CREAT | O_EXCL | O_NOFOLLOW in data/, then renamed over the record.
+other contents fails the go-live. The record itself is never served: /healthz and every page stay as they were
+(anti-fingerprinting). static_cache.py puts 16 hex derived from the fingerprint in the /static/ addresses of the
+signed-in pages, so a signed-in user can tell two builds apart; nothing of it before sign-in. The file is the service
+user's own (mode 600), written atomically: a temporary file opened with O_CREAT | O_EXCL | O_NOFOLLOW in data/, then
+renamed over the record.
 
 tests/run_admin_db_tests.sh records its result beside it (data/admin_db_tests.json: the fingerprint of the code it ran
 on, each test and whether it passed), so the publish step can tell those tests passed on the code live serves.

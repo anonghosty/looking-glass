@@ -496,6 +496,30 @@ try:
     c.post("/api/pipeline/lock", json={}, headers=H)
     shutil.rmtree(q4, ignore_errors=True)
 
+    print("Held-back reports read from the pipeline's shared/ folder (B10-4)")
+    import pipeline_link as PL  # noqa: E402
+    shared_dir, rel_tmp, cwd0 = PIPE / PL.SHARED, tempfile.mkdtemp(prefix="lg-psheld-"), os.getcwd()
+    try:
+        shared_dir.mkdir()
+        shutil.copyfile(PIPE / PL.COPY_NAME, shared_dir / PL.COPY_NAME)
+        (shared_dir / "lib").mkdir()                   # the pipeline's modules as shared/ carries them
+        for m in ("mail_auth.py", "worker_settings.py"):
+            if (PIPE / m).exists():
+                shutil.copyfile(PIPE / m, shared_dir / "lib" / m)
+        (shared_dir / "held.json").write_text(json.dumps({"held": [{"name": "k-rel", "meta": dict(
+            base, result="none", reason="no DKIM signature", subject="Odd", files=["x.csv"])}]}))
+        os.makedirs(os.path.join(rel_tmp, "k-rel"))
+        open(os.path.join(rel_tmp, "k-rel", MA.RELEASE_FILE), "w").close()   # in the service's working folder
+        os.chdir(rel_tmp)
+        hj = c.get("/api/pipeline/held", headers=H).json or {}
+        hr = {x["id"]: x for x in hj.get("held", [])}.get("k-rel", {}) or {"answer": str(hj)[:300]}
+    finally:
+        os.chdir(cwd0)
+        shutil.rmtree(shared_dir, ignore_errors=True)
+        shutil.rmtree(rel_tmp, ignore_errors=True)
+    ok("…one listed from shared/ is not shown as asked because a folder of its name is in the service's working folder",
+       hr and hr.get("release_asked") is False, str(hr)[:300])
+
     print("Held-back reports none of whose files is in quarantine (Ponytail 2026-11-30, U1)")
     q5 = MA.quarantine_dir(PIPE, "k5")
     MA.write_meta(q5, "k5", dict(base, result="none", reason="no DKIM signature"), "Emptied", ["2026-11-30-scan_x-ex.csv"], set())

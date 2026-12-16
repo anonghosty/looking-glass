@@ -102,8 +102,8 @@ def t_audit():
     ok(f"archives kept in memory stay within {cap}", len(ch._cache) <= cap, f"{len(ch._cache)} kept")
     ok("every line of every archive is still read, twice the same", n1 == n2 == 60, f"{n1}, {n2}")
     newest = sorted(os.path.basename(p) for p in ch._cache)
-    ok("the newest archives are the ones kept", newest == [f"audit-2026-11-{i:02d}T000000.log.gz" for i in (10, 11, 12)]
-       or len(ch._cache) > cap, str(newest))
+    ok("the newest archives are the ones kept", newest == [f"audit-2026-11-{i:02d}T000000.log.gz" for i in range(13 - cap, 13)],
+       str(newest))
 
 
 def _closure(fn, name):
@@ -463,6 +463,10 @@ part("network look-ups per person (app._LOOKUP_SEEN)", t_lookup_seen)
 BOUNDS = {
     "app.py::_COUNTRY_BBOX": "one per country code in the country file (about 250 at most)",
     "app.py::_LOOKUP_SEEN": "people with a network look-up in the last minute (swept at each look-up)",
+    "asn_lookup.py::_LOCK_WARNED": "at most 2 paths per process: the registry lock (asn_lookup.py:183 "
+                                   "REGISTRY_LOCK_PATH) and data/connectors.json.lock (connectors.py:171/:175; every "
+                                   "product Targets() is built on the fixed data/connectors.json: connectors.py:83, "
+                                   ":341, connectors_worker.py:173); no part of the path comes from a request",
     "asn_prefixes.py::_CACHE": "one entry per kind (stored table, shipped copy, the listed AS numbers' ranges, added "
                                "ranges): a new table version or file replaces it (_put); cleared when a table is taken",
     "audit_portal.py::LABEL": "filled once at import, from fixed lists",

@@ -42,11 +42,16 @@ def run(label, v, **kw):
         return f"ERROR {type(e).__name__}: {e}"
 
 
+def masked(r):
+    """A masked string came back, not run()'s ERROR text (Ponytail batch 6 M4: a crash passed as a clean string)."""
+    return isinstance(r, str) and not r.startswith("ERROR ") and clean(r)
+
+
 print("== privacy.mask_text")
 r = run("bytes", b"seen at 192.0.2.1 by noc@example.org")
-ok("bytes: read as text and masked", isinstance(r, str) and clean(r), r)
+ok("bytes: read as text and masked", masked(r), r)
 r = run("bytearray", bytearray(b"from 198.51.100.4"))
-ok("bytearray: read as text and masked", isinstance(r, str) and clean(r), r)
+ok("bytearray: read as text and masked", masked(r), r)
 r = run("list", ["192.0.2.1", 5, None])
 ok("list: its strings masked, other items kept", isinstance(r, list) and clean(r) and r[1] == 5 and r[2] is None, r)
 r = run("tuple", ("a 192.0.2.5", "b"))
@@ -58,9 +63,9 @@ ok("set: masked, still a set", isinstance(r, set) and clean(r) and "plain" in r,
 r = run("frozenset", frozenset({"192.0.2.9"}))
 ok("frozenset: masked, still a frozenset", isinstance(r, frozenset) and clean(r), r)
 r = run("nested", [{"k": [b"192.0.2.9", ("198.51.100.4",)], "s": {"192.0.2.1"}}])
-ok("nested at any depth: masked", clean(r), r)
+ok("nested at any depth: masked", isinstance(r, list) and clean(r), r)
 r = run("host int", 3221225985, host=True)
-ok("a host field sent as a number (3221225985 = 192.0.2.1): masked as its text", isinstance(r, str) and "3221225985" not in r, r)
+ok("a host field sent as a number (3221225985 = 192.0.2.1): masked as its text", masked(r) and "3221225985" not in r, r)
 for v in (None, True, False, 0, 42, 1.5):
     ok(f"{v!r} outside a host field: returned as it is", run("as is", v) is v or run("as is", v) == v and type(run("as is", v)) is type(v),
        run("as is", v))

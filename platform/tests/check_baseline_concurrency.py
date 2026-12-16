@@ -10,12 +10,14 @@ project (the service's own data files are never written): it loads the past days
 selections at the same moment from several threads, and checks that every one gets its full baseline and that nothing
 was logged as failed. Read-only against the database. Usage: tests/check_baseline_concurrency.py
 """
+import fnmatch
 import logging
 import os
 import shutil
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import needs_db  # noqa: E402
+from _secret_names import ignore  # noqa: E402
 needs_db.require()   # no reachable MongoDB (a fresh clone, CI): skipped, not crashed
 import tempfile
 import threading
@@ -26,6 +28,29 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
 tmp = tempfile.mkdtemp(prefix="lg_blcheck_")
 failed_logs = []
+# data/ is copied: the baselines are built for this installation's constituency and settings (settings.json,
+# asns.json, constituency_blocks.json, schedule.json, the code book and caches). Never the people and secrets there,
+# which no baseline reads: accounts, sessions, passkeys, invites, the audit log and its keys, findings, notes,
+# advisories, analyst codes, kept searches, exports, the pipeline's API settings and secrets (review 2026-12-15)
+_NO_COPY_DATA = ("users.json*", "sessions.json", "passkey*", "invites.json", "login_counters.json", "audit*",
+                 "pipeline_secrets.json", "pipeline_api.json", "pipeline_requests*", "notes.json", "notifications.json",
+                 "findings.json", "cleared_findings*", "advisories", "acodes", "review_searches", "combo_exports",
+                 "peace_of_mind.json", "signin_*.json", "signup_conflicts*", "greetings.json", "tour_seen.json",
+                 "copy_seal*")
+# the same in data/'s sub-folders: the organisational patterns' findings, per-day results (days/), the researchers' view
+# and the asks, and the update helper's queued audit entries. No baseline reads data/hostpat/ (management.py imports
+# no pattern module; schedule.py reads days/ only for the Operations day check, with the hourly timer installed)
+_NO_COPY_IN = {"data": _NO_COPY_DATA,
+               "data/hostpat": ("findings.json", "research.json", "asks", "asks.json", "asks_history.json", "days"),
+               "data/update": ("audit_queue.jsonl",)}
+_secret_ignore = ignore(".venv", ".venvs", "__pycache__", "backups", "*.log", "mgmt_baseline.json")
+
+
+def _copy_ignore(folder, names):
+    out = set(_secret_ignore(folder, names))
+    rel = os.path.relpath(os.path.abspath(folder), SRC).replace(os.sep, "/")
+    out |= {n for n in names if any(fnmatch.fnmatch(n, p) for p in _NO_COPY_IN.get(rel, ()))}
+    return out
 
 
 class Catch(logging.Handler):
@@ -35,8 +60,13 @@ class Catch(logging.Handler):
 
 
 try:
-    shutil.copytree(SRC, os.path.join(tmp, "p"), ignore=shutil.ignore_patterns(".venv", ".venvs", "__pycache__", "backups", "*.log", "mgmt_baseline.json"))
+    # never a copy of the installation's secrets (.env and its copies, env_backups/, keys: tests/_secret_names.py,
+    # review 2026-12-15) nor data/'s people files; the copy makes its own data/ keys (auth.py, automation.key read
+    # below is the copy's)
+    shutil.copytree(SRC, os.path.join(tmp, "p"), ignore=_copy_ignore)
     P = os.path.join(tmp, "p")
+    if os.path.isfile(os.path.join(SRC, ".env")):    # the database settings: a link to the installation's own, never a copy
+        os.symlink(os.path.join(SRC, ".env"), os.path.join(P, ".env"))
     sys.path.insert(0, P); os.chdir(P)
     os.environ["TRUST_PROXY"] = "0"     # called in-process, not through a reverse proxy (proxy_guard.py)
     import app as tm  # noqa: E402
@@ -87,7 +117,7 @@ try:
     complete = [u for u, (b, _) in results.items() if b and b["available"] == (b0["available"] if "/comms" in u else s0["available"])]
     slow = max(dt for _, dt in results.values())
     print(f"{len(urls)} new selections at once: {len(complete)} complete baselines, slowest {slow:.1f}s, all in {time.time() - t:.1f}s")
-    print(f"failures logged: {len(failed_logs)}" + (f" — {failed_logs[:2]}" if failed_logs else ""))
+    print(f"failures logged: {len(failed_logs)}" + (f": {failed_logs[:2]}" if failed_logs else ""))
     ok = len(complete) == len(urls) and not failed_logs
     # each incomplete selection named: its platform, kind, value and the days its baseline found of those expected; a
     # selection asked twice (two facet values the answer gave alike, "hidden" for instance) is named too: it is one

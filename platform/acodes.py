@@ -535,7 +535,16 @@ def install(app, ctx):
             entry["pair"] = {"key": pair["pair"], "kind": pair["kind"], "asn": pair["asn"], "day": pair["day"]}
             if pair.get("section"):
                 entry["pair"]["section"] = pair["section"]             # lgolink3d
-        evs = records(entry)
+        import beacon_stats
+        days = None
+        if platform == "comms" and beacon_stats.names_beacon(sel.get("value")):
+            # a Beacon filter matches on labels a request decodes only within its budget: the code's records (kept for
+            # good) are taken once the day is labelled (beacon_stats.ready), never from a partial match. The day is
+            # looked up ONCE and that copy read: a reload in between cannot hand records() an unlabelled copy
+            days = days_of(entry)
+            if not all(beacon_stats.ready(d) for d in days):
+                return jsonify(error="The day's beacons are still being decoded. Try again in a minute."), 409
+        evs = records(entry) if days is None else records(entry, days=days)
         entry.pop("code")
         if not evs:
             return jsonify(error="This selection has no records on its day: nothing to pass on."), 400
@@ -911,11 +920,15 @@ def install(app, ctx):
         entry = book.get(code)
         if not entry or entry.get("kind") != "a":
             return jsonify(error="No such analyst code."), 404
+        held = (entry.get("sel") or {}).get("beacon") and not small_codes.viewer_sees_hosts()
         with book.lock:                                    # ticked before: the same code
             book._load()
             for c, e in book.data.items():
                 s = e.get("sel") or {}
                 if e.get("kind") == "a" and s.get("from_code") == code and s.get("issue") == name:
+                    # made earlier by a viewer who sees hosts: the 5-device hold still applies to this viewer
+                    if held and (e.get("hosts") or 0) < small_codes.MIN_HOSTS:
+                        return jsonify(error=small_codes.HELD), 409
                     return jsonify(code=c, hosts=e.get("hosts"), records=e.get("records"), name=name)
         host = (lambda e: e.get("src_ip") or "") if entry["platform"] == "comms" else (lambda e: e.get("ip") or "")
         hosts = {host(e) for e in records(entry) if host(e)}

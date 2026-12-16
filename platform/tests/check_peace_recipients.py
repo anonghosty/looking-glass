@@ -27,7 +27,7 @@ is refused while findings wait on that administrator ("Refuse until handed on").
    refuses (409); peace.set, acodes.py, beacon_findings.py and notes.py take that lock (findings.HANDOVER_LOCK).
 The app runs on a temporary copy of the platform (tests/lg_inproc.py); stores are temporary files; made-up accounts.
 Run: .venv/bin/python tests/check_peace_recipients.py"""
-import base64, json, os, re, secrets, sys, tempfile, time  # noqa: E401
+import atexit, base64, json, os, re, secrets, shutil, sys, tempfile, time  # noqa: E401
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -56,7 +56,30 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:900]}]" if info and not cond else ""), flush=True)
 
 
-tmp = tempfile.mkdtemp(prefix="lg-peace-recipients-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-peace-recipients-"))
 AU = A.AUTH
 users, sessions, throttle, roles = AU["users"], AU["sessions"], AU["throttle"], AU["roles"]
 AUDIT = []
@@ -352,5 +375,7 @@ for mod in ("acodes.py", "beacon_findings.py", "notes.py"):
        (len(wrapped), len(creates)))
 
 print(f"\n{checks - len(fails)} of {checks} peace-of-mind recipient checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

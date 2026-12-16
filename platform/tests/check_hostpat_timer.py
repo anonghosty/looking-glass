@@ -3,12 +3,12 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Organisational patterns' timer (P2; patterns_spec.md :50-51: the retention rule before the timer unit):
 - the retention rule is in the worker (hostpat_detect.drop_hosts on every run, also with no new day) before any unit;
-- deploy/looking-glass-hostpat.{service,timer}.template: once a day, the worker as a oneshot service, the same sandbox
+- deploy/looking-glass-hostpat.{service,timer}.template: every hour, the worker as a oneshot service, the same sandbox
   as the unusual-activity worker (the code read-only, data/ the one place it writes, nothing there run), its own
   sandbox check (--kind hostpat);
 - deploy/service_unit.py renders it (render_unit) with no @...@ left, lists it among the units it installs and checks;
 - deploy/hostpat_timer.sh install / status / remove / run, as unusual_timer.sh; bash -n clean; executable;
-- sandbox_selfcheck.py knows the kind, job_schedule.py lists the job, the installer sets the timer up.
+- sandbox_selfcheck.py knows the kind, job_schedule.py lists the job at the timer's own interval, the installer sets the timer up.
 Offline. Run from the platform's folder: .venv/bin/python tests/check_hostpat_timer.py
 """
 import os
@@ -92,8 +92,38 @@ ok("hostpat_timer.sh: the unusual timer's script but for names and words (at mos
 
 import sandbox_selfcheck  # noqa: E402
 ok("sandbox_selfcheck: the kind and its label", "hostpat" in sandbox_selfcheck.KINDS and "hostpat" in sandbox_selfcheck.LABELS)
-js = read("job_schedule.py")
-ok("job_schedule: the daily job listed", '_job("hostpat_read"' in js and '"every_s": 86400' in js)
+# the job table against the timer itself, never fixed text (Ponytail B22-1, 2026-12-15: the table said once a day at
+# 06:00 UTC while the timer ran every hour)
+SPAN = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hr": 3600, "hour": 3600, "hours": 3600, "d": 86400, "day": 86400, "days": 86400}
+
+
+def timer_s(key, text=None):
+    """A [Timer] setting's time span in seconds (systemd.time: "1h", "15min", "2h 30min", "900"); None when absent or
+    not read in full (a unit this check does not know fails the row, never counts as 0)."""
+    m = re.search(rf"(?m)^{key}=(.+)$", tmr if text is None else text)
+    if not m:
+        return None
+    text = m.group(1).strip()
+    parts = re.findall(r"(\d+)\s*([a-z]*)", text)
+    if not parts or re.sub(r"(\d+)\s*([a-z]*)|\s+", "", text) or any((u or "s") not in SPAN for _n, u in parts):
+        return None
+    return sum(int(n) * SPAN[u or "s"] for n, u in parts)
+
+
+import job_schedule  # noqa: E402
+hp_job = job_schedule.BY_NAME.get("hostpat_read") or {}
+every, boot = timer_s("OnUnitActiveSec"), timer_s("OnBootSec")
+ok("job_schedule: the job's interval is the timer's (OnUnitActiveSec), its first run the timer's OnBootSec",
+   every and hp_job.get("rule", {}).get("every_s") == every and hp_job.get("rule", {}).get("after_start_s") == boot,
+   (hp_job.get("rule"), every, boot))
+words = {3600: "every hour", 86400: "once a day"}.get(every, "")
+delay = timer_s("RandomizedDelaySec")
+spread = f"plus up to {delay // 60} minutes" if delay and delay % 60 == 0 else ""
+ok("job_schedule: its words say the same as the timer (interval, RandomizedDelaySec)", bool(words) and bool(spread)
+   and hp_job.get("when", "").startswith(words) and spread in hp_job.get("when", "") and "06:00" not in hp_job.get("when", ""),
+   (hp_job.get("when"), every, delay))
+ok("timer_s: a unit it does not know is not read as 0 (the rows above then fail)",
+   timer_s("X", "X=5fortnights\n") is None and timer_s("X", "X=1h 5x\n") is None and timer_s("X", "X=2h 30min\n") == 9000)
 # the installer: tools/release_root/install.sh in the maintainer's copy; install.sh at the top of a release, beside
 # platform/ (make_release.py copies release_root there and ships no tools/release_root). Neither: a FAIL, never a skip.
 INSTALLERS = [p for p in (os.path.join(ROOT, "tools", "release_root", "install.sh"), os.path.join(os.path.dirname(ROOT), "install.sh"))

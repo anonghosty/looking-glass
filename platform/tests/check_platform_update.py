@@ -13,7 +13,7 @@
    asks for the every-time confirmation (stepup.py), looking for one does not.
 3. The files: the helper's units run as the installation's user, never root, with the code writable only for the run.
 Nothing outside temporary folders is touched. Needs git and ssh-keygen. Run: .venv/bin/python tests/check_platform_update.py"""
-import importlib.util, json, os, shutil, stat, subprocess, sys, tempfile, time
+import atexit, importlib.util, json, os, shutil, stat, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -37,7 +37,30 @@ if not (shutil.which("git") and shutil.which("ssh-keygen")):
 spec = importlib.util.spec_from_file_location("update_run", os.path.join(ROOT, "deploy", "update_run.py"))
 UR = importlib.util.module_from_spec(spec); spec.loader.exec_module(UR)
 VI = UR.VI
-tmp = tempfile.mkdtemp(prefix="lg-update-check-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-update-check-"))
 ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
            GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
@@ -343,6 +366,5 @@ for t in ("unusual_timer.sh", "connectors_timer.sh", "hostpat_timer.sh"):
 for f in ("deploy/update_run.py", "deploy/update_helper.sh"):
     ok(f"{f} can be run (mode 755)", stat.S_IMODE(os.stat(os.path.join(ROOT, f)).st_mode) == 0o755)
 
-shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} update checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

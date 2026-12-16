@@ -782,7 +782,8 @@ def api_facets():
     beacons = not demo and beacon_stats.ready(day)      # labelled in the background once per loaded day
     flt = narrow_filters(parse_filters(request.args), day, request.args)
     sees = demo and _privacy.viewer_sees_free_text()      # who reads the report text (privacy.kept_value)
-    key = ("facets", day_key(day), demo, sees, asn_registry.mtime, registry.version, beacons, filters_key(flt))
+    key = ("facets", day_key(day), demo, sees, asn_registry.mtime, registry.version, beacons, filters_key(flt),
+           "beacon" in (flt or {}) and beacon_stats.ready(day))     # as "stats": for masked viewers too
     return jsonify(RCACHE.get(key, lambda: _facets_core(day, demo, beacons, flt)))
 
 
@@ -844,7 +845,8 @@ def api_stats():
     demo = is_demo()
     viewer = _privacy._current_viewer() if demo else None    # who reads the free text (privacy.free_text)
     sees = bool(viewer) and _privacy.viewer_sees_free_text(viewer)
-    key = ("stats", day_key(day), demo, sees, settings.version, asn_registry.mtime, filters_key(flt))
+    key = ("stats", day_key(day), demo, sees, settings.version, asn_registry.mtime, filters_key(flt),
+           "beacon" in (flt or {}) and beacon_stats.ready(day))     # a Beacon filter's answer kept apart until labelled
     out = dict(RCACHE.get(key, lambda: _stats_core(day, flt, demo, viewer)))  # shared by every viewer of the same selection
     # what depends on the replay moment is worked out per request
     out["as_of"] = iso(rn)
@@ -935,7 +937,8 @@ def api_geo():
     rn = parse_iso(request.args.get("at"), replay_now())
     day = store.get(rn)
     flt = narrow_filters(parse_filters(request.args), day, request.args)
-    return jsonify(RCACHE.get(("geo", day_key(day), filters_key(flt)), lambda: _geo_core(day, flt)))
+    return jsonify(RCACHE.get(("geo", day_key(day), filters_key(flt),
+                               "beacon" in (flt or {}) and beacon_stats.ready(day)), lambda: _geo_core(day, flt)))
 
 
 def _geo_core(day, flt):
@@ -998,7 +1001,8 @@ def api_replayed():
     if flt:
         # the selection's records found once per loaded day and kept (replay_counts.py); each poll is a binary search.
         # hosts: distinct source hosts (the empty stream says "its IP address" or "their N IP addresses")
-        m = REPLAY_COUNTS.of(day, filters_key(flt), lambda e: matches(e, flt), lambda e: e["src_ip"])
+        m = REPLAY_COUNTS.of(day, (filters_key(flt), "beacon" in flt and beacon_stats.ready(day)),
+                             lambda e: matches(e, flt), lambda e: e["src_ip"])
         replayed, nxt = REPLAY_COUNTS.at(m, rn.timestamp())
         total, hosts = len(m["keys"]), m["hosts"]
     else:

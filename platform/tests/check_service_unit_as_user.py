@@ -7,8 +7,8 @@ checks the rest as root on the maintainer's test machine).
 2. as_user_refusal(): a missing name, root, an unknown user and a user who does not own the project are refused; the
    folder's owner is accepted.
 3. as_root_refusal(): only the sudo path's steps (install -m 644 <deploy/x.service> <systemd folder>, daemon-reload,
-   restart, ca-copy, the audit key move) pass; anything else (another source or target, other commands, a shell) does
-   not.
+   restart, ca-copy, the audit key move) pass; anything else (another source or target, another service's unit for
+   install or restart, other commands, a shell) does not.
 4. drop_to(): initgroups, then setgid, then setuid, and a setuid(0) that must fail; in the child only (root_as_user).
 5. The neutral sentence: unit_check.NOT_ACTIVE and service_unit.py say "not active on this server", never "on live".
 Run: .venv/bin/python tests/check_service_unit_as_user.py"""
@@ -70,6 +70,7 @@ try:
     py = sys.executable
     good = [["install", "-m", "644", unit_src, os.path.join(SU.SYSTEMD_DIR, "lg-x.service")],
             ["systemctl", "daemon-reload"], ["systemctl", "restart", "lg-x.service", "lg-x-unusual.timer"],
+            ["systemctl", "restart", "lg-x"],
             [py, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", os.path.abspath(SU.__file__),
              "ca-copy", "/etc/ssl/x.pem"],
             [py, "-I", "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
@@ -79,13 +80,17 @@ try:
            ["install", "-m", "644", unit_src, "/usr/local/bin/lg-x.service"],
            ["install", "-m", "644", unit_src, os.path.join(SU.SYSTEMD_DIR, "x.sh")],
            ["systemctl", "enable", "lg-x.service"], ["systemctl", "restart", "x; rm -rf /"],
+           ["install", "-m", "644", unit_src, os.path.join(SU.SYSTEMD_DIR, "sshd.service")],      # another service's unit
+           ["install", "-m", "644", unit_src, os.path.join(SU.SYSTEMD_DIR, "lg-xx.service")],
+           ["systemctl", "restart", "sshd.service"], ["systemctl", "restart", "lg-x.service", "sshd"],
+           ["systemctl", "restart", "lg-x.service", "lg-x.service"], ["systemctl", "restart", "lg-x-update.socket"],
            ["/bin/sh", "-c", "id"], ["chown", "root", "/x"], ["rm", "-rf", "/"],
            [py, "-I", "-X", "pycache_prefix=/x", "/tmp/evil.py", "ca-copy", "/x"],
            [py, "-c", "print(1)"], "install", [], None]
-    ok("each of the sudo path's steps passes", all(SU.as_root_refusal(s) == "" for s in good),
-       [(s, SU.as_root_refusal(s)) for s in good if SU.as_root_refusal(s)])
-    ok("anything else is refused", all(SU.as_root_refusal(s) for s in bad),
-       [s for s in bad if not SU.as_root_refusal(s)])
+    ok("each of the sudo path's steps passes", all(SU.as_root_refusal(s, name="lg-x") == "" for s in good),
+       [(s, SU.as_root_refusal(s, name="lg-x")) for s in good if SU.as_root_refusal(s, name="lg-x")])
+    ok("anything else is refused", all(SU.as_root_refusal(s, name="lg-x") for s in bad),
+       [s for s in bad if not SU.as_root_refusal(s, name="lg-x")])
 
     print("\n4. The drop, one way, in the child")
     d_src = inspect.getsource(SU.drop_to)

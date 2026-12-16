@@ -93,11 +93,188 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:800]}]" if info != "" and not cond else ""), flush=True)
 
 
+def stopped_probe(sig):
+    """A child makes an Install (tests/_system_units.py) whose copy and outside folder are made-up, with a stand-in
+    systemctl and systemd folder (no root, nothing real), and waits in try/finally: clean(); here it gets SIG.
+    (exit code, copy left, outside folder left)."""
+    import shutil
+    import signal
+    import subprocess
+    import tempfile
+    t = tempfile.mkdtemp(prefix="lg-check-stopped-")
+    try:
+        b, sysd, top, extra = (os.path.join(t, x) for x in ("bin", "systemd", "top", "lg-stopped-0123abcd-update"))
+        for d in (b, sysd, top, extra):
+            os.makedirs(d)
+        with open(os.path.join(b, "systemctl"), "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(b, "systemctl"), 0o700)
+        code = ("import os, sys, time\n"
+                f"sys.path.insert(0, {HERE!r})\n"
+                "import _system_units as SU\n"
+                f"SU.SYSTEMD_DIR = {sysd!r}\n"
+                "i = SU.Install('stopped')\n"
+                f"i.top, i.extra = {top!r}, [{extra!r}]\n"
+                "try:\n"
+                "    print('ready', flush=True)\n"
+                "    time.sleep(60)\n"
+                "finally:\n"
+                "    i.clean()\n")
+        env = dict(os.environ, PATH=b + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+                   LG_PROBE_USER=os.environ.get("LG_PROBE_USER") or pwd_name())
+        p = subprocess.Popen([sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", "-c", code],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=env, start_new_session=True)
+        line = p.stdout.readline().strip()
+        if line != "ready":
+            p.kill()
+            return ("did not start", p.communicate()[1][-300:]), True, True
+        p.send_signal(sig)
+        try:
+            p.wait(60)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        return p.returncode, os.path.exists(top), os.path.exists(extra)
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def pwd_name():
+    """The ordinary user this runs as, or the one owning the platform folder (root: LG_PROBE_USER is set)."""
+    import pwd
+    u = pwd.getpwuid(os.getuid())
+    return u.pw_name if u.pw_uid != 0 else pwd.getpwuid(os.stat(SU.PLAT).st_uid).pw_name
+
+
+def made_up_leftovers():
+    """earlier_leftovers() on a made-up /etc, /var/lib, /home and systemd folder: (found, planted)."""
+    import shutil
+    import tempfile
+    t = tempfile.mkdtemp(prefix="lg-check-leftovers-")
+    try:
+        etc, var_lib, home, sysd = (os.path.join(t, x) for x in ("etc", "var_lib", "home", "systemd"))
+        planted = [os.path.join(etc, "lg-probe-5629772b-ca"), os.path.join(var_lib, "lg-probe-5629772b-update"),
+                   os.path.join(home, "csirt", "lg-skip-0a1b2c3d"), os.path.join(sysd, "lg-probe-5629772b.service"),
+                   os.path.join(sysd, "lg-probe-5629772b-update.path"), os.path.join(sysd, "lg-probe-5629772b.service.d"),
+                   os.path.join(sysd, "timers.target.wants", "lg-updnarrow-deadbeef-unusual.timer")]
+        decoys = [os.path.join(etc, "looking-glass-ca"), os.path.join(etc, "lg-probe-5629772-ca"),
+                  os.path.join(var_lib, "lg-probe-5629772bx-update"), os.path.join(home, "csirt", "looking-glass"),
+                  os.path.join(home, "csirt", "lg-probe-results"), os.path.join(sysd, "looking-glass.service"),
+                  os.path.join(sysd, "looking-glass-update.path"), os.path.join(sysd, "lg-probe-feedface.service")]
+        for p in planted + decoys:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if p.endswith((".d", "-ca", "-update")) or os.path.basename(p) in ("lg-skip-0a1b2c3d", "looking-glass", "lg-probe-results"):
+                os.makedirs(p, exist_ok=True)
+            else:
+                open(p, "w").close()
+        found = SU.earlier_leftovers((etc, var_lib, home, sysd), exclude=("lg-probe-feedface",))
+        return found, sorted(planted)
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def unregistered_outside():
+    """An Install (made-up /var/lib, /etc and systemd folder, a stand-in systemctl) whose update unit's state folder
+    (systemd's StateDirectory=@NAME@: /var/lib/<name>-update) and CA copy (/etc/<name>-ca) exist but were never put
+    in extra, as this probe's update unit leaves them: (left() before clean(), left() after clean(), expected)."""
+    import shutil
+    import tempfile
+    t = tempfile.mkdtemp(prefix="lg-check-outside-")
+    old = (SU.VAR_LIB if hasattr(SU, "VAR_LIB") else None, SU.ETC if hasattr(SU, "ETC") else None, SU.SYSTEMD_DIR,
+           os.environ.get("PATH", ""))
+    try:
+        var_lib, etc, sysd, b = (os.path.join(t, x) for x in ("var_lib", "etc", "systemd", "bin"))
+        for d in (var_lib, etc, sysd, b):
+            os.makedirs(d)
+        with open(os.path.join(b, "systemctl"), "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(b, "systemctl"), 0o700)
+        SU.VAR_LIB, SU.ETC, SU.SYSTEMD_DIR = var_lib, etc, sysd
+        os.environ["PATH"] = b + os.pathsep + old[3]
+        i = SU.Install("outside")
+        i.top = os.path.join(t, "top")
+        os.makedirs(i.top)
+        unit = f"{i.name}-update.service"
+        open(os.path.join(sysd, unit), "w").close()
+        i.units.append(os.path.join(sysd, unit))
+        i.names.append(unit)
+        want = sorted([os.path.join(var_lib, f"{i.name}-update"), os.path.join(etc, f"{i.name}-ca")])
+        for p in want:
+            os.makedirs(p)
+        open(os.path.join(want[1], "mongo_ca.pem"), "w").close()
+        before = [p for p in i.left() if p in want]
+        i.clean()
+        return before, [p for p in want if os.path.lexists(p)], want
+    finally:
+        if old[0] is not None:
+            SU.VAR_LIB = old[0]
+        if old[1] is not None:
+            SU.ETC = old[1]
+        SU.SYSTEMD_DIR = old[2]
+        os.environ["PATH"] = old[3]
+        shutil.rmtree(t, ignore_errors=True)
+
+
+print("0. The probes' own clean-up (tests/_system_units.py; no root needed here)")
+try:
+    _b, _a, _w = unregistered_outside()
+except Exception as e:                     # noqa: BLE001
+    _b, _a, _w = [f"{type(e).__name__}: {e}"], ["?"], []
+ok("left() sees the update unit's /var/lib/<name>-update (systemd's StateDirectory=) and /etc/<name>-ca though no "
+   "check registered them, and clean() removes both", _b == _w and _a == [], {"seen": _b, "left after clean": _a, "made": _w})
+import signal as _signal  # noqa: E402
+for _sig, _nm in ((_signal.SIGTERM, "SIGTERM (the runner's timeout, systemctl stop)"), (_signal.SIGHUP, "SIGHUP")):
+    try:
+        _res = stopped_probe(_sig)
+    except Exception as e:                 # noqa: BLE001  (a failing row, never a crash)
+        _res = (f"{type(e).__name__}: {e}", True, True)
+    ok(f"a probe stopped by {_nm} still runs its clean-up: its copy and its folder outside it are removed, exit 128+signal",
+       _res[0] == 128 + _sig and not _res[1] and not _res[2], {"exit": _res[0], "copy left": _res[1], "outside folder left": _res[2]})
+try:
+    _found, _planted = made_up_leftovers()
+except Exception as e:                     # noqa: BLE001
+    _found, _planted = [f"{type(e).__name__}: {e}"], []
+ok("earlier_leftovers() names what an earlier run left (/etc/<run>-ca, /var/lib/<run>-update, the home copy, its unit "
+   "files, .d and *.wants links) and nothing else (the installation's own, a near name, the run excluded)",
+   _found == _planted, {"found": _found, "planted": _planted})
+
+
+def made_up_feed_sandbox():
+    """earlier_leftovers() on a made-up /home: check_feed_verify_sandbox.py's lg-feed-sandbox-<8 hex> (a hyphenated
+    tag) is found; near names are not. (found, planted)."""
+    import shutil
+    import tempfile
+    t = tempfile.mkdtemp(prefix="lg-check-feedsandbox-")
+    try:
+        empty, home = os.path.join(t, "empty"), os.path.join(t, "home")
+        os.makedirs(empty)
+        planted = [os.path.join(home, "csirt", "lg-feed-sandbox-0a1b2c3d")]
+        decoys = [os.path.join(home, "csirt", n) for n in ("lg-feed-sandboxx-0a1b2c3d", "lg-feed-other-0a1b2c3d",
+                                                            "lg-feed-sandbox-0a1b2c3", "lg-feed-sandbox-0a1b2c3dz")]
+        for p in planted + decoys:
+            os.makedirs(p)
+        return SU.earlier_leftovers((empty, empty, home, empty)), planted
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+try:
+    _found, _planted = made_up_feed_sandbox()
+except Exception as e:                     # noqa: BLE001
+    _found, _planted = [f"{type(e).__name__}: {e}"], []
+ok("earlier_leftovers() finds a planted /home/<user>/lg-feed-sandbox-<8 hex> (check_feed_verify_sandbox.py's copy, a "
+   "hyphenated tag) and no near name (lg-feed-sandboxx-, lg-feed-other-, 7 or 9 characters of id)",
+   _found == _planted, {"found": _found, "planted": _planted})
+
 can, why = SU.need_system()
 ok("root with a running system manager", can, why)
 if not can:
     print(f"\n{checks - len(fails)} of {checks} narrowed update unit checks passed; FAILED: {fails}")
     sys.exit(1)
+_left = SU.earlier_leftovers()
+ok("no earlier probe run left anything on this machine (its CA copy, state folder, copy or units; remove them first)",
+   not _left, _left)
 inst = SU.Install("updnarrow")
 try:
     inst.copy(database=True, venv=True)

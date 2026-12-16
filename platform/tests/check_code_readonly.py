@@ -74,6 +74,7 @@ INVENTORY = {
     "name_definitions.py::api_kb_entry": (2, "data: data/definitions.json"),
     "app.py::api_networks_entry": (2, "data: data/asns.json"),
     "asn_lookup.py::save": (2, "data: data/asns.json"),
+    "asn_lookup.py::_RegistryLock.acquire": (1, "data: data/asns.json.lock (held with flock, never removed)"),
     "at_rest.py::_run": (1, "runs: findmnt/lsblk/cryptsetup status, read only"),
     "attack_map.py::AttackMap._locked": (1, "data: data/.attack_mappings.lock"),
     "attack_map.py::AttackMap._write": (3, "data: data/attack_mappings.json"),
@@ -120,7 +121,8 @@ INVENTORY = {
     "config_page.py::_save": (2, "data: data/configuration.json"),
     "asn_prefixes.py::_write_private": (4, "data: data/asn_prefixes.json, data/asn_ranges_added.json (a temporary file of its own beside each, then replaced; owner-only)"),
     # the approved-features release (2026-11-24): connector targets, their encrypted keys, passkeys
-    "connectors.py::Targets.save": (2, "data: data/connectors.json"),
+    "connectors.py::Targets._write": (2, "data: data/connectors.json"),
+    "connectors.py::Targets._locked.held": (1, "data: data/connectors.json.lock (held with flock, never removed)"),
     "connectors.py::Vault._save": (2, "data: data/connector_keys.enc"),
     # the connectors' sender runs as its own process (its timer, deploy/looking-glass-connectors.*); the service
     # imports the module only for day_signature (schedule.py sig_of), a read (count_documents), so these never run
@@ -150,7 +152,7 @@ INVENTORY = {
     "first_run.py::SetupCode.discard": (1, "data: data/setup_code"),
     "first_run.py::SetupCode.sync": (1, "data: data/setup_code"),
     "geo.py::Geocoder.flush": (2, "data: data/geocache.json"),
-    "greetings.py::Welcomed.first_time": (3, "data: data/greetings.json"),
+    "greetings.py::Welcomed.first_time": (4, "data: data/greetings.json (its temporary file removed when the write fails)"),
     "insider.py::Sealer.prune": (2, "data: data/copy_seals.jsonl"),
     "insider.py::Sealer.write": (2, "data: data/copy_seals.jsonl"),
     "insider.py::install.note_small_trace": (2, "data: data/trace_watch.json"),
@@ -222,7 +224,6 @@ INVENTORY = {
     "signin_check.py::_write": (3, "data: data/signin_check.json (the administrators' sign-in check, owner-only)"),
     "person_code.py::_key": (4, "data: data/person_code.key (the per-account codes' key, made once, owner-only)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
-    "platform_update.py::_installed_tag": (1, "runs: git describe --tags --exact-match HEAD, read only"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
     "signup_conflicts.py::_rewrite": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
                                          "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov); "

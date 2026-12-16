@@ -5,7 +5,8 @@
 skips them, so their placeholder timestamps (all rows at 00:00 of the day they were shared) never become a false spike
 in the replay, the day's totals or the Executive 7-day comparison; the Overview lists them apart, counts only; and the
 pipeline loads a "special-<name>" file into special_<name> instead of quarantining it.
-Uses a throwaway mongod in a scratch folder (skipped where mongod is not installed); never touches the real database.
+Uses a throwaway mongod in a scratch folder; never touches the real database. Where mongod or pymongo is missing, or the
+pipeline is not beside the platform, that part is not run and the check exits 77 (counted as skipped).
 Run: .venv/bin/python tests/check_special_reports.py"""
 import os
 import shutil
@@ -20,6 +21,7 @@ sys.path.insert(0, HERE)
 import special_reports as SR  # noqa: E402
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -48,7 +50,8 @@ for d in ("../database", "../shadowserver"):
         ok("every other report name is unchanged", all(RN.canonical(x) == x for x in ("scan_http", "event4_sinkhole_http", "population_http")))
         break
 else:
-    print("  skip  the pipeline folder is not beside the platform")
+    print("  not run here: the pipeline folder is not beside the platform")
+    NOT_HERE.append("the pipeline's report names (the pipeline folder is not beside the platform)")
 
 mongod = shutil.which("mongod")
 try:
@@ -56,7 +59,8 @@ try:
 except ImportError:
     MongoClient = None
 if not mongod or MongoClient is None:
-    print("  skip  the registry and listing checks (no mongod or pymongo here)")
+    print("  not run here: the registry and listing checks (no mongod or pymongo here)")
+    NOT_HERE.append("the registry and listing checks (no mongod or pymongo here)")
 else:
     from services import ServiceRegistry  # noqa: E402
     from sources import Registry  # noqa: E402
@@ -137,4 +141,7 @@ else:
         shutil.rmtree(tmp, ignore_errors=True)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

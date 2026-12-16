@@ -10,6 +10,7 @@
    key planted there; the administrators' bell names every file from both, says since when it was readable by the
    web service and that the fix is to move it into secrets/
 Throwaway copies only. Run: .venv/bin/python tests/check_pipeline_secret_files.py"""
+import fnmatch
 import importlib.util
 import json
 import logging
@@ -24,6 +25,7 @@ PLAT = os.path.dirname(HERE)
 DB_SRC = os.path.join(os.path.dirname(PLAT), "database")
 sys.path.insert(0, PLAT)
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 checks, fails = 0, []
 
 
@@ -42,6 +44,21 @@ def load(path, name):
     return m
 
 
+# what the throwaway copy of the pipeline never takes (any case, at any depth): every secret name of the one list
+# (tests/_secret_names.py SECRET_NAMES: .env and its copies and swap files, env_backups/, secrets/, keys/, key,
+# certificate and credential files), and the pipeline's data: its virtual environments, logs, shared files,
+# quarantine, report folders, backups and state databases
+sys.path.insert(0, HERE)
+import _secret_names  # noqa: E402
+SKIP = _secret_names.SECRET_NAMES + ("__pycache__", ".venv*", "logs", "shared", "quarantine", "*_backup", "backups",
+                                     "*.sqlite", "*.sqlite-*")
+
+
+def _skip(path, names):
+    """shutil.copytree's ignore: every name matching SKIP, without regard to case (SKIP's patterns are lower case)."""
+    return {n for n in names if any(fnmatch.fnmatchcase(n.lower(), s) for s in SKIP)}
+
+
 PEM = "-----BEGIN " + "PRIVATE KEY-----\nmadeupmadeup\n-----END " + "PRIVATE KEY-----\n"     # made up, built here
 if not os.path.isfile(os.path.join(DB_SRC, "secrets_gate.py")):
     ok("the pipeline's secrets_gate.py is beside the platform (database/)", False, DB_SRC)
@@ -54,13 +71,15 @@ try:
     print("1. Staging: the pipeline's folder as the release ships it")
     has_list = os.path.isfile(os.path.join(DB_SRC, ".release_fingerprints"))
     if not has_list:
-        ok("the release's file list (database/.release_fingerprints) is there to compare with", not NO_SKIP)
+        if NO_SKIP:
+            ok("the release's file list (database/.release_fingerprints) is there to compare with", False)
+        print("  (no database/.release_fingerprints here: the shipped pipeline's own check is not run here)")
+        NOT_HERE.append("1's check of the pipeline as shipped (no database/.release_fingerprints here)")
     else:
         r = SG.check(DB_SRC)
         ok("no file of the shipped pipeline looks like it holds a secret", r["ok"], [SG.message(f) for f in r["findings"]])
     p = W / "database"
-    shutil.copytree(DB_SRC, p, ignore=shutil.ignore_patterns("__pycache__", ".venv*", "logs", "*_backup", "quarantine",
-                                                            "shared", ".env", "env_backups", "secrets"))
+    shutil.copytree(DB_SRC, p, ignore=_skip)
     (p / "deploy-key.pem").write_text(PEM)                 # outside .env, env_backups/ and secrets/
     (p / "secrets").mkdir(exist_ok=True)
     (p / "secrets" / "kept.pem").write_text(PEM)           # where it belongs
@@ -121,4 +140,7 @@ finally:
     shutil.rmtree(W, ignore_errors=True)
 
 print(f"\n{checks - len(fails)} of {checks} secret-file checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

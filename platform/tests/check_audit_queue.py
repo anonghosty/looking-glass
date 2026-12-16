@@ -16,10 +16,13 @@
    self-check and the backup status are written under data/update/ and read merged with data/ (the newer kept);
    set_aside_reference's read-only data/ is said and the update goes on.
 No database, no network; a temporary folder only. Run: .venv/bin/python tests/check_audit_queue.py"""
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -46,7 +49,30 @@ except ImportError as e:
     print(f"\n{checks - len(fails)} of {checks} audit queue checks passed; FAILED: {fails}")
     sys.exit(1)
 
-tmp = tempfile.mkdtemp(prefix="lg-audit-queue-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-audit-queue-"))
 plat = os.path.join(tmp, "platform")
 data = os.path.join(plat, "data")
 os.makedirs(os.path.join(data, "update"))
@@ -286,20 +312,45 @@ def _stop(_s):
     raise _Stop()
 
 
+# loop() also starts its every-minute thread ("audit-queue"), whose first wait meets the same planted stop: caught here
+# (never printed as a Traceback), and any other exception in a thread is kept and fails the row below
+real_hook, thread_stops, thread_fails = threading.excepthook, [], []
+
+
+def _thread_hook(a):
+    if a.exc_type is not None and issubclass(a.exc_type, _Stop):
+        thread_stops.append(a.thread.name if a.thread else "")
+    else:
+        thread_fails.append(f"{a.thread.name if a.thread else ''}: {a.exc_type.__name__ if a.exc_type else ''}: {a.exc_value}")
+        real_hook(a)
+
+
+before = sorted(t.name for t in threading.enumerate())  # the sleep plant is process-wide: these meet it too
+threading.excepthook = _thread_hook
 ac2.time.sleep = _stop
 try:
     ac2.loop(_Sig(), _Aud(), None)
 except _Stop:
     pass
 finally:
+    left = [t for t in threading.enumerate() if t.name == "audit-queue"]
+    for t in left:                                       # its wait still meets the stop: joined before the real sleep is back
+        t.join(5)
     ac2.time.sleep = real_sleep
+    threading.excepthook = real_hook
 ok("the service's audit job adds the queue at its start (before its first wait)",
    any('"v2026.12.6"' in x for x in chain.lines()) and os.path.getsize(QP) == 0)
+ok("no thread failed with anything but the planted stop", not thread_fails and not any(t.is_alive() for t in left)
+   and thread_stops == ["audit-queue"],
+   f"alive before loop(): {before}; failed: {thread_fails}; still running: {[t.name for t in left if t.is_alive()]}; "
+   f"stopped: {thread_stops}")
 bk = open(os.path.join(HERE, "manage", "backup.sh"), encoding="utf-8").read()
 ok("manage/backup.sh writes its status under data/update/", 'd = os.path.join(d, "update")' in bk)
 v = audit_verifier.check(data)
 ok("the chain still verifies at the end", v["ok"], json.dumps(v)[:300])
 
 print(f"\n{checks - len(fails)} of {checks} audit queue checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

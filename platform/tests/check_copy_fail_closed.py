@@ -26,6 +26,10 @@ def ok(label, cond, info=""):
 
 
 if not H.NODE:
+    # a maintainer's check: no node in the maintainer's suite (LG_SUITE=all) is a failure (page_harness.no_node)
+    H.no_node(ok, "node runs lg-copy.js (the maintainer's suite needs it)")
+    if fails:
+        sys.exit(1)
     print("SKIPPED: no node to run the page with"); sys.exit(77)
 
 JS = r"""

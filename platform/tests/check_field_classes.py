@@ -27,9 +27,11 @@ other database they are report-only: one mode line, the trips as counts per fiel
 and a results file (LG_DATA_GUARD_OUT, a folder; else the system's temporary folder; never data/). The fixture and
 planted parts are hard everywhere.
 Run: .venv/bin/python tests/check_field_classes.py"""
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -537,7 +539,30 @@ ok("...with the frozen demo it passes; without the switch a non-demo database st
    require_problem("hard", guard_mode(FROZEN_DEMO_DBHASH)) == "" and require_problem(None, "report-only") == ""
    and require_problem("", guard_mode("0" * 32)) == "")
 import db_target  # noqa: E402
-_tmp_base = tempfile.mkdtemp()                    # a platform folder with no .env
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+_tmp_base = _tmp(tempfile.mkdtemp(prefix="lg-field-classes-"))   # a platform folder with no .env
 _saved_db = {k: os.environ.pop(k) for k in ("MONGO_HOST", "MONGO_PORT") if k in os.environ}
 _none = db_target.mongo(need=False, base=_tmp_base)
 os.environ.update(_saved_db)

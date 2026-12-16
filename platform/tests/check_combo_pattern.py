@@ -23,11 +23,13 @@ kept is worked out again through the rebuild hook (as features.py's, with the wo
    reject acts on the finding only; NEGATIVE: no approve/dismiss on the LG-A
 10. the approval path (findings' decide routes, the channel rule, app.py's Executive filter) byte-equal to live
 Run: .venv/bin/python tests/check_combo_pattern.py"""
+import atexit
 import csv
 import io
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -210,6 +212,7 @@ class People:
 
 
 tmp = tempfile.mkdtemp(prefix="lg-combo-pattern-")
+atexit.register(shutil.rmtree, tmp, True)                 # removed when the run ends, however it ends
 os.makedirs(os.path.join(tmp, "data"), exist_ok=True)
 FLAGS = {"demo": False, "csrf": True, "perms": {"unmasked", "export"}}
 audit = Audit()
@@ -591,7 +594,6 @@ import ast  # noqa: E402
 # release, GitHub's CI or another installation never reads a folder of this computer (suitefix2: the default named the
 # maintainer's own folder, check_no_real_examples rule 6, and failed on every machine without it)
 LIVE = os.environ.get("LIVE_DIR", "")
-NOT_HERE = []           # parts that do not apply here (a release, CI): the run then exits 77, never a pass
 HERE =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -623,8 +625,11 @@ elif os.path.isfile(os.path.join(HERE, ".maintainer_paths")):
     ok("the live code is here to compare with (LIVE_DIR): the maintainer's copy must set it", False,
        "LIVE_DIR is not set; run it with LIVE_DIR=<the code before lgsearch>")
 else:
-    NOT_HERE.append("10 and 11's comparison with the code before lgsearch (LIVE_DIR): a landing-time proof, made in the "
-                    "maintainer's copy (the release checklist)")
+    # a release, CI: there is no code before lgsearch to compare with, here or ever, so this is not a skip (exit 77 made
+    # every LG_NO_SKIP=1 run of a release fail with every row passed); the proof is made in the maintainer's copy, which
+    # FAILS above without LIVE_DIR (as check_pattern_table.py: one plain line, the rows that ran decide)
+    print("  (10 and 11's comparison with the code before lgsearch: a landing-time proof, made in the maintainer's copy "
+          "with LIVE_DIR; nothing to compare with in a release)")
 
 print("11. The lead's 1, 2 and 8 on the pages; the approve/dismiss code untouched")
 import difflib  # noqa: E402
@@ -689,7 +694,4 @@ ok("NEGATIVE: the page check above can fail (a changed decision line is caught)"
 
 combo_pdf.build = _build
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
-if NOT_HERE and not fails:
-    print("SKIPPED: does not apply here: " + "; ".join(NOT_HERE))
-    sys.exit(77)
 sys.exit(1 if fails else 0)

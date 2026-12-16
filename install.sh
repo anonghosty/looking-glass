@@ -407,7 +407,13 @@ ask_menu() {  # KEY TITLE TEXT DEFAULT tag item [tag item...]
 
 # ---------------------------------------------------------------------------------------------------------- progress
 GAUGE_OPEN=0; PCT=0; GAUGE_MSG="Starting..."; GAUGE_PID=""; GAUGE_STATUS=""
-gauge_status() { printf '%s\n%s\n' "$1" "$2" > "$GAUGE_STATUS.tmp" && mv -f "$GAUGE_STATUS.tmp" "$GAUGE_STATUS"; }
+# the progress file replaced whole, through a temporary file of its own (mktemp: never a name known in advance, B03-3)
+gauge_status() {
+  local t
+  t="$(mktemp "$GAUGE_STATUS.XXXXXX")" || return 1
+  if printf '%s\n%s\n' "$1" "$2" > "$t" && mv -f "$t" "$GAUGE_STATUS"; then return 0; fi
+  rm -f -- "$t"; return 1
+}
 gauge_open() {
   if [ "$UI" = dialog ] && [ "$INTERACTIVE" = 1 ] && anim_ok; then
     GAUGE_STATUS="$(mktemp)"; gauge_status "$PCT" "$GAUGE_MSG"
@@ -516,7 +522,10 @@ fail() {
   else printf '\n%sInstallation stopped:%s %s\n%s\n\nFull log: %s\n' "$RED$B" "$R" "$1" "$tailtxt" "$LOG"; fi
   exit 1
 }
-trap 'gauge_close; [ -n "${SUDO_KEEPALIVE:-}" ] && kill "$SUDO_KEEPALIVE" 2>/dev/null; [ ${#MEM[@]} -gt 0 ] && save_answers 2>/dev/null; true' EXIT
+# audit_key_out's temporary folder, removed by the EXIT trap below; empty here, so one named in the environment is
+# never removed
+AK_TMP=""
+trap 'gauge_close; [ -n "${SUDO_KEEPALIVE:-}" ] && kill "$SUDO_KEEPALIVE" 2>/dev/null; [ ${#MEM[@]} -gt 0 ] && save_answers 2>/dev/null; case "${AK_TMP:-}" in */lg-audit-key.??????) rm -rf -- "$AK_TMP";; esac; true' EXIT
 # any unexpected failure is reported (never a silent exit)
 trap 'rc=$?; log "unexpected error (exit $rc) at line $LINENO: $BASH_COMMAND"; gauge_close; fail "Unexpected error at line $LINENO of install.sh (exit code $rc). Please report it with the log."' ERR
 
@@ -532,6 +541,95 @@ env_set() {  # FILE KEY VALUE   (value passed through the environment, never on 
 # env_get FILE KEY: the value as written, without the quotes env_set may have put around it. Read as database/deploy.sh,
 # uninstall.sh and the pipeline read it: spaces around the = and around the value trimmed (review 2026-11-28). One line.
 env_get() { local v; v="$(grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" 2>/dev/null | head -n1 | cut -d= -f2- || true)"; v="${v%$'\r'}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; if [[ ${#v} -ge 2 && ( $v == \'*\' || $v == \"*\" ) ]]; then v="${v:1:${#v}-2}"; fi; printf '%s\n' "$v"; }
+audit_key_out() {  # the audit signing key out of data/ before the service starts (2026-12-15: a fresh install left it there)
+  # The service makes the key only at its first checkpoint, after this installer has ended, and install --all (whose
+  # sudo step moves it) is not run here. So it is made now (audit_checkpoint.py key: never a second key) and moved with
+  # the one step install --all runs (deploy/service_unit.py audit_key_steps, checked by its as_root_refusal; none when
+  # moved already, or when another installation holds the folder). Never stops the installation: what is left undone
+  # is said at the end (PF_WARN), with the reason. /usr/bin/python3 throughout: the step runs as root. An
+  # audit_key_place.py without held_by_another() (older than 2026-12-15) could overwrite another installation's key
+  # in /etc/looking-glass-audit: then nothing is moved
+  local -a step=(); local d rc=0 st why="" old=0 n0=0 ref="" py=/usr/bin/python3
+  local later="platform/deploy/service_unit.py install --all --dry-run first, then install --all (it also adds units that are missing; --skip-* or LG_SKIP_UNITS leaves them out)"
+  # the checks' own folder in place of /etc/looking-glass-audit; sudo drops it (env_reset), so the move as root would
+  # use /etc/looking-glass-audit: said in the log
+  [ -z "${LG_AUDIT_KEY_DIR:-}" ] || log "note: LG_AUDIT_KEY_DIR is set ($LG_AUDIT_KEY_DIR); the move as root uses /etc/looking-glass-audit unless sudo keeps it"
+  if ! "$py" -I -X "$LG_PYX" "$PF_DIR/audit_checkpoint.py" key >> "${LOG:-/dev/null}" 2>&1; then
+    PF_WARN="${PF_WARN:+$PF_WARN }The audit signing key was not made (see the log): the service makes it at its first checkpoint; then run $later."
+    return 0
+  fi
+  d="$(mktemp -d -t lg-audit-key.XXXXXX)" || {
+    PF_WARN="${PF_WARN:+$PF_WARN }The audit signing key was not moved (no temporary folder could be made, see the log); then run $later."
+    return 0; }
+  AK_TMP="$d"
+  # the step on stdout (NUL separated); the reason, when there is none, in the file named third (5: an older
+  # audit_key_place.py, nothing moved), also in the log
+  "$py" -I -X "$LG_PYX" -c 'import sys
+p, why_file = sys.argv[1], sys.argv[3]
+def say(text, code):
+    with open(why_file, "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    sys.stderr.write(text + "\n")
+    sys.exit(code)
+sys.path.insert(0, p)
+import audit_key_place
+if not hasattr(audit_key_place, "held_by_another"):
+    say("this platform'"'"'s audit_key_place.py predates the held-by-another check: not moved", 5)
+sys.path.insert(0, p + "/deploy")
+import service_unit
+steps = service_unit.audit_key_steps(p, sys.argv[2])
+if len(steps) > 1:
+    say("more than one move step: none run", 3)
+for s in steps:
+    refused = service_unit.as_root_refusal(s, project=p)
+    if refused:
+        say("the move step was refused: " + refused, 4)
+    sys.stdout.write("\0".join(s) + "\0")
+if not steps and audit_key_place.state(p + "/data") == "data":
+    import grp
+    import pwd
+    try:                                  # the group move_step was given (audit_key_steps: the primary group), never
+        group = grp.getgrgid(pwd.getpwnam(sys.argv[2]).pw_gid).gr_name    # this process'"'"'s own (sg, newgrp)
+    except KeyError:
+        group = ""
+    if not group:
+        say("no move step although the key is in data/: the group of " + sys.argv[2] + " could not be looked up", 0)
+    say(audit_key_place.held_by_another(p + "/data", group=group) or "no move step although the key is in data/ and "
+        "no other installation holds the folder (see the log)", 0)' \
+    "$PF_DIR" "$(id -un)" "$d/why" > "$d/step" 2>> "${LOG:-/dev/null}" || rc=$?
+  why="$(head -n 1 "$d/why" 2>/dev/null)" || why=""
+  if [ "$rc" = 0 ]; then mapfile -d '' -t step < "$d/step" || step=(); fi
+  rm -f -- "$d/step" "$d/why" || true
+  rmdir -- "$d" || log "note: the temporary folder $d was not removed"
+  AK_TMP=""
+  if [ "$rc" = 5 ]; then
+    old=1
+  elif [ "$rc" != 0 ]; then
+    why="the move step could not be worked out (exit $rc): ${why:-see the log}"
+  elif [ ${#step[@]} -gt 0 ]; then
+    why=""                                   # a warning on stderr is never the reason
+    n0="$(wc -l < "${LOG:-/dev/null}")" || n0=0
+    log "\$ audit signing key out of data/: sudo ${step[*]}"
+    bg_wait sudo "${step[@]}" || rc=$?
+    if [ "$rc" != 0 ]; then                  # the move's own REFUSED line, when it printed one
+      ref="$(awk -v n="$n0" 'NR > n && /^REFUSED: / { print; exit }' "${LOG:-/dev/null}")" || ref=""
+      why="the move as root failed (exit $rc): ${ref:-see the log}"
+    fi
+  fi
+  st="$("$py" -I -X "$LG_PYX" "$PF_DIR/audit_key_place.py" status "$PF_DIR/data" 2>> "${LOG:-/dev/null}")" || st=unknown
+  log "audit signing key: $st${why:+ ($why)}"
+  case "$st" in
+    system) ;;
+    system+data)                             # as the bell says it (audit_key_place.bell)
+      PF_WARN="${PF_WARN:+$PF_WARN }The audit signing key is in /etc/looking-glass-audit, but a private key is in platform/data/audit_signing/ again: find out how it got there, then delete platform/data/audit_signing/signing_key." ;;
+    *)
+      if [ "$old" = 1 ]; then                # install --all there would run the older move: never pointed to alone
+        PF_WARN="${PF_WARN:+$PF_WARN }The audit signing key is not in /etc/looking-glass-audit (it is: $st): $why. Update to a release whose audit_key_place.py has the held-by-another check, then run $later."
+      else
+        PF_WARN="${PF_WARN:+$PF_WARN }The audit signing key is not in /etc/looking-glass-audit (it is: $st): ${why:-see the log}. When that is fixed: run $later."
+      fi ;;
+  esac
+}
 gen_password() { python3 -c 'import secrets; print(secrets.token_urlsafe(24))'; }
 v_port() { [[ $1 =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || { echo "A port is a number from 1 to 65535."; return 1; }; }
 v_nonempty() { [ -n "$1" ] || { echo "This cannot be empty."; return 1; }; }
@@ -594,6 +692,8 @@ EOF
 }
 v_days() { [[ $1 =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 60 ] || { echo "A number of days from 1 to 60."; return 1; }; }
 v_user() { [[ $1 =~ ^[A-Za-z][A-Za-z0-9_.-]{2,63}$ ]] || { echo "3 to 64 letters, digits, dot, dash or underscore, starting with a letter."; return 1; }; }
+# the one name rule: platform/deploy/service_unit.py name-check (it also refuses another service's units)
+v_service() { local o; o="$(python3 -I -X "$LG_PYX" "$PF_DIR/deploy/service_unit.py" name-check --name "$1" 2>&1)" || { o="${o##*$'\n'}"; echo "${o:-the name check did not run (python3)}"; return 1; }; }
 v_host() {
   [[ $1 =~ ^[0-9]+$ ]] && { echo "$1 looks like a port number. Type the server's name (for example mail.example.org or 10.0.0.5); the port is set separately or automatically."; return 1; }
   [[ $1 == *://* || $1 == */* ]] && { echo "Type only the server's name, without https:// or a path (for example mail.example.org)."; return 1; }
@@ -768,13 +868,50 @@ fi
 if [ ${#MISSING[@]} -gt 0 ] && declare -F wait_for_apt >/dev/null; then
   wait_for_apt || { echo "Stopped while waiting for the package manager. Run ./install.sh again later."; exit 1; }
 fi
+APT_UPDATED=0
 if [ ${#MISSING[@]} -gt 0 ]; then
   printf '%sInstalling the missing packages:%s %s\n' "$B" "$R" "${MISSING[*]}"
   run "apt-get update" sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  APT_UPDATED=1
   run "missing packages" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${MISSING[@]}"
   requirements
   [ ${#MISSING[@]} -eq 0 ] || fail "These packages could not be installed: ${MISSING[*]} (see the log)."
 fi
+# age, the backup encryption tool, is optional: installed in its own apt-get call (apt-get stops the whole call at a
+# package it cannot find) and only when the archives offer it. Without it: one warning, the installation goes on;
+# backups can use a GnuPG public key (gnupg is required above; manage/backup_crypt.sh encrypts with gpg).
+age_candidate() { LC_ALL=C apt-cache policy age 2>/dev/null | awk '$1 == "Candidate:" {print $2; exit}' || true; }
+age_optional() {
+  local why="" cand
+  if pkg_ok age; then row "$OKM" "backup encryption (age)" "age"; return 0; fi
+  cand="$(age_candidate)"
+  if { [ -z "$cand" ] || [ "$cand" = "(none)" ]; } && [ "$APT_UPDATED" = 0 ]; then
+    if declare -F wait_for_apt >/dev/null && ! wait_for_apt; then
+      why="you stopped waiting for the package manager"
+    else
+      log "\$ apt-get update (for age, optional)"         # the package lists may be older than this installation
+      bg_wait sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || log "apt-get update failed (age is optional)"
+      cand="$(age_candidate)"
+    fi
+  fi
+  if [ -n "$why" ]; then
+    :
+  elif [ -z "$cand" ] || [ "$cand" = "(none)" ]; then
+    why="age was not found in the package lists"
+  elif declare -F wait_for_apt >/dev/null && ! wait_for_apt; then
+    why="you stopped waiting for the package manager"
+  else
+    log "\$ optional package: age $cand"
+    if bg_wait sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq age && pkg_ok age; then
+      row "$OKM" "backup encryption (age)" "age $cand installed"; return 0
+    fi
+    why="age could not be installed (see the log)"
+  fi
+  log "age not installed: $why"
+  row "$WRN" "backup encryption (age)" "$why. Backups can still be encrypted with a GnuPG public key (GnuPG is installed). To add age later: sudo apt install age."
+  return 0
+}
+age_optional
 # OpenSSH missing or older than 8.1: stop with a plain message (signed feeds and releases could not be checked)
 openssh_ok >/dev/null || fail "OpenSSH 8.1 or later is needed (ssh-keygen checks the signed report feed and releases); this computer has OpenSSH $(openssh_ok || true). Install or upgrade it (sudo apt install openssh-client), then run ./install.sh again."
 
@@ -1158,7 +1295,7 @@ mongo_local_questions() {
     [ -n "$ETC_TMP" ] && { shred -u "$ETC_TMP" 2>/dev/null || rm -f "$ETC_TMP"; }; unset ETC_TMP
     if [ "$OLD_MUSER" = lookingglass_pipeline ] || [ "$OLD_MUSER" = lookingglass_ro ]; then OLD_MUSER=""; OLD_MPW=""; fi
     ask_input MONGO_ADMIN_USER "MongoDB administrator" "Name of the MongoDB administrator account (as created the first time):" "${OLD_MUSER:-shadowserver_admin}" v_user; MONGO_ADMIN_USER="$REPLY"
-    # use the stored password, unless another one is given (an empty answer = use it) or another account was named
+    # the stored password is used without asking, unless the answers file gives one or another account was named
     [ "$MONGO_ADMIN_USER" = "$OLD_MUSER" ] || OLD_MPW=""
     # a stored password this release's .env rule cannot write (a ', a line break or ${): asked for, with the reason,
     # instead of stopping later (Ponytail review, 2026-11-28)
@@ -1207,6 +1344,20 @@ matching, and says how to fix it."
         passed "MongoDB login succeeded.\n\n$reason"; break
       fi
       after_failure MONGO_ADMIN_USER "MongoDB" "$reason" MONGO_ADMIN_USER MONGO_ADMIN_PASSWORD MONGO_AUTH_SOURCE || break
+      # "Change the answer and check again": the account, its password and its database are asked again here (they were
+      # asked before this loop, so the same login was checked again; review B03-1, 2026-12-15). The answers offered are
+      # this run's (ask_input offers last.answers' first), and an empty password keeps the one in use (a stored one
+      # too, when only the account or its database was wrong); with no password in use an empty one is refused
+      PREV[MONGO_ADMIN_USER]="$MONGO_ADMIN_USER"; PREV[MONGO_AUTH_SOURCE]="$MONGO_AUTH_SOURCE"
+      ask_input MONGO_ADMIN_USER "MongoDB administrator" "Name of the MongoDB administrator account (as created the first time):" "$MONGO_ADMIN_USER" v_user; MONGO_ADMIN_USER="$REPLY"
+      if [ -n "$MONGO_ADMIN_PASSWORD" ]; then
+        ask_secret MONGO_ADMIN_PASSWORD "MongoDB administrator password" "Password of '$MONGO_ADMIN_USER' (empty = keep the current one; the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env):" yes
+        if [ -z "$REPLY" ]; then log "MONGO_ADMIN_PASSWORD: the empty answer keeps the password in use (not emptied)"; else MONGO_ADMIN_PASSWORD="$REPLY"; fi
+      else
+        ask_secret MONGO_ADMIN_PASSWORD "MongoDB administrator password" "Password of '$MONGO_ADMIN_USER' (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env):"
+        MONGO_ADMIN_PASSWORD="$REPLY"
+      fi
+      ask_input MONGO_AUTH_SOURCE "MongoDB account database" "Database the account is defined in (almost always admin):" "$MONGO_AUTH_SOURCE" v_nonempty; MONGO_AUTH_SOURCE="$REPLY"
     done
     # never go on with an empty password: it would be written into both .env files and cut them off the database
     [ -n "$MONGO_ADMIN_PASSWORD" ] || { echo "The MongoDB password of '$MONGO_ADMIN_USER' is needed for a re-install (the first installation kept it in /etc/looking-glass/mongo-admin.env: sudo cat it; or in database/env_backups/.env.before-pipeline-account or database/.env)." >&2; exit 1; }
@@ -1685,7 +1836,7 @@ If you choose No:
 You can do it later: platform/manage/fetch_offline_names.py --force --schedule" yes
   OFFLINE_NAMES="$REPLY"
   [ "$MONGO_MODE" = local ] && READONLY=yes   # (remote: asked with the MongoDB login above)
-  ask_input SERVICE_NAME "Service name" "Name of the systemd service:" looking-glass v_user; SERVICE_NAME="$REPLY"
+  ask_input SERVICE_NAME "Service name" "Name of the systemd service:" looking-glass v_service; SERVICE_NAME="$REPLY"
 fi
 ask_yesno RUN_CHECKS "Checks" "Check the installation at the end: the pipeline's setup, the platform's environment and libraries, every security protection, and the installed code against the release? (about 10 minutes)" yes; RUN_CHECKS="$REPLY"
 
@@ -1957,6 +2108,7 @@ if [ $WANT_PF = 1 ]; then
     run "certificate for $TLS_DOMAIN" python3 "$PF_DIR/deploy/install_cert.py" "${iargs[@]}"
   fi
   gauge 78 "Installing and starting the $SERVICE_NAME service..."
+  audit_key_out
   run "service file" sudo install -m 644 "$PF_DIR/deploy/$SERVICE_NAME.service" "/etc/systemd/system/$SERVICE_NAME.service"
   run "systemd reload" sudo systemctl daemon-reload
   run "enable service" sudo systemctl enable "$SERVICE_NAME"
@@ -2023,6 +2175,19 @@ if [ $WANT_PF = 1 ]; then
   log "\$ organisational patterns timer (deploy/hostpat_timer.sh install)"
   if ! bg_wait sudo bash "$PF_DIR/deploy/hostpat_timer.sh" install; then
     PF_WARN="${PF_WARN:+$PF_WARN }Organisational patterns are not read yet: run sudo platform/deploy/hostpat_timer.sh install."
+  fi
+  # the daily backup (deploy/backup_timer.sh: 04:40 UTC, the platform folder and the report database, encrypted)
+  gauge 81 "Setting up the daily backup..."
+  log "\$ daily backup timer (deploy/backup_timer.sh install, db-account)"
+  if bg_wait sudo bash "$PF_DIR/deploy/backup_timer.sh" install; then
+    bg_wait sudo bash "$PF_DIR/deploy/backup_timer.sh" db-account \
+      || PF_WARN="${PF_WARN:+$PF_WARN }The report database is not in the daily backup yet: run sudo platform/deploy/backup_timer.sh db-account."
+    if [ ! -s "$PF_DIR/backup_public_key" ] && ! grep -qE '^BACKUP_PUBLIC_KEY=.+' "$PF_DIR/.env" 2>/dev/null; then
+      PF_WARN="${PF_WARN:+$PF_WARN }Daily backup is on but refuses until you add a key: run age-keygen on your own computer and copy its public half to platform/backup_public_key (docs/OPERATIONS.md, Backups)."
+    fi
+    PF_WARN="${PF_WARN:+$PF_WARN }Backups on this same disk are not a real backup: copy them off the server or set BACKUP_DIR to another disk."
+  else
+    PF_WARN="${PF_WARN:+$PF_WARN }The daily backup is not scheduled: run sudo platform/deploy/backup_timer.sh install."
   fi
   # Settings -> Update's helper (deploy/update_run.py as this installation's user, started when Settings asks)
   log "\$ update helper (deploy/update_helper.sh install)"

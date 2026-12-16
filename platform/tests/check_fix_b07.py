@@ -18,7 +18,9 @@
 In-process, made-up data, temporary folders, no database, no network. LG_B07_ROOT: the code to check (default: this
 project; the audit's old copy to prove the checks fail there). Run: .venv/bin/python tests/check_fix_b07.py"""
 import ast
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -29,7 +31,30 @@ from datetime import datetime, timedelta, timezone
 ROOT = os.environ.get("LG_B07_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("LG_QUIET", "1")
-OUT = os.environ.get("LG_B07_OUT") or tempfile.mkdtemp(prefix="lg-b07-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+OUT = os.environ.get("LG_B07_OUT") or _tmp(tempfile.mkdtemp(prefix="lg-b07-"))
 
 checks, fails = 0, []
 
@@ -89,7 +114,8 @@ def _pdf_check():
        "LASTWORD-END" in flat and "w0499" in flat and "more in the CSV" not in flat, flat[-300:])
     ok("7-3 nothing is drawn off the page", not off, off[:5])
     ok("7-2 a PDF without a CSV names no CSV file delivered with it", "delivered with this report" not in flat, flat[:300])
-    print(f"   (pages rendered for a look: {OUT}/b07_long_cell_p*.png)")
+    print(f"   (pages rendered for a look: {OUT}/b07_long_cell_p*.png"
+          + ("" if os.environ.get("LG_B07_OUT") else "; removed at exit: set LG_B07_OUT to keep them") + ")")
 
 
 attempt("7-3 the PDF with a long cell builds and renders", _pdf_check)
@@ -322,7 +348,7 @@ import seen_index as SI  # noqa: E402
 
 def _backfill():
     SI.BACKFILL_DAYS = 1
-    tmp = tempfile.mkdtemp(prefix="lg-b07-seen-")
+    tmp = _tmp(tempfile.mkdtemp(prefix="lg-b07-seen-"))
     path = os.path.join(tmp, "seen_names.json")
     runs = []
 
@@ -385,5 +411,7 @@ ok("7-14 a tick asks MongoDB for a day's rows once", asked and max(per_day.value
    (len(asked), sc.status()["state"]))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

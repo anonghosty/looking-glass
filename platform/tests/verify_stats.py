@@ -15,8 +15,9 @@ their own (not with the platform's code), then compared with the running service
   6. edges: unknown filter names, values that do not exist, at= outside the allowed days, the 30-minute cap and the
      limits of /api/events. The longest filter request the server accepts and the speed under load are reported only.
 
-Skipped (exit 77) when a constituency is set in Settings (tests/verify_constituency.py covers that) or when the replay
-day has no records yet. With demo masking forced for the automation login, the host-level filters are left out.
+Skipped (exit 77) when a constituency is set, in Settings or in .env (tests/verify_constituency.py covers that), or
+when the replay day has no records yet. With demo masking forced for the automation login, the host-level filters are
+left out.
 
 A row in two files of one report day is counted once (counting_keys.row_key, in the pipelines); networks are companies
 with none, 0 and AS0 apart (counting_keys.network_of, through tests/mongo_derive.Keys).
@@ -58,13 +59,8 @@ ARGS = [a for a in sys.argv[1:] if not a.startswith("-")]
 VERBOSE = "-v" in sys.argv[1:]
 EMPTY = {"infection": "unknown", "tag": "untagged", "severity": "unrated"}
 
-try:
-    _st = json.load(open(os.path.join(HERE, "..", "data", "settings.json")))
-    if _st.get("networks") or _st.get("cidrs"):
-        print("SKIPPED: a constituency is set in Settings; tests/verify_constituency.py compares it with MongoDB.")
-        sys.exit(77)
-except (OSError, ValueError):
-    pass
+import _constituency  # noqa: E402  set in Settings or in .env: the service's own decision
+_constituency.skip_if_set()
 
 
 def api(path, params=None, timeout=300):

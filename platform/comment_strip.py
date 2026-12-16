@@ -200,7 +200,7 @@ def _env_int(name, default, low):
 # first. Generous: the release serves about 150 JavaScript and CSS files, under 5 MB together.
 CACHE_MAX_FILES = _env_int("COMMENT_STRIP_CACHE_FILES", 2000, 1)
 CACHE_MAX_BYTES = _env_int("COMMENT_STRIP_CACHE_MB", 64, 1) * 1024 * 1024
-_CACHE = {}                     # (path, mtime_ns, size) -> bytes; insertion order = least recently used first
+_CACHE = {}                     # (path, inode, size, ctime_ns, mtime_ns) -> bytes; least recently used first
 _CACHE_BYTES = [0]
 _LOCK = threading.Lock()        # the service answers on several threads: every look at or change of _CACHE under it
 
@@ -210,10 +210,15 @@ def _drop(key):
 
 
 def served(path, kind):
-    """The file at path without its comments, kept while the file is unchanged (its size and change time)."""
+    """The file at path without its comments, kept while the file is unchanged: the same inode, size, change time
+    and modification time (static_cache.py's identity), so a copy that keeps the old time (cp -p, tar, rsync -a) is
+    read again. A file that changes while it is read is served as read, not kept."""
     import os
-    st = os.stat(path)
-    key = (path, st.st_mtime_ns, st.st_size)
+
+    def ident():
+        st = os.stat(path)
+        return (path, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns)
+    key = ident()
     with _LOCK:
         hit = _CACHE.pop(key, None)
         if hit is not None:
@@ -222,8 +227,12 @@ def served(path, kind):
     with open(path, encoding="utf-8") as f:              # read and stripped outside the lock
         text = f.read()
     hit = (strip_js(text) if kind == "js" else strip_css(text)).encode("utf-8")
-    if len(hit) > CACHE_MAX_BYTES:
-        return hit                                       # larger than the whole cache: served, not kept
+    try:
+        changed = ident() != key
+    except OSError:                                      # removed (or moved) since it was read: served as read
+        changed = True
+    if len(hit) > CACHE_MAX_BYTES or changed:
+        return hit                                       # larger than the whole cache, or changed while read: not kept
     with _LOCK:
         for k in [k for k in _CACHE if k[0] == path]:    # an older copy of this file (and one another thread just kept)
             _drop(k)

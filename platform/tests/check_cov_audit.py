@@ -48,6 +48,9 @@ def ok(label, cond, info=""):
 
 
 ROOT = tempfile.mkdtemp(prefix="lg-cov-audit-")
+# the system key folder of these checks (audit_key_place.py is loaded later, on a Signer's first use): a folder of
+# their own, never the host's /etc/looking-glass-audit
+os.environ["LG_AUDIT_KEY_DIR"] = os.path.join(ROOT, "system-key-folder")
 KG = bool(shutil.which("ssh-keygen"))
 DAY = 86400
 
@@ -300,6 +303,42 @@ try:
     r = AV.check(base, checkpoints=os.path.join(ROOT, "no-such-folder"))
     ok("a checkpoint folder that does not exist: none counted", r["ok"] and r["checkpoints"]["count"] == 0)
     ok("signatures: none, or not checked without ssh-keygen", AV.signature(os.path.join(base, "audit.log"), "x", []) == "no signature")
+
+    # ------------------------------------------------------------------ AUDIT_RETENTION_DAYS 0 or below (B04-3)
+    print("AUDIT_RETENTION_DAYS of 0 or below")
+    zd = os.path.join(ROOT, "zero-retention")
+    os.makedirs(zd)
+    got = {}
+    for v in ("0", "-5", "inf", "nan", "30"):
+        os.environ["AUDIT_RETENTION_DAYS"] = v
+        try:
+            got[v] = AC.Chain(os.path.join(zd, "audit.log")).retention_days
+        except (ValueError, OverflowError) as e:
+            got[v] = type(e).__name__
+        finally:
+            os.environ.pop("AUDIT_RETENTION_DAYS", None)
+    ok("0 or below, or inf or nan, reads as not set (400 days), never 'delete every archive' nor an error; 30 stays 30",
+       got == {"0": 400, "-5": 400, "inf": 400, "nan": 400, "30": 30}, got)
+    rot = {}
+    for v in ("inf", "nan", "2"):
+        os.environ["AUDIT_ROTATE_MB"] = v
+        try:
+            rot[v] = AC.Chain(os.path.join(zd, "audit.log")).rotate_bytes
+        except (ValueError, OverflowError) as e:
+            rot[v] = type(e).__name__
+        finally:
+            os.environ.pop("AUDIT_ROTATE_MB", None)
+    ok("AUDIT_ROTATE_MB inf or nan reads as not set (5 MB), never an error; 2 stays 2 MB",
+       rot == {"inf": 5_000_000, "nan": 5_000_000, "2": 2_000_000}, rot)
+    os.environ["AUDIT_RETENTION_DAYS"] = "0"
+    try:
+        zc = AC.Chain(os.path.join(zd, "audit.log"))
+    finally:
+        os.environ.pop("AUDIT_RETENTION_DAYS", None)
+    entry(zc, t=time.time() - 2 * DAY)
+    zc.rotate_bytes = 1                             # the next write rotates the 2-day-old entry into an archive
+    entry(zc, user="now")
+    ok("…with AUDIT_RETENTION_DAYS=0 a 2-day-old archive is kept at the rotation", len(zc.archives()) == 1, zc.archives())
 
     # ------------------------------------------------------------------ retention: a genuine removal and forged ones
     print("Retention removals")
@@ -608,6 +647,165 @@ try:
     ok("a setting that is not a number: the default", CK._env_num("AUDIT_CHECKPOINT_HOURS", 24) == 24.0
        and AC._env_num("AUDIT_CHECKPOINT_HOURS", 7) == 7.0)
     os.environ.pop("AUDIT_CHECKPOINT_HOURS")
+
+    # ------------------------------------------------------------------ audit.head not written (review B04-1)
+    print("audit.head cannot be written (a full disk): the log and audit.head stay in step")
+    hd = os.path.join(ROOT, "headfail")
+    os.makedirs(hd)
+    hc = AC.Chain(os.path.join(hd, "audit.log"))
+    hc.record_retention_setting()
+    for i in range(3):
+        entry(hc, user=f"user{i}")
+    kept_before = len(lines_of(hd))
+    real_head = hc._write_head
+
+    def full_disk():
+        raise OSError(28, "No space left on device")
+    hc._write_head = full_disk
+    try:
+        entry(hc, user="lost")
+        raised = False
+    except OSError:
+        raised = True
+    hc._write_head = real_head
+    ok("the write fails as the caller sees it (auth.py counts it as not written)", raised)
+    ok("…the line is taken back: the log holds no entry audit.head does not count", len(lines_of(hd)) == kept_before,
+       f"{len(lines_of(hd))} lines, {kept_before} before")
+    entry(hc, user="after")
+    r = AV.check(hd)
+    ok("…the next entry: the check passes, audit.head matches (no lasting 'entries removed from the end?')",
+       r["ok"] and r["head_file"] == "matches", json.dumps(r.get("break")))
+    # right after a rotation: the rotation entry (the new file's first line) is the one that fails
+    hc.rotate_bytes = 1
+    hc._write_head = full_disk
+    try:
+        entry(hc, user="lost-after-rotation")
+        raised = False
+    except OSError:
+        raised = True
+    hc._write_head = real_head
+    hc.rotate_bytes = 10 ** 9
+    newest = os.path.basename(hc.archives()[-1]) if hc.archives() else ""
+    entry(hc, user="after-rotation")
+    r = AV.check(hd)
+    ok("a failed write right after a rotation: the rotation entry is written again with the next entry",
+       raised and newest and newest in AC.rotations_in(lines_of(hd))
+       and json.loads(lines_of(hd)[0]).get("target") == newest, f"{newest}: {lines_of(hd)[:1]}")
+    ok("…and the check passes, audit.head matches", r["ok"] and r["head_file"] == "matches", json.dumps(r.get("break")))
+    rot_lines = [x for x in hc.lines() if AC._rec(x).get("event") == AC.ARCHIVED_EVENT and AC._rec(x).get("target") == newest]
+    ok("…exactly one rotation entry for that archive", len(rot_lines) == 1, len(rot_lines))
+    # an older version's copy (audit.log.1, adopted as "-old"), even with a link, never gets a rotation entry
+    od = os.path.join(ROOT, "adopted")
+    os.makedirs(od)
+    with open(os.path.join(od, "audit.log.1"), "w") as f:
+        f.write(json.dumps({"t": 1.0, "event": "login", "user": "old", "prev": AC.ZERO}) + "\n")
+    oc = AC.Chain(os.path.join(od, "audit.log"))
+    open(os.path.join(od, "audit.log"), "w").close()          # an empty current file
+    entry(oc, user="first-after-adoption")
+    ok("an empty audit.log with an adopted '-old' archive as the newest: no rotation entry is written",
+       oc.archives() and oc.archives()[-1].endswith("-old.log.gz") and len(lines_of(od)) == 1
+       and AC._rec(lines_of(od)[0]).get("user") == "first-after-adoption", lines_of(od))
+
+    # ------------------------------------------------------------------ a key whose chain entry failed (AK NICE-4)
+    print("A signing key whose chain entry failed when it was made: recorded at its next use")
+    kd = os.path.join(ROOT, "keyrec")
+    os.makedirs(kd)
+    kcli = CK._CliAudit(kd)
+    kcli.chain.record_retention_setting()
+    label = "the key's entry lost when it was made: written at the key's next use, once, with its fingerprint"
+    if not KG:
+        ok(label, False, "no ssh-keygen: needed to make the key")
+    else:
+        class LosesKeyEntry:
+            """The audit log at a full disk for the key's entry only."""
+            chain = kcli.chain
+
+            def add(self, event, **kw):
+                if event != CK.KEY_EVENT:
+                    kcli.add(event, **kw)
+        ks = CK.Signer(kd)
+        kline, kfp = ks.ensure_key(LosesKeyEntry())
+        lost = [x for x in kcli.chain.lines() if '"audit_signing_key"' in x]
+        ks.make(kcli)
+        ks.make(kcli, force=True)
+        recs = [json.loads(x) for x in kcli.chain.lines() if '"audit_signing_key"' in x]
+        ok(label, kline and not lost and len(recs) == 1 and recs[0]["target"] == kfp and kline in recs[0]["detail"],
+           [r.get("target") for r in recs])
+        r = AV.check(kd)
+        ok("…and the verifier checks the checkpoints signed with that key: valid",
+           r["ok"] and r["checkpoints"]["count"] >= 1
+           and r["checkpoints"]["signatures"] == {"valid": r["checkpoints"]["count"]}, json.dumps(r.get("checkpoints")))
+        CK.Signer(kd).make(kcli, force=True)
+        n_key = sum(1 for x in kcli.chain.lines() if AC._rec(x).get("event") == CK.KEY_EVENT)
+        ok("…a second Signer (another worker) sees it recorded: no second entry", n_key == 1, n_key)
+
+        def key_entry_lost(name):
+            """A data folder whose key was made while its chain entry was lost; (folder, its audit log, the key)."""
+            d = os.path.join(ROOT, name)
+            os.makedirs(d)
+            cli = CK._CliAudit(d)
+            cli.chain.record_retention_setting()
+
+            class Loses:
+                chain = cli.chain
+
+                def add(self, event, **kw):
+                    if event != CK.KEY_EVENT:
+                        cli.add(event, **kw)
+            line, fp = CK.Signer(d).ensure_key(Loses())
+            return d, cli, line, fp
+
+        def key_entries(cli):
+            return [AC._rec(x) for x in cli.chain.lines() if AC._rec(x).get("event") == CK.KEY_EVENT]
+
+        # a line that only names the event and the fingerprint (here a User-Agent) is not the key's entry (S1)
+        dd, dcli, dline, dfp = key_entry_lost("keydecoy")
+        dcli.chain.append({"t": round(time.time(), 3), "event": "login", "user": "lg-test-grace", "target": "",
+                           "detail": f"made-up entry {dfp}", "ip": "", "location": "", "ua": CK.KEY_EVENT})
+        CK.Signer(dd).make(dcli)
+        recs = key_entries(dcli)
+        r = AV.check(dd)
+        ok("a decoy line (the event name as a User-Agent, the fingerprint in its text) does not count: the entry is "
+           "written, and the verifier finds the checkpoint valid", len(recs) == 1 and recs[0]["target"] == dfp
+           and r["ok"] and r["checkpoints"]["signatures"] == {"valid": r["checkpoints"]["count"]},
+           (len(recs), json.dumps(r.get("checkpoints"))))
+        # the key moved out of data/ (audit_key_place.py, into this check's own system folder) with its entry lost
+        import audit_key_place as AKP
+        md, mcli, mline, mfp = key_entry_lost("keymoved")
+        own_sys = os.path.commonpath([os.path.realpath(AKP.SYSTEM_DIR), os.path.realpath(ROOT)]) \
+            == os.path.realpath(ROOT)
+        ok("the system key folder of these checks is under their own temporary folder (checked before any move)",
+           own_sys, AKP.SYSTEM_DIR)
+        if not own_sys:
+            raise SystemExit("STOP: the system key folder is not this check's own; no move is made")
+        AKP.move(md, os.getgid())
+        mrun = CK.Signer(md)
+        moved = mrun.moved()
+        mrun.make(mcli)
+        recs = key_entries(mcli)
+        r = AV.check(md)
+        ok("a moved key whose entry was lost: recorded at its next use, the checkpoint valid",
+           moved and len(recs) == 1 and recs[0]["target"] == mfp
+           and r["ok"] and r["checkpoints"]["signatures"] == {"valid": r["checkpoints"]["count"]},
+           (moved, len(recs), json.dumps(r.get("checkpoints"))))
+        # a public key the verifier cannot read (not ssh-ed25519): never an entry at each use, said once
+        nd = os.path.join(ROOT, "keynoted25519")
+        os.makedirs(nd)
+        ncli = CK._CliAudit(nd)
+        ncli.chain.record_retention_setting()
+        nsig = CK.Signer(nd)
+        os.makedirs(nsig.key_dir, mode=0o700)
+        with open(nsig.key, "w") as fh:
+            fh.write("made-up, not a key\n")
+        with open(nsig.pub, "w") as fh:
+            fh.write("ssh-rsa AAAAB3NzaC1yc2E= made-up\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for _ in range(3):
+                nsig.ensure_key(ncli)
+        n_key = len(key_entries(ncli))
+        ok("a public key the verifier cannot read (not ssh-ed25519): no entry at each use, said once",
+           n_key == 0 and err.getvalue().count("not an ssh-ed25519 key") == 1, (n_key, err.getvalue()[:200]))
 finally:
     shutil.rmtree(ROOT, ignore_errors=True)
 

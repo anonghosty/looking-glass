@@ -64,11 +64,33 @@ class _Store:
 ch = P.Challenges()
 ch.new("t", "auth")
 try:
-    P.authenticate(_Store(), ch, "t", "someone", {"id": "AAAA", "response": {}}, "localhost", "https://localhost:5000")
+    P.authenticate(_Store(), ch, "t", "lg-test-someone", {"id": "AAAA", "response": {}}, "localhost", "https://localhost:5000")
     ok("a broken passkey answer is refused", False)
 except ValueError as e:
     ok("a broken passkey answer: fixed words for the reader", W.words(e) == "The passkey could not be checked. Try again, or use another passkey.", W.words(e))
     ok("…the library's reason kept as detail (audit only)", bool(getattr(e, "detail", "")))
+
+print("\nRemoving a passkey: the words fit the case (B10-5)")
+
+
+class _Two(P.Store):                               # two passkeys held, read from memory: nothing read or written
+    def _load(self):
+        return {"users": {"lg-test-someone": [{"id": "A" * 20}, {"id": "B" * 20}]}}
+
+    def _save(self, d):
+        raise AssertionError("a refusal writes nothing")
+
+
+two = _Two(os.devnull)
+ok("an unknown passkey: 'No such passkey.', not 'keep at least'", two.remove("lg-test-someone", "C" * 16, keep_at_least=2) == (False, "No such passkey."),
+   two.remove("lg-test-someone", "C" * 16, keep_at_least=2))
+ok("…one of two, with two to keep: 'Keep at least 2 passkeys'",
+   two.remove("lg-test-someone", "A" * 16, keep_at_least=2) == (False, "Keep at least 2 passkeys: add another one first."))
+one =_Two(os.devnull)
+one._load = lambda: {"users": {"lg-test-someone": [{"id": "A" * 20}]}}
+ok("…the only one, with one to keep: 'Keep at least 1 passkey', singular",
+   one.remove("lg-test-someone", "A" * 16, keep_at_least=1) == (False, "Keep at least 1 passkey: add another one first."),
+   one.remove("lg-test-someone", "A" * 16, keep_at_least=1))
 
 print("\nNo answer passes an error's own text (the files of this rule)")
 for f in ("connectors.py", "stepup.py", "passkeys.py", "connector_net.py"):

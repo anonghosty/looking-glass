@@ -181,7 +181,9 @@ def run(base_dir=HERE, now=None, log=print):
     rekey = rekey_for(data)
     if rekey is None:
         log("host patterns: the retention key could not be read or made: findings past the limit are removed")
-    for res in results:                                   # oldest first, complete days only, each day once
+    # oldest first, complete days only: a day whose result changed since it was applied ("sig": reports that came in
+    # after an earlier run, or a day never applied) is applied again in place of before (hostpat_detect.update_findings)
+    for res in results:
         if not res.get("partial"):
             hp.update_findings(store, res, cfg, rekey)
     # the retention rule also on a run with no new day (no report for weeks): today is the clock

@@ -15,11 +15,13 @@ network (the platforms, the probe and MongoDB are faked).
   3-11 the Malpedia batch's names are made unique in linear time
   3-12 the Audit portal's Data sent out: a day is the UTC day whatever the server's time zone (summer time)
 Run: .venv/bin/python tests/check_fix_b03.py   (LG_FIX_ROOT=<folder> runs it against another copy of the code)"""
+import atexit
 import calendar
 import datetime as dt
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -29,8 +31,31 @@ ROOT = os.environ.get("LG_FIX_ROOT") or os.path.dirname(os.path.dirname(os.path.
 sys.path.insert(0, ROOT)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ["CONNECTOR_KEY_SECRET"] = "ab" * 32
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
 if not os.environ.get("LG_PERSON_CODE_DIR"):
-    os.environ["LG_PERSON_CODE_DIR"] = tempfile.mkdtemp(prefix="lg-b03-pc-")
+    os.environ["LG_PERSON_CODE_DIR"] = _tmp(tempfile.mkdtemp(prefix="lg-b03-pc-"))
 
 from flask import Flask, g  # noqa: E402
 import secrets  # noqa: E402
@@ -59,7 +84,7 @@ def section(title, fn):
         ok(f"{title}: ran without an error", False, f"{type(e).__name__}: {e}")
 
 
-TMP = tempfile.mkdtemp(prefix="lg-b03-")
+TMP = _tmp(tempfile.mkdtemp(prefix="lg-b03-"))
 
 
 # ------------------------------------------------------------------ connectors.py (3-1, 3-5, 3-12)

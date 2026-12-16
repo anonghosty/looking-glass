@@ -23,6 +23,7 @@ The pipeline's code: LG_PIPELINE_DIR (a held copy may hold only the changed file
 ../shadowserver (a development copy).
 Run: .venv/bin/python tests/check_quarterly_purge_e2e.py   (needs an account that may create a database:
 tests/run_admin_db_tests.sh, or LG_MONGO_ADMIN_FILE; without one it is skipped)"""
+import atexit
 import csv
 import hashlib
 import io
@@ -76,8 +77,31 @@ import quarterly as qq  # noqa: E402
 import quarterly_purge as qp  # noqa: E402
 import system_alerts  # noqa: E402
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
 # a run lock of this test's own (r91): never the pipeline folder's real .pipeline.lock, which a scheduled run takes
-qp.RUN_LOCK = os.path.join(tempfile.mkdtemp(prefix="lgpe_lock_"), ".pipeline.lock")
+qp.RUN_LOCK = os.path.join(_tmp(tempfile.mkdtemp(prefix="lgpe_lock_")), ".pipeline.lock")
 print(f"The pipeline's quarterly_purge.py from {os.path.basename(PIPE_CODE)}/")
 
 Q = "2026Q4"

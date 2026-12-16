@@ -364,8 +364,10 @@ try:
         r = subprocess.run([py, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_pages_check.py")] + files,
                            capture_output=True, text=True, env=env, timeout=600)
         ok("the three made-up PDFs pass the reader's check", r.returncode == 0, (r.stdout + r.stderr)[-1500:])
+    elif os.environ.get("LG_SUITE") == "all":   # reading the PDFs needs pypdfium2: the maintainer's part (rule 2)
+        ok("a Python with pypdfium2 is here to read the made-up PDFs (LG_PDF_PYTHON)", False, py)
     else:
-        print(f"  (skipped: no Python with pypdfium2 at {py}; set LG_PDF_PYTHON)")
+        print(f"  (reading the made-up PDFs needs pypdfium2: a maintainer's part, run by LG_SUITE=all; none at {py})")
 finally:
     (A.store.get, A.store.days, A.svc["store"].get, A.svc["store"].days, A.registry.get, A.registry.items,
      A.registry.unsupported, A.registry.names, A.svc["registry"].get, A.svc["registry"].items,

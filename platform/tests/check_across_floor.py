@@ -14,11 +14,17 @@ P- windows keep the floor (SI.MIN_HOSTS) for every role. The lead's condition: t
    NEGATIVE: the floor put back (min_hosts None) counts rows it does not show (the live bug), so the rule can fail.
 2. Outside Across unchanged: services_item() with no min_hosts gives byte-identical JSON to the live code (base/, by
    --base). Across itself is lifted in EVERY window since the user's "5 host rule for across reports should also be
-   lifted its across reports" (tests/check_across_lift.py has its value groups).
+   lifted its across reports" (tests/check_across_lift.py has its value groups). With no earlier code beside this one
+   (an installation, a release): the lasting form of the same rule, as tests/check_across_lift.py does: without
+   min_hosts, services_item() keeps the floor (no value or combination under SI.MIN_HOSTS hosts shown, the held ones
+   counted) on the made-up data, and its code sets least = SI.MIN_HOSTS when min_hosts is None and keeps the one show
+   rule whole. NEGATIVE: the rule flags the lifted answer, the floor taken out of the code and the show rule widened.
+   Always, over the floor (6 hosts): the value the report allows is shown, the one it does not is held.
 3. The route and the whole file: the item route lifts only through lifted(code) (LG-XO / LG-AB), never through the role;
    across() lists from svc_patterns.ACROSS_MIN_DEVICES; in hostpat_intel.py every "_total" comes from the same `least`
    rule as its rows (no row skipped against SI.MIN_HOSTS directly). NEGATIVE: the guard flags the old skip put back.
 """
+import ast
 import json
 import os
 import re
@@ -65,6 +71,22 @@ def fixture():
             "infected": {h: {"examplebot"} for h in HOSTS}, "days": ["2026-12-09"]}
 
 
+# over the floor: 6 hosts in two organisations, a value the report allows (VER) and one it does not (PROD) on all six
+HOSTS6 = ["192.0.2.31", "192.0.2.32", "192.0.2.33", "198.51.100.41", "198.51.100.42", "198.51.100.43"]
+PROD = ("Product", "ExampleServer 1.0")
+
+
+def fixture6():
+    """The same index shape for scan_ssh on HOSTS6: VER (showable) and PROD (not showable) on every host, one exact set."""
+    return {"host_reports": {h: ("scan_ssh",) for h in HOSTS6}, "host_items": {h: {"scan_ssh": [VER, PROD]} for h in HOSTS6},
+            "sink_rep": {}, "showable": {"scan_ssh": {VER}},
+            "vals": {"scan_ssh": {VER: {h: 1 for h in HOSTS6}, PROD: {h: 1 for h in HOSTS6}}},
+            "combo_hosts": {"scan_ssh": {(VER, PROD): {h: 1 for h in HOSTS6}}}, "hosts": {"scan_ssh": set(HOSTS6)},
+            "fields": {"scan_ssh": [{"label": "Version", "kind": "exact", "field": "version"},
+                                    {"label": "Product", "kind": "exact", "field": "product"}]},
+            "host_issues": {}, "host_cves": {}, "infected": {}, "days": ["2026-12-09"]}
+
+
 RUN = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1]); sys.path.insert(1, sys.argv[2])
@@ -76,6 +98,9 @@ class Sv:
     def index(s): return s.d
     def carried(s, hosts, data): return SI.ServicesIntel.carried(None, hosts, data)
 mode = sys.argv[3]
+if mode == "6":        # services_item() with no min_hosts on the 6-host index
+    print(json.dumps(HI.services_item(Sv(T.fixture6()), "scan_ssh", set(T.HOSTS6), False), sort_keys=True, default=sorted))
+    raise SystemExit(0)
 out = {}
 for n in (1, 2, 3, 4):
     hs = set(T.HOSTS[:n]); kw = {"1": {"min_hosts": 1}, "0": {}, "5": {"min_hosts": 5}}[mode]
@@ -87,9 +112,9 @@ print(json.dumps(out, sort_keys=True, default=sorted))
 
 def run(tree, lift):
     """across() and services_item() of one tree (plat or live's base), in its own interpreter (the modules by name).
-    lift: True (min_hosts 1), False (none given), "5" (the old floor put back)."""
+    lift: True (min_hosts 1), False (none given), "5" (the old floor put back), "6" (the 6-host index, none given)."""
     p = subprocess.run([sys.executable, "-I", "-B", "-c", RUN, tree, os.path.dirname(os.path.abspath(__file__)),
-                        "5" if lift == "5" else "1" if lift else "0"],
+                        lift if lift in ("5", "6") else "1" if lift else "0"],
                        capture_output=True, text=True, timeout=120)
     if p.returncode:
         raise SystemExit(f"run failed ({tree}): {p.stderr[-800:]}")
@@ -108,6 +133,72 @@ def agree(a, i):
     if i and (i["combinations_small"] or i["combinations_total"] != len(i["combinations"])):
         bad.append(f"item: {i['combinations_total']} counted, {len(i['combinations'])} shown, {i['combinations_small']} held")
     return bad
+
+
+def floor_kept(answer, floor):
+    """[] when services_item() kept the floor in every n of an answer of run(): no combination and no value on fewer
+    than `floor` hosts shown, and something held (else the made-up data tests nothing)."""
+    bad, held = [], 0
+    for n, part in sorted(answer.items()):
+        i = part["item"]
+        if not i:
+            continue
+        rows = i["combinations"] + ([i["single"]] if i["single"] else [])
+        bad += [f"n={n}: a combination on {c['hosts']} host(s) shown" for c in rows if c["hosts"] < floor]
+        bad += [f"n={n}: a {k['kind']} value on {v['hosts']} host(s) shown" for k in i["indicators"] for v in k["values"]
+                if v["hosts"] < floor]
+        held += i["combinations_small"] + sum(k["hidden"] for k in i["indicators"])
+    if not held:
+        bad.append("nothing held at 1 to 4 hosts: the made-up data tests nothing")
+    return bad
+
+
+FLOOR_CODE = ("least = SI.MIN_HOSTS if min_hosts is None else max(1, int(min_hosts))", "lifted = least < SI.MIN_HOSTS")
+SHOW_RULE = "it in allowed and len(c) >= SI.MIN_HOSTS or (lifted and bool(SI.CVE_NAME.match(str(it[1]))))"
+
+
+def floor_code(text):
+    """[] when services_item() in this hostpat_intel.py text keeps the floor unless min_hosts is given, each statement
+    whole as Python reads it (ast.unparse: comments and layout apart, nothing added to a line): FLOOR_CODE, the one
+    condition of the `show` set equal to SHOW_RULE, and `if len(ch) < least:`; else what is missing."""
+    fn = next((n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef) and n.name == "services_item"), None)
+    if fn is None:
+        return ["no services_item() in hostpat_intel.py"]
+    assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)]
+    missing = [x for x in FLOOR_CODE if x not in {ast.unparse(n) for n in assigns}]
+    shows = [n.value for n in assigns if [ast.unparse(t) for t in n.targets] == ["show"]]
+    conds = [ast.unparse(g.ifs[0]) for v in shows if isinstance(v, ast.SetComp) for g in v.generators if len(g.ifs) == 1]
+    if conds != [SHOW_RULE]:
+        missing.append(f"show = {{... if {SHOW_RULE}}} (found {conds})")
+    if not any(isinstance(n, ast.If) and ast.unparse(n.test) == "len(ch) < least" for n in ast.walk(fn)):
+        missing.append("if len(ch) < least:")
+    return missing
+
+
+def floor_at6(i):
+    """[] when services_item() with no min_hosts on the 6-host index (over the floor) shows the value the report
+    allows (VER) and holds, and counts, the one it does not (PROD), in the values and in the exact set alike."""
+    bad6 = []
+    if not i:
+        return ["no answer for the 6 hosts"]
+    vals = {(k["kind"], v["value"]) for k in i["indicators"] for v in k["values"]}
+    items = [x for c in i["combinations"] + ([i["single"]] if i["single"] else []) for x in c["items"]]
+    if VER not in vals or not any(VER[1] in x for x in items):
+        bad6.append(f"the allowed value on 6 hosts is not shown ({sorted(vals)}, {items})")
+    if PROD in vals or any(PROD[1] in x for x in items):
+        bad6.append(f"the value the report does not allow is shown ({sorted(vals)}, {items})")
+    if not any(k["kind"] == PROD[0] and k["hidden"] for k in i["indicators"]):
+        bad6.append("the value the report does not allow is not counted as held")
+    return bad6
+
+
+def floor_of(tree):
+    """SI.MIN_HOSTS as services_intel of this tree has it (its own interpreter, as run())."""
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+                        "import services_intel as SI; print(int(SI.MIN_HOSTS))", tree], capture_output=True, text=True, timeout=120)
+    if p.returncode:
+        raise SystemExit(f"run failed ({tree}): {p.stderr[-800:]}")
+    return int(p.stdout.strip())
 
 
 def main():
@@ -138,14 +229,35 @@ def main():
     neg = agree(floored["4"]["across"], floored["4"]["item"])
     ok("NEGATIVE: min_hosts 5 (the old floor), 4 devices: the check catches counted-but-not-shown", bool(neg), floored["4"]["across"])
 
-    print("2. Outside Across: services_item() byte-identical to the live code")
-    BASE = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--base"), os.path.join(ROOT, "..", "base"))
+    print("2. Outside Across: services_item() as the live code (base/), or the floor kept (no earlier code here)")
+    given = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--base"), None)
+    BASE = given or os.path.join(ROOT, "..", "base")
+    six = json.loads(run(ROOT, "6"))
+    ok("no min_hosts, 6 hosts (over the floor): the value the report allows is shown, the one it does not is held and "
+       "counted (values and the exact set)", not floor_at6(six), floor_at6(six))
+    ok("NEGATIVE: the 6-host rule flags an answer that shows nothing",
+       bool(floor_at6(dict(six or {}, indicators=[], combinations=[], single=None))))
     if os.path.isfile(os.path.join(BASE, "hostpat_intel.py")):
         mine, live = json.loads(run(ROOT, False)), json.loads(run(os.path.abspath(BASE), False))
         ok("services_item() without min_hosts: the same JSON as live's code",
            all(json.dumps(mine[n]["item"], sort_keys=True) == json.dumps(live[n]["item"], sort_keys=True) for n in mine))
+    elif given:                                   # a copy named on purpose that is not there: never a silent pass
+        ok(f"--base {given}: live's code is there to compare with (hostpat_intel.py)", False, given)
     else:
-        print(f"  (no live copy at {BASE}: the byte check is run where base/ is; the floored answers above stand)")
+        # no earlier code beside this one (an installation, a release, the suite's throwaway build): the lasting form
+        # of the same rule (as tests/check_across_lift.py), read from the answer and from the code itself
+        floor = floor_of(ROOT)
+        hp = open(os.path.join(ROOT, "hostpat_intel.py"), encoding="utf-8").read()
+        ok(f"no min_hosts (an LG-O / P- window), 1 to 4 hosts: services_item() shows no combination and no value under "
+           f"{floor} hosts, and counts the held ones", not floor_kept(plain, floor), floor_kept(plain, floor))
+        ok("the code: services_item() keeps SI.MIN_HOSTS unless min_hosts is given (values and combinations)",
+           not floor_code(hp), floor_code(hp))
+        ok("NEGATIVE: the rule flags the lifted answer (min_hosts 1: a CVE name and combinations under the floor)",
+           bool(floor_kept(lifted, floor)))
+        ok("NEGATIVE: the rule flags the floor taken out of the code",
+           bool(floor_code(hp.replace("least = SI.MIN_HOSTS if min_hosts is None", "least = 1 if min_hosts is None"))))
+        ok("NEGATIVE: the rule flags the show rule widened (a value shown at the floor whatever the report allows)",
+           bool(floor_code(hp.replace("or (lifted and bool(SI.CVE_NAME", "or len(c) >= SI.MIN_HOSTS or (lifted and bool(SI.CVE_NAME"))))
 
     print("3. The route and the whole file")
     src = open(os.path.join(ROOT, "hostpat_intel.py"), encoding="utf-8").read()

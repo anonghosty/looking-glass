@@ -337,10 +337,12 @@ try:
     tour = open(os.path.join(HERE, "static", "js", "tour.js"), encoding="utf-8").read()
     users_step = next((ln for ln in tour.splitlines() if '"#usersTable"' in ln), "")
     ok("the tour's Users step: Disable / Enable, no Revoke or Block", "Disable" in users_step and not re.search(r"Revoke|Block", users_step))
-    for guide in ("docs/USER_GUIDE.md", "tools/release_root/docs/USER_GUIDE.md"):
+    # the source (platform/docs/, tools/release_root/docs/) and the release (one docs/ folder beside platform/)
+    guides = [g_ for g_ in ("docs/USER_GUIDE.md", "tools/release_root/docs/USER_GUIDE.md", "../docs/USER_GUIDE.md")
+              if os.path.exists(os.path.join(HERE, g_))]
+    ok("the user guide is here to check (docs/USER_GUIDE.md, in the source or the release layout)", bool(guides))
+    for guide in guides:
         p = os.path.join(HERE, guide)
-        if not os.path.exists(p):
-            continue
         g = open(p, encoding="utf-8").read()
         sec = g[g.find("## 8. Administration"):g.find("**Users → Add a person:**")]
         ok(f"{guide}: the Users controls are Disable / Enable, no revoke, restore or block",

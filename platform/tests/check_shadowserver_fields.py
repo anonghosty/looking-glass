@@ -27,7 +27,7 @@ import sources  # noqa: E402
 import ss_attack  # noqa: E402
 import tls_facts  # noqa: E402
 
-checks, fails = 0, []
+checks, fails, not_run = 0, [], []
 
 
 def ok(label, cond, info=""):
@@ -48,9 +48,12 @@ if os.path.isfile(rm):
     fields = {f for v in facts.values() if isinstance(v, dict) for f in (v.get("fields") or [])}
     missing = sorted(fields - set(labels))
     ok("every field of every report in the report map has a label", not missing, missing[:12])
+else:
+    not_run.append("every report map field has a label (no report map, data/report_map.json)")
+    print(f"  NOT RUN {not_run[-1]}")
 ok("labels are short names (32 characters at most), none empty", all(0 < len(v) <= 32 for v in labels.values()),
    [k for k, v in labels.items() if not 0 < len(v) <= 32][:5])
-ok("no em or en dash in any label", not any(("—" in v or "–" in v) for v in labels.values()))
+ok("no em or en dash in any label", not any(("\u2014" in v or "\u2013" in v) for v in labels.values()))
 ok("label(): the file's words", field_labels.label("ip_header_urg") == labels.get("ip_header_urg") and "URG" in field_labels.label("ip_header_urg"))
 ok("label(): x:name is looked up by its name", field_labels.label("x:jarm") == labels.get("jarm"))
 ok("label(): an unknown field falls back to plain words", field_labels.label("made_up_new_field") == "Made up new field")
@@ -143,8 +146,11 @@ ok("…a target with a class only reads cleanly", ss_attack.summary(ss_attack.fo
 names = os.path.join(HERE, "data", "names_attack.json")
 if os.path.isfile(names):
     techs = json.load(open(names, encoding="utf-8")).get("techniques") or {}
-    if "T1190" in techs:
-        ok("MITRE's name from the local ATT&CK copy", m["techniques"][0]["name"] == techs["T1190"]["name"] and m["techniques"][0]["known"])
+    ok("MITRE's name from the local ATT&CK copy", "T1190" in techs and m["techniques"][0]["name"] == techs["T1190"]["name"]
+       and m["techniques"][0]["known"], "T1190 is not in data/names_attack.json" if "T1190" not in techs else m["techniques"][0])
+else:
+    not_run.append("MITRE's name from the local ATT&CK copy (no data/names_attack.json)")
+    print(f"  NOT RUN {not_run[-1]}")
 reg = {"name": "event4_honeypot_ikev2_scan", "label": "Honeypot IKEv2 Scan", "class": "Scanning", "layout": "standard"}
 ev = sources.normalise(dict(row, src_ip="192.0.2.10", timestamp="2026-11-22T10:00:00", tag="ikev2-scan"), reg)
 ok("the map's event carries it (sources.normalise)", (ev.get("ss_attack") or {}).get("vulnerability", {}).get("id") == "CVE-2023-28771")
@@ -239,4 +245,7 @@ ok("the all-fields CSV stays removed: no all-fields code, file or limit",
    and "LG_ALL_FIELDS_MAX_LINES" not in open(os.path.join(HERE, "export_fields.py"), encoding="utf-8").read())
 
 print(f"\n{checks - len(fails)} of {checks} Shadowserver field checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if not fails and not_run:                       # a part not run is counted (77), never a silent pass
+    print(f"SKIPPED: {'; '.join(not_run)}")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

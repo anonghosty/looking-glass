@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
-  // the Records column: the network's records on the day the map shows (GET /api/networks' events_day); "—" when that
+  // the Records column: the network's records on the day the map shows (GET /api/networks' events_day); "not loaded" when that
   // day is not loaded, never a made-up 0
   const recs = (n) => (n == null ? "not loaded" : fmt(n));
   const dayText = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -252,8 +252,8 @@
         const cell = C ? constituentCell(x, tr, C) : { td: el("td", "dz-act"), sync: () => {} };
         // a network in the reports not looked up yet (Identify networks): listed for review, without a name
         const nm = x.identified === false && !x.name ? el("td", "dz-w-name muted", "not identified yet") : el("td", "dz-w-name", x.name);
-        tr.append(el("td", "mono dz-name", `AS${x.asn}`), nm, el("td", null, TYPES[x.type] || x.type), el("td", "muted", x.note || "—"),
-          el("td", "dz-seen", `${x.holder || "—"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), st, cell.td);
+        tr.append(el("td", "mono dz-name", `AS${x.asn}`), nm, el("td", null, TYPES[x.type] || x.type), el("td", "muted", x.note || "-"),
+          el("td", "dz-seen", `${x.holder || "-"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), st, cell.td);
         tb.append(tr); cell.sync(); continue;
       }
       const name = el("input", "dz-input"); name.value = x.name; name.maxLength = 80; name.setAttribute("aria-label", `Company name for AS${x.asn}`);
@@ -296,7 +296,7 @@
       const td = (node, cls) => { const c = el("td", cls || null); c.append(node); return c; };
       const act = td(save, "dz-act");
       tr.append(el("td", "mono dz-name", `AS${x.asn}`), td(name, "dz-w-name"), td(type, "dz-w-type"), td(note, "dz-w-note"),
-        el("td", "dz-seen", `${x.holder || "—"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), status, act);
+        el("td", "dz-seen", `${x.holder || "-"}${x.country ? ` (${x.country})` : ""}`), el("td", "num mono", recs(x.events)), status, act);
       tb.append(tr);
     }
     if (shown.length > 300) { const tr = el("tr", "dz-empty"), td = el("td", null, `Showing 300 of ${fmt(shown.length)}: search or choose a type to narrow the list.`); td.colSpan = 8; tr.append(td); tb.append(tr); }

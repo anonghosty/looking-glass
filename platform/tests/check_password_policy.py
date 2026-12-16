@@ -119,6 +119,8 @@ try:
        and r.json["due"] == 2, f"{r.json} " + str({n: (u.get("pw_set_at"), policy.get()["enforced_at"], policy.expired(u)[0])
                                                    for n, u in users.all().items()}))
     ok("…logged as a privileged change", any(e == "password_policy_changed" and "every account" in d for e, _, d in logged))
+    ok("…its detail has no em dash (B10-1)", all("\u2014" not in d for e, _, d in logged if e == "password_policy_changed"),
+       [d for e, _, d in logged if e == "password_policy_changed"])
     u2 = A.app.test_client()
     ok("an account without the Settings permission cannot read or change it",
        u2.get("/api/password-policy", headers=UA).status_code in (401, 403))

@@ -76,6 +76,15 @@ try:
     ok("30 greetings per list, each with the name once", len(greetings.GREETINGS) == 30 and all(s.count("{name}") == 1 for s in every))
     longest = max(len(s.replace("{name}", "Bartholomew")) for s in every + [greetings.FIRST])
     ok("each short enough to fit the title (a long name in it: at most 52 characters)", longest <= 52, f"longest {longest}")
+    # data/ full or not writable (here: its folder is a file): the greeting still comes, the usual one (B08-4: a 500)
+    open(os.path.join(tmp, "not-a-folder"), "w").close()
+    W.path = os.path.join(tmp, "not-a-folder", "greetings.json")
+    try:
+        x, err = greet(f"{RUN}-full"), ""
+    except Exception as exc:                       # noqa: BLE001
+        x, err = None, repr(exc)
+    ok("the greetings file cannot be written: no error, the usual greeting (not called the first time)",
+       x is not None and not x[3], err or str(x))
 finally:
     W.path = real_path
     A.people.name = real_name

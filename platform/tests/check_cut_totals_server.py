@@ -37,6 +37,7 @@ import auth  # noqa: E402
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up administrator's name: lg-test-<random>, once per run
 ADMIN = f"{RUN}-admin"
 passed = failed = 0
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(name, cond, detail=""):
@@ -218,7 +219,8 @@ here = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 src = next((p for p in ([Path(os.environ["LG_TEST_PIPELINE_SRC"])] if os.environ.get("LG_TEST_PIPELINE_SRC") else [])
             + [here.parent / "database", here.parent / "shadowserver"] if (p / "worker_settings.py").exists()), None)
 if not src:
-    print("  (skipped: no pipeline's worker_settings.py beside the platform)")
+    print("  (not run here: no pipeline's worker_settings.py beside the platform)")
+    NOT_HERE.append("4, Workers done by the pipeline (no pipeline's worker_settings.py beside the platform)")
 else:
     pipe = TMP / "database"
     pipe.mkdir()
@@ -255,4 +257,7 @@ else:
 shutil.rmtree(TMP, ignore_errors=True)
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))
+if NOT_HERE and not failed:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if failed else 0)

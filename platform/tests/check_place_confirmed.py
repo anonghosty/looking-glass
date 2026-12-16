@@ -21,9 +21,11 @@ only; the map service is a stub (no network); the cache is a temporary file.
    none is read and every answer (8 viewers x 6 place fields x 8 values) is the same, and with a list stuffed with an
    address, an e-mail and a machine name every answer is the same too (an address or e-mail stays hidden).
 Run: .venv/bin/python tests/check_place_confirmed.py"""
+import atexit
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -69,7 +71,30 @@ def feature(kind, name, lon=-0.2, lat=5.6):
 
 real_urlopen = urllib.request.urlopen
 urllib.request.urlopen = fake_urlopen
-TMP = tempfile.mkdtemp(prefix="lg-place-confirmed-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+TMP = _tmp(tempfile.mkdtemp(prefix="lg-place-confirmed-"))
 path = os.path.join(TMP, "geocache.json")
 try:
     g = geo.Geocoder("made-up-map-key", path)

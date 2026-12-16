@@ -12,10 +12,16 @@ no database call (it is on tests/db_target.py LIVE_READONLY_CHECKS).
     LG_FRONT_DOOR_URL=https://lg.example.org  [LG_PORT=<the service's own port>]  python tests/check_front_door_not_local.py
     (or the front door's URL as the first argument; nothing given: SKIPPED, exit 77; there is never a default)
 
-1. The front door answers (/healthz).
+LG_FRONT_DOOR_CA=<a PEM file> (optional): the CA that signed the front door's certificate, or the front door's own
+self-signed certificate (an internal install: Caddy's `tls internal`). Steps 1-2 trust it on top of the system's CAs; the host name is
+still checked. A file that is missing, unreadable or holds no certificate is refused (exit 3). Not set: the system's
+CAs only. Covered by tests/check_front_door_ca_trust.py.
+
+1. The front door answers (/login, public by design; /healthz is this computer only).
 2. POST /api/selftest/reset-login-counters through the front door, with a made-up WRONG automation key and
    "X-Forwarded-For: 127.0.0.1" (an outsider claiming to be this computer): refused (401 or 403), nothing cleared.
-3. With LG_PORT given (no default; the live ports need LG_LIVE_READONLY=1 for this check, tests/db_target.py): a
+3. With LG_PORT given (no default, and without it step 3 is not run: exit 77; the live ports need LG_LIVE_READONLY=1 for
+   this check, tests/db_target.py): a
    request to the service's own port on this computer WITHOUT X-Forwarded-For is refused with proxy_guard's plain 400
    page while the same request WITH it is answered, which proves TRUST_PROXY=1 is in force there. Without it every
    request through a proxy on this computer would come from 127.0.0.1, "this computer", and this step FAILS and says so.
@@ -32,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_target  # noqa: E402  (LG_PORT: never a default; the live ports by the rule of tests/db_target.py)
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -42,6 +49,25 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:600]}]" if info and not cond else ""), flush=True)
 
 
+def trust_ca(ctx, path):
+    """Trust the CA certificate in the PEM file at path on ctx, on top of the system's CAs (the host name is still
+    checked): "" when done, else why the file is refused (missing, unreadable, or no certificate in it)."""
+    if not os.path.isfile(path):
+        return f"LG_FRONT_DOOR_CA names no file: {path[:200]!r}."
+    try:
+        with open(path, "rb") as fh:
+            pem = fh.read(1 << 20)
+    except OSError as e:
+        return f"LG_FRONT_DOOR_CA cannot be read ({type(e).__name__}): {path[:200]!r}."
+    if b"-----BEGIN CERTIFICATE-----" not in pem:
+        return f"LG_FRONT_DOOR_CA holds no PEM certificate: {path[:200]!r}."
+    try:
+        ctx.load_verify_locations(cafile=path)
+    except (ssl.SSLError, OSError, ValueError) as e:
+        return f"LG_FRONT_DOOR_CA is no certificate OpenSSL can read ({getattr(e, 'reason', None) or e}): {path[:200]!r}."
+    return ""
+
+
 FRONT = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("LG_FRONT_DOOR_URL", "")).strip().rstrip("/")
 if not FRONT:
     db_target.skip("LG_FRONT_DOOR_URL is not set (nor given as the first argument), so no front door is asked. "
@@ -49,6 +75,12 @@ if not FRONT:
 if not FRONT.startswith(("http://", "https://")):
     db_target.refuse(f"LG_FRONT_DOOR_URL must be an http:// or https:// address, not {FRONT[:80]!r}.")
 CTX = ssl.create_default_context()
+CA_FILE = os.environ.get("LG_FRONT_DOOR_CA", "").strip()
+if CA_FILE:
+    why = trust_ca(CTX, CA_FILE)
+    if why:
+        db_target.refuse(why + " Give the PEM file of the CA that signed the front door's certificate, or leave "
+                               "LG_FRONT_DOOR_CA unset.")
 LOCAL_CTX = ssl.create_default_context()
 LOCAL_CTX.check_hostname, LOCAL_CTX.verify_mode = False, ssl.CERT_NONE      # this computer's own port only (step 3)
 UA = "LookingGlass-front-door-check"
@@ -67,8 +99,9 @@ def ask(url, method="GET", headers=None, data=None, ctx=None):
 
 
 print(f"1. The front door answers ({FRONT})")
-st, body = ask(FRONT + "/healthz")
-ok("GET /healthz through the front door: 200", st == 200, (st, body[:200]))
+# /login is public by design; /healthz answers this computer only (neutral.py), so a public caller gets 404 there.
+st, body = ask(FRONT + "/login")
+ok("GET /login through the front door: 200", st == 200, (st, body[:200]))
 
 print("2. An outsider claiming to be this computer, with a wrong key, is refused")
 st, body = ask(FRONT + "/api/selftest/reset-login-counters", "POST",
@@ -82,6 +115,7 @@ print("3. The service's own port, asked on this computer without X-Forwarded-For
 port = db_target.web_port(need=False)
 if port is None:
     print("  (LG_PORT not given: the setting on the service's own port is not checked; give LG_PORT to check it)")
+    NOT_HERE.append("3, TRUST_PROXY=1 on the service's own port (LG_PORT is not given)")
 else:
     # proxy_guard's refusal is the plain 400 page (n22: it names nothing); the proof is the pair: the same request
     # refused 400 without X-Forwarded-For and answered otherwise with it
@@ -97,4 +131,7 @@ else:
        "TRUST_PROXY=1 (docs/INSTALLATION.md, 'HTTPS with a reverse proxy')", guarded, got)
 
 print(f"\n{checks - len(fails)} of {checks} front-door checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

@@ -19,7 +19,7 @@ X-Forwarded-For. The address rule and the device-bound session (dbsc.py) both re
 - that refusal is the plain 400 any visitor gets (n22): status, body and headers equal an unknown host name's 400,
   not cached, naming no product, setting, header or docs page; with X-Forwarded-For the app answers.
 Run: .venv/bin/python tests/check_proxy_client_address.py"""
-import base64, json, os, re, secrets, subprocess, sys, tempfile, time
+import atexit, base64, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
@@ -70,7 +70,30 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 print("The platform with TRUST_PROXY=1")
 ok("the app is wrapped by the guard (ProxyFix inside it)", isinstance(A.app.wsgi_app, proxy_guard.ForwardedGuard))
-tmp = tempfile.mkdtemp(prefix="lg-proxy-addr-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-proxy-addr-"))
 AU = A.AUTH
 users, sessions, audit = AU["users"], AU["sessions"], AU["audit"]
 logged = []

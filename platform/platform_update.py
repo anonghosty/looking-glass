@@ -65,17 +65,22 @@ def _log(path, n=LOG_LINES):
     return out
 
 
-def _installed_tag(base):
-    """The release of the installed commit, read from the local checkout (no connection), '' when none."""
-    import subprocess
-    try:
-        r = subprocess.run(["git", "-C", base, "describe", "--tags", "--exact-match", "HEAD"], capture_output=True,
-                           text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    tag = r.stdout.strip() if r.returncode == 0 else ""
-    return tag if TAG_RE.match(tag) else ""
-
+def _installed(base):
+    """(installed tag, built on, state) for the page, DISPLAY ONLY (the update decision is the helper's own git, never
+    this). The web service never runs git: its sandbox shows only the platform folder (looking-glass.service.template
+    :46-47, ProtectHome=tmpfs + BindReadOnlyPaths), so a release install's .git, one folder up, is not there (seen on
+    10.0.0.220, 2026-12-15: "no release tag" on a v2026.12.11 checkout). The update helper, which sees .git, records
+    what it finds in data/update/installed.json at each check and update. state: "none" (no record yet: not checked
+    yet), "bad" (a record that is not as the helper writes it: not known), "ok"."""
+    p = os.path.join(base, "data", "update", "installed.json")
+    if not os.path.lexists(p):
+        return "", "", "none"
+    x = _read_json(p) if not os.path.islink(p) else {}
+    tag, built = x.get("installed"), x.get("built_on")
+    if not x or not isinstance(tag, str) or not isinstance(built, str) or (tag and not TAG_RE.match(tag)) \
+            or (built and not TAG_RE.match(built)):
+        return "", "", "bad"
+    return tag, built, "ok"
 
 def install(app, ctx):
     """ctx: base_dir, has_perm, csrf_ok, fresh, audit, people_name (full name of an account)."""
@@ -95,9 +100,10 @@ def install(app, ctx):
 
     def view():
         st = _read_json(status_file)
+        installed, built_on, known = _installed(base)   # known: "none" | "bad" | "ok"
         return {"helper": helper_installed(), "unit": unit_name(), "command": COMMAND,
                 "release_install": os.path.isfile(os.path.join(base, ".release_fingerprints")),
-                "installed": _installed_tag(base), "busy": busy(st), "waiting": os.path.exists(request_file),
+                "installed": installed, "built_on": built_on, "installed_known": known, "busy": busy(st), "waiting": os.path.exists(request_file),
                 "status": {k: st.get(k) for k in ("state", "kind", "tag", "by", "started", "ended", "step", "result",
                                                    "installed", "newest", "newer")},
                 "log": _log(log_file)}

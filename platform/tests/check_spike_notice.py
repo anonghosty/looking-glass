@@ -173,8 +173,16 @@ comms.version += 1
 sp2.cache["comms"]["at"] -= SN.CACHE_S + 1
 sp2.get(wait=True)
 ok("... and when the constituency changed, too", bool(comms.reads))
-ok("a new replay day is never answered with the old day's notice",
-   SN.Spikes({"platforms": {"comms": lp}, "day_of": lambda p: DAY + timedelta(days=1)}).get() == {})
+# the SAME Spikes, its answers cached for DAY (a3), asked once the replay day moved on (Ponytail batch 6 M7: a new
+# Spikes has nothing cached, so its first answer is {} whatever the rule)
+sp2.ctx["day_of"] = lambda p: DAY + timedelta(days=1)
+nxt = sp2.get()
+ok("a new replay day is never answered with the old day's notice (the cached answers for the day before are not given)",
+   nxt == {} and a3 and a3.get("comms"), str(nxt)[:160])
+for _ in range(100):                                   # the new day's counts run in the background: let them end here
+    if not sp2.running:
+        break
+    time.sleep(0.05)
 
 print("5. Counts and names only")
 ok("no address in the answer", "192.0.2." not in json.dumps(a1))

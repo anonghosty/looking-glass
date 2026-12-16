@@ -4,7 +4,10 @@
 """The GitHub checks (.github/workflows) stay hardened (review follow-up item 7, 2026-11-15): every action pinned to a
 full commit, the MongoDB image pinned by digest with a password made in the run (none stored), a database job whose
 skips count as failures, and pip-audit pinned. Reads the workflow files beside platform/ (a release) or in
-tools/release_root/ (the development tree). Run: .venv/bin/python tests/check_ci_pins.py"""
+tools/release_root/ (the development tree). One row checks the workflows' test loops: every name a loop runs is a test
+file of the step's working directory (the pipeline's tests/ for working-directory: database). Without the pipeline
+beside the platform (database/ or shadowserver/), its loop names cannot be checked: the run then exits 77 (skipped,
+never a pass). Run: .venv/bin/python tests/check_ci_pins.py"""
 import glob
 import os
 import re
@@ -63,5 +66,85 @@ ok("libraries are checked for known vulnerabilities, with a pinned pip-audit, on
    and "pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock" in s)
 ok("the workflow token stays read-only", re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", s, re.M) is not None)
 
+# every name in each test loop (any `for t in`, or a loop whose body runs tests/$v.py; see loops()) of a workflow, lines
+# joined at a trailing "\", is a test file of the step's working directory: platform -> tests/<name>.py here;
+# database -> the pipeline's tests/<name>.py beside the platform
+# (two names once joined by a lost space, check_account_alertscheck_account_setup, ran nothing)
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
+PIPE = next((d for d in (os.path.join(HERE, "..", n, "tests") for n in ("database", "shadowserver")) if os.path.isdir(d)), "")
+
+
+def loops(text):
+    """[(working directory, line, [names])]: each test loop of a workflow. A test loop is every "for t in ...; do", and
+    a loop with any other variable ("for test in ...") whose body (up to its "done") runs tests/$test.py,
+    tests/${test}.py, or either one quoted (tests/"$test".py). Other loops ("for i in $(seq ...)",
+    "for c in $(git rev-list ...)") name no test files."""
+    out, wd, lines, i = [], "", text.splitlines(), 0
+    while i < len(lines):
+        ln, n = lines[i], i + 1
+        if re.match(r"\s*- name:", ln):
+            wd = ""
+        m = re.match(r"\s*working-directory:\s*(\S+)", ln)
+        wd = m.group(1) if m else wd
+        m = re.match(r"\s*for (\w+) in ", ln)
+        if m:
+            var = m.group(1)
+            while ln.rstrip().endswith("\\") and i + 1 < len(lines):
+                i += 1
+                ln = ln.rstrip()[:-1] + " " + lines[i]
+            head, _, rest = ln.split(" in ", 1)[1].partition(";")
+            body = [rest]
+            for b in ([] if re.search(r"\bdone\b", rest) else lines[i + 1:]):
+                if re.match(r"\s*- name:", b):
+                    break
+                body.append(b)
+                if re.match(r"\s*done\b", b):
+                    break
+            runs = re.search(r'tests/"?\$(?:' + var + r"\b|\{" + var + r'\})"?\.py', "\n".join(body))
+            if var == "t" or runs:
+                out.append((wd, n, head.split()))
+        i += 1
+    return out
+
+
+# planted: the loop reader must see loops whose variable is not t (braced, bare and quoted), keep each step's working
+# directory, and leave other loops alone
+PLANT = ("      - name: planted\n        working-directory: platform\n        run: |\n"
+         "          for i in $(seq 1 3); do sleep 1; done\n"
+         "          for test in check_a \\\n                      check_b; do\n"
+         "            python tests/${test}.py\n          done\n"
+         "          for y in check_d; do python tests/$y.py; done\n"
+         "      - name: planted pipeline\n        working-directory: database\n        run: |\n"
+         '          for x in check_c; do python tests/"$x".py; done\n')
+ok("the loop reader sees loops whose variable is not t, and only test loops (planted)",
+   loops(PLANT) == [("platform", 5, ["check_a", "check_b"]), ("platform", 9, ["check_d"]),
+                    ("database", 13, ["check_c"])], loops(PLANT))
+
+
+missing, named, pipe_names = [], 0, 0
+for f, text in src.items():
+    for wd, n, names in loops(text):
+        for t in names:
+            named += 1
+            if wd == "platform":
+                where = os.path.join(HERE, "tests", t + ".py")
+            elif wd == "database":
+                pipe_names += 1
+                if not PIPE:
+                    continue
+                where = os.path.join(PIPE, t + ".py")
+            else:
+                missing.append(f"{f}:{n} {t} (working directory {wd or 'none'})")
+                continue
+            if not os.path.isfile(where):
+                missing.append(f"{f}:{n} {t}")
+ok(f"every name in the workflows' test loops is a test file ({named} names)", named > 0 and not missing, missing)
+if pipe_names and not PIPE:
+    print(f"  (the pipeline is not beside the platform: its {pipe_names} loop names are not run here against its tests)")
+    NOT_HERE.append(f"the pipeline loops' {pipe_names} names (no database/ or shadowserver/ beside the platform)")
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

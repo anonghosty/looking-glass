@@ -157,18 +157,56 @@ class Targets:
     def get(self, tid):
         return self.all().get(tid)
 
+    def _locked(self):
+        """The file's lock shared with the connectors worker (another process): connectors.json.lock, flock. Without
+        it, a save made while the worker paused a target wrote the old copy back (B06-4)."""
+        import contextlib
+        import fcntl
+
+        @contextlib.contextmanager
+        def held():
+            with self.lock:
+                fd = None
+                try:                       # an unusable lock file: this process's lock alone, as asn_lookup (N2)
+                    fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_CLOEXEC, 0o600)
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                except OSError as e:
+                    import asn_lookup
+                    asn_lookup.lock_file_failed(self.path + ".lock", e)
+                try:
+                    yield
+                finally:
+                    if fd is not None:
+                        os.close(fd)
+        return held()
+
+    def _write(self, d):
+        tmp = f"{self.path}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"targets": d}, f, indent=1)
+        os.replace(tmp, self.path)
+
     def save(self, tid, t):
-        with self.lock:
+        with self._locked():
             d = self.all()
             if t is None:
                 d.pop(tid, None)
             else:
                 d[tid] = t
-            tmp = f"{self.path}.{os.getpid()}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"targets": d}, f, indent=1)
-            os.replace(tmp, self.path)
+            self._write(d)
+
+    def update(self, tid, same_as=None, same=(), **fields):
+        """Write `fields` onto the target as it is NOW (read under the lock), never re-creating a deleted one; with
+        same_as, only while its keys `same` are still those of same_as. Returns the target written, or None."""
+        with self._locked():
+            d = self.all()
+            t = d.get(tid)
+            if not isinstance(t, dict) or (same_as is not None and any(t.get(k) != same_as.get(k) for k in same)):
+                return None
+            t.update(fields)
+            self._write(d)
+            return t
 
 
 def key_of(vault, tid, environ=os.environ):
@@ -443,8 +481,9 @@ def install(app, ctx):
             scope = clean_scope(b.get("scope") or {}, settings)
         except ValueError as e:
             return jsonify(error=words(e)), 400
-        t["scope"] = scope
-        targets.save(tid, t)
+        t = targets.update(tid, scope=scope)
+        if t is None:
+            return jsonify(error="No such target."), 404
         audit.add("connector_scope", user=me(), target=t["name"], detail=scope_words(scope))
         return jsonify(ok=True, target=public(tid, t))
 
@@ -457,8 +496,9 @@ def install(app, ctx):
         tlp = str(body().get("tlp") or "").lower()
         if not t or tlp not in TLPS:
             return jsonify(error="No such target or TLP."), 400
-        t["tlp"] = tlp
-        targets.save(tid, t)
+        t = targets.update(tid, tlp=tlp)
+        if t is None:
+            return jsonify(error="No such target or TLP."), 400
         audit.add("connector_tlp", user=me(), target=t["name"], detail=f"TLP:{tlp.upper()}")
         return jsonify(ok=True, target=public(tid, t))
 
@@ -470,6 +510,8 @@ def install(app, ctx):
         t = one(tid)
         if not t or action not in ("on", "off", "delete", "key"):
             return jsonify(error="No such target or action."), 404
+        # each change is written onto the target as it is NOW, not onto this copy read before the checks (they take
+        # seconds; the connectors worker may pause the target meanwhile: B06-4)
         if action == "on":
             key = key_of(vault, tid)[0]
             if not key:
@@ -479,15 +521,23 @@ def install(app, ctx):
             ok, checks = probe(t["kind"], t["address"], key, t["tlp"], send_test=False)
             if not ok:
                 return jsonify(error="The checks did not pass: " + checks[-1]["text"], checks=checks), 400
-            t.update(on=True, paused="", turned_on=int(time.time()), turned_on_by=me())
+            t = targets.update(tid, same_as=t, same=("kind", "address", "tlp", "scope"), on=True, paused="",
+                               turned_on=int(time.time()), turned_on_by=me())
+            if t is None:
+                return jsonify(error="The target was deleted or changed during the checks: nothing was turned on."), 409
             audit.add("connector_on", user=me(), target=t["name"], detail=f"{scope_words(t.get('scope') or {})}; back-fill of 30 days starts")
         elif action == "off":
-            t.update(on=False)
+            t = targets.update(tid, on=False)
+            if t is None:
+                return jsonify(error="No such target or action."), 404
             audit.add("connector_off", user=me(), target=t["name"])
         elif action == "key":
             key = str(body().get("key") or "").strip()
             if not key or len(key) > 400:
                 return jsonify(error="Enter the new key."), 400
+            if not vault.ready():
+                # before the checks: they send the key to the platform, and it could not be stored after (B06-5)
+                return jsonify(error="Set CONNECTOR_KEY_SECRET in .env first (64 random hex characters), then restart."), 400
             ok, checks = probe(t["kind"], t["address"], key, t["tlp"], send_test=False)
             if not ok:
                 return jsonify(error="The new key did not pass: " + checks[-1]["text"], checks=checks), 400
@@ -498,7 +548,6 @@ def install(app, ctx):
             vault.drop(tid)
             audit.add("connector_deleted", user=me(), target=t["name"], detail="target and its stored key removed")
             return jsonify(ok=True)
-        targets.save(tid, t)
         return jsonify(ok=True, target=public(tid, t))
 
     @app.route("/api/connectors/<tid>/log")
@@ -552,29 +601,52 @@ def install(app, ctx):
     return {"targets": targets, "vault": vault, "paths": paths, "log_path": paths["log"], "probe": probe}
 
 
+def _constituency_ranges(settings):
+    """settings.nets collapsed once per IP version ({4: [...], 6: [...]}); None for settings without nets."""
+    nets = getattr(settings, "nets", None)
+    if nets is None:
+        return None
+    own = [ipaddress.ip_network(str(c), strict=False) for c in nets]
+    return {v: list(ipaddress.collapse_addresses(x for x in own if x.version == v)) for v in (4, 6)}
+
+
+def _inside_constituency(settings, asn, n, ranges):
+    """Block n lies inside one of the constituency's ranges (_constituency_ranges). Settings without nets (a bare
+    stand-in): its in_scope for the first and the last address."""
+    if ranges is None:
+        chk = getattr(settings, "in_scope", lambda *_: False)
+        return chk(asn, str(n[0])) and chk(asn, str(n[-1]))
+    return any(n.subnet_of(c) for c in ranges[n.version])
+
+
 def clean_scope(s, settings):
     """{"networks": {asn: "whole" | [/24 blocks]}, "cidrs": [ranges]}: only what the constituency holds."""
     restricted = bool(getattr(settings, "restricted", False))
     allowed_asns = {int(a) for a in (getattr(settings, "asns", None) or []) if str(a).isdigit()} if restricted else None
+    ranges = _constituency_ranges(settings) if restricted else None     # collapsed once, not per block
     out = {"networks": {}, "cidrs": []}
     for asn, v in (s.get("networks") or {}).items():
         try:
             a = int(str(asn).upper().replace("AS", ""))
         except ValueError:
             raise Said(f"{asn} is not an AS number.") from None
-        if allowed_asns is not None and a not in allowed_asns and not any(
-                getattr(settings, "in_scope", lambda *_: False)(a, b.split("/")[0]) for b in (v if isinstance(v, list) else [])):
-            raise Said(f"AS{a} is not in the constituency.")
-        if v == "whole":
-            out["networks"][str(a)] = "whole"
-        elif isinstance(v, list) and v:
-            blocks = []
+        blocks = []
+        if isinstance(v, list):
             for b in v[:4096]:
                 n = ipaddress.ip_network(str(b), strict=True)
                 if n.version == 4 and n.prefixlen != 24:
                     raise Said(f"{b}: address blocks are /24.")
-                blocks.append(str(n))
-            out["networks"][str(a)] = sorted(set(blocks))
+                blocks.append(n)
+        if allowed_asns is not None and a not in allowed_asns:
+            # a network outside the constituency: only its blocks that are the constituency's, each one whole inside
+            # ONE constituency range (B06-6: one block in it let every other block in, and an IPv6 block of any size;
+            # first and last address alone let a block span the gap between two ranges)
+            if v == "whole" or not blocks or not all(_inside_constituency(settings, a, n, ranges) for n in blocks):
+                raise Said(f"AS{a} is not in the constituency.")
+        if v == "whole":
+            out["networks"][str(a)] = "whole"
+        elif blocks:
+            out["networks"][str(a)] = sorted({str(n) for n in blocks})
     own = {str(ipaddress.ip_network(c, strict=False)) for c in ((getattr(settings, "data", None) or {}).get("cidrs") or [])}
     for c in (s.get("cidrs") or [])[:4096]:
         try:

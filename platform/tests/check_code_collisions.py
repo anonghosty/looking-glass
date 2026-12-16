@@ -8,7 +8,7 @@ two real combinations whose 8-character codes collide are found by search, then 
 code, resolve each code to its own combination, keep the codes after a restart, refuse to record a mix-up, and free a
 code it forgets. Every code already in the installation's book keeps the code it has (read only, never written).
 Usage: tests/check_code_collisions.py"""
-import json, os, sys, tempfile
+import atexit, json, os, shutil, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import intel as I  # noqa: E402
 import combos as C  # noqa: E402
@@ -35,7 +35,30 @@ print(f"Two combinations with the same plain code: {pair[0]} and {pair[1]} -> {p
 ok("a real collision exists to check with", bool(pair))
 a, b, plain = pair
 
-tmp = tempfile.mkdtemp(prefix="lg-codes-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-codes-"))
 path = os.path.join(tmp, "combo_codes.json")
 book = C.CodeBook(path); I.CODE_BOOK["book"] = book
 book.record("infections", a, "event4_sinkhole", [["tag:x"]])
@@ -87,15 +110,45 @@ finally:
 ok("a forgotten code is free again", plain not in book5.data and I.combo_code("infections", b, "event4_sinkhole", ["tag:x"]) == plain)
 
 # the installation's own book: every researcher code keeps exactly the code it has (read only)
+# (Ponytail batch 5 M6, 2026-12-15: an unreadable or damaged book passed as "0 codes checked") a damaged book fails; a
+# book with no researcher codes (kinds r and x) fails; with NO book here (a fresh installation, a clone) a made-up book
+# in the temporary folder is checked instead, and the row says so: it never reads as this installation's book.
+
+
+def changed_codes(data):
+    """(codes of kinds r and x, those whose code would change)."""
+    rx = {c: e for c, e in data.items() if isinstance(e, dict) and e.get("kind") in ("r", "x")}
+    return rx, [c for c, e in rx.items() if I.code_from(c[:5], C.CodeBook.key_of(e)) != c]
+
+
 real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "combo_codes.json")
-try:
-    data = json.load(open(real, encoding="utf-8"))
-except (OSError, ValueError):
-    data = {}
-rx = {c: e for c, e in data.items() if isinstance(e, dict) and e.get("kind") in ("r", "x")}
-bad = [c for c, e in rx.items() if I.code_from(c[:5], C.CodeBook.key_of(e)) != c]
-ok("every code in this installation's book keeps its code (none would change)", not bad, f"{len(rx):,} codes checked" + (f"; {bad[:3]}" if bad else ""))
+if not os.path.exists(real):
+    print("  (no book here: data/combo_codes.json does not exist on this installation; a made-up book in the temporary "
+          "folder is checked instead)")
+    made = C.CodeBook(os.path.join(tmp, "made_up_book.json")); I.CODE_BOOK["book"] = made
+    for n in ("lg-made-up-one", "lg-made-up-two", "lg-made-up-three"):
+        made.record("infections", n, "event4_sinkhole", [["tag:x"]])
+    I.CODE_BOOK["book"] = None
+    data = json.load(open(os.path.join(tmp, "made_up_book.json"), encoding="utf-8"))
+    rx, bad = changed_codes(data)
+    ok("NO book here: a made-up book's codes keep their codes (this installation's book was not checked: there is none)",
+       len(rx) == 3 and not bad, f"{len(rx):,} made-up codes checked" + (f"; {bad[:3]}" if bad else ""))
+else:
+    try:
+        data = json.load(open(real, encoding="utf-8"))
+        why = "" if isinstance(data, dict) else f"not a JSON object but {type(data).__name__}"
+    except (OSError, ValueError) as e:
+        data, why = {}, f"{type(e).__name__}: {e}"
+    ok("this installation's book can be read (data/combo_codes.json)", not why, why[:200])
+    rx, bad = changed_codes(data if isinstance(data, dict) else {})
+    ok("...it holds researcher codes (kinds r and x) to check", len(rx) > 0, f"{len(rx)} codes of those kinds")
+    ok("every code in this installation's book keeps its code (none would change)", rx and not bad,
+       f"{len(rx):,} codes checked" + (f"; {bad[:3]}" if bad else ""))
+# the comparison itself catches a code that would change (a made-up entry whose code is not its own)
+some = dict(next(iter(rx.values()))) if rx else {"kind": "r", "section": "infections", "name": "lg-made-up-one",
+                                                  "report": "event4_sinkhole", "items": ["tag:x"]}
+_, planted = changed_codes({"LG-C-00000000": some})
+ok("...a planted code that is not its own is caught", planted == ["LG-C-00000000"], planted)
 I.CODE_BOOK["book"] = None
-import shutil; shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} code-collision checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

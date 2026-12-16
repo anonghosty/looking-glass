@@ -111,8 +111,10 @@ class Signer:
         (public key line, fingerprint); (None, None) without ssh-keygen."""
         line, fp = self.public()
         if line and os.path.exists(self.key):
+            self._record_if_missing(audit, line, fp)
             return line, fp
         if self.moved():                              # the moved key is the only one: never a new one beside it
+            self._record_if_missing(audit, line, fp)
             return line, fp
         kg = ssh_keygen()
         if not kg:
@@ -141,6 +143,34 @@ class Signer:
             audit.add(KEY_EVENT, user="Looking Glass", target=fp,
                       detail=f"new signing key for audit checkpoints and backup checksums: {line}")
         return line, fp
+
+    def _record_if_missing(self, audit, line, fp):
+        """The chain entry of an existing key (event audit_signing_key) when the chain has none for its fingerprint:
+        the entry written when the key was made can have failed (a full disk; auth.Audit then counts it as not
+        written), and without it the verifier cannot check that key's signatures. Written at the key's next use with
+        the chain at hand (Ponytail AK NICE-4); once seen in the chain, not looked for again by this Signer.
+        "Recorded" is what the verifier reads as recorded (audit_verifier._keys_in, the one definition), so no other
+        line that merely names the event and the fingerprint counts. Two workers may both write it at the same moment:
+        a second entry with the same key is harmless, the verifier only needs the key once."""
+        chain = getattr(audit, "chain", None)
+        if not line or not fp or chain is None or getattr(self, "_recorded", None) == fp:
+            return
+        import audit_verifier
+        m = audit_verifier._KEY_RX.search(line)
+        if not m:                                     # not a key the verifier reads (not ed25519): an entry would
+            self._recorded = fp                       # never count, so none is written; said once per Signer
+            print(f"the audit signing key {fp} is not an ssh-ed25519 key: the verifier cannot read it, so it is not "
+                  "recorded in the audit chain", file=sys.stderr)
+            return
+        try:
+            seen = m.group(1) in audit_verifier._keys_in(chain.lines())
+        except (OSError, ValueError):
+            return
+        if seen:
+            self._recorded = fp
+            return
+        audit.add(KEY_EVENT, user="Looking Glass", target=fp,
+                  detail=f"signing key for audit checkpoints and backup checksums, recorded at its next use: {line}")
 
     # ------------------------------------------------------------------ signing a file
     def sign(self, path, namespace, audit=None):

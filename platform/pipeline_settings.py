@@ -398,6 +398,7 @@ def install(app, ctx):
         # the hint told who signed it and the signer expected (MAIL_AUTH_DOMAIN as the pipeline reads it), review
         # 2026-11-29: without them, mail signed by another domain only could be told "tell Shadowserver"
         expect = sender_audit.expected_domain(penv, ws)
+        shared = pipeline_link.shared_mode(d)
         for q, m in pipeline_link.held(d, ma):
             bad = unsafe_of(ma, m)
             out.append({"unsafe": bad[:50], "cannot_release": UNSAFE if bad else GONE if gone_of(m) else "",
@@ -408,7 +409,9 @@ def install(app, ctx):
                         "files": len(m.get("files") or []), "links": len(m.get("links") or []),
                         # the report files by their Shadowserver names (the user, 2026-11-15), flagged when not one
                         "names": [report_files.parse(n, labels) for n in (m.get("files") or [])[:200]],
-                        "release_asked": (q / ma.RELEASE_FILE).exists() or q.name in asked})
+                        # from shared/ q is the folder's bare name: a path relative to the service's own folder, never
+                        # the quarantine (B10-4); then only the requests waiting say it
+                        "release_asked": (not shared and (q / ma.RELEASE_FILE).exists()) or q.name in asked})
         return jsonify(held=out, mode=ma.mode(penv))
 
     @app.route("/api/pipeline/sender-week")

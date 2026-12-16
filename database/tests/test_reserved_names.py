@@ -23,6 +23,13 @@ import quarterly_purge  # noqa: E402
 import report_names  # noqa: E402
 import shadowserver_pipeline as sp  # noqa: E402
 
+sys.path.append(str(Path(__file__).resolve().parent))
+import test_report_names as trn  # noqa: E402
+
+# the platform: the lookup the pipeline's tests share (LG_PLATFORM_DIR, else beside it, as the pipeline finds it)
+PLAT_DIR, PLAT_TRIED = trn.platform_dir()
+PLAT = Path(PLAT_DIR or HERE.parent / "platform")
+
 checks, fails = 0, []
 
 
@@ -58,8 +65,11 @@ with tempfile.TemporaryDirectory(prefix="lg-test-names-") as t:
 
 print("The rule over the code: every own collection name is refused as a report name")
 names, prefixes = set(), set()
-files = [p for p in list(HERE.glob("*.py")) + list((HERE.parent / "platform").glob("*.py"))
-         + list((HERE.parent / "platform" / "deploy").glob("*.py"))]
+ok("the platform is found (LG_PLATFORM_DIR, or beside the pipeline)", PLAT_DIR is not None,
+   "tried: " + ", ".join(PLAT_TRIED))
+plat_files = list(PLAT.glob("*.py")) + list((PLAT / "deploy").glob("*.py"))
+files = list(HERE.glob("*.py")) + plat_files
+ok(f"{len(plat_files)} of the platform's files read (its *.py and deploy/*.py)", len(plat_files) > 0, str(PLAT))
 for p in files:
     src = p.read_text(encoding="utf-8", errors="replace")
     names |= set(re.findall(r"""\b(?:db|DB|_db|mdb|_WORKER_DB|database)\[["']([A-Za-z0-9_]+)["']\]""", src))

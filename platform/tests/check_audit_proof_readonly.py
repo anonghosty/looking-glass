@@ -131,7 +131,10 @@ with Recorder() as rec:
     os.close(fd)
 ok("an O_WRONLY | O_CREAT open of data/audit.log.lock (the old read path's) is recorded", len(rec.read) == 1, rec.read)
 
-tmp = tempfile.mkdtemp(prefix="lg-audit-proof-ro-")
+# inside the platform copy's own folder: removed with it when this process ends, on every path (os._exit too)
+tmp = tempfile.mkdtemp(prefix="lg-audit-proof-ro-", dir=os.path.dirname(PLAT))
+ok("the check's scratch folder lies inside the platform copy's folder (removed with it, os._exit too)",
+   os.path.dirname(tmp) == os.path.dirname(PLAT), tmp)
 import person_code  # noqa: E402
 person_code.configure(tmp)
 person_code._key()
@@ -180,7 +183,8 @@ after = listing()
 ok("answers 200 with a ZIP", r.status_code == 200 and r.mimetype == "application/zip", r.status_code)
 ok("the read opens nothing for writing in data/ and creates no lock file (the writer's own append aside)", rec.read == [], rec.read)
 ok("...the lock file was made only by the writer (its exclusive lock for the audit_export entry)",
-   all("audit.log.lock" not in x for x in rec.read), [x for x in rec.writer if "lock" in x])
+   os.path.exists(LOCK) and any("audit.log.lock" in x for x in rec.writer) and all("audit.log.lock" not in x for x in rec.read),
+   (os.path.exists(LOCK), [x for x in rec.writer if "lock" in x]))
 changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 ok("data/, file by file: only the writers' files changed (audit.log, audit.head, audit.log.lock; the download seal)",
    set(changed) <= {"audit.log", "audit.head", "audit.log.lock", "copy_seals.jsonl"}, changed)

@@ -4,10 +4,10 @@ How decisions about Looking Glass are made, who does what, and how to take part.
 
 ## How decisions are made
 
-Looking Glass has one maintainer today, who makes the final decision on every change, release and security fix. The
-maintainer decides in the open where the subject allows it: in issues and pull requests on
-[GitHub](https://github.com/anonghosty/looking-glass), with the reason written down. Security matters are discussed
-privately until a fix is released ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
+Looking Glass has one maintainer, who makes the final decision on every change, release and security fix, in the open
+where the subject allows it: in issues and pull requests on [GitHub](https://github.com/anonghosty/looking-glass),
+with the reason written down. Security matters are discussed privately until a fix is released
+([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
 
 A proposal is judged on:
 
@@ -39,8 +39,8 @@ account ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
 
 ## Access to sensitive resources
 
-Only [@anonghosty](https://github.com/anonghosty), the maintainer, holds access to the project's sensitive
-resources. No one else has access to any of them:
+Only [@anonghosty](https://github.com/anonghosty), the maintainer, holds access to any of the project's sensitive
+resources:
 
 | Resource | What the access allows |
 |---|---|
@@ -52,9 +52,8 @@ resources. No one else has access to any of them:
 | The OpenSSF Best Practices entry | changing the project's answers on bestpractices.dev |
 
 These must also be held by the maintainer only: the mail provider's account for the project's addresses (reading
-security reports sent to security@p-l-g.org), the account at the domain's registrar, which also hosts the DNS of
-p-l-g.org (where docs.p-l-g.org and the project's mail point), and the films' YouTube channel (the films the docs site
-embeds).
+security reports sent to security@p-l-g.org), the account at the domain's registrar (which also hosts the DNS of
+p-l-g.org), and the films' YouTube channel.
 
 How each of these secrets is kept, rotated and handled on a leak: [Security, section
 7](SECURITY.md#7-the-projects-secrets-and-credentials).
@@ -75,20 +74,19 @@ misused.
 
 | Repository | Its role | Part of a release? |
 |---|---|---|
-| [anonghosty/looking-glass-libraries](https://github.com/anonghosty/looking-glass-libraries) | Holds each release's library bundle, `looking-glass-libraries-<release>.tar.gz`: the third-party Python libraries the lock files name, ready-built for every supported computer. Installers fall back on it when PyPI cannot give a matching file, and check every file in it against the main repository's lock files ([Installation](INSTALLATION.md)). | Yes. Every release of Looking Glass has its library bundle released under the same tag there, and a release that is withdrawn has its bundle withdrawn too. |
-| [anonghosty/http-requests-decoding](https://github.com/anonghosty/http-requests-decoding) | Where encoded check-ins that Looking Glass cannot decode yet are sent in privately, so the format can be worked out ([Roadmap](ROADMAP.md)). | No. Nothing from it ships; a format worked out there becomes a decoder written and tested in this repository, in a later release. |
+| [anonghosty/looking-glass-libraries](https://github.com/anonghosty/looking-glass-libraries) | Holds each release's library bundle, `looking-glass-libraries-<release>.tar.gz`: the third-party Python libraries the lock files name, ready-built for every supported computer. Installers fall back on it when PyPI cannot give a matching file, and check every file in it against the main repository's lock files ([Installation](INSTALLATION.md)). | Yes. Every release has its bundle under the same tag there; a withdrawn release has its bundle withdrawn too. |
+| [anonghosty/http-requests-decoding](https://github.com/anonghosty/http-requests-decoding) | Where encoded check-ins that Looking Glass cannot decode yet are sent in privately ([Roadmap](ROADMAP.md)). | No. Nothing from it ships; a decoder is written and tested in this repository. |
 
 ## Community
 
-- **Everything is open.** The code, its full history, the documentation sources and the release notes are in the
-  public repository, under the AGPL-3.0 licence. Anyone who runs a changed version as a service shares those changes
-  under the same licence.
+- **Everything is open.** The code, its history, the documentation sources and the release notes are in the public
+  repository, under the AGPL-3.0 licence. Anyone who runs a changed version as a service shares those changes under
+  the same licence.
 - **Installations stand on their own.** Updates come from the public repository, and using a release needs no secret
   held by one person ([Installation, Updating](INSTALLATION.md#updating)).
-- **Contributions are welcome.** CSIRTs that use Looking Glass are invited to send fixes and improvements as pull
-  requests ([contribution guide](https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md)) and to report
-  security issues privately ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)). Every change is reviewed
-  before it reaches the main repository.
+- **Contributions are welcome:** pull requests ([contribution guide](https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md))
+  and private security reports ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)). Every change is
+  reviewed before it reaches the main repository.
 - **Looking for collaboration.** I'm looking for CSIRTs and people who want to work on Looking Glass together.
 
 ## Changing this page

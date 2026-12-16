@@ -21,6 +21,7 @@ An installation made in a temporary folder (the release's lists written by deplo
    time) leave exactly ONE list file, compiled-<sha256>.txt (0600), named by each summary entry; an existing list of
    that name is not rewritten (its mtime unchanged); a changed set adds exactly one more. Nothing is ever removed.
 Run: .venv/bin/python tests/check_compiled_module_named.py"""
+import atexit
 import hashlib
 import os
 import shutil
@@ -79,7 +80,30 @@ class Audit:
         self.rows.append((action, target, detail))
 
 
-W = tempfile.mkdtemp(prefix="lg-compiled-named-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+W = _tmp(tempfile.mkdtemp(prefix="lg-compiled-named-"))
 root = os.path.join(W, "platform")
 for r in ("app.py", "auth.py", "findings.py", "tools/helper.py", "manage/region_aliases.py", "deploy/update_libraries.sh"):
     put(root, r, f"content of {r}\n".encode())
@@ -223,6 +247,5 @@ put(root2, "tools/__pycache__/a4.cpython-312.pyc", b"made-up compiled bytes of a
 CI.check(root2, Audit(), now=1767225600.0 + 10 * 3600)
 ok("a changed set (one more compiled file) adds exactly one more list", len(lists()) == 2 and set(ls) < set(lists()), lists())
 
-shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} module-named compiled file checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

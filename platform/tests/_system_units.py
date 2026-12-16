@@ -8,15 +8,27 @@ with deploy/service_unit.py install, as an installation updates them, and everyt
 A machine without a system manager this can use is a failure, never a skip (need_system)."""
 import os
 import pwd
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import uuid
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _secret_names import ignore  # noqa: E402  (tests/_secret_names.py: the one list of secret names)
+
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYSTEMD_DIR = "/etc/systemd/system"
 OK_STATES = ("running", "degraded")
+# what Install.copy leaves out of the copy it hands to the probe account: never the installation's secrets (.env and
+# every copy of it, env_backups/, keys; review 2026-12-15, B21-1), plus what an installation makes for itself. The
+# pipeline's backups/ (its quarantine-<date> folders) and its mail and load state (.mail_state.sqlite: the sender
+# check's results; .pipeline_state.sqlite) stay out too: no probe reads them (the web service reads the mail state
+# from shared/, pipeline_link.mail_state_path, and the probe makes shared/; no unit line names them)
+PLAT_IGNORE = ignore(".venv", ".venvs", "__pycache__", "data", "backups", "*.service", "*.timer", "*.path")
+DB_IGNORE = ignore(".venv", ".venvs", "__pycache__", "logs", "*_backup", "quarantine", "shared", "backups",
+                   ".mail_state.sqlite*", ".pipeline_state.sqlite*")
 
 
 def run(args, timeout=120, env=None, cwd=None, input_text=None):
@@ -40,6 +52,21 @@ PROBE_FILES = ("deploy/service_unit.py", "deploy/looking-glass.service.template"
                "deploy/looking-glass-update.service.template", "deploy/looking-glass-connectors.service.template",
                "deploy/looking-glass-unusual.service.template", "deploy/looking-glass-update.path.template",
                "deploy/looking-glass-connectors.timer.template", "deploy/looking-glass-unusual.timer.template")
+
+
+def unit_kinds(plat=None):
+    """deploy/service_unit.py's UNIT_KINDS ((kind, name suffix, unit files), read from the file without importing it),
+    so that clean() knows every unit install --all writes; the list as of 2026-12-15 when the file cannot be read."""
+    import ast
+    try:
+        with open(os.path.join(plat or PLAT, "deploy", "service_unit.py"), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == "UNIT_KINDS" for t in n.targets))
+    except (OSError, SyntaxError, ValueError, StopIteration):
+        return (("web", "", ("service",)), ("unusual", "-unusual", ("service", "timer")),
+                ("hostpat", "-hostpat", ("service", "timer")), ("connectors", "-connectors", ("service", "timer")),
+                ("update", "-update", ("service", "path")))
 
 
 def probe_shas(plat=PLAT):
@@ -112,10 +139,71 @@ def probe_user():
     return p.pw_name, p.pw_uid, p.pw_gid, p.pw_dir
 
 
+def stop_on_signals():
+    """SIGTERM and SIGHUP (the runner's timeout, systemctl stop, a closing terminal) end the probe as SystemExit
+    (128 + the signal), so its finally: clean() runs; by default Python dies on them at once and leaves its units, the
+    CA copy and the state folder behind (on a test machine: /etc/lg-probe-<id>-ca and
+    /var/lib/lg-probe-<id>-update). A handler someone else set is kept. SIGKILL cannot be caught:
+    earlier_leftovers() finds what such a run left."""
+    def _exit(sig, _frame):
+        raise SystemExit(128 + sig)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) in (signal.SIG_DFL, None):
+            signal.signal(s, _exit)
+
+
+# what a probe run names outside its copy: lg-<tag>-<8 hex> (+ -ca in /etc, /var/lib/<unit>, unit files). A tag is
+# one word (Install's: probe, skip, updnarrow, asuser) or one of the hyphenated probe names, exactly (HYPHEN_TAGS:
+# check_feed_verify_sandbox.py's /home/<user>/lg-feed-sandbox-<8 hex>)
+HYPHEN_TAGS = ("feed-sandbox",)
+_RUN = r"lg-(?:" + "|".join(re.escape(t) for t in HYPHEN_TAGS) + r"|[a-z0-9]+)-[0-9a-f]{8}"
+VAR_LIB = "/var/lib"
+ETC = "/etc"
+
+
+def earlier_leftovers(roots=None, exclude=()):
+    """[paths] an earlier probe run left: /etc/<run>-ca (the CA copy), /var/lib/<run>-update (the update helper's
+    state), /home/<user>/<run> (the copy), and <run>* unit files, their .d folders and *.wants / *.requires links in
+    the systemd folder, for every run name lg-<tag>-<8 hex> not in exclude (tag: one word, or a HYPHEN_TAGS name). roots = (etc, var_lib, home, systemd folder),
+    the real ones by default. Listing only: nothing is changed."""
+    etc, var_lib, home, sysd = roots or (ETC, VAR_LIB, "/home", SYSTEMD_DIR)
+    out = []
+
+    def scan(d, rx):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            return
+        for n in names:
+            m = re.fullmatch(rx, n)
+            if m and m.group(1) not in exclude:
+                out.append(os.path.join(d, n))
+    scan(etc, rf"({_RUN})-ca")
+    scan(var_lib, rf"({_RUN})(?:-[a-z]+)?")
+    try:
+        users = sorted(os.listdir(home))
+    except OSError:
+        users = []
+    for u in users:
+        scan(os.path.join(home, u), rf"({_RUN})")
+    unit_rx = rf"({_RUN})(?:-[a-z]+)?\.(?:service|timer|path)(?:\.d)?"
+    scan(sysd, unit_rx)
+    try:
+        subs = sorted(os.listdir(sysd))
+    except OSError:
+        subs = []
+    for w in subs:
+        p = os.path.join(sysd, w)
+        if w.endswith((".wants", ".requires")) and os.path.isdir(p) and not os.path.islink(p):
+            scan(p, unit_rx)
+    return sorted(out)
+
+
 class Install:
     """A throwaway installation in USER's home and the system units made for it; clean() removes all of it."""
 
     def __init__(self, tag):
+        stop_on_signals()                  # a stopped probe still runs its finally: clean()
         self.user, self.uid, self.gid, self.home = probe_user()
         self.id = uuid.uuid4().hex[:8]
         self.name = f"lg-{tag}-{self.id}"
@@ -129,13 +217,10 @@ class Install:
 
     def copy(self, database=True, venv=True):
         os.makedirs(self.top, mode=0o750)
-        shutil.copytree(PLAT, self.plat, symlinks=True, ignore=shutil.ignore_patterns(
-            ".venv", ".venvs", "__pycache__", "data", "backups", ".env", "env_backups", "*.service", "*.timer", "*.path"))
+        shutil.copytree(PLAT, self.plat, symlinks=True, ignore=PLAT_IGNORE)
         root = os.path.dirname(PLAT)
         if database and os.path.isdir(os.path.join(root, "database")):
-            shutil.copytree(os.path.join(root, "database"), self.db, symlinks=True, ignore=shutil.ignore_patterns(
-                ".venv", ".venvs", "__pycache__", "logs", "*_backup", "quarantine", "shared", ".env", "env_backups",
-                "secrets"))
+            shutil.copytree(os.path.join(root, "database"), self.db, symlinks=True, ignore=DB_IGNORE)
         for d in ("data", "data/update"):
             os.makedirs(os.path.join(self.plat, d), exist_ok=True)
         if venv:
@@ -222,17 +307,62 @@ class Install:
         with open(os.path.join(SYSTEMD_DIR, unit), encoding="utf-8") as fh:
             return fh.read()
 
+    def unit_names(self):
+        """The unit file names deploy/service_unit.py install --all can write for this installation, exactly: <name> +
+        each UNIT_KINDS suffix + each of its unit files (web .service; unusual, hostpat, connectors .service and .timer;
+        update .service and .path). Never a prefix: another installation's lg-<tag>-<other id> is not among them."""
+        return {f"{self.name}{sfx}.{ext}" for _kind, sfx, exts in unit_kinds() for ext in exts}
+
+    def own_files(self):
+        """Every path in SYSTEMD_DIR that is this installation's: its unit files (unit_names()), their .d folders, and
+        links to them in *.wants/ or *.requires/. service_unit.py install writes timers, path units and services that
+        pre_install() never registered; these are found here."""
+        mine = self.unit_names() | {os.path.basename(p) for p in self.units} | set(self.names)
+        out = []
+        try:
+            names = sorted(os.listdir(SYSTEMD_DIR))
+        except OSError:
+            return out
+        for n in names:
+            p = os.path.join(SYSTEMD_DIR, n)
+            if n in mine or (n.endswith(".d") and n[:-2] in mine):
+                out.append(p)
+            elif n.endswith((".wants", ".requires")) and os.path.isdir(p) and not os.path.islink(p):
+                try:
+                    out += [os.path.join(p, x) for x in sorted(os.listdir(p)) if x in mine]
+                except OSError:
+                    pass
+        return out
+
+    def outside(self):
+        """The folders systemd and the ca-copy step make for this installation outside the copy, by their exact names,
+        whether or not a check registered them in extra: /var/lib/<unit> for each of its units (the update unit's
+        StateDirectory=@NAME@, made by systemd when the unit starts: check_update_unit_narrow_probe.py never
+        registered it, and a test machine kept one /var/lib/lg-updnarrow-<id>-update per run) and /etc/<name>-ca (the CA
+        copy, LG_CA_COPY_DIR). VAR_LIB and ETC are the real folders unless a check sets made-up ones."""
+        stems = {u.rsplit(".", 1)[0] for u in self.unit_names() | {os.path.basename(p) for p in self.units} | set(self.names)}
+        return sorted({os.path.join(VAR_LIB, s) for s in stems} | {os.path.join(ETC, f"{self.name}-ca")})
+
     def clean(self):
-        for u in self.names:
+        self.extra += [p for p in self.outside() if p not in self.extra]
+        units = sorted(self.unit_names() | {os.path.basename(p) for p in self.units} | set(self.names))
+        # the triggers first (a .path or .timer left running starts its service again), then the services
+        triggers = [u for u in units if u.endswith((".path", ".timer"))]
+        order = triggers + [u for u in units if u not in triggers]
+        for u in order:
             run(["systemctl", "stop", u], 60)
-        for p in self.units:
+        for u in order:
+            run(["systemctl", "disable", u], 60)
+        for p in self.own_files() + [q for p in self.units for q in (p, p + ".d")]:
             try:
-                os.remove(p)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    os.remove(p)                       # a file or a link itself, never what a link points to
             except OSError:
                 pass
-            shutil.rmtree(p + ".d", ignore_errors=True)
         run(["systemctl", "daemon-reload"], 60)
-        for u in self.names:
+        for u in order:
             run(["systemctl", "reset-failed", u], 60)
         for p in self.extra:
             if os.path.isdir(p) and not os.path.islink(p):
@@ -246,4 +376,5 @@ class Install:
 
     def left(self):
         """What is still there after clean(): [paths] (should be [])."""
-        return [p for p in [self.top] + self.units + self.extra if os.path.lexists(p)]
+        return sorted({p for p in [self.top] + self.units + self.extra + self.outside() if os.path.lexists(p)}
+                      | set(self.own_files()))
