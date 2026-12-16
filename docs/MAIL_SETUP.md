@@ -1,8 +1,7 @@
 # Connecting the mailbox that receives your Shadowserver reports
 
-The pipeline reads the mailbox where Shadowserver sends your reports. It only reads: messages are never marked
-read, moved or deleted. Choose the way that matches your mail system; the installer (`../install.sh`) asks for
-these values, checks them with a real login, and writes them to `.env`.
+The pipeline only reads the mailbox receiving your reports: nothing is marked read, moved or deleted. The installer
+(`../install.sh`) asks for the values below, tests them with a real login and writes them to `.env`.
 
 | Your mail system | Use | What you need | Admin rights? |
 |---|---|---|---|
@@ -11,27 +10,26 @@ these values, checks them with a real login, and writes them to `.env`.
 | Microsoft 365 / Exchange Online | **C. Microsoft Graph** | tenant ID, client ID, client secret, mailbox | yes, Entra admin |
 | Any other mail server (cPanel, Zimbra, Roundcube, Dovecot...) | **D. IMAP** | server, login, password | no |
 
-**No Shadowserver reports yet?** Sign up your CSIRT for the free daily reports:
-https://www.shadowserver.org/what-we-do/network-reporting/ . Shadowserver also works with national CSIRTs
-(https://www.shadowserver.org/partner-with-us/). A dedicated mailbox (for example `shadowserver@your-csirt.org`)
-keeps the reports separate from people's mail.
+**No reports yet?** Sign up your CSIRT for Shadowserver's free daily reports:
+https://www.shadowserver.org/what-we-do/network-reporting/ (national CSIRTs:
+https://www.shadowserver.org/partner-with-us/). A dedicated mailbox (for example `shadowserver@your-csirt.org`) keeps
+them apart from people's mail.
 
-**Give Looking Glass a folder (or Gmail label) only for Shadowserver's reports.** The pipeline reads every message in
-the folder you name, so fill it with a mail rule (sender ending in `@shadowserver.org`) and other mail is never read.
-Deliver those messages **unmodified**: a gateway that adds a banner or footer, rewrites links or re-encodes
-attachments breaks Shadowserver's signature, and the sender check then says so (Settings → Workers, *Sender check,
-last 7 days*). Exempt Shadowserver's mail from such rewriting.
+**Give Looking Glass a folder (or Gmail label) only for the reports.** The pipeline reads every message in it, so fill
+it with a mail rule (sender ending in `@shadowserver.org`). Deliver them **unmodified**: a gateway that adds a banner,
+rewrites links or re-encodes attachments breaks Shadowserver's signature, and the sender check says so (Settings →
+Workers, *Sender check, last 7 days*).
 
 ---
 
 ## A. Gmail or Google Workspace with an app password
 
-1. Turn on **2-Step Verification** for the account: https://myaccount.google.com/signinoptions/two-step-verification
-2. Create an **app password** (name it "Looking Glass"): https://myaccount.google.com/apppasswords
-   Google shows 16 letters once; that is the password the pipeline uses (spaces don't matter).
-3. Google Workspace only: an administrator may need to allow IMAP for users
+1. Turn on **2-Step Verification**: https://myaccount.google.com/signinoptions/two-step-verification
+2. Create an **app password** ("Looking Glass"): https://myaccount.google.com/apppasswords
+   Google shows its 16 letters once (spaces don't matter).
+3. Google Workspace only: an administrator may need to allow IMAP
    (Admin console → Apps → Google Workspace → Gmail → End user access → POP and IMAP access:
-   https://admin.google.com/ac/apps/gmail/enduseraccess) and allow app passwords / 2-Step Verification.
+   https://admin.google.com/ac/apps/gmail/enduseraccess) and app passwords / 2-Step Verification.
 
 Settings (`.env`):
 ```
@@ -42,24 +40,23 @@ IMAP_PASSWORD=<the 16-letter app password>
 IMAP_FOLDER=INBOX                  # or a label, e.g. Shadowserver
 IMAP_VERIFY_TLS=true
 ```
-Folder and label names are used exactly as written, spaces included (`IMAP_FOLDER=Shadow Reports`, no quotes);
-a nested label is written with a slash, e.g. `CSIRT/Shadowserver`.
+Folder and label names are used exactly as written, spaces included, no quotes (`IMAP_FOLDER=Shadow Reports`); a
+nested label takes a slash, e.g. `CSIRT/Shadowserver`.
 
 ## B. Google Workspace with the Gmail API (service account)
 
 No mailbox password is stored; the service account may only read mail (scope `gmail.readonly`).
 
-1. **Project:** create one (or use an existing one) at https://console.cloud.google.com/projectcreate
-2. **Gmail API:** enable it in that project: https://console.cloud.google.com/apis/library/gmail.googleapis.com
+1. **Project:** create or reuse one: https://console.cloud.google.com/projectcreate
+2. **Gmail API:** enable it there: https://console.cloud.google.com/apis/library/gmail.googleapis.com
 3. **Service account:** https://console.cloud.google.com/iam-admin/serviceaccounts → *Create service account*
-   (name "looking-glass", no roles needed) → open it → *Keys* → *Add key* → *JSON*. Keep the downloaded file safe:
-   it is the credential. (If key creation is blocked, your organisation policy
-   `iam.disableServiceAccountKeyCreation` must allow it for this project.)
-   Note the service account's **Client ID** (a long number, on its *Details* tab).
+   ("looking-glass", no roles) → open it → *Keys* → *Add key* → *JSON*. The downloaded file is the credential: keep it
+   safe. (If key creation is blocked, the policy `iam.disableServiceAccountKeyCreation` must allow it for this
+   project.) Note its **Client ID** (a long number, *Details* tab).
 4. **Domain-wide delegation** (Workspace super admin): https://admin.google.com/ac/owl/domainwidedelegation →
-   *Add new* → the Client ID from step 3 → OAuth scope `https://www.googleapis.com/auth/gmail.readonly` → *Authorize*.
-   It can take a few minutes to take effect.
-5. Copy the JSON key to the server, into `database/secrets/` (the installer does this), mode 600.
+   *Add new* → the Client ID → OAuth scope `https://www.googleapis.com/auth/gmail.readonly` → *Authorize*. It can take
+   a few minutes.
+5. Copy the JSON key to `database/secrets/` on the server, mode 600 (the installer does this).
 
 Settings:
 ```
@@ -71,26 +68,25 @@ GMAIL_LABEL=INBOX                      # or the label your reports get, e.g. Sha
 
 ## C. Microsoft 365 / Exchange Online with Microsoft Graph
 
-Exchange Online no longer accepts passwords over IMAP (basic authentication), so Microsoft 365 mailboxes are read
-through Microsoft Graph with an app registration.
+Exchange Online no longer accepts IMAP passwords (basic authentication), so Microsoft 365 mailboxes are read through
+Microsoft Graph with an app registration.
 
 1. **Register an app:** Microsoft Entra admin center → *App registrations* → *New registration*:
    https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
    Name "Looking Glass", *Accounts in this organizational directory only*, no redirect URI → *Register*.
-   On its *Overview*, note the **Application (client) ID** and the **Directory (tenant) ID**.
+   Note the **Application (client) ID** and **Directory (tenant) ID** on its *Overview*.
 2. **Permission:** *API permissions* → *Add a permission* → *Microsoft Graph* → *Application permissions* →
    **Mail.Read** → *Add permissions* → **Grant admin consent for <your organisation>**.
-3. **Secret:** *Certificates & secrets* → *New client secret* (for example 24 months) → copy its **Value**
-   (not the Secret ID); it is shown only once. Put a reminder in your calendar to renew it before it expires.
-4. **Limit the app to the one mailbox (strongly recommended).** Mail.Read as an application permission can read
-   every mailbox in the organisation until you restrict it. In Exchange Online PowerShell
+3. **Secret:** *Certificates & secrets* → *New client secret* (for example 24 months) → copy its **Value** (not the
+   Secret ID), shown only once. Note in your calendar when to renew it.
+4. **Limit the app to the one mailbox (strongly recommended).** Until restricted, Mail.Read can read every mailbox in
+   the organisation. In Exchange Online PowerShell
    (https://learn.microsoft.com/powershell/exchange/connect-to-exchange-online-powershell):
    ```powershell
    New-ApplicationAccessPolicy -AppId <client ID> -PolicyScopeGroupId shadowserver@your-domain -AccessRight RestrictAccess -Description "Looking Glass reads only the Shadowserver mailbox"
    Test-ApplicationAccessPolicy -Identity shadowserver@your-domain -AppId <client ID>
    ```
-   Microsoft's guide (and its newer *RBAC for Applications*):
-   https://learn.microsoft.com/graph/auth-limit-mailbox-access
+   Microsoft's guide (and its newer *RBAC for Applications*): https://learn.microsoft.com/graph/auth-limit-mailbox-access
 
 Settings:
 ```
@@ -101,12 +97,12 @@ MS_CLIENT_SECRET=<secret Value>
 MS_MAILBOX=shadowserver@your-domain
 MS_FOLDER=inbox                    # or the name of a folder, e.g. Shadowserver
 ```
-Personal outlook.com / hotmail.com addresses cannot be used this way; use a Microsoft 365 work mailbox.
+Personal outlook.com / hotmail.com addresses cannot be used; use a Microsoft 365 work mailbox.
 
 ## D. Any other mail server (IMAP)
 
-Ask your mail administrator (or look in your webmail's settings) for the **IMAP server name** (port 993, SSL/TLS).
-Use the mailbox's normal login and password, or an app password if your provider offers them.
+Your mail administrator (or your webmail's settings) gives the **IMAP server name** (port 993, SSL/TLS). Use the
+mailbox's login and password, or an app password if offered.
 
 Settings:
 ```
@@ -126,11 +122,10 @@ IMAP_VERIFY_TLS=true               # false only for a server with a self-signed 
 .venv/bin/python shadowserver_pipeline.py --test-mail     # logs in and counts the last day's messages
 shadowserver check                                       # the whole setup, including the mailbox
 ```
-What each answer means when something is wrong, and what to do:
-[TROUBLESHOOTING.md, The mailbox check](TROUBLESHOOTING.md#the-mailbox-check).
+What each answer means and what to do: [TROUBLESHOOTING.md, The mailbox check](TROUBLESHOOTING.md#the-mailbox-check).
 
 ## How often it runs
 
-`shadowserver schedule every 30m` (the installer's default) runs the pipeline every 30 minutes. Each run only fetches
-e-mails and links it has not handled yet (`.mail_state.sqlite`). `shadowserver run --all` handles every e-mail of the
-period again.
+`shadowserver schedule every 30m` (the installer's default) runs the pipeline every 30 minutes, each run fetching only
+e-mails and links not handled yet (`.mail_state.sqlite`). `shadowserver run --all` handles every e-mail of the period
+again.

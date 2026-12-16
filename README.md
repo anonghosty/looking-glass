@@ -16,17 +16,16 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 <p align="center"><a href="https://phosvista.org"><img src="docs/assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
 
 > [!NOTE]
-> **prod stable is out.** The first production release, tested in full: use it for your constituency. Install it with
-> `git clone`, as [Installing](docs/INSTALLATION.md) shows: a clone gets every patch, the matching libraries bundle and
-> new features through [Updating](docs/INSTALLATION.md#updating). Releases called **prod experimental** carry new
-> features still being tried out, and say so on their release page.
+> **prod stable is out:** the first production release, tested in full. Install it with `git clone`
+> ([Installing](docs/INSTALLATION.md)): a clone gets every patch, the matching libraries bundle and new features through
+> [Updating](docs/INSTALLATION.md#updating). **prod experimental** releases carry features still being tried out.
 
 > [!IMPORTANT]
 > **For reviewers, in one minute.** Looking Glass turns a national CSIRT's free daily
-> [Shadowserver](https://www.shadowserver.org/) reports into one place to see, follow up and act: a replayed map of
-> the country, analysis, findings handed between named people, and advisories to the affected organisations.
+> [Shadowserver](https://www.shadowserver.org/) reports into a replayed map of the country, analysis, findings handed
+> between named people, and advisories to the affected organisations.
 > - **It is not** a scanner (it never touches a device), a SIEM (it reads only Shadowserver's reports) or a mailer
->   (advisories are sent by people).
+>   (people send the advisories).
 > - **Two programs, one database:** a pipeline that fetches and checks the reports, and a web platform that reads them
 >   through a read-only account. Each role sees only its part; masking is done on the server.
 > - **Read in this order:** [For reviewers](docs/REVIEWERS.md) ·
@@ -45,85 +44,53 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
   <a href="#security">Security</a>
 </p>
 
-> [!NOTE]
-> **Coverage: every country and territory in the world.** Choose the continent, then the country, in Settings (and the
-> guided installer). Countries with first-level regions in the open map data (about 200) get a regions map; the others
-> are drawn as one area.
-
 > **A page or the service does not work as before after an update?** See
 > [Troubleshooting, Install and update](docs/TROUBLESHOOTING.md#install-and-update).
-
-## Contents
-
-1. [Why Looking Glass](#why-looking-glass)
-2. [Features](#features)
-3. [How it works](#how-it-works)
-4. [Quick start](#quick-start)
-5. [Using it, step by step](#using-it-step-by-step)
-6. [Roles](#roles)
-7. [Security](#security)
-8. [Looking Glass, IntelMQ and Elastic](#looking-glass-intelmq-and-elastic)
-9. [Requirements](#requirements)
-10. [Documentation](#documentation)
-11. [Contributing and reporting problems](#contributing-and-reporting-problems)
-12. [Licence and credits](#licence-and-credits)
-13. [Author](#author)
-14. [Acknowledgements](#acknowledgements)
-
----
 
 ## Why Looking Glass
 
 The [Shadowserver Foundation](https://www.shadowserver.org/what-we-do/network-reporting/) sends free daily reports to over
-**201 national CSIRTs in 176 countries**, in **more than 80 report types**. A national CSIRT can receive **well over a
-hundred report e-mails and tens of thousands of rows a day**, each report with its own columns. A folder of zipped CSV
-files is not a picture.
+**201 national CSIRTs in 176 countries**, in **more than 80 report types**: for one CSIRT, **well over a hundred report
+e-mails and tens of thousands of rows a day**. A folder of zipped CSV files is not a picture.
 
-[IntelMQ](https://docs.intelmq.org/) routes and notifies, and the [Elastic Stack](https://www.elastic.co/) searches
-everything, but the resources to run them are scarce for many teams, especially across Africa. Looking Glass needs
-**one modest server and a guided installer**, and is useful on day one. It **complements** IntelMQ and Elastic; see the
-[honest comparison](docs/COMPARISON.md), with sources.
+[IntelMQ](https://docs.intelmq.org/) routes and notifies and the [Elastic Stack](https://www.elastic.co/) searches
+everything, but many teams, especially across Africa, lack the resources to run them. Looking Glass needs **one modest
+server and a guided installer**, and **complements** them ([honest comparison](docs/COMPARISON.md), with sources).
 
-**The story behind it.** Botnets get taken down; the infected devices don't get cleaned. When a takedown silences the
-command servers, the devices keep calling, now to a sinkhole, and Shadowserver reports those calls to national CSIRTs
-every day. Looking Glass began with a question its creator kept hearing from CSIRT teams across Africa: how do we
-process the Shadowserver data? (4:54, narrated, with captions; animation with made-up data)
+**The story behind it.** Botnets get taken down; the infected devices keep calling, now to a sinkhole, and Shadowserver
+reports those calls every day. Looking Glass began with a question CSIRT teams across Africa kept asking its creator: how
+do we process the Shadowserver data? (4:54, narrated, with captions; animation with made-up data)
 
 [![Watch The devices that kept calling: the story of Looking Glass (4:54) on YouTube](docs/media/films/origin-story.jpg)](https://www.youtube.com/watch?v=PndLu4TlK3A)
 
 ## Features
 
-- **Reported network communications.** Infected and attacking hosts in your country and what caught them (botnet
-  sinkholes and honeypots), replayed on a 3D map one day later, with filters, live charts and an event stream
+- **Reported network communications.** Infected and attacking hosts in your country and what caught them (sinkholes and
+  honeypots), replayed on a 3D map one day later, with filters, live charts and an event stream
   ([the map](docs/USER_GUIDE.md#3-reported-network-communications-the-map)).
-- **Publicly accessible / vulnerable services.** What anyone on the internet can reach in your constituency, by
-  service, region, network and issue ([services](docs/USER_GUIDE.md#4-publicly-accessible--vulnerable-services)).
-- **One click to analyse.** Every figure, bubble, region and row opens an analysis: key findings, breakdowns and the
-  hosts to follow up first, with CSV and PDF reports
-  ([analysis](docs/USER_GUIDE.md#5-analysis-and-follow-up)).
-- **Executive portal and 7-day baseline.** Aggregated figures only, never an address, each compared with its own
-  average over the previous 7 days and graded on a stated scale, with a one-click executive report
-  ([Management portal](docs/USER_GUIDE.md#management-portal-executive)).
-- **Intel for researchers.** The Definitions page shows what the reports carry for every infection and issue, with the
-  exact combinations and how many hosts repeat them; researchers share dated, signed notes. *Looking Glass asks* raises
-  matches worth a researcher's eye.
-- **Combination codes.** Every exact set of indicators that travels together gets a code: `LG-C-…` for one report,
-  `LG-X-…` for a pattern across reports. A code stands for exactly those devices and carries no address. The analyst
-  searches a code and gets those devices, then **one report per network provider** (PDF + CSV) to attach to the
-  advisory ([codes and findings](docs/USER_GUIDE.md#combination-codes-the-combination-search-and-findings),
+- **Publicly accessible / vulnerable services** in your constituency, by service, region, network and issue
+  ([services](docs/USER_GUIDE.md#4-publicly-accessible--vulnerable-services)).
+- **One click to analyse.** Every figure, region and row opens key findings, breakdowns and the hosts to follow up
+  first, with CSV and PDF reports ([analysis](docs/USER_GUIDE.md#5-analysis-and-follow-up)).
+- **Executive portal and 7-day baseline.** Aggregates only, never an address, each graded against its own 7-day
+  average, with a one-click executive report ([Management portal](docs/USER_GUIDE.md#management-portal-executive)).
+- **Intel for researchers.** The Definitions page shows what the reports carry for every infection and issue;
+  researchers share dated, signed notes, and *Looking Glass asks* raises matches worth a look.
+- **Combination codes.** Each exact set of indicators gets a code (`LG-C-…` for one report, `LG-X-…` across reports)
+  that carries no address. An analyst searches it and gets those devices, then **one report per network provider**
+  (PDF + CSV) ([codes and findings](docs/USER_GUIDE.md#combination-codes-the-combination-search-and-findings),
   [Use cases](docs/USE_CASES.md)).
-- **Findings, with a name on every hand-over.** A case with one sub-finding per organisation, each naming who holds it;
-  only the people a finding passed through see it. **Make analyst code** turns a selection into an `LG-A-…` code the researchers answer. Management can apply a finding's code to its own portal: counts only, never an address ([findings](docs/USER_GUIDE.md#findings-cases-and-who-holds-them)).
-- **Advisories that carry the analysis.** One per organisation, never from a blank page: signed by your CSIRT, at the
-  TLP the advisor chooses, with the researchers' definitions and no internal codes or notes
-  ([advisories](docs/USER_GUIDE.md#advisories-the-advisor)).
-- **Demo mode and masked views.** Network names, AS numbers and addresses concealed on the server
-  ([Demo mode](docs/USER_GUIDE.md#6-demo-mode-and-public-screens)).
-- **An Overview for every role.** A greeting by first name, *Your pages* for that role, and a bell that says what
-  changed. Administrators can tick **Peace of mind** to step out of the operations.
-- **Also:** every country, chosen by continent · your constituency only · one counting rule on every page, PDF and CSV ·
-  works on TVs, tablets and phones · a tamper-evident audit log with control checks mapped to NIST SP 800-53 and CIS
-  Controls.
+- **Findings, with a name on every hand-over.** One sub-finding per organisation, each naming who holds it; only the
+  people it passed through see it. **Make analyst code** turns a selection into an `LG-A-…` code
+  ([findings](docs/USER_GUIDE.md#findings-cases-and-who-holds-them)).
+- **Advisories that carry the analysis.** One per organisation, signed by your CSIRT, at the TLP the advisor chooses,
+  with no internal codes or notes ([advisories](docs/USER_GUIDE.md#advisories-the-advisor)).
+- **Demo mode and masked views,** concealed on the server ([Demo mode](docs/USER_GUIDE.md#6-demo-mode-and-public-screens)).
+- **An Overview for every role,** with a bell that says what changed; administrators can tick **Peace of mind** to
+  step out of the operations.
+- **Also:** every country and territory, chosen by continent (regions maps for about 200) · one counting rule on every
+  page, PDF and CSV · TVs, tablets and phones · a tamper-evident audit log with control checks mapped to NIST SP 800-53
+  and CIS Controls.
 
 ## How it works
 
@@ -151,14 +118,13 @@ flowchart TD
     linkStyle default stroke:#94a3b8,stroke-width:2px
 ```
 
-1. **Collect.** The pipeline fetches your reports with your Shadowserver API key, or reads the mailbox that receives
-   them (Gmail / Google Workspace, Microsoft 365 or any IMAP server), falling back from one to the other. It skips what
-   it already has.
-2. **Load.** Each report goes into MongoDB, one collection per report type, without duplicates.
-3. **Replay.** Shadowserver sends a day's reports during the next day; Looking Glass replays that day **in full, at
-   the same time of day**.
-4. **Analyse and share.** Analysts drill down and export; management gets aggregates; external viewers see three pages,
-   masked.
+1. **Collect.** The pipeline fetches your reports with your Shadowserver API key, or reads the mailbox (Gmail / Google
+   Workspace, Microsoft 365 or IMAP), falling back from one to the other and skipping what it has.
+2. **Load** into MongoDB, one collection per report type, without duplicates.
+3. **Replay.** A day's reports arrive during the next day; Looking Glass replays that day **in full, at the same time of
+   day**.
+4. **Analyse and share.** Analysts drill down and export; management gets aggregates; external viewers see three
+   masked pages.
 
 | Folder | What it is | Start here |
 |---|---|---|
@@ -168,69 +134,58 @@ flowchart TD
 
 ## Quick start
 
-**You need:** Ubuntu 24.04 or later, Desktop or Server (on the computer itself, in a virtual machine, or Ubuntu on WSL 2
-on Windows 10/11) · your Shadowserver API key, or the mailbox that receives your Shadowserver reports · at least 6 GB
-RAM · about 250 MB of disk for the code and its Python environments, plus room for your reports in MongoDB · a free
-[Mapbox](https://account.mapbox.com/) token · optionally a [Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) token.
-No Shadowserver reports yet? [Sign up your CSIRT](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/): it is free.
+**You need:** Ubuntu 24.04 or later, Desktop or Server (on the computer, in a virtual machine, or on WSL 2 on Windows
+10/11) · your Shadowserver API key, or the mailbox that receives the reports · at least 6 GB RAM · about 250 MB of disk
+plus room for your reports · a free [Mapbox](https://account.mapbox.com/) token · optionally a
+[Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) token. No reports yet?
+[Sign up your CSIRT](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/): it is free.
 
-1. **Get the code**
+1. **Get the code and run the guided installer**
    ```bash
    git clone https://github.com/anonghosty/looking-glass.git
    cd looking-glass
-   ```
-2. **Run the guided installer**
-   ```bash
    ./install.sh
    ```
-3. **Answer its questions.** What to install, where MongoDB runs, how to reach the mailbox (with step-by-step help for
-   Google, Microsoft or IMAP credentials), how often to fetch and **how many days each run looks back**, your country,
-   tokens, who may open the platform, and the port. **Every answer is checked on the spot.** **For the mailbox, give it
-   a folder (or Gmail label) only for Shadowserver's reports**, filled by a mail rule: Looking Glass reads every message
-   in that folder, so other mail is never read and anything that does not belong stands out.
-4. **Let it install.** System packages, MongoDB, Python environments, services and the scheduled fetch; then, if you
-   ask it to, it checks the installation and shows the result.
-5. **Open the address it shows** and choose **Let's get started** to create the first administrator with an
-   authenticator app. It asks for a one-time setup code: `cat platform/data/setup_code`. On **Ubuntu Server** (no
-   browser on the machine), use an SSH tunnel: `ssh -L <your port>:127.0.0.1:<your port> user@server`, then open
-   `http://localhost:<your port>` on your own computer (`<your port>` is the port you selected in the installer).
-6. **Before you hand it to anyone.** The installer already sets up the hardened service, the read-only database
-   account and the pipeline's own account. These are left to you:
+2. **Answer its questions** (each checked on the spot): what to install, where MongoDB runs, the mailbox (with help for
+   Google, Microsoft or IMAP credentials), how often to fetch and how many days to look back, your country, tokens, who
+   may open the platform, and the port. **Give the mailbox a folder (or Gmail label) only for Shadowserver's reports**,
+   filled by a mail rule: every message in it is read, and nothing else.
+3. **Let it install** packages, MongoDB, Python environments, services and the scheduled fetch, then check the result.
+4. **Open the address it shows** and choose **Let's get started** to create the first administrator with an
+   authenticator app, using the setup code from `cat platform/data/setup_code`. On **Ubuntu Server**, use an SSH tunnel:
+   `ssh -L <your port>:127.0.0.1:<your port> user@server`, then open `http://localhost:<your port>`.
+5. **Before you hand it to anyone** (the installer already sets up the hardened service and the separate database
+   accounts):
    - [ ] Approve each new account in **Admin → Users** with the right role, and no more.
-   - [ ] Once genuine Shadowserver mail passes the sender check, block what fails it (`MAIL_AUTH=enforce`), or take the
-         reports by Shadowserver's API instead.
-   - [ ] Restrict your Mapbox token to your host names in your Mapbox account.
-   - [ ] Choose who may open it (`ACCESS_MODE`), switch on HTTPS, and open the firewall for those only. On WSL, remove
-         any Windows firewall rule that opens the port wider than that.
-   - [ ] Give the server a fixed address (a DHCP reservation) or a name people use. The self-signed HTTPS certificate
-         names the server's addresses as they were when it was made: after an address change, make it again, then
-         trust it once more on each screen (the bell warns administrators when it no longer matches).
+   - [ ] Once genuine Shadowserver mail passes the sender check, set `MAIL_AUTH=enforce`, or use Shadowserver's API.
+   - [ ] Restrict your Mapbox token to your host names.
+   - [ ] Choose who may open it (`ACCESS_MODE`), switch on HTTPS, and open the firewall for those only (on WSL, also
+         the Windows firewall).
+   - [ ] Give the server a fixed address or name. The self-signed certificate names the addresses it was made for:
+         after a change, make it again and trust it on each screen (the bell warns administrators).
          ```bash
          cd platform && deploy/make_tls_cert.sh <the name or address people use>
          ```
-   - [ ] Check the installation: `LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py` in the
-         platform folder (it refuses without that switch).
+   - [ ] Check it: `LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py` in the platform folder.
    - [ ] Take a backup (`platform/manage/backup.sh`) and keep a copy off the server.
 
-   The whole list: [SECURITY.md → Operator checklist](docs/SECURITY.md#3-operator-checklist).
+   The whole list: [SECURITY.md → Operator checklist](docs/SECURITY.md#3-operator-checklist). To harden SSH on the
+   server itself, see the separate [SSH hardening guide](https://github.com/anonghosty/ssh-hardening-guide).
 
-`./install.sh --text` asks the same questions as plain prompts; `./install.sh --answers FILE` installs unattended (see
-[`install.answers.example`](install.answers.example)). Manual installation: [docs/INSTALLATION.md](docs/INSTALLATION.md).
-
-**Uninstalling:** `./uninstall.sh` stops and removes the services, the schedule and the `shadowserver` command and keeps
-your data; `--remove-database`, `--remove-mongodb`, `--remove-files` or `--all` remove more, each after a typed
-confirmation. `./uninstall.sh --dry-run` shows what would happen first ([Details](docs/INSTALLATION.md#uninstalling)).
+`./install.sh --text` asks as plain prompts; `./install.sh --answers FILE` installs unattended
+([`install.answers.example`](install.answers.example)). Manual installation: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+**Uninstalling:** `./uninstall.sh` removes the services, the schedule and the `shadowserver` command and keeps your data;
+`--remove-database`, `--remove-mongodb`, `--remove-files` or `--all` remove more after a typed confirmation, and
+`--dry-run` shows what would happen ([Details](docs/INSTALLATION.md#uninstalling)).
 
 ## Using it, step by step
 
-1. **Sign in** with your password and the 6-digit code from your authenticator app. New accounts wait for an administrator's approval.
-2. **Read your Overview:** a greeting by your first name, yesterday at a glance, and *Your pages* for your role. The **Glossary** tab explains every term.
-3. **Explore the map**, then open any event for its source, destination, infection and raw request, with Malpedia enrichment.
-4. **Switch to the services platform** and its regions view; follow a host up with every service, issue and report for it.
-5. **Share with management:** the Executive portal and its one-click report.
-6. **Researchers define what the reports name** on the Definitions page; each exact set of tags and CVEs gets a code (`LG-C-…`) that an analyst looks up to get exactly those devices, with a PDF and CSV.
-7. **Hand it on as a finding:** from the analyst to a named person in management, who approves it to an advisor or rejects it. The advisor writes one advisory per organisation, with its TLP, signed by the CSIRT, and the finding closes.
-8. **Watch what is abused or compromised** (Shadowserver's Intelligence reports, each group on the latest report day against the 7 days before), and let the auditor check the Audit portal: the tamper-evident log, the sessions and the control checks LG-01 to LG-15, read only.
+1. **Sign in** with your password and authenticator code; new accounts wait for an administrator's approval.
+2. **Read your Overview:** yesterday at a glance and *Your pages* for your role; the **Glossary** tab explains every term.
+3. **Explore the map** and the services platform; open any event or host for its details, with Malpedia enrichment.
+4. **Researchers define what the reports name**; an analyst looks up a code (`LG-C-…`) to get exactly those devices.
+5. **Hand it on as a finding:** analyst → management (approve to an advisor, or reject) → one advisory per organisation.
+6. **Let the auditor check** the Audit portal: the tamper-evident log, the sessions and control checks LG-01 to LG-15.
 
 The complete guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
@@ -246,43 +201,32 @@ The complete guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 | **Auditor** | only the Audit portal (never the platforms or host data) | read the audit log, control checks, access review and integrity; export evidence. Changes nothing |
 | **Admin** | everything | also Settings, accounts, roles, the Audit portal and every portal; Peace of mind to step out of the operations |
 
-Every role has an Overview. Researchers, management, analysts, advisors and admins also have the Findings they take
-part in; external accounts and the auditor do not. The auditor's permission is fixed, so what an auditor may do never depends on the people being audited. Administrators can build custom
-roles from the other permissions. Details: [User guide → Roles](docs/USER_GUIDE.md#roles).
+Every role has an Overview; all but external accounts and the auditor have the Findings they take part in. The
+auditor's permission is fixed. Administrators can build custom roles ([User guide → Roles](docs/USER_GUIDE.md#roles)).
 
 ## Security
 
 <img src="docs/media/screens/53-admin-roles.png" alt="Roles and permissions" width="100%">
 
-- **Two-factor sign-in for everyone** (authenticator app), strong passwords, lock-out after failed attempts, recovery
-  codes. Optional **password expiry** (off by default, as NIST SP 800-63B advises). Sessions are bound to the browser and
-  ended after inactivity; administrators see and end any session.
-- **Roles and permissions** enforced on the server; masking is done **on the server**, so hidden values never reach the
-  browser. The **Executive portal** cannot return an address. **Findings are channels:** only the people a finding
-  passed through (and administrators) can see it.
-- **Audit portal** of its own, readable by an auditor who can change nothing. **A tamper-evident audit log:** every
-  entry is chained to the one before it. Auditors take away a **proof package** (the log's files, the whole log as CSV
-  and a short Python verifier) and check it on their own computer, without trusting Looking Glass.
-- **Control checks LG-01 to LG-15**, each mapped to the **NIST SP 800-53 Rev. 5** controls it supports and, through
-  CIS's official mapping, to the **CIS Controls v8.1** safeguards (LG → NIST → CIS), with evidence and no verdict: the
-  conclusion is the auditor's. Looking Glass's own reading is labelled as ours: **backed**, **related** or **not
-  backed**. **The CIS Controls are used here as a map. They are voluntary best practice, not a law or a requirement,
-  and CIS issues no certificate for meeting them.** They apply to your whole environment, not to one application, and
-  Looking Glass's servers have not been scored against the CIS Benchmarks.
-- **Report intake checked:** report e-mails are checked for Shadowserver's DKIM signature (record, or hold back what
-  does not pass), or reports come straight from the report API; zip bombs are refused. **The web app cannot weaken the
-  pipeline:** a Workers change that would make it less strict also needs someone to confirm it on the server
-  (`./confirm_request.sh`).
-- **Peace of mind** for administrators: Admin, Audit, Settings and the Overview only, no findings notifications.
-  **Safe exports:** no CSV cell can run as a spreadsheet formula.
-- **Hardened web layer:** HTTPS for remote access, a strict content security policy (per-request nonce, no eval), CSRF
-  tokens and same-origin checks, HttpOnly / SameSite=Strict / Secure cookies, frames refused, network allow lists.
-  Signed out, the pages name no product, framework or library version.
-- **Installation check:** [`security_retest.py`](platform/security_testing/security_retest.py) checks each protection on
-  your own installation: it creates and removes its own self-test accounts, signs in and out, and writes audit entries;
-  it changes none of your data. Run it as `LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py`: it
-  refuses without that switch. See [SECURITY.md](docs/SECURITY.md).
-- **No secrets in the code:** credentials live only in `.env` files, which `.gitignore` keeps out of the repository.
+- **Two-factor sign-in for everyone** (authenticator app), strong passwords, lock-out, recovery codes, optional password
+  expiry (off by default, as NIST SP 800-63B advises). Sessions are bound to the browser and end after inactivity.
+- **Roles, permissions and masking enforced on the server**, so hidden values never reach the browser. The Executive
+  portal cannot return an address. **Findings are channels:** only the people a finding passed through (and
+  administrators) see it.
+- **A tamper-evident audit log** in an Audit portal of its own: every entry is chained to the one before. Auditors take
+  away a **proof package** (the log's files, a CSV and a short Python verifier) and check it without trusting Looking
+  Glass.
+- **Control checks LG-01 to LG-15**, each mapped to **NIST SP 800-53 Rev. 5** and, through CIS's official mapping, to
+  **CIS Controls v8.1** safeguards, with evidence and no verdict. **The CIS Controls are used here as a map: voluntary best
+  practice, not a law or a requirement, and CIS issues no certificate for meeting them.** They apply to your whole
+  environment, and Looking Glass's servers have not been scored against the CIS Benchmarks.
+- **Report intake checked:** Shadowserver's DKIM signature, or the report API; zip bombs refused. Making the pipeline
+  less strict from the web app needs confirming on the server (`./confirm_request.sh`).
+- **Hardened web layer:** HTTPS, a strict content security policy, CSRF tokens, HttpOnly / SameSite=Strict / Secure
+  cookies, frames refused, network allow lists. **Safe exports:** no CSV cell runs as a formula.
+- **Installation check:** [`security_retest.py`](platform/security_testing/security_retest.py) checks each protection
+  with its own self-test accounts, changing none of your data ([SECURITY.md](docs/SECURITY.md)).
+- **No secrets in the code:** credentials live only in `.env` files.
 
 Please report security problems **privately** through the repository's Security tab
 ([Report a vulnerability](https://github.com/anonghosty/looking-glass/security/advisories/new)), not in a public issue.
@@ -290,28 +234,27 @@ Without a GitHub account, e-mail the security contact, **security@p-l-g.org**. S
 
 ## Looking Glass, IntelMQ and Elastic
 
-Looking Glass complements IntelMQ and the Elastic Stack: **IntelMQ notifies, Elastic searches, Looking Glass shows**, and
-its connectors add its analysis to your OpenCTI or MISP. IntelMQ and the Elastic Basic tier are free. Looking Glass has ready-made views of
-Shadowserver data, executive reports, unusual-activity detection against each network's own normal, and follow-up
-(findings, cases, advisories) in one guided installer. It does not notify constituents automatically, read other feeds
-or search any data at scale. Full comparison with sources: [docs/COMPARISON.md](docs/COMPARISON.md).
+**IntelMQ notifies, Elastic searches, Looking Glass shows**, and its connectors add its analysis to your OpenCTI or
+MISP. Looking Glass adds ready-made views of Shadowserver data, executive reports, unusual-activity detection and
+follow-up, in one guided installer; it does not notify constituents automatically, read other feeds or search data at
+scale ([docs/COMPARISON.md](docs/COMPARISON.md)).
 
 ## Requirements
 
 | | |
 |---|---|
 | Countries | **every country and territory** (ISO 3166-1), chosen by continent; regions maps for about 200 of them |
-| Operating system | **Ubuntu 24.04 or later, Desktop or Server**, only: on the computer itself, in a virtual machine, or Ubuntu on WSL 2 on Windows 10/11. On Ubuntu Server, create the first administrator through an SSH tunnel (see Quick start) |
-| Python and processor | **Python 3.12, 3.13 or 3.14** (the one Ubuntu brings), on **x86_64** or **aarch64**. The installer checks first and refuses anything else before it installs anything |
-| Libraries | installed only from the lock files, each file checked against its sha256 value; a file that does not match is refused and reported ([When a library file does not match](docs/INSTALLATION.md#when-a-library-file-does-not-match)) |
-| Memory and disk | **6 GB RAM minimum**, enough for about 50,000 records a day; more records need more ([How much memory](docs/INSTALLATION.md#how-much-memory)). Disk: about 70 MB to download (about 45 MB with `--depth 1`); the files take about 70 MB; the two Python environments add about 115 MB; MongoDB needs space for your reports |
-| Network | the mailbox (IMAP, Gmail API or Microsoft Graph) or Shadowserver's report API, Mapbox for the map tiles; optional Malpedia, RIPEstat, PeeringDB, NVD, CISA KEV and EPSS look-ups |
+| Operating system | **Ubuntu 24.04 or later, Desktop or Server**, only: on the computer, in a virtual machine, or on WSL 2 on Windows 10/11 |
+| Python and processor | **Python 3.12, 3.13 or 3.14** (Ubuntu's own), on **x86_64** or **aarch64**; the installer refuses anything else first |
+| Libraries | only from the lock files, each checked against its sha256 value ([When a library file does not match](docs/INSTALLATION.md#when-a-library-file-does-not-match)) |
+| Memory and disk | **6 GB RAM minimum**, enough for about 50,000 records a day ([How much memory](docs/INSTALLATION.md#how-much-memory)). Disk: about 70 MB to download, 70 MB of files, 115 MB of Python environments, plus your reports |
+| Network | the mailbox (IMAP, Gmail API or Microsoft Graph) or Shadowserver's report API, Mapbox; optional Malpedia, RIPEstat, PeeringDB, NVD, CISA KEV and EPSS |
 | Browsers | current Chrome, Edge, Firefox or Safari; TVs and phones supported |
 
 ## Documentation
 
-**Read it online: [docs.p-l-g.org](https://docs.p-l-g.org/)**, every guide below in one searchable site, with the
-films. The same guides are in the [`docs/`](docs) folder:
+**Read it online: [docs.p-l-g.org](https://docs.p-l-g.org/)**, one searchable site with the films; the same guides are
+in [`docs/`](docs):
 
 | Topic | Document |
 |---|---|
@@ -321,15 +264,15 @@ films. The same guides are in the [`docs/`](docs) folder:
 | Every term, in plain language | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 | Comparison with IntelMQ and Elastic | [docs/COMPARISON.md](docs/COMPARISON.md) |
 | Installing (Windows/WSL and Linux, HTTPS, firewall) | [docs/INSTALLATION.md](docs/INSTALLATION.md) |
-| Connecting the mailbox (Gmail, Google Workspace, Microsoft 365, IMAP) | [docs/MAIL_SETUP.md](docs/MAIL_SETUP.md) |
-| Using the platforms, step by step | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
+| Connecting the mailbox | [docs/MAIL_SETUP.md](docs/MAIL_SETUP.md) |
+| Using the platforms | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
 | Every setting | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
-| Day-to-day running, backups, checks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
+| Running, backups, checks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Every known problem and its fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | How it works inside | [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md) |
 | Security | [docs/SECURITY.md](docs/SECURITY.md) |
 | What changed in each release | [CHANGELOG.md](CHANGELOG.md) |
-| Contributing (how changes are reviewed) | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Code of conduct | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 | Accessibility statement | [ACCESSIBILITY.md](ACCESSIBILITY.md) |
 | The database pipeline | [database/README.md](database/README.md) |
@@ -337,59 +280,42 @@ films. The same guides are in the [`docs/`](docs) folder:
 ## Contributing and reporting problems
 
 - **Something not working?** Look in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) first.
-- **Questions and bugs:** open an issue with what you did, what you expected and what happened (never paste addresses
-  from your reports, tokens or passwords).
-- **Improvements:** fork, branch, and open a pull request; run the checks first on a test system with made-up data,
-  never on a live server (`platform/tests/run_all_checks.sh` and `platform/security_testing/security_retest.py`).
-- **Security problems:** report privately to the maintainers.
+- **Questions and bugs:** open an issue with what you did, expected and saw (never addresses from your reports, tokens
+  or passwords).
+- **Improvements:** fork, branch and open a pull request; run the checks on a test system with made-up data, never on a
+  live server (`platform/tests/run_all_checks.sh`, `platform/security_testing/security_retest.py`).
 
 ## Licence and credits
 
 Copyright © 2026 Ike Owuraku Amponsah. Looking Glass is free and open source software under the
-[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0): use, study, modify and share it; if you share it, or run a
+modified version as a network service, offer its complete source under AGPL-3.0 with the notices kept and your changes
+stated. It comes with **no warranty** (sections 15 and 16).
 
-- **You may** use it for any purpose, study it, modify it and share it, changed or not.
-- **If you share it, or a modified version**, you must share the complete source code under the same AGPL-3.0 licence,
-  keep the copyright and licence notices, and state what you changed.
-- **If you run a modified version as a service** (users reach it over a network), you must offer those users its
-  complete source code under AGPL-3.0, too. Nobody can turn Looking Glass into a closed product or a closed hosted
-  service.
-- It comes with **no warranty** (sections 15 and 16 of the licence).
+Libraries keep their licences: deck.gl (MIT) and Mapbox GL JS (Mapbox terms), loaded after sign-in;
+qrcode-generator 1.4.4 (MIT) in `static/js/vendor/`; [world-atlas](https://github.com/topojson/world-atlas) 2.0.2
+(ISC, from Natural Earth) for the sign-in globe (`platform/static/data/land-110m.json`).
 
-The browser libraries keep their own licences: deck.gl (MIT) and Mapbox GL JS (Mapbox terms of service), loaded from
-their own sites after sign-in, and qrcode-generator 1.4.4 (MIT), shipped in the platform (`static/js/vendor/`, its
-licence file beside it). The sign-in page's globe uses the land map of
-[world-atlas](https://github.com/topojson/world-atlas) 2.0.2 (ISC), made from Natural Earth (public domain), served by
-Looking Glass itself (`platform/static/data/land-110m.json`).
-
-Data and services keep their own terms: region boundaries from [geoBoundaries](https://www.geoboundaries.org/)
-(Runfola et al., 2020), each country under the open licence its source gives (CC BY, CC BY-SA, ODbL, public domain and
-national open licences; every map file in `platform/static/data/adm1/` names its source and licence, and `index.json`
-lists them all); maps that are CC BY-SA or ODbL stay under those terms, also in their simplified form. A few small
-territories come from [Natural Earth](https://www.naturalearthdata.com/) (public domain). Credit geoBoundaries when you
-show the maps. Shadowserver reports, Mapbox, RIPEstat, PeeringDB, Malpedia, NVD, CISA KEV and FIRST EPSS are under their
-providers' terms.
+Region boundaries come from [geoBoundaries](https://www.geoboundaries.org/) (Runfola et al., 2020), each under its
+source's open licence (named in each file of `platform/static/data/adm1/`, listed in `index.json`); CC BY-SA and ODbL
+maps keep those terms when simplified. A few small territories come from [Natural Earth](https://www.naturalearthdata.com/).
+Credit geoBoundaries when you show the maps. Shadowserver reports and the look-up services are under their providers'
+terms.
 
 The Audit portal and its report cite **CIS Critical Security Controls® v8.1** safeguard numbers and titles, unchanged,
-as given by CIS's official mapping to NIST SP 800-53 Rev. 5 (`platform/control_map.py`). That content is © Center for
-Internet Security, Inc., under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/), **not** under
-AGPL-3.0: keep the notice, do not alter it, and ask CIS before any commercial use of the CIS Controls.
+from CIS's official mapping to NIST SP 800-53 Rev. 5 (`platform/control_map.py`). That content is © Center for Internet
+Security, Inc., under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/), **not** AGPL-3.0: keep the
+notice, do not alter it, and ask CIS before any commercial use of the CIS Controls.
 
-**NIST SP 800-53 Rev. 5** is a publication of the U.S. National Institute of Standards and Technology. As a work of the
-U.S. Government it is not subject to copyright in the United States, and anyone may adopt it, for any purpose and
-without permission. The control identifiers and titles the Audit portal shows are quoted from NIST's official catalogue
-(Release 5.2.0); please credit NIST as the source.
+**NIST SP 800-53 Rev. 5**, a U.S. Government work, is not subject to copyright in the United States; the control
+identifiers and titles are quoted from NIST's official catalogue (Release 5.2.0). Please credit NIST as the source.
 
-**Credits:** data: the Shadowserver Foundation (mappings, report definitions) · region boundaries: geoBoundaries, Natural
-Earth · maps: Mapbox · 3D arcs: deck.gl · network names: RIPEstat and PeeringDB · malware look-ups: Malpedia
-(Fraunhofer FKIE).
+**Credits:** data: the Shadowserver Foundation · region boundaries: geoBoundaries, Natural Earth · maps: Mapbox · 3D
+arcs: deck.gl · network names: RIPEstat and PeeringDB · malware look-ups: Malpedia (Fraunhofer FKIE).
 
-**Global context (third-party): ICHI.** To see how things look globally, the
-[Internet Cyber Health Index (ICHI)](https://ichi.global), maintained by Joe Bernik, publishes a free composite score of
-global cyber-risk conditions, updated through the day, with its sources and methodology. It is global and outside-in:
-it says nothing about your own constituency, which is what Looking Glass shows. Looking Glass does not call ICHI, use its
-score or show its data; this is a pointer for readers who want the wider picture. Credit: ICHI, the Internet Cyber Health
-Index (https://ichi.global).
+**Global context (third-party): ICHI.** The [Internet Cyber Health Index (ICHI)](https://ichi.global), maintained by Joe
+Bernik, publishes a free global cyber-risk score with its sources and methodology: a pointer for the wider picture.
+Looking Glass does not use its score or data.
 
 ## Author
 

@@ -4,18 +4,17 @@ How decisions about Looking Glass are made, who does what, and how to take part.
 
 ## How decisions are made
 
-Looking Glass has one maintainer, who makes the final decision on every change, release and security fix, in the open
-where the subject allows it: in issues and pull requests on [GitHub](https://github.com/anonghosty/looking-glass),
-with the reason written down. Security matters are discussed privately until a fix is released
-([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
+Looking Glass has one maintainer, who decides every change, release and security fix, in the open where possible: in
+issues and pull requests on [GitHub](https://github.com/anonghosty/looking-glass), with the reason written down.
+Security matters stay private until a fix is released ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
 
-A proposal is judged on:
+A proposal is judged on whether it:
 
-- whether it helps a CSIRT act on Shadowserver reports;
-- whether it keeps constituent data safe: masking for roles that must not see host identities, audit-log entries for
-  sensitive actions, no real report data outside an installation;
-- whether it follows the [contribution guide](https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md):
-  its own test, its security checks, documentation in the same change.
+- helps a CSIRT act on Shadowserver reports;
+- keeps constituent data safe: masking for roles that must not see host identities, audit-log entries for sensitive
+  actions, no real report data outside an installation;
+- follows the [contribution guide](https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md): its own
+  test, its security checks, documentation in the same change.
 
 A declined proposal always gets its reason.
 
@@ -25,71 +24,66 @@ A declined proposal always gets its reason.
 |---|---|---|
 | **Maintainer** | [@anonghosty](https://github.com/anonghosty), the owner of the GitHub repository | Reviews and merges changes, makes releases (signed commits and tags), answers security reports, keeps the documentation and the docs site current, and owns the project's settings on GitHub, Read the Docs, Cloudflare Pages and the OpenSSF Best Practices entry |
 | **Contributor** | anyone | Opens issues and pull requests following the contribution guide, under the [code of conduct](https://github.com/anonghosty/looking-glass/blob/main/CODE_OF_CONDUCT.md) |
-| **Security reporter** | anyone | Reports a vulnerability privately; is credited when it is fixed, unless they ask not to be |
-| **CSIRT operator** | each installation's team | Runs their own installation and its data; reports a problem in an installation to that team, never here |
+| **Security reporter** | anyone | Reports a vulnerability privately; credited when it is fixed, unless they ask not to be |
+| **CSIRT operator** | each installation's team | Runs their own installation and its data; problems in an installation go to that team, never here |
 
-Every change, including the maintainer's own, passes the automated checks on GitHub and an automated security review
-before it is released.
+Every change, the maintainer's own included, passes GitHub's automated checks and an automated security review before
+release.
 
 ## Contact
 
-The project contact is **security@p-l-g.org**, for questions that do not fit a public issue. Security reports go through
-GitHub private vulnerability reporting first; the same address is the security contact for anyone without a GitHub
-account ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
+**security@p-l-g.org** is the project contact for questions that do not fit a public issue. Security reports go
+through GitHub private vulnerability reporting first; the same address serves anyone without a GitHub account
+([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)).
 
 ## Access to sensitive resources
 
-Only [@anonghosty](https://github.com/anonghosty), the maintainer, holds access to any of the project's sensitive
-resources:
+Only [@anonghosty](https://github.com/anonghosty), the maintainer, has access to the project's sensitive resources:
 
 | Resource | What the access allows |
 |---|---|
 | GitHub: the repositories `anonghosty/looking-glass`, `anonghosty/looking-glass-libraries` and `anonghosty/http-requests-decoding` (admin) | changing code, settings, rulesets, releases and security advisories, and reading private vulnerability reports |
 | The release signing key | signing release tags and the maintainer's own commits |
 | The feed signing key | signing the report feed installations take |
-| Read the Docs | building and serving the documentation site |
-| Cloudflare Pages | building and serving the documentation site |
+| Read the Docs, Cloudflare Pages | building and serving the documentation site |
 | The OpenSSF Best Practices entry | changing the project's answers on bestpractices.dev |
 
-These must also be held by the maintainer only: the mail provider's account for the project's addresses (reading
-security reports sent to security@p-l-g.org), the account at the domain's registrar (which also hosts the DNS of
-p-l-g.org), and the films' YouTube channel.
+The maintainer alone must also hold the mail provider's account for the project's addresses (security reports sent to
+security@p-l-g.org), the registrar account for the domain (which also hosts the DNS of p-l-g.org), and the films'
+YouTube channel.
 
-How each of these secrets is kept, rotated and handled on a leak: [Security, section
+How each secret is kept, rotated and handled on a leak: [Security, section
 7](SECURITY.md#7-the-projects-secrets-and-credentials).
 
 ## Granting write or admin access
 
-Write or admin access to a repository, and access to any resource above, is granted only by the maintainer, and only
-to someone who needs it for their work on the project. Before granting it, the maintainer reviews the person's history
-with the project (their contributions, reviews and conduct, over a period of time) and confirms their identity. The
-grant is the smallest that does the job, and it is recorded in the table above.
+Only the maintainer grants write or admin access to a repository, or access to any resource above, and only to
+someone whose work on the project needs it, after reviewing their history with it (contributions, reviews and conduct,
+over time) and confirming their identity. The grant is the smallest that does the job, recorded in the table above.
 
-This policy applies from 2026-12-09. Access must be reviewed once a year: every person and every token with write or
-admin access, or access to a resource above, must be checked, and access that is no longer needed must be removed.
-First review: by 2027-12-09. Access must also be removed at once when someone steps down or when it may have been
-misused.
+This policy applies from 2026-12-09. Once a year, every person and token with write or admin access, or access to a
+resource above, must be reviewed, and access no longer needed removed (first review by 2027-12-09). Access must also
+be removed at once when someone steps down or it may have been misused.
 
 ## Related repositories
 
 | Repository | Its role | Part of a release? |
 |---|---|---|
-| [anonghosty/looking-glass-libraries](https://github.com/anonghosty/looking-glass-libraries) | Holds each release's library bundle, `looking-glass-libraries-<release>.tar.gz`: the third-party Python libraries the lock files name, ready-built for every supported computer. Installers fall back on it when PyPI cannot give a matching file, and check every file in it against the main repository's lock files ([Installation](INSTALLATION.md)). | Yes. Every release has its bundle under the same tag there; a withdrawn release has its bundle withdrawn too. |
-| [anonghosty/http-requests-decoding](https://github.com/anonghosty/http-requests-decoding) | Where encoded check-ins that Looking Glass cannot decode yet are sent in privately ([Roadmap](ROADMAP.md)). | No. Nothing from it ships; a decoder is written and tested in this repository. |
+| [anonghosty/looking-glass-libraries](https://github.com/anonghosty/looking-glass-libraries) | Each release's bundle, `looking-glass-libraries-<release>.tar.gz`, of the locked third-party Python libraries, ready-built for every supported computer: the installers' fallback when PyPI has no matching file, every file checked against the main repository's locks ([Installation](INSTALLATION.md)). | Yes, under the same tag; withdrawn with its release. |
+| [anonghosty/http-requests-decoding](https://github.com/anonghosty/http-requests-decoding) | Where encoded check-ins Looking Glass cannot decode yet are sent in privately ([Roadmap](ROADMAP.md)). | No; decoders are written and tested in this repository. |
 
 ## Community
 
-- **Everything is open.** The code, its history, the documentation sources and the release notes are in the public
-  repository, under the AGPL-3.0 licence. Anyone who runs a changed version as a service shares those changes under
-  the same licence.
-- **Installations stand on their own.** Updates come from the public repository, and using a release needs no secret
+- **Everything is open:** the code, its history, the documentation sources and the release notes are in the public
+  repository under the AGPL-3.0 licence. Anyone running a changed version as a service shares those changes under it.
+- **Installations stand on their own:** updates come from the public repository, and using a release needs no secret
   held by one person ([Installation, Updating](INSTALLATION.md#updating)).
 - **Contributions are welcome:** pull requests ([contribution guide](https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md))
-  and private security reports ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)). Every change is
-  reviewed before it reaches the main repository.
-- **Looking for collaboration.** I'm looking for CSIRTs and people who want to work on Looking Glass together.
+  and private security reports ([Security, section 6](SECURITY.md#6-reporting-a-vulnerability)), each change reviewed
+  before it reaches the main repository.
+- **Looking for collaboration:** I'm looking for CSIRTs and people who want to work on Looking Glass together.
 
 ## Changing this page
 
-Changes to how the project is governed are made by pull request to this page and noted in the
+Governance changes are made by pull request to this page and noted in the
 [CHANGELOG](https://github.com/anonghosty/looking-glass/blob/main/CHANGELOG.md).
