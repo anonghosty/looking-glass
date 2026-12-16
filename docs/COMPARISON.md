@@ -1,104 +1,87 @@
 # Looking Glass, IntelMQ and the Elastic Stack
 
 An honest comparison of the free tools a CSIRT can use with its [Shadowserver](https://www.shadowserver.org/what-we-do/network-reporting/)
-reports, and how the three work **together**. Looking Glass is not a replacement for IntelMQ or the Elastic Stack:
-each does a different job, and Looking Glass sits beside them. Every figure has its source linked.
-
-**In 2½ minutes:** the problem, the tools, and the comparison on screen.
+reports, and how they work **together**: each does a different job, and Looking Glass sits beside IntelMQ and the
+Elastic Stack, not in their place. Every figure is sourced. In 2½ minutes:
 
 [![Watch the overview (2:35) on YouTube](media/films/overview.jpg)](https://www.youtube.com/watch?v=emxvs2wKADc) <!-- film: overview start=130 -->
 
-## Contents
-
-- [The problem](#the-problem)
-- [The tools today](#the-tools-today)
-- [Side by side](#side-by-side)
-- [Why it matters for smaller teams](#why-it-matters-for-smaller-teams)
-- [Using them together](#using-them-together)
-- [Sources](#sources)
-
 ## The problem
 
-The Shadowserver Foundation sends free daily reports to national CSIRTs and network owners: **201 national CSIRTs
-covering 176 countries** ([Shadowserver, 2024 year in review][ss-2024]), in **more than 80 report types**
-([Shadowserver report overview][ss-overview]). Each report runs every morning for the previous 24 hours.
+The Shadowserver Foundation sends free daily reports to network owners and **201 national CSIRTs covering 176
+countries** ([Shadowserver, 2024 year in review][ss-2024]), in **more than 80 report types**
+([Shadowserver report overview][ss-overview]), each covering the previous 24 hours. Excellent, but heavy by hand:
 
-An excellent service, and a heavy one to use by hand:
-
-- **Volume.** A national CSIRT's mailbox can receive **well over a hundred report e-mails a day**, holding
-  **tens of thousands of rows** across dozens of report types.
-- **Many shapes.** Every report type has its own columns ([Shadowserver report schemas][ss-schema]).
-- **Formats change.** Shadowserver has modified and extended report formats and acknowledged that this can confuse
-  recipients ([2021 notice][ss-2021]); parsers have to follow ([IntelMQ mailing list][imq-schema]).
-- **No picture.** A ZIP of CSV files does not show what is happening in the country, where, or what to fix first.
+- **Volume.** **Well over a hundred report e-mails a day** for a national CSIRT: **tens of thousands of rows**.
+- **Many shapes.** Each report type has its own columns ([report schemas][ss-schema]).
+- **Formats change**, which Shadowserver acknowledged can confuse recipients ([2021 notice][ss-2021]); parsers must
+  follow ([IntelMQ mailing list][imq-schema]).
+- **No picture.** A ZIP of CSV files does not show what is happening, where, or what to fix first.
 
 ## The tools today
 
 ### IntelMQ
 
-A free, open-source solution from CERT.at and the CSIRT community for collecting and processing security feeds
-([docs.intelmq.org][imq-docs]). It works as a pipeline of *bots*: **collectors** (mailbox, API) → **parsers**
+Free, open-source feed collection and processing from CERT.at and the CSIRT community ([docs.intelmq.org][imq-docs]),
+as a pipeline of *bots*: **collectors** (mailbox, API) → **parsers**
 (including Shadowserver CSV and JSON) → **experts** (enrichment, contact look-up) → **outputs** (files, databases,
 e-mail). Around it: IntelMQ Manager (web interface), certbund-contact and Mailgen (route events to the right contact
 and e-mail them, PGP-signed), Fody (contacts and sent tickets) and Tuency (constituency portal) ([IntelMQ universe][imq-universe]).
 
-Its latest release is on GitHub ([releases][imq-rel]). For Shadowserver it has a Reports API collector and a
-parser that can download Shadowserver's schema itself when `auto_update` is on ([bots][imq-bots]). It can send its events on to Elasticsearch (version 7) and to
-MISP, through the MISP API or as a MISP feed ([bots][imq-bots]). Dashboards are left to other tools, such as the
+Releases: [GitHub][imq-rel]. For Shadowserver it has a Reports API collector and a parser that can
+download Shadowserver's schema itself when `auto_update` is on; it can send events on to Elasticsearch (version 7) and
+to MISP, through the MISP API or as a MISP feed ([bots][imq-bots]). Dashboards are left to other tools, such as the
 Grafana-based Stats Portal ([overview][imq-overview]).
 
-IntelMQ itself is one package. The IntelMQ Manager and IntelMQ API are optional packages installed beside it (the
-Manager needs the API), and Redis is installed by the operator ([installation][imq-install]). Mailgen,
-certbund-contact and Fody are separate projects by Intevation, each with its own installation and a PostgreSQL
-database set up by hand ([certbund-contact][imq-cbc]).
+The IntelMQ Manager and IntelMQ API are optional packages beside IntelMQ (the Manager needs the API); the operator
+installs Redis ([installation][imq-install]). Mailgen, certbund-contact and Fody are separate Intevation projects, each
+with its own installation and a PostgreSQL database set up by hand ([certbund-contact][imq-cbc]).
 
 | Strengths | What it needs |
 |---|---|
-| Free, open source, mature; used by many national CERTs | **Resources**: a Linux server and several services to run and keep updated (Redis message queue, databases, bots); minimum 4 GB RAM, 2 CPUs, 10 GB disk plus data ([hardware requirements][imq-hw]) |
-| Automates notifying the owners of affected hosts | Staff to configure the bots and apply Shadowserver format updates |
-| Handles many feeds, not only Shadowserver | Another tool to visualise the results (it moves and routes data; it is not a dashboard) |
+| Free, open source, mature; used by many national CERTs | **Resources**: a Linux server and several services to keep updated (Redis message queue, databases, bots); at least 4 GB RAM, 2 CPUs, 10 GB disk plus data ([hardware requirements][imq-hw]) |
+| Automates notifying affected hosts' owners | Staff to configure the bots and apply Shadowserver format updates |
+| Handles many feeds, not only Shadowserver | Another tool to visualise the results |
 
 ### Elastic Stack (Elasticsearch, Kibana, Logstash)
 
-A search and analytics platform. It has a **free self-managed tier**: Elastic says you can download it and use the
-free features at no cost, and that the security features built into the stack are free ([Elastic pricing FAQ][es-faq]).
-Since August 2024 the source is also available under the open-source AGPL licence ([Elastic announcement][es-agpl]).
-Shadowserver publishes a script that loads its reports into Elasticsearch ([Shadowserver api_utils][ss-es]).
+A search and analytics platform with a **free self-managed tier**, its built-in security features included
+([Elastic pricing FAQ][es-faq]); since August 2024 the source is also under the open-source AGPL
+([Elastic announcement][es-agpl]). Shadowserver publishes a script loading its reports into Elasticsearch
+([api_utils][ss-es]).
 
-Which features are free is set out in Elastic's subscription matrix ([subscriptions][es-subs]). The free Basic tier
-includes dashboards, the Maps app, Discover, the SIEM, case management and Kibana alerting with its Server Log and
+The free Basic tier ([subscriptions][es-subs]) includes dashboards, the Maps app, Discover, the SIEM, case management and Kibana alerting with its Server Log and
 Index connectors. Machine learning anomaly detection, the email and webhook alert connectors, and field- and
 document-level security are in the paid tiers; Platinum is now for existing customers only.
 
-Elasticsearch and Kibana are separate installs, with Logstash or Elastic Agent on top for getting data in, all on the
-same version ([installing Elasticsearch][es-install]); Elastic's one-line start-local script runs Elasticsearch and
-Kibana for local development and testing only.
+Elasticsearch and Kibana are separate installs, with Logstash or Elastic Agent to get data in, all on one version
+([installing Elasticsearch][es-install]); the one-line start-local script is for local development and testing only.
 
 | Strengths | What it needs |
 |---|---|
-| Free self-managed tier, security features included | **Resources**: memory-hungry nodes (a common rule of thumb is 8 GB RAM and 4 cores per production node, [Opster][es-size]), storage, and a cluster to run, secure and upgrade |
-| Very fast search across all reports and any other data | Every Shadowserver dashboard designed in Kibana and kept up to date by the team (each report has its own fields) |
+| Free self-managed tier, security features included | **Resources**: memory-hungry nodes (rule of thumb: 8 GB RAM and 4 cores per production node, [Opster][es-size]), storage, and a cluster to run, secure and upgrade |
+| Very fast search across all reports and other data | Every Shadowserver dashboard built in Kibana and kept up to date by the team (each report has its own fields) |
 | Scales to very large volumes; any visualisation you can build | Specialist skills to tune and maintain it |
 
 ### Shadowserver Dashboard
 
-Shadowserver's public dashboard shows up to two years of **aggregated, country-level** statistics, with nothing to
-install ([dashboard][ss-dash]). It does not show your constituency's individual hosts or let you follow them up.
+Up to two years of **aggregated, country-level** statistics, nothing to install ([dashboard][ss-dash]); not your
+constituency's individual hosts, and no follow-up.
 
 ### Looking Glass
 
-Free and open source (AGPL-3.0), built for one job: turning a CSIRT's own Shadowserver reports into a picture people can use.
+Free, open source (AGPL-3.0), for one job: turning a CSIRT's Shadowserver reports into a usable picture.
 
 | Strengths | Limits (honestly) |
 |---|---|
-| Ready-made views of every Shadowserver report: a live map, the services platform, analysis, host lists, PDF and CSV reports | Shadowserver reports only, not a general feed or log platform |
-| One guided installer sets up everything and checks every answer: MongoDB, the pipeline with the first days of reports, the platform, the HTTPS certificate, Caddy and Unusual activity, then runs the security check and compares both platforms with the database | Replays the previous day (as Shadowserver delivers it); not real-time ingestion of other feeds |
-| Unusual activity built in: every network, report and pair of reports against its own normal of the last 28 report days, free | Does not e-mail constituents automatically (IntelMQ does) |
-| The follow-up in one place: findings that are channels, cases, advisories to organisations (PDF), quarterly reports | No free-text search across arbitrary data (Elasticsearch does) |
-| Sends its own analysis to your OpenCTI or MISP (connectors), so it joins what IntelMQ already feeds there | A young project: one maintainer team, single-server design |
-| Modest resources: one server with 6 GB RAM for about 50,000 records a day ([installation guide](INSTALLATION.md)) | |
-| Executive portal and reports with aggregates only; masked views for partners and public screens; an Audit portal for an outside auditor | |
-| Security on by default: MFA for everyone, passkeys on installations open to the internet, a fresh check before high-value actions, roles, a hash-chained audit log, an installation check | |
+| Ready-made views of every Shadowserver report: live map, services platform, analysis, host lists, PDF and CSV reports | Shadowserver reports only, not a general feed or log platform |
+| One guided installer sets up and checks everything (MongoDB, the pipeline with the first days of reports, the platform, HTTPS, Caddy, Unusual activity), then runs the security check and compares both platforms with the database | Replays the previous day, as Shadowserver delivers it; no real-time ingestion |
+| Unusual activity built in: every network, report and pair of reports against its own normal of the last 28 report days | Does not e-mail constituents automatically (IntelMQ does) |
+| Follow-up in one place: findings, cases, advisories (PDF), quarterly reports | No free-text search across arbitrary data (Elasticsearch does) |
+| Sends its own analysis to your OpenCTI or MISP, beside what IntelMQ feeds there | A young project: one maintainer team, single-server design |
+| One server with 6 GB RAM for about 50,000 records a day ([installation guide](INSTALLATION.md)) | |
+| Executive portal and reports (aggregates only); masked views for partners and public screens; an Audit portal | |
+| Security on by default: MFA for everyone, passkeys when open to the internet, a fresh check before high-value actions, roles, a hash-chained audit log | |
 
 ## Side by side
 
@@ -106,7 +89,7 @@ Free and open source (AGPL-3.0), built for one job: turning a CSIRT's own Shadow
 |---|:---:|:---:|:---:|
 | Free to use | ✅ | ✅ Basic tier | ✅ |
 | Ready-made views of Shadowserver data | no | ◐ build them | ✅ |
-| Everything installed in one go, ready for production | ◐ the core, then the Manager, API, Redis and add-ons, each on its own | ◐ Elasticsearch, Kibana, then Logstash or Agent, each on its own (start-local is for testing) | ✅ one guided installer |
+| Everything installed in one go, ready for production | ◐ the core, then the Manager, API, Redis and add-ons, each on its own | ◐ Elasticsearch, Kibana, then Logstash or Agent, each on its own | ✅ one guided installer |
 | Useful straight after installing | ◐ configure bots | ◐ build dashboards | ✅ |
 | Executive reports and dashboard | no | ◐ build them | ✅ |
 | Unusual activity against each network's own normal | no | ◐ machine learning, paid tiers | ✅ |
@@ -120,28 +103,27 @@ Free and open source (AGPL-3.0), built for one job: turning a CSIRT's own Shadow
 
 ## Why it matters for smaller teams
 
-The tools are free. **The resources to run them are not**: servers, storage, skilled staff and time.
+The tools are free; **the servers, storage, skilled staff and time to run them are not**.
 
 - About **59 % of African states have a national CSIRT** ([UNIDIR policy brief, 2025][unidir]); many are young teams.
-- Africa's cybersecurity workforce shortage is estimated at about **23 %** (BCG and the Global Cybersecurity Forum,
-  2024, reported by [African Arguments][aa]).
-- INTERPOL's 2025 assessment finds **capacity gaps are widespread** and threats are outpacing response capacity
+- Africa's cybersecurity workforce shortage: about **23 %** (BCG and the Global Cybersecurity Forum, 2024, via
+  [African Arguments][aa]).
+- INTERPOL finds **capacity gaps widespread**, with threats outpacing response capacity
   ([INTERPOL Africa Cyberthreat Assessment 2025][interpol]).
 
-Looking Glass is built for that: one modest server, a guided installer that checks every answer, and views that are
-useful on day one, alongside IntelMQ and Elastic as the team grows.
+Looking Glass is built for that: one modest server, a guided installer, views useful on day one, and room for IntelMQ
+and Elastic as the team grows.
 
 ## Using them together
 
 | | Job |
 |---|---|
-| **IntelMQ** | collects many feeds, notifies the owners of affected hosts, and feeds MISP and Elasticsearch |
-| **Elastic Stack** | searches everything you keep, for investigations and hunting |
-| **Looking Glass** | shows the picture: what is happening in the country, where, what is unusual and what to fix first, for analysts, management and advisors; and sends its analysis to your OpenCTI or MISP |
+| **IntelMQ** | collects many feeds, notifies affected hosts' owners, feeds MISP and Elasticsearch |
+| **Elastic Stack** | searches everything you keep, for investigation and hunting |
+| **Looking Glass** | shows what is happening, where, what is unusual and what to fix first, for analysts, management and advisors; sends its analysis to your OpenCTI or MISP |
 
-Looking Glass reads the reports from the mailbox, the report API or a MongoDB you already have, and changes nothing
-upstream, so it runs next to an existing IntelMQ or Elastic set-up. Its connectors add its own analysis to the
-OpenCTI or MISP your team already uses, where it meets what IntelMQ sends.
+Looking Glass reads the mailbox, the report API or an existing MongoDB and changes nothing upstream, so it runs next
+to IntelMQ or Elastic.
 
 ## Sources
 

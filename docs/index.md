@@ -6,10 +6,9 @@ hide:
 ---
 
 !!! note "prod stable is out"
-    The first production release, tested in full: use it for your constituency. Install it with `git clone`, as
-    [Installing](INSTALLATION.md) shows: a clone gets every patch and new features through
-    [Updating](INSTALLATION.md#updating). Releases called **prod experimental** carry new features still being tried
-    out, and say so on their release page.
+    The first production release, tested in full. Install it with `git clone` ([Installing](INSTALLATION.md)): a clone
+    gets every patch and new feature through [Updating](INSTALLATION.md#updating). **prod experimental** releases carry
+    features still being tried out.
 
 <div class="lg-hero" markdown>
 
@@ -48,8 +47,7 @@ the few devices that matter, and reports you can send. One modest server and a g
 
 ## Where to start
 
-Not sure which role you are? [Who does what](ROLES.md) maps each role to the roles of a CSIRT, a SOC and a
-cybersecurity division with GRC.
+Not sure which role you are? See [Who does what](ROLES.md).
 
 <div class="grid cards" markdown>
 
@@ -57,7 +55,7 @@ cybersecurity division with GRC.
 
     ---
 
-    Ubuntu 24.04 or later, on a server, a virtual machine or WSL 2. The installer checks every answer on the spot.
+    Ubuntu 24.04 or later, on a server, a virtual machine or WSL 2, with a guided installer.
 
     [Installation](INSTALLATION.md) · [Connecting the mailbox](MAIL_SETUP.md)
 
@@ -81,8 +79,7 @@ cybersecurity division with GRC.
 
     ---
 
-    The Executive portal: aggregated figures only, never an address, compared with a 7-day baseline, with a
-    one-click executive report.
+    The Executive portal: aggregates only, never an address, against a 7-day baseline.
 
     [User guide](USER_GUIDE.md) · [Features](FEATURES.md)
 
@@ -90,7 +87,7 @@ cybersecurity division with GRC.
 
     ---
 
-    Write the advisory for each organisation, with its devices, impact and recommended actions, and send it.
+    One advisory per organisation, with its devices, impact and recommended actions.
 
     [Advisories](USER_GUIDE.md#advisories-the-advisor) · [Who does what](ROLES.md)
 
@@ -98,8 +95,7 @@ cybersecurity division with GRC.
 
     ---
 
-    The Audit portal: who did what and when, the access review, the controls mapping and Trace a leak, never the
-    threat data.
+    The Audit portal: who did what and when, the access review and the controls mapping, never the threat data.
 
     [How the audit log proves itself](AUDIT_LOG_PROOF.md) · [Who does what](ROLES.md)
 
@@ -123,8 +119,7 @@ cybersecurity division with GRC.
 
     ---
 
-    Looking Glass complements IntelMQ and the Elastic Stack: IntelMQ notifies, Elastic searches, Looking Glass
-    shows.
+    IntelMQ notifies, Elastic searches, Looking Glass shows.
 
     [The honest comparison](COMPARISON.md)
 
@@ -132,24 +127,19 @@ cybersecurity division with GRC.
 
 ## The story behind it
 
-Botnets get taken down; the infected devices don't get cleaned. When Google moved against the XCPE botnet, its
-command servers went dark, but the malware sat in the TV boxes' firmware, so the boxes kept calling. Shadowserver
-reports such calls every day, free, to national CSIRTs. Someone still has to find each device and reach its network.
-
-Looking Glass began with a question its creator kept hearing from CSIRT members across Africa: how do we process the
-Shadowserver data? This film tells how it became a web that connects every report.
+Botnets get taken down; the infected devices keep calling, and Shadowserver reports those calls to national CSIRTs
+every day. Someone still has to find each device and reach its network. Looking Glass began with a question CSIRT
+members across Africa kept asking its creator: how do we process the Shadowserver data?
 
 <!-- film: origin-story -->
 
-Every scene is animation with made-up data. The sources are in the film's description on YouTube.
+Animation with made-up data; sources in the film's description on YouTube.
 
 ## The idea behind it: the orb-weaver
 
-An orb-weaver waits at the hub and feels the vibrations in its threads. Looking Glass works the same way: each report
-is a thread, the same address joins them, and the team moves on the tug. Like the husks left in the web, its audit log
-keeps a record of every action: each entry is chained to the one before it, and an auditor checks it with their own
-verifier, so an entry taken out or changed shows ([How the audit log proves itself](AUDIT_LOG_PROOF.md)). This short
-film by the Butterfly Pavilion shows a real orb-weaver.
+An orb-weaver waits at the hub and feels the vibrations in its threads. In Looking Glass each report is a thread, the
+same address joins them, and the team moves on the tug; like the husks left in the web, the chained audit log keeps
+every action ([How the audit log proves itself](AUDIT_LOG_PROOF.md)). A short film by the Butterfly Pavilion:
 
 <!-- film: orb-weaver -->
 
@@ -177,11 +167,10 @@ The teardown film takes Looking Glass apart piece by piece.
 
 <div class="lg-steps" markdown>
 
-1. **Collect.** The pipeline fetches your reports with your Shadowserver API key, or reads the mailbox that receives
-   them (Gmail / Google Workspace, Microsoft 365 or any IMAP server). It skips what it already has.
-2. **Load.** Each report goes into MongoDB, one collection per report type, without duplicates.
-3. **Replay.** Shadowserver sends a day's reports during the next day; Looking Glass replays that day in full, at
-   the same time of day.
+1. **Collect** your reports with your Shadowserver API key, or from the mailbox (Gmail / Google Workspace,
+   Microsoft 365 or IMAP).
+2. **Load** them into MongoDB, one collection per report type, without duplicates.
+3. **Replay** each day in full, at the same time of day, the day after.
 4. **Analyse and share.** Analysts drill down and export; researchers define and explain; executives get
    aggregates; advisors write the advisories; constituents and other CSIRTs compare trends, masked.
 
@@ -189,9 +178,8 @@ The teardown film takes Looking Glass apart piece by piece.
 
 ## A needle through the haystack
 
-Instead of forwarding a network operator thousands of addresses, narrow the day's reports step by step (actively
-exploited, seen by several reports, the same exact combination, repeating) to the few devices most likely to matter,
-and send a short, explained report.
+Instead of forwarding thousands of addresses, narrow the day's reports (actively exploited, seen by several reports,
+the same exact combination, repeating) to the few devices that matter, and send a short, explained report.
 
 <div class="lg-pair" markdown>
 ![Looking Glass asks: the matches worth a researcher's eye](media/screens/62-definitions-leads.png)
