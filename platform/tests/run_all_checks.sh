@@ -521,6 +521,7 @@ run "The guided installer's daily backup step and its progress file (install.sh;
 run "deploy/make_tls_cert.sh never as root: refused before anything, no chown" $PY tests/check_tls_cert_root.py
 run "deploy/update_run.py names the folder it could not make (.lg-adopt.git above platform/, never data/update)" $PY tests/check_adopt_folder_message.py
 run "deploy/reload.sh ends its health wait in bounded time (curl -m 5, LG_RELOAD_WAIT), never waits without limit" $PY tests/check_reload_health_bounded.py
+run "the outside-connection guard on a machine whose own name is a LAN address: only security._own_names's own reverse look-up is known; any other is refused" $PY tests/check_no_outside_own_reverse.py
 run "data/ stays 700: the release builder packs it so, update_libraries.sh puts it back, the guide says so" $PY tests/check_data_folder_mode.py
 run "service_unit.py health: a unit that never ran is a note, a start its check refused an ERROR" $PY tests/check_unit_never_ran.py
 run "auditor role + Audit portal (evidence)" $PY tests/check_auditor_portal.py

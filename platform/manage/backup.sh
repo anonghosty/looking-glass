@@ -37,6 +37,8 @@ done
 # a setting of .env (the last line; quotes and spaces taken off), never a secret
 bk_env() { grep -E "^$1=" "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r' || true; }
 dest="${1:-$(bk_env BACKUP_DIR)}"
+# "~" is matched as typed (a literal tilde from the command line or .env), then replaced by $HOME: no expansion wanted
+# shellcheck disable=SC2088
 case "$dest" in "~") dest="$HOME" ;; "~/"*) dest="$HOME/${dest#"~/"}" ;; "") dest="$HOME/backups" ;; esac
 case "$dest" in /*) ;; *) [ -n "${1:-}" ] || { echo "NOT BACKED UP: BACKUP_DIR in .env must be a full path, not $dest" >&2; exit 2; } ;; esac
 # the folder's place, links resolved (deploy/service_unit.py backup_dir_refusal: the same rule for the unit file)
