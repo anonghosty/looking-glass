@@ -7,7 +7,7 @@
 (() => {
   "use strict";
   if (new URLSearchParams(location.search).get("embed") === "1") return;        // the portal framed inside the review page
-  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "/static/css/notifications.css"; document.head.append(css);
+  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = `/static/css/notifications.css${((document.currentScript?.src || "").match(/\?v=[^&#]*/) || [""])[0]}`; document.head.append(css);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   // a path on this site only: no control characters or spaces at all, since browsers drop tabs and line breaks from a

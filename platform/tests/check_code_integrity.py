@@ -50,6 +50,7 @@ import stale_files as SF  # noqa: E402
 import verify_install as VI  # noqa: E402
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -108,6 +109,9 @@ try:
     if shutil.which("sha256sum"):
         r = subprocess.run(["sha256sum", "-c", "--quiet", SF.FINGERPRINTS_NAME], cwd=rel_dir, capture_output=True, text=True)
         ok("sha256sum -c accepts it (every file OK)", r.returncode == 0, r.stdout + r.stderr)
+    else:
+        print("  (sha256sum is not installed: sha256sum -c on the fingerprints is not run here)")
+        NOT_HERE.append("sha256sum -c on the fingerprints (sha256sum is not installed here)")
     ok("no list names another list (.release_files, its history, the fingerprints)",
        not ({SF.LIST_NAME, SF.HISTORY_NAME, SF.FINGERPRINTS_NAME} & (set(fp) | SF.read_list(rel_dir) | SF.read_list(rel_dir, SF.HISTORY_NAME))))
     put(rel_dir, "static/js/held.js")
@@ -195,7 +199,8 @@ try:
     # ---- the signed release: a temporary repository, a key made here
     have_tools = shutil.which("git") and shutil.which("ssh-keygen")
     if not have_tools:
-        print("  (git or ssh-keygen missing: the signed-release part is skipped)")
+        print("  (git or ssh-keygen missing: the signed-release part is not run here)")
+        NOT_HERE.append("the signed-release part (git or ssh-keygen is not installed here)")
     else:
         keys = os.path.join(W, "keys")
         os.makedirs(keys)
@@ -902,4 +907,7 @@ finally:
                 pass
     shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

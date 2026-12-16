@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Test of the continuation link on a COPY (never live's data): the live shape and the architect's negative cases."""
-import os, sys, tempfile
+import atexit, os, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import findings as F
 
@@ -17,8 +17,32 @@ def ok(label, cond, info=""):
     if not cond: fails.append(label)
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""))
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+
 def store():
-    d = tempfile.mkdtemp(); p = os.path.join(d, "findings.json")
+    d = _tmp(tempfile.mkdtemp(prefix="lg-finding-continuation-")); p = os.path.join(d, "findings.json")
     s = F.Findings(p, People())
     s._still_there = lambda to, kind: None
     return s

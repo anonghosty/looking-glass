@@ -40,6 +40,7 @@ import safe_libraries as S  # noqa: E402
 
 TOOL = os.path.join(HERE, "deploy", "safe_libraries.py")
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -138,6 +139,12 @@ for name, p in paths.items():
 for name in ("tools/lock_requirements.sh", "tools/build_wheelhouse.sh"):
     t = read(os.path.join(HERE, name))
     ok(f"{name}: every pip install it runs carries --require-hashes", t and not unsafe_pip(t), unsafe_pip(t))
+# (a pip once hung 10+ min in silence in the v2026.12.11 libraries step): every download shows its files and drops a
+# dead connection after 30 s
+wh = read(os.path.join(HERE, "tools", "build_wheelhouse.sh"))
+dl = [ln.strip() for ln in (wh or "").splitlines() if '"${PIP[@]}" download' in ln]
+ok("tools/build_wheelhouse.sh: every pip download drops a dead connection (--timeout 30); the files are shown as they come",
+   len(dl) >= 2 and all("--timeout 30" in ln for ln in dl) and "Downloading|" in (wh or ""), dl)
 if INSTALLER:
     inst = read(INSTALLER)
     ok("install.sh: the checker's libraries come from the pipeline's lock (no unpinned pymongo/requests)",
@@ -354,7 +361,8 @@ try:
     host = f"{sys.version_info[0]}.{sys.version_info[1]}"
     import platform as _platform
     if host not in S.PYTHONS or _platform.machine() not in S.MACHINES:
-        print(f"  (the install cases need Python 3.12-3.14 on x86_64/aarch64; this is {host} on {_platform.machine()}: skipped)")
+        print(f"  (the install cases need Python 3.12-3.14 on x86_64/aarch64; this is {host} on {_platform.machine()}: not run here)")
+        NOT_HERE.append(f"the install cases (they need Python 3.12-3.14 on x86_64/aarch64; this is {host} on {_platform.machine()})")
     else:
         inst = os.path.join(W, "inst")
         os.makedirs(inst)
@@ -469,4 +477,7 @@ finally:
     shutil.rmtree(W, ignore_errors=True)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

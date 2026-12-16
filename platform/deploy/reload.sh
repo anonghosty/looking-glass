@@ -43,10 +43,14 @@ for _ in $(seq 1 30); do
   fi
   [ "$new" = 0 ] && skipped
 done
-for _ in $(seq 1 30); do
+# Each check has its own time limit (-m 5) and the wait one end (LG_RELOAD_WAIT seconds, default 120): a check that
+# connects while a large install is still loading its days cannot hold this script open (2026-12-16).
+wait_s="${LG_RELOAD_WAIT:-120}"; case "$wait_s" in ''|*[!0-9]*) wait_s=120;; esac
+end=$((SECONDS + wait_s))
+while [ "$SECONDS" -lt "$end" ]; do
   # plain HTTP, or HTTPS when a certificate is in data/tls (gunicorn.conf.py); -k: the local self-signed certificate
-  { curl -sf "localhost:$port/healthz" >/dev/null || curl -sfk "https://localhost:$port/healthz" >/dev/null; } && { echo "healthy"; exit 0; }
+  { curl -sf -m 5 "localhost:$port/healthz" >/dev/null || curl -sfk -m 5 "https://localhost:$port/healthz" >/dev/null; } && { echo "healthy"; exit 0; }
   sleep 1
 done
 skipped
-echo "service did not become healthy (journalctl -u $svc -n 50)"; exit 1
+echo "service did not become healthy within ${wait_s} s (it may still be starting: systemctl status $svc; journalctl -u $svc -n 50)"; exit 1

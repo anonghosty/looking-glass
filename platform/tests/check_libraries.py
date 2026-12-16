@@ -28,7 +28,8 @@ def ok(label, cond, info=""):
 def attempt(label, fn):
     try:
         res = fn()
-        ok(label, res is not False, "" if res in (True, None) else str(res))
+        good = res is True or res is None                                     # a failure value fails (B23-1)
+        ok(label, good, "" if good else f"returned {res!r}"[:300])          # 1 too: said, never a bare FAIL
     except Exception as e:
         ok(label, False, f"{type(e).__name__}: {str(e)[:160]}")
 

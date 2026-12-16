@@ -43,12 +43,8 @@ def api(path, params=None):
         return json.load(r)
 
 
-try:
-    st_ = json.load(open(os.path.join(BASE_DIR, "data", "settings.json")))
-    if st_.get("networks") or st_.get("cidrs"):
-        print("SKIPPED: a constituency is set in Settings (tests/verify_constituency.py covers it)."); sys.exit(77)
-except (OSError, ValueError):
-    pass
+import _constituency  # noqa: E402  set in Settings or in .env: the service's own decision
+_constituency.skip_if_set()
 
 fails, checks = [], 0
 
@@ -123,13 +119,22 @@ def assess(today, vals):
     seen = [v for v in vals if v is not None]
     if len(seen) < 3: return None
     a = sum(seen) / len(seen)
-    if a == 0: return "normal" if not today else ("high" if today >= 20 else "watch")
+    # new this week: under 20 is too small to read anything into, "normal" (management.py, review 2026-11-13: it was
+    # amber); 20 or more is "high" (Ponytail batch 6 M1: this line said "watch" under 20, the platform's old rule)
+    if a == 0: return "normal" if not today or today < 20 else "high"
     ch = (today - a) / a
     if today == 0 and a >= 10: return "watch"
     if abs(ch) >= .10 and (max(today, a) < 20 or abs(today - a) < 10): return "normal"
     if abs(ch) < .10: return "normal"
     if ch > 0: return "high" if ch >= .5 else "watch" if ch >= .25 else "info"
     return "watch" if ch <= -.5 else "good" if ch <= -.25 else "info"
+
+
+# the new-this-week rule on made-up numbers (a 7-day average of 0): none today, 1-19 today, 20 or more today
+_NEW = [(0, [0] * 7, "normal"), (1, [0] * 7, "normal"), (5, [0] * 7, "normal"), (19, [0] * 7, "normal"), (20, [0] * 7, "high"),
+        (300, [0, 0, 0], "high")]
+ok("new this week (7-day average 0), made-up numbers: none or under 20 today is Normal, 20 or more is High",
+   all(assess(t, v) == want for t, v, want in _NEW), [(t, assess(t, v), want) for t, v, want in _NEW], show=True)
 
 
 def check_platform(platform):

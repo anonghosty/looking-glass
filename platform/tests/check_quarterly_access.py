@@ -252,6 +252,22 @@ ok("...a quarter that has not ended, or no quarter, is refused before anything r
 src = open(qq.__file__, encoding="utf-8").read()
 posts = re.findall(r'@app\.route\("([^"]+)", methods=\["POST"\]\)\n    def (\w+)\(\):\n(.*?)\n\n', src, re.S)
 ok("every POST route of quarterly.py checks the CSRF token", posts and all("csrf_ok" in body for _p, _f, body in posts), str([p for p, _f, _b in posts]))
+FRESH[0] = False
+r6 = c.post("/api/admin/quarterly/make", json={"quarter": Q}, headers={"X-Role": "admin", "X-CSRF-Token": "the-page-token"})
+FRESH[0] = True
+ok("Make it again (it writes the purge permit): refused with a session older than 12 hours, sign in again (B10-3)",
+   r6.status_code == 403 and (r6.get_json() or {}).get("reauth") is True, f"{r6.status_code} {r6.get_json()}")
+import ast  # noqa: E402
+q_tree = ast.parse(src)
+in_with = set()
+for w in ast.walk(q_tree):
+    if isinstance(w, ast.With):
+        for i in w.items:
+            e = i.context_expr
+            in_with.update(map(id, (e.body, e.orelse) if isinstance(e, ast.IfExp) else (e,)))
+bare = [n.lineno for n in ast.walk(q_tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "open"
+        and id(n) not in in_with]
+ok("quarterly.py: every open() is a with block's, the file closed at once (B10-2)", not bare, bare)
 
 print("\nDownloads: sealed, stamped, in the audit log, no address")
 seals_path = os.path.join(base, "data", "copy_seals.jsonl")

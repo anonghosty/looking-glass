@@ -10,10 +10,12 @@ never read or written, and no service is restarted (the signal is caught).
 5. restart: only the running service, a minute apart, by a signal to its main process
 6. the page: its tab and script, built as text
 Run: .venv/bin/python tests/check_config_page.py"""
+import atexit
 import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import sys
 import tempfile
@@ -77,7 +79,30 @@ for label, key, v in (("below its range", "HEAVY_WAIT_S", 0), ("above its range"
                       ("a secret", "MONGO_PASSWORD", "x"), ("an unknown name", "LD_PRELOAD", "/tmp/x.so")):
     kept, why = C.validate(key, v)
     ok(f"refused: {label}", kept is None and why, why or "")
-tmp = tempfile.mkdtemp(prefix="lg_cfg_")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg_cfg_"))
 os.makedirs(os.path.join(tmp, "data"))
 with open(os.path.join(tmp, "data", C.FILE), "w") as f:      # a hand-edited file trying to switch security off
     json.dump({"values": {"MFA_REQUIRED": "0", "ACCESS_MODE": "public", "LD_PRELOAD": "/tmp/x.so",
@@ -280,8 +305,5 @@ const tick = () => new Promise((r) => setTimeout(r, 10));
 else:
     PH.no_node(ok, "node is there to run the page")
 
-for fn in os.listdir(os.path.join(tmp, "data")):
-    os.remove(os.path.join(tmp, "data", fn))
-os.rmdir(os.path.join(tmp, "data")); os.remove(os.path.join(tmp, ".env")); os.rmdir(tmp)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

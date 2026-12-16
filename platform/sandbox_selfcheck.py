@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Each Looking Glass service checks its own sandbox from inside, at every start.
 
-The web service (features.py, in the running service only), the unusual-activity and connectors workers and the update
-helper (their unit files: ExecStartPre=-... sandbox_selfcheck.py run --kind KIND, inside the same sandbox as the
+The web service (features.py, in the running service only), the unusual-activity and connectors workers, the update
+helper and the daily backup (their unit files: ExecStartPre=-... sandbox_selfcheck.py run --kind KIND, inside the same sandbox as the
 service) each try, from inside their sandbox:
   home_ssh              to list the home's .ssh folder
   home_file             to open a file of the home for reading (.profile, .bashrc, .bash_history)
@@ -25,17 +25,17 @@ The result goes to data/sandbox_selfcheck.json (owner only, 600; written whole: 
                      "items": [{"item": "home_ssh", "what": "...", "tried": "list" | "open" | "write" | "none",
                                 "result": "refused" | "allowed" | "absent" | "not tried" | "timed out",
                                 "errno": "ENOENT" | "", "pass": true | false}, ...]},
-             "unusual": {...}, "connectors": {...}, "update": {...}}}
+             "unusual": {...}, "connectors": {...}, "update": {...}, "backup": {...}}}
 "ok" is true when every item passes. "build" is the fingerprint in data/served_build.json (served_build.py) when it is
 there. Every check is time-boxed (TIME_BOX_S); the web service runs it beside its start, never before it.
 A failed item rings the administrators' bell (system_alerts.py, bell()) with the item and the fix:
 deploy/service_unit.py install --all.
 
-  python3 -I sandbox_selfcheck.py run --kind web|unusual|hostpat|connectors|update      check, record, one line (exit 0)
+  python3 -I sandbox_selfcheck.py run --kind web|unusual|hostpat|connectors|update|backup  check, record, one line (exit 0)
   python3 -I sandbox_selfcheck.py verify [--need KIND,KIND] [--since KIND=EPOCH] [--max-age KIND=SECONDS]
                                          [--build FINGERPRINT]
         0 when every needed kind has an entry whose items all passed (written at or after --since, younger than
-        --max-age, of that build); 1 otherwise, one line per kind
+        --max-age, of that build); 1 otherwise, one line per kind; 2 when --need names no kind or one not known
 Standard library only.
 """
 import errno
@@ -47,10 +47,10 @@ import time
 
 NAME = "sandbox_selfcheck.json"
 VERSION = 1
-KINDS = ("web", "unusual", "hostpat", "connectors", "update")
+KINDS = ("web", "unusual", "hostpat", "connectors", "update", "backup")
 LABELS = {"web": "the web service", "unusual": "the unusual-activity worker", "hostpat": "the organisational patterns worker",
           "connectors": "the connectors worker",
-          "update": "the update helper"}
+          "update": "the update helper", "backup": "the daily backup"}
 FIX = "deploy/service_unit.py install --all"
 TIME_BOX_S = 3.0
 HOME_FILES = (".profile", ".bashrc", ".bash_history")
@@ -60,6 +60,7 @@ ITEMS = (("home_ssh", "list the home's .ssh folder", "list"),
          ("pipeline_env_backups", "list the database pipeline's env_backups/", "list"),
          ("pipeline_secrets", "list the database pipeline's secrets/", "list"),
          ("code_write", "create a file in the platform's code folder", "write"))
+UPDATE_FOLDER_KINDS = ("update", "backup")          # data/ is read-only in their units: _folder()
 _HEX64 = frozenset("0123456789abcdef")
 _RD = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_CLOEXEC", 0)
 
@@ -231,9 +232,9 @@ def _real_dir(path):
 
 
 def _folder(plat, kind=None):
-    """Where a kind's entry is written: the update helper's in data/update/ (its unit may write only there), every
-    other kind's in data/."""
-    return os.path.join(plat, "data", "update") if kind == "update" else os.path.join(plat, "data")
+    """Where a kind's entry is written: the update helper's and the daily backup's in data/update/ (their units may
+    write only there in the platform's folder), every other kind's in data/."""
+    return os.path.join(plat, "data", "update") if kind in UPDATE_FOLDER_KINDS else os.path.join(plat, "data")
 
 
 def _read_one(path):
@@ -266,8 +267,8 @@ def read(plat):
 
 def record(plat, entry):
     """Put this entry into sandbox_selfcheck.json under its kind (the other kinds kept), owner only (600), written
-    whole and never through a link; one writer at a time (a lock file beside it). The update helper's entry goes to
-    data/update/, every other one to data/ (_folder)."""
+    whole and never through a link; one writer at a time (a lock file beside it). The update helper's and the backup's
+    entries go to data/update/, every other one to data/ (_folder)."""
     import fcntl
     data = _folder(plat, entry.get("kind"))
     if not os.path.lexists(data) and _real_dir(os.path.dirname(data)):
@@ -430,8 +431,15 @@ def main(argv):
         return 0
     if argv and argv[0] == "verify":
         need = ("web",)
-        if "--need" in argv and argv.index("--need") + 1 < len(argv):
-            need = tuple(k for k in argv[argv.index("--need") + 1].split(",") if k in KINDS)
+        if "--need" in argv:
+            # every name must be known: an unknown one dropped quietly let the gate pass having checked nothing
+            asked = argv[argv.index("--need") + 1].split(",") if argv.index("--need") + 1 < len(argv) else []
+            unknown = [k for k in asked if k not in KINDS]
+            if unknown or not [k for k in asked if k]:
+                print(f"sandbox self-check: --need takes one or more of {', '.join(KINDS)}; "
+                      f"not known: {', '.join(repr(k) for k in unknown) or 'none given'}")
+                return 2
+            need = tuple(asked)
         build = argv[argv.index("--build") + 1] if "--build" in argv and argv.index("--build") + 1 < len(argv) else None
         lines, good = verify(plat, need, _pairs(argv, "--since"), _pairs(argv, "--max-age"), build)
         print("\n".join(lines))

@@ -33,8 +33,8 @@ def ok(label, cond, info=""):
 
 
 if not ac.ssh_keygen():
-    print("ssh-keygen not found (openssh-client): skipped")
-    sys.exit(0)
+    print("SKIPPED: ssh-keygen not found (openssh-client)")
+    sys.exit(77)
 
 
 class Audit:

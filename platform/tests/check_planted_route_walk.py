@@ -708,7 +708,7 @@ try:
     HOSTPAT_RUN = ", ".join(sorted(os.listdir(_hd))) if os.path.isdir(_hd) else ""
     print(f"   the pattern worker made the day results: {HOSTPAT_RUN or 'none'}")
 except Exception as exc:  # noqa: BLE001  (named below: the pattern routes then fail, never pass)
-    print(f"note: the pattern worker did not run ({type(exc).__name__}: {str(exc)[:200]})")
+    print(f"note: the pattern worker failed ({type(exc).__name__}: {str(exc)[:200]}): the pattern routes below fail")
 
 ROLES = [r for r in ("admin", "analyst", "researcher", "management", "advisor", "external", "auditor")
          if r in lg_inproc.builtin_roles(auth)]

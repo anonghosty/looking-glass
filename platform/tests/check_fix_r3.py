@@ -7,6 +7,7 @@ changed, nothing runs as root, nothing connects anywhere.
 
   r3-0a  install.sh env_precheck: a value the .env rule refuses stops the installation before .env is replaced
   r3-0b  install.sh re-install: a stored MongoDB password the rule refuses (a ') is dropped, with the reason, and asked for
+  r3-0c  install.sh re-install: "Change the answer and check again" asks the account, password and its database again
   r3-1   install.sh check_mongo: the pipeline's own role (lookingglass_pipeline_on_<db>@admin) is accepted by what
          MongoDB says the account may do (find, insert, update on the database); too few rights still refused
   r3-2   uninstall.sh --remove-database: the role lookingglass_pipeline_on_<db> is dropped too ("not found" ignored)
@@ -288,6 +289,72 @@ try:
        rc == 0 and asked and err.startswith("MSG:") and "cannot be kept" in err and "single quote" in err, (rc, asked, err[-300:]))
     rc, pw, asked, err = stored("Good-pass_1")
     ok("…a stored password the rule accepts: kept, not asked", rc == 0 and not asked and pw == "Good-pass_1", (rc, pw, asked, err[-300:]))
+
+    # ------------------------------------------------------------------------------------------------ r3-0c
+    print("r3-0c re-install: 'Change the answer and check again' asks the account and password again (B03-1)")
+    m = re.search(r'\n(  if \[ "\$MDB_MANAGED" = 1 \] && \[ "\$MDB_ACTIVE" = 1 \]; then   # a re-install.*?\n  fi)\n', INST, re.S)
+    ok("install.sh's re-install login check is there", m is not None)
+
+    # install.sh's own question functions (text interface), answered on stdin; only the check and after_failure are
+    # stand-ins: the login fails, after_failure answers "Change the answer and check again" once, then "Continue anyway"
+    QLIB = "\n".join(fn(INST, n) for n in ("log", "remember", "is_private", "prev", "_pre", "replaying", "step", "record",
+                                            "shown", "msg", "ask_input", "_env_py", "v_env_secret", "ask_secret",
+                                            "v_user", "v_nonempty")) + "\n"
+
+    def relogin(stdin, accept, user="shadowserver_admin", pw="Old-pass_1", src="admin", prev_user=None, prev_src=None):
+        t = tmpdir()
+        head = ('set -Eeuo pipefail\nT="$1"; LOG="$T/install.log"; : > "$LOG"\n'
+                'UI=text; INTERACTIVE=1; ASSUME_YES=0; B=""; R=""; D=""; MAG=""; TITLE=""; H=20; W=80; BACK_HINT=""\n'
+                'QN=0; declare -a STEPS=() SHOWN=() REPLAY_K=() REPLAY_V=(); REPLAY_TO=0\n'
+                'declare -A ANS=() PREV=() MEM=()\n'
+                + (f'PREV[MONGO_ADMIN_USER]={prev_user}\n' if prev_user else "")
+                + (f'PREV[MONGO_AUTH_SOURCE]={prev_src}\n' if prev_src else "")
+                + 'MDB_MANAGED=1; MDB_ACTIVE=1; WANT_PF=1; MONGO_PORT=27017; MONGO_DB=shadowserver\n'
+                f'MONGO_ADMIN_USER={user}; MONGO_ADMIN_PASSWORD="{pw}"; MONGO_AUTH_SOURCE={src}\n')
+        stubs = ('checking() { :; }\npassed() { echo PASSED; }\n'
+                 'check_mongo() { local p=none; [ "$MONGO_ADMIN_PASSWORD" = Old-pass_1 ] && p=old\n'
+                 '  [ "$MONGO_ADMIN_PASSWORD" = New-pass_2 ] && p=new\n'
+                 '  echo "$3|$p|$4" >> "$T/checked"; [ "$3|$p|$4" = "$ACCEPT" ] && return 0; echo "login refused"; return 1; }\n'
+                 'after_failure() { echo x >> "$T/failures"; [ "$(wc -l < "$T/failures")" -le 1 ] || return 1\n'
+                 '  for k in "${@:4}"; do unset "ANS[$k]"; done; return 0; }\n')
+        flow = ('\nP=none; [ "$MONGO_ADMIN_PASSWORD" = Old-pass_1 ] && P=old; [ "$MONGO_ADMIN_PASSWORD" = New-pass_2 ] && P=new\n'
+                'echo "END $MONGO_ADMIN_USER $P $MONGO_AUTH_SOURCE"\n')
+        r = subprocess.run(["bash", "-c", head + QLIB + stubs + (m.group(1) if m else "false") + flow, "_", t],
+                           input=stdin, capture_output=True, text=True, timeout=60, env=dict(os.environ, ACCEPT=accept))
+        return r.returncode, r.stdout + r.stderr, read(os.path.join(t, "checked")).split(), read(os.path.join(t, "install.log"))
+
+    # a new account, password and database typed (the account and password first refused by the question's own rule;
+    # an empty database answer takes the offered one in the text interface, so v_nonempty is not reached from here)
+    rc, out, checked, log = relogin("x\n\nnewadmin\nit's\n\nNew-pass_2\nNew-pass_2\nadmin\n", "newadmin|new|admin", src="wrongdb")
+    ok("…the retry asks the account (v_user refuses 'x'), the password (ask_secret refuses a ') and its database again",
+       "3 to 64 letters" in out and "single quote" in out and "answer MONGO_ADMIN_USER = newadmin" in log
+       and "answer MONGO_ADMIN_PASSWORD (secret, typed)" in log and "answer MONGO_AUTH_SOURCE = admin" in log,
+       (rc, out[-400:], log[-300:]))
+    ok("…and checks the NEW login: the second check is newadmin with the new password, it passes, and that login is kept",
+       rc == 0 and checked == ["shadowserver_admin|old|wrongdb", "newadmin|new|admin"] and "PASSED" in out
+       and "END newadmin new admin" in out, (rc, checked, out[-300:]))
+    ok("…install.sh's own ask_secret took the password (log: secret, typed) and it is in neither its output nor the log "
+       "(stdin is a pipe here: the terminal's own no-echo is not what this row tests)",
+       "answer MONGO_ADMIN_PASSWORD (secret, typed)" in log and "New-pass_2" not in out and "Old-pass_1" not in out
+       and "New-pass_2" not in log and "Old-pass_1" not in log and "it's" not in log, (out[-300:], log[-300:]))
+    # last.answers (PREV) holds another account and database: the retry offers this run's, not those
+    rc, out, checked, log = relogin("\nNew-pass_2\nNew-pass_2\n\n", "shadowserver_admin|new|admin",
+                                    prev_user="lastrun_admin", prev_src="lastsrc")
+    ok("…the account and its database offered on the retry are this run's answers (shadowserver_admin, admin), never "
+       "last.answers' (lastrun_admin, lastsrc)", rc == 0 and "answer MONGO_ADMIN_USER = shadowserver_admin" in log
+       and "answer MONGO_AUTH_SOURCE = admin" in log and checked[-1:] == ["shadowserver_admin|new|admin"]
+       and "END shadowserver_admin new admin" in out, (rc, checked, out[-300:], log[-300:]))
+    # only the database was wrong: an empty password keeps the one in use (here the stored one)
+    rc, out, checked, log = relogin("\n\nadmin\n", "shadowserver_admin|old|admin", src="wrongdb")
+    ok("…a password in use: the prompt says 'empty = keep the current one', and an empty answer keeps it",
+       rc == 0 and "empty = keep the current one" in out and "answer MONGO_ADMIN_PASSWORD (secret, empty)" in log and "keeps the password in use (not emptied)" in log
+       and checked == ["shadowserver_admin|old|wrongdb", "shadowserver_admin|old|admin"]
+       and "END shadowserver_admin old admin" in out, (rc, checked, out[-300:]))
+    rc, out, checked, log = relogin("\n\n\nNew-pass_2\nNew-pass_2\n\n", "shadowserver_admin|new|admin", pw="")
+    ok("…no password in use: an empty answer is refused ('This cannot be empty.'), no 'keep' offered, the typed one is used",
+       rc == 0 and "This cannot be empty." in out and "empty = keep" not in out
+       and checked[-1:] == ["shadowserver_admin|new|admin"] and "END shadowserver_admin new admin" in out,
+       (rc, checked, out[-300:]))
 
     # ------------------------------------------------------------------------------------------------ r3-1
     print("r3-1  check_mongo: the pipeline's own role on an external MongoDB")

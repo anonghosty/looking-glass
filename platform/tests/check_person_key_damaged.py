@@ -12,7 +12,7 @@ route that names a recipient with 503 and words, never a 500, and nothing is sen
 4. anything else that needs a person's code: api_errors.py answers person_code.KeyDamaged 503 in words, under /api/ as
    JSON and on pages as text.
 Run: .venv/bin/python tests/check_person_key_damaged.py"""
-import base64, json, os, secrets, sys, tempfile, time  # noqa: E401
+import atexit, base64, json, os, secrets, shutil, sys, tempfile, time  # noqa: E401
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
@@ -42,7 +42,30 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:900]}]" if info and not cond else ""), flush=True)
 
 
-tmp = tempfile.mkdtemp(prefix="lg-person-key-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-person-key-"))
 AU = A.AUTH
 users, sessions, throttle, roles = AU["users"], AU["sessions"], AU["throttle"], AU["roles"]
 AUDIT = []
@@ -140,5 +163,7 @@ for path, kind in (("/api/made-up", "json"), ("/made-up-page", "text")):
        and (resp.is_json if kind == "json" else not resp.is_json), resp.status_code if resp is not None else err)
 
 print(f"\n{checks - len(fails)} of {checks} damaged person-code key checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

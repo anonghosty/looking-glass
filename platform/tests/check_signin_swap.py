@@ -38,12 +38,14 @@ are the same as for the form.
 In-process on a temporary copy of the platform (tests/lg_inproc.py), made-up accounts with the checks' prefix, no
 database (MONGO port 1). Against another auth.py (a planted negative): LG_CHECK_AUTH=/path/to/auth.py"""
 import base64
+import atexit
 import copy
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -91,7 +93,30 @@ def ok(label, cond, info=""):
 
 ok("0 the auth.py under test is the one asked for", os.path.realpath(auth.__file__) == WANT, (auth.__file__, WANT))
 
-tmp = tempfile.mkdtemp(prefix="lg-signin-swap-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-signin-swap-"))
 AU = A.AUTH
 users, sessions, throttle, audit = AU["users"], AU["sessions"], AU["throttle"], AU["audit"]
 AUDIT = []

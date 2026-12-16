@@ -18,8 +18,10 @@ also the state from the start until the report day's first count, so every look-
    host or the error's own text; NEGATIVE: an infections code writes no line.
 Made-up records only (documentation addresses, private AS numbers), no database, a throwaway code book.
 Run from the platform's folder: .venv/bin/python tests/check_combowarm.py"""
+import atexit
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -100,7 +102,30 @@ def new_sv():
 
 
 # ------------------------------------------------------------------------------------------------- the app
-base = tempfile.mkdtemp(prefix="lg-combowarm-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-combowarm-"))
 os.makedirs(os.path.join(base, "data"))
 WHO = {"perms": set(), "role": ""}
 ROLES = {"analyst": {"view", "unmasked", "export"}, "researcher": {"definitions"}, "management": {"management"}}

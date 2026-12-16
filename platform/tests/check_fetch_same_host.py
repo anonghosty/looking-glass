@@ -8,10 +8,12 @@ and the CVE cache stays within its size; against two throwaway servers on this c
 3. the CVE cache file keeps at most CVE_CACHE_MAX_ENTRIES records per source and CVE_CACHE_MAX_BYTES, the oldest out;
 4. the rule in the code: every urlopen() in these three modules is on a Request carrying SameHostOnly.
 Run: .venv/bin/python tests/check_fetch_same_host.py"""
+import ast
+import atexit
 import http.server
 import json
 import os
-import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -76,6 +78,7 @@ except Exception as e:                              # noqa: BLE001
     ok("networks (asn_lookup): refused, an HTTPError", False, repr(e))
 ok("...nothing reached the other host", hits["other"] == 0, hits)
 tmp = tempfile.mkdtemp(prefix="lg-fetch-")
+atexit.register(shutil.rmtree, tmp, True)          # a stop on an error; removed at the end below (a row says so)
 ci = cves.CveIntel(os.path.join(tmp, "cve_cache.json"), api_key="made-up-test-key")
 try:
     got = ci._get(FIRST + "?cveId=CVE-2099-0001", headers={"apiKey": "made-up-test-key"}, timeout=5)
@@ -132,11 +135,43 @@ finally:
     cves.CACHE_MAX_ENTRIES, cves.CACHE_MAX_BYTES = keep
 
 print("4. The rule in the code")
-for mod in (cves, asn_lookup, geo):
-    src = open(mod.__file__, encoding="utf-8").read()
-    calls = len(re.findall(r"(?m)^\s+(?:with\s+)?urllib\.request\.urlopen\(", src))
-    guarded = len(re.findall(r"(?m)^\s+\w+\.redirect_dict = SameHostOnly\(", src))
-    ok(f"{mod.__name__}: every urlopen() is on a Request with SameHostOnly ({guarded} of {calls})", calls >= 1 and calls == guarded)
 
+
+def unguarded_urlopens(src):
+    """(calls, [lines]): every urlopen() call, in any spelling, and those whose request is not, in the same function,
+    a name given redirect_dict = SameHostOnly(...) (read as code: a count of lines could pair the wrong two)."""
+    calls, bad = 0, []
+    tree = ast.parse(src)
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    owner = {}
+    for f in funcs:
+        for n in ast.walk(f):
+            owner[id(n)] = f                                  # the innermost function wins (walked after its parent)
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and (getattr(n.func, "attr", None) == "urlopen" or getattr(n.func, "id", None) == "urlopen")):
+            continue
+        calls += 1
+        f, arg = owner.get(id(n)), n.args[0] if n.args else None
+        guarded = f is not None and isinstance(arg, ast.Name) and any(
+            isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and getattr(a.value.func, "id", None) == "SameHostOnly"
+            and any(isinstance(t, ast.Attribute) and t.attr == "redirect_dict" and isinstance(t.value, ast.Name) and t.value.id == arg.id
+                    for t in a.targets) for a in ast.walk(f))
+        if not guarded:
+            bad.append(n.lineno)
+    return calls, bad
+
+
+ok("the code rule catches an unguarded urlopen() written another way (a planted one)",
+   unguarded_urlopens("import urllib.request\ndef f(u):\n    r = urllib.request.urlopen(u)\n")[1] == [3]
+   and unguarded_urlopens("from urllib.request import urlopen\ndef f(req, u):\n    req.redirect_dict = SameHostOnly(u)\n"
+                          "    return urlopen(u)\n")[1] == [4])
+for mod in (cves, asn_lookup, geo):
+    with open(mod.__file__, encoding="utf-8") as fh:
+        n_calls, bad = unguarded_urlopens(fh.read())
+    ok(f"{mod.__name__}: every urlopen() is on a Request with SameHostOnly ({n_calls - len(bad)} of {n_calls})", n_calls >= 1 and not bad,
+       f"unguarded at line(s) {bad}")
+
+shutil.rmtree(tmp, ignore_errors=True)
+ok("the scratch folder is removed", not os.path.exists(tmp), tmp)
 print(f"\n{checks - len(fails)} of {checks} same-host fetch checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

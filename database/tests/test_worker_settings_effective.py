@@ -74,13 +74,9 @@ ok("…and without it, only .env counts again", not KW("30", {"QUARANTINE_KEEP_D
 
 # confirm_request.sh on forged request files (review 2026-11-13: "values" as a list crashed it): every odd shape is
 # listed as malformed or refused, never a crash, and never confirmed
-import contextlib, io, json, pathlib, tempfile  # noqa: E401,E402
-tmp = tempfile.mkdtemp(prefix="wsfuzz-")
-pdata = pathlib.Path(tmp) / "data"
-(pdata / "pipeline_requests").mkdir(parents=True)
+import contextlib, io, json, pathlib, shutil, tempfile  # noqa: E401,E402
 real = (WS.find_platform_data, WS.read_env)
-WS.find_platform_data = lambda *a, **k: pdata
-WS.read_env = lambda p: {"DATA_DIR": tmp, "MAIL_AUTH": "enforce", "ZIP_MAX_UNPACKED_MB": "1024"}
+tmp = tempfile.mkdtemp(prefix="wsfuzz-")
 RID = "20261113T070000Z-abcdefabcdef"
 shapes = [{"kind": "settings", "values": ["MAIL_AUTH"]}, {"kind": "settings", "values": "MAIL_AUTH=off"},
           {"kind": "settings", "values": {"MAIL_AUTH": ["off"]}}, {"kind": "settings", "values": {"ZIP_MAX_UNPACKED_MB": {"a": 1}}},
@@ -91,6 +87,10 @@ shapes = [{"kind": "settings", "values": ["MAIL_AUTH"]}, {"kind": "settings", "v
           {"kind": "release", "qids": ["0123456789abcdef0123", "../../x"]}]
 crashed, confirmed = [], []
 try:
+    pdata = pathlib.Path(tmp) / "data"
+    (pdata / "pipeline_requests").mkdir(parents=True)
+    WS.find_platform_data = lambda *a, **k: pdata
+    WS.read_env = lambda p: {"DATA_DIR": tmp, "MAIL_AUTH": "enforce", "ZIP_MAX_UNPACKED_MB": "1024"}
     for b in shapes:
         (pdata / "pipeline_requests" / f"{RID}.json").write_text(json.dumps(dict(b, id=RID)))
         for args in ([], [RID, "--yes"]):
@@ -103,6 +103,8 @@ try:
                 crashed.append((b, type(e).__name__))
 finally:
     WS.find_platform_data, WS.read_env = real
+    shutil.rmtree(tmp, ignore_errors=True)
+ok("the fuzz run's temporary folder is removed", not os.path.exists(tmp), tmp)
 print("Several held-back reports in one release request (2026-11-15)")
 A_, B_ = "0123456789abcdef0123", "fedcba9876543210fedc"
 ok("a list of held-back report ids is read, duplicates once", WS.release_ids({"qids": [A_, B_, A_]}) == [A_, B_])
@@ -173,5 +175,30 @@ with tempfile.TemporaryDirectory(prefix="lg-test-4242-release-") as t2:
        and any("1 not released: its attachments use a name the quarantine reserves" in c for c in a2.get("changed") or []),
        str(a2.get("changed")))
     ok("…two requests applied (the two with a releasable folder)", n_applied == 2, str(n_applied))
+
+print("Writes that fail leave nothing behind, and .env is on disk before it is replaced (review 2026-12-15)")
+with tempfile.TemporaryDirectory(prefix="lg-test-4242-ws-write-") as t3:
+    pd3 = pathlib.Path(t3) / "data"
+    try:
+        WS.make_request(pd3, "settings", {"values": {"MAIL_AUTH": object()}}, "lg-test-4242-admin")   # json.dump fails
+        raised = False
+    except TypeError:
+        raised = True
+    left = sorted(p.name for p in WS.req_dir(pd3).iterdir())
+    ok("make_request that fails while writing: it raises and leaves no .req.*.tmp", raised and not left, str(left))
+    env3 = pathlib.Path(t3) / ".env"
+    env3.write_text("MAIL_AUTH=log\n")
+    env3.chmod(0o600)
+    calls, real_fsync, real_replace = [], os.fsync, os.replace
+    os.fsync = lambda fd: (calls.append(("fsync", os.fstat(fd).st_size)), real_fsync(fd))[1]   # size: flushed first
+    os.replace = lambda a, b: (calls.append(("replace", 0)), real_replace(a, b))[1]
+    try:
+        WS.write_env(env3, {"MAIL_AUTH": "enforce"})
+    finally:
+        os.fsync, os.replace = real_fsync, real_replace
+    kinds = [c[0] for c in calls]
+    ok("write_env: the new .env is flushed and synced to disk (not empty) before it replaces the old one",
+       "fsync" in kinds and "replace" in kinds and kinds.index("fsync") < kinds.index("replace")
+       and calls[kinds.index("fsync")][1] > 0 and "MAIL_AUTH=enforce" in env3.read_text(), str(calls))
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

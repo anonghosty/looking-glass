@@ -508,5 +508,5 @@ import shutil  # noqa: E402
 shutil.rmtree(tmp, ignore_errors=True)
 shutil.rmtree(ub, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else "")
-      + ("" if pdfium is not None else " (PDF text not checked: no pypdfium2)"))
+      + ("" if pdfium is not None else " (the PDF-text part is the maintainer's: no pypdfium2 here, see above)"))
 sys.exit(1 if fails else 0)

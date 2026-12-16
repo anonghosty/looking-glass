@@ -61,6 +61,16 @@ def _env_int(name, default, lo):
         return default
 
 
+def seal_retention_days():
+    """AUDIT_RETENTION_DAYS as audit_chain.py reads it: 0 or below, or not a number, is not set (400). 0 removed every
+    seal at the next prune."""
+    try:
+        days = int(float(os.environ.get("AUDIT_RETENTION_DAYS", "") or 400))
+    except (ValueError, OverflowError):              # "inf" too
+        return 400
+    return days if days >= 1 else 400
+
+
 SEAL_ITEMS_MAX = 50000          # lines + addresses kept per copy or file (the whole is always sealed)
 # a copy: at most TEXT_MAX characters are recorded (more: refused, "download it instead"); its first COPY_SEAL_CHARS
 # characters are fingerprinted line by line and address by address (COPY_ITEMS_MAX at most), the rest as one
@@ -529,7 +539,7 @@ def install(app, ctx):
 
     def prune_now():
         try:
-            sealer.prune(int(float(os.environ.get("AUDIT_RETENTION_DAYS", "400") or 400)))
+            sealer.prune(seal_retention_days())
         except (OSError, ValueError):
             pass
 

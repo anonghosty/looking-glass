@@ -20,18 +20,11 @@ else:
         print(f"SKIPPED: needs the running Looking Glass service at {BASE}, which did not answer ({_exc.__class__.__name__})")
         _sys.exit(77)
 import mongo_derive  # noqa: E402  the one rule's row key (counting_keys.row_key)
-import os, sys  # noqa: E401
 # These totals are for the whole country. With a constituency set in Settings the platform shows only that part, which
 # tests/verify_constituency.py checks against MongoDB: skip (exit 77) instead of reporting a false difference.
-try:
-    import json as _json
-    _st = _json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "settings.json")))
-    if _st.get("networks") or _st.get("cidrs"):
-        print(f"SKIPPED: a constituency is set in Settings ({len(_st.get('networks') or [])} AS numbers, "
-              f"{len(_st.get('cidrs') or [])} address ranges); the constituency check compares it with MongoDB.")
-        sys.exit(77)
-except (OSError, ValueError):
-    pass
+# Set in Settings or in .env (CONSTITUENT_ASNS / CONSTITUENT_CIDRS): the service's own decision (tests/_constituency.py).
+import _constituency  # noqa: E402
+_constituency.skip_if_set()
 
 import json
 import os

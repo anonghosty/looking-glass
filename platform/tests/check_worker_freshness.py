@@ -187,12 +187,23 @@ with tempfile.TemporaryDirectory() as t:
 
 # the same next run as systemd computes, on this machine (measured on the test machine 2026-12-09: systemd-analyze gave
 # "Next elapse: Thu 2026-12-10 06:00:00 UTC" at 16:08Z)
-r = subprocess.run(["systemd-analyze", "calendar", "--iterations=1", "*-*-* 06:00:00 UTC"], capture_output=True,
-                   text=True, timeout=30, env={"TZ": "UTC", "LC_ALL": "C", "PATH": os.environ.get("PATH", "")})
-m = re.search(r"Next elapse:\s+\w+ (\d{4}-\d\d-\d\d \d\d:\d\d):\d\d UTC", r.stdout)
-now_ = time.time()
-ok("next_daily(06:00) = systemd-analyze calendar's next elapse on this machine",
-   m is not None and WF.next_daily(21600, now_) == utc(m.group(1)), (r.returncode, r.stdout[-200:], r.stderr[-200:]))
+# guarded: a machine without systemd-analyze, or one that hangs, gives this row's NOT RUN or failure, never a traceback
+# that ends the check before the rows below
+not_run = []
+try:
+    r = subprocess.run(["systemd-analyze", "calendar", "--iterations=1", "*-*-* 06:00:00 UTC"], capture_output=True,
+                       text=True, timeout=30, env={"TZ": "UTC", "LC_ALL": "C", "PATH": os.environ.get("PATH", "")})
+except FileNotFoundError:
+    r = None
+    not_run.append("next_daily(06:00) against systemd-analyze (not on this machine)")
+    print(f"  NOT RUN {not_run[-1]}")
+except subprocess.TimeoutExpired as e:
+    r = subprocess.CompletedProcess(e.cmd, -1, "", "timed out after 30 s")
+if r is not None:
+    m = re.search(r"Next elapse:\s+\w+ (\d{4}-\d\d-\d\d \d\d:\d\d):\d\d UTC", r.stdout)
+    now_ = time.time()
+    ok("next_daily(06:00) = systemd-analyze calendar's next elapse on this machine",
+       m is not None and WF.next_daily(21600, now_) == utc(m.group(1)), (r.returncode, r.stdout[-200:], r.stderr[-200:]))
 
 # (b) a shipped worker that is not installed (the lead, 2026-12-09, P2 condition (b)): an administrators' note with
 # the one command; never for the web service or the connectors worker; quiet where the template is not shipped or the
@@ -234,4 +245,7 @@ src = open(os.path.join(os.path.dirname(HERE), "system_alerts.py"), encoding="ut
 ok("system_alerts.py rings worker_freshness.bell()", "self._workers_fresh(now)" in src and "worker_freshness.bell(" in src)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if not fails and not_run:                       # the row not run is counted (77), never a silent pass
+    print(f"SKIPPED: {'; '.join(not_run)}")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

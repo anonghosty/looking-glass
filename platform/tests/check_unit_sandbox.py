@@ -60,8 +60,14 @@ try:
     with open(os.path.join(bindir, "sudo"), "w") as fh:
         fh.write("#!/bin/sh\nexit 1\n")
     os.chmod(os.path.join(bindir, "sudo"), 0o755)
+    # empty stand-in unit folders: the script's name check (service_unit.py name-check) then never reads this
+    # computer's own units (an installation's looking-glass.service of another folder refuses the copy, rightly)
+    for d in ("systemd", "vendor"):
+        os.makedirs(os.path.join(W, d))
     r = subprocess.run(["bash", os.path.join(proj, "deploy", "update_helper.sh"), "install"], capture_output=True, text=True,
-                       timeout=60, env=dict(os.environ, PATH=bindir + ":" + os.environ.get("PATH", "")))
+                       timeout=60, env=dict(os.environ, PATH=bindir + ":" + os.environ.get("PATH", ""),
+                                            LG_SYSTEMD_DIR=os.path.join(W, "systemd"),
+                                            LG_SYSTEMD_VENDOR_DIRS=os.path.join(W, "vendor")))
     unit = os.path.join(proj, "deploy", "looking-glass-update.service")
     text = open(unit).read() if os.path.isfile(unit) else ""
     ok("the update unit is written", bool(text), r.stdout + r.stderr)

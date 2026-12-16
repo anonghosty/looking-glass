@@ -10,15 +10,17 @@
 # reloads the service for you. Browsers warn about a self-signed certificate until each screen trusts it: install
 # data/tls/cert.pem as trusted there after checking its SHA-256 fingerprint (docs/INSTALLATION.md A8), or use a
 # certificate from your organisation's CA (same file names).
-# Exit 0: done. 1: no certificate made (nothing changed). 3: made and in use, but Caddy in front (internal) could not be
-# given it (visitors get an error, 502, until sudo deploy/caddy_front.sh sync).
+# Exit 0: done. 1: no certificate made (nothing changed). 2: refused as root (nothing changed). 3: made and in use, but
+# Caddy in front (internal) could not be given it (visitors get an error, 502, until sudo deploy/caddy_front.sh sync).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 me="$(id -un)"
 owner="$(stat -c '%U' .)"
 
+# never as root: data/ is the service's to write, and root following a link planted there would reach any file
 if [ "$(id -u)" = "0" ]; then
-  echo "No need for sudo: run it as $owner (the service's user):  ./deploy/make_tls_cert.sh"
+  echo "Refused as root (nothing changed): run it as $owner, the service's user:  sudo -u $owner ./deploy/make_tls_cert.sh" >&2
+  exit 2
 fi
 if [ -e data/tls ] && [ ! -w data/tls ]; then
   echo "data/tls belongs to $(stat -c '%U' data/tls), so $me cannot write it. Fix it once with:"
@@ -62,7 +64,6 @@ if [ -f data/tls/cert.pem ]; then
   echo "Previous certificate kept in $keep"
 fi
 mv -f data/tls/new-key.pem data/tls/key.pem; mv -f data/tls/new-cert.pem data/tls/cert.pem
-if [ "$(id -u)" = "0" ]; then chown -R "$owner:$owner" data/tls; fi
 
 echo "Certificate for: ${san//,/, }"
 openssl x509 -in data/tls/cert.pem -noout -enddate -fingerprint -sha256 | sed 's/^/  /'
@@ -82,7 +83,7 @@ if head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass'
   port="$(sed -n 's#^https://:\([0-9]*\) {#\1#p' /etc/caddy/Caddyfile)"
   synced=0; why=""
   if [ ! -f deploy/caddy_front.sh ]; then why="deploy/caddy_front.sh is not in this folder"
-  elif [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null || [ -t 0 ]; then
+  elif sudo -n true 2>/dev/null || [ -t 0 ]; then
     echo "Caddy is in front: giving it the new certificate (sudo deploy/caddy_front.sh sync; sudo may ask for your password)"
     if sudo bash deploy/caddy_front.sh sync --project "$(pwd)"; then synced=1; else why="the sync failed (see above)"; fi
   else why="sudo needs a password and there is no terminal to ask in"; fi

@@ -463,6 +463,109 @@ try:
     many = {str(64510 - i): 1 for i in range(10)}
     st = asn_lookup.identify(os.path.join(ddir, "many.json"), many)
     ok("ten look-ups: saved as it goes", st["done"] == 10 and len(asn_lookup.load(os.path.join(ddir, "many.json"))["asns"]) == 10)
+    # B04-4: a page's look-up (no progress, no stop: a request thread) with RIPEstat answering 503 every time: its waits
+    # end within its time (was: 5 + 10 + 15 s per network, minutes for ten). The faked sleep moves a faked clock.
+    budget = getattr(asn_lookup, "PAGE_LOOKUP_SECONDS", 30)
+    ANSWERS["https://stat.ripe.net/"] = 503
+    SLEPT.clear()
+    real_mono = time.monotonic
+    t0 = real_mono()
+    time.monotonic = lambda: t0 + sum(SLEPT)
+    try:
+        st = asn_lookup.identify(os.path.join(ddir, "page.json"), {str(64600 + i): 1 for i in range(10)})
+    finally:
+        time.monotonic = real_mono
+        ANSWERS["https://stat.ripe.net/"] = ripe
+    ok("a page's look-up ends within its time: the waits add up to at most PAGE_LOOKUP_SECONDS (B04-4)",
+       sum(SLEPT) <= budget + 2 and st["state"] in ("done", "stopped"), f"{sum(SLEPT)} s of waits; {st.get('message')}")
+    # B04-5: the registry lock also holds a lock file that another process (manage/asn_registry.py) takes too
+    import subprocess  # noqa: E402
+    lock_file = os.path.join(TMP, "asns.json.lock")
+    saved_lock_path = getattr(asn_lookup.FILE_LOCK, "path", None)
+    if saved_lock_path is not None:
+        asn_lookup.FILE_LOCK.path = lock_file
+    holder = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_WRONLY | "
+                               "os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)",
+                               lock_file], stdout=subprocess.PIPE, text=True)
+    try:
+        held = holder.stdout.readline().strip() == "held"
+        t1 = time.perf_counter()
+        with asn_lookup.FILE_LOCK:
+            waited = time.perf_counter() - t1
+    finally:
+        holder.wait(10)
+        holder.stdout.close()
+        if saved_lock_path is not None:
+            asn_lookup.FILE_LOCK.path = saved_lock_path
+    ok("the registry lock waits for another process holding the registry's lock file (B04-5)", held and waited >= 1.0,
+       f"waited {waited:.2f} s")
+    import ast  # noqa: E402
+    reg_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "manage", "asn_registry.py"),
+                   encoding="utf-8").read()
+    locked_calls = {c.func.attr for w in ast.walk(ast.parse(reg_src)) if isinstance(w, ast.With)
+                    and any("FILE_LOCK" in ast.unparse(i.context_expr) for i in w.items)
+                    for c in ast.walk(w) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
+    ok("manage/asn_registry.py --reset-aliases reads and writes the registry under the same lock", {"load", "save"} <= locked_calls,
+       sorted(locked_calls))
+    # acquire(timeout) and acquire(blocking=False) give up while another process holds the lock file, leaving nothing held
+    if saved_lock_path is not None:
+        asn_lookup.FILE_LOCK.path = lock_file
+    holder = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_WRONLY | "
+                               "os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); time.sleep(2)",
+                               lock_file], stdout=subprocess.PIPE, text=True)
+    free = []
+    try:
+        held = holder.stdout.readline().strip() == "held"
+        t1 = time.perf_counter()
+        got = asn_lookup.FILE_LOCK.acquire(timeout=0.4)
+        took = time.perf_counter() - t1
+        if got:
+            asn_lookup.FILE_LOCK.release()
+        nb = asn_lookup.FILE_LOCK.acquire(blocking=False)
+        if nb:
+            asn_lookup.FILE_LOCK.release()
+        holder.wait(10)
+
+        def other_thread():
+            free.append(asn_lookup.FILE_LOCK.acquire(timeout=2))
+            if free[-1]:
+                asn_lookup.FILE_LOCK.release()
+        th = threading.Thread(target=other_thread)
+        th.start()
+        th.join(5)
+    finally:
+        holder.wait(10)
+        holder.stdout.close()
+        if saved_lock_path is not None:
+            asn_lookup.FILE_LOCK.path = saved_lock_path
+    ok("the registry lock's timeout holds for the lock file too: no lock after 0.4 s or without blocking, nothing left held",
+       held and got is False and nb is False and took < 1.5 and free == [True], (got, nb, round(took, 2), free))
+    # a lock file that cannot be opened (made by another user): the thread lock alone, one warning, no error
+    import logging  # noqa: E402
+    warned = []
+
+    class _Catch(logging.Handler):
+        def emit(self, rec):
+            warned.append(rec.getMessage())
+    catch = _Catch()
+    logging.getLogger("asn_lookup").addHandler(catch)
+    bad_lock = os.path.join(TMP, "lock-is-a-folder")
+    os.makedirs(bad_lock)
+    if saved_lock_path is not None:
+        asn_lookup.FILE_LOCK.path = bad_lock
+    try:
+        used = 0
+        for _ in range(2):
+            with asn_lookup.FILE_LOCK:
+                used += 1
+    except OSError as e:
+        used = repr(e)
+    finally:
+        logging.getLogger("asn_lookup").removeHandler(catch)
+        if saved_lock_path is not None:
+            asn_lookup.FILE_LOCK.path = saved_lock_path
+    ok("an unusable registry lock file: the thread lock alone, warned once, never an error",
+       used == 2 and len([w for w in warned if bad_lock in w]) == 1, (used, warned))
     ok("an unreadable registry reads as empty", asn_lookup.load(os.path.join(ddir, "nothing.json")) == {"asns": {}})
     job = asn_lookup.IdentifyJob(os.path.join(ddir, "job.json"))
     gate = threading.Event()

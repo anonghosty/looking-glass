@@ -24,6 +24,7 @@ RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up admin
 ADMIN = f"{RUN}-admin"
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -129,7 +130,8 @@ if maps_:
         ok("…Ghana with its records of 26 November (Greater Accra to Upper East): the whole country, every region in it",
            len(nca_) == 9 and not z_ and _inside(b_, g_, nca_), (len(nca_), z_, b_))
 else:
-    print("  (no country maps here: the real-map checks skipped)")
+    print("  (no country maps here, static/data/adm1: the real-map checks not run here)")
+    NOT_HERE.append("the real-map checks (no country maps in static/data/adm1)")
 # the pages' twin (static/js/regions.js focusBox, the held copy when there is one) gives the SAME frame: run under node
 import glob as _glob, json as _json, shutil as _sh, subprocess as _sp  # noqa: E402
 _node = os.environ.get("LG_NODE") or _sh.which("node") or next(iter(sorted(_glob.glob(os.path.expanduser("~/lg-node/*/bin/node")))), None)
@@ -150,8 +152,10 @@ if _node and os.path.isfile(_js):
            f"js {js_} py {py_}")
     except ValueError:
         ok("the map pages' focusBox runs under node", False, (r_.stdout + r_.stderr)[:300])
+elif os.environ.get("LG_SUITE") == "all":     # the Node part is the maintainer's (rule 2): a failure there
+    ok("node is here to run the map pages' focusBox (LG_NODE)", False, _js)
 else:
-    print("  (node not found: the map pages' focusBox not compared with focus_bbox here; CI compares them)")
+    print("  (node not found: the map pages' focusBox is compared with focus_bbox by LG_SUITE=all, the maintainer's part)")
 box, z = RM.focus_bbox(SC, {"MAHE N": 300, "OUTER": 300})
 ok("records far apart: the whole country", not z and box == SC["bbox"])
 ok("no records: the whole country", RM.focus_bbox(SC, {}) == (SC["bbox"], False))
@@ -246,4 +250,7 @@ with tempfile.TemporaryDirectory() as d:
     ok("a damaged file reads as no choices, never an error", ctx["region_matches"].of("GH") == {})
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

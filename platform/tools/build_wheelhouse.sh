@@ -36,7 +36,10 @@ for part in platform:"$PF" database:"$DB" docs:"$DOCS"; do
   for py in 3.12 3.13 3.14; do for m in x86_64 aarch64; do
     tags=(--only-binary=:all: --python-version "$py" --implementation cp
           --platform "manylinux_2_28_$m" --platform "manylinux2014_$m" --platform "manylinux_2_17_$m")
-    if ! "${PIP[@]}" download -q --no-cache-dir --require-hashes --no-deps -r "$lock" -d "$d" "${tags[@]}" > "$T/log" 2>&1; then
+    echo "$name: downloading for Python $py on $m"
+    # every file shown as it comes (and kept in the log); a dead connection is dropped after 30 s and retried
+    if ! ( set -o pipefail; "${PIP[@]}" download --timeout 30 --retries 5 --no-cache-dir --require-hashes --no-deps -r "$lock" -d "$d" "${tags[@]}" 2>&1 \
+           | tee "$T/log" | { grep --line-buffered -E "Downloading|File was already|Saved|ERROR" | sed -u "s/^/    /" || true; } ); then
       # which libraries have no file for this computer (one by one)
       missing=$(python3 - "$PF/deploy" "$lock" <<'EOF'
 import sys
@@ -47,7 +50,7 @@ EOF
 )
       none=""
       for req in $missing; do
-        "${PIP[@]}" download -q --no-cache-dir --no-deps "$req" -d "$T/one" "${tags[@]}" > /dev/null 2>&1 || none="$none $req"
+        "${PIP[@]}" download -q --timeout 30 --retries 2 --no-cache-dir --no-deps "$req" -d "$T/one" "${tags[@]}" > /dev/null 2>&1 || none="$none $req"
       done
       echo "$name: NO WHEEL for Python $py on $m:${none:- (see below)}"; [ -n "$none" ] || tail -3 "$T/log" | sed 's/^/    /'
       problems=1; continue

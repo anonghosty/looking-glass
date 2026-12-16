@@ -105,6 +105,29 @@ def read_env(path):
         return {}
 
 
+def env_text():
+    """.env as text (closed again at once)."""
+    with open(ENV_PATH, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def set_env_values(text, values):
+    """text with every KEY line set to its value, KEY found as the readers find it (parse_env, the pipeline's
+    load_env_file, deploy.sh env_get: spaces before the key and around "="; Ponytail B01-1, 2026-12-15: was "^KEY=" only,
+    so a "KEY = admin" line stayed and, read first, kept the administrator). A key not there is added at the end.
+    Exits, .env unchanged, unless the readers would then read exactly these values."""
+    for k, v in values.items():
+        rx = rf"^[^\S\n]*{re.escape(k)}[^\S\n]*=.*$"
+        if re.search(rx, text, flags=re.M):
+            text = re.sub(rx, lambda _m, k=k, v=v: f"{k}={v}", text, flags=re.M)
+        else:
+            text += f"\n{k}={v}\n"
+    got = parse_env(text)
+    if any(got.get(k) != v for k, v in values.items()):
+        sys.exit("PROBLEM: .env would not read back the pipeline account. .env was not changed.")
+    return text
+
+
 def privileges(db):
     return [{"resource": {"db": db, "collection": ""}, "actions": ROLE_ACTIONS}]
 
@@ -238,6 +261,10 @@ def main():
         sys.exit("No administrator account in .env. For a MongoDB run by someone else, use --print.")
     admin = client(e, e["MONGO_USER"], e["MONGO_PASSWORD"], e.get("MONGO_AUTH_SOURCE") or "admin")
     pw = secrets.token_urlsafe(24)
+    values = {"MONGO_USER": NEW_USER, "MONGO_PASSWORD": pw, "MONGO_AUTH_SOURCE": "admin"}
+    # .env must read the new account back before MongoDB is changed: a stop here resets no password (set_env_values
+    # exits, nothing changed); done again just before .env is written, on the file as it is then
+    set_env_values(env_text(), values)
     try:
         ensure_role(admin, db)
     except OperationFailure as ex:
@@ -261,13 +288,8 @@ def main():
         sys.exit(f"PROBLEM: {why}. .env was not changed.")
     print(rights_line(db, cluster))
 
+    text = set_env_values(env_text(), values)   # read back first: no copy kept on a stop
     keep_admin_copy()
-    text = open(ENV_PATH, encoding="utf-8").read()
-    for k, v in (("MONGO_USER", NEW_USER), ("MONGO_PASSWORD", pw), ("MONGO_AUTH_SOURCE", "admin")):
-        if re.search(rf"^{k}=.*$", text, flags=re.M):
-            text = re.sub(rf"^{k}=.*$", lambda _m, k=k, v=v: f"{k}={v}", text, flags=re.M)
-        else:
-            text += f"\n{k}={v}\n"
     with open(ENV_PATH, "w", encoding="utf-8") as f:
         f.write(text)
     os.chmod(ENV_PATH, 0o600)

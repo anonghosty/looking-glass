@@ -24,6 +24,13 @@ BY_DESIGN = {
     "transform.shadowserver.org": "Shadowserver report API",
 }
 
+# known, allowed and listed, never failing (2026-12-16): one named exception each, written down by sitecustomize.py
+# under its own kind; the guard allows only the caller named here
+KNOWN = {
+    "known-own-reverse": "the reverse look-up of this computer's own name by security._own_names (security.py, "
+                         "socket.getfqdn(); in v2026.12.11 already, on the tracking list)",
+}
+
 
 def host_of(dest):
     d = str(dest)
@@ -35,6 +42,15 @@ def main(path):
         rows = [json.loads(x) for x in open(path, encoding="utf-8") if x.strip()]
     except OSError:
         rows = []
+    known = collections.defaultdict(lambda: {"n": 0, "checks": set()})
+    for r in rows:
+        if r.get("kind") in KNOWN:
+            k = (r["kind"], host_of(r.get("dest", "")).lower())
+            known[k]["n"] += 1
+            known[k]["checks"].add(r.get("check", "?"))
+    rows = [r for r in rows if r.get("kind") not in KNOWN]
+    for (kind, h), v in sorted(known.items()):
+        print(f"  known, allowed: {h} x{v['n']} ({KNOWN[kind]}) from {', '.join(sorted(v['checks'])[:6])}")
     seen = collections.defaultdict(lambda: {"n": 0, "checks": set()})
     for r in rows:
         h = host_of(r.get("dest", "")).lower()

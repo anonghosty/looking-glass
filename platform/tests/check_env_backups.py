@@ -155,6 +155,16 @@ try:
                 if rx.search(line) and not s.startswith("#"):
                     bad.append(f"{f}:{i}: {s[:120]}")
     ok("every .env.before- path in the code and the installer is under env_backups/", not bad, bad)
+    # deploy/create_readonly_db_user.py puts the new account into .env: written whole to a file beside it, synced, then
+    # one rename (B06-8: open(.env, "w") left half a .env when the write failed part-way)
+    ro_src = open(os.path.join(PLAT, "deploy", "create_readonly_db_user.py"), encoding="utf-8").read()
+    ro_tail = ro_src[ro_src.index("COPY = env_backups.keep_copy"):]
+    ok("create_readonly_db_user.py: .env replaced in one rename after a synced temporary file, never opened for writing in place",
+       not re.search(r"open\(\s*ENV_PATH\s*,\s*[\"'][wa]", ro_tail) and "os.replace(tmp, ENV_PATH)" in ro_tail
+       and ro_tail.index("os.fsync(") < ro_tail.index("os.replace(tmp, ENV_PATH)") and "O_EXCL" in ro_tail)
+    ok("create_readonly_db_user.py: run as root, the new .env keeps the old one's owner (fchown before the rename)",
+       re.search(r"if os\.geteuid\(\) == 0:[^\n]*\n\s*os\.fchown\(fd, owner\.st_uid, owner\.st_gid\)", ro_tail) is not None
+       and "owner = os.stat(ENV_PATH)" in ro_tail and ro_tail.index("os.fchown(") < ro_tail.index("os.replace(tmp, ENV_PATH)"))
 finally:
     shutil.rmtree(root, ignore_errors=True)
 

@@ -31,13 +31,16 @@ for url in ("file:///etc", "http://example.org/api2/"):
     ans, err = pipeline_settings._api("test/ping", "key-not-used", "secret-not-used", url=url)
     ok(f"refused: {url.split(':')[0]}:, and the key never leaves", ans is None and "https" in err, err)
 
+NOT_HERE = []                  # parts that cannot run here: the run then exits 77, never a pass
 print("Redirects (a local https server, throwaway certificate)")
-import http.server, ssl, subprocess, tempfile, threading, urllib.request  # noqa: E402,E401
+import http.server, shutil, ssl, subprocess, tempfile, threading, urllib.request  # noqa: E402,E401
 import https_only  # noqa: E402
 with tempfile.TemporaryDirectory() as d:
-    made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{d}/k.pem", "-out",
-                           f"{d}/c.pem", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-                          capture_output=True).returncode == 0
+    mk = shutil.which("openssl") and subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{d}/k.pem", "-out",
+                         f"{d}/c.pem", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                        capture_output=True)
+    made = bool(mk) and mk.returncode == 0
+    said = ((mk.stderr or b"").decode("utf-8", "replace").strip().splitlines() or ["(nothing)"])[-1][:200] if mk else ""
     if made:
         class _H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -69,8 +72,13 @@ with tempfile.TemporaryDirectory() as d:
         finally:
             https_only._OPENER = real
             srv.shutdown()
-    else:
-        print("  (openssl not available: redirect checks not run)")
+    else:                      # said once, at the end, with exit 77 (review 2026-12-15, B22-2)
+        NOT_HERE.append("the 3 redirect checks (openssl " + (f"could not make the throwaway certificate, exit "
+                                                             f"{mk.returncode}; openssl said: {said})"
+                                                             if mk else "is not installed)"))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:     # an honest skip, counted by the suite, never a pass
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

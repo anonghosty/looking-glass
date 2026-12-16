@@ -4,7 +4,9 @@
 """Where the reports database may be (db_connect.py, 2026-11-14): this computer or an internal network address only,
 never a public one; TLS for another computer (refused without it, unless MONGO_ALLOW_PLAINTEXT=1); certificate files
 that exist. The same file ships in the database pipeline. Run: .venv/bin/python tests/check_db_connect.py"""
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from unittest import mock
@@ -13,6 +15,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import db_connect as D  # noqa: E402
 
 checks, fails = 0, []
+_TMPS = []
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit)
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
 
 
 def ok(label, cond, info=""):
@@ -59,26 +83,44 @@ with mock.patch("socket.getaddrinfo", side_effect=OSError("no such host")):
     ok("a name that does not resolve: refused", k is None and "does not resolve" in e, e or "")
 
 print("Certificates")
-tmp = tempfile.mkdtemp(); ca = os.path.join(tmp, "ca.pem"); open(ca, "w").write("x")
-k, e = kw(MONGO_HOST="10.1.2.3", MONGO_TLS="1", MONGO_TLS_CA_FILE=ca)
-ok("a CA file that exists is used", k is not None and k.get("tlsCAFile") == ca)
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-db-connect-")); ca = os.path.join(tmp, "ca.pem"); open(ca, "w").write("x")
+k_ca, e = kw(MONGO_HOST="10.1.2.3", MONGO_TLS="1", MONGO_TLS_CA_FILE=ca)
+ok("a CA file that exists is used", k_ca is not None and k_ca.get("tlsCAFile") == ca)
 k, e = kw(MONGO_HOST="10.1.2.3", MONGO_TLS="1", MONGO_TLS_CA_FILE=os.path.join(tmp, "missing.pem"))
 ok("a CA file that does not exist: refused", k is None and "does not exist" in e)
-ok("no switch turns certificate checking off", not any("Invalid" in x or "insecure" in x.lower() for x in (k or {})))
+# the settings of a connection that IS made (with TLS and a CA file), not of the refused one above (None: nothing to read)
+ok("no switch turns certificate checking off", k_ca is not None and not any("Invalid" in x or "insecure" in x.lower() for x in k_ca),
+   str(k_ca))
 src = open(D.__file__, encoding="utf-8").read()
 ok("…tlsInsecure / tlsAllowInvalid* never appear", "tlsInsecure" not in src and "tlsAllowInvalid" not in src)
 
 print("Both programs use it")
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ok("the platform connects through it", "db_connect.kwargs" in open(os.path.join(here, "app.py"), encoding="utf-8").read())
-# the pipeline that ships with this platform: LG_DB_DIR / LG_PIPELINE_DIR when the suite names it (the release run's held
-# pipeline), else the release layout's ../database, else ../shadowserver
-db = next((d for d in (os.environ.get("LG_DB_DIR", ""), os.environ.get("LG_PIPELINE_DIR", ""), "../database", "../shadowserver")
-           if d and os.path.isfile(os.path.join(here, d, "db_connect.py"))), None)
-if db:
-    same = open(os.path.join(here, db, "db_connect.py"), encoding="utf-8").read() == src
-    ok("the pipeline ships the same db_connect.py", same)
-    ok("…and connects through it", "db_connect.kwargs" in open(os.path.join(here, db, "shadowserver_pipeline.py"), encoding="utf-8").read())
+# the pipeline that ships with this platform. LG_DB_DIR (a whole pipeline folder) is the one tested, never passed over.
+# LG_PIPELINE_DIR is a held copy of the pipeline's changed files only (as tests/check_fix_b15.py reads it): each file
+# comes from the first of LG_PIPELINE_DIR, ../database, ../shadowserver that has it. Nothing found is a failure.
+if os.environ.get("LG_DB_DIR"):
+    places = [os.environ["LG_DB_DIR"]]
+else:
+    places = [p for p in (os.environ.get("LG_PIPELINE_DIR", ""), "../database", "../shadowserver") if p]
+
+
+def first_with(name):
+    return next((os.path.join(here, p, name) for p in places if os.path.isfile(os.path.join(here, p, name))), None)
+
+
+dbc, pipe = first_with("db_connect.py"), first_with("shadowserver_pipeline.py")
+ok("the pipeline that ships with this platform is found (LG_DB_DIR, LG_PIPELINE_DIR, ../database or ../shadowserver)",
+   dbc is not None, dbc or places)
+if dbc:
+    with open(dbc, encoding="utf-8") as fh:
+        same = fh.read() == src
+    ok("the pipeline ships the same db_connect.py", same, dbc)
+    ok("…its shadowserver_pipeline.py is found", pipe is not None, places)
+    if pipe:
+        with open(pipe, encoding="utf-8") as fh:
+            ok("…and connects through it", "db_connect.kwargs" in fh.read(), pipe)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

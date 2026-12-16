@@ -187,12 +187,21 @@ class Welcomed:
             if user in d:
                 return False
             d[user] = round(time.time(), 3)
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
             tmp = f"{self.path}.{os.getpid()}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(d, fh)
-            os.replace(tmp, self.path)
+            try:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(d, fh)
+                os.replace(tmp, self.path)
+            except OSError:
+                # data/ full or not writable: the Overview still opens, with the usual greeting (it cannot be
+                # remembered, so it is not called the first time); no half-written file is left
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                return False
             return True
 
 

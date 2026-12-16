@@ -77,7 +77,8 @@ jobs:
           # check_planted_route_walk and check_definition_text_roles are not in this job: the platform needs the throwaway's
           # admin login for them, which this step does not load; they run with a database in tests/run_all_checks.sh, the
           # release run (the maintainer, 2 Dec; next update: load the login here and put them back)
-          for t in test_new_collections test_new_service_collections check_quarterly check_quarterly_purge_e2e; do
+          # check_throwaway_probe: its part 2 needs LG_THROWAWAY_MONGO, set only in this job (above)
+          for t in test_new_collections test_new_service_collections check_quarterly check_quarterly_purge_e2e check_throwaway_probe; do
             echo "::group::$t"
             # here the database is there: a skip (exit 77) is a failure
             if ! python tests/$t.py; then echo "$t did not pass"; exit 1; fi
@@ -192,9 +193,16 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r platform/requirements.lock -r database/requirements.lock
           # the PDF page check renders every page (tests/pdf_pages_check.py); only the checks need it, not the platform
           python -m pip install --require-hashes --only-binary=:all: -r .github/ci-tools/test-extras.lock
+      # the product's own line against compiled Python beside the code, as deploy/safe_libraries.py install() writes it
+      # into every environment (write_no_pycache): python -I ignores PYTHONPYCACHEPREFIX, so without it a forged
+      # compiled file beside a module is read (tests/check_isolated_python.py fails here). -B: this step writes none.
+      - name: No compiled Python beside the code (lg_no_pycache.pth, as an installation has)
+        run: python -I -B -c "import sys; sys.path.insert(0, 'platform/deploy'); import safe_libraries as S; w = S.write_no_pycache(sys.prefix); print('written:', w); sys.exit(0 if w else 1)"
       # every check that needs no database and no running service (review 2026-11-13: about 20 of them were left out,
       # the CSRF, sign-in, MFA, settings, masking and Workers checks among them). The others skip by themselves without
       # MongoDB or the service (exit 77): they run on a test system, in platform/tests/run_all_checks.sh.
+      # check_masked_event_fields is not here either: its timing rows (4 ms / 1.5 ms per event) failed on a
+      # loaded runner (5.05 ms, 2026-12-11); it runs in run_all_checks.sh like check_derived_ranges.
       # check_derived_ranges is not here: it has a timing limit (4 ms per event) that a shared runner cannot promise; it
       # runs in run_all_checks.sh, on the release run's test machine, where timing rows run alone (2 Dec).
       # the runner as a server is: GitHub's image lets every account write folders under /usr/share and the Python
@@ -215,7 +223,7 @@ jobs:
                    check_auth_offline check_login_throttle check_single_worker check_audit_write_failure check_feed_alerts check_feed_signed check_feed_pin check_feed_pin_code check_derived_ranges_routes check_csv_stamp check_review_fixes check_csp_sources check_proxy_chain check_https_only check_password_policy check_csrf_routes check_settings_access \
                    check_first_admin_proxy check_retest_reset check_workflow_fixes check_calc_offline \
                    check_audit_portal check_device_note check_cve_titles check_ci_pins check_sbom check_audit_checkpoint check_auditor_portal check_pipeline_settings check_pipeline_link_env check_sender_quarantine check_reports_not_loaded check_scope_reload check_libraries check_requirements_complete check_suite_split \
-                   check_cve_backoff check_uninstall check_timezones check_world_maps check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_special_reports check_report_map \
+                   check_cve_backoff check_timezones check_world_maps check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_report_map \
                    check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
                    check_beacon_decode check_beacon_findings check_beacon_unknown check_spike_notice check_glossary_sync check_ai_framework check_masked_ids \
                    check_index_refresh check_beacon_keep check_day_skip check_config_page check_findings_live check_pdf_rows check_pdf_refs pdf_pages_check check_per_key_cache check_recent_days \
@@ -235,8 +243,10 @@ jobs:
           # the module part only: the filter and who sees it need the platform (run_all_checks.sh on the server)
           echo "::group::check_beacon_stats"; LG_UNIT_ONLY=1 python tests/check_beacon_stats.py; echo "::endgroup::"
           # the prod update's new and changed checks (1 Dec): exit 77 (needs MongoDB, root or a running service) is not a
-          # failure here; those run on the server (platform/tests/run_all_checks.sh, LG_NO_SKIP=1)
-          for t in check_account_alerts check_account_setup check_api_path_ids check_audit_event_labels \
+          # failure here; those run on the server (platform/tests/run_all_checks.sh, LG_NO_SKIP=1). check_special_reports
+          # and check_uninstall: their real-database part needs mongod, which this runner does not
+          # have (the only MongoDB here is the database job's container): exit 77 here, run in full on the server
+          for t in check_special_reports check_uninstall check_account_alerts check_account_setup check_api_path_ids check_audit_event_labels \
                    check_audit_key_place check_audit_names_masked check_audit_queue check_audit_queue_display \
                    check_backup_key_place check_backup_status check_banner_min_hosts check_bare_numbers \
                    check_beacon_budget check_beacon_page_budget check_bell_contrast check_bounded_books check_c2_host_demo check_caddy_data_reads \
@@ -244,13 +254,13 @@ jobs:
                    check_combo_code_held check_combo_demo_results check_compiled_module_named check_compiled_one_entry check_compiled_python \
                    check_connector_key_address check_connector_key_field check_copy_plain_text check_copy_record_bounds \
                    check_csv_list_separators check_data_guard_bell check_dbsc_address_rule check_dbsc_every_route check_definition_names \
-                   check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read \
+                   check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read check_feed_received_only \
                    check_fetch_same_host check_field_classes \
                    check_free_text_call_sites check_free_text_paths check_free_text_roles check_held_release_dialog check_hostmask_path_exts check_hostmask_timing \
                    check_installer_last_step check_installer_memory check_ip_find_spellings check_isolated_python check_js_link_schemes \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
                    check_lookup_job_masking check_lookup_jobs_cap check_loosening_switches check_map_pins_storage \
-                   check_map_tooltip_text check_mask_text_types check_masked_event_fields check_masker_reference_text \
+                   check_map_tooltip_text check_mask_text_types check_masker_reference_text \
                    check_mongo_ca_copy check_mongo_plaintext_env_only check_mongo_tls_mongod check_mongo_tls_rules \
                    check_nested_code check_never_mask check_no_default_db check_no_masking_stubs check_no_real_examples check_number_scope \
                    check_pages_no_store_ready check_path_lists check_path_shape_linear check_peace_recipients check_person_key_damaged \
@@ -262,9 +272,9 @@ jobs:
                    check_sandbox_selfcheck check_served_build check_served_text_masked check_service_address \
                    check_service_unit_as_user check_start_check_locale check_set_aside_readers check_settings_admin_only \
                    check_settings_tab_storage check_signed_in_no_store check_stepup_grant_body check_stepup_order \
-                   check_stepup_switch check_store_unencodable check_throwaway_probe check_timing_rows check_top_backup_key \
+                   check_stepup_switch check_store_unencodable check_timing_rows check_top_backup_key \
                    check_troubleshooting_one_page check_unit_home_allowlist check_unit_pipeline_secrets \
-                   check_unit_sandbox check_units_compared check_unusual_analysts_only check_update_state_files \
+                   check_unit_sandbox check_units_compared check_unusual_analysts_only check_update_state_files check_update_installed check_apt_wait_holder \
                    check_verifier_signature_run check_worker_freshness check_working_copy_checked check_zero_compared; do
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"
             [ $rc = 0 ] || [ $rc = 77 ] || { echo "$t did not pass (exit $rc)"; exit 1; }

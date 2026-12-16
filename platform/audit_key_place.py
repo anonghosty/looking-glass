@@ -69,6 +69,15 @@ def bell(base_dir, now=None):
     now = now or time.time()
     st = state(os.path.join(base_dir, "data"))
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    if st == "data" and held_by_another(os.path.join(base_dir, "data")):
+        # nothing to run: once, not every day (its key carries no day)
+        return [{"key": "audit-key-folder-other-installation", "problem": True,
+                 "title": "The audit signing key stays in data/",
+                 "text": (f"another installation on this host holds the system key folder {SYSTEM_DIR}, so this "
+                          "installation's audit signing key stays in data/audit_signing/. Signed checkpoints go on "
+                          "with it. No install step moves it while that folder belongs to the other installation; if "
+                          "that installation no longer exists, an administrator removes its folder first."),
+                 "at": now, "link": "/settings#monitor", "perms": ("settings",)}]
     if st == "data":
         return [{"key": f"audit-key-in-data:{day}", "problem": True,
                  "title": "The audit signing key is still in data/",
@@ -85,8 +94,9 @@ def bell(base_dir, now=None):
 
 
 def move_step(data_dir, group, python=None):
-    """The sudo step's command, or None when there is nothing to move (no key in data/, or already moved)."""
-    if state(data_dir) != "data":
+    """The sudo step's command, or None when there is nothing to move (no key in data/, or already moved) or nowhere
+    to move it (another installation on this host holds SYSTEM_DIR: the step would refuse and stop install --all)."""
+    if state(data_dir) != "data" or held_by_another(data_dir, group=group):
         return None
     py = python or (sys.executable if os.path.isabs(sys.executable or "") else "/usr/bin/python3")
     # run as root (sudo): python -I with no folder for compiled Python (deploy/stale_files.py isolated())
@@ -103,9 +113,10 @@ def _stale_files():
     return mod
 
 
-def _read_plain(path, owner=None):
-    """A plain file's bytes, never through a link; owner (uid) checked when given. ValueError otherwise."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0))
+def _read_plain_id(path, owner=None, dir_fd=None):
+    """A plain file's bytes and its (st_dev, st_ino), never through a link; owner (uid) checked when given; path taken
+    inside dir_fd when given. ValueError otherwise."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
     try:
         s = os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
@@ -114,9 +125,14 @@ def _read_plain(path, owner=None):
             raise ValueError(f"{path} is not the installation's")
         if s.st_size > KEY_MAX:
             raise ValueError(f"{path} is larger than {KEY_MAX} bytes")
-        return os.read(fd, KEY_MAX + 1)
+        return os.read(fd, KEY_MAX + 1), (s.st_dev, s.st_ino)
     finally:
         os.close(fd)
+
+
+def _read_plain(path, owner=None, dir_fd=None):
+    """A plain file's bytes (_read_plain_id)."""
+    return _read_plain_id(path, owner, dir_fd)[0]
 
 
 def _write(folder, name, data, mode, gid):
@@ -133,40 +149,145 @@ def _write(folder, name, data, mode, gid):
     os.replace(tmp, os.path.join(folder, name))
 
 
+def _another_holder(folder, data_dir, key):
+    """Why folder holds the key of ANOTHER installation on this host, else "": a meta.json that does not name
+    data_dir, or a private key without meta.json that is not this very key (a move cut short writes the key first).
+    The key of another installation is never overwritten (review B04-2, 2026-12-15); no key material is shown."""
+    meta_p, key_p = os.path.join(folder, META), os.path.join(folder, KEY)
+    if os.path.lexists(meta_p):
+        try:
+            meta = json.loads(_read_plain(meta_p))
+        except (OSError, ValueError):
+            meta = None
+        named = meta.get("data") if isinstance(meta, dict) else None
+        if named != _real(data_dir):
+            return (f"{folder} already holds the audit signing key of another installation (its meta.json names "
+                    f"{named if isinstance(named, str) else 'no readable data folder'}): nothing was overwritten, "
+                    f"this installation's key stays in data/. Only one installation on a host can move its key there")
+    elif os.path.lexists(key_p):
+        try:
+            same = key is not None and _read_plain(key_p) == key
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            return (f"{folder} already holds a different audit signing key without meta.json: nothing was "
+                    f"overwritten. Find out whose key it is first")
+    return ""
+
+
+def _not_another(folder, data_dir, key):
+    """ValueError when folder holds the key of another installation (_another_holder)."""
+    why = _another_holder(folder, data_dir, key)
+    if why:
+        raise ValueError(why)
+
+
+def _gid(group):
+    """A group (name or number) as its number; None when there is no such group."""
+    if isinstance(group, int):
+        return group
+    import grp
+    try:
+        return grp.getgrnam(group).gr_gid
+    except (KeyError, TypeError):
+        return None
+
+
+def _cut_short(s):
+    """A folder as move() leaves it when cut short right after making it: root:root 0700, before its chown/chmod.
+    Never another installation's finished folder (root:<its group> 0750): the move (as root) still judges what is
+    inside, and refuses another's key there (Ponytail R4)."""
+    return stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and s.st_gid == 0 and stat.S_IMODE(s.st_mode) == 0o700
+
+
+def held_by_another(data_dir, folder=None, group=None):
+    """Why SYSTEM_DIR cannot take this data folder's key (another installation on this host holds it), else "".
+    Then there is no move step and the bell does not ask for one (review B04-2 follow-up, 2026-12-15). group: this
+    installation's group (move_step's), else the group of the account that asks (the service's, for the bell)."""
+    folder = folder or SYSTEM_DIR
+    # a folder this account cannot enter: root:<another installation's group> 0750, its own account (the usual layout
+    # of two installations). The folder's group says whose it is: this installation's own is root:<its group>, and
+    # the account that asks may still lack the right to enter it (Ponytail R3, R4)
+    if os.path.lexists(folder) and not os.access(folder, os.X_OK):
+        try:
+            s = os.lstat(folder)
+            own = s.st_gid == (_gid(group) if group is not None else os.getgid()) or _cut_short(s)
+        except OSError:
+            own = False
+        if own:
+            return ""                         # its own folder or a move cut short: the move (as root) judges inside
+        return (f"{folder} cannot be opened by this installation's account: it belongs to another installation, this "
+                f"installation's key stays in data/")
+    try:
+        key = _read_plain(os.path.join(data_key_dir(data_dir), KEY))
+    except (OSError, ValueError):
+        key = None
+    return _another_holder(folder, data_dir, key)
+
+
+class PartlyMoved(ValueError):
+    """The move stopped after the copy into the system folder began: the message says what is there now."""
+
+
 def move(data_dir, gid, folder=None):
     """As root: the key of data_dir into folder (SYSTEM_DIR): the folder root:gid 0750, the private key root:gid 0640,
     the public key root:gid 0644, meta.json naming data_dir. Read back and compared before the private key in data/ is
-    deleted; the public key stays in data/ too. Returns the folder; ValueError when refused (data/ untouched)."""
+    deleted; the public key stays in data/ too. Returns the folder; ValueError when refused (data/ untouched),
+    PartlyMoved (a ValueError) when it stopped after the copy began (data/'s key kept; the message says what is where)."""
     folder = folder or SYSTEM_DIR
     src = data_key_dir(data_dir)
-    s = os.lstat(src)
-    if not stat.S_ISDIR(s.st_mode):
-        raise ValueError(f"{src} is not a folder (a link is not followed)")
-    owner = s.st_uid
-    key = _read_plain(os.path.join(src, KEY), owner)
-    pub = _read_plain(os.path.join(src, PUB), owner)
-    if not key.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----") or not pub.startswith(b"ssh-ed25519 "):
-        raise ValueError(f"{src} does not hold an Ed25519 key pair")
-    if os.path.lexists(folder):
-        f = os.lstat(folder)
-        if not stat.S_ISDIR(f.st_mode):
-            raise ValueError(f"{folder} is not a folder (a link is not followed)")
-        if os.geteuid() == 0 and f.st_uid != 0:
-            raise ValueError(f"{folder} must be root's")
-    else:
-        os.mkdir(folder, 0o700)
-    if os.geteuid() == 0:
-        os.chown(folder, 0, gid)
-    os.chmod(folder, 0o750)  # nosec B103: root and the service's group only; others get nothing
-    # 0640 root:group as root; run as the user itself (the checks), 0600: ssh-keygen refuses a key of its own user
-    # that others may read, and as root's it never asks
-    _write(folder, KEY, key, 0o640 if os.geteuid() == 0 else 0o600, gid)
-    _write(folder, PUB, pub, 0o644, gid)
-    _write(folder, META, json.dumps({"data": _real(data_dir), "moved": round(time.time())}).encode(), 0o644, gid)
-    if _read_plain(os.path.join(folder, KEY)) != key or _read_plain(os.path.join(folder, PUB)) != pub:
-        raise ValueError(f"the copy in {folder} does not read back the same: the key in data/ was kept")
-    os.unlink(os.path.join(src, KEY))
-    return folder
+    # data/audit_signing is opened once, never through a link, and the key is read and later deleted inside that open
+    # folder, the same file (st_dev, st_ino) only: a name swapped meanwhile is never deleted (Ponytail AK NICE-5)
+    try:
+        dfd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        raise ValueError(f"{src} is not a folder (a link is not followed): {e.strerror or e}") from None
+    try:
+        owner = os.fstat(dfd).st_uid
+        key, key_id = _read_plain_id(KEY, owner, dir_fd=dfd)
+        pub = _read_plain(PUB, owner, dir_fd=dfd)
+        if not key.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----") or not pub.startswith(b"ssh-ed25519 "):
+            raise ValueError(f"{src} does not hold an Ed25519 key pair")
+        if os.path.lexists(folder):
+            f = os.lstat(folder)
+            if not stat.S_ISDIR(f.st_mode):
+                raise ValueError(f"{folder} is not a folder (a link is not followed)")
+            if os.geteuid() == 0 and f.st_uid != 0:
+                raise ValueError(f"{folder} must be root's")
+        else:
+            os.mkdir(folder, 0o700)           # cut short here: root:root 0700, see _cut_short
+        _not_another(folder, data_dir, key)
+        if os.geteuid() == 0:
+            os.chown(folder, 0, gid)
+        os.chmod(folder, 0o750)  # nosec B103: root and the service's group only; others get nothing
+        # 0640 root:group as root; run as the user itself (the checks), 0600: ssh-keygen refuses a key of its own user
+        # that others may read, and as root's it never asks
+        # meta.json last, only after the copy reads back the same: without it system_for() never uses the copy. A
+        # meta.json of an earlier move of this data folder may be there already: then the copy is in use, say so
+        earlier = os.path.lexists(os.path.join(folder, META))
+        used = ("a meta.json of an earlier move is still there, so the service USES that folder's copy: check it now"
+                if earlier else "meta.json was not written, so that copy is not used")
+        try:
+            _write(folder, KEY, key, 0o640 if os.geteuid() == 0 else 0o600, gid)
+            _write(folder, PUB, pub, 0o644, gid)
+            if _read_plain(os.path.join(folder, KEY)) != key or _read_plain(os.path.join(folder, PUB)) != pub:
+                raise PartlyMoved(f"the copy in {folder} does not read back the same: {used}; data/'s key was kept. "
+                                  "Check that folder before the next move")
+            _write(folder, META, json.dumps({"data": _real(data_dir), "moved": round(time.time())}).encode(), 0o644, gid)
+        except PartlyMoved:
+            raise
+        except (OSError, ValueError) as e:
+            raise PartlyMoved(f"copying the key to {folder} stopped part way ({e}): "
+                              f"{used if earlier else 'meta.json was not written by this move'}; data/'s key was kept"
+                              ) from None
+        now = os.stat(KEY, dir_fd=dfd, follow_symlinks=False)
+        if (now.st_dev, now.st_ino) != key_id:
+            raise PartlyMoved(f"the key was copied to {folder} and is used from there; {src}/{KEY} was replaced during "
+                              "the move and was kept, not deleted: find out how it got there")
+        os.unlink(KEY, dir_fd=dfd)
+        return folder
+    finally:
+        os.close(dfd)
 
 
 def main(argv):
@@ -175,6 +296,9 @@ def main(argv):
         try:
             gid = grp.getgrnam(argv[2]).gr_gid
             dst = move(argv[1], gid)
+        except PartlyMoved as e:                      # the copy is (partly) there: never "not moved"
+            print(f"NOT FINISHED: {e}")
+            return 1
         except (KeyError, ValueError, OSError) as e:
             print(f"REFUSED: the audit signing key was not moved: {e}")
             return 1

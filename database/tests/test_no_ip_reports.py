@@ -4,7 +4,7 @@
 and may reach a CSIRT through a domain filter (file names ending -domain, not -geo). Their files must be recognised,
 sorted under their own report name and read row by row like any other report; the ordinary -geo names are unchanged.
 The sample rows are made up, with the field names of Shadowserver's published schema. Run: python3 tests/test_no_ip_reports.py"""
-import csv, os, sys, tempfile
+import csv, os, shutil, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import shadowserver_pipeline as sp  # noqa: E402
 
@@ -45,15 +45,18 @@ for name in ("2026-11-13-sandbox_dns-ghana.csv", "notes.csv", "2026-11-13-sandbo
 
 print("Rows")
 tmp = tempfile.mkdtemp(prefix="noip-")
-for rep, (head, row) in SAMPLES.items():
-    p = os.path.join(tmp, f"2026-11-13-{rep}-ghana-domain.csv")
-    with open(p, "w", newline="") as fh:
-        w = csv.writer(fh); w.writerow(head); w.writerow(row); w.writerow(row)
-    info = {}
-    docs = list(sp.iter_csv_docs(p, os.path.basename(p), rep, info=info))
-    ok(f"{rep}: its rows are read (no IP needed), duplicates dropped", len(docs) == 1 and docs[0]["category"] == rep and "ip" not in docs[0],
-       f"{len(docs)} doc(s)")
-    ok(f"{rep}: dated from its timestamp, like every report", docs and docs[0].get("extracted_date") is not None and info.get("headers") == head)
-import shutil; shutil.rmtree(tmp, ignore_errors=True)
+try:
+    for rep, (head, row) in SAMPLES.items():
+        p = os.path.join(tmp, f"2026-11-13-{rep}-ghana-domain.csv")
+        with open(p, "w", newline="") as fh:
+            w = csv.writer(fh); w.writerow(head); w.writerow(row); w.writerow(row)
+        info = {}
+        docs = list(sp.iter_csv_docs(p, os.path.basename(p), rep, info=info))
+        ok(f"{rep}: its rows are read (no IP needed), duplicates dropped", len(docs) == 1 and docs[0]["category"] == rep and "ip" not in docs[0],
+           f"{len(docs)} doc(s)")
+        ok(f"{rep}: dated from its timestamp, like every report", docs and docs[0].get("extracted_date") is not None and info.get("headers") == head)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+ok("its temporary folder is removed", not os.path.exists(tmp), tmp)
 print(f"\n{n - len(fails)} of {n} no-IP report checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

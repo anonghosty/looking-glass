@@ -117,6 +117,8 @@ SWITCHES = {
     "LG_CA_COPY_DIR": ("another folder the daily check reads the CA copy from (the checks')", (PROC,), False,
                        "never read from .env or Configuration (config_page.NOT_FROM_ENV_FILE)"),
     "LG_SYSTEMD_DIR": ("another unit folder (the checks')", (PROC,), False, "deploy scripts only"),
+    "LG_SYSTEMD_VENDOR_DIRS": ("other folders for the system's own units (the checks', not as root)", (PROC,), False,
+                               "deploy scripts only; ignored as root (service_unit.AS_ROOT), which uses the real folders"),
     "LG_SYSTEMD_USER": ("the user's systemd (the checks')", (PROC,), False, "deploy scripts only"),
     # suitefix 2026-12-10 (hostpat_a/b): read by deploy/service_unit.py:805 (skipped_kinds) and deploy/install.sh
     "LG_SKIP_UNITS": ("web, unusual, hostpat, update or all: install --all never adds those units (the service or a "

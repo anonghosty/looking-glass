@@ -14,16 +14,42 @@ only, no database:
 6. the advisory preview: who and when in the header and the footer, and a watermark picture behind the content; the
    generated advisory never.
 Run: .venv/bin/python tests/check_pdf_refs.py"""
+import atexit
 import json
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("LG_QUIET", "1")
 import tempfile  # noqa: E402
 import pdf_refs as R  # noqa: E402
-R.KNOWN["path"] = os.path.join(tempfile.mkdtemp(), "name_levels.json")      # never the installation's own files
-R.SEEN["path"] = os.path.join(tempfile.mkdtemp(), "name_kinds.json")        # (2026-11-19: its made-up names reached the map)
+
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+R.KNOWN["path"] = os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-")), "name_levels.json")      # never the installation's own files
+R.SEEN["path"] = os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-")), "name_kinds.json")        # (2026-11-19: its made-up names reached the map)
 _REAL_KINDS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "name_kinds.json")
 _REAL_BEFORE = os.path.getmtime(_REAL_KINDS) if os.path.exists(_REAL_KINDS) else None
 
@@ -118,7 +144,7 @@ ok("a name whose days have left memory keeps its level (remembered: names and le
    g_r[0]["level"] == "critical" and known.get("m0yv") == "critical" and all(isinstance(v, str) for v in known.values()), str(known)[:120])
 R.remember({"m0yv": "low"})
 ok("…the most severe ever seen is kept (a later 'low' does not lower it)", json.load(open(R.KNOWN["path"])).get("m0yv") == "critical")
-tmp = tempfile.mkdtemp(); os.makedirs(os.path.join(tmp, "data")); os.makedirs(os.path.join(tmp, "reference"))
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-")); os.makedirs(os.path.join(tmp, "data")); os.makedirs(os.path.join(tmp, "reference"))
 json.dump({"reports": {"event4_sinkhole": {"title": "Sinkhole Events", "url": "https://www.shadowserver.org/x/sinkhole-events-report/",
                                            "severity": "critical"}}}, open(os.path.join(tmp, "reference", "report_map_snapshot.json"), "w"))
 ok("a report is known by its page, whatever name the PDF gives it (2026-11-18: 'Sinkhole Events Report' read not rated)",
@@ -142,7 +168,7 @@ class Coll:
 
 old_day = [{"infection": "oldbot", "severity": "critical", "ip": "192.0.2.9"}] * 3 + [{"issues": ["Old issue"], "severity": "medium", "ip": "192.0.2.8"}]
 fake = {"event4_sinkhole_http": Coll(old_day), "scan_http": Coll([{"tags": "cve-2099-0009", "severity": "high"}])}
-base = tempfile.mkdtemp()
+base = _tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-"))
 r = C.catch_up(fake, list(fake), base, pause=0)
 known = json.load(open(R.KNOWN["path"]))
 ok("every report read once: a name only on old days gets its level (m0yv's case)", known.get("oldbot") == "critical" and known.get("Old issue") == "medium"
@@ -156,14 +182,14 @@ try:
     index_refresh.SERVING = True
     os.environ["NAME_LEVELS_DELAY_S"] = "1"
     ok("…a start after it is done: not started", not C.install(None, {"db": fake, "collections": lambda: list(fake), "base_dir": base})["started"])
-    base2 = tempfile.mkdtemp()
+    base2 = _tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-"))
     os.environ["NAME_LEVELS_DELAY_S"] = "0"
     ok("NAME_LEVELS_DELAY_S 0: never started", not C.install(None, {"db": fake, "collections": lambda: list(fake), "base_dir": base2})["started"])
 finally:
     index_refresh.SERVING = was
     os.environ.pop("NAME_LEVELS_DELAY_S", None)
 ok("in a check or a tool (not the running service): never started",
-   not C.install(None, {"db": fake, "collections": lambda: list(fake), "base_dir": tempfile.mkdtemp()})["started"])
+   not C.install(None, {"db": fake, "collections": lambda: list(fake), "base_dir": _tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-"))})["started"])
 
 print("4-6. The PDFs")
 import combo_pdf as CP  # noqa: E402

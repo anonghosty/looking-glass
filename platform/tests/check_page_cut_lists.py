@@ -20,6 +20,7 @@ data (2026-11-26: "nothing goes missing on the whole platform"). Proved by runni
 
 Each page is read from LG_HELD_DIR (<name>.new) when it holds one, else from static/js. Skips (77) without node.
 Run: .venv/bin/python tests/check_page_cut_lists.py"""
+import atexit
 import glob
 import json
 import os
@@ -27,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PF = os.path.dirname(HERE)
@@ -344,7 +346,30 @@ fn = lambda name: (re.search(r"^  function " + name + r"\(.*?^  \}\n", src, re.M
 line = lambda start: (re.search(r"^  " + re.escape(start) + r".*$", src, re.M) or [""])[0]
 pieces = "\n".join([line("const el = "), line("const fmt = "), "  const dur = (s) => `${s} s`;", "  const SORT = {}; let D = null; const drawTab = () => {};",
                     fn("table"), fn("drawUsers")])
-tm_js = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"lg_tm_users_{os.getpid()}.js")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tm_js = os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-tm-users-")), "users.js")   # a folder of this run's own, 0700
 with open(tm_js, "w", encoding="utf-8") as fh:
     fh.write(pieces)
 users = [{"user": "p-0000000000000000heav", "user_label": "heavy", "role": "admin", "requests": 900, "seconds": 43280.0, "cpu_seconds": 1, "slowest": 1, "slowest_route": "/a",
@@ -357,6 +382,8 @@ out = run(tm_js, {}, """
   out.shares = find($("tmUsers"), (c) => c.cls().includes("tm-share")).map((c) => c.textContent);
 """ % json.dumps(users))
 os.unlink(tm_js)
+ok("the Users tab's script piece was written in a folder of this run's own (never a fixed name in /tmp)",
+   os.path.dirname(tm_js) in _TMPS, tm_js)
 ok("the Users tab is found and runs", bool(fn("drawUsers")) and not out.get("error"), out.get("error"))
 ok("a share of 1 in 43,281 reads '<1%', nearly all of it '>99%' (never '0%' or '100%')", out.get("shares") == [">99%", "<1%"], out.get("shares"))
 ok("...and the lead names the heavy user with '>99%' of the server's time", "heavy used >99% of the server's time" in out.get("lead", ""), out.get("lead"))

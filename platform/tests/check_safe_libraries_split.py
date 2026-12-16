@@ -104,6 +104,25 @@ with tempfile.TemporaryDirectory() as t:
         os.makedirs(os.path.join(t2, ".venv"))
         rc = SL.install(args(t2, "install", prepare_only=False, out=None))
         ok("install still prepares AND switches (an update is unchanged)", rc == SL.OK and os.path.islink(os.path.join(t2, ".venv")))
+    # pruning the old environments fails after the switch: the environment now in use is never removed (B07-2)
+    with tempfile.TemporaryDirectory() as t4:
+        open(os.path.join(t4, "requirements.lock"), "w").write("x\n")
+        os.makedirs(os.path.join(t4, ".venv"))
+        real_prune = SL.prune_venvs
+
+        def failing_prune(*a, **k):
+            raise OSError("pruning failed")
+        SL.prune_venvs = failing_prune
+        try:
+            try:
+                SL.install(args(t4, "install", prepare_only=False, out=None))
+            except OSError:
+                pass
+        finally:
+            SL.prune_venvs = real_prune
+        ok("install: a failed prune after the switch leaves the environment in use in place (was: removed by finally)",
+           os.path.islink(os.path.join(t4, ".venv")) and os.path.isdir(os.path.realpath(os.path.join(t4, ".venv"))),
+           os.path.realpath(os.path.join(t4, ".venv")))
     # prepare when the running environment already has this lock: nothing to switch, --out empty
     with tempfile.TemporaryDirectory() as t3:
         open(os.path.join(t3, "requirements.lock"), "w").write("x\n")

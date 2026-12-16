@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import attack_map  # noqa: E402
 
-checks, fails = 0, []
+checks, fails, not_run = 0, [], []
 
 
 def ok(label, cond, info=""):
@@ -62,7 +62,8 @@ if os.path.exists(names_p):
     stale = sorted({t for r in R for t in r["techniques"] + r.get("shortlist", []) if (techs.get(t) or {}).get("state") in (None, "revoked", "deprecated")})
     ok("every technique in the rules is current in the local ATT&CK copy", not stale, stale)
 else:
-    print("  (no local ATT&CK copy here: technique currency checked where it is)")
+    not_run.append("technique currency (no local ATT&CK copy, data/names_attack.json)")
+    print(f"  NOT RUN {not_run[-1]}")
 gen = {r["id"]: r for r in R if not r["id"].startswith("ss-")}
 ok("databases: 'data from cloud storage' (T1530) is no longer suggested", "T1530" not in (gen.get("open-database") or {}).get("techniques", [])
    and not any("T1530" in r["techniques"] for r in ss))
@@ -121,22 +122,29 @@ if os.path.exists(rm_p):
     _rm = json.load(open(rm_p, encoding="utf-8"))
     reports, facts = _rm.get("reports") or {}, _rm.get("facts") or {}
     tmpd = tempfile.mkdtemp(prefix="lg-attack-pairs-")
-    shutil.copy(RULES_PATH, os.path.join(tmpd, "attack_rules.json"))
-    amr = attack_map.AttackMap(tmpd, None, report_map=lambda: reports, report_defs=lambda: {}, rules_dir=tmpd)
+    try:
+        shutil.copy(RULES_PATH, os.path.join(tmpd, "attack_rules.json"))
+        amr = attack_map.AttackMap(tmpd, None, report_map=lambda: reports, report_defs=lambda: {}, rules_dir=tmpd)
 
-    def said(k):
-        r = amr.suggest(k)
-        return ("no fit" if r.get("nofit") else sorted(r.get("techniques") or [])) if r else "none"
-    pairs = [(m.group(1) + "_" + m.group(2), k) for k in reports for m in [re.match(r"^(\w+?)6_(.+)$", k)] if m]
-    pairs = [(a, b) for a, b in pairs if a in reports and (facts.get(a) or {}).get("url") and
-             (facts.get(a) or {}).get("url") == (facts.get(b) or {}).get("url")]
-    off = [f"{a}: {said(a)} / {b}: {said(b)}" for a, b in pairs if said(a) != said(b)]
-    ok(f"an IPv4 and an IPv6 report that share one Shadowserver page get the same suggestion ({len(pairs)} pairs)", pairs and not off, off)
-    ok("Open IPP (both): T1190, from Shadowserver's own page (no amplification there)",
-       said("scan_ipp") == ["T1190"] and (said("scan6_ipp") == ["T1190"] or "scan6_ipp" not in reports), (said("scan_ipp"), said("scan6_ipp")))
-    shutil.rmtree(tmpd, ignore_errors=True)
+        def said(k):
+            r = amr.suggest(k)
+            return ("no fit" if r.get("nofit") else sorted(r.get("techniques") or [])) if r else "none"
+        pairs = [(m.group(1) + "_" + m.group(2), k) for k in reports for m in [re.match(r"^(\w+?)6_(.+)$", k)] if m]
+        pairs = [(a, b) for a, b in pairs if a in reports and (facts.get(a) or {}).get("url") and
+                 (facts.get(a) or {}).get("url") == (facts.get(b) or {}).get("url")]
+        off = [f"{a}: {said(a)} / {b}: {said(b)}" for a, b in pairs if said(a) != said(b)]
+        ok(f"an IPv4 and an IPv6 report that share one Shadowserver page get the same suggestion ({len(pairs)} pairs)", pairs and not off, off)
+        ok("Open IPP (both): T1190, from Shadowserver's own page (no amplification there)",
+           said("scan_ipp") == ["T1190"] and (said("scan6_ipp") == ["T1190"] or "scan6_ipp" not in reports), (said("scan_ipp"), said("scan6_ipp")))
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+    ok("the pairs' scratch folder is removed", not os.path.exists(tmpd), tmpd)
 else:
-    print("  (no report map here: the pairs are checked where it is)")
+    not_run.append("the IPv4 / IPv6 pairs (no report map, data/report_map.json)")
+    print(f"  NOT RUN {not_run[-1]}")
 
 print(f"\n{checks - len(fails)} of {checks} ATT&CK audit checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if not fails and not_run:                       # a part not run is counted (77), never a silent pass
+    print(f"SKIPPED: {'; '.join(not_run)}")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

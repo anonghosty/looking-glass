@@ -262,6 +262,88 @@ with tempfile.TemporaryDirectory() as td:
     ok("the role change is in the audit log", ("user_role", WHO, "analyst -> researcher") in evs, str(evs))
     ok("... and the removal", any(e == "user_delete" and t == WHO for e, t, _ in evs), str(evs))
     ok("... made by the manage script", lines and all(x.get("user") == "manage script" for x in lines if x.get("event") in ("user_role", "user_delete")))
+    # add --reuse-name that stops half way keeps the name reserved (Ponytail B09-1, 2026-12-15): a made-up name, not a
+    # check name (add refuses those), put in deleted_names by hand
+    BACK = "madeup" + str(secrets.randbelow(10**9))
+    mg = mod["main"].__globals__                         # the module's own globals (run_path returns a copy)
+
+    def stop(*_a):
+        raise SystemExit("made-up stop")
+
+    def raiser(exc):
+        def f(*_a):
+            raise exc
+        return f
+
+    PW = lambda n: "Made-up pass 4821!x"  # noqa: E731
+    for label, patch in (("the authenticator not confirmed", {"ask_password": PW, "setup_mfa": stop}),
+                         ("Ctrl-C at the authenticator (KeyboardInterrupt)", {"ask_password": PW, "setup_mfa": raiser(KeyboardInterrupt)}),
+                         ("input ended at the authenticator (EOFError)", {"ask_password": PW, "setup_mfa": raiser(EOFError)}),
+                         ("no password typed", {"ask_password": stop})):
+        u0.data = {"users": {}, "deleted_names": [BACK]}
+        u0.save()
+        saved_fns = {k: mg[k] for k in patch}
+        mg.update(patch)
+        try:
+            mod["main"](["add", BACK, "--reuse-name"])
+            stopped = False
+        except SystemExit:
+            stopped = True
+        finally:
+            mg.update(saved_fns)
+        with open(os.path.join(td, "data", "users.json"), encoding="utf-8") as fh:
+            after = json.load(fh)
+        ok(f"add --reuse-name, {label}: no account, the name reserved again",
+           stopped and BACK not in after.get("users", {}) and BACK in after.get("deleted_names", []),
+           str((stopped, sorted(after.get("users", {})), after.get("deleted_names"))))
+    # a stop while the account is written (Ctrl-C during the password hash, a failed save) also keeps the name
+    # (Ponytail delta reread, nice-1)
+    for exc in (KeyboardInterrupt, OSError):
+        u0.data = {"users": {}, "deleted_names": [BACK]}
+        u0.save()
+        mu_users = mg["users"]
+        saved_fns = {"ask_password": mg["ask_password"]}
+        mg["ask_password"] = PW
+        mu_users.set_password = raiser(exc("made-up stop"))      # on the instance: the class method untouched
+        try:
+            mod["main"](["add", BACK, "--reuse-name"])
+            stopped = False
+        except (SystemExit, KeyboardInterrupt, OSError):
+            stopped = True
+        finally:
+            mg.update(saved_fns)
+            del mu_users.set_password
+        with open(os.path.join(td, "data", "users.json"), encoding="utf-8") as fh:
+            after = json.load(fh)
+        ok(f"add --reuse-name, {exc.__name__} from set_password: no account, the name reserved again",
+           stopped and BACK not in after.get("users", {}) and BACK in after.get("deleted_names", []),
+           str((stopped, sorted(after.get("users", {})), after.get("deleted_names"))))
+    # a change the web makes to users.json while the password is typed survives the add (Ponytail reread, SHOULD-1)
+    WEB = "lg-test-web" + str(secrets.randbelow(10**9))
+    u0.data = {"users": {}, "deleted_names": [BACK]}
+    u0.save()
+
+    def typed_while_web_writes(_n):
+        web = auth.Users(os.path.join(td, "data", "users.json"))
+        web._load()
+        web.data["users"][WEB] = {"role": "analyst", "status": "active"}   # as the web's sign-up would
+        web.save()
+        return "Made-up pass 4821!x"
+
+    saved_fns = {k: mg[k] for k in ("ask_password", "setup_mfa")}
+    mg.update({"ask_password": typed_while_web_writes, "setup_mfa": lambda n: None})
+    try:
+        mod["main"](["add", BACK, "--reuse-name"])
+        err = ""
+    except SystemExit as e:
+        err = str(e.code)
+    finally:
+        mg.update(saved_fns)
+    with open(os.path.join(td, "data", "users.json"), encoding="utf-8") as fh:
+        after = json.load(fh)
+    ok("add --reuse-name: a users.json change made by the web during the password prompt survives",
+       not err and WEB in after.get("users", {}) and BACK in after.get("users", {}) and BACK not in after.get("deleted_names", []),
+       str((err, sorted(after.get("users", {})), after.get("deleted_names"))))
 
 print("9. A count is never started twice after a long wait (5-10)")
 import index_refresh  # noqa: E402

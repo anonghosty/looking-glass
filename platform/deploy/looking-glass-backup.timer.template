@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+[Unit]
+Description=Looking Glass daily backup: once a day
+
+[Timer]
+OnCalendar=*-*-* 04:40:00 UTC
+RandomizedDelaySec=20min
+# kept: a run missed while the server was off starts at its next boot, also in working hours; a backup a day late is
+# worse than one in office time (job_schedule.py, the backup job's notes)
+Persistent=true
+
+[Install]
+WantedBy=timers.target

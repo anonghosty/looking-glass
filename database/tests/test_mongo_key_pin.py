@@ -91,9 +91,118 @@ if m and gpg:
         ok("…and another key is still refused", "unexpected fingerprint" in out and not ring, out[-300:])
         run("gpgconf", "--kill", "all")
 
+print("tool_cfg: the password in the mongodump/mongorestore YAML reads back as it is (review 2026-12-15)")
+tc = re.search(r"^tool_cfg\(\) \{.*?^\}", src, re.S | re.M)
+ok("deploy.sh has tool_cfg", bool(tc))
+if tc:
+    import json  # noqa: E402
+    pw = 'made-up\\pa"ss\\\\word\\"end\\'
+    with tempfile.TemporaryDirectory(prefix="lg-test-toolcfg-") as t:
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + tc.group(0) + '\nf=$(tool_cfg); cat "$f"'],
+                           capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "TMPDIR": t, "MONGO_PASSWORD": pw})
+        line = r.stdout.strip()
+        try:
+            got = json.loads(line[len("password: "):])     # YAML's double-quoted \\ and \" read as JSON's
+        except ValueError:
+            got = None
+        ok("a password with backslashes and quotes is written so YAML reads it unchanged", got == pw, line[:80])
+    calls = re.findall(r'^[ \t]*cfg=\$\(tool_cfg\)\n.*?rm -f "\$cfg"[^\n]*\n', src, re.S | re.M)
+    ok("deploy.sh calls mongodump and mongorestore with tool_cfg's file (2 places)", len(calls) == 2, str(len(calls)))
+    trap = re.search(r"""^trap '[^\n]*"\$\{cfg:-\}"[^\n]*' EXIT\b""", src, re.M)
+    ok("deploy.sh removes tool_cfg's file on every exit (trap ... EXIT)", bool(trap))
+    import os, signal, stat, time  # noqa: E401,E402
+    for call in calls:
+        tool = "mongodump" if "mongodump" in call else "mongorestore"
+        for how in ("exit 1", "sleep 30"):          # a dump or restore that fails (wrong password), or is stopped
+            with tempfile.TemporaryDirectory(prefix="lg-test-toolcfg-fail-") as t:
+                tmp, bin_, bak = Path(t) / "tmp", Path(t) / "bin", Path(t) / "backups"
+                tmp.mkdir(); bin_.mkdir(); bak.mkdir()
+                dump, mark = bak / "x.archive.gz", Path(t) / "started"
+                if tool == "mongorestore":
+                    dump.write_text("a dump made earlier\n")
+                # the stand-in writes part of the archive (mongodump), says it started, then fails or hangs
+                (bin_ / tool).write_text('#!/bin/bash\nfor a; do case $a in --archive=*) [ "$0" = "${0%dump}" ] || '
+                                         'echo partial >> "${a#--archive=}";; esac; done\ntouch "$MARK"\n' + how + "\n")
+                (bin_ / tool).chmod(0o755)
+                script = ("set -euo pipefail\numask 022\ndie() { echo \"DIE: $*\"; exit 1; }\n" + tc.group(0) + "\n"
+                          + (trap.group(0) + "\n" if trap else "")
+                          + f'PORT=27190 MONGO_USER=u AUTH_DB=admin MONGO_DB=lg_test_4242 DUMP="{dump}"\n'
+                          + call + "echo PASSED\n")
+                env = {"PATH": f"{bin_}:/usr/bin:/bin", "TMPDIR": str(tmp), "MONGO_PASSWORD": "made-up-pw", "MARK": str(mark)}
+                pr = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                      env=env, start_new_session=True)
+                if how.startswith("sleep"):
+                    end = time.time() + 10
+                    while not mark.exists() and time.time() < end and pr.poll() is None:
+                        time.sleep(0.05)
+                    try:
+                        os.killpg(pr.pid, signal.SIGTERM)       # Ctrl-C or a stopped unit: the whole group
+                    except ProcessLookupError:
+                        pass
+                try:
+                    out = pr.communicate(timeout=20)[0]
+                finally:
+                    try:
+                        os.killpg(pr.pid, signal.SIGKILL)       # nothing of the run is left behind
+                    except ProcessLookupError:
+                        pass
+                left = sorted(p.name for p in tmp.iterdir())
+                mode = stat.S_IMODE(dump.stat().st_mode) if dump.exists() else None
+                what = "fails" if how == "exit 1" else "is stopped (SIGTERM)"
+                ok(f"a {tool} that {what}: deploy.sh stops and its password file is removed",
+                   pr.returncode != 0 and "PASSED" not in out and mark.exists() and not left,
+                   f"rc={pr.returncode} left={left}")
+                if tool == "mongorestore":
+                    ok("…and the dump it restores from is kept", dump.exists() and dump.read_text() == "a dump made earlier\n")
+                elif how == "exit 1":
+                    ok("…and the partial dump is removed", not dump.exists(), mode)
+                else:
+                    ok("…and the partial dump left is 600 (owner only) from its first byte", mode == 0o600, oct(mode or 0))
+
+print("Step 6 restores only a complete container dump (one with its .count file; review 2026-12-15)")
+fn = re.search(r"^newest_complete_dump\(\) \{.*?^\}\n", src, re.S | re.M)
+sel = re.search(r"^if \[\[ -z \$DUMP && ! -f \$MIGRATED_MARK \]\].*?^fi\n", src, re.S | re.M)
+ok("deploy.sh picks the dump to restore (step 6)", bool(sel))
+if sel:
+    import os, time  # noqa: E401,E402
+
+    def pick(files):
+        """Run step 6's choice in a folder holding files {name: (age in seconds, text)}: (rc, output, names left)."""
+        with tempfile.TemporaryDirectory(prefix="lg-test-dumppick-") as t:
+            (Path(t) / "backups").mkdir()
+            for name, (age, text) in files.items():
+                f = Path(t) / "backups" / name
+                f.write_text(text)
+                os.utime(f, (time.time() - age, time.time() - age))
+            script = ("set -euo pipefail\ndie() { echo \"DIE: $*\"; exit 1; }\nwarn() { echo \"WARN: $*\"; }\n"
+                      + (fn.group(0) if fn else "") + f'cd "{t}"\nDUMP=""\nMIGRATED_MARK="{t}/.migrated"\n'
+                      + sel.group(0) + 'echo "PICKED=$DUMP"\n')
+            r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+            return r.returncode, r.stdout + r.stderr, sorted(p.name for p in (Path(t) / "backups").iterdir())
+
+    A, B = "mongo-from-container-20261201-010000.archive.gz", "mongo-from-container-20261202-010000.archive.gz"
+    every = {A: (200, "complete"), A + ".count": (200, "42\n"), B: (100, "partial")}
+    rc, out, left = pick(every)
+    ok("the newest dump has no .count (stopped): the older complete one is restored", rc == 0 and f"PICKED=backups/{A}" in out, out[-300:])
+    ok("…saying it skipped the incomplete one, which is left as it is", f"Skipping backups/{B}" in out and left == sorted(every), (out[-300:], left))
+    rc, out, left = pick({B: (100, "partial")})
+    ok("no complete dump: a clear refusal, nothing restored, nothing deleted",
+       rc != 0 and "No complete container dump" in out and "PICKED" not in out and left == [B], (rc, out[-300:], left))
+    rc, out, left = pick({})
+    ok("no dump at all: nothing to restore, no refusal", rc == 0 and "PICKED=\n" in out + "\n" and "DIE" not in out, (rc, out[-300:]))
+
 print("The rule over the code: no downloaded key piped straight into gpg --dearmor")
+sys.path.append(str(Path(__file__).resolve().parent))
+import test_report_names as trn  # noqa: E402
+
+# the platform: the lookup the pipeline's tests share (LG_PLATFORM_DIR, else beside it, as the pipeline finds it)
+plat_dir, plat_tried = trn.platform_dir()
+ok("the platform is found (LG_PLATFORM_DIR, or beside the pipeline)", plat_dir is not None,
+   "tried: " + ", ".join(plat_tried))
+plat_sh = sorted(Path(plat_dir or ROOT / "platform").joinpath("deploy").glob("*.sh"))
+ok(f"{len(plat_sh)} of the platform's deploy/*.sh read (above 0)", len(plat_sh) > 0, "tried: " + ", ".join(plat_tried))
 bad = []
-for p in list(HERE.glob("*.sh")) + list((ROOT / "platform" / "deploy").glob("*.sh")) + list(ROOT.glob("*.sh")):
+for p in list(HERE.glob("*.sh")) + plat_sh + list(ROOT.glob("*.sh")):
     for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         if re.search(r"(curl|wget)\b.*\|.*gpg\b.*--dearmor", line):
             bad.append(f"{p.name}:{i}")

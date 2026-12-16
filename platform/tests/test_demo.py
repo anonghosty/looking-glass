@@ -99,13 +99,15 @@ def get(path):
 
 
 def as_role(path, perms):
-    """The answer for an account with these permissions (as the login would set it), without a session."""
+    """(HTTP status, answer) for an account with these permissions (as the login would set it), without a session: a
+    refusal or an error is its status, never an empty answer that leaks nothing."""
     with tm.app.test_request_context(path):
         g.user = {"user": f"{RUN}-custom", "role": "custom", "perms": set(perms), "csrf": None}
         ep = tm.app.url_map.bind("localhost").match(path.split("?")[0])
         r = tm.app.view_functions[ep[0]](**ep[1])
+        code = r[1] if isinstance(r, tuple) and len(r) > 1 else (r[0] if isinstance(r, tuple) else r).status_code
         r = r[0] if isinstance(r, tuple) else r
-        return r.get_data(as_text=True)
+        return code, r.get_data(as_text=True)
 
 
 # a real network (normal mode), its alias and an opaque host reference (demo mode), the day's top infection
@@ -124,7 +126,7 @@ PATHS = [f"/api/events?latest=1&limit=1000&to={TO}", f"/api/stats?at={AT}", f"/a
          f"/api/svc/drill?metric=hosts&at={AT}", f"/api/svc/drill?metric=vulnerable&at={AT}"]
 
 print(f"Day {day.start.date()}: {len(REAL_IPS):,} real addresses, {len(REAL_NAMES)} company names, {len(REAL_HOSTS):,} host names to look for"
-      f" ({len(VENDORS & {v['name'] for v in tm.asn_registry.all().values()})} names skipped: also a product vendor)")
+      f" ({len(VENDORS & {v['name'] for v in tm.asn_registry.all().values()})} names left out: also a product vendor)")
 print("\n1. The detector finds real values in normal (unmasked) answers (counts only: this output may be shared)")
 normal = "".join(get(p)[1] for p in PATHS[:3] + PATHS[9:11])
 found = leaks(normal)
@@ -144,9 +146,10 @@ for p in PATHS:
 
 print("\n3. A role without 'unmasked' (external), even with demo=0")
 for p in PATHS[:2] + PATHS[9:11]:
-    body = as_role(p + "&demo=0", {"view"})
+    code, body = as_role(p + "&demo=0", {"view"})
     lk = leaks(body)
-    ok(f"external {p.split('?')[0]:22s}", body and not lk, ", ".join(lk))
+    ok(f"external {p.split('?')[0]:22s} (answered 200, nothing real in it)", code == 200 and body and not lk,
+       f"HTTP {code}" if code != 200 else ", ".join(lk))
 
 print("\n4. A demo viewer cannot test a raw address")
 real_ip = next(iter(sorted(REAL_IPS)))
@@ -174,8 +177,9 @@ for label, v in (("real network name", name), ("real AS number", f"AS{asn}"), ("
     n = total(f"/api/insight?kind=src_asn&value={v}&at={AT}&demo=1")
     ok(f"demo: the {label} gives nothing", n == 0, f"total={n}")
 for label, perms in (("external (no 'unmasked')", {"view"}),):
-    body = as_role(f"/api/insight?kind=src_asn&value={name}&at={AT}&demo=0", perms)
-    ok(f"{label}: the real network name gives nothing", json.loads(body).get("total") == 0, f"total={json.loads(body).get('total')}")
+    code, body = as_role(f"/api/insight?kind=src_asn&value={name}&at={AT}&demo=0", perms)
+    t_ = json.loads(body).get("total") if code == 200 else None
+    ok(f"{label}: the real network name gives nothing (answered 200, total 0)", t_ == 0, f"HTTP {code}, total={t_}")
 code, body = get(f"/api/svc/stats?at={AT}&asn={name}&demo=1")
 sv = json.loads(body) if code == 200 else {}
 ok("services, demo: a real network name as filter gives nothing", code == 200 and not (sv.get("total") or sv.get("hosts")),

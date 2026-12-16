@@ -1,12 +1,10 @@
 # Looking Glass, IntelMQ and the Elastic Stack
 
 An honest comparison of the free tools a CSIRT can use with its [Shadowserver](https://www.shadowserver.org/what-we-do/network-reporting/)
-reports, why Looking Glass exists, and how the three work **together**. Looking Glass is not a replacement for
-IntelMQ or the Elastic Stack: each does a different job, and Looking Glass is built to sit beside them. Every figure
-below has its source linked.
+reports, and how the three work **together**. Looking Glass is not a replacement for IntelMQ or the Elastic Stack:
+each does a different job, and Looking Glass sits beside them. Every figure has its source linked.
 
-**In 2½ minutes:** the problem, the tools, and the comparison on screen (the player starts at the comparison; the
-chapters take you anywhere else).
+**In 2½ minutes:** the problem, the tools, and the comparison on screen.
 
 [![Watch the overview (2:35) on YouTube](media/films/overview.jpg)](https://www.youtube.com/watch?v=emxvs2wKADc) <!-- film: overview start=130 -->
 
@@ -25,14 +23,13 @@ The Shadowserver Foundation sends free daily reports to national CSIRTs and netw
 covering 176 countries** ([Shadowserver, 2024 year in review][ss-2024]), in **more than 80 report types**
 ([Shadowserver report overview][ss-overview]). Each report runs every morning for the previous 24 hours.
 
-That is an excellent service, and a heavy one to use by hand:
+An excellent service, and a heavy one to use by hand:
 
 - **Volume.** A national CSIRT's mailbox can receive **well over a hundred report e-mails a day**, holding
   **tens of thousands of rows** across dozens of report types.
 - **Many shapes.** Every report type has its own columns ([Shadowserver report schemas][ss-schema]).
-- **Formats change.** Shadowserver has modified and extended report formats over time and acknowledged that this
-  can confuse recipients ([Shadowserver, 2021 report restructuring notice][ss-2021]); parsers have to follow
-  ([IntelMQ mailing list][imq-schema]).
+- **Formats change.** Shadowserver has modified and extended report formats and acknowledged that this can confuse
+  recipients ([2021 notice][ss-2021]); parsers have to follow ([IntelMQ mailing list][imq-schema]).
 - **No picture.** A ZIP of CSV files does not show what is happening in the country, where, or what to fix first.
 
 ## The tools today
@@ -46,8 +43,7 @@ e-mail). Around it: IntelMQ Manager (web interface), certbund-contact and Mailge
 and e-mail them, PGP-signed), Fody (contacts and sent tickets) and Tuency (constituency portal) ([IntelMQ universe][imq-universe]).
 
 Its latest release is on GitHub ([releases][imq-rel]). For Shadowserver it has a Reports API collector and a
-parser that can download Shadowserver's schema itself when `auto_update` is on, so new report types are read without
-waiting for an IntelMQ release ([bots][imq-bots]). It can send its events on to Elasticsearch (version 7) and to
+parser that can download Shadowserver's schema itself when `auto_update` is on ([bots][imq-bots]). It can send its events on to Elasticsearch (version 7) and to
 MISP, through the MISP API or as a MISP feed ([bots][imq-bots]). Dashboards are left to other tools, such as the
 Grafana-based Stats Portal ([overview][imq-overview]).
 
@@ -87,8 +83,7 @@ Kibana for local development and testing only.
 ### Shadowserver Dashboard
 
 Shadowserver's public dashboard shows up to two years of **aggregated, country-level** statistics, with nothing to
-install ([dashboard][ss-dash]). It is ideal for the big picture and for sharing; it does not show your constituency's
-individual hosts or let you follow them up.
+install ([dashboard][ss-dash]). It does not show your constituency's individual hosts or let you follow them up.
 
 ### Looking Glass
 
@@ -133,9 +128,8 @@ The tools are free. **The resources to run them are not**: servers, storage, ski
 - INTERPOL's 2025 assessment finds **capacity gaps are widespread** and threats are outpacing response capacity
   ([INTERPOL Africa Cyberthreat Assessment 2025][interpol]).
 
-Looking Glass is built for that reality: one modest server, a guided installer that checks every answer, and views
-that are useful on day one, so a small team, in any country, can see and act on its Shadowserver reports from day
-one, alongside IntelMQ and Elastic as it grows.
+Looking Glass is built for that: one modest server, a guided installer that checks every answer, and views that are
+useful on day one, alongside IntelMQ and Elastic as the team grows.
 
 ## Using them together
 
@@ -147,8 +141,7 @@ one, alongside IntelMQ and Elastic as it grows.
 
 Looking Glass reads the reports from the mailbox, the report API or a MongoDB you already have, and changes nothing
 upstream, so it runs next to an existing IntelMQ or Elastic set-up. Its connectors add its own analysis to the
-OpenCTI or MISP your team already uses, where it meets what IntelMQ sends: one place for the whole team, with each
-tool doing its own job.
+OpenCTI or MISP your team already uses, where it meets what IntelMQ sends.
 
 ## Sources
 
@@ -178,13 +171,3 @@ Checked in November 2026.
 [aa]: https://africanarguments.org/2026/10/cybersecurity-is-the-infrastructure-africa-is-forgetting-to-build/
 [interpol]: https://www.interpol.int/content/download/23094/file/INTERPOL_Africa_Cyberthreat_Assessment_Report_2025.pdf
 
-- Shadowserver, *2024: highlights of the year in review*: [link][ss-2024]
-- Shadowserver, *Overview of free public benefit network security reports*: [link][ss-overview]
-- Shadowserver, report schemas: [link][ss-schema]; 2021 report restructuring notice: [link][ss-2021]; public dashboard: [link][ss-dash]; Elasticsearch loader: [link][ss-es]
-- IntelMQ releases: [link][imq-rel]; bots reference: [link][imq-bots]; overview: [link][imq-overview]; installation (Linux packages): [link][imq-install]; certbund-contact: [link][imq-cbc]
-- Elastic, self-managed subscriptions (the feature matrix): [link][es-subs]; installing Elasticsearch: [link][es-install]
-- IntelMQ documentation, introduction: [link][imq-docs]; the IntelMQ universe: [link][imq-universe]; hardware requirements: [link][imq-hw]; schema update thread: [link][imq-schema]
-- Elastic, pricing FAQ: [link][es-faq]; AGPL announcement: [link][es-agpl]; Opster, Elasticsearch minimum requirements: [link][es-size]
-- UNIDIR, *Strengthening national CSIRT cooperation* (2025): [link][unidir]
-- African Arguments, *Cybersecurity is the infrastructure Africa is forgetting to build* (2026): [link][aa]
-- INTERPOL, *Africa Cyberthreat Assessment Report 2025*: [link][interpol]

@@ -22,7 +22,8 @@ outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	su
 outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	| sudo tee "/etc/apt/sources.list.d/mongodb-org-$SERIES.list" >/dev/null
 outside the pipeline's folder and the platform's top	database/deploy.sh	install_mongo_key	gpg --dearmor < "$d/key.asc" > "$d/keyring.gpg" || { rm -rf "$d"; die "MongoDB's signing key could not be converted (gpg --dearmor)"; }
 outside the pipeline's folder and the platform's top	database/deploy.sh	install_mongo_key	sudo install -m 644 "$d/keyring.gpg" "$2" || { rm -rf "$d"; die "MongoDB's signing key could not be installed as $2"; }
-outside the pipeline's folder and the platform's top	database/deploy.sh	tool_cfg	printf 'password: "%s"\n' "${MONGO_PASSWORD//\"/\\\"}" > "$f"; printf '%s' "$f"
+backups/	database/deploy.sh	<top>	( umask 077; : > "$DUMP" )
+outside the pipeline's folder and the platform's top	database/deploy.sh	tool_cfg	printf 'password: "%s"\n' "$p" > "$f"; printf '%s' "$f"
 a copy of a secret into env_backups/ or secrets/	database/env_backups.py	folder_of	os.makedirs(d, mode=0o700, exist_ok=True) [names: env_backups]
 a copy of a secret into env_backups/ or secrets/	database/env_backups.py	keep_copy	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp, env_backups]
 a copy of a secret into env_backups/ or secrets/	database/env_backups.py	keep_copy	os.replace(tmp, dest) [names: .tmp, env_backups]
@@ -174,7 +175,6 @@ not a writer (a > in a message, or a read)	install.sh	CONT_OF	https://malpedia.c
 install-logs/	install.sh	bg_wait	"$@" >> "$LOG" 2>&1 < /dev/null &
 outside the pipeline's folder and the platform's top	install.sh	gauge_close	echo STOP > "$GAUGE_STATUS"; GAUGE_OPEN=0
 outside the pipeline's folder and the platform's top	install.sh	gauge_open	exec 3> >(exec whiptail --title " Installing " --backtitle "$TITLE" --gauge "$GAUGE_MSG" 9 $W "$PCT")
-outside the pipeline's folder and the platform's top	install.sh	gauge_status	gauge_status() { printf '%s\n%s\n' "$1" "$2" > "$GAUGE_STATUS.tmp" && mv -f "$GAUGE_STATUS.tmp" "$GAUGE_STATUS"; }
 install-logs/	install.sh	log	log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >> "$LOG"; }
 outside the pipeline's folder and the platform's top	install.sh	mongo_local_questions	sudo -n cat /etc/looking-glass/mongo-admin.env > "$ETC_TMP" 2>/dev/null && ADMIN_ENV="$ETC_TMP"
 install.answers	install.sh	save_answers	for k in "${!MEM[@]}"; do printf '%s=%s\n' "$k" "${MEM[$k]}" >> "$LAST"; done
@@ -191,9 +191,7 @@ outside the pipeline's folder and the platform's top	platform/deploy/library_cop
 outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	os.makedirs(os.path.dirname(new), exist_ok=True) [names: MOVED.txt]
 outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	os.rename(old, new) [names: MOVED.txt]
 outside the pipeline's folder and the platform's top	platform/deploy/library_copy.py	move_once	shutil.copytree(old, new, symlinks=True) [names: MOVED.txt]
-data/ (platform)	platform/deploy/update_helper.sh	<top>	&& mkdir -p "$project/data/update" \
 not a writer (a > in a message, or a read)	platform/deploy/update_helper.sh	<top>	install)
-data/ (platform)	platform/deploy/update_helper.sh	<top>	mkdir -p "$project/data/update" && chmod 700 "$project/data/update" && chown "$user:" "$project/data/update" "$project/deploy/$name.service" "$project/deploy/$name.path" 2>/dev/null || true
 outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -d -m 700 -o "$user" -g "$(id -gn "$user")" "$state" \
 outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.path" "$unit_dir/$name.path"
 outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
@@ -207,9 +205,13 @@ data/ (platform)	platform/deploy/update_run.py	state_dir	os.mkdir(STATE, 0o700)
 backups/	platform/deploy/update_run.py	update	os.makedirs(dest, mode=0o700, exist_ok=True) [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
 outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	update	tempfile.TemporaryDirectory(prefix="lg-update-") [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
 backups/	platform/manage/backup.sh	<top>	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256"
-backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$out" || { rm -f "$out"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; exit 3; }
-backups/	platform/manage/backup.sh	<top>	mkdir -p "$dest"
-backups/	platform/manage/backup.sh	make_tar	--exclude="$name/data/audit_signing/signing_key" --exclude="$name/data/audit_signing/.lock" -czf "$out" "$name" 2> "$errf" || rc=$?
+backups/	platform/manage/backup.sh	<top>	chmod 600 "$part"; mv -f -- "$part" "$out"; part=""
+backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [ "$with_db" = 0 ] || db_backup || true; exit 3; }
+backups/	platform/manage/backup.sh	fail	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256" && chmod 600 "$out.sha256" \
+backups/	platform/manage/backup.sh	fail	chmod 600 "$out.part" && mv -f -- "$out.part" "$out" || fail "the finished dump could not be put in place ($out)"
+backups/	platform/manage/backup.sh	fail	mkdir -p "$dest"
+backups/	platform/manage/backup.sh	fail	mongodump --config="$cfgdir/mongodump.yaml" --db="$db" --archive --gzip --quiet | bc_encrypt "$key" > "$out.part"
+backups/	platform/manage/backup.sh	make_tar	--exclude="$name/backups" -czf "$out" "$name" 2> "$errf" || rc=$?
 data/ (platform)	platform/manage/fetch_offline_names.py	_fetch	tempfile.mkstemp(prefix=".lg-dl-", dir=DATA)
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	open(tmp, "w", encoding="utf-8") [names: .tmp]
 data/ (platform)	platform/manage/fetch_offline_names.py	fetch_attack	os.replace(tmp, p) [names: .tmp]
@@ -236,6 +238,10 @@ install-logs/	install.sh	<top>	printf '%s\n' "$_why" | tee -a "$LOG"
 install-logs/	install.sh	<top>	bash -c 'cd "$1" && manage/fetch_offline_names.py --unschedule' _ "$PF_DIR" >> "${LOG:-/dev/null}" 2>&1 || true
 outside the pipeline's folder and the platform's top	database/safe_libraries.py	install	open(a.out, "w", encoding="utf-8")
 not a writer (a > in a message, or a read)	install.sh	CONT_OF	Leave it at off to keep the replay starting whenever the reports arrive. Changeable later in Settings > Country." "$(p="$(prev OPS_START)"; printf '%s' "${p:-off}")" v_time
+outside the pipeline's folder and the platform's top	install.sh	audit_key_out	"$PF_DIR" "$(id -un)" "$d/why" > "$d/step" 2>> "${LOG:-/dev/null}" || rc=$?
+install-logs/	install.sh	audit_key_out	if ! "$py" -I -X "$LG_PYX" "$PF_DIR/audit_checkpoint.py" key >> "${LOG:-/dev/null}" 2>&1; then
+not a writer (a > in a message, or a read)	install.sh	audit_key_out	if len(steps) > 1:
+outside the pipeline's folder and the platform's top	install.sh	gauge_status	if printf '%s\n%s\n' "$1" "$2" > "$t" && mv -f "$t" "$GAUGE_STATUS"; then return 0; fi
 the code	platform/deploy/update_run.py	adopt	os.open(os.path.join(work, ADOPT_MARK), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
 outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	adopt	tempfile.TemporaryDirectory(prefix="lg-adopt-")
 the code	platform/deploy/update_run.py	adopt_move	os.rename(src, dst)

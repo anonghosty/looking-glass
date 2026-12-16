@@ -309,18 +309,15 @@ def drop_hosts(store, day, cfg=None, rekey=None):
     return done
 
 
-def update_findings(store, result, cfg=None, rekey=None):
-    """One finding per key, updated day by day (never duplicated): a pattern by its stable id, a similar set by the
-    finding of the group it joined (alias), an abnormal issue count by "S:" + its address, a lead host by "H:" + its address.
-    store: {"findings": {key: {...}}, "alias": {set_id: key}}; changed in place and returned. A finding quiet for
-    quiet_days closes; seen again it reopens as a continuation of itself (continues / continued_in kept by findings.py).
-    A finding's hosts ticked at creation are fixed ("ticked"); later days only add to "seen". After keep_hosts_days the
-    addresses go (drop_hosts; rekey: hostpat_worker.rekey)."""
-    cfg = cfg or result.get("config") or config()
-    day = result["day"]
-    if day <= store.get("through", ""):                    # each day once, in order: a rerun changes nothing
-        return store
-    store["through"] = day
+# findings.json keeps "applied" and "day_n" for this many of the latest days: the 8 days the worker reads again, and the
+# day a finding was last seen before one of them (_reapply never takes a day away that leaves it over keep_closed_days,
+# at most 31, before "through")
+KEEP_APPLIED = 40
+
+
+def _seen(store, result, cfg, rekey):
+    """The day's keys as update_findings applies them: [(key, kind, n, hosts)], a similar set by its group's finding
+    (alias, added to here), an address whose finding is keyed by its hash (drop_hosts) by that hash."""
     fs = store.setdefault("findings", {})
     alias = store.setdefault("alias", {})
     seen_keys = []
@@ -337,8 +334,115 @@ def update_findings(store, result, cfg=None, rekey=None):
         seen_keys.append(("H:" + ip, "host", 1, [ip]))
     for i, (key, kind, n, hosts) in enumerate(seen_keys):
         if key not in fs and rekey is not None and _address_key(key) and rekey(key) in fs:
-            key = rekey(key)                               # its address no longer kept (drop_hosts): the same finding
-            seen_keys[i] = (key, kind, n, hosts)
+            seen_keys[i] = (rekey(key), kind, n, hosts)   # its address no longer kept (drop_hosts): the same finding
+    return seen_keys
+
+
+def _record(store, day, sig, seen_keys):
+    """The day as applied: its result's signature ("applied") and each pattern finding's count that day ("day_n", so a
+    later re-apply can give a finding back the count of the day it was last seen). Pattern keys only, no address; the
+    latest KEEP_APPLIED days kept."""
+    applied = store.setdefault("applied", {})
+    day_n = store.setdefault("day_n", {})
+    applied[day] = sig
+    day_n[day] = {k: n for k, kind, n, _ in seen_keys if kind == "pattern"}
+    for d in sorted(applied)[:-KEEP_APPLIED]:
+        del applied[d]
+    for d in sorted(day_n)[:-KEEP_APPLIED]:
+        del day_n[d]
+
+
+def _gap(a, b, quiet):
+    """1 when a finding seen on day a and next on day b closed between them and reopened on b (a run each day: quiet for
+    quiet_days closes it), else 0."""
+    return 1 if a and b and _days_between(a, b) > quiet else 0
+
+
+def _reapply(store, result, cfg, rekey):
+    """A day on or before "through" whose result changed since it was applied (its reports came in after the run that
+    applied it, or it was never applied): its earlier contribution is replaced by the new one, so the findings end as if
+    the days had come in order. Never undone: a finding's first-seen day and the hosts ticked then; a finding is never
+    removed here (no day is taken away that would make it due for removal). The clock is "through"."""
+    day, clock, quiet = result["day"], store["through"], cfg["quiet_days"]
+    fs = store["findings"]
+    now = {}
+    seen_keys = _seen(store, result, cfg, rekey)
+    for key, kind, n, hosts in seen_keys:                 # as the in-order path: the first hosts, the last count
+        now[key] = (kind, n, now[key][2] if key in now else hosts)
+    day_n = store.get("day_n") or {}
+    touched = set()
+    for key, f in fs.items():                             # the day's earlier contribution its new result lacks
+        days = f.get("days") or []
+        if key in now or day not in days or day == (f.get("first") or min(days)):
+            continue
+        rest = sorted(d for d in days if d != day)
+        if _days_between(rest[-1], clock) > cfg.get("keep_closed_days", 31):
+            continue
+        prev = max((d for d in rest if d < day), default=None)
+        nxt = min((d for d in rest if d > day), default=None)
+        f["reopened"] = max(0, f.get("reopened", 0) + _gap(prev, nxt, quiet)
+                            - _gap(prev, day, quiet) - _gap(day, nxt, quiet))
+        f["days"] = rest
+        if f.get("last") == day:
+            f["last"] = rest[-1]
+            if f.get("kind") == "pattern":
+                f["n"] = (day_n.get(rest[-1]) or {}).get(key, f["n"])
+        touched.add(key)
+    for key, (kind, n, hosts) in now.items():           # the day's new result
+        f = fs.get(key)
+        touched.add(key)
+        if f is None:
+            fs[key] = {"key": key, "kind": kind, "first": day, "last": day, "days": [day], "n": n, "status": "open",
+                       "ticked": sorted(hosts), "reopened": 0}
+            continue
+        days = f.setdefault("days", [])
+        if day not in days:
+            prev = max((d for d in days if d < day), default=None)
+            nxt = min((d for d in days if d > day), default=None)
+            f["reopened"] = (f.get("reopened", 0) + _gap(prev, day, quiet) + _gap(day, nxt, quiet)
+                             - _gap(prev, nxt, quiet))
+            days.append(day)
+            days.sort()
+            if day < (f.get("first") or day):             # seen earlier than it was made: made that day, its hosts
+                f["first"] = day
+                if "ticked" in f:                         # never back once drop_hosts took it
+                    f["ticked"] = sorted(hosts)
+        if day >= f.get("last", day):
+            f["last"], f["n"] = day, n
+    for key in touched:
+        f = fs[key]
+        f["status"] = "closed" if _days_between(f["last"], clock) >= quiet else "open"
+    drop_hosts(store, clock, cfg, rekey)
+    return seen_keys
+
+
+def update_findings(store, result, cfg=None, rekey=None):
+    """One finding per key, updated day by day (never duplicated): a pattern by its stable id, a similar set by the
+    finding of the group it joined (alias), an abnormal issue count by "S:" + its address, a lead host by "H:" + its address.
+    store: {"findings": {key: {...}}, "alias": {set_id: key}, "through": the latest day applied, "applied": {day: its
+    result's "sig"}, "day_n": {day: {pattern key: n}}}; changed in place and returned. A finding quiet for quiet_days
+    closes; seen again it reopens as a continuation of itself (continues / continued_in kept by findings.py).
+    A finding's hosts ticked when it is made are fixed ("ticked"); a later day adds itself to "days" and sets "n" and
+    "last". After keep_hosts_days the addresses go (drop_hosts; rekey: hostpat_worker.rekey).
+    A day after "through" is applied once, in order. A day on or before it is applied again (_reapply) when its result's
+    "sig" differs from the one recorded when it was applied: its reports changed after a run applied it (the hourly run
+    sees a day before all its reports are in), or it was never applied, or findings.json predates "applied". The same
+    "sig" again, or a result without one, changes nothing."""
+    cfg = cfg or result.get("config") or config()
+    day = result["day"]
+    sig = result.get("sig")
+    if day <= store.get("through", ""):
+        if sig is None or (store.get("applied") or {}).get(day) == sig:
+            return store                                   # applied as it is: a rerun changes nothing
+        _record(store, day, sig, _reapply(store, result, cfg, rekey))
+        return store
+    store["through"] = day
+    fs = store.setdefault("findings", {})
+    alias = store.setdefault("alias", {})
+    seen_keys = _seen(store, result, cfg, rekey)
+    if sig is not None:
+        _record(store, day, sig, seen_keys)
+    for key, kind, n, hosts in seen_keys:
         f = fs.get(key)
         if f is None:
             fs[key] = {"key": key, "kind": kind, "first": day, "last": day, "days": [day], "n": n, "status": "open",

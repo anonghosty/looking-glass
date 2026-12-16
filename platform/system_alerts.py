@@ -348,10 +348,12 @@ class Alerts:
         import loader_gate
         if now is None and self._last_current is not None and loader_gate.busy() \
                 and time.monotonic() - self._last_current[0] < BUSY_REUSE_S:
-            return list(self._last_current[1])
+            # the data guard's items depend on who asks (administrators only, never in demo mode): never handed on
+            # from another person's read, always read for this one (review 2026-12-15, B15-2)
+            return list(self._last_current[1]) + self._data_guard(None)
         out = self.current(now)
         if now is None:
-            self._last_current = (time.monotonic(), out)
+            self._last_current = (time.monotonic(), [a for a in out if not str(a.get("key", "")).startswith("data-guard:")])
         return list(out)
 
     def _pipeline_status(self):
@@ -485,6 +487,7 @@ class Alerts:
         out += self._sandbox(now)
         out += self._data_mode(now)
         out += self._workers_fresh(now)
+        out += self._backup_fresh(now)
         out += self._ops_day(now)
         out += self._pipeline_secrets(now)
         out += self._update_login(now)
@@ -709,7 +712,9 @@ class Alerts:
             perms = [str(p)[:40] for p in (e.get("perms") or []) if p][:20]
             n = int(e.get("accounts") or 0) if str(e.get("accounts") or "0").isdigit() else 0
             why = ("'settings' is for administrators only: make a person an administrator if they need those pages"
-                   if "settings" in perms else "each belongs to another role only")
+                   if "settings" in perms else
+                   "'audit' is the Auditor role's only: give a person the Auditor role for the Audit portal"
+                   if "audit" in perms else "each belongs to another role only")
             out.append({"key": f"role-perms-removed:{role}:{round(at)}", "problem": True,
                         "title": f"Permissions taken off the role {role}",
                         "text": (f"at {_when(at)}, Looking Glass took {', '.join(perms) or 'permissions'} off the role "
@@ -1122,6 +1127,15 @@ class Alerts:
         try:
             import worker_freshness
             return worker_freshness.bell(self.base_dir, now)
+        except Exception:                                # noqa: BLE001  never break the bell over this
+            return []
+
+    def _backup_fresh(self, now):
+        """The backup and the report database's dump: stale, failed, not set up or missing (backup_fresh.py),
+        administrators only."""
+        try:
+            import backup_fresh
+            return backup_fresh.bell(self.base_dir, now)
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
 

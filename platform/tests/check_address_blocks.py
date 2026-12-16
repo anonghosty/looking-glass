@@ -249,9 +249,12 @@ ok("Identify networks moved to the network list", 'id="btnIdentify"' in card and
 ok("the live summary: N networks, M address blocks, K other ranges (singular and plural)",
    '${plural(k.nets, "network")}, ${plural(k.blocks, "address block")}, ${plural(k.other, "other range")}' in sj
    and "n === 1 ? one : (many || `${one}s`)" in sj)
+# what Apply settings sends: wanted() (settings.js), whose object since 2026-12-11 also carries ops_start / ops_missing
+wanted = sj.split("function wanted() {", 1)[1].split("\n  }\n", 1)[0] if "function wanted() {" in sj else ""
 ok("the settings saved as before: country, time zone, whole networks as AS numbers, chosen blocks and other ranges as address ranges",
-   'return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort() : [],' in sj
-   and 'cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [] };' in sj
+   'return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort() : [],' in wanted
+   and 'cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [],' in wanted
+   and "body: JSON.stringify({ ...w, block_networks: blockNetworks() })" in sj and "const w = wanted();" in sj
    and "const cidrList = () => others.slice();" in sj and "const blockList = () => [...allPicked()];" in sj
    and 'fetch("/api/settings", { method: "POST"' in sj)
 ok("…and beside them, with the same Apply settings, the row each chosen block was ticked or added in (block_networks)",
@@ -262,7 +265,20 @@ print("9. Remembered: the network each block was chosen under (data/constituency
 import json  # noqa: E402
 import stat  # noqa: E402
 import tempfile  # noqa: E402
+import atexit  # noqa: E402
+import shutil  # noqa: E402
 tmpd = tempfile.mkdtemp(prefix="lg-blocks-")
+
+
+def drop_tmpd():
+    """Remove this check's own temporary folder: only a folder named lg-blocks-* directly in the temporary folder."""
+    if os.path.basename(tmpd).startswith("lg-blocks-") and os.path.dirname(tmpd) == os.path.abspath(tempfile.gettempdir()) \
+            and os.path.isdir(tmpd) and not os.path.islink(tmpd):
+        os.chmod(tmpd, 0o700)
+        shutil.rmtree(tmpd, ignore_errors=True)
+
+
+atexit.register(drop_tmpd)          # also when a step above the last line raises
 fake_st = SimpleNamespace(path=os.path.join(tmpd, "settings.json"))
 P = AB.chosen_path(fake_st)
 ok("the file sits beside settings.json", P == os.path.join(tmpd, "constituency_blocks.json"))
@@ -294,7 +310,12 @@ with open(P, "w", encoding="utf-8") as fh:
     json.dump({"192.0.2.0/24": "64500", "bad": "1", "198.18.9.0/24": "x"}, fh)
 ok("…only its sound records are used", AB.load_chosen(P) == {"192.0.2.0/24": "64500"})
 os.chmod(P, 0)
-unreadable = AB.load_chosen(P) if os.geteuid() != 0 else {}
+if os.geteuid() != 0:
+    unreadable = AB.load_chosen(P)
+else:                                     # root reads a mode-0 file: its open() refused as for anyone else
+    from unittest import mock
+    with mock.patch("builtins.open", side_effect=PermissionError(13, "Permission denied", P)):
+        unreadable = AB.load_chosen(P)
 os.chmod(P, 0o600)
 ok("an unreadable file means no records", unreadable == {})
 app9 = Flask("c9")
@@ -329,5 +350,7 @@ ok("services: the same, never while the day is still waiting for its report",
    "} else if (!filtered && r.total === 0 && !state.waiting) {" in svj
    and "msg = COUNTRY.restricted ? `No records for your constituency on ${r.day}.` : `No records reported on ${r.day}.`;" in svj)
 
+drop_tmpd()
+ok("this check leaves no temporary folder (its lg-blocks-* removed)", not os.path.exists(tmpd), tmpd)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

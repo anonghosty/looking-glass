@@ -1327,6 +1327,12 @@ def make(db, quarter, base, today=None, exclude=(), F=None, scope=None):
     return R, PS, X, W, A, rows, G
 
 
+def _read(p, text=False):
+    """A file's whole content, the file closed at once (B10-2: open() without with)."""
+    with (open(p, encoding="utf-8") if text else open(p, "rb")) as f:
+        return f.read()
+
+
 def publish(out, R, X, W, A, rows, G, made, prev_hosts=()):
     """Writes the CSVs and the two PDFs; then checks no output carries an address (guard 8). Returns (status, files)."""
     import quarterly_pdf
@@ -1349,7 +1355,7 @@ def publish(out, R, X, W, A, rows, G, made, prev_hosts=()):
             if hkey(m.group(0)) in known or m.group(0) not in texts:
                 return True
         return False
-    leaks = [os.path.basename(p) for k, p in files.items() if not k.startswith("pdf") and leaky(open(p, encoding="utf-8").read())]
+    leaks = [os.path.basename(p) for k, p in files.items() if not k.startswith("pdf") and leaky(_read(p, text=True))]
     leaks += [os.path.basename(p) for p, d in drawn if any(leaky(t) for t in d)]
     if leaks:                           # never leave an output with an address in it
         for p in files.values():
@@ -1742,7 +1748,7 @@ def build(db, base, quarter, made, today=None, now=None, exclude=(), F=None, sco
               "rows_outside_constituency": sum(R["rep_out"].values()),
               **({"oldest_day": R["oldest_day"].isoformat() if R.get("oldest_day") else ""} if R.get("oldest_known") else {}),
               "files": {k: {"name": os.path.basename(p), "bytes": os.path.getsize(p),
-                            "sha256": hashlib.sha256(open(p, "rb").read()).hexdigest()} for k, p in files.items()}}
+                            "sha256": hashlib.sha256(_read(p)).hexdigest()} for k, p in files.items()}}
         summ = dict(summary_of(R, X["netname"]), valid=valid, generated_at=gen,
                     workflow={k: W[k] for k in ("opened", "closed", "advisory_sent", "expired", "still_open", "approved",
                                                 "rejected", "waiting", "reviews")},
@@ -2253,6 +2259,10 @@ def install(app, ctx):
             return jsonify(error=REFUSE["admin"]), 403
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
+        # making a quarter again writes its purge permit (sync_permits): a session younger than 12 hours, as the
+        # purge switch asks (B10-3)
+        if not ctx.get("fresh", lambda: False)():
+            return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
         quarter = str((reqjson.obj()).get("quarter") or "").strip().upper()
         if not Q_RE.match(quarter):
             return jsonify(error="Choose a quarter, like 2026Q4."), 400

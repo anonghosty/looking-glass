@@ -383,6 +383,6 @@ if cap_was is not None:
     ok(f"...the largest key-work estimate ({worst:,}) is well under KEY_WORK_MAX ({cap_was:,})", 0 < worst <= cap_was // 2, worst)
 print(f"made-up check-ins: {total}, largest key-work estimate {worst:,}, KEY_WORK_MAX {cap_was}")
 
-print(f"\none request, {N:,} records: {wall:.2f} s ({cpu:.2f} s CPU), decoding {spent:.3f} s of {REQ} s, {n_skipped:,} lines skipped")
+print(f"\none request, {N:,} records: {wall:.2f} s ({cpu:.2f} s CPU), decoding {spent:.3f} s of {REQ} s, {n_skipped:,} lines past the budget left undecoded")
 print(f"{checks - len(fails)} of {checks} beacon page budget checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

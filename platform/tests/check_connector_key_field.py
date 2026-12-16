@@ -10,7 +10,8 @@ static/js/connectors-admin.js, the held copy when there is one), never into the 
 2. The card's "New key" button opens keyEditor().
 3. Gate: no static/js file asks for a key, password, token or secret with prompt().
 
-Without node part 1 skips (77); with LG_NO_SKIP=1 it fails instead. Run: .venv/bin/python tests/check_connector_key_field.py"""
+Without node parts 2 and 3 still run and the check ends with 77 (part 1 not run); with LG_NO_SKIP=1 or LG_SUITE=all
+part 1 fails instead. Run: .venv/bin/python tests/check_connector_key_field.py"""
 import glob
 import json
 import os
@@ -41,12 +42,13 @@ ok("keyEditor() is found in connectors-admin.js", bool(fn))
 
 print("1. keyEditor() runs")
 node = os.environ.get("LG_NODE") or shutil.which("node") or next(iter(sorted(glob.glob(os.path.expanduser("~/lg-node/*/bin/node")))), None)
-if not node:
-    if os.environ.get("LG_NO_SKIP") == "1":
-        ok("node is installed (LG_NO_SKIP=1)", False, "no node")
+no_node = not node
+if no_node:
+    # parts 2 and 3 need no node and still run; part 1 fails where nothing may be skipped, else the check ends with 77
+    if os.environ.get("LG_NO_SKIP") == "1" or os.environ.get("LG_SUITE") == "all":
+        ok("node is installed (LG_NO_SKIP=1 or LG_SUITE=all)", False, "no node")
     else:
-        print("SKIPPED: node is not installed here (CI runs this check)")
-        sys.exit(77)
+        print("  NOT RUN part 1: node is not installed here (counted at the end)")
 elif fn:
     prog = r"""
 class E { constructor(tag, cls, text) { this.tag = tag; this.className = cls || ""; this.textContent = text == null ? "" : String(text);
@@ -94,4 +96,7 @@ for f in sorted(glob.glob(os.path.join(PF, "static", "js", "*.js"))):
 ok("no static/js file asks for a key, password, token or secret with prompt()", not asks, asks)
 
 print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if no_node and not fails:                       # parts 2 and 3 passed; part 1 was not run: counted, never a pass
+    print("SKIPPED: part 1 (keyEditor() under node): node is not installed here")
+    sys.exit(77)
 sys.exit(1 if fails else 0)

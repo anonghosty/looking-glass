@@ -42,9 +42,9 @@ if not node:
     print("SKIPPED: node is not installed here (CI runs this check)")
     sys.exit(77)
 held = os.environ.get("LG_HELD_DIR", "")
-pick = lambda name, sub: (os.path.join(held, name + ".new") if held and os.path.isfile(os.path.join(held, name + ".new"))
-                          else os.path.join(PF, "static", sub, name))
-js_path, ld_path = pick("management.js", "js"), pick("loader.js", "js")
+pick = lambda name, rel: (os.path.join(held, name + ".new") if held and os.path.isfile(os.path.join(held, name + ".new"))
+                          else os.path.join(PF, rel))
+js_path, ld_path = pick("management.js", "static/js/management.js"), pick("loader.js", "static/js/loader.js")
 src = open(js_path, encoding="utf-8").read()
 ld_src = open(ld_path, encoding="utf-8").read()
 # LGShare with the helpers just above it (from the comment that introduces it), in a block of its own
@@ -139,21 +139,27 @@ ok("5. Explain all: exactly the issues the list shows (11 issues; the 12th row, 
    len(out["explain"]) == 11 and "examplebot" not in out["explain"], out["explain"])
 
 # 2026-12-11 (the user: "services shouldnt list infections"; a finding's code lost on the switch to the other side)
-mgpy = open(os.path.join(PF, "management.py"), encoding="utf-8").read()
+mgpy = open(pick("management.py", "management.py"), encoding="utf-8").read()     # the held copy too, as rows 1-5
 ok("6. Exposure lists its own issues only: management.py asks no infections_of for the services top list",
    'ctx["infections_of"]' not in mgpy and re.search(r"^\s*infections_on = \[\]\s*$", mgpy, re.M) is not None)
-mgjs = open(os.path.join(PF, "static", "js", "management.js"), encoding="utf-8").read()
-# the handler sits inside the per-button loop since the review page's ?alt= (2026-12-11): its own drill-down code per
-# platform, else the shown code carried
-sw = re.search(r'b\.addEventListener\("click", \(\) => \{\n\s*if \(state\.plat === b\.dataset\.plat(.*?)\n\s*\}\);', mgjs, re.S)
+mgjs = src                                         # the same file rows 1-5 run (the tree under test, or its held copy)
+
+
+def carries_code(js):
+    """The switch handler and whether it carries the shown code. The handler sits inside the per-button loop since the
+    review page's ?alt= (2026-12-11): its own drill-down code per platform, else the shown code carried."""
+    sw = re.search(r'b\.addEventListener\("click", \(\) => \{\n\s*if \(state\.plat === b\.dataset\.plat(.*?)\n\s*\}\);', js, re.S)
+    return sw, bool(sw) and ": (state.filters[state.plat] || {}).code" in sw.group(1) \
+        and "if (code) state.filters[state.plat] = { ...(state.filters[state.plat] || {}), code }" in sw.group(1)
+
+
+sw, carried = carries_code(mgjs)
 ok("7. switching side keeps the finding's code (it goes with the switch, never the whole day under the code)",
-   bool(sw) and ": (state.filters[state.plat] || {}).code" in sw.group(1)
-   and "if (code) state.filters[state.plat] = { ...(state.filters[state.plat] || {}), code }" in sw.group(1),
-   sw.group(1)[:300] if sw else "no switch handler found")
-# the planted negative: the old handler (no code carried) must fail the same test
+   carried, sw.group(1)[:300] if sw else "no switch handler found")
+# the planted negative: the old handler (no code carried) must fail the same predicate as row 7
 old = 'button[data-plat]")) b.addEventListener("click", () => {\n    if (state.plat === b.dataset.plat) return;\n    state.plat = b.dataset.plat;\n    load(true);\n  });'
-sw_old = re.search(r'b\.addEventListener\("click", \(\) => \{\n\s*if \(state\.plat === b\.dataset\.plat(.*?)\n\s*\}\);', old, re.S)
-ok("…the planted negative (the old handler, no code carried) is caught", bool(sw_old) and "const code" not in sw_old.group(1))
+sw_old, carried_old = carries_code(old)
+ok("…the planted negative (the old handler, no code carried) is caught by row 7's own test", bool(sw_old) and not carried_old)
 
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))

@@ -4,7 +4,8 @@
 """shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder
 with made-up values only:
 1. the end of a run (after_run) writes every shared file the platform reads: shared/ 755, each file 644, the run lock
-   as a second name of .pipeline.lock, the pipeline's modules in shared/lib/; a name not on the list is refused
+   shared/.pipeline.lock (one file; a top-level .pipeline.lock is the old, dead one), the pipeline's modules in
+   shared/lib/; a name not on the list is refused
 2. the content check at the end of a run: a key file, a copied .env, a token or a password with a value anywhere in
    the folder outside .env, env_backups/ and secrets/ is a finding (logged as an error, in shared/secrets_check.json);
    the same in .env, env_backups/ and secrets/ is not; a file the release ships, as shipped, is not; in the report
@@ -30,6 +31,7 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 fails, checks = [], 0
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def run_g(argv, timeout=120, **kw):
@@ -66,6 +68,9 @@ def ok(label, cond, info=""):
 
 def done():
     print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+    if NOT_HERE and not fails:
+        print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+        sys.exit(77)
     sys.exit(1 if fails else 0)
 
 
@@ -270,7 +275,10 @@ try:
         ok("a shared file that cannot be read", rs.get("shared/code_check.json") == "unreadable", rs)
         os.chmod(s / "code_check.json", 0o644)
     else:
-        ok("a shared file that cannot be read (not as root)", not NO_SKIP)
+        if NO_SKIP:
+            ok("a shared file that cannot be read (not as root)", False, "run as root: root reads every file")
+        print("  not run here: a shared file that cannot be read (as root every file can be read)")
+        NOT_HERE.append("3, a shared file that cannot be read (run as root)")
 
     print("5. The end of a real run: shadowserver_pipeline.main hands after_run the settings, and every file is written")
     import ast
@@ -295,9 +303,18 @@ try:
 
     print("4. run.sh from cron's environment: a code link stops the run")
     run_sh = HERE / "run.sh"
-    plat_src = HERE.parent / "platform" / "deploy"
+    # the platform: test_report_names.platform_dir, the one lookup the pipeline's tests share (LG_PLATFORM_DIR, else
+    # the platform beside it, as the pipeline finds it)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_report_names as trn
+    plat_dir, plat_tried = trn.platform_dir()
+    plat_src = Path(plat_dir or HERE.parent / "platform") / "deploy"
     if not (plat_src / "verify_install.py").is_file():
-        ok("the platform's deploy/verify_install.py is beside the pipeline (the release's layout)", not NO_SKIP, str(plat_src))
+        if NO_SKIP:
+            ok("the platform's deploy/verify_install.py is beside the pipeline (the release's layout)", False,
+               f"{plat_src}; tried: {', '.join(plat_tried)}")
+        print(f"  not run here: 4 needs the platform's deploy/verify_install.py beside the pipeline ({plat_src})")
+        NOT_HERE.append("4, run.sh from cron's environment (the platform is not beside the pipeline)")
     else:
         top = root / "lg"
         db, pf = top / "database", top / "platform"

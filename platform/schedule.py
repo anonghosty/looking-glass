@@ -451,7 +451,7 @@ def clock_check(server_now, synced=None, db_now=None, browser_skews=()):
     skews = [s for s in browser_skews if s is not None]
     b_skew = round(statistics.median(skews)) if skews else None
     if b_skew is not None and abs(b_skew) > SKEW_SECONDS:
-        problems.append(f"The browsers using the platform are {abs(b_skew)} seconds away from the server's clock: "
+        problems.append(f"The administrators' browsers are {abs(b_skew)} seconds away from the server's clock: "
                         "the server's clock (or theirs) is wrong. Synchronise it with network time.")
     return {"ok": not problems, "problems": problems, "synced": synced, "db_skew": db_skew, "browser_skew": b_skew}
 
@@ -474,7 +474,7 @@ def describe(start, zone, now, missing="wait", lead=LEAD_MINUTES):
 # what the running service last found (app.py sets it; the bell reads it): {"clock": clock_check's answer,
 # "awaiting": the schedule's awaiting, "at": time}
 STATE = {"clock": None, "awaiting": None, "at": 0.0}
-SKEWS = []                                # recent browsers' clock minus the server's (seconds), newest last, kept short
+SKEWS = []                                # recent administrators' browsers' clock minus the server's (seconds), newest last
 
 
 def note_browser_skew(client_ms, server_now):
@@ -626,7 +626,10 @@ def install(app, ctx):
 
     @app.before_request
     def _ops_browser_clock():
-        if request.path == "/api/clock" and request.args.get("c"):
+        # only the administrators' own browsers count (the bell is theirs): any other signed-in role could send a
+        # made-up clock 26 times and move the median, so the administrators were told the server's clock is wrong
+        # (B11-4)
+        if request.path == "/api/clock" and request.args.get("c") and ctx["has_perm"]("settings"):
             note_browser_skew(request.args.get("c"), utcnow())
 
     @app.route("/api/ops/status")

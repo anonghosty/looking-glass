@@ -113,6 +113,12 @@ def _at_rest(data_dir, pipeline_dir):
                                "Report database (MongoDB)": at_rest.mongo_dbpath(),
                                "Report copies (the pipeline)": copies})
         rows.append(backup_row(data_dir))
+        try:
+            db_row = db_backup_row(data_dir)
+        except Exception:                                # noqa: BLE001  the page stands without it
+            db_row = None
+        if db_row:
+            rows.append(db_row)
         if copies_row:
             rows.insert(2, {k: str(copies_row.get(k) or "") for k in ("what", "path", "state", "detail")})
         _AT_REST.update(at=time.time(), data={"rows": rows, "summary": at_rest.summary(rows)})
@@ -153,8 +159,33 @@ def backup_row(data_dir):
                   f"{ar.get('detail') or 'its volume was not looked at'}")
     else:
         detail = f"the last backup at {when} did NOT finish: {str(st.get('why') or 'see its output')[:200]}"
+    # the bell's age verdict (backup_fresh.py: older than BACKUP_STALE_HOURS, a time in the future)
+    try:
+        import backup_fresh
+        problem, line = backup_fresh.verdict(st, time.time(), False)
+        if problem and st.get("ok"):
+            detail = f"{detail}; NEEDS A LOOK: {line}"
+    except Exception:                                    # noqa: BLE001  the row stands without it
+        pass
     # a backup that did not finish says so in its detail; its state stays "unknown" (at_rest.summary's own words)
     return {"what": "Backups", "path": str(st.get("where") or ""),
+            "state": str(ar.get("state") or "unknown") if st.get("ok") else "unknown", "detail": detail}
+
+
+def db_backup_row(data_dir):
+    """The report database's dumps (manage/backup.sh --with-db, data/update/db_backup_status.json), with the bell's
+    verdict; None before its first status (the row would only make the summary "unknown")."""
+    import backup_fresh
+    st = backup_fresh.read(data_dir, ("update/db_backup_status.json",))
+    if st is None:
+        return None
+    if st is backup_fresh.UNREADABLE:
+        return {"what": "Report database backups", "path": "", "state": "unknown", "detail": "its status file cannot be read"}
+    problem, line = backup_fresh.verdict(st, time.time(), False)
+    ar = st.get("at_rest") if isinstance(st.get("at_rest"), dict) else {}
+    detail = (f"{line}, {int(st.get('bytes') or 0) / 1e6:.1f} MB; {ar.get('detail') or 'its volume was not looked at'}"
+              if not problem else f"NEEDS A LOOK: {line}")
+    return {"what": "Report database backups", "path": str(st.get("where") or ""),
             "state": str(ar.get("state") or "unknown") if st.get("ok") else "unknown", "detail": detail}
 
 

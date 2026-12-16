@@ -276,8 +276,11 @@ for label, body, want_pyc in (("as shipped: no db_target .pyc", src, False),
     with tempfile.TemporaryDirectory(prefix="lg-inproc-pyc-") as td:
         open(os.path.join(td, "lg_inproc.py"), "w", encoding="utf-8").write(body)
         shutil.copy2(os.path.join(ROOT, "tests", "db_target.py"), os.path.join(td, "db_target.py"))
-        p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import lg_inproc, db_target",
-                            td], cwd=td, env=env, capture_output=True, text=True, timeout=120)
+        # -S: no site, so no .pth runs (the venv's lg_no_pycache.pth sets sys.pycache_prefix at start, and the negative
+        # could then write nothing); site-packages go on sys.path as plain folders, which reads no .pth
+        p = subprocess.run([sys.executable, "-S", "-c", "import sys; sys.path += sys.argv[2:]; sys.path.insert(0, sys.argv[1]); "
+                            "import lg_inproc, db_target", td] + [x for x in sys.path if x.endswith("site-packages")],
+                           cwd=td, env=env, capture_output=True, text=True, timeout=120)
         made = sorted(f for _r, _d, fs in os.walk(td) for f in fs if f.startswith("db_target") and f.endswith(".pyc"))
         ok(label, p.returncode == 0 and bool(made) == want_pyc, (p.returncode, made, p.stderr[-300:]))
 

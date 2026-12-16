@@ -100,7 +100,7 @@ try:
     A.clear("ann", ["sys:" + r[0]["key"]])
     SA.note_start(os.path.join(plat, "data"), now=now - 60)
     ok("…cleared, a new start shows it again", any(i["id"] == f"sys:restart:{round(now - 60)}" for i in A.for_user("ann", now)))
-    print("The mail server's certificate not checked (IMAP_VERIFY_TLS off in the pipeline's .env, 2026-11-26)")
+    print("The reminder when the mail server's certificate is left unverified (IMAP_VERIFY_TLS off in the pipeline's .env, 2026-11-26)")
     penv_path = os.path.join(pipe, ".env")
     base_env = open(penv_path).read()
 

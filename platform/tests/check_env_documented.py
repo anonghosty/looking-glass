@@ -18,6 +18,7 @@ Reads files only. Run: .venv/bin/python tests/check_env_documented.py [--list]""
 import os
 import re
 import sys
+import tempfile
 
 PF = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 checks, fails = 0, []
@@ -32,8 +33,9 @@ def ok(label, cond, info=""):
 
 
 NAME = r"""["']([A-Z][A-Z0-9_]{2,})["']"""
-READS = re.compile(r"(?:os\.environ\.get|os\.getenv|\benviron\.get|os\.environ\.setdefault|\b_?env_[a-z_]+|\b_env)\(\s*"
-                   + NAME + r"|\benviron\[\s*" + NAME + r"\s*\]")
+# a request's environ (WSGI: request.environ.get("HTTP_...")) is a request header, not a setting
+READS = re.compile(r"(?:os\.environ\.get|os\.getenv|(?<!request\.)\benviron\.get|os\.environ\.setdefault|\b_?env_[a-z_]+"
+                   r"|\b_env)\(\s*" + NAME + r"|(?<!request\.)\benviron\[\s*" + NAME + r"\s*\]")
 SKIP_DIRS = {".venv", ".venvs", ".git", "__pycache__", "node_modules", "data", "tests", "security_testing", "release_root",
              ".ruff_cache"}
 
@@ -44,9 +46,11 @@ INSTALLER = "set by the installer or the service unit for its own steps, never b
 ALLOWED = {
     "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM,
     "REMOTE_ADDR": WEB, "PATH_INFO": WEB, "REQUEST_METHOD": WEB, "HTTP_X_FORWARDED_FOR": WEB,
+    "HTTP_IF_NONE_MATCH": WEB,      # the browser's If-None-Match (request.environ: response_compress.py, static_cache.py)
     "LG_PRIVATE_TERMS": BUILD, "LG_PUBLISHED_REPO": BUILD, "LG_PIPELINE_DIR": BUILD, "LG_HELD_DIR": BUILD,
     "LG_RELEASE": INSTALLER, "LG_LIBRARIES_DIR": INSTALLER, "LG_LIBRARIES_URL": INSTALLER, "LG_PYPI_URL": INSTALLER,
     "LG_SYSTEMD_DIR": INSTALLER, "LG_SYSTEMD_USER": INSTALLER, "LG_CA_COPY_DIR": INSTALLER, "LG_CA_BUNDLE": INSTALLER,
+    "LG_SYSTEMD_VENDOR_DIRS": "the checks' stand-in folders for the system's own units; ignored as root (service_unit.AS_ROOT)",
     "LG_START_RECORD": INSTALLER, "LG_KEEP_STALE": INSTALLER, "LG_NO_ANIMATION": INSTALLER, "LG_SERVICE": INSTALLER,
     "LG_CONFIG_APPLIED": "set by the service itself after Settings → Configuration applied .env, never by hand",
     "LG_CONFIG_APPLY_ERROR": "set by the service itself (gunicorn.conf.py) when applying the configuration failed at "
@@ -116,9 +120,9 @@ def release_root():
     return None
 
 
-def reads():
+def reads(root=PF):
     found = {}
-    for top, dirs, files in os.walk(PF):
+    for top, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for f in sorted(files):
             if not f.endswith(".py"):
@@ -129,7 +133,7 @@ def reads():
             except OSError:
                 continue
             for m in READS.finditer(text):
-                found.setdefault(m.group(1) or m.group(2), set()).add(os.path.relpath(p, PF))
+                found.setdefault(m.group(1) or m.group(2), set()).add(os.path.relpath(p, root))
     return found
 
 
@@ -157,6 +161,13 @@ ok("…the reader finds each way a setting is read (os.environ.get, getenv, [...
    all(READS.search(s) for s in ('os.environ.get("AB_CD")', "os.getenv('AB_CD', 1)", 'os.environ["AB_CD"]',
                                   '_env_int("AB_CD", 2, 1)', 'env_float("AB_CD", 1, 0, 2)', 'os.environ.setdefault("AB_CD", "x")'))
    and not READS.search('os.environ.get(name)') and not READS.search('"AB_CD"'))
+with tempfile.TemporaryDirectory() as plant:
+    with open(os.path.join(plant, "planted.py"), "w", encoding="utf-8") as f:
+        f.write('import os\nfrom flask import request\nA = request.environ.get("HTTP_X")\nB = request.environ["HTTP_Y"]\n'
+                'C = os.environ.get("LG_NEW_X")\n')
+    pg = reads(plant)
+ok("a request's environ (a WSGI header) is no setting: a planted request.environ.get(\"HTTP_X\") is not reported, "
+   "a planted os.environ.get(\"LG_NEW_X\") is", "LG_NEW_X" in pg and "HTTP_X" not in pg and "HTTP_Y" not in pg, sorted(pg))
 ok("the documents are found: .env.example and CONFIGURATION.md", all(p and os.path.isfile(p) for p in places.values()),
    {k: v for k, v in places.items()})
 have = {k: (example_names(p) if k == EXAMPLE else doc_names(p)) for k, p in places.items() if p and os.path.isfile(p)}

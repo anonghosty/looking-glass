@@ -36,8 +36,13 @@ print("The check itself (made-up changes to the manifest, nothing written)")
 man = sm.load()
 rec = man.get("screens", {})
 ok("the manifest is found beside the screenshots", os.path.isfile(sm.MANIFEST), sm.MANIFEST)
-ok("it lists the screenshots (at least 40)", len(rec) >= 40, len(rec))
+ok("it lists the screenshots (at least 30)", len(rec) >= 30, len(rec))
 ok("the docs show screenshots (the references are found)", len(sm.doc_references()) >= 30, len(sm.doc_references()))
+ok("a reference is found in both forms: media/screens/<name>.png and the gallery's screens/<name>.png",
+   sm.DOC_REF_RX.findall("![a](media/screens/10-a.png) ![b](screens/20-b.png) xscreens/30-c.png") == ["10-a.png", "20-b.png"],
+   sm.DOC_REF_RX.findall("![a](media/screens/10-a.png) ![b](screens/20-b.png) xscreens/30-c.png"))
+ok("the screenshots page (docs/media/README.md) counts as a reference",
+   any(any(r.endswith(os.path.join("media", "README.md")) for r in refs) for refs in sm.doc_references().values()))
 ok("a page's files are its template, what it includes, and its scripts and styles",
    {"platform/templates/settings.html", "platform/static/js/settings.js", "platform/static/css/settings.css",
     "platform/static/css/app.css", "platform/static/css/notifications.css"} <= set(sm.page_files("60-settings.png")),

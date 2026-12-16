@@ -177,7 +177,7 @@ try:
                 f"platform/tools/added_tool.py sha256:{sha['platform/tools/added_tool.py']}\n")
     b5 = bell()
     ok("the 'not as shipped' alert's key covers the landed files: one more landed file gives a new key (B5)",
-       "code-integrity" in b4 and "code-integrity" not in b5 or (b4.get("code-integrity", {}).get("key") != b5.get("code-integrity", {}).get("key")),
+       "code-integrity" in b4 and ("code-integrity" not in b5 or b4["code-integrity"].get("key") != b5["code-integrity"].get("key")),
        (b4.get("code-integrity"), b5.get("code-integrity")))
     ok("(the earlier key differs from today's too)", k_main != b5.get("code-integrity", {}).get("key"))
 

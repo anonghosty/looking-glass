@@ -1,0 +1,198 @@
+#!/usr/bin/env -S python3 -X pycache_prefix=/dev/null/looking-glass-no-pycache
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+"""manage/backup.sh on a throwaway copy of the platform's folder: refused as root (exit 2, naming the user to run it
+as; root stood in for by an `id` that says 0), the in-tree backups/ (pre-update backups, old unit files) left out of
+the archive, BACKUP_DIR in .env as the default folder (a relative one refused), and a signed backup with data/
+read-only but for data/update/ (the backup unit's write set): status and audit entry there, nothing else written.
+Run: .venv/bin/python tests/check_backup_sh.py"""
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLAT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from _secret_names import ignore  # noqa: E402  (the copy below never takes a secret: tests/check_copy_secrets.py)
+checks, fails = 0, []
+
+
+def ok(label, cond, info=""):
+    global checks
+    checks += 1
+    if not cond:
+        fails.append(label)
+    print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:400]}]" if info != "" and not cond else ""), flush=True)
+
+
+W = tempfile.mkdtemp(prefix="lg-backup-sh-")
+try:
+    proj = os.path.join(W, "platform")
+    for sub in ("data", "manage", "deploy", "backups/before-update-20261201-000000"):
+        os.makedirs(os.path.join(proj, sub))
+    for f in ("manage/backup.sh", "manage/backup_crypt.sh", "at_rest.py", "audit_checkpoint.py", "backup_files.py",
+              "backup_db.py", "db_connect.py", "audit_chain.py", "filesig.py", "deploy/pycache.sh",
+              "audit_key_place.py", "audit_queue.py", "audit_verifier.py"):
+        if os.path.isfile(os.path.join(PLAT, f)):
+            shutil.copy(os.path.join(PLAT, f), os.path.join(proj, f))
+    open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n")
+    open(os.path.join(proj, "data", "made-up.json"), "w").write("{}")
+    open(os.path.join(proj, "backups", "before-update-20261201-000000", "platform-old.tar.gz"), "w").write("NESTED")
+    me = pwd.getpwuid(os.getuid()).pw_name
+    os.makedirs(os.path.join(W, "no-system-key"))
+    env = dict(os.environ, HOME=os.path.join(W, "home"), LG_AUDIT_KEY_DIR=os.path.join(W, "no-system-key"))
+    bs = os.path.join(proj, "manage", "backup.sh")
+    print("1. Root is refused")
+    fake = os.path.join(W, "fakebin")
+    os.makedirs(fake)
+    with open(os.path.join(fake, "id"), "w") as fh:
+        fh.write('#!/bin/sh\nif [ "${1:-}" = -u ]; then echo 0; else exec /usr/bin/id "$@"; fi\n')
+    os.chmod(os.path.join(fake, "id"), 0o755)
+    dest = os.path.join(W, "asroot")
+    r = subprocess.run(["bash", bs, "--unencrypted", dest], capture_output=True, text=True, timeout=300,
+                       env=dict(env, PATH=fake + os.pathsep + env.get("PATH", "")))
+    ok("as root (id -u says 0): exit 2, refused, no archive", r.returncode == 2 and "refused as root" in r.stderr
+       and not os.path.exists(dest), (r.returncode, r.stderr[-300:]))
+    ok("…naming the user to run it as (the owner of data/)", f"sudo -u {me} " in r.stderr, r.stderr[-300:])
+    print("2. backups/ is left out")
+    dest = os.path.join(W, "b")
+    r = subprocess.run(["bash", bs, "--unencrypted", dest], capture_output=True, text=True, timeout=300, env=env)
+    arc = [f for f in os.listdir(dest) if f.endswith(".tar.gz")] if os.path.isdir(dest) else []
+    names = tarfile.open(os.path.join(dest, arc[0])).getnames() if arc else []
+    ok("a backup is made", r.returncode == 0 and len(arc) == 1, (r.returncode, r.stderr[-300:]))
+    ok("…without the in-tree backups/ (no backup nested in the next)", names and not any(
+        n == "platform/backups" or n.startswith("platform/backups/") for n in names), [n for n in names if "backups" in n])
+    ok("…with data/ and .env", "platform/data/made-up.json" in names and "platform/.env" in names)
+    # NB3: data/asns.json.lock and data/connectors.json.lock, empty lock files, one held (flock) while the backup runs
+    import fcntl
+    for n in ("asns.json.lock", "connectors.json.lock"):
+        open(os.path.join(proj, "data", n), "w").close()
+    held = open(os.path.join(proj, "data", "asns.json.lock"), "r+")
+    fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+    try:
+        dest = os.path.join(W, "locks")
+        r = subprocess.run(["bash", bs, "--unencrypted", dest], capture_output=True, text=True, timeout=300, env=env)
+    finally:
+        held.close()
+    arc = [f for f in os.listdir(dest) if f.endswith(".tar.gz")] if os.path.isdir(dest) else []
+    mem = {m.name: m for m in tarfile.open(os.path.join(dest, arc[0])).getmembers()} if arc else {}
+    ok("NB3: the empty lock files in data/ (one held): exit 0, both in the archive, empty, nothing said about them",
+       r.returncode == 0 and all(mem.get(f"platform/data/{n}") is not None and mem[f"platform/data/{n}"].size == 0
+                                 for n in ("asns.json.lock", "connectors.json.lock"))
+       and "lock" not in r.stderr and "changed" not in r.stderr, (r.returncode, r.stderr[-300:], sorted(mem)[:5]))
+    print("3. BACKUP_DIR")
+    bd = os.path.join(W, "elsewhere")
+    open(os.path.join(proj, ".env"), "w").write(f"ACCESS_MODE=local\nBACKUP_DIR={bd}\n")
+    r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env)
+    ok("no folder given: BACKUP_DIR from .env", r.returncode == 0 and os.path.isdir(bd)
+       and any(f.endswith(".tar.gz") for f in os.listdir(bd)), (r.returncode, r.stderr[-300:]))
+    open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\nBACKUP_DIR=relative/place\n")
+    r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env, cwd=W)
+    ok("a relative BACKUP_DIR: refused (exit 2), nothing written there", r.returncode == 2
+       and not os.path.exists(os.path.join(W, "relative")), (r.returncode, r.stderr[-300:]))
+    home = env["HOME"]
+    # never "/" here (the old script, run on both trees, would try it): the root is refused in backup_dir()'s rows
+    for bad, why in ((home, "the home itself"), (os.path.join(home, ".lg-dot"), "a dot-folder"),
+                     (proj, "the platform folder"), (os.path.join(proj, "data", "bk"), "a folder in it"),
+                     (W, "above it"), (os.path.join(proj, "backups", "..", "bk2"), "in it, through ..")):
+        for how in ("arg", "env"):
+            open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n" + (f"BACKUP_DIR={bad}\n" if how == "env" else ""))
+            mark = {f for f in os.listdir(W)}
+            r = subprocess.run(["bash", bs, "--unencrypted"] + ([bad] if how == "arg" else []), capture_output=True,
+                               text=True, timeout=300, env=env)
+            ok(f"S1: {bad} ({why}, {'given' if how == 'arg' else 'BACKUP_DIR'}): refused (exit 2) before anything is made",
+               r.returncode == 2 and "refused as the backup folder" in r.stderr and {f for f in os.listdir(W)} == mark
+               and not os.path.exists(os.path.join(proj, "data", "bk")) and not os.path.exists(os.path.join(proj, "bk2"))
+               and not os.path.exists(os.path.join(home, ".lg-dot")), (r.returncode, r.stderr[-300:]))
+    # BK round 5 (S1): links resolved (to the home, into data/), and "/" (only where the script has the rule: the old
+    # one, run on both trees, would try to use it)
+    os.makedirs(home, exist_ok=True)
+    os.symlink(home, os.path.join(W, "ln-home"))
+    os.symlink(os.path.join(proj, "data"), os.path.join(W, "ln-data"))
+    bad_more = [(os.path.join(W, "ln-home"), "a link to the home"), (os.path.join(W, "ln-data"), "a link into data/")]
+    if "bk_dest_refusal" in open(bs, encoding="utf-8").read():
+        bad_more.append(("/", "the root folder"))
+    for bad, why in bad_more:
+        for how in ("arg", "env"):
+            open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n" + (f"BACKUP_DIR={bad}\n" if how == "env" else ""))
+            mark = sorted(os.listdir(os.path.join(proj, "data")))
+            r = subprocess.run(["bash", bs, "--unencrypted"] + ([bad] if how == "arg" else []), capture_output=True,
+                               text=True, timeout=300, env=env)
+            ok(f"S1: {bad} ({why}, {'given' if how == 'arg' else 'BACKUP_DIR'}): refused (exit 2) before anything is made",
+               r.returncode == 2 and "refused as the backup folder" in r.stderr
+               and sorted(os.listdir(os.path.join(proj, "data"))) == mark
+               and not [f for f in os.listdir(home) if f.endswith((".tar.gz", ".age"))], (r.returncode, r.stderr[-300:]))
+    # a platform inside a dot-folder of the home: its own backups/ is still allowed (backups/ is checked first)
+    hid = os.path.join(home, ".hidden", "platform")
+    shutil.copytree(proj, hid, symlinks=True, ignore=ignore("backups"))
+    open(os.path.join(hid, ".env"), "w").write("ACCESS_MODE=local\n")
+    r = subprocess.run(["bash", os.path.join(hid, "manage", "backup.sh"), "--unencrypted", os.path.join(hid, "backups", "daily")],
+                       capture_output=True, text=True, timeout=300, env=env)
+    ok("S1: a platform in a dot-folder of the home (~/.hidden/platform): its own backups/daily allowed",
+       r.returncode == 0 and any(f.endswith(".tar.gz") for f in os.listdir(os.path.join(hid, "backups", "daily"))),
+       (r.returncode, r.stderr[-300:]))
+    shutil.rmtree(os.path.join(home, ".hidden"))
+    for n in ("ln-home", "ln-data"):
+        os.remove(os.path.join(W, n))
+    open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n")
+    upd = os.path.join(proj, "backups", "before-update-20261215-000000")
+    r = subprocess.run(["bash", bs, "--unencrypted", upd], capture_output=True, text=True, timeout=300, env=env)
+    ok("S1: the update's own place, backups/before-update-<time>/ in the platform folder: allowed",
+       r.returncode == 0 and any(f.endswith(".tar.gz") for f in os.listdir(upd)), (r.returncode, r.stderr[-300:]))
+    try:
+        st = json.load(open(os.path.join(proj, "data", "update", "backup_status.json"), encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        st = {"error": str(e)}
+    ok("N5: a signed backup's status says signed: true", st.get("signed") is True, st)
+    print("4. The unit's write set: data/ read-only but for data/update/ (as the backup unit grants it)")
+    open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n")
+    data = os.path.join(proj, "data")
+    ok("the earlier backups were signed (the key exists in data/audit_signing/, the chain in data/audit.log)",
+       os.path.isfile(os.path.join(data, "audit_signing", "signing_key")) and os.path.isfile(os.path.join(data, "audit.log")),
+       sorted(os.listdir(data)))
+
+    def snap():
+        return {os.path.relpath(os.path.join(a, n), data): os.lstat(os.path.join(a, n)).st_mtime_ns
+                for a, ds, fs in os.walk(data) if not os.path.relpath(a, data).startswith("update") for n in ds + fs
+                if not (a == data and n == "update")}
+    before = snap()
+    for a, ds, fs in os.walk(data):
+        if os.path.relpath(a, data).startswith("update"):
+            continue
+        for n in fs:
+            os.chmod(os.path.join(a, n), 0o400)
+        os.chmod(a, 0o500)
+    try:
+        dest = os.path.join(W, "ro")
+        r = subprocess.run(["bash", bs, "--unencrypted", dest], capture_output=True, text=True, timeout=300, env=env)
+        sigs = [f for f in os.listdir(dest) if f.endswith(".sha256.sig")] if os.path.isdir(dest) else []
+        try:
+            q = open(os.path.join(data, "update", "audit_queue.jsonl"), encoding="utf-8").read()
+            st = open(os.path.join(data, "update", "backup_status.json"), encoding="utf-8").read()
+        except OSError as e:
+            q, st = "", str(e)
+        ok("backup.sh: exit 0, the checksum signed", r.returncode == 0 and len(sigs) == 1 and "NOT signed" not in r.stderr,
+           (r.returncode, r.stderr[-400:]))
+        ok("...its status in data/update/backup_status.json, the backup_signed entry queued in data/update/audit_queue.jsonl",
+           '"ok": true' in st and '"backup_signed"' in q, (st[:200], q[-200:]))
+        ok("...nothing else in data/ written", snap() == before, set(snap().items()) ^ set(before.items()))
+    finally:
+        for a, ds, fs in os.walk(data):
+            os.chmod(a, 0o700)
+            for n in fs:
+                os.chmod(os.path.join(a, n), 0o600)
+finally:
+    for a, ds, fs in os.walk(W):
+        for n in ds:
+            try:
+                os.chmod(os.path.join(a, n), 0o700)
+            except OSError:
+                pass
+    shutil.rmtree(W, ignore_errors=True)
+print(f"\n{checks - len(fails)} of {checks} backup.sh checks passed" + (f"; FAILED: {fails}" if fails else ""))
+sys.exit(1 if fails else 0)

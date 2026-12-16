@@ -16,9 +16,11 @@ its /64 for the address counters.
 In-process on a temporary copy of the platform: made-up accounts, documentation addresses, nothing real touched.
 Run: .venv/bin/python tests/check_code_lock.py"""
 import base64
+import atexit
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -110,7 +112,30 @@ ok("…taken once (at sign-in), and the sliding count stays", safely(lambda: t.t
    and safely(lambda: t.code_count("grace", reset=True)) == 10)
 
 print("== kept across a restart, never a typed value")
-d = tempfile.mkdtemp(prefix="lg-code-lock-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+d = _tmp(tempfile.mkdtemp(prefix="lg-code-lock-"))
 p = os.path.join(d, "login_counters.json")
 accounts = {"kofi"}
 t = auth.Throttle(p, known=lambda n: n.lower() in accounts)
@@ -151,7 +176,7 @@ import app as A  # noqa: E402
 
 AU = A.AUTH
 users, sessions, throttle, audit = AU["users"], AU["sessions"], AU["throttle"], AU["audit"]
-tmp = tempfile.mkdtemp(prefix="lg-code-lock-app-")
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-code-lock-app-"))
 AUDIT = []
 audit.add = lambda ev, **k: AUDIT.append((ev, k))
 sessions.path, throttle.path = os.path.join(tmp, "sessions.json"), os.path.join(tmp, "login_counters.json")
@@ -363,5 +388,7 @@ ok("the step test tells the pages apart: a page without the code step (wrong pas
    not code_step(nc.data) and b'data-v="mfa"' in nc.data and code_step(yc.data), (nc.status_code, yc.status_code))
 
 print(f"\n{checks - len(fails)} of {checks} code lock checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

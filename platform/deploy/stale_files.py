@@ -499,7 +499,7 @@ TOP_NAMED = {
         "tests": ("code", "a code folder, compared file by file"),
         "docs": ("docs", "the pipeline's notes; code in it is reported"),
         ".mail_state.sqlite": ("file", "the mailbox reader's state"),
-        ".pipeline.lock": ("file", "the pipeline's run lock"),
+        ".pipeline.lock": ("file", "old run lock: update_libraries.sh removes it; without shared/ the live lock"),
         ".pipeline_state.sqlite": ("file", "the pipeline's state"),
         ".pipeline_state.sqlite-wal": ("file", "the pipeline's state, its write-ahead log (journal_mode=WAL)"),
         ".pipeline_state.sqlite-shm": ("file", "the pipeline's state, its shared-memory index (journal_mode=WAL)"),

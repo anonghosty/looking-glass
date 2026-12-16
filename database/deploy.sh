@@ -211,9 +211,11 @@ msh_auth() {
 }
 total_docs_js='let t=0; const d=db.getSiblingDB(process.env.MS_DB); d.getCollectionNames().forEach(c=>{t+=d.getCollection(c).countDocuments({})}); print(t)'
 tool_cfg() {  # YAML config so mongodump/mongorestore never get the password on argv
-  local f; f=$(mktemp); chmod 600 "$f"
-  printf 'password: "%s"\n' "${MONGO_PASSWORD//\"/\\\"}" > "$f"; printf '%s' "$f"
+  local f p; f=$(mktemp); chmod 600 "$f"
+  p=${MONGO_PASSWORD//\\/\\\\}; p=${p//\"/\\\"}     # YAML double quotes: the backslash first, then the quote
+  printf 'password: "%s"\n' "$p" > "$f"; printf '%s' "$f"
 }
+trap 'rm -f "${cfg:-}"' EXIT     # tool_cfg's file goes on every exit: an error, die, Ctrl-C or SIGTERM mid-dump
 
 # ---------------------------------------------------------------- 3. old Docker container -> dump
 DOCKER=()
@@ -235,8 +237,10 @@ if [[ ${#DOCKER[@]} -gt 0 ]] && "${DOCKER[@]}" container inspect "$OLD_CONTAINER
     SRC_COUNT=$(msh_auth "$total_docs_js")
     info "Exporting '$MONGO_DB' from the container ($SRC_COUNT documents) -> $DUMP"
     cfg=$(tool_cfg)
+    ( umask 077; : > "$DUMP" )     # the dump is 600 from its first byte, also when it stops part-way
     mongodump --quiet --host 127.0.0.1 --port "$PORT" --username "$MONGO_USER" --config "$cfg" \
-      --authenticationDatabase "$AUTH_DB" --db "$MONGO_DB" --archive="$DUMP" --gzip
+      --authenticationDatabase "$AUTH_DB" --db "$MONGO_DB" --archive="$DUMP" --gzip \
+      || { rm -f "$cfg" "$DUMP"; die "mongodump could not export '$MONGO_DB' from the container (see above)."; }
     rm -f "$cfg"; chmod 600 "$DUMP"
     echo "$SRC_COUNT" > "$DUMP.count"
   fi
@@ -335,8 +339,17 @@ else
 fi
 
 # ---------------------------------------------------------------- 6. restore container data
-if [[ -z $DUMP && ! -f $MIGRATED_MARK ]]; then
-  DUMP=$(ls -1t backups/mongo-from-container-*.archive.gz 2>/dev/null | head -n1 || true)
+newest_complete_dump() {  # the newest container dump with its .count file (written only after a finished dump)
+  local f
+  while IFS= read -r f; do
+    if [[ -f $f.count ]]; then printf '%s' "$f"; return 0; fi
+    warn "Skipping $f: it has no $f.count, so that dump did not finish (left as it is, not restored)" >&2
+  done < <(ls -1t backups/mongo-from-container-*.archive.gz 2>/dev/null || true)
+  return 1
+}
+if [[ -z $DUMP && ! -f $MIGRATED_MARK ]] && compgen -G 'backups/mongo-from-container-*.archive.gz' >/dev/null; then
+  DUMP=$(newest_complete_dump) || die "No complete container dump in backups/: every mongo-from-container-*.archive.gz \
+lacks its .count file (the dump was stopped). Nothing restored. Run this again with the old container there to export a new one."
 fi
 if [[ -n $DUMP && ! -f $MIGRATED_MARK ]]; then
   SRC_COUNT=$(cat "$DUMP.count" 2>/dev/null || echo "?")
@@ -347,7 +360,8 @@ if [[ -n $DUMP && ! -f $MIGRATED_MARK ]]; then
     info "Restoring $DUMP into native MongoDB"
     cfg=$(tool_cfg)
     mongorestore --quiet --host 127.0.0.1 --port "$PORT" --username "$MONGO_USER" --config "$cfg" \
-      --authenticationDatabase "$AUTH_DB" --archive="$DUMP" --gzip
+      --authenticationDatabase "$AUTH_DB" --archive="$DUMP" --gzip \
+      || { rm -f "$cfg"; die "mongorestore could not restore $DUMP (see above)."; }
     rm -f "$cfg"
     DST_COUNT=$(msh_auth "$total_docs_js")
     if [[ $SRC_COUNT == "$DST_COUNT" ]]; then

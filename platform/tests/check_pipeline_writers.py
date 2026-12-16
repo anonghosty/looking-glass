@@ -83,6 +83,10 @@ def _name(f):
 
 def _mode(call):
     m = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "mode"), None)
+    first = call.args[0] if call.args else None
+    if m is None and isinstance(call.func, ast.Attribute) and isinstance(first, ast.Constant) and isinstance(first.value, str) \
+            and re.fullmatch(r"[rwaxbtU+]{1,4}", first.value):
+        m = first                                 # Path.open("w"): a method whose first argument is the mode
     return m.value if isinstance(m, ast.Constant) and isinstance(m.value, str) else ("?" if m is not None else "r")
 
 
@@ -299,6 +303,10 @@ def main(argv):
     extra = [(rel, w, s) for w, s in py_writers(rel, added)]
     ok("a new open(..., 'w') in a pipeline script is a writer not on the list", any(
        k not in listed and k[1] == "keep_note" for k in extra), [k for k in extra if k not in listed])
+    added = text + '\n\ndef keep_note2(base_dir, text):\n    with (pathlib.Path(base_dir) / "notes.txt").open("w") as fh:\n        fh.write(text)\n'
+    extra = [(rel, w, s) for w, s in py_writers(rel, added)]
+    ok("…and so is a Path.open('w') (the mode as its first argument)", any(k not in listed and k[1] == "keep_note2" for k in extra),
+       [k for k in extra if k not in listed])
     renamed = text.replace("pipeline_status.json", "pipeline_state.json")
     extra = [(rel, w, s) for w, s in py_writers(rel, renamed)]
     ok("…and so is a listed writer given a new file name", text == renamed or any(k not in listed for k in extra))

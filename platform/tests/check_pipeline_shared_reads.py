@@ -6,7 +6,7 @@
    place (web_settings.json, pipeline_status.json, the purge record, the mail state in the data folder) and every
    other file of the folder unreadable (mode 000, as the units hide them): every reader returns what shared/ holds -
    the settings, the last run (the bell), the purge record (Settings, Workers), the held reports, the mail state's
-   copy, the report files (Reports not loaded, the bell's unused reports), the run lock, the library check's report,
+   copy (without the mailbox reader's tables, api_files cut to at/file/bytes, no free page left), the report files (Reports not loaded, the bell's unused reports), the run lock, the library check's report,
    the report copies' at-rest row, and the pipeline's modules come from shared/lib/
 2. with shared/ empty (an installation updated, before the pipeline's first run): the pages say plainly that the
    pipeline has not written its shared files yet
@@ -77,6 +77,20 @@ try:
     con = sqlite3.connect(str(p / ".mail_state.sqlite"))
     con.execute("CREATE TABLE marker (v TEXT)")
     con.execute("INSERT INTO marker VALUES ('shared copy')")
+    # the mailbox reader's tables and api_files as the pipeline makes them (mail_sources.MailState, report_api.Files)
+    con.execute("CREATE TABLE messages (key TEXT PRIMARY KEY, done_at TEXT)")
+    con.execute("CREATE TABLE links (url TEXT PRIMARY KEY, file TEXT, done_at TEXT)")
+    con.execute("CREATE TABLE files (file TEXT PRIMARY KEY, key TEXT, done_at TEXT)")
+    con.execute("CREATE TABLE refetched (file TEXT PRIMARY KEY, times INTEGER, last_at TEXT)")
+    con.execute("CREATE TABLE api_files (file TEXT PRIMARY KEY, id TEXT, day TEXT, report TEXT, type TEXT, bytes INTEGER, "
+                "sha256 TEXT, at TEXT)")
+    TOKEN, API_ID = "made-up-token-4242", "made-up-api-id-4242"
+    con.execute("INSERT INTO links VALUES (?, ?, ?)", (f"https://dl.example.org/get?t={TOKEN}", "a.csv", "2026-12-01"))
+    con.execute("INSERT INTO messages VALUES (?, ?)", (f"msg-{TOKEN}", "2026-12-01"))
+    con.execute("INSERT INTO files VALUES (?, ?, ?)", ("a.csv", f"msg-{TOKEN}", "2026-12-01"))
+    con.execute("INSERT INTO refetched VALUES (?, ?, ?)", (f"b-{TOKEN}.csv", 1, "2026-12-01"))
+    con.execute("INSERT INTO api_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ("2026-12-01-scan_x-example-geo.csv", API_ID,
+                "2026-12-01", "scan_x", "csv", 123, "0" * 64, "2026-12-01T06:00:00"))
     con.commit()
     con.close()
     sys.path.insert(0, str(p))
@@ -119,6 +133,19 @@ try:
     c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     ok("the mail state is shared/'s copy", str(db).endswith("shared/mail_state.sqlite")
        and c.execute("SELECT v FROM marker").fetchone() == ("shared copy",), db)
+    # what the platform never reads is not in the copy (shared_files.copy_sqlite, review 2026-12-15)
+    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    ok("…without the mailbox reader's tables (links with its download URLs, messages, files, refetched)",
+       not tables & {"links", "messages", "files", "refetched"}, sorted(tables))
+    ok("…api_files with at, file and bytes only, its rows kept (as sender_audit reads them)",
+       sorted(r[1] for r in c.execute("PRAGMA table_info(api_files)")) == ["at", "bytes", "file"]
+       and c.execute("SELECT at, file, bytes FROM api_files").fetchall() == [("2026-12-01T06:00:00", "2026-12-01-scan_x-example-geo.csv", 123)],
+       [r[1] for r in c.execute("PRAGMA table_info(api_files)")])
+    ok("…no free page left (VACUUM after the cut)", c.execute("PRAGMA freelist_count").fetchone() == (0,),
+       c.execute("PRAGMA freelist_count").fetchone())
+    raw = Path(db).read_bytes()
+    ok("…and no dropped value in the file's bytes (download URL, message key, API id)",
+       TOKEN.encode() not in raw and API_ID.encode() not in raw)
     c.close()
     ma = PL.mail_auth(pdir)
     ok("the pipeline's mail_auth module comes from shared/lib/", ma is not None and "/shared/lib/" in ma.__file__,

@@ -204,10 +204,11 @@ top = os.path.dirname(HERE)
 root = sys.argv[1] if len(sys.argv) > 1 else (top if os.path.isfile(os.path.join(top, "install.sh")) and os.path.isdir(os.path.join(top, "database")) else HERE)
 inp = make_sbom.inputs(root)
 print(f"SBOM check ({inp['layout']} layout: {root})")
-ok("all three lock files are there (platform, pipeline, docs site)", all(os.path.isfile(p) for p in inp["locks"].values()),
-   ", ".join(p for p in inp["locks"].values() if not os.path.isfile(p)))
-if not all(os.path.isfile(p) for p in inp["locks"].values()):
-    print("a lock file is missing: skipped"); sys.exit(77)
+missing = [p for p in inp["locks"].values() if not os.path.isfile(p)]
+if missing:              # counted as skipped (77, with its reason for the suite), never a failed row then a skip
+    print(f"SKIPPED: a lock file is missing ({', '.join(missing)}): the SBOM is checked where all three are")
+    sys.exit(77)
+ok("all three lock files are there (platform, pipeline, docs site)", not missing)
 ok("the checks workflow is found", bool(inp["workflows"]))
 
 # ---- the generator uses no network and only the standard library

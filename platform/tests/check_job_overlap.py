@@ -176,7 +176,7 @@ FLOCK = shutil.which("flock")
 
 def runsh_starts(lock):
     """Would a pipeline run start now? Exactly run.sh's lines: a symbolic link refused, the lock file made 0644 when
-    missing, opened read-only (exec 9<.pipeline.lock; flock -n 9)."""
+    missing, opened read-only (run.sh: exec 9<shared/.pipeline.lock; flock -n 9; here on the path given)."""
     r = subprocess.run(["bash", "-c", '[ -L "$1" ] && exit 1; [ -e "$1" ] || (umask 022; : > "$1"); exec 9<"$1"; flock -n 9',
                         "_", lock], capture_output=True, timeout=30)
     return r.returncode == 0

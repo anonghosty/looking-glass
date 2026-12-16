@@ -34,6 +34,7 @@ import service_unit as SU  # noqa: E402
 
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -168,7 +169,7 @@ try:
        and f"BindReadOnlyPaths=-{os.path.dirname(cafile)}\n" not in u, u[:200])
     open(cafile, "a").write(PEMK)
     u = render_with(f"MONGO_TLS_CA_FILE={cafile}\n")
-    copy = SU.ca_copy_path()
+    copy = SU.ca_copy_path(plat)                  # the installation's own copy (one per installation)
     ok("MONGO_TLS_CA_FILE holding a private key: the certificates-only copy (root's, outside every writable folder) "
        "is bound over that path; the file itself is never bound",
        not u.startswith("REFUSED") and f"BindReadOnlyPaths={copy}:{cafile}" in u and f"BindReadOnlyPaths=-{cafile}" not in u
@@ -216,7 +217,9 @@ try:
     print("3. git with the update unit's environment reads no login from the home")
     git = shutil.which("git")
     if not git:
-        ok("git is installed here", not NO_SKIP)
+        if NO_SKIP:
+            ok("git is installed here", False)
+        NOT_HERE.append("3, git with the update unit's environment (git is not installed here)")
     else:
         fake_home = os.path.join(W, "planted-home")
         os.makedirs(fake_home)
@@ -295,7 +298,9 @@ try:
     print("4. systemd-analyze verify on every rendered unit")
     sa = shutil.which("systemd-analyze")
     if not sa:
-        ok("systemd-analyze is installed here", not NO_SKIP)
+        if NO_SKIP:
+            ok("systemd-analyze is installed here", False)
+        NOT_HERE.append("4, systemd-analyze verify (systemd-analyze is not installed here)")
     else:
         for k, u in units.items():
             path = os.path.join(W, f"lg-check-{k}.service")
@@ -308,4 +313,7 @@ finally:
     shutil.rmtree(W, ignore_errors=True)
 
 print(f"\n{checks - len(fails)} of {checks} home allow-list checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

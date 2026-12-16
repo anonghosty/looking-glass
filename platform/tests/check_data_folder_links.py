@@ -180,8 +180,12 @@ try:
         for top, ds, files in os.walk(base):
             if top_only:
                 ds[:] = []
+            # the installation's own run-time folders at the TOP of each part (platform/, database/), backups/ and logs/,
+            # are never shipped: deploy/update_libraries.sh moves stale files aside into backups/ (an old safe_libraries.py
+            # there is no shipped file; 2026-12-16). A folder of that name deeper in the tree is still read.
+            runtime = ("backups", "logs") if top == base and not top_only else ()
             ds[:] = [d for d in ds if d not in ("tests", "security_testing", ".venv", ".venvs", "data", "node_modules",
-                                                "__pycache__", "site", "reference") and not d.startswith(".")]
+                                                "__pycache__", "site", "reference") + runtime and not d.startswith(".")]
             for f in files:
                 if not f.endswith((".py", ".sh")):
                     continue

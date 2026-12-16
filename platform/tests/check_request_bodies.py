@@ -13,10 +13,12 @@
 - every page a signed-in person opens is Cache-Control: no-store
 Made-up accounts in a temporary copy of the platform; no database, nothing real touched.
 Run: .venv/bin/python tests/check_request_bodies.py"""
+import atexit
 import glob
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 
@@ -54,7 +56,33 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:600]}]" if info != "" and not cond else ""), flush=True)
 
 
-tmp = tempfile.mkdtemp(prefix="lg-request-bodies-")
+_TMPS, _RMTREE = [], shutil.rmtree             # this check's temporary folders: removed on every exit path
+_OS = {n: getattr(os, n) for n in ("open", "unlink", "rmdir", "remove")}   # the real ones: the write guard replaces them
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit; the guard's stand-ins put back
+    for n, f in _OS.items():
+        setattr(os, n, f)
+    for p in _TMPS:
+        _RMTREE(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-request-bodies-"))
 import person_code  # noqa: E402
 person_code.configure(tmp)
 person_code._key()
@@ -149,5 +177,7 @@ ok("…the platform's own files keep their rule (not no-store)", r.status_code i
 print(f"   (writes refused by the guard: {len(GUARD.refused)})")
 
 print(f"\n{checks - len(fails)} of {checks} request body checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

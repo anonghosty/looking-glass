@@ -106,5 +106,39 @@ s.on_start = lambda day: 1 / 0
 os.remove(path); s = mk(); s.on_start = lambda day: 1 / 0
 check("a failing reload is logged, the schedule still runs", s, "playing", "2026-11-14 05:00")
 
+# the browsers' clocks for the administrators' bell (B11-4): only an administrator's browser counts; any other
+# signed-in role sending a made-up clock (/api/clock?c=) leaves the comparison as it was
+import time  # noqa: E402
+import types  # noqa: E402
+import schedule as SCH  # noqa: E402
+from flask import Flask, g, request  # noqa: E402
+capp = Flask("clock-check")
+
+
+@capp.before_request
+def _who():                                     # as auth.py's own check does first: who is signed in
+    g.user = {"perms": {"settings"} if request.headers.get("X-Role") == "admin" else {"view"}}
+
+
+@capp.route("/api/clock")
+def _clock():
+    return "{}"
+
+
+SCH.install(capp, {"schedule": types.SimpleNamespace(status=lambda: {}), "settings": types.SimpleNamespace(data={}),
+                   "db": None, "has_perm": lambda p: p in g.user["perms"]})
+del SCH.SKEWS[:]
+cc = capp.test_client()
+far = int((time.time() + 7200) * 1000)                       # two hours ahead
+for _ in range(30):
+    cc.get(f"/api/clock?c={far}", headers={"X-Role": "analyst"})
+ok = SCH.SKEWS == []
+fails += not ok
+print(f"{'ok ' if ok else 'FAIL'} 30 made-up clocks from an analyst's session: not counted ({len(SCH.SKEWS)} kept)")
+cc.get(f"/api/clock?c={int(time.time() * 1000)}", headers={"X-Role": "admin"})
+ok = len(SCH.SKEWS) == 1 and abs(SCH.SKEWS[0]) <= 5 and SCH.clock_check(datetime.now(timezone.utc), True, None, SCH.SKEWS)["ok"]
+fails += not ok
+print(f"{'ok ' if ok else 'FAIL'} an administrator's browser clock is counted, and the check says the clock is fine: {SCH.SKEWS}")
+
 print("\nALL PASSED" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

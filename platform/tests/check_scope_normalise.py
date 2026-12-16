@@ -5,8 +5,10 @@
 "AS064500" was accepted and stored as "064500", which never matches the "64500" the reports write, with no error, so
 that network's hosts were silently out of scope. Proved with Settings.validate and in_scope on made-up values; a
 throwaway settings file only. Run: .venv/bin/python tests/check_scope_normalise.py"""
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -39,7 +41,30 @@ ok("an IPv4 range written as IPv6 is stored as the IPv4 range", clean["cidrs"] =
    (clean["cidrs"], errs))
 
 print("in_scope: either side's spelling matches")
-d = tempfile.mkdtemp(prefix="lg-scope-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+d = _tmp(tempfile.mkdtemp(prefix="lg-scope-"))
 path = os.path.join(d, "settings.json")
 # a file saved by an earlier version, with the zero-padded number it stored
 json.dump({"country": "GH", "networks": ["064500"], "cidrs": ["192.0.2.0/24", "::ffff:198.51.100.0/120"]}, open(path, "w"))

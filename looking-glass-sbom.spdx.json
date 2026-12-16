@@ -11,8 +11,8 @@
   "documentDescribes": [
     "SPDXRef-Package-looking-glass"
   ],
-  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.11-ff49915828c92be9",
-  "name": "looking-glass 2026.12.11",
+  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.11.2-db10b5a4791a3cee",
+  "name": "looking-glass 2026.12.11.2",
   "packages": [
     {
       "SPDXID": "SPDXRef-Action-actions-checkout-3d3c42e5aac5",
@@ -65,7 +65,7 @@
       "name": "looking-glass-docs-site",
       "primaryPackagePurpose": "OTHER",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.11"
+      "versionInfo": "2026.12.11.2"
     },
     {
       "SPDXID": "SPDXRef-Component-pipeline",
@@ -78,7 +78,7 @@
       "name": "looking-glass-pipeline",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.11"
+      "versionInfo": "2026.12.11.2"
     },
     {
       "SPDXID": "SPDXRef-Component-platform",
@@ -91,7 +91,7 @@
       "name": "looking-glass-platform",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.11"
+      "versionInfo": "2026.12.11.2"
     },
     {
       "SPDXID": "SPDXRef-File-platform-Geist-Mono-1.9.2",
@@ -2800,7 +2800,7 @@
       "name": "looking-glass",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Looking Glass project",
-      "versionInfo": "2026.12.11"
+      "versionInfo": "2026.12.11.2"
     },
     {
       "SPDXID": "SPDXRef-Package-pipeline-certifi-2026.10.23",

@@ -21,13 +21,16 @@ APT_WAIT_STALL_MIN="${APT_WAIT_STALL_MIN:-10}"
 
 apt_lock_holder() {  # prints "PID NAME" of what holds a package lock, or nothing (returns 1)
   local f p n
-  if command -v fuser >/dev/null 2>&1; then
+  if command -v fuser >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
     for f in "${APT_LOCKS[@]}"; do
       p="$(sudo -n fuser "$f" 2>/dev/null | tr -s ' ' '\n' | grep -E '^[0-9]+$' | head -n1 || true)"
       if [ -n "$p" ]; then n="$(ps -o comm= -p "$p" 2>/dev/null || true)"; printf '%s %s\n' "$p" "${n:-?}"; return 0; fi
     done
+    # fuser looked at every lock and none is held: the package manager is free. A program that only RUNS (an idle
+    # PackageKit, a test machine, 2026-12-11: 8+ min waiting on it) holds no lock and is not a holder
+    return 1
   fi
-  # without fuser (or sudo): the usual holders by name
+  # without fuser (or without sudo to run it): the usual holders by name
   p="$(pgrep -o -f '/usr/bin/unattended-upgrade$|^/usr/bin/unattended-upgrade |apt-get |^apt |/usr/bin/dpkg |packagekitd' 2>/dev/null || true)"
   [ -n "$p" ] || return 1
   n="$(ps -o comm= -p "$p" 2>/dev/null || true)"; printf '%s %s\n' "$p" "${n:-?}"

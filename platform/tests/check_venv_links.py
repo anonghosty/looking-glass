@@ -23,6 +23,7 @@ import stale_files as SF  # noqa: E402
 
 checks, fails = 0, []
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -153,8 +154,10 @@ try:
     p = subprocess.run([base_py, "-m", "venv", real_env], capture_output=True, text=True, timeout=600,
                        env={"PATH": "/usr/bin:/bin", "HOME": home, "PIP_NO_INPUT": "1"})
     if p.returncode != 0 or not os.path.isfile(os.path.join(real_env, "bin", "python")):
-        ok("python -m venv made an environment here", not NO_SKIP, (p.returncode, p.stderr[-400:]))
+        if NO_SKIP:
+            ok("python -m venv made an environment here", False, (p.returncode, p.stderr[-400:]))
         print("  note: python -m venv is not available here; C not run")
+        NOT_HERE.append("C, a real environment (python -m venv is not available here)")
     else:
         os.remove(os.path.join(plat, ".venv"))
         os.symlink(os.path.relpath(real_env, plat), os.path.join(plat, ".venv"))
@@ -172,4 +175,7 @@ finally:
     if "outside" in globals():
         shutil.rmtree(outside, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

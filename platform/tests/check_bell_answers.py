@@ -13,9 +13,11 @@ A4 POST /api/notifications/clear with a failed read clears nothing, findings' pa
 A5 the page sends no request while hidden and never two at once.
 A6 the bell's page script builds everything as elements: no innerHTML, no HTML parsing.
 Run: .venv/bin/python tests/check_bell_answers.py"""
+import atexit
 import json
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -73,7 +75,30 @@ class FakeSystem:
 SYS = FakeSystem()
 PERMS = {"perms": set()}
 app = Flask("bell")
-base = tempfile.mkdtemp(prefix="lg-test-bell-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-test-bell-"))
 seen = N.install(app, {"base_dir": base, "findings": _F(), "has_perm": lambda p: p in PERMS["perms"],
                        "csrf_ok": lambda: True, "people_name": lambda u: "Bob", "labels": lambda s: s, "system": SYS})
 

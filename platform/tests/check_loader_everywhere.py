@@ -63,6 +63,10 @@ ok("…Back to a page the browser kept: the leaving logo is taken down (pageshow
 
 print("2. No page script switches pages without the loader")
 FALLBACK = re.compile(r"if \(window\.LGLoader\)")
+SWITCH = re.compile(r"location\.(?:href\s*=(?!=)|(?:assign|replace)\s*\()")
+ok("the switch finder sees every spelling (location.href=, location.href =, assign(, replace() and no comparison",
+   all(SWITCH.search(s) for s in ('location.href="/x";', "location.href = u;", "location.assign(u)", "location.replace (u)"))
+   and not SWITCH.search('if (location.href == "/x")'))
 bad = []
 for f in sorted(os.listdir(JDIR)):
     if not f.endswith(".js") or f in ("loader.js",):
@@ -70,8 +74,8 @@ for f in sorted(os.listdir(JDIR)):
     src = read(os.path.join(JDIR, f))
     lines = src.split("\n")
     for i, ln in enumerate(lines):
-        if not re.search(r"location\.(href|assign|replace)\s*(=|\()", ln) or "location.href =" not in ln and "location.assign(" not in ln \
-                and "location.replace(" not in ln:
+        # any spacing (location.href="/x" too); a comparison (==) is not a switch
+        if not SWITCH.search(ln):
             continue
         near = "\n".join(lines[max(0, i - 6):i + 1])
         if "LGLoader" in near:                         # LGLoader.go(…) with the plain switch only as its fallback

@@ -17,10 +17,10 @@ https://www.shadowserver.org/what-we-do/network-reporting/ . Shadowserver also w
 keeps the reports separate from people's mail.
 
 **Give Looking Glass a folder (or Gmail label) only for Shadowserver's reports.** The pipeline reads every message in
-the folder you name, so a folder filled by a mail rule (sender ending in `@shadowserver.org`) means other mail is never
-read, and a message that does not belong stands out. Deliver those messages **unmodified**: a gateway that adds a
-banner or footer, rewrites links or re-encodes attachments breaks Shadowserver's signature, and the sender check then
-says so (Settings → Workers, *Sender check, last 7 days*). Exempt Shadowserver's mail from such rewriting.
+the folder you name, so fill it with a mail rule (sender ending in `@shadowserver.org`) and other mail is never read.
+Deliver those messages **unmodified**: a gateway that adds a banner or footer, rewrites links or re-encodes
+attachments breaks Shadowserver's signature, and the sender check then says so (Settings → Workers, *Sender check,
+last 7 days*). Exempt Shadowserver's mail from such rewriting.
 
 ---
 
@@ -71,8 +71,8 @@ GMAIL_LABEL=INBOX                      # or the label your reports get, e.g. Sha
 
 ## C. Microsoft 365 / Exchange Online with Microsoft Graph
 
-Microsoft has switched off passwords over IMAP (basic authentication) for Exchange Online, so Microsoft 365
-mailboxes are read through Microsoft Graph with an app registration.
+Exchange Online no longer accepts passwords over IMAP (basic authentication), so Microsoft 365 mailboxes are read
+through Microsoft Graph with an app registration.
 
 1. **Register an app:** Microsoft Entra admin center → *App registrations* → *New registration*:
    https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
@@ -131,7 +131,6 @@ What each answer means when something is wrong, and what to do:
 
 ## How often it runs
 
-`shadowserver schedule every 30m` (the installer's default) runs the pipeline every 30 minutes: Shadowserver sends
-reports throughout the day, and each run only fetches e-mails and links it has not handled yet
-(`.mail_state.sqlite`), so a run with nothing new takes a second or two. `shadowserver run --all` handles every
-e-mail of the period again.
+`shadowserver schedule every 30m` (the installer's default) runs the pipeline every 30 minutes. Each run only fetches
+e-mails and links it has not handled yet (`.mail_state.sqlite`). `shadowserver run --all` handles every e-mail of the
+period again.

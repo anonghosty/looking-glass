@@ -171,7 +171,7 @@ def install(app, ctx):
         policy.set(enabled, days, g.user.get("user", ""))
         started = enabled and not before["enabled"]
         audit.add("password_policy_changed", user=g.user.get("user", ""),
-                  detail=(f"on, passwords last {days} days" if enabled else "off") + (" — every account changes its password at its next sign-in" if started else "")
+                  detail=(f"on, passwords last {days} days" if enabled else "off") + ("; every account changes its password at its next sign-in" if started else "")
                   + f" (was {'on, ' + str(before['days']) + ' days' if before['enabled'] else 'off'})")
         return jsonify(ok=True, **view())
 

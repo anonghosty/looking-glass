@@ -9,7 +9,7 @@ when two heavy jobs could overlap without a lock that keeps them apart (or a wri
 the table names is not taken in the code, or when a heavy job falls in the team's working hours.
 
 The locks (flock, advisory; every attempt is non-blocking, so nothing ever waits for ever):
-  pipeline    the pipeline folder's .pipeline.lock. run.sh holds it EXCLUSIVE for a whole run (flock -n: a second run
+  pipeline    the pipeline's shared/.pipeline.lock. run.sh holds it EXCLUSIVE for a whole run (flock -n: a second run
               exits at once). The quarterly purge runs inside a run, so it is under it. The platform takes it SHARED
               while it makes a quarterly report (pipeline_paused below): no run can start then, and the report is not
               started while a run is loading (it waits for the next check, 10 minutes later).
@@ -42,6 +42,10 @@ NAMES_CRON = "17 4 * * 1"                         # manage/fetch_offline_names.p
 # and outside working hours; the tripwire's own module reads TRIPWIRE_CRON (or TRIPWIRE_TIME) from here
 TRIPWIRE_CRON = "45 3 * * *"
 TRIPWIRE_TIME = "03:45"
+# the daily backup (deploy/looking-glass-backup.timer.template: OnCalendar this time, RandomizedDelaySec=20min)
+BACKUP_CRON = "40 4 * * *"
+BACKUP_TIME = "04:40"
+BACKUP_MAX_MIN = 60                               # 04:40 to 05:40: up to 20 min delay, then TimeoutStartSec=40min (until timed)
 QUARTERLY_MAKE_ON_DAY = 3                         # quarterly.MAKE_ON_DAY: the next quarter's 3rd day
 QUARTERLY_CHECK_EVERY_S = 600                     # quarterly.CHECK_EVERY: its background check
 WORK_HOURS_DEFAULT = "07-19"                      # AUDIT_WORK_HOURS (Settings → Configuration): the team's working hours
@@ -121,10 +125,16 @@ JOBS = [
          "every hour, once installed (deploy/unusual_timer.sh)", {"every_s": 3600, "after_start_s": 300}, 10, False,
          notes="counts only new or changed days (about one day's records); the first run counts the last weeks once"),
     _job("hostpat_read", "Organisational patterns: report days read, patterns, abnormal issue counts and asks", "its own timer (hostpat_worker.py)",
-         "once a day at 06:00 UTC (plus up to 30 minutes), once installed (deploy/hostpat_timer.sh)", {"every_s": 86400, "after_start_s": 900}, 30, False,
+         "every hour (plus up to 5 minutes), once installed (deploy/hostpat_timer.sh)", {"every_s": 3600, "after_start_s": 900}, 30, False,
          notes="reads only new or changed days of the last 15; HOSTPAT_MAX_SECONDS stops a run early (the day is read again next run)"),
-    _job("backup", "Backup (manage/backup.sh)", "manual", "when an administrator runs it (no schedule)",
-         {"manual": True}, 10, False, notes="the platform folder only, not MongoDB"),
+    _job("backup", "Backup: the platform folder and the report database (manage/backup.sh --with-db --prune)",
+         "its own timer (deploy/backup_timer.sh)", f"daily at {BACKUP_TIME} UTC plus up to 20 minutes, once installed",
+         {"cron": BACKUP_CRON}, BACKUP_MAX_MIN, False,
+         notes=("writes encrypted archives to BACKUP_DIR and prunes its older ones; reads the platform folder and the "
+                "whole report database (mongodump), so it runs beside a pipeline run (heavy False until the "
+                "dump is timed on a test copy); after the tripwire and the Monday names refresh; a "
+                "run missed while the server was off starts at boot (Persistent), which can be in working hours; "
+                "stopped at max_min (TimeoutStartSec); a busy run makes the next wait")),
     _job("library_update", "Library update (deploy/update_libraries.sh)", "manual", "with an update (no schedule)",
          {"manual": True}, 10, False),
     _job("lookups", "Look-up jobs and Identify networks", "platform service", "when someone starts one",
@@ -242,7 +252,7 @@ def pipeline_lock_path(base_dir):
     """The pipeline's run lock beside this platform, or None (no pipeline found: it runs on another computer)."""
     import pipeline_link
     pdir = pipeline_link.find_dir(base_dir)
-    # shared/.pipeline.lock (a second name of the folder's lock, the one the units can see), else the folder's
+    # shared/.pipeline.lock, the one file run.sh takes; else (a pipeline older than shared/) the folder's
     return str(pipeline_link.lock_path(pdir)) if pdir else None
 
 

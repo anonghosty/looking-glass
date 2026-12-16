@@ -230,7 +230,7 @@ SPLIT_FIX = ("Take the private key out of {path} (keep only the BEGIN CERTIFICAT
 
 def _copy_meta():
     try:
-        with open(os.path.join(SU.CA_COPY_DIR, SU.CA_COPY_META), encoding="utf-8") as f:
+        with open(os.path.join(SU.ca_copy_dir(), SU.CA_COPY_META), encoding="utf-8") as f:     # this installation's
             m = json.load(f)
         with open(SU.ca_copy_path(), "rb") as f:
             return m if isinstance(m, dict) else {}, f.read()

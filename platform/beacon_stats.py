@@ -14,7 +14,8 @@ counts(evs)       -> {"decoded_beacons": records, "beacon_devices": source hosts
 drill(evs, mt)    -> the Details list (app.py's /api/insight/drill, metric "beacons")
 ready(day)        -> True once every record of a loaded day has its label; the first call starts labelling it in the
                      background (a decodable check-in takes ~14 ms, so a day with thousands of them is never labelled
-                     inside a request: the options, figure and list wait until it is done)
+                     inside a request: the options, figure and list wait until it is done); a day past one pass's
+                     index budget is labelled over several passes, each a new thread with an index budget of its own
 """
 import threading
 import time
@@ -31,16 +32,34 @@ _one_at_a_time = threading.Lock()         # one day labelled at a time, beside t
 
 def _label_all(day):
     try:
+        missed = False
         with _one_at_a_time:
             for i, e in enumerate(list(day.events)):
-                label(e)
+                missed = _look(e)[1] or missed
                 if i % 200 == 199:
                     time.sleep(0.005)     # leave the requests their share
         with _lock:
-            _done[day] = True
+            # done only when no line was skipped (this thread's budget spent): else the next ready() labels the rest
+            # in a new thread with a budget of its own, and no request decodes them under its proxy's time limit
+            if not missed:
+                _done[day] = True
     finally:
         with _lock:
             _busy.pop(day, None)
+
+
+def names_beacon(text):
+    """True when a selection's text names the Beacon filter ("beacon="), however it is written: percent-decoded
+    until it no longer changes (a double-encoded "be%2561con=" is caught as well as "be%61con="), then compared
+    without case. The parsers decode it once (parse_qsl), so a single test of the raw text missed encoded forms."""
+    from urllib.parse import unquote_plus
+    s = str(text or "")
+    for _ in range(2 * len(s) + 2):       # each pass lowers length + count of "+" by one at least: it settles
+        t = unquote_plus(s)
+        if t == s:
+            break
+        s = t
+    return "beacon=" in s.lower()
 
 
 def ready(day):
@@ -54,28 +73,41 @@ def ready(day):
     return False
 
 
-def _read(e):
+def _look(e):
+    """(label, state), skipped: skipped is True when the budget was spent before this line was decoded."""
     got = e.get("_bc")
     if got is not None:
-        return got
+        return got, False
     out, skipped = ("", ""), False
     if e.get("http_url"):
-        # under the same index budget field() uses, so whether this line was skipped is asked of that budget
-        with beacon_decode.index_scope():
+        # the labelling thread: its own index budget; any other thread (a page request's Beacon filter): the request's
+        # budget, so a request never decodes past it. field() and skipped() are asked of the same budget
+        if threading.current_thread().name == "beacon-labels":
+            scope = beacon_decode.index_scope()
+        else:
+            scope = beacon_decode.using(beacon_decode.current_budget())
+        with scope as b:
             title = beacon_decode.field(e, "format")
             if title:
                 st = beacon_decode.field(e, "state") or "unknown"
                 fam = beacon_decode.field(e, "os_family")
                 os_name = beacon_decode.OS_TITLE.get(fam, fam)
                 out = (f"{title}, {os_name}" if os_name and st == "decoded" else title, st)
-            skipped = beacon_decode.skipped(e["http_url"])
+            url = e["http_url"]
+            # past SKIPPED_MAX a spent budget records no skip: a candidate line not decoded is skipped all the same
+            skipped = beacon_decode.skipped(url) or (b.left() <= 0 and bool(beacon_decode.candidates(url))
+                                                     and not beacon_decode.decode_finished(url))
     if skipped:
-        return out                        # the budget was spent: not kept, so a later look decodes it
+        return out, True                  # the budget was spent: not kept, so a later look decodes it
     try:
         e["_bc"] = out                    # (label, state), kept on the record: a loaded day is decoded once
     except TypeError:                     # a read-only mapping: no cache, the answer is the same
         pass
-    return out
+    return out, False
+
+
+def _read(e):
+    return _look(e)[0]
 
 
 def label(e):

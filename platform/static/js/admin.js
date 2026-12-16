@@ -196,7 +196,7 @@
         // the management portal belongs to the management role only (the server enforces it too)
         // fixed roles keep exactly their permissions; an exclusive permission belongs to one role only (and admin)
         const fixedRoles = new Set(rolesState.fixed || ["admin", "management", "auditor", "advisor", "researcher", "external"]);
-        const owner = (rolesState.exclusive || { management: "management", definitions: "researcher", advisory: "advisor", users: "admin" })[p];
+        const owner = (rolesState.exclusive || { management: "management", definitions: "researcher", advisory: "advisor", users: "admin", settings: "admin", audit: "auditor" })[p];
         const locked = fixedRoles.has(r) || (owner && owner !== r);
         cb.disabled = locked;
         cb.title = r === "admin" ? "Admins always have every permission"

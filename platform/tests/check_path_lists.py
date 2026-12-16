@@ -12,9 +12,11 @@ it, so "/api/intel" is never also "/api/intelligence" and "/healthz" never "/hea
 - researchers never reach Unusual activity, nor Abused or Compromised
 In-process on a temporary copy of the platform, no database, made-up accounts only.
 Run: .venv/bin/python tests/check_path_lists.py"""
+import atexit
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 
@@ -193,7 +195,33 @@ r = c.get("/api/intelligence-x", headers=UA)
 ok("…an API path: 401", r.status_code == 401, r.status_code)
 
 print("== researchers: no Unusual activity, no Abused or Compromised")
-tmp = tempfile.mkdtemp(prefix="lg-path-lists-")
+_TMPS, _RMTREE = [], shutil.rmtree             # this check's temporary folders: removed on every exit path
+_OS = {n: getattr(os, n) for n in ("open", "unlink", "rmdir", "remove")}   # the real ones: the write guard replaces them
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit; the guard's stand-ins put back
+    for n, f in _OS.items():
+        setattr(os, n, f)
+    for p in _TMPS:
+        _RMTREE(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-path-lists-"))
 import person_code  # noqa: E402
 person_code.configure(tmp)
 person_code._key()
@@ -215,5 +243,7 @@ for role, p in (("management", "/api/mgmt/explain"), ("advisor", "/api/advisory/
     ok(f"{role}: {p} still opens past the sign-in check", r.status_code not in (401, 403), r.status_code)
 
 print(f"\n{checks - len(fails)} of {checks} path list checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

@@ -6,12 +6,38 @@
 - a combination's review sends every note (the page shows the first 12, says "The first 12 of N", and offers Show all);
 - the Task monitor names each process and account by person code, with a shown name.
 Run: .venv/bin/python tests/check_fix_lead.py"""
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault("LG_PERSON_CODE_DIR", tempfile.mkdtemp(prefix="lg-pc-"))
+
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+os.environ.setdefault("LG_PERSON_CODE_DIR", _tmp(tempfile.mkdtemp(prefix="lg-pc-")))
 ROOT = os.environ.get("LG_FIX_LEAD_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 

@@ -41,10 +41,11 @@ pdfium = test_tools.find_pypdfium2()
 if pdfium is None:
     if os.environ.get("LG_SUITE") == "all":
         ok("pypdfium2 is there to read the PDF's own text", False)
-    else:
-        print("  (reading the PDF's own text needs pypdfium2: a maintainer's check, run by LG_SUITE=all)")
-    print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
-    sys.exit(1 if fails else 0)
+        print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+        sys.exit(1)
+    # every row of this check reads the PDF's text: none ran, so the suite counts it skipped, never passed (0/0)
+    print("SKIPPED: reading the PDF's own text needs pypdfium2 (a maintainer's check, run by LG_SUITE=all)")
+    sys.exit(77)
 
 # the checks of tests/pdf_pages_check.py (that file runs its own made-up PDFs when imported: only its functions)
 _src = open(os.path.join(HERE, "pdf_pages_check.py"), encoding="utf-8").read().split("\ndef made_up(")[0]

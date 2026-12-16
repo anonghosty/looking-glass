@@ -58,7 +58,9 @@ PLAT = lg_inproc.platform_copy("lg-test-derived-ranges")
 D = os.path.join(PLAT, "data")
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 TABLE = {"64496": ["192.0.2.128/26"], "64497": ["2001:db8:4400::/40"], "64511": ["198.51.100.192/27"]}
-ADDED = "203.0.113.64/27"
+# the planted added range is no host of the made-up data the copy carries (a test system's data/, tests/ci_seed.py's
+# 198.51.100.1-250): 203.0.113.64 was one, so an analyst's answer that rightly shows that host read as the range
+ADDED = "198.51.100.252/30"
 SECRET_RANGES = [c for v in TABLE.values() for c in v] + [ADDED]
 for name in ("settings.json", "asn_prefixes.json", "asn_ranges_added.json"):
     try:
@@ -201,6 +203,12 @@ r = c.post("/api/settings/asn-ranges", json={"add": NEW}, headers=H)
 ok(f"admin, token, step-up: added ({r.status_code})", r.status_code == 200 and NEW in [x["cidr"] for x in (r.get_json() or {}).get("added", [])],
    r.get_data(as_text=True)[:200])
 card_fp = {x["cidr"]: x.get("fp") for x in (r.get_json() or {}).get("added", [])}.get(NEW, "")
+# who added it: the page names people, never by the sign-in name (review 2026-12-15, B13-1)
+_stored = {x["cidr"]: x.get("by") for x in __import__("asn_prefixes").added(D)}
+_shown = {x["cidr"]: x.get("by") for x in (r.get_json() or {}).get("added", [])}
+ok("…the card names who added it without the sign-in name (full name or person code); the stored file keeps it",
+   _stored.get(NEW) and _shown.get(NEW) and _shown[NEW] != _stored[NEW] and _stored[NEW] not in r.get_data(as_text=True)
+   and "lg-test-admin" not in r.get_data(as_text=True), (_stored.get(NEW), _shown.get(NEW)))
 entry = [k for ev, k in AUDIT[n_audit:] if ev == "settings_changed" and "address range added" in k.get("target", "")]
 ok("…audited: who, 'address range added', the count and a 12-hex fingerprint",
    len(entry) == 1 and entry[0].get("user") and re.fullmatch(r"1 range \(now \d+ added\), fingerprint [0-9a-f]{12}",

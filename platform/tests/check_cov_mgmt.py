@@ -34,6 +34,27 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info and not cond else ""), flush=True)
 
 
+def closed_over(fns, name):
+    """The value a function closes over under that name, looked for through the functions it closes over in turn."""
+    todo, seen = list(fns), set()
+    while todo:
+        f = todo.pop()
+        code = getattr(f, "__code__", None)
+        if code is None or id(f) in seen:
+            continue
+        seen.add(id(f))
+        for n, cell in zip(code.co_freevars, f.__closure__ or ()):
+            try:
+                v = cell.cell_contents
+            except ValueError:
+                continue
+            if n == name:
+                return v
+            if callable(v):
+                todo.append(v)
+    return None
+
+
 tmp = tempfile.mkdtemp(prefix="lg-cov-mgmt-")
 saved = {k: os.environ.get(k) for k in ("EXEC_BASELINE_WORKERS", "EXEC_BASELINE_QUEUE", "MGMT_PAST_RECORDS")}
 PERMS = {"p": {"management"}}
@@ -78,9 +99,21 @@ try:
            "public_demo": lambda: False, "data_dir": tmp, "mp_resolve": mp_resolve, "store": store, "svc_store": store,
            "issues_resolve": lambda names: {"CVE-2023-48795": {"name": "CVE-2023-48795", "kind": "cve", "found": True}},
            "scope_text": lambda: "Made-up constituency", "country": lambda: "GH"}
-    reg = M.register(app, ctx)
+    import bounded_jobs
+    real_jobs, made_jobs = bounded_jobs.Jobs, []
+    bounded_jobs.Jobs = lambda name, workers, queue, *a, **k: made_jobs.append((name, workers, queue)) or real_jobs(name, workers, queue, *a, **k)
+    try:
+        reg = M.register(app, ctx)
+    finally:
+        bounded_jobs.Jobs = real_jobs
     I = reg["internals"]
     c = app.test_client()
+
+    print("What the run's settings and files give")
+    ok("worker numbers in .env that are not numbers: the defaults (2 builders, 20 waiting)", ("mgmt-baseline", 2, 20) in made_jobs, made_jobs)
+    bl = closed_over(list(I.values()) + list(app.view_functions.values()), "bl")
+    ok("a baseline file from an older version: not used (no summary read from it)", isinstance(bl, dict) and bl.get("mem") == {},
+       None if bl is None else sorted(bl.get("mem") or {}))
 
     print("Who may use it")
     PERMS["p"] = {"view"}

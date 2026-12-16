@@ -233,6 +233,94 @@ ok("…nothing else", not C.in_scope(sc, 64999, "192.0.2.1"))
 r = call(ad, ad_csrf, "POST", f"/api/connectors/{TID}/on", {}, grant=True)
 ok("turning on after the checks pass (no test send)", r.status_code == 200 and (r.get_json() or {}).get("target", {}).get("on"), r.get_json())
 ok("…audited without the key", any(e == "connector_on" for e, _ in AUDIT) and "good-token" not in json.dumps(AUDIT, default=str))
+# B06-4: the connectors worker (another process, its own Targets) writes its fields while the checks run; turning on
+# keeps them (was: the copy read before the checks was written back over them)
+call(ad, ad_csrf, "POST", f"/api/connectors/{TID}/off", {}, grant=True)
+real_probe = C.probe
+
+
+def probe_while_worker_writes(*a, **k):
+    C.Targets(targets.path).update(TID, last={"day": "2026-01-02", "by": "the worker"})
+    return real_probe(*a, **k)
+
+
+C.probe = probe_while_worker_writes
+try:
+    r = call(ad, ad_csrf, "POST", f"/api/connectors/{TID}/on", {}, grant=True)
+finally:
+    C.probe = real_probe
+now_t = targets.get(TID) or {}
+ok("a field the worker wrote during the checks is kept when turning on (B06-4)", r.status_code == 200 and now_t.get("on")
+   and (now_t.get("last") or {}).get("by") == "the worker", (r.status_code, now_t.get("last")))
+# B06-5: a new key without CONNECTOR_KEY_SECRET: refused before the checks, so the key is never sent out
+os.environ["CONNECTOR_KEY_SECRET"] = ""
+n_sent = len(SENT)
+try:
+    r = call(ad, ad_csrf, "POST", f"/api/connectors/{TID}/key", {"key": "replacement-token"}, grant=True)
+finally:
+    os.environ["CONNECTOR_KEY_SECRET"] = SECRET
+ok("Replace key without CONNECTOR_KEY_SECRET: 400 saying what to do, and the key was not sent to the platform (B06-5)",
+   r.status_code == 400 and "CONNECTOR_KEY_SECRET" in (r.get_json() or {}).get("error", "")
+   and not any("replacement-token" in json.dumps(h) for _m, _a, h, _b in SENT[n_sent:]), (r.status_code, r.get_json(silent=True)))
+# B06-6: a network outside the constituency: only blocks that are wholly the constituency's
+import ipaddress  # noqa: E402
+import types  # noqa: E402
+OWN = [ipaddress.ip_network("198.51.100.0/24"), ipaddress.ip_network("2001:db8::/48")]
+fake_settings = types.SimpleNamespace(restricted=True, asns=["64500"], data={"cidrs": []},
+                                      in_scope=lambda a, ip: str(a) == "64500" or any(ipaddress.ip_address(ip) in n for n in OWN))
+
+
+def refused(scope):
+    try:
+        C.clean_scope(scope, fake_settings)
+        return False
+    except ValueError:
+        return True
+
+
+ok("an outside network: one block of the constituency does not let another block in (B06-6)",
+   refused({"networks": {"64999": ["198.51.100.0/24", "203.0.113.0/24"]}}))
+ok("…an IPv6 block larger than the constituency's is refused (B06-6)", refused({"networks": {"64999": ["2001:db8::/32"]}}))
+ok("…its blocks that are the constituency's are kept",
+   C.clean_scope({"networks": {"64999": ["198.51.100.0/24", "2001:db8::/56"]}}, fake_settings)["networks"]
+   == {"64999": ["198.51.100.0/24", "2001:db8::/56"]})
+TWO = [ipaddress.ip_network("2001:db8::/48"), ipaddress.ip_network("2001:db8:ffff::/48")]
+two_settings = types.SimpleNamespace(restricted=True, asns=["64500"], data={"cidrs": []}, nets=TWO,
+                                     in_scope=lambda a, ip: any(ipaddress.ip_address(ip) in n for n in TWO))
+try:
+    C.clean_scope({"networks": {"64999": ["2001:db8::/32"]}}, two_settings)
+    spans = "kept"
+except ValueError:
+    spans = "refused"
+ok("…a block spanning the gap between two constituency ranges is refused; one inside a range is kept (B06-6)",
+   spans == "refused" and C.clean_scope({"networks": {"64999": ["2001:db8:ffff::/56"]}}, two_settings)["networks"]
+   == {"64999": ["2001:db8:ffff::/56"]}, spans)
+MANY = [ipaddress.ip_network(f"2001:db8:{2 * i:x}::/48") for i in range(500)]
+many_settings = types.SimpleNamespace(restricted=True, asns=["64500"], data={"cidrs": []}, nets=MANY,
+                                      in_scope=lambda a, ip: False)
+many_blocks = [f"2001:db8:{2 * (j % 500):x}:{(j // 500) << 8:x}::/56" for j in range(4096)]
+t_many = time.perf_counter()
+try:
+    kept_many = len(C.clean_scope({"networks": {"64999": many_blocks}}, many_settings)["networks"].get("64999", []))
+except ValueError:
+    kept_many = "refused"
+t_many = time.perf_counter() - t_many
+ok("…4096 blocks against 500 constituency ranges: the ranges collapsed once, well under 4 s", kept_many == 4096 and t_many < 4,
+   (kept_many, round(t_many, 2)))
+# an unusable lock file (made by another user): saves still work under this process's lock, never a 500
+import shutil  # noqa: E402
+lock_dir_root = tempfile.mkdtemp(prefix="lg-conn-lock-")
+try:
+    os.makedirs(os.path.join(lock_dir_root, "connectors.json.lock"))
+    lt = C.Targets(os.path.join(lock_dir_root, "connectors.json"))
+    try:
+        lt.save("t1", {"name": "Example"})
+        saved = lt.get("t1")
+    except OSError as e:
+        saved = repr(e)
+finally:
+    shutil.rmtree(lock_dir_root, ignore_errors=True)
+ok("connectors: an unusable lock file falls back to the thread lock, the save works", saved == {"name": "Example"}, saved)
 r = call(ad, ad_csrf, "POST", f"/api/connectors/{TID}/delete", {}, grant=True)
 ok("deleting removes the target and its stored key", r.status_code == 200 and not targets.get(TID) and vault.get(TID) is None, r.status_code)
 

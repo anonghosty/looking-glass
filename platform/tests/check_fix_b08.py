@@ -20,6 +20,7 @@
 In-process, made-up data in temporary folders, no database, no network, no running service.
 LG_B08_ROOT: run against another copy of the platform (the old code, to see these checks fail there).
 Run: .venv/bin/python tests/check_fix_b08.py"""
+import atexit
 import collections
 import json
 import os
@@ -34,7 +35,30 @@ import types
 
 ROOT = os.environ.get("LG_B08_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ.setdefault("LG_PERSON_CODE_DIR", tempfile.mkdtemp(prefix="lg-b08-pc-"))
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+os.environ.setdefault("LG_PERSON_CODE_DIR", _tmp(tempfile.mkdtemp(prefix="lg-b08-pc-")))
 os.environ.pop("SIGNIN_CHECK", None)
 
 from flask import Flask, g  # noqa: E402
@@ -43,7 +67,7 @@ import person_code  # noqa: E402
 import shares  # noqa: E402
 
 checks, fails = 0, []
-TMP = tempfile.mkdtemp(prefix="lg-b08-")
+TMP = _tmp(tempfile.mkdtemp(prefix="lg-b08-"))
 # the made-up sign-in names that must never be shown: lg-test-<random number> (auth.CHECK_PREFIX, reserved), made once
 # per run; the suffix keeps them distinct and neither a part of the other
 RUN = "lg-test-" + str(secrets.randbelow(10**9))
@@ -578,6 +602,5 @@ ok("a country asked while the first read is still going gets its zone", mid == [
 ok("...and the table is whole afterwards", timezones.zones_of("US") == ["America/New_York"], timezones.zones_of("US"))
 timezones._WORLD = None
 
-shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

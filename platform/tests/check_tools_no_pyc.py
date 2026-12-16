@@ -27,6 +27,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(PLAT, "tests"))
+from _secret_names import ignore  # noqa: E402  (tests/_secret_names.py)
 THREE = ("check_release_docs.py", "check_loosening_switches.py", "check_release_database_list.py")
 checks, fails = 0, []
 
@@ -65,7 +67,7 @@ else:
     T = tempfile.mkdtemp(prefix="lg-tools-no-pyc-")
     try:
         copy = os.path.join(T, "platform")
-        shutil.copytree(PLAT, copy, symlinks=True, ignore=shutil.ignore_patterns(
+        shutil.copytree(PLAT, copy, symlinks=True, ignore=ignore(     # never the installation's secrets (2026-12-15)
             ".venv", ".venvs", "data", "logs", "backups", "env_backups", "node_modules", "__pycache__", ".git", "site"))
         if os.path.exists(os.path.join(PLAT, ".venv")):
             os.symlink(os.path.realpath(os.path.join(PLAT, ".venv")), os.path.join(copy, ".venv"))

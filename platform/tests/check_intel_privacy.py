@@ -49,6 +49,42 @@ bad = [(a, hostmask.mask(a), b) for a, b in cases if hostmask.mask(a) != b]
 ok("host names, addresses, e-mails, dates, times and IDs masked; software and versions kept", not bad, "; ".join(f"{a!r} -> {m!r}" for a, m, _ in bad[:3]))
 ok("a value that is only a host name is recognised as one", hostmask.looks_like_host("mail.example.org") and not hostmask.looks_like_host("Postfix"))
 
+# A constituent host name or address counts as a leak wherever it stands in a value, not only as the whole value
+# (review 2026-12-15, B22-3: "220 <a constituent host> ESMTP" passed, because only the whole string was looked up)
+TOKEN = re.compile(r"[A-Za-z0-9*_-]+(?:\.[A-Za-z0-9_-]+)+|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*")
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _low(s):
+    return str(s or "").strip().lower().rstrip(".")
+
+
+def leak_kind(s, constituent, ips, threat, email=True):
+    """"host name", "address", "e-mail" or None: the value itself, and every host-like or address-like part of it.
+    email=False: the leads and Explore, which were never checked for e-mail addresses (unchanged)."""
+    t = _low(s)
+    for x in [t] + [_low(m) for m in TOKEN.findall(str(s or ""))]:
+        if x in constituent and hostmask.mask(x) != x:
+            return "host name"
+        if x in ips:
+            return "address"
+    if email and EMAIL.search(str(s or "")) and t not in threat:
+        return "e-mail"
+    return None
+
+
+_c, _i = {"mail.constituent.example"}, {"198.51.100.7", "2001:db8::7"}
+ok("the leak finder: a constituent host or address inside a longer value is a leak (made-up values)",
+   leak_kind("220 mail.constituent.example ESMTP Postfix", _c, _i, set()) == "host name"
+   and leak_kind("seen from 198.51.100.7 today", _c, _i, set()) == "address"
+   and leak_kind("[2001:db8::7]:443 answered", _c, _i, set()) == "address"
+   and leak_kind("mail.constituent.example", _c, _i, set()) == "host name",
+   [leak_kind(v, _c, _i, set()) for v in ("220 mail.constituent.example ESMTP Postfix", "seen from 198.51.100.7 today",
+                                          "[2001:db8::7]:443 answered")])
+ok("…and software names, versions and other hosts are not",
+   leak_kind("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20", _c, _i, set()) is None
+   and leak_kind("nginx/1.24.0 on other.example.org", _c, _i, set()) is None)
+
 import app as A  # noqa: E402
 from flask import g  # noqa: E402
 import atexit, shutil, tempfile  # noqa: E401,E402
@@ -81,6 +117,9 @@ A.svc["store"].get(now); A.store.get(now)
 sv = [e for d in A.svc["store"].days.values() for e in d.events]
 cm = [e for d in A.store.days.values() for e in d.events]
 if not sv and not cm:
+    if fails:                       # a failed row above (the leak finder) is never hidden behind the skip
+        print(f"\n{checks - len(fails)} of {checks} checks passed; FAILED: {'; '.join(fails)} (no records to read)")
+        sys.exit(1)
     print("SKIPPED: no records in memory (no reports loaded yet)"); sys.exit(77)
 low = lambda s: str(s or "").strip().lower().rstrip(".")
 hostnames = {low(e.get("hostname")) for e in sv} | {low(e.get("src_hostname")) for e in cm}
@@ -118,12 +157,11 @@ for section, names in (("issues", issues), ("infections", infections)):
             continue
         answers += 1
         for s in strings(d, []):
-            t = low(s)
             # a constituent value is a leak only when it names a host, an address or a mailbox (a manufacturer's
-            # name in a default certificate, shared by all its devices, names no host)
-            names_one = hostmask.mask(t) != t
-            if (t in constituent and names_one) or t in ips or (email_rx.search(s) and t not in threat):
-                leaks.append((section, "host name" if t in constituent else "address" if t in ips else "e-mail"))
+            # name in a default certificate, shared by all its devices, names no host); anywhere in the value
+            kind = leak_kind(s, constituent, ips, threat)
+            if kind:
+                leaks.append((section, kind))
         if section == "issues":
             for rep in d.get("reports") or []:
                 for k in rep.get("indicators") or []:
@@ -133,21 +171,22 @@ for section, names in (("issues", issues), ("infections", infections)):
                             small += 1
 _leads = json.loads(call("/api/intel/leads"))
 for s in strings(_leads, []):
-    t = low(s)
-    if (t in constituent and hostmask.mask(t) != t) or t in ips:
-        leaks.append(("leads", "host name" if t in constituent else "address"))
+    kind = leak_kind(s, constituent, ips, threat, email=False)
+    if kind:
+        leaks.append(("leads", kind))
 # Explore on each match (intel_match.py): only the records carrying the indicator, the same rules
 for x in (_leads.get("leads") or [])[:20]:
     m = json.loads(call(f"/api/intel/match?kind={urllib.parse.quote(x['kind'])}&value={urllib.parse.quote(x['value'])}"))
     answers += 1
     for s in strings(m, []):
-        t = low(s)
-        if (t in constituent and hostmask.mask(t) != t) or t in ips:
-            leaks.append(("explore", "host name" if t in constituent else "address"))
+        kind = leak_kind(s, constituent, ips, threat, email=False)
+        if kind:
+            leaks.append(("explore", kind))
     for p_ in m.get("places") or []:
         if p_.get("section") == "issues":
             for k in p_.get("indicators") or []:
                 small += sum(1 for v in k.get("values") or [] if int(v.get("hosts") or 0) < 5)
+ok("at least one Intel gathered answer was read (none read checks nothing)", answers > 0, answers)
 ok(f"no constituent host name, address or e-mail in {answers} Intel gathered answers, the leads and Explore", not leaks,
    ", ".join(f"{a}: {b}" for a, b in sorted(set(leaks))[:5]) + (f" ({len(leaks)} values)" if leaks else ""))
 print("3. Services: only values shared by 5 hosts or more")

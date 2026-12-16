@@ -46,10 +46,11 @@ for m in meta.values():
     m["role"] = "both" if {"source", "destination"} <= r else (next(iter(r)) if len(r) == 1 else "both")
 
 if "--reset-aliases" in sys.argv:
-    reg = asn_lookup.load(PATH)
-    for v in reg["asns"].values():
-        v.pop("demo_alias", None)
-    asn_lookup.save(PATH, reg)
+    with asn_lookup.FILE_LOCK:                 # the registry's lock, shared with the web service (its lock file)
+        reg = asn_lookup.load(PATH)
+        for v in reg["asns"].values():
+            v.pop("demo_alias", None)
+        asn_lookup.save(PATH, reg)
 
 last = {}
 

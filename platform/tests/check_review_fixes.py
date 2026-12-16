@@ -9,7 +9,9 @@
   - a breakdown: a value whose key is empty is "not recorded", never a "(none)" row counted as a value.
 (The Executive baseline's past days with a destination-only report: tests/check_count_keys.py.) In-process, made-up
 data, no database, no network. Run: .venv/bin/python tests/check_review_fixes.py"""
+import atexit
 import os
+import shutil
 import sys
 import types
 
@@ -96,7 +98,30 @@ import re  # noqa: E402
 import tempfile  # noqa: E402
 import people  # noqa: E402
 import person_code  # noqa: E402
-person_code.configure(tempfile.mkdtemp(prefix="lg-review-pc-"))      # the person codes' key: temporary, never data/
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+person_code.configure(_tmp(tempfile.mkdtemp(prefix="lg-review-pc-")))      # the person codes' key: temporary, never data/
 
 
 class _Users:

@@ -15,9 +15,11 @@ ones ("Host key (SHA-256)", "Certificate (SHA-256)", "Banner", no label); NEGATI
 floor, without the log rule. In-process, made-up values (documentation addresses), throwaway code book.
 Run from the platform's folder: .venv/bin/python tests/check_combo_code_parts_masked.py
 """
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -101,7 +103,30 @@ sv = SI.ServicesIntel({"svc_store": Store(svc_days), "comms_store": Store(comms_
                        "replay_now": now, "labels": lambda: {R1: R1, R2: R2}})
 
 # ------------------------------------------------------------------------------------------------------ the app
-base = tempfile.mkdtemp(prefix="lg-lgxmask-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+base = _tmp(tempfile.mkdtemp(prefix="lg-lgxmask-"))
 os.makedirs(os.path.join(base, "data"))
 WHO = {"perms": set(), "role": ""}
 AUDIT = []

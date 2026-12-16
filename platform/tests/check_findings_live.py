@@ -235,10 +235,11 @@ try:
        F.expire(a["id"], "Time to act expired", "lg") and S(MAN) != s2)
 
     print("2. Only what the person sees")
-    r0 = S(RES)
+    r0, d0 = S(RES), S(ADM, True)
     F.reply(other["id"], "Only between the analyst and the manager", [], ANA, "analyst")
     ok("a change in a channel the researcher is not in leaves theirs as it was", S(RES) == r0)
-    ok("an administrator sees every channel, so theirs changes", True)
+    ok("an administrator sees every channel, so theirs changes (the same change, a channel they are not in)",
+       S(ADM, True) != d0)
 
     print("3. The route")
     app = Flask(__name__)

@@ -16,7 +16,7 @@ Checked, for every Intelligence report and each of the 8 report days:
 6. the CSV export of that view: one row per record, the same count;
 7. management's counts (/api/intelligence/totals) = the analysts' figures, with no IP address in them.
 The latest report day may still be arriving while this runs: there the page may lag MongoDB by its 2-minute cache,
-never lead it. Skipped (exit 77) with no running service, in demo mode, or with a constituency set in Settings
+never lead it. Skipped (exit 77) with no running service, in demo mode, or with a constituency set, in Settings or in .env
 (tests/verify_constituency.py covers the constituency). Usage: tests/verify_intelligence.py"""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 import lgauth  # noqa: E402,F401  local API login (automation key)
@@ -34,12 +34,8 @@ db = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER")
 ROW_CAP = 20000                                   # the page reads at most this many rows of a report and day
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
-try:
-    st_ = json.load(open(os.path.join(BASE_DIR, "data", "settings.json")))
-    if st_.get("networks") or st_.get("cidrs"):
-        print("SKIPPED: a constituency is set in Settings (tests/verify_constituency.py covers it)."); sys.exit(77)
-except (OSError, ValueError):
-    pass
+import _constituency  # noqa: E402  set in Settings or in .env: the service's own decision
+_constituency.skip_if_set()
 
 fails, checks = [], 0
 

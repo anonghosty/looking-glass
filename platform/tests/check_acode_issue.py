@@ -4,9 +4,11 @@
 """A CVE ticked on an analyst code's page (acodes.py, 2026-11-14): an analyst code of exactly the selection's devices
 that carry it, the same code when ticked again, nothing for a CVE none of them carry, the channel and CSRF rules, and
 no address in the answer. Stand-ins for the code book and the days (no database). Run: .venv/bin/python tests/check_acode_issue.py"""
+import atexit
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,6 +25,28 @@ OUTSIDER = f"{RUN}-outsider"    # an analyst outside the channel
 ADMIN = f"{RUN}-admin"
 
 checks, fails = 0, []
+_TMPS = []
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit)
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
 
 
 def ok(label, cond, info=""):
@@ -75,7 +99,7 @@ EVS = [{"id": "r1", "ip": "192.0.2.1", "issues": ["CVE-2023-48795"], "extracted_
        {"id": "r3", "ip": "192.0.2.3", "issues": ["CVE-2024-6387"], "extracted_date": "2026-11-13"}]
 book, audited = Book(), []
 book.put(SRC, {"kind": "a", "platform": "services", "day": "2026-11-13", "sel": {"query": []}, "label": "a selection"})
-tmp = tempfile.mkdtemp()
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-acode-issue-"))
 perms = {"researcher": {"definitions"}, "admin": {"settings"}}
 CSRF = [True]
 
@@ -201,6 +225,51 @@ ok("a researcher ticking a CVE 2 of its devices carry: refused, no code (fewer t
    st_r == 409 and "code" not in d_r and "5" in d_r.get("error", ""), f"{st_r} {d_r}")
 st_a, d_a = tick_as("CVE-2023-48795", "analyst", ["unmasked", "export"], SRCB)
 ok("…an analyst, who sees the devices, gets its code", st_a == 200 and d_a.get("code", "").startswith("LG-A-"), f"{st_a} {d_a}")
+st_r2, d_r2 = tick_as("CVE-2023-48795", "researcher", ["definitions"], SRCB)
+ok("…the researcher ticking it again after the analyst: still refused, not handed the analyst's code (B03-2)",
+   st_r2 == 409 and "code" not in d_r2 and d_a.get("code", "-") not in json.dumps(d_r2), f"{st_r2} {d_r2}")
+BIG = "LG-A-0000B1F5"                         # a cached beacon child on 5 devices: at the floor, so it is handed over
+book.put(BIG, {"kind": "a", "platform": "services", "day": "2026-11-13", "hosts": 5, "records": 7,
+               "sel": {"from_code": SRCB, "issue": "CVE-2099-0005", "beacon": {"name": "android.badbox2", "os_family": "windows"}}})
+st_r5, d_r5 = tick_as("CVE-2099-0005", "researcher", ["definitions"], SRCB)
+ok("…a cached beacon code on 5 or more devices: the researcher gets that code (the hold refuses only under the floor)",
+   st_r5 == 200 and d_r5.get("code") == BIG and d_r5.get("hosts") == 5, f"{st_r5} {d_r5}")
+
+
+def tick_role(name, role, perms_, code, demo=False):
+    path = f"/api/intel/acode/{code}/issue"
+    with app.test_request_context(path + ("?demo=1" if demo else ""), method="POST", json={"name": name}):
+        g.user = {"user": MEMBER, "role": role, "perms": perms_}
+        ep, kw = app.url_map.bind("localhost").match(path, method="POST")
+        rv = app.view_functions[ep](**kw)
+        rv, st = rv if isinstance(rv, tuple) else (rv, 200)
+        return st, rv.get_json() or {}
+
+
+# one rule for both paths (the user's decision, 2026-12-15): the cached code of SRCB's CVE (2 devices, the analyst's
+# tick above) and a fresh tick of the same CVE on a copy of the selection with nothing cached give each role the same
+# answer: held (409) for every role that does not see hosts, the code (200) for one who does
+from small_codes import HELD as _HELD  # noqa: E402
+perms["management"] = {"management"}                       # the fixed management role (auth.py FIXED_ROLES), here only
+try:
+    for i, (kind, role, perms_, demo, want) in enumerate((
+            ("a researcher", "researcher", ["definitions"], False, 409),
+            ("management", "management", ["management"], False, 409),
+            ("an analyst in demo mode", "analyst", ["unmasked", "export"], True, 409),
+            ("an analyst who sees hosts", "analyst", ["unmasked", "export"], False, 200))):
+        fresh = f"LG-A-0000BF0{i}"
+        book.put(fresh, dict(book.get(SRCB), label=f"beacons, fresh for {kind}"))
+        with open(os.path.join(api.paths["ids"], f"{fresh}.json"), "w") as fh:
+            json.dump(["r1", "r2", "r3"], fh)
+        st_f, d_f = tick_role("CVE-2023-48795", role, perms_, fresh, demo)
+        st_c, d_c = tick_role("CVE-2023-48795", role, perms_, SRCB, demo)
+        same = (st_f == st_c == want and (d_f.get("error") == d_c.get("error") == _HELD if want == 409
+                                          else d_c.get("code") == d_a.get("code") and d_f.get("hosts") == d_c.get("hosts")))
+        ok(f"…{kind}: the cached code and a fresh tick give the same answer ({want})", same, f"fresh {st_f} {d_f} / cached {st_c} {d_c}")
+finally:
+    perms.pop("management", None)                         # the rows below run as before
+
+
 def devices_as(role, perms_, code):
     path = f"/api/intel/acode/{code}/devices"
     with app.test_request_context(path):
@@ -229,9 +298,17 @@ ok("the devices of a beacon selection: an analyst's answer is not served afterwa
 as_researcher = devices_as("researcher", ["definitions", "networks"], SRCB)
 ok("...a researcher gets the small codes (the CSIRT's choice of 2026-12-10)",
    all(c in json.dumps(as_researcher) for c in small), f"{as_researcher}")
-as_mgmt = devices_as("management", ["view"], SRCB)        # after the researcher: the same "sees no host" level
+# after the researcher, management with its real permission (auth.py FIXED_ROLES), so the call reaches the route and
+# its cache (with ["view"] and no role entry it was a 403 that never asked the cache): the held answer of the one
+# rule, the same as the viewer without small codes above, and none of the researcher's small codes
+perms["management"] = {"management"}
+try:
+    as_mgmt = devices_as("management", ["management"], SRCB)
+finally:
+    perms.pop("management", None)
 ok("...and the researcher's answer is not served to management afterwards (the cache keeps the small-code level apart)",
-   not any(c in json.dumps(as_mgmt) for c in small), f"{as_mgmt}")
+   bool(as_mgmt.get("devices")) and SRCB in as_mgmt["devices"] and not any(c in json.dumps(as_mgmt) for c in small)
+   and as_mgmt["devices"] == as_nosmall.get("devices"), f"{as_mgmt} / held level {as_nosmall}")
 SRCB2 = "LG-A-0000BEA2"                      # a fresh beacon selection: nothing of it cached yet
 book.put(SRCB2, dict(book.get(SRCB), label="beacons again"))
 with open(os.path.join(api.paths["ids"], f"{SRCB2}.json"), "w") as fh:

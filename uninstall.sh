@@ -289,11 +289,14 @@ for u in "${UNITS[@]}"; do
   done_ "$u stopped, disabled and removed"
 done
 [ ${#UNITS[@]} -gt 0 ] && { do_ sudo systemctl daemon-reload || true; } || skip "none for this folder"
-# the certificates-only copy of MONGO_TLS_CA_FILE the units bound (only its two files, then the folder if empty)
-if [ -d "$ETC_CA" ]; then
-  do_ sudo rm -f "$ETC_CA/mongo_ca.pem" "$ETC_CA/mongo_ca.json"
+# this installation's certificates-only copy of MONGO_TLS_CA_FILE (its own folder: the first 16 hex digits of the
+# SHA-256 of the platform folder's real path, deploy/service_unit.py ca_copy_dir); another installation's is left
+CA_OWN="$ETC_CA/$(printf '%s' "$(readlink -f "$PF_DIR")" | sha256sum | cut -c1-16)"
+if [ -d "$CA_OWN" ]; then
+  do_ sudo rm -f "$CA_OWN/mongo_ca.pem" "$CA_OWN/mongo_ca.json"
+  do_ sudo rmdir "$CA_OWN" 2>/dev/null || true
   do_ sudo rmdir "$ETC_CA" 2>/dev/null || true
-  done_ "$ETC_CA (the certificates-only copy of the MongoDB CA file) removed"
+  done_ "$CA_OWN (the certificates-only copy of the MongoDB CA file) removed"
 fi
 # Caddy in front (deploy/caddy_front.sh): only the configuration and certificate copy Looking Glass wrote
 if [ $CADDY_OURS = 1 ] && [ -f "$ROOT/platform/deploy/caddy_front.sh" ]; then

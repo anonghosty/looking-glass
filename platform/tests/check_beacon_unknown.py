@@ -16,12 +16,14 @@ Made-up values only, encoded by this test. No real victim data.
    asked (logged as an export); not a beacon / sent / reopen are kept and logged; the issue link names no host.
 Run: .venv/bin/python tests/check_beacon_unknown.py"""
 import base64
+import atexit
 import datetime
 import json
 import os
 import random
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 import time
@@ -120,7 +122,30 @@ evs.append({"src_ip": "192.0.2.93", "infection": "android.badbox2", "source": "e
             "http_url": f"GET /u.php?p={sus} HTTP/1.1"})
 evs.append({"src_ip": "192.0.2.94", "infection": "android.badbox2", "source": "event4_sinkhole_http", "http_host": "v.sustat.com",
             "http_url": f"GET /u.php?p={base64.b64encode(bytes(rnd.randrange(256) for _ in range(24))).decode()} HTTP/1.1"})
-tmp = tempfile.mkdtemp()
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-beacon-unknown-"))
 audit = []
 ctx = {"store": type("S", (), {"days": {0: Day(evs)}})(), "labels": lambda: {"event4_sinkhole_http": "Sinkhole HTTP"}, "base_dir": tmp,
        "sees_hosts": lambda: "unmasked" in g.user["perms"], "csrf_ok": lambda: g.user.get("tok") == "T",

@@ -54,6 +54,7 @@ RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up analy
 ANALYST = f"{RUN}-analyst"
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -452,14 +453,26 @@ ok("a refused throwaway (a stand-in raising ThrowawayRefused) is a failure, not 
    _c is None and _why.startswith("ThrowawayRefused:"), _why)
 _c, _why = throwaway_client(lambda host, port: None, ("127.0.0.1", 1))
 ok("...and nothing given (client() is None) is a skip, not a failure", _c is None and _why == "", _why)
-client, refused = throwaway_client(_throwaway_mongo.client, db_target.mongo(need=False))
+DBN = ""
+
+
+def _scoped_client(host, port):
+    """The throwaway client for this check's database, named as check_quarterly.py names its own: a one-run account
+    (tests/run_admin_db_tests.sh) gets its slot's lg_tw_* name, and client() checks the account may use exactly that."""
+    global DBN
+    DBN = _throwaway_mongo.db_name("lg_count_keys_test_", secrets.token_hex(4))
+    return _throwaway_mongo.client(host, port, name=DBN)
+
+
+client, refused = throwaway_client(_scoped_client, db_target.mongo(need=False))
 if refused:
     ok("the given throwaway database could be used", False, refused)
 elif client is None:
-    print("  skipped: no account here may create a throwaway database (tests/run_admin_db_tests.sh)")
+    print("  not run here: no account here may create a throwaway database (tests/run_admin_db_tests.sh runs this check "
+          "with a one-run account that may)")
+    NOT_HERE.append("the throwaway-database part (no account here may create a throwaway database)")
 else:
-    DBN = f"lg_count_keys_test_{secrets.token_hex(4)}"
-    assert DBN.startswith("lg_count_keys_test_")
+    assert DBN.startswith(("lg_count_keys_test_", "lg_tw_"))
     try:
         qdb = client[DBN]
         base = {"port": 80, "geo": "KE", "region": "NAIROBI", "sector": "Communications", "severity": "medium", "tag": ""}
@@ -481,4 +494,7 @@ CK._CFG.update(REAL["cfg"])
 A.asn_registry.path, A.asn_registry.mtime = REAL["path"], None
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

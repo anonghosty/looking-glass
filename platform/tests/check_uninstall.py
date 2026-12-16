@@ -17,7 +17,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 CANDIDATES = [HERE / "tools" / "release_root" / "uninstall.sh", HERE.parent / "uninstall.sh"]
 SCRIPT = next((p for p in CANDIDATES if p.is_file()), None)
+# the pipeline's run lock, each case run with both: shared/.pipeline.lock (run.sh's, checked first) and the older
+# installation's .pipeline.lock in the pipeline's folder (the fallback); the older one keeps its labels as they were
+LOCKS = (("database/shared/.pipeline.lock", " (shared/.pipeline.lock, the lock run.sh takes)"), ("database/.pipeline.lock", ""))
 results = []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def check(name, ok, detail=""):
@@ -222,15 +226,17 @@ def dialog_cases():
 
 
 def real_database_case():
-    """--remove-database against a throwaway mongod in a scratch folder (skipped where mongod is not installed): the
-    reports database and the two Looking Glass accounts go, another database and another account stay."""
+    """--remove-database against a throwaway mongod in a scratch folder: the reports database and the two Looking Glass
+    accounts go, another database and another account stay. Not run where mongod or pymongo is missing (the run then
+    exits 77)."""
     mongod = shutil.which("mongod")
     try:
         from pymongo import MongoClient
     except ImportError:
         MongoClient = None
     if not mongod or MongoClient is None:
-        print("  skip  real database deletion (no mongod or pymongo here)")
+        print("  not run here: real database deletion (no mongod or pymongo here)")
+        NOT_HERE.append("real database deletion (no mongod or pymongo here)")
         return
     import socket
     import time
@@ -314,18 +320,23 @@ def main():
         check("administrator account file kept (database kept)", (tmp / "sys/etc-lg/mongo-admin.env").exists())
         check("no package removed", "apt-get" not in calls)
 
-    with tempfile.TemporaryDirectory() as t:   # a pipeline run going on (review 2026-11-13: it was never found)
-        tmp = Path(t); root, env, cron, log = setup(tmp)
-        lock = root / "database/.pipeline.lock"
-        # as run.sh does: it holds .pipeline.lock while it runs, the script named by a relative path
-        holder = subprocess.Popen(["flock", str(lock), "sleep", "8"], cwd=root / "database")
-        time.sleep(0.5)
-        t0 = time.time()
-        r = run(root, env, "--yes")
-        waited = time.time() - t0
-        holder.wait(timeout=30)
-        check("a run in progress (holding the pipeline's lock) is found and waited for",
-              r.returncode == 0 and "a pipeline run is in progress" in r.stdout and waited >= 5, f"{waited:.1f} s; {r.stdout[-200:]}")
+    # the run lock: shared/.pipeline.lock (the one run.sh takes since the pipeline's shared/ folder) and .pipeline.lock in
+    # the pipeline's folder itself (an older installation's, the fallback uninstall.sh also checks)
+    for rel, tag in LOCKS:
+        with tempfile.TemporaryDirectory() as t:   # a pipeline run going on (review 2026-11-13: it was never found)
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            lock = root / rel
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            # as run.sh does: it holds the lock while it runs, the script named by a relative path
+            holder = subprocess.Popen(["flock", str(lock), "sleep", "8"], cwd=root / "database")
+            time.sleep(0.5)
+            t0 = time.time()
+            r = run(root, env, "--yes")
+            waited = time.time() - t0
+            holder.wait(timeout=30)
+            check("a run in progress (holding the pipeline's lock) is found and waited for" + tag,
+                  r.returncode == 0 and "a pipeline run is in progress" in r.stdout and waited >= 5,
+                  f"{waited:.1f} s; {r.stdout[-200:]}")
 
     with tempfile.TemporaryDirectory() as t:   # a command that runs another folder's pipeline is left alone
         tmp = Path(t); root, env, cron, log = setup(tmp, cmd_owner="other")
@@ -431,28 +442,33 @@ def main():
         r = run(root, env, "--dry-run", "--remove-mongodb")
         check("…but 'taken over' always wins over 'installed by': never removed", r.returncode == 0 and "apt-get purge" not in r.stdout
               and "taken over" in r.stdout, (r.stdout + r.stderr)[-300:])
-    with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t); root, env, cron, log = setup(tmp)
-        lock = root / "database/.pipeline.lock"; lock.write_text("")
-        # detached: its own session and no shared output, so nothing waits on it; killed as a group afterwards
-        holder = subprocess.Popen(["flock", str(lock), "sleep", "400"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            stub(tmp / "stubs", "sleep", "true")             # the 5-minute wait passes at once
-            r = run(root, env, "--yes", "--remove-files", "--i-understand-data-loss")
-            check("a run that still holds the lock: stopped there, the folder NOT deleted", r.returncode != 0
-                  and "NOT touched" in r.stderr and (root / "install.sh").exists(), (r.stdout + r.stderr)[-300:])
-        finally:
-            import signal
+    for rel, tag in LOCKS:
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            lock = root / rel
+            lock.parent.mkdir(parents=True, exist_ok=True); lock.write_text("")
+            # detached: its own session and no shared output, so nothing waits on it; killed as a group afterwards
+            holder = subprocess.Popen(["flock", str(lock), "sleep", "400"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, start_new_session=True)
             try:
-                os.killpg(holder.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            holder.wait()
+                stub(tmp / "stubs", "sleep", "true")             # the 5-minute wait passes at once
+                r = run(root, env, "--yes", "--remove-files", "--i-understand-data-loss")
+                check("a run that still holds the lock: stopped there, the folder NOT deleted" + tag, r.returncode != 0
+                      and "NOT touched" in r.stderr and (root / "install.sh").exists(), (r.stdout + r.stderr)[-300:])
+            finally:
+                import signal
+                try:
+                    os.killpg(holder.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                holder.wait()
 
     dialog_cases()
 
     print(f"{sum(results)}/{len(results)} checks passed")
+    if NOT_HERE and all(results):
+        print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+        return 77
     return 0 if all(results) else 1
 
 

@@ -255,7 +255,8 @@
   const regionNames = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
   const countryName = (cc) => { if (!cc) return "Unknown"; if (cc === "EU") return "Europe"; try { return regionNames ? regionNames.of(cc.toUpperCase()) : cc; } catch { return cc; } };
   // "UK" is how some reports write the United Kingdom; its flag file is "gb" (r90: the UK flag never loaded)
-  const flagUrl = (cc) => (cc && /^[a-z]{2}$/i.test(cc) && cc !== "EU" ? `/static/img/flags/${cc.toLowerCase() === "uk" ? "gb" : cc.toLowerCase()}.png` : "");
+  const flagV = ((document.querySelector('script[src*="/static/js/"]')?.src || "").match(/\?v=[^&#]*/) || [""])[0];   // the same ?v= (static_cache.py)
+  const flagUrl = (cc) => (cc && /^[a-z]{2}$/i.test(cc) && cc !== "EU" ? `/static/img/flags/${cc.toLowerCase() === "uk" ? "gb" : cc.toLowerCase()}.png${flagV}` : "");
   const flagImg = (cc) => { const i = el("img", "flag"); i.alt = ""; const u = flagUrl(cc); if (u) { i.src = u; i.loading = "lazy"; } else i.style.visibility = "hidden"; return i; };
   const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
   const sevColor = (s) => SEV[s] || SEV.info;
@@ -655,6 +656,7 @@
       if (my !== loadGeo.seq) return;
       state.geo = g; buildGeoLayers(g);
       if (fit) fitToGeo(g);
+      if (state.stats && $("topCity")) drawCities(state.stats);   // the city rows' flags come from these places
     } catch { /* keep the previous layer */ }
     finally { geoBusy = false; }
   }
@@ -1759,10 +1761,37 @@
     top("topDstNet", s.dst_network || [], "dst_asn", (v, r) => netLabel(r), null, total, asnText, T.dst_network, "networks");
     top("topSource", s.source || [], "source", (v) => { const sw = el("span", "swatch"); sw.style.background = classColor(state.facets?.source_class?.[v]); return [sw, el("span", null, srcLabel(v))]; }, (v) => classColor(state.facets?.source_class?.[v]), total, null, T.source, "reports");
     top("topInfection", s.infection || [], "infection", (v) => { const sw = el("span", "swatch"); sw.style.background = infColor(v); const d = el("span", "sevdot"); d.style.background = sevColor(sevOf[v]); d.title = sevOf[v] || ""; return [sw, el("span", "mono", v), d]; }, (v) => infColor(v), total, null, T.infection, "infections / categories");
-    top("topCity", s.src_city || [], "src_city", (v) => [flagImg(((s.src_geo || [])[0] || {}).value), el("span", null, titleCase(v))], null, total, null, T.src_city, "cities");
+    drawCities(s);
     top("topHost", s.http_host || [], "http_host", (v, r) => [el("span", "mono", r.label || v)], null, total, null, T.http_host, "domains");
     top("topDst", s.dst_geo || [], "dst_geo", (v) => [flagImg(v), el("span", null, countryName(v))], null, total, null, T.dst_geo, "countries");
     drawTimeline(s.timeline || []);
+  }
+  // A city row's flag (it used to be the day's top source country's on every row). The rule: a city found in exactly
+  // one country among the day's source places (/api/geo, key = the city as recorded) gets that country's flag; a city
+  // found in two or more countries gets none (a blank is true, never "the bigger one"); a city with no place gets the
+  // flag only when the day has exactly one source country, else none. A masked view (an account without "unmasked",
+  // or the Demo button) takes a flag only from that exact join: /api/geo is not masked and the map shows each place
+  // as "City, Region, Country", so the flag says nothing the page does not; a masked or renamed row ("hidden", "<id>")
+  // never matches a place and gets none, and there is no one-country fallback. No flag = flagImg's aligned blank.
+  function cityCountry(s) {
+    const by = new Map();
+    for (const p of state.geo?.sources || []) {
+      if (!p.key || !p.cc) continue;
+      if (!by.has(p.key)) by.set(p.key, new Set());
+      by.get(p.key).add(p.cc);
+    }
+    const masked = state.demo || !!document.body.dataset.masked;
+    const geo = s.src_geo || [], only = !masked && geo.length === 1 && (s.totals?.src_geo ?? 1) === 1 ? geo[0].value : "";
+    return (v) => {
+      if (masked && (v === "hidden" || String(v).includes("<id>"))) return "";
+      const ccs = by.get(v);
+      if (ccs) return ccs.size === 1 ? [...ccs][0] : "";
+      return only;
+    };
+  }
+  function drawCities(s) {
+    const T = s.totals || {}, total = Math.max(1, s.total), cc = cityCountry(s);
+    top("topCity", s.src_city || [], "src_city", (v) => [flagImg(cc(v)), el("span", null, titleCase(v))], null, total, null, T.src_city, "cities");
   }
   // A "Top N" list of the Intel panel: the first 6 of the rows the server sent, a line under it saying how many there
   // are in all ("Top 6 of 23 networks") and a button that shows every row the page has. `all` is the distinct count

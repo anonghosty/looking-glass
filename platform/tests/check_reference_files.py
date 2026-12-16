@@ -34,6 +34,7 @@ import tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 # every module below is imported from a temporary copy of the platform (its code linked, its data/ a copy), so the
 # copies planted in data/ in part 4 never touch the real data/
@@ -329,9 +330,11 @@ if os.path.isfile(lst) and SF is not None:
     bad = [n for n in NAMES if fp.get(f"reference/{n}") != hashlib.sha256(open(os.path.join(HERE, "reference", n), "rb").read()).hexdigest()]
     ok("the release's fingerprints hold every reference file as shipped", not bad, bad)
 else:
-    ok("the release's lists are here (a release, not a working copy)", not NO_SKIP)
-    if not NO_SKIP:
+    if NO_SKIP:
+        ok("the release's lists are here (a release, not a working copy)", False)
+    else:
         print("  (no .release_files here: a working copy; the release's lists are checked on a release)")
+        NOT_HERE.append("the release's lists (no .release_files here: a working copy; checked on a release)")
 try:
     import code_integrity  # noqa: E402
     inst = os.path.join(TMP, "install")
@@ -409,4 +412,7 @@ except Exception as e:                                  # noqa: BLE001
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

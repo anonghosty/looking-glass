@@ -306,7 +306,7 @@
       if (plat === "comms" && r.title && r.title !== r.value) name.append(el("small", "mono", r.value));
       if (plat === "services" && r.title) name.append(el("small", null, r.title));
       // the whole name and description on hover, in case the description had to be shortened
-      name.title = `${plat === "comms" ? (r.title || r.value) : r.value}${r.title && r.title !== r.value ? ` — ${plat === "comms" ? r.value : r.title}` : ""}\nWhat is it? Click to explain`;
+      name.title = `${plat === "comms" ? (r.title || r.value) : r.value}${r.title && r.title !== r.value ? ` · ${plat === "comms" ? r.value : r.title}` : ""}\nWhat is it? Click to explain`;
       const tags = el("span", "tags");
       if (plat === "services") {
         if (r.exploited) tags.append(el("span", "mg-tag bad", "Actively exploited"));

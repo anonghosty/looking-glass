@@ -35,6 +35,7 @@ RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up p
 ME, OTHER = RUN + "-analyst", RUN + "-other"               # the analyst running the searches; another analyst
 
 fails, checks = [], 0
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 IP_RX = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 
@@ -206,7 +207,7 @@ try:
     # after a restart (the search gone from memory) the copy on disk is served only if the review gate allows it NOW
     # (review 2026-11-13: the flag kept with it was a snapshot)
     kept_job = book.jobs.pop(d["id"])
-    real_gate = getattr(book, "review_gate", None)
+    kept_gate = getattr(book, "review_gate", None)        # the stand-in set above; real_gate stays the real one
     meta_p = os.path.join(EXPORTS, d["id"] + ".json")
     meta = json.load(open(meta_p)); meta["gated"] = False; json.dump(meta, open(meta_p, "w"))   # only the gate decides here
     try:
@@ -222,8 +223,8 @@ try:
         code_r, _ = call(f"/api/combos/search/{d['id']}/download", ANALYST, raw=True)
         ok("…a copy kept by an older version (no code to ask about): not served", code_r == 409, f"HTTP {code_r}")
     finally:
-        book.review_gate = real_gate
-        if real_gate is None:
+        book.review_gate = kept_gate
+        if kept_gate is None:
             del book.review_gate
         book.jobs[d["id"]] = kept_job
     # the report for one network provider: only its devices and records
@@ -250,7 +251,11 @@ try:
         ok("a cross-report code finds exactly the devices counted", (j.get("summary") or {}).get("devices") == x["devices"],
            f"{k[1]}: found {(j.get('summary') or {}).get('devices')}, counted {x['devices']}")
     else:
-        ok("a cross-report code (no name in memory has one today: skipped)", True)
+        # the made-up week (tests/ci_seed.py:135-137) puts every third device in two reports with the same names, and
+        # intel.py:493-501 keeps every such pattern (no host minimum): with it loaded this branch is never taken
+        print("  (no name in memory has a cross-report code today: that search is not run here; with tests/ci_seed.py's "
+              "week loaded there always is one, so in the CI database job this is a failure to look at)")
+        NOT_HERE.append("a cross-report code's search (no name in memory has one today)")
 
     print("Management: the Executive portal filtered by a code (counts only)")
     code_m, dm = call(f"/api/mgmt/comms?code={c0['code']}", {"management"}, role="management")
@@ -311,12 +316,19 @@ try:
         n_mid = sum(1 for a, _ in audited if a[0] == "combo_export")
         ok("the same report downloaded twice: two entries, nothing logged while it was made", n_mid - n_before == 2, f"{n_mid - n_before}")
 finally:
-    if real_gate:
+    if real_gate is not None:
         A.COMBOS.review_gate = real_gate
+    else:
+        vars(A.COMBOS).pop("review_gate", None)        # it had none: the stand-in goes
     book.export_paths["dir"] = real_exports              # its downloads go with the temporary folder below
     audit.add = real_add
     A.NOTES = real_notes
     book.path, book.data, book.loaded = real_path, real_data, real_loaded
     import shutil; shutil.rmtree(tmp, ignore_errors=True)
+ok("the check puts the real review gate back (no stand-in left on A.COMBOS)",
+   getattr(getattr(A.COMBOS, "review_gate", None), "__name__", "") != "<lambda>")
 print(f"\n{checks - len(fails)} of {checks} combination checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

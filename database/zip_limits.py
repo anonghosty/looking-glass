@@ -132,9 +132,10 @@ def quarantine(zip_path: Path, base_dir: Path, reason: str) -> Path:
     """Move a refused zip out of the way, with a note of why; it is not unpacked or retried again."""
     q = base_dir / "quarantine"
     q.mkdir(parents=True, exist_ok=True)
-    dst = q / zip_path.name
-    if dst.exists():
-        dst = q / f"{zip_path.stem}-{int(time.time())}{zip_path.suffix}"
+    dst, n = q / zip_path.name, 0
+    while os.path.lexists(dst) or os.path.lexists(f"{dst}.reason.txt"):     # never over an earlier one (or its link)
+        n += 1
+        dst = q / f"{zip_path.stem}-{int(time.time())}{f'-{n}' if n > 1 else ''}{zip_path.suffix}"
     shutil.move(str(zip_path), dst)
     dst.with_name(dst.name + ".reason.txt").write_text(
         f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  refused: {reason}\n"

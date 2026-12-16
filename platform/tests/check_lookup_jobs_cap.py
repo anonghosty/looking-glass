@@ -73,5 +73,40 @@ code = code.replace("'7'", "'0'").replace("'99'", "'x'")
 out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout.split()
 ok("...a value out of bounds or not a number: a sane one", len(out) == 2 and int(out[0]) >= 3 and int(out[1]) >= 10, out)
 
+print("5. The background name check's progress")
+import tempfile  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
+
+def lookup(kind, name):
+    if name == "name-unreachable":
+        raise RuntimeError("Malpedia not reachable")
+    return {"family": {"id": f"fam.{name}"}}
+
+
+class NowThread:                                   # the check runs at once, in this thread
+    def __init__(self, target, **k):
+        self.target = target
+
+    def start(self):
+        self.target()
+
+
+with tempfile.TemporaryDirectory(prefix="lg-ljcap-") as d:
+    os.makedirs(os.path.join(d, "data"))
+    saved_a = LJ._A
+    LJ._A = types.SimpleNamespace(
+        _AUTOCHECK={"running": False}, malpedia=types.SimpleNamespace(enabled=True, lookup=lookup), os=os, BASE_DIR=d,
+        _unchecked_names=lambda: ["name-a", "name-unreachable", "name-b"], _record_check=lambda *a, **k: None,
+        utcnow=lambda: datetime.now(timezone.utc), threading=types.SimpleNamespace(Thread=NowThread),
+        time=types.SimpleNamespace(sleep=lambda s: None))
+    try:
+        started = LJ._autocheck()
+        st = dict(LJ._A._AUTOCHECK)
+    finally:
+        LJ._A = saved_a
+ok("a name the check could not reach is no longer counted as left when the run ends (B09-2: 'left' stayed above 0)",
+   started and st.get("done") == 2 and st.get("left") == 0 and not st.get("running"), st)
+
 print(f"\n{checks - len(fails)} of {checks} look-up job cap checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

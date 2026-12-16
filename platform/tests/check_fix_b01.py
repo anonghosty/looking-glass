@@ -20,9 +20,11 @@
 Stand-ins for the code book, the findings and the days; temporary folders only; nothing outside this computer.
 LG_FIX_SRC=<folder> runs the checks against another copy of the platform's modules (the audited tree, to show they
 fail there). Run: .venv/bin/python tests/check_fix_b01.py"""
+import atexit
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -161,8 +163,31 @@ def slice_on(day, kind, value):
     return day, day.events, [e for e in day.events if e[kind] == value]
 
 
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
 FRESH, audited = [True], []
-book, tmp = Book(), tempfile.mkdtemp(prefix="lg-fixb01-")
+book, tmp = Book(), _tmp(tempfile.mkdtemp(prefix="lg-fixb01-"))
 perms = {"researcher": {"definitions"}, "analyst": {"unmasked", "export"}, "admin": {"settings"}}
 app = Flask("acodes_b01")
 api = acodes.install(app, {"book": book, "findings": Findings(), "base_dir": tmp,
@@ -268,7 +293,7 @@ def adv_ctx(base, F, book_):
             "title_of": lambda k: k, "describe": lambda c: c, "scope_text": lambda: "", "attack": None}
 
 
-atmp = tempfile.mkdtemp(prefix="lg-fixb01-adv-")
+atmp = _tmp(tempfile.mkdtemp(prefix="lg-fixb01-adv-"))
 os.makedirs(os.path.join(atmp, "data", "advisories"))
 AF = AdvFindings()
 AF.items["5"] = finding("5", "advisory_sent")          # closed by its own (last) advisory being sent
@@ -290,7 +315,7 @@ st, d = call(aapp, "/api/advisory/5/net", ADA, "advisor", ["advisory"], "POST", 
 ok("…and the closed finding's advisory is still not changed", st == 409, f"{st} {d}")
 
 print("1-4 The kept-search cache of the advisories stays small")
-btmp = tempfile.mkdtemp(prefix="lg-fixb01-adv2-")
+btmp = _tmp(tempfile.mkdtemp(prefix="lg-fixb01-adv2-"))
 
 
 class KeptBook:
@@ -357,7 +382,7 @@ for how in ("rich", "para"):
 import asn_lookup  # noqa: E402
 
 print("1-6 / 1-7 A network look-up and a name corrected meanwhile")
-ntmp = tempfile.mkdtemp(prefix="lg-fixb01-asn-")
+ntmp = _tmp(tempfile.mkdtemp(prefix="lg-fixb01-asn-"))
 REG = os.path.join(ntmp, "asns.json")
 with open(REG, "w") as fh:
     json.dump({"asns": {}}, fh)

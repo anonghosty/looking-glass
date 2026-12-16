@@ -75,9 +75,19 @@ KEYGEN = "/usr/bin/ssh-keygen"
 NS = "lg-report-feed"
 DEPLOY_KEY_FP = "SHA256:iIK/J35Skoaq1xX6Hknnom+hB4ferFfG8SOqoIJQnDM"     # the feed branch's deploy key (public half)
 REAL = {k: getattr(rm, k, None) for k in ("FEED_SIGNERS", "FEED_SHA256", "SHIPPED_FEED_SERIAL", "SHIPPED_FEED_GENERATED",
-                                          "SSH_KEYGEN", "SSH_BIN", "VERIFY_TIMEOUT", "_get")}
+                                          "SSH_KEYGEN", "SSH_BIN", "VERIFY_TIMEOUT", "_get", "_tmp_dir")}
 TMP = tempfile.mkdtemp(prefix="lg-feed-signed-")
 EXTRA_DIRS = []
+MADE = []                                  # every folder the signature check made (report_map._tmp_dir), wherever TMPDIR put it
+
+
+def _tmp_dir_seen(*a, **k):
+    d = REAL["_tmp_dir"](*a, **k)
+    MADE.append(d)
+    return d
+
+
+rm._tmp_dir = _tmp_dir_seen                 # put back with the rest of REAL in the finally below
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
@@ -328,8 +338,9 @@ try:
         ok(f"…{label}: answered within seconds", time.time() - t0 < 15, time.time() - t0)
         for k in attrs:
             setattr(rm, k, REAL[k])
-    left = [n for n in os.listdir(tempfile.gettempdir()) if n.startswith("lg-feed-check-")]
-    ok("the signature check's temporary folders are removed", not left, left)
+    left = [d for d in MADE if os.path.exists(d)]      # each one this run made (another run's folders are not counted)
+    ok("the signature check's temporary folders are removed (each one it made, wherever TMPDIR put it)",
+       bool(MADE) and not left, (len(MADE), left))
     old_tmp = os.environ.get("TMPDIR")
     os.environ["TMPDIR"] = os.path.join(base, "data")
     tempfile.tempdir = None

@@ -14,9 +14,11 @@ Made-up check-ins only (encoded by tests/check_beacon_decode.py's encoder), in a
    and the title names no operator or version.
 4. The path gate: the researchers', management's and advisors' paths include it; Peace of mind closes it.
 Run: .venv/bin/python tests/check_beacon_findings.py"""
+import atexit
 import datetime
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -77,7 +79,30 @@ events.append({"src_ip": "192.0.2.99", "src_port": "4431", "timestamp": "2026-11
                "source": "event4_sinkhole_http", "http_url": line(encode(o, rkey())), "http_host": "c2.example"})
 store = type("S", (), {"days": {0: Day(events)}})()
 
-tmp = tempfile.mkdtemp()
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-beacon-findings-"))
 fnd = F.Findings(os.path.join(tmp, "findings.json"), People())
 fnd.people_of = lambda kind: {"analyst": [{"user": ANA, "name": "Ana Analyst"}], "management": [{"user": MAX, "name": "Max Manager"}],
                               "researcher": [{"user": RITA, "name": "Rita Researcher"}, {"user": ROB, "name": "Rob"}]}.get(kind, [])

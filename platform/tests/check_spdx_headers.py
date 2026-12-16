@@ -218,6 +218,10 @@ for shown, p in sorted(files.items()):
     name = os.path.basename(shown)
     if name in GENERATED or name.endswith(".pyc"):
         continue
+    # a vendor library (static/js/vendor/): shipped as published with its licence file beside it, never rewritten; the
+    # maintainer's copy never reads it (SKIP_DIRS, line 175), a release's file list does (2026-12-11: qrcode-generator-1.4.4.min.js)
+    if "vendor" in shown.split("/")[:-1]:
+        continue
     hit = next((pat for pat in THIRD_PARTY if fnmatch.fnmatch(shown, pat)), None)
     if hit:
         third[hit].append(shown)

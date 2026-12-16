@@ -9,10 +9,12 @@ the researcher and the Executive portal showed 43). Made-up records only (docume
 3. each report-day device says whether it carried the same combination on the other days in memory, or what changed
 4. each device names its infections, issues and CVEs that day (page, devices CSV)
 Run: .venv/bin/python tests/check_combo_report_day.py"""
+import atexit
 import csv
 import faulthandler
 import io
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -111,7 +113,30 @@ class Notes:
         return []
 
 
-tmp = tempfile.mkdtemp(prefix="lg-combo-rd-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-combo-rd-"))
 os.makedirs(os.path.join(tmp, "data"), exist_ok=True)
 app = Flask(__name__)
 app.secret_key = "test-only"

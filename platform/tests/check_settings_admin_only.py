@@ -11,10 +11,12 @@
 In-process on a temporary copy of the platform (its own roles and accounts files); every write outside a temporary
 folder, every database write and every connection is refused while the routes run.
 Run: .venv/bin/python tests/check_settings_admin_only.py"""
+import atexit
 import json
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 
@@ -95,7 +97,33 @@ ok("…and the audit log says so, with how many accounts have the role", rec and
 ok("the administrator keeps every permission", roles.perms("admin") == set(auth.PERMS))
 
 print("== the role editor's save, on the server")
-tmp = tempfile.mkdtemp(prefix="lg-settings-admin-only-")
+_TMPS, _RMTREE = [], shutil.rmtree             # this check's temporary folders: removed on every exit path
+_OS = {n: getattr(os, n) for n in ("open", "unlink", "rmdir", "remove")}   # the real ones: the write guard replaces them
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit; the guard's stand-ins put back
+    for n, f in _OS.items():
+        setattr(os, n, f)
+    for p in _TMPS:
+        _RMTREE(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-settings-admin-only-"))
 import person_code  # noqa: E402
 person_code.configure(tmp)
 person_code._key()
@@ -151,5 +179,7 @@ admin_ok = [p for p in SETTINGS_PAGES if outcome(ad, "GET", p, csrf) != "through
 ok("…and an administrator still opens them", not admin_ok, admin_ok)
 
 print(f"\n{checks - len(fails)} of {checks} settings-for-administrators checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

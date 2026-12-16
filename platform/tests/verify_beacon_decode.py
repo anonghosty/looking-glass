@@ -13,19 +13,24 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from dotenv import load_dotenv  # noqa: E402
+# the database's host and port FIRST, from db_target, before anything reads the .env (Ponytail batch 6 M2, 2026-12-15):
+# a load_dotenv() before it put the .env's MONGO_HOST and MONGO_PORT into the environment, so the rule "a port read
+# from the installation's own .env is live: refused" never fired. The account is read from the .env without setting
+# anything (dotenv_values); the environment still wins, as load_dotenv's did.
+import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
+
+_DB = db_target.mongo()
+from dotenv import dotenv_values  # noqa: E402
 from pymongo import MongoClient  # noqa: E402
 
 import beacon_decode as B  # noqa: E402
 
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
+_E = {**dotenv_values(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")), **os.environ}
 try:
-    import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
-    _DB = db_target.mongo()
-    c = MongoClient(host=_DB[0], port=_DB[1], username=os.environ.get("MONGO_USER"),
-                    password=os.environ.get("MONGO_PASSWORD"), authSource=os.environ.get("MONGO_AUTH_SOURCE", "admin"),
+    c = MongoClient(host=_DB[0], port=_DB[1], username=_E.get("MONGO_USER"),
+                    password=_E.get("MONGO_PASSWORD"), authSource=_E.get("MONGO_AUTH_SOURCE") or "admin",
                     serverSelectionTimeoutMS=8000)
-    db = c[os.environ["MONGO_DB"]]
+    db = c[_E["MONGO_DB"]]
     cols = [x for x in db.list_collection_names() if x.startswith(("event4_", "event6_")) and "http" in x]
 except Exception as e:                                    # noqa: BLE001  (no database here: CI)
     print(f"SKIPPED: no reports database ({type(e).__name__})"); sys.exit(77)

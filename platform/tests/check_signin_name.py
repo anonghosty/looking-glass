@@ -16,9 +16,11 @@ administrator in Settings, apart from the organisation's name; none by default.
    and counts it as privileged, the Settings card is for administrators and its script calls the route.
 Everything runs on a throwaway app with a scratch folder; the real app is not touched.
 Usage: tests/check_signin_name.py"""
+import atexit
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -44,7 +46,30 @@ def read(*p):
 from flask import Flask, g  # noqa: E402
 import signin_name as SN  # noqa: E402
 
-tmp = tempfile.mkdtemp(prefix="lg-signin-name-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-signin-name-"))
 fa = Flask("sn-check")
 who = {"user": "", "perms": set(), "csrf": True, "fresh": True}
 events = []

@@ -14,9 +14,11 @@
 In-process on a temporary copy of the platform; every write outside a temporary folder, every database write and every
 connection is refused while the routes run (tests/lg_inproc.py).
 Run: .venv/bin/python tests/check_stepup_order.py"""
+import atexit
 import os
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 
@@ -108,7 +110,33 @@ with A.app.test_request_context("/api/settings/region-matches"):
 
 # ------------------------------------------------------------------ 2. the refusal comes before the question
 print("== 2. a role the route refuses is refused at once; a role it lets through is asked")
-tmp = tempfile.mkdtemp(prefix="lg-stepup-order-")
+_TMPS, _RMTREE = [], shutil.rmtree             # this check's temporary folders: removed on every exit path
+_OS = {n: getattr(os, n) for n in ("open", "unlink", "rmdir", "remove")}   # the real ones: the write guard replaces them
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit; the guard's stand-ins put back
+    for n, f in _OS.items():
+        setattr(os, n, f)
+    for p in _TMPS:
+        _RMTREE(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg-stepup-order-"))
 AU = A.AUTH
 roles = AU["roles"]
 PERMS = sorted(auth.PERMS)
@@ -175,6 +203,13 @@ ok("no role is asked to confirm a change its permissions do not allow (refused a
    f"{len(wrongly_asked)}: {wrongly_asked[:40]}")
 ok("every role a high-value route lets through is asked first", not never_asked, f"{len(never_asked)}: {never_asked[:40]}")
 print(f"   (writes refused by the guard while the routes ran: {len(GUARD.refused)})")
+# a decided review's report for the advisor (the walk's sample /review/x/report is not a finding number, so the path gate
+# refuses it first): the ZIP of real addresses is asked, the in-browser PDF preview is not
+st, err, asked = call("advisor", "GET", "/review/7/report", None)
+ok("the advisor's review report ZIP (/review/7/report) is asked first (export)", st == 403 and asked and stepup.WORDS["export"] in err,
+   (st, err, asked))
+st, err, asked = call("advisor", "GET", "/review/7/report?as=pdf", None)
+ok("…its PDF preview (?as=pdf) is not asked", not asked and st != 403, (st, err, asked))
 
 # ------------------------------------------------------------------ 3. the 'settings' permission says what it controls
 print("== 3. the 'settings' permission's description")
@@ -188,5 +223,7 @@ ok("…the Admin page's role editor shows these words (GET /api/admin/roles send
    (CL["admin"][0].get("/api/admin/roles", headers={"User-Agent": "lg-check-stepup-order"}).get_json() or {}).get("perms", {}).get("settings") == words)
 
 print(f"\n{checks - len(fails)} of {checks} step-up order checks passed" + (f"; FAILED: {fails}" if fails else ""))
+_tmp_rm()
+_tmp_left()
 sys.stdout.flush()
 os._exit(1 if fails else 0)

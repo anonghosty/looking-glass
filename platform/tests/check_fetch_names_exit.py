@@ -11,16 +11,41 @@ after a save; --full asks for everything in full; a server's header value is sen
 No network, no crontab, no live data: the downloads and the web server are replaced, the data folder is a temporary one.
 Run from the platform's folder: .venv/bin/python tests/check_fetch_names_exit.py
 """
+import atexit
 import importlib.util
 import io
 import os
+import shutil
 import sys
 import tempfile
 from contextlib import redirect_stdout
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-TMP = tempfile.mkdtemp(prefix="lg-names-exit-")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+TMP = _tmp(tempfile.mkdtemp(prefix="lg-names-exit-"))
 os.environ["LG_OFFLINE_NAMES_DIR"] = TMP
 spec = importlib.util.spec_from_file_location("fetch_offline_names", os.path.join(ROOT, "manage", "fetch_offline_names.py"))
 F = importlib.util.module_from_spec(spec)
@@ -298,7 +323,7 @@ F.fetch_misp = F.fetch_attack = F.fetch_kev = lambda *a, **k: calls.append("fetc
 F.schedule = lambda on: calls.append(("schedule", on)) or 0
 for argv, want in ((["--help"], 0), (["-h"], 0), (["--force", "--help"], 0), (["--hepl"], 2), (["--force", "extra"], 2),
                    (["--only"], 2), (["--only", "nope"], 2), (["--by"], 2), (["--schedule", "--bogus"], 2)):
-    empty = tempfile.mkdtemp(prefix="lg-names-help-")
+    empty = _tmp(tempfile.mkdtemp(prefix="lg-names-help-"))
     os.rmdir(empty)                                  # a data folder that does not exist: made only by a real run
     F.DATA = empty
     out, err = io.StringIO(), io.StringIO()
@@ -338,7 +363,7 @@ ok("--help after a --by value still shows the help", F.parse(["--by", "x", "--he
 F.refresh = real_refresh
 # the script itself, as a person types it: a fresh process, the data folder pointed at one that does not exist
 py = os.path.join(ROOT, ".venv", "bin", "python")
-missing = os.path.join(tempfile.mkdtemp(prefix="lg-names-help-"), "data")
+missing = os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-names-help-")), "data")
 env = dict(os.environ, LG_OFFLINE_NAMES_DIR=missing, https_proxy="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
 p = subprocess.run([py if os.path.exists(py) else sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache",
                     os.path.join(ROOT, "manage", "fetch_offline_names.py"), "--help"],

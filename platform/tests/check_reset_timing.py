@@ -66,7 +66,10 @@ ok("code_failed writes the counters once on every path (a name that is no accoun
 print("== measured: a locked account and no such account")
 AU = A.AUTH
 users, sessions, throttle, audit = AU["users"], AU["sessions"], AU["throttle"], AU["audit"]
-tmp = tempfile.mkdtemp(prefix="lg-reset-timing-")
+# inside the platform copy's own folder: removed with it when this process ends, on every path (os._exit too)
+tmp = tempfile.mkdtemp(prefix="lg-reset-timing-", dir=os.path.dirname(PLAT))
+ok("the check's scratch folder lies inside the platform copy's folder (removed with it, os._exit too)",
+   os.path.dirname(tmp) == os.path.dirname(PLAT), tmp)
 audit.add = lambda ev, **k: None
 sessions.path, throttle.path = os.path.join(tmp, "sessions.json"), os.path.join(tmp, "login_counters.json")
 AU["setup"].path = os.path.join(tmp, "setup_code")
@@ -89,22 +92,37 @@ ADDRS = [f"198.51.100.{i}" for i in range(1, 255)] + [f"203.0.113.{i}" for i in 
 c = A.app.test_client()
 times = {REAL: [], NOBODY: []}
 statuses = set()
+saves, writes = [0], {REAL: set(), NOBODY: set()}    # counters-file writes per answer, for each kind of name
+real_save = throttle._save
+
+
+def counted_save(*a, **k):
+    saves[0] += 1
+    return real_save(*a, **k)
+
+
+throttle._save = counted_save
 N = 40
 for i in range(2 * N + 4):
     name = (REAL, NOBODY)[i % 2]
+    before = saves[0]
     t0 = time.perf_counter()
     r = c.post("/forgot", data=dict(FORM, username=name), headers=UA, environ_base={"REMOTE_ADDR": ADDRS[i]})
     dt = time.perf_counter() - t0
+    writes[name].add(saves[0] - before)
     statuses.add(r.status_code)
     if i >= 4:                                   # the first answers warm the caches
         times[name].append(dt)
+throttle._save = real_save
 ok("both get the same answer (401, the usual words)", statuses == {401}, statuses)
 a, b = statistics.median(times[REAL]), statistics.median(times[NOBODY])
 gap = abs(a - b)
 bound = max(0.010, 0.25 * max(a, b))
 print(f"   median: locked account {a * 1000:.1f} ms, no such account {b * 1000:.1f} ms (gap {gap * 1000:.1f} ms, bound {bound * 1000:.1f} ms)")
 ok("no consistent gap between the two (medians within 25% or 10 ms)", gap <= bound, (a, b))
-ok("…the counters file was written for both kinds of answer (one write each)", os.path.exists(throttle.path))
+ok("…the counters file was written for both kinds of answer (the same number of writes each time)",
+   os.path.exists(throttle.path) and len(writes[REAL]) == 1 and writes[REAL] == writes[NOBODY]
+   and min(writes[REAL]) >= 1, {"locked account": sorted(writes[REAL]), "no such account": sorted(writes[NOBODY])})
 
 print(f"\n{checks - len(fails)} of {checks} reset timing checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.stdout.flush()

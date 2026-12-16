@@ -62,12 +62,8 @@ LABEL = {r["name"]: r["label"] for r in fac["reports"]}
 NAMES = [r["name"] for r in fac["reports"] if r["rows"]]
 if not NAMES:
     print(f"SKIPPED: no services records for {DAY} yet."); sys.exit(77)
-try:
-    st_ = json.load(open(os.path.join(BASE_DIR, "data", "settings.json")))
-    if st_.get("networks") or st_.get("cidrs"):
-        print("SKIPPED: a constituency is set in Settings (tests/verify_constituency.py covers it)."); sys.exit(77)
-except (OSError, ValueError):
-    pass
+import _constituency  # noqa: E402  set in Settings or in .env: the service's own decision
+_constituency.skip_if_set()
 
 # ---------------------------------------------------------------- own derivation
 FAM = [(r"^compromised_", "Compromised"), (r"^blocklist", "Blocklisted"), (r"^device_id", "Identified device"),

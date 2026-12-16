@@ -281,7 +281,8 @@
   const fmtAgo = (s) => (s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`);
   // Data sent out (connectors.py /api/audit/connectors): the targets as set up, and what went out in the period
   const SENT_WHAT = { sent: "Sent", retry: "Sent again (missing on the platform)", refused: "Refused by the platform",
-    failed: "Failed", paused: "Paused", revoked: "Revoked (the purge removed the day)" };
+    failed: "Failed", paused: "Paused", revoked: "Revoked (the purge removed the day)",
+    stopped: "Stopped (the target was deleted, switched off, paused or changed during the run)" };
   async function loadSent() {
     const d = await getJSON(`/api/audit/connectors?${per()}`);
     const t = d.totals || {};

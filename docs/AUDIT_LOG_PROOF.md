@@ -1,9 +1,9 @@
 # How the audit log proves itself
 
-This guide is for auditors and for the people who answer to them. It explains how Looking Glass makes its audit log
-tamper evident, how an auditor checks that without trusting Looking Glass, and what the proof does and does not
-cover. The Audit portal itself is described in the [user guide](USER_GUIDE.md#the-audit-portal-audit); the protections
-behind it in [SECURITY.md](SECURITY.md).
+This guide is for auditors and the people who answer to them. It explains how Looking Glass makes its audit log tamper
+evident, how an auditor checks that without trusting Looking Glass, and what the proof does and does not cover. The
+Audit portal is described in the [user guide](USER_GUIDE.md#the-audit-portal-audit); the protections behind it in
+[SECURITY.md](SECURITY.md).
 
 In short: every entry carries the fingerprint of the entry before it, so the fingerprint of the newest entry (the
 **head**) stands for the whole log up to that point. The auditor keeps the head outside the server. At the next audit,
@@ -11,9 +11,8 @@ if that head is still at the same entry number, nothing before it was changed.
 
 ## 1. Each entry carries the hash of the one before it
 
-The audit log (`data/audit.log`) holds one entry per line, written as JSON. When Looking Glass writes an entry, it adds
-a field `prev`: the SHA-256 of the previous line, exactly as that line was written (its UTF-8 bytes, without the
-newline).
+The audit log (`data/audit.log`) holds one entry per line, written as JSON. Each entry has a field `prev`: the SHA-256
+of the previous line, exactly as written (its UTF-8 bytes, without the newline).
 
 ```text
 entry 1  {"t": …, "event": "login", "user": "grace", …, "prev": "000…000"}
@@ -21,19 +20,15 @@ entry 2  {"t": …, "event": "login_failed", …,        "prev": SHA-256(line 1)
 entry 3  {"t": …, "event": "user_role", …,           "prev": SHA-256(line 2)}
 ```
 
-SHA-256 changes completely when a single character of its input changes, and no one can find two different inputs with
-the same SHA-256. So:
-
-- line 3 contains the hash of line 2;
-- line 2 contains the hash of line 1;
-- therefore **the hash of line 3 depends on lines 1, 2 and 3 together**. Change anything in any of them and it changes.
+Change one character of the input and SHA-256 changes completely; no one can find two inputs with the same SHA-256.
+So **the hash of line 3 depends on lines 1, 2 and 3 together**.
 
 The first chained entry's `prev` is 64 zeros (or, after the retention has removed the oldest archives, the last hash of
 the newest removed archive; see section 7).
 
 ## 2. The head
 
-The **head** is the SHA-256 of the newest line, together with its entry number, written `hash@entry`, for example
+The **head** is the SHA-256 of the newest line, with its entry number, written `hash@entry`, for example
 `9f2c…a41e@1200`. Because of the chaining, that one value stands for **every entry from 1 to 1,200, exactly as
 written**. Looking Glass also keeps it in `data/audit.head`, with the number of entries.
 
@@ -42,10 +37,8 @@ download, and in the evidence report (PDF).
 
 ## 3. Checking the chain
 
-Checking means reading every line and, for each one:
-
-1. comparing its `prev` with the SHA-256 of the line before it;
-2. computing its own SHA-256 for the next line to be compared with.
+Checking reads every line and, for each one, compares its `prev` with the SHA-256 of the line before it, then computes
+its own SHA-256 for the next line.
 
 | What was done to the log | What the check finds |
 |---|---|
@@ -55,12 +48,11 @@ Checking means reading every line and, for each one:
 | Entries cut from the end and `audit.head` deleted | a break: `audit.head` is written with every chained entry, so its absence is not excused |
 | `audit.seal` deleted or rewritten, then an entry from before the chain changed | a break: the seal's count and SHA-256 are taken from its own entry in the chain (`audit_sealed`) |
 | An archive deleted, with hand-written retention notes | a break unless each note is backed by the chain: its removal entry, or (for a note whose entry went with a later removal) no rotation entry of its archive left either. Archives are known by name and last link together; a note for an empty archive, or a line that is not a note, is a break |
-| An archive deleted, with a note under a made-up name that carries the real last link and old dates | a break: a note is matched to its archive's rotation entry by its last link as well as by its name, so the archive's real name and dates are judged, not the note's |
+| An archive deleted, with a note under a made-up name that carries the real last link and old dates | a break: a note is matched to its archive's rotation entry by its last link as well as its name, so the archive's real name and dates are judged, not the note's |
 | An archive deleted, with no note at all, or with a note that does not match | a break: every rotation entry still in the log must point to an archive that is there (same name, same last link) or to a retention note for exactly that archive |
 
-The portal's **Verify the audit log** runs exactly the same code as the verifier in the proof package
-(`audit_verifier.py`): one implementation, so the two can never disagree. That is still Looking Glass checking itself,
-which is why the next step exists.
+The portal's **Verify the audit log** runs the same code as the verifier in the proof package (`audit_verifier.py`): one
+implementation, so the two can never disagree. That is still Looking Glass checking itself, which is why the next step exists.
 
 ## 4. Checking it without Looking Glass: the proof package
 
@@ -68,8 +60,8 @@ which is why the next step exists.
 
 | File | What it is |
 |---|---|
-| `log/` | the log's files exactly as stored: `audit.log`, the archives (`audit_archive/*.log.gz`), the retention notes (`removed.jsonl`), `audit.head` and `audit.seal`. They are copied at one moment, under the same lock every writer of the log takes, so no entry is half written |
-| `audit_log.csv` | every entry in `log/` (archives first, then `audit.log`) as a spreadsheet: one row per entry, numbered as in the chain (the last row is the head), with readable names and the detail as logged, every cell formula-safe. It is made from the same copy as `log/` and listed in `MANIFEST.json`, so the verifier reports a changed CSV. The proof is `log/`; the CSV is its readable copy for working papers |
+| `log/` | the log's files exactly as stored: `audit.log`, the archives (`audit_archive/*.log.gz`), the retention notes (`removed.jsonl`), `audit.head` and `audit.seal`, copied at one moment under the lock every writer takes, so no entry is half written |
+| `audit_log.csv` | every entry (archives first, then `audit.log`), one row per entry, numbered as in the chain (the last row is the head), every cell formula-safe. It is listed in `MANIFEST.json`, so the verifier reports a changed CSV. The proof is `log/`; the CSV is its readable copy for working papers |
 | `MANIFEST.json` | the SHA-256 of every file in the package when it was made, and the head it holds |
 | `verify_audit_log.py` | the verifier: Python 3.8 or newer, standard library only, short enough to read before relying on it |
 | `README.txt` | what to keep, and how to check at the next audit |
@@ -89,8 +81,8 @@ one.
 
 ### Check the verifier itself
 
-The verifier comes in the package, from the server it checks. A tampered server could hand out a tampered verifier
-that always says "verified". So do not take it on trust:
+The verifier comes from the server it checks, and a tampered server could hand out one that always says "verified".
+Do not take it on trust:
 
 - **Compare its SHA-256** (`sha256sum verify_audit_log.py`, or `Get-FileHash verify_audit_log.py` in Windows
   PowerShell) with the one published here, outside the server:
@@ -110,7 +102,7 @@ with the one above.
 
 ## 5. What a whole chain cannot prove on its own
 
-Someone with full control of the server could change entry 500, then recompute every `prev` from entry 501 to the end,
+Someone with full control of the server could change entry 500, recompute every `prev` from entry 501 to the end,
 write a new `audit.head`, and rebuild a package with a new manifest. The chain would check out perfectly, because it
 was rebuilt to. On its own, the verifier finds such a rewritten log whole.
 
@@ -151,9 +143,9 @@ holds the head's hash and entry number, signed with the installation's own key (
 The key is made on first use, and its **public key is written into the log itself** ("Signing key for checkpoints and
 backups made"), so anyone can check the signatures. Each checkpoint is also recorded in the log.
 
-The verifier checks every checkpoint it is given against the log, exactly like an earlier head: its hash must be the
-hash of the entry it names. The proof package carries the server's checkpoints; the ones that matter most are the
-**copies kept away from the server**:
+The verifier checks every checkpoint it is given against the log, like an earlier head: its hash must be the hash of
+the entry it names. The proof package carries the server's checkpoints; the ones that matter most are the **copies kept
+away from the server**:
 
 ```bash
 python verify_audit_log.py --checkpoints FOLDER_OF_YOUR_COPIES --key signing_key.pub
@@ -181,46 +173,43 @@ the key's fingerprint (shown in **Integrity and evidence**) with your working pa
 
 **Retention.** When `data/audit.log` reaches `AUDIT_ROTATE_MB` it is compressed into `data/audit_archive/` and the
 chain goes on in a new file. Archives older than `AUDIT_RETENTION_DAYS` (default 400) are deleted; the last hash and
-the number of entries of each deleted archive are noted in `removed.jsonl` first, so the chain still checks out from
-there, and entry numbers still count from the start of the log. Each removal is also **recorded as an entry in the
-chain itself** ("Old audit archive removed by the retention": the archive, its number of entries, its newest time and
-its last link), so a removal cannot be hidden or its note changed afterwards: the check reports any note without its
-chain entry. A removal made between two writes is recorded with the next entry.
+entry count of each are noted in `removed.jsonl` first, so the chain still checks out from there and entry numbers
+still count from the start of the log. Each removal is also **recorded as an entry in the chain itself** ("Old audit
+archive removed by the retention": the archive, its number of entries, its newest time and its last link), so a removal
+cannot be hidden or its note changed: the check reports any note without its chain entry. A removal made between two
+writes is recorded with the next entry.
 
 A removal must also have been **allowed**: an archive may only go once its newest entry is older than the retention.
-The note is written by whoever removed the archive, so the two values that decide are **not taken from the note**:
-the removal time is the time of the chain entry Looking Glass wrote for it, and the retention is the **setting in
-force then, recorded in the chain** ("Audit log retention setting recorded": at start-up, whenever it changes, and
-again right before a removal is recorded, in case its earlier record went with the removed archive). A note claiming
-a later removal time or a shorter retention than the chain shows is a forged note. A removal that was not allowed
-makes the check report the log as not whole, and Looking Glass records it as an **alert** ("Audit archive deleted
-BEFORE its retention ended", with the reason), never as a normal one. Every change of the setting is visible too,
-also a lowering that would let the retention remove recent entries; the evidence report lists the setting's history.
-Logs from before the setting was recorded can only be judged by their notes: the check marks those removals "setting
-not recorded". The archive's own dates are not taken from the note either: **each rotation is recorded in the chain**
-("Audit log archived": the archive's name, its number of entries, its oldest and newest times and its last link),
-as the first entry of the new file. That entry stays in the kept log after the archive is deleted, so a note that
-disagrees with it (for example one claiming a seconds-old archive held 500-day-old entries) makes the check report
-the log as not whole, and the age is judged by the recorded dates. Removals go oldest first, so the newest removed
-archive's rotation entry is always among the entries kept. For archives made before rotations were recorded, the check
-looks at time itself: a removed archive followed by more than `AUDIT_GAP_DAYS` (30) days without any entry is reported
-for the auditor to ask about (`--gap-days` in the verifier).
-The evidence report lists every removed archive with its dates and this finding. Archives are never overwritten:
-two in the same second get numbered names. An earlier head that falls in a removed archive can no
-longer be compared entry by entry; the check says so. Set the retention to cover the time between audits
-([CONFIGURATION.md](CONFIGURATION.md#audit-portal-and-the-audit-log)).
+The two values that decide are **not taken from the note** (whoever removed the archive wrote it): the removal time is
+the time of the chain entry Looking Glass wrote for it, and the retention is the **setting in force then, recorded in
+the chain** ("Audit log retention setting recorded": at start-up, whenever it changes, and right before a removal is
+recorded). A note claiming a later removal time or a shorter retention than the chain shows is a forged note. A
+removal that was not allowed makes the check report the log as not whole, and Looking Glass records it as an **alert**
+("Audit archive deleted BEFORE its retention ended", with the reason), never as a normal one. Every change of the setting is visible, also a
+lowering; the evidence report lists its history. Logs from before the setting was recorded can only be judged by their
+notes: the check marks those removals "setting not recorded".
 
-**Entries before the chain.** Versions of Looking Glass before the chain wrote entries without `prev`. They are kept,
-counted as "written before the chain started", and **sealed** once: their number, time span and the SHA-256 of all of
-them go to `data/audit.seal`, and the seal itself is recorded as an entry in the chain. From then on any change to them
-is detected. Nothing can prove they were unchanged before the seal, and the evidence says so.
+The archive's own dates are not taken from the note either: **each rotation is recorded in the chain** ("Audit log
+archived": the archive's name, its number of entries, its oldest and newest times and its last link), as the first
+entry of the new file. It stays in the kept log after the archive is deleted, so a note that disagrees with it (for
+example one claiming a seconds-old archive held 500-day-old entries) makes the check report the log as not whole.
+Removals go oldest first, so the newest removed archive's rotation entry is always kept. For archives made before
+rotations were recorded, a removed archive followed by more than `AUDIT_GAP_DAYS` (30) days without any entry is
+reported for the auditor to ask about (`--gap-days` in the verifier). The evidence report lists every removed archive
+with its dates and this finding. Archives are never overwritten: two in the same second get numbered names. An earlier
+head that falls in a removed archive can no longer be compared entry by entry; the check says so. Set the retention to
+cover the time between audits ([CONFIGURATION.md](CONFIGURATION.md#audit-portal-and-the-audit-log)).
+
+**Entries before the chain.** Versions before the chain wrote entries without `prev`. They are kept, counted as
+"written before the chain started", and **sealed** once: their number, time span and the SHA-256 of all of them go to
+`data/audit.seal`, and the seal itself is recorded as an entry in the chain. From then on any change to them is
+detected. Nothing can prove they were unchanged before the seal, and the evidence says so.
 
 ## 8. What the proof does not cover
 
 - **A careful rewrite of the oldest entries by someone who controls the server**, if the dates are faked well enough
   to leave no gap. The age and gap checks make a hidden deletion visible in the common cases; the auditor's earlier
   head (section 6) is what proves the entries up to it are unchanged.
-
 - **Completeness when written.** Entries are made by the application. An action it never logged cannot be shown by any
   hash. The control checks (LG-08, LG-15) and the auditor's own testing address what is logged.
 - **The time before the auditor's first head.** A rewrite made before then cannot be told apart. From the first head

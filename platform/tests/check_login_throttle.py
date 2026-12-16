@@ -5,7 +5,7 @@
 still work exactly as before: 5 wrong tries for one name in 15 minutes, 20 from one address in an hour.
 Uses a clock it controls; touches no file, account or service.
 Run: .venv/bin/python tests/check_login_throttle.py"""
-import os, sys
+import atexit, os, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import auth  # noqa: E402
 
@@ -18,6 +18,29 @@ def ok(label, cond, info=""):
     if not cond: fails.append(label)
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
+
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
 
 clock = [1_000_000.0]
 real_now = auth._now
@@ -84,7 +107,7 @@ try:
     print("Kept across a restart (data/login_counters.json)")
     import stat
     import tempfile
-    d = tempfile.mkdtemp()
+    d = _tmp(tempfile.mkdtemp(prefix="lg-login-throttle-"))
     p = os.path.join(d, "login_counters.json")
     t = auth.Throttle(p)
     for _ in range(5):

@@ -58,8 +58,9 @@ for f, v in (("http_url", "http://192-0-2-2.isp.example.net/x"), ("detail", "see
              ("detail", "host ec2-192-0-2-2 answered"), ("detail", "GET /?h=192%2E0%2E2%2E2")):
     m = hostmask.mask_field(f, v, role="researcher")
     ok(f"{f}: {v!r} masked for researchers", "192" not in m and ("<ip>" in m or "<host>" in m), m)
-ok("a non-label field still reads the DGA spelling as an address", not field_classes.shown("certificate", DGA) or
-   bool(ip_find.spans(DGA)))
+# (review 2026-12-15, B23-2: the row ended "or bool(ip_find.spans(DGA))", true by the first row, so it could not fail)
+ok("a non-label field still reads the DGA spelling as an address (not shown to masked roles)",
+   not field_classes.shown("certificate", DGA), field_classes.shown("certificate", DGA))
 
 print("3. dates: researchers see them; other masked viewers do not")
 T = "first seen 27 Nov 2026, again 27/11/2026, iso 2026-11-27"

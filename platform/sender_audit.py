@@ -41,6 +41,12 @@ MEANING = {"pass": "signed by the expected domain, signature valid", "other": "v
 ACTIONS = {"kept": "processed", "quarantined": "held back", "released": "released by an administrator", "retry": "tried again next run"}
 
 
+def did_not_pass(r):
+    """The one rule for "did not pass" (the tile, the list and its count, SI-7): any result but a pass, and a DNS that
+    did not answer (temperror: not held against the report, MEANING above)."""
+    return r.get("result") not in ("pass", "temperror")
+
+
 def _shown(user):
     """Who made a change, as the page shows it: the full name, else the person code (people.People.name); never the
     sign-in name (the audit log keeps that). "" when nobody is named."""
@@ -214,20 +220,22 @@ def resigned_text(week, expect, mode):
             + what)
 
 
-def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=None):
+def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=None, ma=None):
     """[{ref, title, asks, shows}]: each standard's requirement next to this installation's evidence (no verdict).
     rows: Shadowserver's mail only; foreign_n: mail not from the expected signer at all (counted apart), foreign_q of
     them quarantined (None: all of them; the rest were recorded before such mail was quarantined, and kept like any other
-    e-mail then)."""
+    e-mail then). ma: the pipeline's mail_auth (pipeline_link.mail_auth): its _from_aligned is the one alignment rule;
+    none here (a pipeline without it: "–", never a copy of the rule)."""
     foreign_q = foreign_n if foreign_q is None else foreign_q
     n = len(rows)
     valid = [r for r in rows if r["result"] in ("pass", "other")]     # the valid signatures (failed ones have an alg too)
     algs = Counter(r["alg"] for r in valid if r["alg"])
     bits = Counter(r["bits"] for r in valid if r["bits"])
     signed = [r for r in rows if r["result"] in ("pass", "other")]
-    aligned = sum(1 for r in signed if r["signer"] and r["from_domain"] and
-                  (r["from_domain"] == r["signer"] or r["from_domain"].endswith("." + r["signer"])))
-    fails = [r for r in rows if r["result"] in ("fail", "none", "other", "permerror")]
+    rule = getattr(ma, "_from_aligned", None) if ma is not None else None
+    aligned = sum(1 for r in signed if rule(r["from_domain"] or "", r["signer"] or "")) if callable(rule) else None
+    fails = [r for r in rows if did_not_pass(r)]
+    dns = sum(1 for r in rows if r["result"] == "temperror")
     handled = Counter(ACTIONS.get(r["action"] or "kept", r["action"]) for r in fails)
     pct = lambda a, b: shares.of(a, b) if b else "–"     # "<1%" / ">99%" for a part, never "0%" or "100%" (shares.py)
     return [
@@ -251,7 +259,9 @@ def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=
         {"ref": "RFC 7489 §3.1", "title": "DMARC identifier alignment",
          "asks": "A DKIM pass counts for the author only when the signing domain matches the From domain (relaxed: same "
                  "organisational domain).",
-         "shows": f"{aligned:,} of {len(signed):,} validly signed reports were signed by their From domain or its parent ({pct(aligned, len(signed))})."},
+         "shows": (f"{aligned:,} of {len(signed):,} validly signed reports were signed by their From domain, a parent or a "
+                   f"subdomain of it ({pct(aligned, len(signed))}), as the pipeline judges it." if aligned is not None
+                   else "–: the pipeline's alignment rule is not available.")},
         {"ref": "NIST SP 800-177 Rev. 1", "title": "Trustworthy Email",
          "asks": "Receivers should verify DKIM signatures on incoming mail and use the result in deciding how to handle the message.",
          "shows": {"enforce": "Now: reports that do not pass are held back until an administrator releases them.",
@@ -260,7 +270,9 @@ def standards(rows, mode_now, foreign_n=0, expect="shadowserver.org", foreign_q=
         {"ref": "NIST SP 800-53 Rev. 5 SI-7", "title": "Information integrity",
          "asks": "Detect unauthorised changes to information, and take defined actions when one is found.",
          "shows": ((f"{len(fails):,} reports in the period did not pass; what happened to them: "
-                    + ", ".join(f"{a} {c:,}" for a, c in handled.most_common())) if fails else "Every report in the period passed.")
+                    + ", ".join(f"{a} {c:,}" for a, c in handled.most_common())) if fails else
+                   f"No report in the period failed; DNS did not answer for {dns:,} (not held against them)." if dns
+                   else "Every report in the period passed.")
                   + ((f" {foreign_n:,} e-mails neither validly signed by {expect} (nor a subdomain) nor sent From it are "
                       f"counted apart: {foreign_q:,} quarantined, no report taken from them"
                       + (f"; {foreign_n - foreign_q:,} recorded before the sender check quarantined such mail (kept like "
@@ -403,7 +415,7 @@ def install(app, ctx):
         odd = [{k: r[k] for k in ("at", "result", "action", "from_domain", "signer", "reason", "subject", "files")}
                | {"meaning": MEANING.get(r["result"], ""), "action_label": ACTIONS.get(r["action"], r["action"]),
                   "weak": weak_text(r, ma)}
-               for r in rows if r["result"] != "pass"]
+               for r in rows if did_not_pass(r)]
         doms = Counter((r["from_domain"] or "", r["signer"] or "") for r in theirs)
         not_ours = {"count": len(theirs), "quarantined": sum(1 for r in theirs if r["action"] == "quarantined"),
                     # the installation's own keep time (QUARANTINE_KEEP_DAYS), as the PDF says it: never a fixed number
@@ -453,10 +465,10 @@ def install(app, ctx):
                        domain=expect,
                        kpis={"checked": n, **{r: c[r] for r in RESULTS}, "pass_rate": (c["pass"] / n) if n else None,
                              "held_back": acts["quarantined"], "released": acts["released"], "retried": acts["retry"],
-                             "held_now": len(held)},
+                             "held_now": len(held), "not_passed": odd_total},
                        meaning=MEANING, per_day=days,
                        keys=[{"signer": s, "selector": sel, "alg": a, "bits": b, "reports": k} for (s, sel, a, b), k in keys.most_common()],
-                       odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now, len(theirs), expect, not_ours["quarantined"]),
+                       odd=odd, changes=changes[-100:][::-1], standards=standards(rows, mode_now, len(theirs), expect, not_ours["quarantined"], ma=ma),
                        not_ours=not_ours, quarantined=n_quarantined, resigned=resigned_out,
                        # the newest 300 reports that did not pass and the newest 100 changes, with how many there are
                        totals={"odd": odd_total, "changes": len(changes)})

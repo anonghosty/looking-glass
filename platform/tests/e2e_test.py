@@ -15,10 +15,19 @@ only read (to copy the replay day's rows).
 
 Usage: .venv/bin/python tests/e2e_test.py setup|check|teardown|all      (all = setup, check, teardown)
 """
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import os as _os, sys as _sys
+# the step named, before anything is loaded or asked (Ponytail batch 5 S15, 2026-12-15: a mistyped step ran nothing and
+# said ALL PASSED): one of the four, or none (all); anything else is refused, exit 2
+STEPS = ("setup", "check", "teardown", "all")
+if len(_sys.argv) > 2 or (len(_sys.argv) == 2 and _sys.argv[1] not in STEPS):
+    print(f"e2e_test.py: unknown step {' '.join(_sys.argv[1:])!r}; give one of {', '.join(STEPS)} (none = all)")
+    _sys.exit(2)
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 import lgauth  # noqa: E402,F401  local API login (automation key)
 import needs_db  # noqa: E402
+from _secret_names import secret_name  # noqa: E402
 needs_db.require()   # it runs its own copy of the service on the real MongoDB: without one (a fresh clone, CI), skipped
+import hashlib
 import json
 import os
 import re
@@ -47,6 +56,10 @@ client = MongoClient(host=_DB[0], port=_DB[1],
 real = client[ENV.get("MONGO_DB") or "shadowserver"]
 test = client[DBNAME]
 fails = 0
+# one monitored report per platform with no rows on the replay day (steps 2 and 4 fill it): name -> the report its
+# older rows come from; made in lg_e2e only, never in tests/ci_seed.py (other checks count its reports)
+QUIET = {"event4_e2e_quiet": "event4_sinkhole_http", "scan_e2e_quiet": "scan_http"}
+QUIET_BACK = 60      # days before the replay day: never one the copy loads (the day, one before, one after)
 
 
 def ok(label, cond, info=""):
@@ -67,8 +80,10 @@ _NO_COPY = {".venv", ".venvs", "__pycache__", "backups", "users.json", "sessions
 
 
 def _copy_ignore(folder, names):
+    # never the installation's secrets: .env itself and its copies, env_backups/, keys (tests/_secret_names.py, review
+    # 2026-12-15: .env was copied, as ".env" does not start with ".env."); the copy's .env is a link (setup)
     out = {n for n in names if n in (".venv", ".venvs", "__pycache__", "backups") or n.endswith((".log", ".key", ".pem"))
-           or n.startswith(".env.")}
+           or n.startswith(".env.") or secret_name(n)}
     if os.path.abspath(folder) == os.path.join(SRC, "data"):          # the data folder only (not audit_portal.py!)
         out |= {n for n in names if n in _NO_COPY or n.startswith(("audit", "cleared_findings"))}
     return out
@@ -113,6 +128,8 @@ def setup():
         shutil.rmtree(COPY)
     shutil.copytree(SRC, COPY, ignore=_copy_ignore)
     os.chmod(COPY, 0o700)
+    if os.path.isfile(os.path.join(SRC, ".env")):    # the database settings: a link to the installation's own, never a copy
+        os.symlink(os.path.join(SRC, ".env"), os.path.join(COPY, ".env"))
     open(os.path.join(COPY, "data", "automation.key"), "w").write(COPY_KEY)
     os.chmod(os.path.join(COPY, "data", "automation.key"), 0o600)
     # 2. throwaway database with the day's rows of every collection (one older row where a report has none that day,
@@ -134,6 +151,7 @@ def setup():
             if ix["key"] and ix["key"][0][0] == "filename":
                 test[name].create_index(ix["key"])
     print(f"setup: {total} rows in {len(test.list_collection_names())} collections copied to {DBNAME}")
+    quiet_reports(day)
     # 3. start the copy (its own data/schedule.json continues the same replay day)
     env = dict(os.environ, MONGO_DB=DBNAME, PORT=str(PORT), BIND_HOST="127.0.0.1")   # this computer only, never the network
     log = open(os.path.join(COPY, "e2e_server.log"), "w")
@@ -147,24 +165,51 @@ def setup():
         rc1 = json.load(r)
     with urllib.request.urlopen("http://127.0.0.1:5000/api/svc/clock", timeout=30) as r:
         rc2 = json.load(r)
-    ok("copy loaded the same communications day as the real service", c1 and c1["day_total"] == rc1["day_total"] and c1["sources"] == rc1["sources"],
-       f"copy {c1 and c1['day_total']}/{c1 and c1['sources']} reports, real {rc1['day_total']}/{rc1['sources']}")
-    ok("copy loaded the same services day as the real service", c2 and c2["day_total"] == rc2["day_total"] and c2["sources"] == rc2["sources"],
-       f"copy {c2 and c2['day_total']}/{c2 and c2['sources']} reports, real {rc2['day_total']}/{rc2['sources']}")
+    xc = report_names("overview") if c1 else (set(), set())
+    xs = report_names("svc/facets") if c2 else (set(), set())
+    ok("copy loaded the same communications day as the real service, plus its quiet report", c1 and c1["day_total"] == rc1["day_total"]
+       and c1["sources"] == rc1["sources"] + 1 and only_quiet_extra(*xc, "event4_e2e_quiet"),
+       f"copy {c1 and c1['day_total']}/{c1 and c1['sources']} reports, real {rc1['day_total']}/{rc1['sources']}, differ {sorted(set(xc[0]) ^ set(xc[1]))}")
+    ok("copy loaded the same services day as the real service, plus its quiet report", c2 and c2["day_total"] == rc2["day_total"]
+       and c2["sources"] == rc2["sources"] + 1 and only_quiet_extra(*xs, "scan_e2e_quiet"),
+       f"copy {c2 and c2['day_total']}/{c2 and c2['sources']} reports, real {rc2['day_total']}/{rc2['sources']}, differ {sorted(set(xs[0]) ^ set(xs[1]))}")
+
+
+def quiet_reports(day):
+    """The QUIET reports: 4 older rows each (QUIET_BACK days before the replay day), so monitored but empty that day."""
+    old = (datetime.fromisoformat(day) - timedelta(days=QUIET_BACK)).date().isoformat()
+    for name, src in QUIET.items():
+        insert(name, day_rows(src, 4, old))
+
+
+def report_names(path):
+    """Every monitored report's name on (the copy, the real service), from /api/overview or /api/svc/facets."""
+    with urllib.request.urlopen("http://127.0.0.1:5000/api/" + path, timeout=60) as r:
+        real_names = {x["name"] for x in json.load(r)["reports"]}
+    return {x["name"] for x in get("/api/" + path)["reports"]}, real_names
+
+
+def only_quiet_extra(copy_names, real_names, quiet):
+    """The copy monitors exactly the real service's reports plus its one quiet report, by name."""
+    return set(copy_names) ^ set(real_names) == {quiet}
 
 
 # ------------------------------------------------------------------ check
 def day_rows(name, n, day):
-    """n rows of a collection for the replay day (copied from the day's own rows, or an older row moved to the day)."""
+    """n rows of a collection for the replay day (copied from the day's own rows, or older rows moved to the day: the
+    real database's, else lg_e2e's for a QUIET report). Each gets a line hash of its own: the loader keeps one row per
+    (report, file day, line hash) (counting_keys.row_key), so a copy keeping its original's was dropped."""
     docs = list(test[name].find({"filename": {"$regex": "^" + re.escape(day)}}, {"_id": 0}).limit(n))
     if not docs:
-        docs = list(real[name].find({}, {"_id": 0}).sort([("_id", -1)]).limit(n))
+        docs = (list(real[name].find({}, {"_id": 0}).sort([("_id", -1)]).limit(n))
+                or list(test[name].find({}, {"_id": 0}).sort([("_id", -1)]).limit(n)))
         for d in docs:
             ed = d.get("extracted_date")
             noon = datetime.fromisoformat(day + "T12:00:00+00:00")
             d["extracted_date"] = noon if not isinstance(ed, str) else noon.strftime("%Y-%m-%dT%H:%M:%S") + "Z"
     for i, d in enumerate(docs):
         d["filename"] = f"{day}-e2e-{name}-{i}.csv"
+        d["line_hash"] = hashlib.sha256(f"{d['filename']}|e2e|{i}".encode()).hexdigest()
     return docs
 
 

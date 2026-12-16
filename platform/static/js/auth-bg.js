@@ -21,7 +21,8 @@
   // world-atlas 2.0.2 land-110m (ISC; Natural Earth, public domain), served by this server itself (review 2026-11-15):
   // the sign-in page makes no outside request, and the CSP needs no CDN. The hash below still checks it. On the
   // sign-in pages it is in the page (the "lg-land" data block, checked against the same hash by signin_assets.py,
-  // anti-fingerprinting A, 2026-12-08); a page without the block (signed in) fetches the file.
+  // anti-fingerprinting A, 2026-12-08); a page without the block (signed in: /welcome) fetches the file with its
+  // session cookie, as /static/ answers 404 without one.
   const LAND_URL = "/static/data/land-110m.json";
   const LAND_SRI = "sha384-5oFOGoMd0tkagYW08lVco4uAi7XDEDBwBxOdeKx+SA1ihbsHiR/aFAJGretluTzG";
   let W = 0, H = 0, dpr = 1;
@@ -43,7 +44,7 @@
     try {
       const inl = document.getElementById("lg-land");
       const topo = inl ? JSON.parse(inl.textContent)
-        : await (await fetch(LAND_URL, { integrity: LAND_SRI, mode: "cors", credentials: "omit" })).json();
+        : await (await fetch(LAND_URL, { integrity: LAND_SRI, mode: "cors", credentials: "same-origin" })).json();
       const [sx, sy] = topo.transform.scale, [tx0, ty0] = topo.transform.translate;
       const arcs = topo.arcs.map((a) => { let x = 0, y = 0; return a.map(([dx, dy]) => { x += dx; y += dy; return [x * sx + tx0, y * sy + ty0]; }); });
       const ring = (ids) => { const pts = []; for (const i of ids) { const a = i < 0 ? arcs[~i].slice().reverse() : arcs[i]; pts.push(...(pts.length ? a.slice(1) : a)); } return pts; };

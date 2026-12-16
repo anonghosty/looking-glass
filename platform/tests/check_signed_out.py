@@ -105,26 +105,44 @@ def ask(path, method="GET"):
         return -1, {}, str(e)
 
 
+# every route the platform declares (app.py and the feature modules), with its methods
+ROUTE = re.compile(r"""\.route\(\s*["']([^"']+)["']\s*(?:,\s*methods\s*=\s*[\[(]([^\])]*)[\])])?""")
+# ...and the short form @app.get/post(...), with the path written out or as a constant of the same file (review
+# 2026-12-15, B27-2: dbsc.py's @app.post(START) and @app.post(REFRESH) were never asked signed out)
+SHORT = re.compile(r"""@\w+\.(get|post|put|patch|delete)\(\s*(?:["']([^"']+)["']|([A-Z_][A-Z0-9_]*))\s*[,)]""")
+CONST = re.compile(r"""^([A-Z_][A-Z0-9_]*)\s*=\s*["'](/[^"']*)["']""", re.M)
+routes, short_found = {}, []
+for f in sorted(glob.glob(os.path.join(ROOT, "*.py"))):
+    src = open(f, encoding="utf-8").read()
+    for m in ROUTE.finditer(src):
+        meths = set(re.findall(r"[A-Z]+", m.group(2) or "")) or {"GET"}
+        routes.setdefault(m.group(1), set()).update(meths)
+    consts = dict(CONST.findall(src))
+    for m in SHORT.finditer(src):
+        path = m.group(2) or consts.get(m.group(3))
+        ok(f"{os.path.basename(f)}: @{m.group(1)}({m.group(2) or m.group(3)}) resolves to a path", bool(path), m.group(0))
+        if path:
+            routes.setdefault(path, set()).add(m.group(1).upper())
+            short_found.append(path)
+ok("the short-form routes are asked too (dbsc.py's start and refresh)",
+   {"/api/dbsc/start", "/api/dbsc/refresh"} <= set(short_found), sorted(short_found))
+
 # only this installation's own service, or the address named for this run (LG_SIGNED_OUT_BASE, LG_PORT): anything
-# else answering there is not asked (exit 77, in words)
+# else answering there is not asked (exit 77, in words). The routes above are read from the files first, so that part
+# is checked wherever this runs.
 try:
     lgauth.check_address(BASE)
 except (urllib.error.URLError, OSError):
     pass                                                      # nothing answers there: said just below
 if ask("/login")[0] == -1:
+    if fails:                       # a failed row above (the routes read from the files) is never hidden behind the skip
+        print(f"\n{checks - len(fails)} of {checks} checks passed; FAILED: {'; '.join(fails)} (the service does not answer)")
+        sys.exit(1)
     print(f"SKIPPED: the service does not answer at {BASE} (run on the server, with the service running)")
     sys.exit(77)
 
 import auth  # noqa: E402
 PUBLIC = tuple(auth.PUBLIC_PATHS)
-
-# every route the platform declares (app.py and the feature modules), with its methods
-ROUTE = re.compile(r"""\.route\(\s*["']([^"']+)["']\s*(?:,\s*methods\s*=\s*[\[(]([^\])]*)[\])])?""")
-routes = {}
-for f in sorted(glob.glob(os.path.join(ROOT, "*.py"))):
-    for m in ROUTE.finditer(open(f, encoding="utf-8").read()):
-        meths = set(re.findall(r"[A-Z]+", m.group(2) or "")) or {"GET"}
-        routes.setdefault(m.group(1), set()).update(meths)
 
 
 def concrete(rule, fill="1"):

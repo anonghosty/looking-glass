@@ -122,11 +122,12 @@ class Store:
         with self.lock:
             d = self._load()
             lst = d["users"].get(user) or []
-            if len(lst) - 1 < keep_at_least:
-                return False, f"Keep at least {keep_at_least} passkeys: add another one first."
             new = [c for c in lst if c["id"][:16] != short_id]
-            if len(new) == len(lst):
+            if len(new) == len(lst):                 # first: an unknown one is not "keep at least" (B10-5)
                 return False, "No such passkey."
+            if len(new) < keep_at_least:
+                return False, (f"Keep at least {keep_at_least} passkey{'s' if keep_at_least != 1 else ''}: "
+                               "add another one first.")
             d["users"][user] = new
             self._save(d)
             return True, ""

@@ -20,6 +20,7 @@
      below the page's edge).
 LG_FIX_ROOT=<a platform folder> runs the same checks against that code (the audit's old copy, to see them fail).
 Run: .venv/bin/python tests/check_fix_b04.py"""
+import atexit
 import importlib.util
 import json
 import os
@@ -36,7 +37,30 @@ ROOT = os.path.abspath(os.environ.get("LG_FIX_ROOT") or os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 sys.path.insert(1, HERE)
 os.environ.setdefault("LG_QUIET", "1")
-os.environ.setdefault("LG_PERSON_CODE_DIR", tempfile.mkdtemp(prefix="lg-b04-codes-"))
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+os.environ.setdefault("LG_PERSON_CODE_DIR", _tmp(tempfile.mkdtemp(prefix="lg-b04-codes-")))
 TMP = tempfile.mkdtemp(prefix="lg-b04-")
 
 checks, fails = 0, []
@@ -85,7 +109,15 @@ try:
     VI.github_keys = lambda *a, **k: []
     VI.signers_file = lambda *a, **k: 1
 
+    # the release gate (update_run.is_descendant): the tag's commit is not HEAD's, and HEAD is its ancestor; GATE turns
+    # either answer for the two refused cases below
+    GATE = {"ancestor_rc": 0, "same_commit": False}
+
     def fake_git(args, timeout=60, **k):
+        if "merge-base" in args:
+            return types.SimpleNamespace(returncode=GATE["ancestor_rc"], stdout="", stderr="")
+        if "rev-parse" in args and any(a.startswith("refs/tags/") for a in args) and not GATE["same_commit"]:
+            return types.SimpleNamespace(returncode=0, stdout="tagcommit1111", stderr="")
         out = {"cat-file": "tag", "rev-parse": "prevcommit0000", "symbolic-ref": "main"}.get(next((a for a in args if a in
               ("cat-file", "rev-parse", "symbolic-ref", "verify-tag")), ""), "")
         err = f'Good "git" signature with ED25519 key {VI.KEY_FINGERPRINT}' if "verify-tag" in args else ""
@@ -131,6 +163,17 @@ try:
     rc, st, cl = update_with({("update_libraries.sh", 1): "raise", ("git reset", 1): "raise"})
     ok("4-1 a roll-back step that errors does not stop the others; the run still ends rolled_back",
        st.get("state") == "rolled_back" and cl.count("update_libraries.sh") == 2 and "reload.sh" in cl, (st.get("result"), cl))
+    # the gate itself (deploy/update_run.py is_descendant, patch1215g): a tag that does not come after the installed
+    # commit is REFUSED before anything moves: no merge, no reset, no libraries, no restart
+    for label, gate in (("HEAD is not an ancestor of the tag's commit", {"ancestor_rc": 1, "same_commit": False}),
+                        ("the tag's commit is HEAD itself", {"ancestor_rc": 0, "same_commit": True})):
+        GATE.update(gate)
+        rc, st, cl = update_with({})
+        ok(f"4-1 the release gate: {label}: refused, nothing changed",
+           st.get("state") == "failed" and "does not come after the installed code" in str(st.get("result"))
+           and not any(c in cl for c in ("git merge", "git reset", "git checkout", "update_libraries.sh", "reload.sh")),
+           (st.get("result"), cl))
+    GATE.update({"ancestor_rc": 0, "same_commit": False})
     UR.Run.cmd = real_cmd
 
     os.makedirs(UR.STATE, exist_ok=True)

@@ -432,6 +432,7 @@ def _autocheck(limit=None):
                     _A._record_check(n, "", asked=False)
                 except RuntimeError as exc:          # rate limit / unreachable: wait and carry on later
                     _A._AUTOCHECK["error"] = str(exc)
+                    _A._AUTOCHECK["left"] -= 1       # not checked in this run (the next run asks again): no longer left
                     _A.time.sleep(60)
                     continue
                 _A._AUTOCHECK["done"] += 1; _A._AUTOCHECK["left"] -= 1

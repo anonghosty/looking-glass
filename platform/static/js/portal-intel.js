@@ -16,7 +16,7 @@
     const a = d.arriving || {};
     const day = new Date(`${d.today}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
     box.textContent = `${day}: ${fmt(today)} record${today === 1 ? "" : "s"} (usually ${fmt(usual)})`
-      + ` · today's reports so far: ${a.in} of the usual ${a.usual}`;
+      + (a.in != null && a.usual != null ? ` · today's reports so far: ${a.in} of the usual ${a.usual}` : "");
     box.hidden = false;
   }).catch(() => { /* the card stays as it is */ }));
 })();

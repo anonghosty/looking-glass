@@ -25,8 +25,9 @@ def ok(label, cond, info=""):
 
 
 if not shutil.which("ssh-keygen"):
-    print("ssh-keygen not found (openssh-client): skipped")
-    sys.exit(0)
+    print("SKIPPED: ssh-keygen not found (openssh-client)")
+    sys.exit(77)
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 tmp = tempfile.mkdtemp(prefix="lg-bk-")
 proj = os.path.join(tmp, "platform")
@@ -223,7 +224,8 @@ if shutil.which("gpg"):
     subprocess.run(["gpgconf", "--homedir", gh, "--kill", "gpg-agent"], capture_output=True)   # this test's own keyring
     subprocess.run(["gpgconf", "--homedir", gh, "--remove-socketdir"], capture_output=True)
 else:
-    print("  gpg not installed: skipped")
+    print("  gpg not installed: its part not run")
+    NOT_HERE.append("encrypted backups with GnuPG (gpg is not installed here)")
 print("Encrypted backups (age)")
 if shutil.which("age") and shutil.which("age-keygen"):
     idf = os.path.join(tmp, "age-key.txt")
@@ -245,7 +247,9 @@ if shutil.which("age") and shutil.which("age-keygen"):
             rc, out = run("manage/restore_check.sh", "--identity", winid, os.path.join(d, made[-1]))
             ok("…and opens with a private key saved as UTF-16 with CR LF", rc == 0 and "RESULT: restorable" in out, out[-300:])
 else:
-    print("  age not installed here: skipped (GnuPG checked above)")
+    # each tool's part is its own (the age-only rows: keys saved on Windows); a missing one is not run, and counted
+    print("  age not installed here: its part not run")
+    NOT_HERE.append("encrypted backups with age, and age keys saved on Windows (age and age-keygen are not installed here)")
 open(os.path.join(proj, "backup_public_key"), "w").write("hello")
 rc, out = run("manage/backup.sh", os.path.join(tmp, "badkey"))
 ok("a public key file that is neither age nor GnuPG: refused", rc == 3 and "neither an age recipient" in out, out[-300:])
@@ -260,4 +264,7 @@ ok("each its own archive and checksum (the second named -2 when the second is th
    rc1 == 0 and rc2 == 0 and len(made) == 2 and all(os.path.exists(os.path.join(d_, p + ".sha256")) for p in made), str(made))
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

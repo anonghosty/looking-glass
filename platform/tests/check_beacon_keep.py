@@ -9,9 +9,11 @@ folder; no database, nothing of the real data/ folder is read or written.
 4. a damaged file, or a folder that cannot be written, only means decoding again: never an error
 5. at most MAX_ENTRIES answers, the oldest dropped first
 Run: .venv/bin/python tests/check_beacon_keep.py"""
+import atexit
 import json
 import logging
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -31,7 +33,30 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info else ""), flush=True)
 
 
-tmp = tempfile.mkdtemp(prefix="lg_bkeep_")
+_TMPS = []                                     # this check's temporary folders: removed on every exit path
+
+
+def _tmp(path):
+    _TMPS.append(path)
+    return path
+
+
+def _tmp_rm():                                 # at exit (atexit), or called before an os._exit
+    for p in _TMPS:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _tmp_left():                               # the row: none is left after the removal (registered first: runs last)
+    left = [p for p in _TMPS if os.path.exists(p)]
+    if left:                                   # silent when none is left: the check's own summary stays its last line
+        print(f"  FAIL the temporary folders are removed at exit  [{left}]", flush=True)
+        os._exit(1)
+
+
+atexit.register(_tmp_left)
+atexit.register(_tmp_rm)
+
+tmp = _tmp(tempfile.mkdtemp(prefix="lg_bkeep_"))
 path = os.path.join(tmp, "beacon_summaries.json")
 V = BK.fingerprint(BD.__file__)
 import base64  # noqa: E402
@@ -132,8 +157,5 @@ for st in (big, again, s, bad):                   # nothing left to write at exi
 
 BD._decode_once = _real
 BD.KEEP = None
-for fn in os.listdir(tmp):
-    os.remove(os.path.join(tmp, fn))
-os.rmdir(tmp)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)
