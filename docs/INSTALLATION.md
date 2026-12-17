@@ -106,7 +106,7 @@ or ZIP (up to 0.4 GB). After a week, `tools/resource_check.py` compares your use
 
 Every mode needs an account with MFA behind the sign-in page, and other computers sign in over HTTPS only. For
 `private` and `public`, Caddy answers on the network, Looking Glass listens on this computer only, and the firewall
-must let Caddy's port through (A6, A7, B6). For `private` the installer offers a self-signed certificate (B4b) or a
+must let Caddy's port through (A7, B6). For `private` the installer offers a self-signed certificate (B4b) or a
 domain certificate (B4a); for `public` only a domain certificate (free, for example Let's Encrypt, or bought; B4a).
 Both put Caddy in front; "No HTTPS" and your own reverse proxy are not offered, and an older installation gets Caddy
 with one command (B4c). Looking Glass itself never faces the internet. Harden the server's SSH first: see the
