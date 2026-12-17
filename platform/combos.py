@@ -593,7 +593,7 @@ def install(app, ctx):
         return jsonify({"code": code, "kind": "p", "pattern_kind": entry["pattern_kind"], "section": "pattern",
                         "kind_label": CP.KINDS[entry["pattern_kind"]], "items": entry["items"],
                         "groups": {"infections": groups["infections"], "cves": groups["cves"],
-                                   "issues": [CP.title(x, "services") for x in groups["issues"]]},
+                                   "issues": [CP.title(x, "services") for x in groups["services"]]},
                         "organisations": [{"asn": a, "name": ctx["network"](a) or ""} for a in entry["orgs"] or []],
                         "text": describe(entry), "row_day": entry["row_day"], "memory_days": mem, "report_day": rd,
                         "notes": [{k: v for k, v in n.items() if k != "user"} for n in notes_]})

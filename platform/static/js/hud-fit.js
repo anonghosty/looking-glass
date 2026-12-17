@@ -14,7 +14,12 @@
   function fit() {
     hud.classList.remove(...STEPS, "hud-fit-wrap");
     root.style.removeProperty("--hud-h");
-    if (innerWidth < 1440) return;            // narrower layouts wrap by design
+    if (innerWidth < 1440) {                  // narrower layouts wrap by design; a bar taller than planned (its
+      // buttons on a third row, app.css) moves what is placed under it down by its real height
+      const planned = parseFloat(getComputedStyle(root).getPropertyValue("--hud-h")) || 0;
+      if (hud.offsetHeight > planned + 1) root.style.setProperty("--hud-h", `${hud.offsetHeight}px`);
+      return;
+    }
     for (const s of STEPS) {
       if (!wrapped()) return;
       hud.classList.add(s);

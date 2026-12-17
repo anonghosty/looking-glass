@@ -124,6 +124,29 @@ def serve():
                 k += 1
                 a = addr(k)
                 for rep in ("scan_pop", "scan_imap"):
+                    # op1217: an issue tag (issue_tags) on 64507's hosts: the row's Issues, 6 hosts; its codes unchanged
+                    d.add(a, net, "services", rep, {"timestamp": f"{day} 03:00:00", "tag": "exposed-admin-panel" if net == "64507" else ""})
+        # op1217 (the user: "possible cve should be a tag on that cve also", "Yes, both"): Shadowserver's possible-cve-… tag
+        # on 6 hosts of 64512 and 6 of 64513: the CVE stays a CVE (marked "possible") and "Possible CVE-…" is its issue
+        for net in ("64512", "64513"):
+            for _ in range(6):
+                k += 1
+                a = addr(k)
+                d.add(a, net, "services", "scan_http_vulnerable", {"timestamp": f"{day} 03:00:00", "tag": "http;possible-cve-2026-73570"})
+        # ...and a possible CVE that IS in the KEV copy (mirai's): its chip says both, and its row sorts with the KEV rows
+        # (the user: "Yes, KEV first")
+        for net in ("64514", "64515"):
+            for _ in range(6):
+                k += 1
+                a = addr(k)
+                d.add(a, net, "services", "scan_http_vulnerable", {"timestamp": f"{day} 03:00:00", "tag": "http;possible-cve-2023-1389"})
+        # op1217 (the user: reports last): a reports-only exact set (scan_ldap + scan_ntp), no issue, no CVE, on 8 hosts of 64507
+        # and 8 of 64508, larger than every other match, so only the group rule puts it last
+        for net in ("64507", "64508"):
+            for _ in range(8):
+                k += 1
+                a = addr(k)
+                for rep in ("scan_ldap", "scan_ntp"):
                     d.add(a, net, "services", rep, {"timestamp": f"{day} 03:00:00"})
         return hp.analyse(d, [], cfg)
 
@@ -132,6 +155,9 @@ def serve():
         data = os.path.join(tmp, "data", "hostpat")
         os.makedirs(os.path.join(data, "days"))
         store, res, results = {}, None, []
+        # op1217: the KEV copy Looking Glass keeps (hostpat_asks.kev_ids), made up: mirai's CVE is known-exploited
+        with open(os.path.join(tmp, "data", "attack_kev.json"), "w") as f:
+            json.dump({"cves": {"CVE-2023-1389": {}}}, f)
         for i, day in enumerate(["2026-12-01", "2026-12-02", "2026-12-03"]):
             res = build(day, i * 60)
             results.append(res)
@@ -684,14 +710,14 @@ def the_window(pg, who, code, analyst, planted):
        "Intel gathered" in m.locator(".ig-eyebrow").text_content() and "organisational pattern" in m.locator(".ig-eyebrow").text_content()
        and pg.text_content("#igName") == code, (m.locator(".ig-eyebrow").text_content(), pg.text_content("#igName")))
     groups = pg.evaluate("() => [...document.querySelectorAll('.ig-modal .ig-rail-g')].map((x) => x.textContent)")
-    ok(f"{who}: the rail grouped by the universal kinds (Infections, Issues, CVEs), not by report",
-       groups and set(groups) <= {"Infections", "Issues", "CVEs"} and groups == sorted(groups, key=["Infections", "Issues", "CVEs"].index)
+    ok(f"{who}: the rail grouped by the universal kinds (Infections, Issues, CVEs, Services and reports; op1217: a report is not an issue)",
+       groups and set(groups) <= set(["Infections", "Issues", "CVEs", "Services and reports"]) and "Services and reports" in groups and groups == sorted(groups, key=["Infections", "Issues", "CVEs", "Services and reports"].index)
        and "In report " not in m.locator(".ig-rail").text_content(), groups)
     ok(f"{who}: the Organisational pattern item first in the rail, selected, its breadcrumb and the LG-O chip",
        pg.locator(".ig-rail .ig-rep-btn").first.get_attribute("data-i") == "-4" and "Organisational pattern" in m.locator(".ig-path").first.text_content()
        and m.locator(".ig-pane .ig-code code").first.text_content() == code, m.locator(".ig-pane").text_content()[:200])
     cards = pg.evaluate("() => [...document.querySelectorAll('.ig-modal .ig-pane .ig-card-t b')].map((x) => x.textContent)")
-    ok(f"{who}: the counts as the window's cards (Infections, Issues, Networks, Days seen)",
+    ok(f"{who}: the counts as the window's cards (Infections, Networks, Days seen)",
        "Infections" in cards and "Networks" in cards and "Days seen" in cards, cards)
     ok(f"{who}: no table and no address in the window", m.locator("table").count() == 0 and not addresses(m.inner_html())
        and not [a for a in planted if a in m.inner_html()], addresses(m.inner_html())[:3])
@@ -734,7 +760,7 @@ def the_window(pg, who, code, analyst, planted):
        "Organisational pattern" in m.locator(".ig-path").first.text_content())
 
 
-KIND_CLASS = {"Infections": "bad", "Issues": "info", "CVEs": "warn"}   # the platforms' pills (settings.css:168-170)
+KIND_CLASS = {"Infections": "bad", "Issues": "bad", "CVEs": "warn", "Services and reports": "info"}   # settings.css:174-176; op1217: a KEV CVE "bad"
 
 
 def spec_common(pg, who):
@@ -743,11 +769,11 @@ def spec_common(pg, who):
     heads = [x.strip() for x in pg.evaluate("() => [...document.querySelectorAll('#patTable thead th')].filter((x) => !x.hidden).map((x) => x.textContent)")]
     ok(f"{who}: an Organisations affected column", "Organisations affected" in heads and "Networks" not in heads, heads)
     groups = pg.evaluate("() => [...document.querySelectorAll('#patTable tbody tr')].map((tr) => [...tr.querySelectorAll('.op-kgrp')].map((g) =>"
-                         " [g.querySelector('.op-klabel').textContent, [...g.querySelectorAll('.dz-pill')].map((p) => p.className)]))")
+                         " [g.querySelector('.op-klabel').textContent, [...g.querySelectorAll('.dz-pill')].map((p) => (p.textContent.endsWith(' · KEV') ? 'KEV ' : '') + p.className)]))")
     flat = [g for row in groups for g in row]
-    ok(f"{who}: items grouped Infections, Issues, CVEs in that order, each in its platform colour",
+    ok(f"{who}: items grouped Infections, Issues, CVEs, Services and reports in that order, each in its platform colour (a KEV CVE red)",
        flat and all([g[0] for g in row] == sorted([g[0] for g in row], key=list(KIND_CLASS).index) for row in groups)
-       and all(all(f"dz-pill {KIND_CLASS[g[0]]}" in c for c in g[1]) for g in flat), groups[:2])
+       and all(all(("dz-pill bad" if c.startswith("KEV ") else f"dz-pill {KIND_CLASS[g[0]]}") in c for c in g[1]) for g in flat), groups[:2])
     n0, before = pg.locator("#patTable tbody tr").count(), len(pg.full_urls)
     box = pg.locator("#patFilter label", has_text=re.compile(r"^qbot$")).locator("input")
     ok(f"{who}: a tick filter above the table, one box per item of the tab's rows", pg.is_visible("#patFilter") and box.count() == 1)
@@ -760,7 +786,7 @@ def spec_common(pg, who):
     shot_page(pg, f"{who}_ticked_filter")
     pg.locator("#patFilter label", has_text=re.compile(r"^mirai$")).locator("input").check()
     ok(f"{who}: qbot AND mirai: no row carries both, the words say so", pg.locator("#patTable tbody tr.dz-empty").count() == 1
-       and "No row carries every ticked issue." in pg.text_content("#patTable"))
+       and "No row carries every ticked item." in pg.text_content("#patTable"))
     for nm in ("mirai", "qbot"):
         pg.locator("#patFilter label", has_text=re.compile(rf"^{nm}$")).locator("input").uncheck()
     ok(f"{who}: unticked, every row back, still no request", pg.locator("#patTable tbody tr").count() == n0 and len(pg.full_urls) == before)
@@ -821,8 +847,8 @@ def cross_tab(pg, v, who, net1, net2, window=True):
     base = sum(cards.get("Organisations affected") or [])
     ok(f"{who}: the Cross window's per-day figure (Days seen) = each issue's figure = the organisations' exact hosts summed (12), not the Match (5)",
        base == 12 and cards.get("Days seen") == [base]
-       and [v for g_ in ("Infections", "Issues", "CVEs") for v in cards.get(g_) or []] != []
-       and all(v == base for g_ in ("Infections", "Issues", "CVEs") for v in cards.get(g_) or [])
+       and [v for g_ in ("Infections", "Issues", "CVEs", "Services and reports") for v in cards.get(g_) or []] != []
+       and all(v == base for g_ in ("Infections", "Issues", "CVEs", "Services and reports") for v in cards.get(g_) or [])
        and 5 not in (cards.get("Days seen") or []), cards)
     shot_page(pg, f"{who}_cross_window")
     m.locator(".ig-rail .ig-rep-orgx").nth(1).click()
@@ -922,15 +948,20 @@ def live_findings(b, origin, planted):
     pg.click('[data-pat="cross"]')
     pg.wait_for_timeout(200)
     # the user: "cross organisation should sort by infection,issues cve first"
-    grp = lambda x: 0 if any(str(k).startswith("inf:") for k in x.get("item_keys") or []) else 1 if any(str(k).startswith("rep:") for k in x.get("item_keys") or []) else 2  # noqa: E731
+    # op1217 (the user: "cves that are kev should show and should come first"): a KEV CVE, an infection, an issue,
+    # other CVEs, then services reports only (the user: reports last)
+    kev = set(api.get("kev") or [])
+    ks = lambda x: [str(k) for k in x.get("item_keys") or []]  # noqa: E731
+    grp = lambda x: (0 if any(k.startswith("cve:") and k[4:] in kev for k in ks(x)) else 1 if any(k.startswith("inf:") for k in ks(x))  # noqa: E731
+                     else 2 if x.get("issues") else 3 if any(k.startswith("cve:") for k in ks(x)) else 4)   # the user: reports last
     # intellink (the Match count gone, the user: "take out the match counts its not needed"): inside each group the
     # sets in the most organisations first, then the most hosts in them together (a researcher has no trend rank)
     nets_of = lambda x: [o for o in x.get("organisations_affected") or [] if not o.get("other")]  # noqa: E731
     want = [x["xo_code"] for x in sorted(xs, key=lambda x: (grp(x), -len(nets_of(x)), -sum(int(o.get("hosts") or 0) for o in nets_of(x)), x.get("code") or ""))]
     shown = [t.strip() for t in pg.locator("#patTable tbody tr button.op-codelink").all_text_contents()]
     groups = [grp(next(x for x in xs if x["xo_code"] == c)) for c in shown]
-    ok("Cross tab: the rows in groups, an infection first, then issues, then CVEs only (each group by its organisations, then their hosts)",
-       shown == want and groups == sorted(groups) and len(set(groups)) >= 2, (shown, want, groups))
+    ok("Cross tab: the rows in groups, a KEV CVE first, then an infection, then issues, then CVEs only (each group by its organisations, then their hosts)",
+       shown == want and groups == sorted(groups) and len(set(groups)) >= 3 and groups[-1] == 4 and groups[0] == 0, (shown, want, groups))
     today = [x["xo_code"] for x in sorted(xs, key=lambda x: -int(x.get("match") or 0))]
     tg = [grp(next(x for x in xs if x["xo_code"] == c)) for c in today]
     ok("NEGATIVE: today's order (by match alone) is caught by the group rule on this data", tg != sorted(tg), tg)
@@ -1177,6 +1208,62 @@ def analysis_window_analyst(b, origin, planted):
     ctx.close()
 
 
+def issues_kev(b, origin):
+    """op1217 (the user: "split it properly", "Keep the codes"; "cves that are kev should show and should come first"):
+    on the Cross tab, for a researcher and an analyst: the issues-only set's row lists its issue under Issues with its
+    host count (exact on this tab), its reports under Services and reports; mirai's CVE is marked KEV, red, and its rows
+    come first; the filter offers the issue and ticking it narrows to its row; the answer holds no issues_of."""
+    for role in ("researcher", "analyst"):
+        print(f"\n== issues and KEV ({role})")
+        ctx, pg, errs, asked = open_role(b, origin, role, hash_="#cross")
+        pg.wait_for_selector("#cardPat:not([hidden]) #patTable tbody tr", timeout=15000)
+        settle(pg)
+        api = ctx.request.get(f"{origin}/api/intel/patterns").json()
+        res = api.get("result") or api.get("view") or {}
+        ok(f"{role}: the answer names the KEV CVEs of its rows, and holds no issues_of or items_of",
+           api.get("kev") == ["CVE-2023-1389"] and "issues_of" not in json.dumps(api) and "items_of" not in json.dumps(api), api.get("kev"))
+        pop = next((x for x in res.get("cross_rows") or [] if "rep:scan_pop" in (x.get("item_keys") or [])), {})
+        ok(f"{role}: the issues-only row's issues: Exposed admin panel on 6 hosts (exact), its codes as before",
+           pop.get("issues") == [{"name": "Exposed admin panel", "hosts": 6}]
+           and pop.get("item_keys") == ["rep:scan_imap", "rep:scan_pop"], pop.get("issues"))
+        pg.click('[data-pat="cross"]')
+        pg.wait_for_timeout(200)
+        row = pg.locator("#patTable tbody tr", has_text="Exposed admin panel")
+        grp = [g.strip() for g in row.locator(".op-klabel").all_text_contents()] if row.count() == 1 else []
+        ok(f"{role}: its row shows Issues (the issue with its count), then Services and reports",
+           grp == ["Issues", "Services and reports"] and "Exposed admin panel · 6" in row.text_content(), grp)
+        kev = pg.locator("#patTable tbody tr .dz-pill", has_text="CVE-2023-1389 · KEV")
+        ok(f"{role}: mirai's CVE marked KEV, red, on the first row", kev.count() >= 1
+           and "bad" in (kev.first.get_attribute("class") or "")
+           and "CVE-2023-1389 · KEV" in pg.locator("#patTable tbody tr").first.text_content())
+        maybe = pg.locator("#patTable tbody tr", has_text="Possible CVE-2026-73570")
+        mtext = maybe.first.text_content() if maybe.count() else ""
+        ok(f"{role}: a possible-cve row: the CVE under CVEs tagged \"possible\" (not KEV) and \"Possible CVE-…\" under Issues",
+           maybe.count() == 1 and "CVE-2026-73570 · possible" in mtext and "CVE-2026-73570 · KEV" not in mtext
+           and [g.strip() for g in maybe.locator(".op-klabel").all_text_contents()] == ["Issues", "CVEs", "Services and reports"], mtext)
+        pk = pg.locator("#patTable tbody tr", has_text="Possible CVE-2023-1389")
+        ptext = pk.first.text_content() if pk.count() else ""
+        rows_ = pg.locator("#patTable tbody tr")
+        kev_rows = [i for i in range(rows_.count()) if " · KEV" in (rows_.nth(i).text_content() or "")]
+        pk_at = next((i for i in range(rows_.count()) if "Possible CVE-2023-1389" in (rows_.nth(i).text_content() or "")), -1)
+        ok(f"{role}: a possible CVE in the KEV list: the chip says both (\"· KEV · possible\"), never KEV alone, and the row "
+           "sorts with the KEV rows (the user: \"Yes, KEV first\")",
+           pk.count() == 1 and "CVE-2023-1389 · KEV · possible" in ptext and pk_at in kev_rows and kev_rows == list(range(len(kev_rows))),
+           (ptext, pk_at, kev_rows))
+        n0 = pg.locator("#patTable tbody tr").count()
+        box = pg.locator("#patFilter label", has_text=re.compile(r"^Exposed admin panel$")).locator("input")
+        ok(f"{role}: the filter offers the issue under Issues", box.count() == 1)
+        if box.count() == 1:
+            box.check()
+            pg.wait_for_timeout(50)
+            ok(f"{role}: ticking it narrows to its one row", pg.locator("#patTable tbody tr").count() == 1 < n0
+               and "Exposed admin panel" in pg.locator("#patTable tbody tr").first.text_content())
+            box.uncheck()
+        ok(f"{role}: no address in the page", not addresses(pg.content()) or role == "analyst")
+        common(pg, errs, asked, role)
+        ctx.close()
+
+
 def run(p, origin, planted):
     b = p.chromium.launch()
 
@@ -1278,6 +1365,7 @@ def run(p, origin, planted):
 
     old_template(b, origin)
     live_findings(b, origin, planted)
+    issues_kev(b, origin)
     unusual_analyst(b, origin, planted)
     analysis_window_analyst(b, origin, planted)
 
@@ -1377,10 +1465,10 @@ def run(p, origin, planted):
     lines = [x for x in body.splitlines() if x]          # text mode reads the file's \r\n as \n
     ok("...its CSV: the same rows (a header, then one per pattern per network), logged through the route",
        dl.value.suggested_filename == "looking-glass-cross-organisation-patterns.csv"
-       and lines[0] == "\"Pattern code\",\"Issues\",\"Organisation\",\"Hosts in this organisation\",\"Days seen\""
+       and lines[0] == "\"Pattern code\",\"Seen together\",\"Issues\",\"Organisation\",\"Hosts in this organisation\",\"Days seen\""
        and len(lines) == 1 + sum(len([o for o in x["organisations_affected"] if not o.get("other")]) for x in api["result"]["cross_rows"])
        and len([x for x in lines[1:] if x.startswith(f'"{xp[0]["xo_code"]}",')]) == len(nets)
-       and all(len(next(csv.reader([x]))) == 5 for x in lines[1:]) and "Match" not in body
+       and all(len(next(csv.reader([x]))) == 6 for x in lines[1:]) and "Match" not in body
        and any(u.startswith("/api/intel/patterns?download=1") for u in pg.full_urls), (dl.value.suggested_filename, lines[:3]))
     pg.click('[data-pat="asks"]')
     ok("asks tab: the always-important entries listed", "Always important" in pg.text_content("#patAsks"))
@@ -1439,7 +1527,9 @@ def run(p, origin, planted):
                       " c = document.getElementById('cardPat').getBoundingClientRect();"
                       " return {cardTop: Math.round(c.top), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, y: Math.round(scrollY)}; }")
     ok("analyst, #cross on a long page: the card brought into view after it is drawn, its table on screen",
-       box["y"] > 0 and box["cardTop"] >= -2 and 0 <= box["top"] and box["bottom"] <= box["vh"], box)
+       # op1217 (the Architect): what it protects is that the person sees the table: its TOP on screen and the card's top
+       # at the screen top (2px); the bottom no longer matters (the filter chips can make the table taller than the room)
+       box["y"] > 0 and -2 <= box["cardTop"] <= 2 and 0 <= box["top"] < box["vh"], box)
     common(pg, errs, asked, "analyst #cross, long page")
     ctx.close()
     ctx, pg, errs, asked = open_role(b, origin, "researcher", hash_="#cross")

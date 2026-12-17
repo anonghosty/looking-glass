@@ -11,11 +11,30 @@ issue_of(tag) -> the issue's readable name, or "" for a tag that only names a pr
 """
 import re
 
-# the tags the services platform already counts as issues (services.normalise_service), with their readable names
+# The tags that are issues, with their readable names. Shadowserver's mapping (the user, 2026-12-17: "use shadowservers
+# mapping", the table approved): a tag is an issue when the report's own page on shadowserver.org/what-we-do/
+# network-reporting/<page>/ says it names a weakness, an open or no-login state, or a compromise; the report's protocol,
+# product or device word is a label. The page per tag is in the comment. Tags no page names keep their place from
+# before (exposed-admin-panel, cpanel-compromised, open-dir, vulnerable: issues; the rest: labels).
+# A change to this table is made in four places: here, tests/check_pattern_issues.py (its mapping block) and the
+# written-out copies in tests/mongo_derive.py and tests/verify_svc_stats.py (MARK and tag_issues), which check it apart.
 NAMED = {"exposed-admin-panel": "Exposed admin panel", "device-implant": "Device implant", "badcandy": "Badcandy",
          "cpanel-compromised": "Cpanel compromised", "open-dir": "Open dir", "vulnerable": "Vulnerable",
-         "expired-certificate": "Expired certificate", "ssl-poodle": "POODLE (SSLv3)", "poodle": "POODLE (SSLv3)", "freak": "FREAK"}
+         "expired-certificate": "Expired certificate", "ssl-poodle": "POODLE (SSLv3)", "poodle": "POODLE (SSLv3)", "freak": "FREAK",
+         "ssl-freak": "FREAK",                                                  # ssl-freak-report
+         "git-config-file": "Exposed Git config", "basic-auth": "Basic auth over HTTP",
+         "vulnerable-plex": "Vulnerable Plex",                                  # vulnerable-http-report
+         "badsecret": "Bad secret",                                             # badsecrets-report
+         "openresolver": "Open resolver", "bogusresolver": "Bogus resolver",    # dns-open-resolvers-report
+         "socks4-open": "Open SOCKS proxy", "socks5-open": "Open SOCKS proxy",  # accessible-socks4-5-proxy-report
+         "vnc-unauth": "VNC without login",                                     # accessible-vnc-report
+         "mqtt-anon": "Anonymous MQTT",                                         # open-mqtt-report
+         "isakmp-vulnerable": "Vulnerable ISAKMP", "vulnerable-isakmp": "Vulnerable ISAKMP",  # vulnerable-isakmp-report
+         "ddos-middlebox": "DDoS middlebox",                                    # vulnerable-ddos-middlebox-report
+         "sorry-ransomware": "Sorry ransomware", "freepbx-compromised": "FreePBX compromised",  # compromised-website-report
+         "honeypot-http-scan": "Honeypot HTTP scan"}                            # compromised-iot-report
 CVE_RX = re.compile(r"CVE-\d{4}-\d{4,7}", re.I)
+POSSIBLE_RX = re.compile(r"possible-(?:cve-)?(\d{4}-\d{4,7})")       # vulnerable-http / vulnerable-exchange-server: likely vulnerable
 # device types that are an issue in themselves (Device Identification report, field device_type). ai-attack-framework:
 # agentic AI attack frameworks (ARTEX, CyberStrike, PentestCode, VXControl …) Shadowserver fingerprints since
 # 2026-11-16, shared with severity high; the report's own default is info, so without this they would not stand out
@@ -42,6 +61,11 @@ def issue_of(tag):
         return "End of life"
     if t.startswith("eol-"):
         return f"End of life ({t[4:]})"
+    if t.startswith("eos-"):                                        # vulnerable-http-report: past the extended security updates
+        return f"End of security updates ({t[4:]})"
+    m = POSSIBLE_RX.fullmatch(t)
+    if m:
+        return f"Possible CVE-{m.group(1)}"
     return ""
 
 
@@ -51,7 +75,7 @@ def split(tags):
     issues, labels = [], []
     for t in tags or []:
         t = str(t).strip()
-        if not t or CVE_RX.search(t):
+        if not t or (CVE_RX.search(t) and not issue_of(t)):     # a CVE is kept apart; "possible-cve-…" is an issue
             continue
         i = issue_of(t)
         if i:

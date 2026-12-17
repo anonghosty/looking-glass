@@ -36,6 +36,8 @@ import json
 import os
 import re
 
+import issue_tags
+
 CVE_RX = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 # the Architect's words, 2026-12-09 (point 2): the cause is likely, not proven
 SHARED_WORDS = ("Abnormal issue count: often many users behind it. The infections listed may belong to different devices "
@@ -99,7 +101,7 @@ class Day:
         a = self.addr.get(ip)
         if a is None:
             a = self.addr[ip] = {"asn": None, "hours": set(), "events": 0, "ports": set(), "ported": 0, "items": set(),
-                                 "names": set(), "name_n": {}, "port_n": {}}
+                                 "names": set(), "name_n": {}, "port_n": {}, "issues": set()}
         if asn not in (None, "") and a["asn"] is None:
             a["asn"] = str(asn)
         a["events"] += 1
@@ -120,8 +122,12 @@ class Day:
                 a["name_n"][inf] = a["name_n"].get(inf, 0) + 1
         else:
             a["items"].add("rep:" + str(report))
-        for cve in CVE_RX.findall(str(rec.get("tag") or "")):
+        tag = str(rec.get("tag") or "")
+        for cve in CVE_RX.findall(tag):
             a["items"].add("cve:" + cve.upper())
+        # op1217 (the user: "split it properly", "Keep the codes"): the record's issues by the platform's one rule
+        # (issue_tags, the Services page's), kept beside the items, never in them: codes, keys and floors unchanged
+        a["issues"].update(issue_tags.split(tag.replace(",", ";").split(";"))[0])
 
     def signs(self, cfg):
         """{ip: sign} for the addresses with the shared signs today (hours AND ports); names counted as an extra."""
@@ -249,6 +255,7 @@ def analyse(day, signs_history=(), cfg=None):
                # lgolink3c (the user: "ten it should start from 5 infections and if it has cve and services issues cves
                # it should be stated"): the address's FULL set, infections, services issues and CVEs (Day.add's items)
                "items": sorted(a["items"]),
+               "issues": sorted(a["issues"]),                      # op1217: its issues (issue_tags), apart from items
                "from_week": ip not in signs}
         return row
 
@@ -264,7 +271,9 @@ def analyse(day, signs_history=(), cfg=None):
             "item_n": dict(sorted(item_n.items())), "n_hosts": multi + single,
             # each pattern host's own set, for the drill-down's ticks (analysts' day file only)
             "items_of": {ip: sorted(hosts[ip][1]) for p in patterns for ip in p["hosts"]},
-            "asn_of": {ip: hosts[ip][0] or "unknown" for p in patterns for ip in p["hosts"]}}
+            "asn_of": {ip: hosts[ip][0] or "unknown" for p in patterns for ip in p["hosts"]},
+            # op1217: each pattern host's issues (issue_tags), beside items_of and only where items_of goes
+            "issues_of": {ip: sorted(day.addr[ip]["issues"]) for p in patterns for ip in p["hosts"] if day.addr[ip]["issues"]}}
 
 
 def _days_between(a, b):
@@ -657,12 +666,13 @@ def floored_nets(nets, floor):
 # ---------------------------------------------------------------- the tabs' rows (orgx; the user's confirmed spec,
 # 2026-12-09: Organisational = single-organisation patterns only; Cross-organisation = the same exact set across 2+
 # organisations with ONE match count; Organisations affected on every tab; grouped by Infections, Issues, CVEs)
-KINDS = (("inf", "infections"), ("rep", "issues"), ("cve", "cves"))
+# op1217: "rep:" is a services report (shown as "Services and reports"), not an issue; issues are their own list
+KINDS = (("inf", "infections"), ("rep", "services"), ("cve", "cves"))
 
 
 def kinds(keys):
-    """Items grouped by universal kind (spec 4), never by report name: {"infections": [names], "issues": [issue
-    names, the services-side report's name without "In report"], "cves": [ids]}, each sorted."""
+    """Items grouped by universal kind (spec 4), never by report name: {"infections": [names], "services": [the
+    services-side report's name without "In report"], "cves": [ids]}, each sorted."""
     pref = dict(KINDS)
     out = {k: [] for _, k in KINDS}
     for key in sorted(keys):
@@ -670,6 +680,18 @@ def kinds(keys):
         if kind in pref:
             out[pref[kind]].append(name)
     return out
+
+
+def issue_counts(ips, issues_of, floor=None):
+    """op1217: the issues on the hosts ips (issues_of: the day's {ip: [issue names]}), [{"name", "hosts"}], most hosts
+    first. With floor (a researcher's Organisational row): each count as floored() says it. No address is returned.
+    An older day file without issues_of: []."""
+    n = {}
+    for ip in ips:
+        for name in (issues_of or {}).get(ip) or ():
+            n[name] = n.get(name, 0) + 1
+    rows = sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"name": k, "hosts": c if floor is None else floored(c, floor)} for k, c in rows]
 
 
 def affected(nets, floor=None):
@@ -793,6 +815,9 @@ def org_rows(result, cfg=None, floor_view=False):
                 continue
             out.append({"pattern": p["id"], "code": code, "organisation": a, "hosts": c, "item_keys": keys,
                         "items": [item_label(i) for i in keys], "kinds": kinds(keys),
+                        # op1217: the issues on this row's own hosts (its count's base), floored for a researcher
+                        "issues": issue_counts(exact_hosts(result, p, [a], keys), result.get("issues_of"),
+                                               floor if floor_view else None),
                         "organisations_affected": affected({a: c}, floor if floor_view else None)})
     return out
 
@@ -820,6 +845,8 @@ def cross_rows(result, cfg=None):
                     # organisations at the floor) keeps the code it had then, so notes made before still find it
                     "xo_code": cross_code(keys, xo_orgs(orgs, floor)),
                     "items": [item_label(i) for i in keys], "kinds": kinds(keys),
+                    # op1217: the issues on the matched hosts, exact (this tab's rule)
+                    "issues": issue_counts(exact_hosts(result, p, list(orgs)), result.get("issues_of")),
                     "match": n, "organisations_affected": aff})
     out.sort(key=lambda r: (-r["match"], r["code"]))
     return out
@@ -876,7 +903,7 @@ def shared_combinations(result):
     named with its exact count ("unknown" is not an organisation: never listed); no "other combinations". Never an
     address. lgolink3c: a row is the address's FULL set (abnormal_keys: the infections, the qualifier, plus the services
     issues and CVEs on it), keyed by it (combination_key). The key and item_keys open it."""
-    combos = {}
+    combos, iss = {}, {}
     for s in result.get("shared") or []:
         keys = abnormal_keys(s)
         if not any(k.startswith("inf:") for k in keys):
@@ -884,11 +911,15 @@ def shared_combinations(result):
         k = str(s.get("asn") or "unknown")
         nets = combos.setdefault(keys, {})
         nets[k] = nets.get(k, 0) + 1
+        # op1217: the addresses carrying each issue, exact (this tab's rule); never the address itself
+        for name in s.get("issues") or ():
+            iss.setdefault(keys, {})[name] = iss.get(keys, {}).get(name, 0) + 1
     rows = []
     for keys, nets in combos.items():
+        found = sorted((iss.get(keys) or {}).items(), key=lambda kv: (-kv[1], kv[0]))
         keys = list(keys)
         rows.append({"key": combination_key(keys), "names": [k[4:] for k in keys if k.startswith("inf:")],
-                     "item_keys": keys, "kinds": kinds(keys),
+                     "item_keys": keys, "kinds": kinds(keys), "issues": [{"name": n, "hosts": c} for n, c in found],
                      "hosts": sum(nets.values()), "organisations_affected": affected(nets, None)})
     rows.sort(key=lambda r: (-r["hosts"], r["key"]))
     return {"rows": rows, "other_combinations": 0}

@@ -179,7 +179,7 @@
       }
       extra.push(card("Encryption at rest", ul, el("p", "muted tm-note",
         "MongoDB Community does not encrypt its files: an encrypted volume does (LUKS on Linux, BitLocker for Windows with WSL). "
-        + "Backups are also encrypted to your own key by manage/backup.sh. How: docs/SECURITY.md, Encryption at rest.")));
+        + "Backups are also encrypted to your own key by manage/backup.sh. How: docs/OPERATIONS.md, Encryption at rest.")));
     }
     const hl = d.heavy_limits;
     if (hl) extra.push(el("p", "muted tm-note", `Heavy views per person: at most ${hl.per_user || "any number"} at once and ${hl.per_minute || "any number"} a minute`

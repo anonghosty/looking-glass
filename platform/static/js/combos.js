@@ -121,7 +121,7 @@
     h.append(el("code", "cb-code", d.code), el("span", "cb-kind p", d.kind_label),
       el("span", "cb-sec", "Both platforms · " + (kp ? "known pattern" : d.pattern_kind === "A" ? "abnormal issue count" : d.pattern_kind === "LG-XO" ? "cross-organisation" : "organisational")));
     box.append(h, el("div", "cb-name", d.text));
-    for (const [g, names] of [["Infections", d.groups?.infections], ["Services issues", d.groups?.issues], ["CVEs", d.groups?.cves]]) {
+    for (const [g, names] of [["Infections", d.groups?.infections], ["Services and reports", d.groups?.issues], ["CVEs", d.groups?.cves]]) {
       if (!names?.length) continue;
       const p = el("div", "cb-part"); p.append(el("span", "cb-rep", g), chips(names)); box.append(p);
     }

@@ -57,6 +57,7 @@ download state	database/report_api.py	Files.__init__	sqlite3.connect(str(path))
 attachments_backup/	database/report_api.py	_download	open(part, "wb")
 attachments_backup/	database/report_api.py	_download	os.replace(part, dest)
 attachments_backup/	database/report_api.py	pull	attach_dir.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
+not a writer (a > in a message, or a read)	database/report_api.py	types_by_file	sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) [names: .mail_state.sqlite]
 quarantine/	database/report_names.py	quarantine	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} not loaded: {why(name)}.\n" "If it is a genuine report, rename the file to its Shadowserver report name and move it back into " "attachments_backup/.\n", encoding="utf-8") [names: .reason.txt, quarantine]
 quarantine/	database/report_names.py	quarantine	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine]
 quarantine/	database/report_names.py	quarantine	shutil.move(str(path), str(dst)) [names: .reason.txt, quarantine]

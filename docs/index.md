@@ -193,6 +193,8 @@ the same exact combination, repeating) to the few devices that matter, and send 
 The creator of Looking Glass is deeply grateful to the mentor **Kwadwo Osafo-Maafo** for years of help with critical
 thinking, careful deliberation and which aspects of cyber threat intelligence to take seriously.
 
+People whose reports led to a fix are thanked on [Reported and fixed](THANKS.md).
+
 <p class="lg-fine">Every screenshot uses dummy data: documentation IP ranges (RFC 5737 / RFC 2544 / RFC 3849), private AS
 numbers and fictional network names. Looking Glass is free software under the
 <a href="https://github.com/anonghosty/looking-glass/blob/main/LICENSE">GNU AGPL-3.0</a>.</p>

@@ -1786,7 +1786,7 @@ Leave empty if the certificate file already holds them:" "" v_ca_file; TLS_CHAIN
       done
     fi
     ask_input ALLOWED_HOSTS "Host names" "Extra names people will type to reach it (comma separated), for example
-lookingglass.example.org. This computer's own names and addresses always work.
+lookingglass.example.org. This computer's addresses, name and /etc/hosts name always work.
 Leave empty if none." "" ""; ALLOWED_HOSTS="$REPLY"
     if [ -n "$TLS_DOMAIN" ] && [[ ",$ALLOWED_HOSTS," != *",$TLS_DOMAIN,"* ]]; then ALLOWED_HOSTS="$TLS_DOMAIN${ALLOWED_HOSTS:+,$ALLOWED_HOSTS}"; fi
   fi
@@ -2330,7 +2330,7 @@ Encryption at rest: inside WSL, turn on BitLocker for the Windows drive that hol
          security, Device encryption or BitLocker): the database and the reports are not encrypted otherwise." ;;
     *) OUT+="
 Encryption at rest: ${AT_REST:-not checked}. MongoDB does not encrypt its files: put this server's disk on an encrypted
-         volume (LUKS), see platform/docs/SECURITY.md, Encryption at rest. Backups: put your public key in
+         volume (LUKS), see docs/OPERATIONS.md, Encryption at rest. Backups: put your public key in
          platform/backup_public_key (beside platform/.env) so platform/manage/backup.sh can encrypt them." ;;
   esac
 fi

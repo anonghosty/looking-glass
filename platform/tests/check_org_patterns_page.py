@@ -166,7 +166,7 @@ ok("the cross tab is the Organisational table (no second table), every network a
 ok("no \"In report \" before issue names in the tables; the CSV keeps itemText (unchanged)",
    "kindChips(r)" in fn("issuesCell") and "repTitles[x] || x" in fn("kindChips") and "In report" not in fn("kindChips")
    and "map(shortLabel)" in fn("askRow")
-   and "r.keys.map(itemText).join(\"; \")" in fn("listCsv"))
+   and "r.keys.map(csvItem).join(\"; \")" in fn("listCsv") and "const csvItem = (k) => (isKev(k) ? `${itemText(k)} (KEV)` : itemText(k));" in code)
 ok("indicators still counting: \"counting…\", asked again from 5 s, backing off (at most 10 tries), not a stuck 0",
    'asks.indicators_ready === false' in fn("drawKinds") and '"counting…"' in fn("drawKinds") and "refetchAsks();" in fn("drawKinds")
    # lgolink3d (the lead on live: polled about every 6 s, redrawn every time): backing off, at most 10 tries, an
@@ -180,7 +180,7 @@ ok("NEGATIVE: a refetch that redraws the whole card (live's render(false)) is ca
 # name, matching every key behind it (the IPv6 twins: scan6_http, device_id6, ...); NEGATIVE: one chip per key
 chip = fn("drawFilter")
 ok("the filter chips: one per kind and readable name (chipOf), a chip matches any of its keys (chipKeys), ticks kept per chip",
-   "const chipOf = (k) => `${kindRank(k)}|${shortItem(k)}`;" in code and "r.keys.some((k) => (chipKeys.get(c)" in code
+   "const chipOf = (k) => `${kindRank(k)}|${shortItem(k)}`;" in code and "fkeysOf(r).some((k) => (chipKeys.get(c)" in code
    and "xs.findIndex((y) => chipOf(y) === chipOf(k)) === i" in chip and "filt.add(c)" in chip)
 # lgolink3d (the lead on live: one slow item held the window on "Gathering…" over a minute): each item drawn as it
 # arrives, a slow one said so on its own line; NEGATIVE: live's Promise.all over the items is caught

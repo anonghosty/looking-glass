@@ -27,8 +27,9 @@ import time  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-FORMAT = "3"                          # 2 (P2): day results carry item_n and n_hosts for the asks; 3 (lgolink3c): each
-#                                       abnormal-count row carries its full set ("items"), so every kept day is counted again
+FORMAT = "4"                          # 2 (P2): day results carry item_n and n_hosts for the asks; 3 (lgolink3c): each
+#                                       abnormal-count row carries its full set ("items"), so every kept day is counted again;
+#                                       4 (op1217): issues_of and each abnormal row's "issues" (issue_tags), codes unchanged
 # one report day read from the stored records: moved unchanged to hostpat_read.py (lgsearch, 2026-12-10), the one
 # function the worker and the combination search of a pattern code share; the names stay here for every caller
 from hostpat_read import FIELDS, read_day  # noqa: E402,F401

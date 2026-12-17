@@ -95,6 +95,57 @@ def special_name(filename: str, first: str, tails=()) -> str:
     return canonical(head) if head != "special" else "special"
 
 
+# A report file name the pipeline's pattern (SERVICE_RE) does not take (the user, 2026-12-17: "the api pulls the reports
+# but doesnt load them"). Shadowserver's own example, 2022-08-31-scan_stun_example_com-asn.csv (api_utils), joins the
+# report type and the list name with "_", and a list name may begin with a digit: such a file was downloaded and then
+# only counted as not matched. Two fallbacks, in this order:
+#   1. the report type the API listed for that exact file (report_api.types_by_file: exact, no guessing);
+#   2. a report type already known (a folder of sorting_backup/, or a type the API listed) at the start of the name,
+#      then "-" (never "_"), the list name and a last part: a list name that begins with a digit, or any last word
+#      (-ip, -rhost, -cidr; the user, 2026-12-17: "known types only"). Only for a type already known: a dated CSV of
+#      a type known nowhere (2026-12-17-monthly-summary-final.csv) stays not matched; a domain (TLD) report too (both
+#      callers check TLD_NAME first). Never a word after -geo, -asn, -netblock or -domain ("Yes, refuse copies"):
+#      ...-ghana-geo-copy.csv is a renamed copy, and the unique index (filename, ...) would store its rows twice.
+#      Only "-": a report type never holds one, so no type known or not yet known can go on past it (an "_" could be
+#      a new type's own: scan_ssl_new against a known scan_ssl). More than one match: none taken.
+# An "_"-joined name is taken only by step 1 (the API's own type); by e-mail it stays not matched, as before.
+# Every use of a fallback is logged with the type it gave. None at all when REPORT_SUFFIX is set: a CSIRT's own suffix
+# narrows what loads, and a fallback would load the files it keeps out. Never a "special" type by step 2: a Special
+# Report keeps its special_<name> naming (special_name).
+_FALLBACK_TAIL = re.compile(r"-.+-(?i:(?<!-geo-)(?<!-asn-)(?<!-netblock-)(?<!-domain-)[a-z][a-z0-9_]*?)"
+                            r"(?:_as\d+)?(?:_\d+)?\.(?i:csv)$")
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+
+
+def known_types(sorting_dir, api_types=None) -> set:
+    """The report types already known here: the folders of sorting_backup/ and the types the API listed."""
+    import os
+    out = {t for t in (api_types or {}).values() if valid(t)}
+    try:
+        out |= {d.name for d in os.scandir(sorting_dir) if d.is_dir() and valid(d.name)}
+    except OSError:
+        pass
+    return out
+
+
+def fallback_name(filename: str, api_types=None, known=(), env=None):
+    """(report name, "api" or "known") for a report file name SERVICE_RE did not take, or None. env: default os.environ."""
+    import os
+    if ((os.environ if env is None else env).get("REPORT_SUFFIX") or "").strip():
+        return None
+    if not filename or filename.startswith(".") or not filename.lower().endswith(".csv"):
+        return None
+    t = (api_types or {}).get(filename)
+    if t and valid(t):
+        return t, "api"
+    m = _DAY.match(filename)
+    if not m:
+        return None
+    hits = [k for k in {k for k in known if k and valid(k) and not k.startswith("special")}
+            if filename.startswith(k, m.end()) and _FALLBACK_TAIL.match(filename, m.end() + len(k))]
+    return (hits[0], "known") if len(hits) == 1 else None
+
+
 def valid(name: str) -> bool:
     return bool(VALID.match(name or "")) and not (name or "").startswith(RESERVED)
 

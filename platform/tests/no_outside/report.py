@@ -26,10 +26,7 @@ BY_DESIGN = {
 
 # known, allowed and listed, never failing (2026-12-16): one named exception each, written down by sitecustomize.py
 # under its own kind; the guard allows only the caller named here
-KNOWN = {
-    "known-own-reverse": "the reverse look-up of this computer's own name by security._own_names (security.py, "
-                         "socket.getfqdn(); in v2026.12.11 already, on the tracking list)",
-}
+KNOWN = {}             # 2026-12-17: none (security._own_names's reverse look-up was removed)
 
 
 def host_of(dest):

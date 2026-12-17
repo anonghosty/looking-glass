@@ -36,6 +36,7 @@
 #   deploy/caddy_front.sh update                    Caddy's newest version (key checked; ours kept; checked through it)
 #   deploy/caddy_front.sh status                    where it points, installed / newest version, automatic updates
 #   deploy/caddy_front.sh remove                    Looking Glass's Caddyfile and certificate copy (the package stays)
+#   deploy/caddy_front.sh table-owner --public-port P < LISTING   whose is a saved `nft list table inet lg_caddy` (no root)
 set -Eeuo pipefail
 _pc="$(dirname "$(readlink -f "$0")")/pycache.sh"   # no compiled Python beside the code (deploy/pycache.sh)
 # shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
@@ -146,6 +147,30 @@ table inet lg_caddy {
 	}
 }
 EOF
+}
+
+# Whose is table inet lg_caddy (2026-12-17)? Its name is fixed, so where installations share one network stack (WSL
+# distributions do) it may be another's: setup, adopt, sync, update and remove refuse, before any change, a table whose
+# rules name another public port or none. table_owner only reads (stdin: the listing); table_guard asks nftables.
+table_owner() {   # <this installation's public port>: 0 = no such table, or ours; 1 = another's (why on stdout)
+  local lst ports
+  lst="$(cat)"
+  # read from the variable, never through a pipe to an early-exit reader: a listing larger than the pipe buffer (the
+  # connection sets hold one element per client address) would end the pipe early and read as "no such table"
+  grep -qE '^[[:space:]]*table inet lg_caddy([[:space:]{]|$)' <<< "$lst" || return 0
+  ports="$(sed -n 's/.*tcp dport \([0-9]\{1,5\}\) ct state new add @conn[46] .*/\1/p' <<< "$lst" | sort -u | tr '\n' ' ')"
+  ports="${ports% }"
+  if [ -z "${1:-}" ]; then echo "the firewall table inet lg_caddy is here, but this installation's public port could not be read (its Caddyfile, $CONF); check the Caddyfile"; return 1; fi
+  if [ -z "$ports" ]; then echo "the firewall table inet lg_caddy here names no public port of Looking Glass's"; return 1; fi
+  if [ "$ports" != "$1" ]; then echo "the firewall table inet lg_caddy here is for port $ports, not $1: another installation sharing this network made it"; return 1; fi
+  return 0
+}
+table_guard() {
+  local lst why
+  command -v nft >/dev/null 2>&1 || return 0
+  lst="$(nft list table inet lg_caddy 2>/dev/null || true)"
+  why="$(printf '%s\n' "$lst" | table_owner "$pport")" && return 0
+  die "$why. Nothing changed. See it: sudo nft list table inet lg_caddy (installations sharing one network stack cannot each have Caddy in front)"
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -577,6 +602,7 @@ adopt() {
   [ "$internal" = 1 ] && [ -f "$project/data/tls/cert.pem" ] && { name="$(cert_name || true)"; }
   ( [ "$internal" = 1 ] && [ ! -f "$project/data/tls/cert.pem" ] && name="pending.certificate"; valid ) \
     || die "nothing was changed"
+  table_guard
   local site="the address people use now (port $pport)"
   [ "$internal" = 0 ] && site="https://$domain:$pport"
   cat <<EOF
@@ -666,7 +692,7 @@ case "$cmd" in
   hardening) hardening ;;
   firewall) valid; firewall ;;
   setup)
-    need_root; valid
+    need_root; valid; table_guard
     in_step do_setup
     [ "$STEP_RC" = 0 ] || die "Caddy could not be set up (the step above): its files are put back as they were" ;;
   adopt) adopt ;;
@@ -677,6 +703,7 @@ case "$cmd" in
     need_root
     head -1 "$CONF" 2>/dev/null | grep -qF "$MARK" || die "Caddy is not set up by Looking Glass here: nothing to update"
     command -v caddy >/dev/null || die "Caddy is not installed: run setup"
+    read_site; table_guard      # before the package changes: its upgrade may restart Caddy, which loads our table
     key_ok
     before="$(dpkg-query -W -f='${Version}' caddy)"
     DEBIAN_FRONTEND=noninteractive apt-get update -qq -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
@@ -703,7 +730,7 @@ case "$cmd" in
   sync)
     need_root
     head -1 "$CONF" 2>/dev/null | grep -qF "$MARK" || die "Caddy is not set up by Looking Glass here: nothing to copy"
-    read_site; valid
+    read_site; valid; table_guard
     sync_steps() {
       copy_certs
       if [ "$internal" = 1 ]; then
@@ -731,6 +758,7 @@ case "$cmd" in
   remove)
     need_root
     if head -1 "$CONF" 2>/dev/null | grep -qF "$MARK"; then
+      read_site; table_guard
       systemctl stop caddy 2>/dev/null || true; systemctl disable caddy >/dev/null 2>&1 || true
       nft delete table inet lg_caddy 2>/dev/null || true
       rm -f "$CONF"; rm -rf "$CERTS"; rm -f "$DROPIN" "$NFT_DROPIN"; rmdir "$(dirname "$DROPIN")" "$(dirname "$NFT_DROPIN")" 2>/dev/null || true
@@ -738,6 +766,8 @@ case "$cmd" in
       [ -f "$CONF.package-sample" ] && mv "$CONF.package-sample" "$CONF"
       echo "Looking Glass's Caddy configuration and certificate copy removed (the caddy package stays: sudo apt purge caddy)"
     else echo "no Caddy set up by Looking Glass here: nothing removed"; fi ;;
+  table-owner)
+    if why="$(table_owner "$pport")"; then echo "no table inet lg_caddy, or this installation's (port $pport)"; else echo "$why"; exit 1; fi ;;
   # the whole header, the commands included (it stopped mid-sentence before them, 2026-11-26)
   *) [ -n "$cmd" ] && echo "caddy_front: unknown command: $cmd" >&2
      sed -n '4,/^set -Eeuo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;

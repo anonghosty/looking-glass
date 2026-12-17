@@ -48,7 +48,10 @@
 .fd-sel, .fd-in { padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; min-width: 0; }
 .fd-msg { grid-column: 1 / -1; font-size: 12.5px; } .fd-msg:empty { display: none; } .fd-msg.bad { color: #ffb4b6; }
 @media (max-width: 640px) {
-  .fd-move, .fd-code { grid-template-columns: 1fr; } .fd-h { flex-direction: column; } .fd-hero h1 { font-size: 20px; }
+  .fd-move, .fd-code { grid-template-columns: minmax(0, 1fr); } .fd-h { flex-direction: column; } .fd-hero h1 { font-size: 20px; }
+  /* a card's own width holds: long pills and buttons wrap instead of running past its cut-off edge (2026-12-17) */
+  .fd-card { grid-template-columns: minmax(0, 1fr); } .fd-pill { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  .fd-code-acts > * { white-space: normal; max-width: 100%; }
 }
 .fd-code-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .fd-asked { display: inline-block; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; cursor: help;
@@ -68,6 +71,7 @@
 .fd-global { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-radius: 12px;
   border: 1px solid rgba(124, 156, 255, .3); background: rgba(124, 156, 255, .05); font-size: 13px; color: var(--text-2); }
 .fd-global span { flex: 1; min-width: 220px; } .fd-global .lg-btn { text-decoration: none; }
+@media (max-width: 640px) { .fd-global span { min-width: 0; flex-basis: 100%; } }   /* after the line above, so it wins: a sub-card on a phone is under 220 px */
 .fd-rv-state { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(245, 181, 74, .45); color: #f5d9a8; }
 .fd-rv-state.both, .fd-rv-state.researcher, .fd-rv-state.analyst { border-color: rgba(43, 176, 127, .45); color: #8ee0bd; }
 /* an analyst's across-report views (combo_review.py) */

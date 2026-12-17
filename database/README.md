@@ -81,8 +81,9 @@ YYYY-MM-DD-<service>[-<number>]-<country>-geo[_asNNNN].csv
 
 go to `sorting_backup/<service>/`, replacing an older copy (`<number>`: your CSIRT's id at Shadowserver;
 `<country>`: Shadowserver's spelling, such as `cote-d-ivoire`). The last part may be `-asn`,
-`-netblock` or `-domain` instead of `-geo`: reports without an IP address (Compromised Account, Ransomware Victim,
-Sandbox-DNS) usually come through a domain filter. Other names: set `REPORT_SUFFIX`. The rest of a zip goes to
+`-netblock` or `-domain` instead of `-geo`: reports without an IP address usually come through a domain filter. With
+the default suffix, a name this does not take loads under the type the API listed for that file, or under a known type
+followed by `-` and any last word (`-ip`, `-rhost`; not after `-geo` and the like; logged); other names: set `REPORT_SUFFIX`. The rest of a zip goes to
 `unzipped_backup/<zip name>/`; corrupt zips are deleted; report CSVs that arrived unzipped are sorted the same way.
 
 **Special reports** (`YYYY-MM-DD-special[-<name>]-...`, dated the day shared, times often 00:00) load into their own
@@ -474,9 +475,7 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
   secret in the `HMAC2` header) and downloads new files from `dl.shadowserver.org` over HTTPS into
   `attachments_backup/`. Shadowserver publishes no checksum, so each file is checked here (safe CSV name, not empty, a
   header line, at most `ZIP_MAX_UNPACKED_MB`), written to a `.part` file and recorded with size and SHA-256
-  (`.mail_state.sqlite`, table `api_files`), never downloaded twice. If the API cannot be used (no key, key refused,
-  unreachable), that run reads the mailbox if one is set up; with `REPORT_SOURCE=email` and a saved key, a run that
-  cannot read the mailbox uses the API.
+  (`.mail_state.sqlite`, table `api_files`, with its report type), never downloaded twice. Fallback: `REPORT_SOURCE`.
 - **Settings from the platform** (`worker_settings.py`; platform side: [SECURITY.md](../docs/SECURITY.md#pipeline-settings-from-the-web-app-settings--workers)).
   Settings → Workers never writes this folder; it leaves a request in `data/pipeline_requests/`. Each run re-checks
   every request (only some settings, never a password, the mailbox or the server; one line each), applies valid ones

@@ -710,6 +710,23 @@ def install(app, ctx):
             rest = dict(out, asks=[x for x in out.get("asks") or [] if x.get("kind") != ha.KIND_INDICATOR])
             out = hostpat.researcher_masked(rest)
             out["asks"] = out["asks"] + ind_rows
+        # op1217 (the user: KEV CVEs "should show"; the Architect: a researcher's marks only from CVE ids in the
+        # researcher's own answer): each row this answer keeps names its KEV CVEs ("kev"), read from that row's own pair
+        # (a researcher's rows carry no items, so from the stored row of the same key), and "kev" lists them all
+        kev_ids, mark = ha.kev_ids(base), set()
+        stored = {r.get("key"): r for x in ("asks", "known", "important") for r in a.get(x) or [] if isinstance(r, dict)}
+
+        def kev_of_row(r):   # a copy with "kev", never the cached list's own row
+            if not isinstance(r, dict) or not r.get("key"):
+                return r
+            items = r.get("items") or (stored.get(r["key"]) or {}).get("items") or []
+            ks = sorted({str(i)[4:] for i in items if str(i).startswith("cve:") and str(i)[4:].upper() in kev_ids})
+            mark.update(ks)
+            return dict(r, kev=ks) if ks else r
+        for x in ("asks", "known", "important"):
+            if x in out:
+                out[x] = [kev_of_row(r) for r in out[x] or []]
+        out["kev"] = sorted(mark)
         out["indicators_ready"] = leads is not None
         out["kinds"] = {k: sum(1 for x in out.get("asks") or [] if (x.get("kind") == ha.KIND_INDICATOR) == (k == ha.KIND_INDICATOR))
                         for k in (ha.KIND_PATTERN, ha.KIND_INDICATOR)}

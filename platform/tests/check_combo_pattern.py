@@ -457,7 +457,7 @@ ok("the PDF is drawn (combo_pdf), not the plain fallback", z.read(next(x for x i
 devs, dname = csv_rows(z, "_devices.csv")
 recs, rname = csv_rows(z, "_records.csv")
 want = {"pattern_code": CODE_O, "pattern_kind": "Organisational pattern",
-        "pattern_set": "Infections: examplebot + Services issues: Accessible HTTP + CVEs: CVE-2023-1111"}
+        "pattern_set": "Infections: examplebot + Services and reports: Accessible HTTP + CVEs: CVE-2023-1111"}
 for nm, rows in ((dname, devs), (rname, recs)):
     head = list(rows[0].keys()) if rows else []
     ok(f"{nm.split('_')[-1]}: the last three columns are pattern_code, pattern_kind, pattern_set (the lead's 8)",

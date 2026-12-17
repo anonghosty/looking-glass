@@ -89,10 +89,10 @@ def kept_days():
 
 
 def parts_of(items):
-    """[(group, [names as people read them])]: Infections, Services issues, CVEs (hostpat_detect.kinds' groups)."""
+    """[(group, [names as people read them])]: Infections, Services and reports, CVEs (hostpat_detect.kinds' groups)."""
     k = hp.kinds(items)
     return [(g, v) for g, v in (("Infections", k["infections"]),
-                                ("Services issues", [title(x, "services") for x in k["issues"]]),
+                                ("Services and reports", [title(x, "services") for x in k["services"]]),
                                 ("CVEs", k["cves"])) if v]
 
 
