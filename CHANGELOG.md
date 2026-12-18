@@ -2,6 +2,10 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-18 (2)
+- **Updating:** run `deploy/update.sh` (git installations) or install the new release file.
+- New installations: the installer asks for your backup key's public line (`age1...`) and writes `platform/backup_public_key`, so the first backup and Settings → Update work at once. Existing installations: [OPERATIONS.md](docs/OPERATIONS.md#backups).
+
 ## 2026-12-18
 - **Updating:** run `deploy/update.sh` (git installations) or install the new release file.
 - Phones and tablets: the top bar's buttons wrap, so the account button and log-out stay in reach; the Settings tabs wrap; Findings cards keep their width.

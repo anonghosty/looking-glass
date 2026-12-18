@@ -615,6 +615,7 @@ run "Processing held-back reports (Settings -> Workers, static/js/pipeline-setti
 run "The installer's last step: read-only and integrity checks by name, never the test suite (answers and environment cannot add it)" $PY tests/check_installer_last_step.py
 run "The installer's memory check: 6 GB or more is fine, less is a warning (install.sh)" $PY tests/check_installer_memory.py
 run "The guided installer adds age, the backup encryption tool, as an optional package (install.sh)" $PY tests/check_installer_age.py
+run "The guided installer takes the backup key's public line and writes platform/backup_public_key, never over one already there (install.sh)" $PY tests/check_installer_backup_key.py
 run "The guided installer moves the audit signing key out of data/ (install.sh)" $PY tests/check_install_audit_key.py
 run "More spellings of an address, found by the one shared finder (ip_find.py) and so masked by every masker" $PY tests/check_ip_find_spellings.py
 run "Every 'python -I' launch in the shipped code gets its folder for compiled Python (-X pycache_prefix)" $PY tests/check_isolated_python.py
