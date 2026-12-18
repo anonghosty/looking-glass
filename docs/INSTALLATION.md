@@ -593,7 +593,12 @@ deploy/update_helper.sh status        # whether it is installed, and the last ru
 ```
 
 The helper runs as that user, never root, and changes only the Looking Glass folder. Without the backup key
-([OPERATIONS.md](OPERATIONS.md#backups)) the update stops before changing anything.
+the update stops before changing anything ("NOT BACKED UP: no public key").
+
+**Existing installation with no backup key yet**: make the key pair on your own computer,
+copy its public half into the platform folder as the service user, run `manage/backup.sh` once, then
+update ([OPERATIONS.md, Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step),
+"Existing installation").
 
 ### Updating by hand
 
