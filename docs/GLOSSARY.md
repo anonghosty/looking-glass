@@ -278,7 +278,7 @@ The same exact set of issues and infections matched in 2 or more organisations o
 The organisations (networks) a pattern or combination is seen in, each with its own count of hosts.
 
 **Abnormal issue count**  
-The full set seen on an address with an abnormal issue count: its infections, with the services issues and CVEs on it, as one row of the Abnormal issue counts tab, keyed LG-AB- and 10 characters (an older A- key still opens it). Its window takes each infection, issue and CVE of it as its own item.
+The full set seen on an address with an abnormal issue count: its infections, with its issues, CVEs and services reports, as one row of the Abnormal issue counts tab, keyed LG-AB- and 10 characters (an older A- key still opens it). Its window takes each infection, issue and CVE of it as its own item.
 
 **Organisational pattern (window item)**  
 The first item of the Intel gathered window opened from a pattern: the pattern's counts (issues by kind, networks, days seen) with its code (LG-O- or LG-XO-). Move to notes sends the whole pattern on as one finding.
@@ -523,7 +523,7 @@ One host and service seen in a single-host report, for example one open RDP serv
 A distinct IP address with at least one internet-reachable service or finding in the reports.
 
 **Issue**  
-A concrete problem found on a host: a known vulnerability (CVE), weak encryption (POODLE, FREAK), an expired certificate, an exposed admin panel, a device implant, an AI attack framework or a compromise. Hosts with issues are the ones to follow up first.
+A weakness on a host, as the report's Shadowserver page names it: a CVE, an end-of-life product, weak encryption, an expired certificate, a service open without login, an exposed admin panel, an implant or a compromise. Product and protocol tags are not issues.
 
 **AI attack framework**  
 An issue: Shadowserver fingerprinted an agentic AI attack framework on the host (ARTEX, CyberStrike, PentestCode, VXControl's tools and others), software in which AI agents carry out attacks largely on their own. It comes in the Device Identification report as device type ai-attack-framework, with severity high; the framework's name is the device's model. The host is not a victim but runs attack tooling: an authorised test, or someone using the network to attack others. If it is not expected, investigate it.

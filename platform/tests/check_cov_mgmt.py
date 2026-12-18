@@ -86,7 +86,7 @@ class Store:
 try:
     os.environ.update(EXEC_BASELINE_WORKERS="many", EXEC_BASELINE_QUEUE="lots", MGMT_PAST_RECORDS="5")
     with open(os.path.join(tmp, "mgmt_baseline.json"), "w") as fh:
-        json.dump({"version": 1, "days": {"comms|2026-11-01|x": {"at": 1}}}, fh)
+        json.dump({"version": 3, "days": {"comms|2026-11-01|x": {"at": 1}}}, fh)   # version 3: counted before the Shadowserver issue mapping
     store = Store()
     logged = []
     app = Flask(__name__)
@@ -112,7 +112,7 @@ try:
     print("What the run's settings and files give")
     ok("worker numbers in .env that are not numbers: the defaults (2 builders, 20 waiting)", ("mgmt-baseline", 2, 20) in made_jobs, made_jobs)
     bl = closed_over(list(I.values()) + list(app.view_functions.values()), "bl")
-    ok("a baseline file from an older version: not used (no summary read from it)", isinstance(bl, dict) and bl.get("mem") == {},
+    ok("a baseline file from the version before (3, issues counted before the Shadowserver mapping): not used (no summary read from it)", isinstance(bl, dict) and bl.get("mem") == {},
        None if bl is None else sorted(bl.get("mem") or {}))
 
     print("Who may use it")

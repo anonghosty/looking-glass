@@ -129,6 +129,9 @@ button { font: inherit; color: inherit; }
 }
 .hud-left, .hud-right { display: flex; align-items: center; gap: 12px; flex: none; }
 .hud-right { margin-left: auto; gap: 14px; }
+/* below 1440 px the bar wraps: its buttons wrap too, so none is pushed past the screen edge (on a phone the account
+   button and log-out were out of reach, 2026-12-17); hud-fit.js moves what sits under the bar down by its real height */
+@media (max-width: 1439px) { .hud-right { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; } }
 .brand-title { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 @media (max-width: 480px) { .brand-title, .brand-sub, .brand-sub span { white-space: normal; min-width: 0; } .brand-sub { flex-wrap: wrap; }
   .hud-left { flex: 1 1 auto; min-width: 0; } .hud-left .brand { min-width: 0; } }   /* a long page name wraps on a phone */

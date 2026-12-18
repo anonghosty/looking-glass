@@ -64,7 +64,8 @@ button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset
 .au-attrib { margin: 12px 0 0; font-size: 10.5px; line-height: 1.5; color: var(--muted); }
 .au-check code { white-space: nowrap; }
 .au-check-go { font-size: 12px; color: var(--accent); white-space: nowrap; align-self: center; }
-@media (max-width: 640px) { .au-check, button.au-check { grid-template-columns: 1fr; gap: 4px; } }
+@media (max-width: 640px) { .au-check, button.au-check { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .au-check code { white-space: normal; overflow-wrap: anywhere; } }   /* a long code wraps on a phone, not the page */
 .au-table td.adm-detail { max-width: 420px; }
 .au-priv td:nth-child(2) { color: #9fbaf5; }
 .au-flags { color: #f5b54a; }

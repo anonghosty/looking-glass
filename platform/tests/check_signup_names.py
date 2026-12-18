@@ -18,7 +18,7 @@ Before, /register answered 409 "That user name is taken" for an account's name (
 In-process, on throwaway accounts and a throwaway data folder (users, counters, sessions, setup code, sign-up links):
 no server, no database, nothing of the installation touched.
 Run: .venv/bin/python tests/check_signup_names.py"""
-import base64, json, os, re, shutil, sys, tempfile, time
+import base64, difflib, json, os, re, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
@@ -156,9 +156,16 @@ try:
         throttle.fail.clear()
         before = json.dumps(json.load(open(users.path)), sort_keys=True)
         r1, r2 = sign_up(nm, em)
-        ok(f"{label}: the same first reply as a free name (no 409, no 'taken')",
-           r1.status_code == 200 and shape(r1, nm, em) == shape(free1, "sgn-free-one", "free-one@example.org")
-           and "taken" not in r1.get_data(as_text=True) and "already exists" not in r1.get_data(as_text=True), r1.status_code)
+        same1 = r1.status_code == 200 and shape(r1, nm, em) == shape(free1, "sgn-free-one", "free-one@example.org") \
+            and "taken" not in r1.get_data(as_text=True) and "already exists" not in r1.get_data(as_text=True)
+        ok(f"{label}: the same first reply as a free name (no 409, no 'taken')", same1, r1.status_code)
+        if not same1:
+            # the evidence for a failure (seen once under load, 2026-12-16): shape()'s output only, so the typed names
+            # and e-mail addresses, the secret, the codes and the tokens are already blanked; at most 40 lines
+            a, b = shape(free1, "sgn-free-one", "free-one@example.org"), shape(r1, nm, em)
+            print(f"      status: free {a[0]}, this {b[0]}; 'taken' in reply: {'taken' in r1.get_data(as_text=True)}", flush=True)
+            for ln in list(difflib.unified_diff(a[1].splitlines(), b[1].splitlines(), "free", "this", lineterm="", n=0))[:40]:
+                print("      | " + ln[:300], flush=True)
         ok("…and the same last page, waiting for approval",
            shape(r2, nm, em) == shape(free2, "sgn-free-one", "free-one@example.org"), r2.status_code)
         users.mtime = None

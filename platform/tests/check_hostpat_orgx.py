@@ -137,7 +137,7 @@ Q_ORG = [{"asn": "64504", "hosts": 7}, {"asn": "64505", "hosts": 2}]
 QKEYS = ["inf:qbot", "rep:scan_smb"]
 # lgolink3c E1 (the user: "Counts use only hosts with exactly the matched set"): 64507's hosts carry R + emotet: no row
 ORG = [("64506", 8, RKEYS), ("64504", 7, ["inf:qbot", "rep:scan_smb"])]
-S_KINDS = {"infections": ["mirai"], "issues": ["scan_ssh", "scan_telnet"], "cves": ["CVE-2023-1389"]}
+S_KINDS = {"infections": ["mirai"], "services": ["scan_ssh", "scan_telnet"], "cves": ["CVE-2023-1389"]}
 
 tmp = tempfile.mkdtemp(prefix="hostpat-orgx-")
 try:
@@ -186,7 +186,7 @@ try:
                [{k: o.get(k) for k in o if k != "name"} for o in x.get("organisations_affected") or []] == want, x)
         if cross:
             x = next((r for r in cross if r.get("item_keys") == SKEYS), {})
-            ok(f"{who}: grouped as Infections, Issues, CVEs", x.get("kinds") == S_KINDS, x.get("kinds"))
+            ok(f"{who}: grouped as Infections, Services and reports, CVEs", x.get("kinds") == S_KINDS, x.get("kinds"))
     ok("analyst: Organisations affected carry the network's name",
        all(o.get("name") == f"AS{o.get('asn')} Net {o.get('asn')}" for r in (resA.get("org_rows") or [{}]) + (resA.get("cross_rows") or [])
            for o in r.get("organisations_affected") or [{}]))
@@ -205,7 +205,7 @@ try:
        isinstance(rows, list) and [r.get("hosts") for r in rows] == [8, 3] and comb.get("other_combinations") == 0, comb)
     if rows:
         r0 = rows[0]
-        ok("researcher: the row's infections and kinds", r0.get("names") == fams and r0.get("kinds") == {"infections": fams, "issues": [], "cves": []}, r0)
+        ok("researcher: the row's infections and kinds", r0.get("names") == fams and r0.get("kinds") == {"infections": fams, "services": [], "cves": []}, r0)
         ok("researcher: host count exact (8)", r0.get("hosts") == 8, r0)
         ok("researcher: Organisations affected 64501 6 and 64502 2, both named",
            r0.get("organisations_affected") == [{"asn": "64501", "hosts": 6}, {"asn": "64502", "hosts": 2}], r0)

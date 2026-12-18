@@ -952,7 +952,7 @@
   //         otherNets(j), perDay(j) -> {day: n}, csv(statusEl), analyst, acode(j) -> { target, day, total } or null, start }
   // No host is listed here, for any role. Make analyst code (analysts, Unusual activity): the network select and the
   // slot pattern-acode.js fills (event lg:pattern-hosts on o.acode(j).target), the server picking the hosts.
-  const GROUPS = ["Infections", "Issues", "CVEs"];          // the universal kinds, in the platforms' order
+  const GROUPS = ["Infections", "Issues", "CVEs", "Services and reports"];   // the universal kinds; op1217: a report is not an issue
   const STATE_META = { fewer: "fewer than 5 hosts", not_in_memory: "not in memory", report: "a report", error: "could not load" };
   function stateText(r) {
     if (r.state === "fewer") return `Fewer than 5 of the pattern's hosts carry ${r.report}, so nothing more is shown here.`;
@@ -1104,7 +1104,7 @@
       return;
     }
     const grid = el("div", "ig-grid");
-    // the issues by their universal kind (Infections, Issues, CVEs), each row opening its item in the rail
+    // the issues by their universal kind (Infections, Issues, CVEs, Services and reports), each row opening its item in the rail
     for (const grp of GROUPS) {
       const ks = p.keys.filter((k) => o.groupOf(k) === grp);
       if (ks.length) grid.append(countCard(grp, grp === "Infections" ? "net" : grp === "CVEs" ? "cve" : "tag", ks.map((k) => ({ label: (st.d.reports.find((r) => r.item === k) || {}).title || o.itemText(k),

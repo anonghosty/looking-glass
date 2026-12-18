@@ -99,7 +99,7 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 |---|---|---|
 | `ACCESS_MODE` | `local` | who reaches the sign-in page: `local` (this computer), `private` (plus `VIEWER_NETWORKS`), `public` (anyone) |
 | `VIEWER_NETWORKS` | empty | allowed in `private` mode, comma separated (`10.20.0.0/24, 192.168.1.40`). `internal` = every private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7), never the internet; `any` or `*` = public; never `0.0.0.0` (nobody gets in) |
-| `ALLOWED_HOSTS` | empty | extra host names people type (the computer's own always allowed); `*` = any |
+| `ALLOWED_HOSTS` | empty | extra host names people type; `*` = any. Always allowed: this computer's addresses, name and `/etc/hosts` name |
 | `MFA_REQUIRED` | `1` | authenticator code at every sign-in; `0` only in a closed lab |
 | `SIGNIN_CHECK` | (empty) | `passkey` or `code`; wins over Security → Sign-in check (whose default is `passkey` only for `public` with Caddy for a domain). `code` plus `deploy/reload.sh` is the way back when nobody can register a passkey |
 | `REGISTRATION` | `1` | **Create an account** on the sign-in page (approval needed). `0` = invited people only (Admin → Users → Add a person): recommended, the installer's default for new installations; kept on update. The first administrator always uses the setup code |
@@ -198,7 +198,7 @@ Set in the pipeline's `.env` (or Settings → Workers):
 |---|---|---|
 | `MAIL_AUTH` | `log` | the sender check: `log` records each report e-mail's DKIM result; `enforce` holds back reports that fail until an administrator releases them; `off` |
 | `MAIL_AUTH_DOMAIN` | `shadowserver.org` | the expected signer |
-| `MAIL_AUTH_DNS_SERVERS` | `1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4` | when this server's resolver does not answer, the signer's DKIM key (a DNS TXT record) is asked over DNS over HTTPS from these addresses in order, certificates checked, only the key's name sent; `none` = off. A key that does not exist is not asked again elsewhere |
+| `MAIL_AUTH_DNS_SERVERS` | `1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4` | if this server's resolver does not answer, the DKIM key's TXT record is asked over HTTPS from these in order, certificates checked, only the key's name sent; `none` = off. A missing key is not asked elsewhere |
 | `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged; the record stays, and a held-back report can no longer be released. A release confirmed on the server is never purged first. From Settings → Workers a shorter value needs `./confirm_request.sh <request id>` on the pipeline's account |
 | `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*); nothing is loaded twice |
 | `REPORT_SUFFIX` | built in | a regular expression for the part after the report name, for other file names; used exactly as written |

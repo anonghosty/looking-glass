@@ -2,6 +2,15 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-18
+- **Updating:** run `deploy/update.sh` (git installations) or install the new release file.
+- Phones and tablets: the top bar's buttons wrap, so the account button and log-out stay in reach; the Settings tabs wrap; Findings cards keep their width.
+- Organisational patterns and the Services page: issues follow the Shadowserver mapping, known exploited CVEs first and marked; red Issues chips. Figures and PDFs made before this release stay as made and are not comparable one to one.
+- Report names: a file the name pattern misses still loads when the API listed its type, or when it is a known report type under a new last word. Renamed copies of files already loaded are not taken. A fix for the reporter on [Reported and fixed](docs/THANKS.md) is in this release.
+- ALLOWED_HOSTS: this computer's own addresses, its name and its /etc/hosts name are always allowed; a name only DNS knows must be listed (see [CONFIGURATION](docs/CONFIGURATION.md)).
+- Internal installs with Caddy: `deploy/caddy_front.sh` stops if the firewall table it manages belongs to another port.
+- Security and reliability improvements.
+
 ## 2026-12-11 (2)
 - **Updating from v2026.12.11 or earlier:** run `deploy/update.sh` on the server (git installations), or install the new release file (release-file installations). Settings → Update works again from this release on.
 - Organisational patterns: update.

@@ -19,10 +19,8 @@ stub resolver (127.0.0.53) would be passed on to the outside. The system resolve
 Python sockets: it is reached only for the names the look-up rules above allow. A reverse look-up (gethostbyaddr) asks
 DNS for a PTR record, which could leave the computer, and no check needs it: it is allowed only for this computer's own
 addresses (loopback or unspecified) and for an own name (or *.localhost) that resolves ONLY to such addresses; never
-for the database's or the throwaway's, nor for an own name that resolves to a LAN address, with ONE known exception
-(2026-12-16): the reverse look-up of this computer's own name made by security._own_names (security.py, its
-socket.getfqdn(), in v2026.12.11 already; on the tracking list) is allowed and written down as "known-own-reverse",
-which tests/no_outside/report.py lists without failing; any other caller still fails. Not covered: programs
+for the database's or the throwaway's, nor for an own name that resolves to a LAN address (2026-12-17: security._own_names no longer makes one, so the known
+exception for it is gone). Not covered: programs
 that are not Python (curl, git), which the checks do not start."""
 import ipaddress
 import json
@@ -245,15 +243,6 @@ def _install():
             return False
         return bool(found) and all(_is_local_ip(a) is True for a in found)
 
-    def from_own_names():
-        """Is this look-up made by the platform's security._own_names (its socket.getfqdn())? Only that caller."""
-        f = sys._getframe(2)
-        while f is not None:
-            if f.f_code.co_name == "_own_names" and os.path.basename(f.f_code.co_filename) == "security.py":
-                return True
-            f = f.f_back
-        return False
-
     def gethostbyaddr(host):
         h = text(host)
         # an address: only loopback or unspecified (a reverse look-up of any other asks DNS); a name: only this
@@ -262,9 +251,6 @@ def _install():
         local = _is_local_ip(h)
         if local is True or (local is None and (h.lower() in _own_names() or h.lower().endswith(".localhost"))
                              and only_local(host)):
-            return real_ghba(host)
-        if local is None and h.lower() in _own_names() and from_own_names():
-            _note("known-own-reverse", h)             # security._own_names's getfqdn(): known, listed by report.py
             return real_ghba(host)
         if local is False or not _reserved(h):
             _note("dns", h)

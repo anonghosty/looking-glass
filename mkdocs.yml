@@ -101,6 +101,7 @@ nav:
   - Project:
       - Governance: GOVERNANCE.md
       - Roadmap: ROADMAP.md
+      - Reported and fixed: THANKS.md
 
 extra_javascript:
   - assets/javascripts/films.js

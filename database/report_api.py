@@ -146,6 +146,22 @@ class Files:
         self.db.close()
 
 
+def types_by_file(base_dir) -> dict:
+    """{file: report type} as the API listed them (api_files), read only, for the loader's fallback when a file's name
+    is not one its pattern takes (report_names.fallback_name). {} when nothing was downloaded from the API yet."""
+    p = Path(base_dir) / ".mail_state.sqlite"
+    if not p.exists():
+        return {}
+    try:
+        db = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)   # busy 5 s at most; then {} (next run again)
+        try:
+            return {str(f): str(t) for f, t in db.execute("SELECT file, type FROM api_files") if f and t}
+        finally:
+            db.close()
+    except sqlite3.Error:                           # no api_files table yet (the API was never used here)
+        return {}
+
+
 # A download may be redirected only over https to one of these hosts, at most MAX_REDIRECTS times; every other
 # redirect is refused (2026-11-30). Shadowserver's documents name dl.shadowserver.org as the download host and no other.
 REDIRECT_HOSTS = ("dl.shadowserver.org",)

@@ -249,9 +249,9 @@ def normalise_service(doc, src):
         issues.append("FREAK")
     if str(g("cert_expired", "")).upper() == "Y":
         issues.append("Expired certificate")
-    for t in tags:
-        if t in ("exposed-admin-panel", "device-implant", "badcandy", "cpanel-compromised", "open-dir", "vulnerable"):
-            issues.append(t.replace("-", " ").capitalize())
+    for name in issue_tags.split(tags)[0]:                          # Shadowserver's mapping, the patterns' own rule
+        if name not in issues:
+            issues.append(name)
     dt_issue = issue_tags.device_type_issue(g("device_type"))      # an AI attack framework (issue_tags.DEVICE_TYPES)
     if dt_issue and dt_issue not in issues:
         issues.append(dt_issue)

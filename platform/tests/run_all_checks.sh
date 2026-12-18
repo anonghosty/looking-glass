@@ -255,6 +255,7 @@ if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_fix_r2.py" ]; then run "pipeline: 
 else run "pipeline: unzip limits (zip bombs)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_names.py" ]; then run "pipeline: report names (quarantine)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_names.py"
 else run "pipeline: report names (quarantine)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_name_fallback.py" ]; then run "pipeline: report names the usual pattern misses (the type the API listed, a known type; made-up files)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_name_fallback.py"; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_no_ip_reports.py" ]; then run "pipeline: reports without an IP address" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_no_ip_reports.py"; fi
 if [ -n "$DBDIR" ] && [ -f "$DBDIR/mail_auth.py" ]; then run "pipeline: sender check (DKIM)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth.py"
 else run "pipeline: sender check (DKIM)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
@@ -452,6 +453,8 @@ run "One counting rule: the same host lands in the same sector, region and netwo
 run "AS numbers and addresses match the constituency in every spelling (AS064500, ::ffff:)" $PY tests/check_scope_normalise.py
 run "A report run's problems reach the bell and the Task monitor, each in words" $PY tests/check_pipeline_problems_shown.py
 run "Caddy setup, sync, update, status, remove and make_tls_cert run offline: files written, rolled back on failure" $PY tests/check_caddy_paths_run.py
+run "Caddy's firewall table made by another installation (another port): setup, adopt, sync, update and remove refuse, nothing changed" $PY tests/check_caddy_table_owner.py
+run "tools/looking-glass-release publish: nothing tagged or published unless every GitHub check on the commit is green; the Release made with its SBOM and .sha256" $PY tests/check_release_tool_gates.py
 run "Installer: its own port behind Caddy, its service name, no endless 'not a Looking Glass database' loop" $PY tests/check_installer_caddy_db.py
 run "Masking: an external account's services detail, a researcher's Intel gathered, pins cleared at sign-out" $PY tests/check_masked_detail_intel_signout.py
 run "Accounts: an invite used once through the real sign-up, its role kept; Approve keeps the picked role" $PY tests/check_invite_signup_approve.py
@@ -489,6 +492,7 @@ run "Browser: the bell opens, answers and closes without a class or height left 
 run "Browser: drop-downs and the header menu close with the bell's timing, never half-shown" $PY tests/check_menu_motion_browser.py
 run "Browser: the header does not shift sideways when a page grows or loses its scrollbar (scrollbar-gutter)" $PY tests/check_scrollbar_gutter_browser.py
 run "Browser: every load shows the loading screen from its first frame; a click arrival shows the logo still, one fade" $PY tests/check_arrive_cover_browser.py
+run "Browser: phones and tablets: the map bar's buttons (account, log-out), the Settings tabs, Findings cards and a long Audit code stay inside the screen" $PY tests/check_phone_fit_browser.py
 run "Browser: the map and the Executive keep the loading screen until their first content is in, 8 s at most; nothing else changes" $PY tests/check_arrive_holds.py
 run "Browser: the loading screens' logo keeps moving in a loop until it lifts (the map, the Executive, a loading line on Unusual activity), also while the page's script is busy" $PY tests/check_arrive_logo_loop.py
 run "Browser: one Escape closes one layer (bell, menu, drop-down, hover label)" $PY tests/check_escape_layers_browser.py
@@ -521,7 +525,8 @@ run "The guided installer's daily backup step and its progress file (install.sh;
 run "deploy/make_tls_cert.sh never as root: refused before anything, no chown" $PY tests/check_tls_cert_root.py
 run "deploy/update_run.py names the folder it could not make (.lg-adopt.git above platform/, never data/update)" $PY tests/check_adopt_folder_message.py
 run "deploy/reload.sh ends its health wait in bounded time (curl -m 5, LG_RELOAD_WAIT), never waits without limit" $PY tests/check_reload_health_bounded.py
-run "the outside-connection guard on a machine whose own name is a LAN address: only security._own_names's own reverse look-up is known; any other is refused" $PY tests/check_no_outside_own_reverse.py
+run "the outside-connection guard on a machine whose own name is a LAN address: security._own_names makes no reverse look-up; any reverse look-up is refused" $PY tests/check_no_outside_own_reverse.py
+run "ShellCheck -S warning on every shell script here, the version of GitHub's static-analysis lock (0.11.0; another or none: FAIL)" $PY tests/check_shellcheck.py
 run "data/ stays 700: the release builder packs it so, update_libraries.sh puts it back, the guide says so" $PY tests/check_data_folder_mode.py
 run "service_unit.py health: a unit that never ran is a note, a start its check refused an ERROR" $PY tests/check_unit_never_ran.py
 run "auditor role + Audit portal (evidence)" $PY tests/check_auditor_portal.py
@@ -728,11 +733,13 @@ run "Make analyst code from Abnormal issue count rows: every planted negative fa
 run "Looking Glass asks: the hosts carrying a listed pair, its analyst code, only keys the server listed (made-up days)" $PY tests/check_pair_hosts.py
 run "Looking Glass asks pair route: every planted negative fails the check (M1-M6)" $PY tests/check_pair_hosts.py --mutants
 run "Organisational patterns' tabs on the server: Organisational, Cross-organisation (one Match), Abnormal issue counts, per role (made-up day)" $PY tests/check_hostpat_orgx.py
+run "Issues on the organisational patterns apart from services reports: issue_tags, codes byte-equal with and without issues, each tab's count rule, KEV per answer, no address (made-up day)" $PY tests/check_pattern_issues.py
 run "An organisational pattern in the Intel gathered window, sent on as one finding with its LG-O / LG-XO code (made-up days)" $PY tests/check_hostpat_intel.py
 run "Across reports in the LG-XO and LG-AB windows: every counted combination and set of reports shown at 1 to 4 hosts, names and counts only; LG-O keeps the floor (made-up data)" $PY tests/check_across_floor.py
 run "Across reports lifted in all three places by value group (svc_patterns.ACROSS_*): a rare product shows at 1 device; a machine-name banner, a certificate hash, an SSH host key never; each constant flipped is caught; outside Across as live (made-up data)" $PY tests/check_across_lift.py
 run "The Abnormal combination code is LG-AB: no code made with a bare A-, an old A- key read only by canon_code (whole tree, files only)" $PY tests/check_ab_code_guard.py
 run "The timers' scripts never run a worker as root; their install ends with the timer running (offline)" $PY tests/check_install_timers.py
+run "data/ ends at 700 on a fresh install (deploy/install.sh) and on an update (deploy/update_libraries.sh), their own lines run in scratch folders" $PY tests/check_data_mode.py
 run "A timer whose run is going right now counts as started (no next elapse while it runs; offline)" $PY tests/check_timer_running_now.py
 run "Pattern advisory: the same hosts give the same advisory, the one sentence only by the rule (made-up days)" $PY tests/check_pattern_advisory.py
 # lgolink3d: an analyst's pattern in the analysis window; every section's analyst code holds exactly its hosts

@@ -132,14 +132,24 @@ def is_document(resp):
 
 
 def _own_names():
-    """This machine's host names and addresses (so http://<its-address>:5000 works without configuration)."""
+    """This machine's host names and addresses (so http://<its-address>:5000 works without configuration). No reverse
+    look-up (socket.getfqdn() asked DNS on a machine whose name is a LAN address): the full name comes from the names
+    /etc/hosts gives this host on the same line, a local file."""
     import socket
     names = set()
     try:
         hn = socket.gethostname()
-        names |= {hn.lower(), socket.getfqdn().lower()}
+        names.add(hn.lower())
         for info in socket.getaddrinfo(hn, None):
             names.add(info[4][0])
+    except OSError:
+        hn = ""
+    try:
+        with open("/etc/hosts", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                f = line.split("#", 1)[0].split()
+                if hn and len(f) > 1 and hn.lower() in (x.lower() for x in f[1:]):
+                    names |= {x.lower() for x in f[1:]}
     except OSError:
         pass
     try:

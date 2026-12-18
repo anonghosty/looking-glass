@@ -703,11 +703,12 @@ shows the whole pattern, ticks narrow it to hosts carrying all of them. Its tabs
 - **Looking Glass asks:** **Indicators** (Intel gathered's indicators seen today for two names, or in two reports of
   one name) and **Organisational patterns** (pairs of issues together on far more hosts than chance; see below);
   **Every kind** shows both. Ten are shown; **Show the other** lists the rest.
-- **Organisational patterns:** patterns of ONE organisation, one row per pattern and organisation: code, issues
-  grouped as **Infections**, **Issues** and **CVEs**, hosts, and **Organisations affected** ("Name (AS number)" and
-  count). An organisation gets a row from 5 of the pattern's hosts. A set on 5 or more hosts in each of 2 or more
-  organisations is on **Cross-organisation patterns** instead (with fewer hosts elsewhere, on both). Analysts also see
-  the days seen and **New today**, **Growing** or **Known**.
+- **Organisational patterns:** patterns of ONE organisation, one row per pattern and organisation: code,
+  **Infections**, **Issues** (hosts each), **CVEs** (**KEV**, **possible** marked), **Services and reports**, hosts and
+  **Organisations affected** ("Name (AS number)" and count); order: KEV, infections, issues, other CVEs, reports. A row
+  needs 5 hosts. A set on 5 or more hosts in each of 2 or more organisations is on **Cross-organisation patterns**
+  instead (with fewer hosts elsewhere, on both). Analysts also see the days seen and **New today**, **Growing** or
+  **Known**.
 - **Known patterns:** pairs of issues that travel together day after day. Opening one shows, per issue, the analysis
   on the pattern's hosts (combinations, values and their `LG-C` codes, **Move to notes**), **Across reports** and
   **Organisations**.
@@ -715,12 +716,12 @@ shows the whole pattern, ticks narrow it to hosts carrying all of them. Its tabs
   addresses, even 1, and **Organisations affected**. A row opens it in Intel gathered (its `LG-AB-` key, **Move to
   notes**); ticking values gives an `LG-C-` or `LG-X-` code. Analysts see each address with its network, names, hours,
   share of events from a different source port and days, labelled **Abnormal issue count**.
-- **Cross-organisation patterns:** the same exact set matched in 2 or more organisations: code, issues and
-  **Organisations affected** with their host counts, grouped (with an infection, then issues, then CVEs only), most
-  organisations first. The search box finds a code, whole or in part. In every pattern window **Across reports** lists
-  every combination and set of reports, even on 1 or 2 hosts (names and counts). **Drill down into** an organisation
-  (click it in the rail) opens its hosts; **‹ The whole pattern** goes back. Researchers see an organisation's part of
-  a Known pattern only from 5 hosts.
+- **Cross-organisation patterns:** the same exact set matched in 2 or more organisations: code, items and
+  **Organisations affected** with their host counts, ordered as on Organisational patterns, then by organisations.
+  Search finds a code, whole or in part. In every pattern window **Across reports** lists every combination and set of
+  reports, even on 1 or 2 hosts (names and counts). **Drill down into** an organisation (click it in the rail) opens
+  its hosts; **‹ The whole pattern** goes back. Researchers see an organisation's part of a Known pattern only from 5
+  hosts.
 
 **The pattern's hosts (analysts).** **Open the pattern** shows the latest day's hosts that carry exactly its set,
 grouped by network (**Every network** picks one); **Close the pattern** closes it. The **Abnormal issue count** and

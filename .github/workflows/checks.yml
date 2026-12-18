@@ -242,6 +242,7 @@ jobs:
           done
           # the module part only: the filter and who sees it need the platform (run_all_checks.sh on the server)
           echo "::group::check_beacon_stats"; LG_UNIT_ONLY=1 python tests/check_beacon_stats.py; echo "::endgroup::"
+          # check_no_outside_own_reverse: needs a user namespace; runs on the maintainer's machine (run_all_checks.sh), not here (the user, 2026-12-17)
           # the prod update's new and changed checks (1 Dec): exit 77 (needs MongoDB, root or a running service) is not a
           # failure here; those run on the server (platform/tests/run_all_checks.sh, LG_NO_SKIP=1). check_special_reports
           # and check_uninstall: their real-database part needs mongod, which this runner does not
@@ -263,7 +264,7 @@ jobs:
                    check_map_tooltip_text check_mask_text_types check_masker_reference_text \
                    check_mongo_ca_copy check_mongo_plaintext_env_only check_mongo_tls_mongod check_mongo_tls_rules \
                    check_nested_code check_never_mask check_no_default_db check_no_masking_stubs check_no_real_examples check_number_scope \
-                   check_pages_no_store_ready check_path_lists check_path_shape_linear check_peace_recipients check_person_key_damaged \
+                   check_pages_no_store_ready check_path_lists check_path_shape_linear check_pattern_issues check_peace_recipients check_person_key_damaged \
                    check_pipeline_secret_files check_pipeline_secret_free check_pipeline_shared_reads \
                    check_pipeline_writers check_place_confirmed check_portal_text_guard check_portal_welcome \
                    check_proxy_client_address check_quarterly_pdf_pages check_quarterly_status_race \
@@ -306,7 +307,7 @@ jobs:
           python -m unittest tests.test_mail_sources
           for t in test_dkim_strict test_download_redirects test_mongo_key_pin test_mongo_tls_pipeline \
                    test_purge_server_confirm test_reserved_names test_settings_written test_shared_files \
-                   test_web_settings test_report_names test_quarterly_purge test_throwaway_target; do
+                   test_web_settings test_report_names test_name_fallback test_quarterly_purge test_throwaway_target; do
             # test_report_names / test_quarterly_purge: their database part needs an explicit throwaway (none in this
             # job): exit 77 here; test_throwaway_target: the no-sudo, no-default rule (stand-ins, no database)
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"

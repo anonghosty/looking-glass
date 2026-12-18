@@ -154,10 +154,13 @@
   // count (cross_rows, hostpat_detect.cross_tally); both roles, one shape; Organisations affected on every row
   const affectedNets = (list) => (list || []).filter((x) => !x.other).map((x) => ({ asn: String(x.asn), n: x.hosts, server: x.name }));
   const affectedOther = (list) => ((list || []).find((x) => x.other) || {}).hosts || 0;
-  // the Cross-organisation group of a row: 0 an infection in its set, 1 issues (no infection), 2 CVEs only
+  // op1217 (the user: "cves that are kev should show and should come first so infections and issues the those cves that
+  // are not in kev that is a good sort"): a row's group on the Organisational and Cross-organisation tabs, 0 a KEV CVE in
+  // its set, 1 an infection, 2 an issue, 3 another CVE, 4 services reports only (the user: "yes", reports last); today's order inside each group
   function crossGroup(r) {
     const k = kindsOf(r);
-    return (k.infections || []).length ? 0 : (k.issues || []).length ? 1 : 2;
+    return (k.cves || []).some((c) => kevSet.has(c)) ? 0 : (k.infections || []).length ? 1 : (k.issues || []).length ? 2
+      : (k.cves || []).length ? 3 : 4;
   }
   // an older day file's Cross rows (no cross_rows): the same groups, a stable sort keeps their order inside each
   const byGroup = (list) => list.map((r, i) => [crossGroup(r), i, r]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
@@ -168,33 +171,57 @@
       // intellink (the user: "take out the match counts its not needed organiation affected is fine"): a Cross row shows
       // no Match; it sorts by its organisations affected, then their hosts together (sort, orgs below)
       const nets = affectedNets(q.organisations_affected);
-      return { id: q.pattern, code: q.code, xo: q.xo_code || "", keys: (q.item_keys || []).map(String), kinds: q.kinds || null,
+      return { id: q.pattern, code: q.code, xo: q.xo_code || "", keys: (q.item_keys || []).map(String), kinds: q.kinds || null, iss: q.issues || [],
         total: cross ? q.match : q.hosts, sort: cross ? nets.reduce((s, x) => s + num(x.n), 0) : num(q.hosts), orgs: cross ? nets.length : 0, nets,
         other: affectedOther(q.organisations_affected), thin: false, cross, org: q.organisation || "",
         days: f ? f.days.length : null, trend: analyst ? trendOf(q.pattern) : null, rowKey: `${q.pattern}|${q.organisation || "x"}` };
-    }).map((r) => ({ ...r, rank: r.trend ? ({ new: 0, growing: 0, known: 1 })[r.trend] ?? 1 : 1, group: cross ? crossGroup(r) : 0 }))
-      // the user, 2026-12-10: "cross organisation should sort by infection,issues cve first": the Cross rows in groups
-      // (an infection in the set, then issues, then CVEs only), today's order inside each group
+    }).map((r) => ({ ...r, rank: r.trend ? ({ new: 0, growing: 0, known: 1 })[r.trend] ?? 1 : 1, group: crossGroup(r) }))
+      // the user, 2026-12-10: "cross organisation should sort by infection,issues cve first"; op1217: both tabs, a KEV
+      // CVE first (crossGroup), today's order inside each group
       .sort((a, b) => (a.group - b.group) || (a.rank - b.rank) || (b.orgs - a.orgs) || (b.sort - a.sort) || a.code.localeCompare(b.code));
   }
   // items by universal kind, coloured as the platforms colour them (cited, not invented): Infections as compromised
   // hosts (services.js:29 FAMC Compromised #e5484d = .dz-pill.bad, settings.css:169), Issues as exposed services
   // (services.js:29 FAMC "Exposed service" #5b8def = .dz-pill.info, settings.css:170), CVEs as the services KB colours a
   // high severity (kb-services.js:16 high -> warn, .dz-pill.warn settings.css:168)
-  const KIND_PILL = [["infections", "Infections", "bad", "inf"], ["issues", "Issues", "info", "rep"], ["cves", "CVEs", "warn", "cve"]];
-  const pillOf = (k) => (KIND_PILL.find((x) => String(k).startsWith(`${x[3]}:`)) || KIND_PILL[1])[2];
+  // op1217 (the user: "split it properly", "Keep the codes"): four groups. Issues are the row's own list (the server's
+  // issue_tags names with their host counts, "iss:" here only for the chips and the filter, never sent back); "rep:" is
+  // a services report, shown as "Services and reports". A CVE in the KEV copy (the answer's "kev") is marked and red.
+  // ack1217 (the user, 2026-12-17: "red will be fine"): Issues in red, as Infections and a KEV CVE
+  const KIND_PILL = [["infections", "Infections", "bad", "inf"], ["issues", "Issues", "bad", "iss"], ["cves", "CVEs", "warn", "cve"],
+    ["services", "Services and reports", "info", "rep"]];
+  let kevSet = new Set();
+  const isKev = (k) => String(k).startsWith("cve:") && kevSet.has(String(k).slice(4));
+  const pillOf = (k) => (isKev(k) ? "bad" : (KIND_PILL.find((x) => String(k).startsWith(`${x[3]}:`)) || KIND_PILL[3])[2]);
+  const issOf = (r) => (Array.isArray(r.iss) ? r.iss : []).filter((x) => x && typeof x.name === "string");
+  const issText = (r) => issOf(r).map((x) => (x.hosts == null ? x.name : `${x.name}: ${count(x.hosts)}`)).join("; ");
+  const csvItem = (k) => (isKev(k) ? `${itemText(k)} (KEV)` : itemText(k));
+  // the keys a row is narrowed by: its items and its issues ("iss:" + name)
+  const fkeysOf = (r) => (r.keys || []).concat(issOf(r).map((x) => `iss:${x.name}`));
   function kindsOf(r) {
-    if (r.kinds) return r.kinds;
-    const out = { infections: [], issues: [], cves: [] };
-    for (const k of r.keys || []) { const g = KIND_PILL.find((x) => String(k).startsWith(`${x[3]}:`)); if (g) out[g[0]].push(String(k).slice(g[3].length + 1)); }
+    const out = { infections: [], issues: issOf(r).map((x) => x.name), cves: [], services: [] };
+    if (r.kinds) for (const g of ["infections", "cves", "services"]) out[g] = Array.isArray(r.kinds[g]) ? r.kinds[g] : [];
+    else for (const k of r.keys || []) { const g = KIND_PILL.find((x) => x[3] !== "iss" && String(k).startsWith(`${x[3]}:`)); if (g) out[g[0]].push(String(k).slice(g[3].length + 1)); }
     return out;
   }
   function kindChips(r) {
-    const w = el("span", "op-items op-kindrow"), ks = kindsOf(r);
+    const w = el("span", "op-items op-kindrow"), ks = kindsOf(r), n = new Map(issOf(r).map((x) => [x.name, x.hosts]));
     for (const [g, label, cls] of KIND_PILL) {
       const xs = ks[g] || []; if (!xs.length) continue;
       const grp = el("span", "op-kgrp"); grp.append(el("span", "op-klabel", label));
-      for (const x of xs) grp.append(el("span", `dz-pill ${cls} op-kchip`, g === "issues" ? (repTitles[x] || x) : x));
+      for (const x of xs) {
+        const kev = g === "cves" && kevSet.has(x);
+        // the user, 2026-12-17: "possible cve should be a tag on that cve also": Shadowserver's possible-cve-… tag
+        // (the flaw needs a non-default setting) is the row's issue "Possible CVE-…" and a tag on the CVE itself
+        const maybe = g === "cves" && n.has(`Possible ${x}`);
+        const text = g === "services" ? (repTitles[x] || x) : g === "issues" && n.get(x) != null ? `${x} · ${count(n.get(x))}`
+          : `${x}${kev ? " · KEV" : ""}${maybe ? " · possible" : ""}`;
+        const c = el("span", `dz-pill ${kev ? "bad" : cls} op-kchip`, text);
+        if (kev) c.title = "In CISA's Known Exploited Vulnerabilities list";
+        if (maybe) c.title = `${kev ? "In CISA's Known Exploited Vulnerabilities list. " : ""}Shadowserver: possibly vulnerable (the flaw needs a setting that is not the default)`;
+        if (g === "issues" && n.get(x) != null) c.title = `${x}: on ${count(n.get(x))} of this row's hosts`;
+        grp.append(c);
+      }
       w.append(grp);
     }
     return w;
@@ -206,19 +233,19 @@
   // holds the chips (kind + readable name), chipKeys the keys each stands for
   const filt = new Set(), chipKeys = new Map();
   const chipOf = (k) => `${kindRank(k)}|${shortItem(k)}`;
-  const passes = (r) => [...filt].every((c) => r.keys.some((k) => (chipKeys.get(c) || new Set([c])).has(k)));
+  const passes = (r) => [...filt].every((c) => fkeysOf(r).some((k) => (chipKeys.get(c) || new Set([c])).has(k)));
   const kindRank = (k) => KIND_PILL.findIndex((x) => String(k).startsWith(`${x[3]}:`));
   function drawFilter() {
     const box = $("patFilter"); if (!box) return;
     // lgolink3d S7: the analysts' Abnormal issue counts tab narrows the same way, at once (its infection names)
     const abnTab = tab === "shared" && analyst;
     const src = abnTab ? abnRows() : tab === "cross" ? crossRows : rows;
-    const all = [...new Set(src.flatMap((r) => r.keys))].sort((a, b) => kindRank(a) - kindRank(b) || shortItem(a).localeCompare(shortItem(b)));
+    const all = [...new Set(src.flatMap((r) => fkeysOf(r)))].sort((a, b) => kindRank(a) - kindRank(b) || shortItem(a).localeCompare(shortItem(b)));
     chipKeys.clear();
     for (const k of all) { const c = chipOf(k); if (!chipKeys.has(c)) chipKeys.set(c, new Set()); chipKeys.get(c).add(k); }
     for (const c of [...filt]) if (!chipKeys.has(c)) filt.delete(c);
     box.hidden = !(tab === "patterns" || tab === "cross" || abnTab) || !all.length;
-    box.replaceChildren(el("span", "op-klabel", abnTab ? "Narrow to the rows with every ticked item:" : "Narrow to the rows with every ticked issue:"));
+    box.replaceChildren(el("span", "op-klabel", "Narrow to the rows with every ticked item:"));
     // lgolink3c (the user's 363.png): grouped under the universal kinds as the platforms show them (Infections, Issues,
     // CVEs: KIND_PILL, the kind chips' own order and colours), each by its readable name (Issues: the report's title from
     // the server's one name map, services_kb.title_of); lgolink3d: the analysts' Abnormal tab too
@@ -238,7 +265,7 @@
   // lgolink3d: the analysts' Abnormal issue count rows as items, for the chips, the filter and opening; lgolink3c: the
   // address's full set (s.items: infections, services issues, CVEs), else its infection names (an older day file)
   const abnRows = () => ((data && data.result && data.result.shared) || []).map((s, i) => ({ s, i,
-    keys: (s.items && s.items.length ? s.items.map(String) : Object.keys(s.names || {}).map((n) => `inf:${n}`)) }));
+    keys: (s.items && s.items.length ? s.items.map(String) : Object.keys(s.names || {}).map((n) => `inf:${n}`)), iss: (s.issues || []).map((n) => ({ name: String(n) })) }));
 
   // E4: the cut-off of infection names on one address (HOSTPAT_SHARED_NAMES), as the day was counted (its config)
   const sharedNames = (j) => Number(((j.analyst ? j.result : j.view) || {}).shared_names) || "the set number of";
@@ -265,6 +292,7 @@
     try { asks = await get(pv("/api/intel/patterns/asks")); } catch { asks = null; }
     asksSig = JSON.stringify(asks);
     data = j; analyst = !!j.analyst;
+    kevSet = new Set([...(Array.isArray(j.kev) ? j.kev : []), ...((asks && Array.isArray(asks.kev)) ? asks.kev : [])].map(String));   // op1217: the KEV CVEs of both answers
     // lgolink3c: the report titles from the server's one name map (services_kb.title_of), so the chips and the rail are
     // readable at once, whether or not the Definitions list (/api/kb/services) has answered or lists the report
     for (const [k, t] of Object.entries(j.titles || {})) if (t) repTitles[k] = t;
@@ -368,7 +396,7 @@
     if (!q) return true;
     // lgolink3d (the lead on live: "441D1A76" on the Cross tab found nothing): a Cross row is shown by its LG-XO code,
     // so that code is searched too; a part of either code matches (with or without its LG-XO- / LG-O- prefix)
-    return [r.code, r.xo || "", ...r.keys.map(itemText), ...r.nets.map((x) => netText(x.asn, x.server))].join(" ").toLowerCase().includes(q);
+    return [r.code, r.xo || "", ...fkeysOf(r).map(itemText), ...r.nets.map((x) => netText(x.asn, x.server))].join(" ").toLowerCase().includes(q);
   }
   const PANES = { asks: "patAsksWrap", patterns: "patListWrap", cross: "patListWrap", known: "patKnownWrap", shared: "patSharedWrap" };
   const ABN_WHY = "An abnormal issue count has no pattern to open: tick it and use Make analyst code above the table";
@@ -422,7 +450,7 @@
     const counted = tab !== "cross";
     $g("patCountH").textContent = "Hosts"; $g("patCountH").hidden = !counted;
     if (!list.length) {
-      const tr = el("tr", "dz-empty"), td = el("td", null, filt.size ? "No row carries every ticked issue." : q ? "Nothing matches the search."
+      const tr = el("tr", "dz-empty"), td = el("td", null, filt.size ? "No row carries every ticked item." : q ? "Nothing matches the search."
         : !st.ready ? "No pattern day yet." : tab === "cross" ? "No exact set in 2 or more organisations on this report day."
           : "No pattern of 5 or more hosts on this report day.");
       td.colSpan = (analyst ? 6 : 5) - (counted ? 0 : 1); tr.append(td); body.append(tr);
@@ -461,6 +489,8 @@
     const t = el("td", "op-pat");
     if (r && r.code) t.append(codeBtn(r)); else if (a.code) t.append(el("span", "op-code mono", a.code));
     t.append(a.items ? kindChips({ keys: a.items.map(String) }) : el("span", "op-items", name));
+    // op1217 (the user: KEV CVEs "should show"): a row without items (a researcher's) marks its KEV CVEs as its own
+    if (!a.items) for (const c of Array.isArray(a.kev) ? a.kev : []) { const p = el("span", "dz-pill bad op-kchip", `${c} · KEV`); p.title = "In CISA's Known Exploited Vulnerabilities list"; t.append(p); }
     if (a.important) t.append(el("span", "dz-pill bad", "Always important"));
     if (a.label && TREND[a.label === "persistent" ? "known" : a.label]) {
       const w = a.label === "persistent" ? ["Persistent", ""] : TREND[a.label];
@@ -499,6 +529,7 @@
       const sig = JSON.stringify(next);
       if (sig === asksSig) { if (next && next.indicators_ready === false) refetchAsks(); return; }
       asksSig = sig; asks = next;
+      for (const c of (next && Array.isArray(next.kev)) ? next.kev : []) kevSet.add(String(c));   // op1217
       redrawAsks();
     }, asksDelay(asksTries));
   }
@@ -554,7 +585,7 @@
       head.append(el("th", "dz-act"));
       const finds = (data.findings && data.findings.shared) || [];
       const shown = abnRows().filter((x) => passes(x));
-      for (const { s, i, keys } of shown) {
+      for (const { s, i, keys, iss } of shown) {
         const f = finds.find((x) => x.key === `S:${s.ip}`);
         const tr = el("tr");
         const r = s.combination && window.LGPatternTable && HOSTS_PAGE ? { id: s.combination, code: s.combination, keys, nets: [], abn: true } : null;
@@ -562,7 +593,7 @@
         const box = tc.querySelector("input"); box.classList.add("op-abn"); box.value = String(i);   // its place in the list, never the address
         tr.append(tc);
         const ip = el("td", "mono nw", s.ip); ip.append(" ", el("span", "dz-pill warn", "Abnormal issue count"));
-        const it = el("td", "op-pat"); it.append(kindChips({ keys }));
+        const it = el("td", "op-pat"); it.append(kindChips({ keys, iss }));
         const orgs = el("td", "op-nets"); orgs.append(el("span", "dz-pill op-net", `${netText(s.asn, s.network)} · 1`));
         tr.append(ip, it, orgs, el("td", "num", fmt(s.hours)), el("td", "num", `${Math.round((s.port_share || 0) * 100)}% of its events`), el("td", "num", f ? fmt((f.days || []).length) : ""));
         tr.append(openCell(r, `abnormal issue count ${i + 1}`, ABN_WHY));
@@ -584,7 +615,7 @@
       const sc = data.view.shared_combinations;
       head.append(el("th", null, "Infections, issues and CVEs seen together"), el("th", "num", "Addresses"), el("th", null, "Organisations affected"), el("th", "dz-act"));
       for (const c of sc.rows || []) {
-        const r = { combo: true, id: c.key, code: c.key, keys: (c.item_keys || []).map(String), kinds: c.kinds, total: c.hosts,
+        const r = { combo: true, id: c.key, code: c.key, keys: (c.item_keys || []).map(String), kinds: c.kinds, iss: c.issues || [], total: c.hosts,
                     nets: affectedNets(c.organisations_affected), other: affectedOther(c.organisations_affected), thin: false };
         const tr = el("tr"), t = el("td", "op-pat");
         t.append(el("span", "op-code mono", c.key), kindChips(r));
@@ -607,7 +638,7 @@
     // HOSTPAT_SHARED_PORT_SHARE (tests/check_lgo_tables.py)
     const names = sharedNames(data);
     $g("patSharedNote").textContent = `One address with ${names} or more infection names, seen most of the day from changing source ports. Often many devices `
-      + "behind one address (a carrier, a campus); not proven. Kept out of the patterns: listed here on its own. Its row states the services issues and CVEs on it too."
+      + "behind one address (a carrier, a campus); not proven. Kept out of the patterns: listed here on its own. Its row states its issues, CVEs and services reports too."
       + (analyst ? "" : " Exact counts, every organisation named, never an address.");
   }
 
@@ -654,7 +685,7 @@
         // lgolink3c (the user: "carry all of it only the intel window cant also dissect like how it already does?"): the
         // full set, each infection, services issue and CVE its own item under its kind
         acrossUrl: across, keys: () => r.keys, itemText: shortItem, count, openHosts: null,
-        groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Issues" })[String(k).slice(0, String(k).indexOf(":"))] || "Issues",
+        groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Services and reports" })[String(k).slice(0, String(k).indexOf(":"))] || "Services and reports",
         itemCount: () => r.total, nets: () => r.nets.map((x) => ({ asn: x.asn, label: netText(x.asn, x.server), n: x.n })),
         otherNets: () => r.other, perDay: () => (day ? { [day]: r.total } : {}), csv: null, analyst: false, acode: null,
       });
@@ -690,7 +721,7 @@
       // grouped by the universal kinds, as the platforms group them (the user, 2026-12-09: "it should be universal like
       // how ifections are how issues are how cves are"): Infections, Issues (a services report, by its title), CVEs
       itemText: shortItem, count,
-      groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Issues" })[String(k).slice(0, String(k).indexOf(":"))] || "Issues",
+      groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Services and reports" })[String(k).slice(0, String(k).indexOf(":"))] || "Services and reports",
       // a network's drill-down (analysts, Unusual activity): the analysts' host view on that network
       openHosts: analyst && HOSTS_PAGE ? (asn) => openHosts(r, asn) : null,
       itemCount: (j, k) => (j.items || {})[analyst ? k : serverLabel(k)],
@@ -709,7 +740,7 @@
         : (j) => ({ target: card, day: latest(j), total: ((j.days || {})[latest(j)] || []).length })) : null,
     });
   }
-  const groupOfItem = (k) => ({ inf: "Infections", cve: "CVEs", rep: "Issues" })[String(k).slice(0, String(k).indexOf(":"))] || "Issues";
+  const groupOfItem = (k) => ({ inf: "Infections", cve: "CVEs", rep: "Services and reports" })[String(k).slice(0, String(k).indexOf(":"))] || "Services and reports";
   // one organisation's part of a Cross-organisation (LG-XO) or Known pattern (LG-KP) window (2026-12-11, the user: "the
   // organisations listed are also useless ... so researcher can do deep drilldowns"): the same window on that
   // organisation's hosts only (?org=, hostpat_intel.window_base), each issue its own Intel gathered analysis with its
@@ -750,7 +781,7 @@
       acrossUrl: kp ? pv(`/api/intel/patterns/${encodeURIComponent(kp)}/across`) : null,
       orgList: nets, orgOpen: kp ? (x) => openOrgPart(kp, x, keys, `Known pattern · ${x.label}`, again) : null,
       keys: () => keys, itemText: shortItem, count, openHosts: null,
-      groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Issues" })[String(k).slice(0, String(k).indexOf(":"))] || "Issues",
+      groupOf: (k) => ({ inf: "Infections", cve: "CVEs", rep: "Services and reports" })[String(k).slice(0, String(k).indexOf(":"))] || "Services and reports",
       itemCount: () => j.total, nets: () => nets, otherNets: () => j.other_networks || 0,
       perDay: () => (j.day ? { [j.day]: j.total } : {}), csv: null, analyst: false, acode: null,
     });
@@ -964,10 +995,10 @@
     }
     const v = (j.analyst ? j.result : j.view) || {};
     if (tab === "shared" && !j.analyst && v.shared_combinations) {   // researchers: the combinations, as the table (lgolink3)
-      const out = [["Combination", "Infections", "Issues", "CVEs", "Addresses", "Organisations affected"]];
+      const out = [["Combination", "Infections", "Issues", "CVEs", "Services and reports", "Addresses", "Organisations affected"]];
       const of = (c, k) => (c.kinds || {})[k] || [];
-      for (const c of v.shared_combinations.rows || []) out.push([c.key, (c.names || []).join("; "),
-        of(c, "issues").map((x) => repTitles[x] || x).join("; "), of(c, "cves").join("; "), count(c.hosts),
+      for (const c of v.shared_combinations.rows || []) out.push([c.key, (c.names || []).join("; "), issText({ iss: c.issues }),
+        of(c, "cves").map((x) => (kevSet.has(x) ? `${x} (KEV)` : x)).join("; "), of(c, "services").map((x) => repTitles[x] || x).join("; "), count(c.hosts),
         (c.organisations_affected || []).map((x) => `${x.other ? "Other networks" : netText(x.asn, x.name)}: ${count(x.hosts)}`).join("; ")]);
       return out;
     }
@@ -979,16 +1010,16 @@
     }
     if (tab === "cross") {                                // the same rows as the table: one per pattern per network
       // one line per organisation with its own count (orgx PAGE_PATCH 2); no Match column (intellink, the user)
-      const out = [["Pattern code", "Issues", "Organisation", "Hosts in this organisation", "Days seen"]];
+      const out = [["Pattern code", "Seen together", "Issues", "Organisation", "Hosts in this organisation", "Days seen"]];
       for (const r of (v.cross_rows ? specRows(v.cross_rows, true, j) : byGroup(toRows(j).filter((x) => x.cross)))) {
-        for (const x of r.nets) out.push([r.xo || r.code, r.keys.map(itemText).join("; "), netText(x.asn, x.server), count(x.n), r.days == null ? "" : r.days]);
-        if (r.other) out.push([r.xo || r.code, r.keys.map(itemText).join("; "), "Other networks", count(r.other), r.days == null ? "" : r.days]);
+        for (const x of r.nets) out.push([r.xo || r.code, r.keys.map(csvItem).join("; "), issText(r), netText(x.asn, x.server), count(x.n), r.days == null ? "" : r.days]);
+        if (r.other) out.push([r.xo || r.code, r.keys.map(csvItem).join("; "), issText(r), "Other networks", count(r.other), r.days == null ? "" : r.days]);
       }
       return out;
     }
-    const out = [["Code", "Issues", "Hosts", "Organisations affected", "Days seen", "Trend"]];
+    const out = [["Code", "Seen together", "Issues", "Hosts", "Organisations affected", "Days seen", "Trend"]];
     for (const r of (v.org_rows ? specRows(v.org_rows, false, j) : toRows(j))) {
-      out.push([r.code, r.keys.map(itemText).join("; "), count(r.total), r.nets.map((x) => `${netText(x.asn, x.server)}: ${count(x.n)}`).concat(r.other ? [`Other networks: ${count(r.other)}`] : []).join("; "),
+      out.push([r.code, r.keys.map(csvItem).join("; "), issText(r), count(r.total), r.nets.map((x) => `${netText(x.asn, x.server)}: ${count(x.n)}`).concat(r.other ? [`Other networks: ${count(r.other)}`] : []).join("; "),
         r.days == null ? "" : r.days, r.trend || ""]);
     }
     return out;

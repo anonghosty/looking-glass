@@ -27,6 +27,7 @@ check_bell_motion_browser.py    # the bell's motion, in Chromium
 check_menu_motion_browser.py    # drop-downs and the header menu closing, in Chromium
 check_scrollbar_gutter_browser.py  # the header not shifting with the scrollbar, in Chromium
 check_arrive_cover_browser.py   # the loading screen on every load, in Chromium
+check_phone_fit_browser.py      # phones and tablets: bars, tabs and cards inside the screen, in Chromium
 check_arrive_holds.py           # the map and the Executive keep the loading screen until their first content, in Chromium
 check_arrive_logo_loop.py       # the loading screens' logo keeps moving until it lifts, in Chromium
 check_escape_layers_browser.py  # one Escape closes one layer, in Chromium
@@ -69,6 +70,7 @@ check_install_cert.py
 check_installer_age.py          # install.sh's optional age step, cut out and run with stand-ins; the guides
 check_install_audit_key.py      # install.sh's audit key step, cut out and run with stand-ins (no install.sh guard)
 check_backup_installer.py       # install.sh's daily backup step and gauge_status (B03-3); the source tree's tools/
+check_data_mode.py              # install.sh's and update_libraries.sh's data/ 700 lines, cut out and run in scratch folders
 check_uninstall.py
 check_stale_files.py
 check_platform_update.py
@@ -115,3 +117,8 @@ check_js_link_schemes.py        # links built from data open only http(s)
 check_map_pins_storage.py       # the map's pinned events in the browser's storage
 check_map_tooltip_text.py       # the map's hover text as text
 check_settings_tab_storage.py   # Settings tabs and the remembered platform take only known values
+
+# the maintainer's own tools and linters (2026-12-17): not shipped (the release tool), or not installed on an installation (ShellCheck)
+check_release_tool_gates.py     # tools/looking-glass-release, which make_release.py leaves out of the release
+check_shellcheck.py             # ShellCheck 0.11.0, as GitHub's static-analysis job; an installation has none
+check_no_outside_own_reverse.py # the guard's own source, in a user namespace (unshare -rmu); never a 77 on an installation

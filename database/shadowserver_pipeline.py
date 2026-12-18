@@ -767,16 +767,24 @@ def _extract_zip(zip_path: Path, unzipped_dir: Path, sorting_dir: Path,
             infos = zf.infolist()
             zip_limits.check_listing(infos, limits)
             budget = zip_limits.Budget(limits, unzipped_dir)
+            known = None                                   # the known report types, read once a fallback is needed
             for i, info in enumerate(infos):
                 if info.is_dir():
                     continue
                 base = os.path.basename(info.filename)
                 m = SERVICE_RE.match(base)
-                if not m:
+                fb = None
+                if not m and not TLD_NAME.search(base):    # a name the pattern does not take (report_names.fallback_name)
+                    known = report_names.known_types(sorting_dir) if known is None else known
+                    fb = report_names.fallback_name(base, None, known)
+                if not m and not fb:
                     zip_limits.copy_member(zf, info, zip_limits.safe_path(tmp, info.filename), budget)
                     continue
+                if fb:
+                    log.warning("[NAMED BY A KNOWN TYPE] %s (in %s) -> %s (its name is not one the pattern takes)",
+                                base, zip_path.name, fb[0])
                 zip_limits.copy_member(zf, info, tmp / f".route-{i}", budget)
-                staged.append((tmp / f".route-{i}", sorted_name(base), m.group(1)))
+                staged.append((tmp / f".route-{i}", sorted_name(base), fb[0] if fb else m.group(1)))
         # a Special Report's own name (special-badbox -> special_badbox): cut where the country part begins, learnt from
         # the ordinary reports sorted before and those in this zip (report_names.special_name)
         tails = report_names.learn_tails(sorting_dir) | {
@@ -897,19 +905,26 @@ def unzip_and_sort(s: Settings, stats: Counter) -> None:
 
     # Sweep: CSV attachments that arrived un-zipped, plus anything left from older runs.
     tails = report_names.learn_tails(s.sorting_dir)
+    api_types = report_api.types_by_file(s.base_dir)     # the API's own type per file (report_names.fallback_name)
+    known = report_names.known_types(s.sorting_dir, api_types)
     not_matched: list[str] = []
     for search_dir in (s.unzipped_dir, s.attachments_dir):
         for root, dirs, files in os.walk(search_dir):
             dirs[:] = [d for d in dirs if not d.endswith(".partial")]
             for fn in sorted(files):
                 m = SERVICE_RE.match(fn)
-                if not m:
+                fb = None if m or TLD_NAME.search(fn) else report_names.fallback_name(fn, api_types, known)
+                if not m and not fb:
                     # a CSV whose name is not a report file name: never loaded. Counted and listed (count audit
                     # 2026-11-26: "-kenya.csv", "-ke-cidr.csv" stayed in unzipped_backup without a word)
                     if fn.lower().endswith(".csv") and not fn.startswith("."):
                         not_matched.append(os.path.relpath(os.path.join(root, fn), s.base_dir))
                     continue
-                rname = report_names.special_name(fn, m.group(1), tails)   # "special-x" loads as special_x
+                if fb:
+                    stats["csv_fallback_named"] += 1
+                    log.warning("[NAMED BY %s] %s -> %s (its name is not one the pattern takes)",
+                                "THE API'S TYPE" if fb[1] == "api" else "A KNOWN TYPE", fn, fb[0])
+                rname = fb[0] if fb else report_names.special_name(fn, m.group(1), tails)   # "special-x" loads as special_x
                 if not report_names.valid(rname):           # an unusable report name never reaches MongoDB
                     report_names.quarantine(os.path.join(root, fn), s.base_dir, rname)
                     log.warning("[QUARANTINE] %s: %s. Moved to quarantine/%s/", fn, report_names.why(rname),
@@ -2167,6 +2182,10 @@ def run_problems(stats) -> tuple[list, list]:
             text += (f"; {other:,}" if tld else f": {other:,}") + (" do not have a report file name: rename them, or "
                                                                    "remove them once checked")
         add(warnings, "csv_not_matched", nm, text + f". Settings → Workers → Reports not loaded lists every one: {names}")
+    if n("csv_fallback_named"):
+        add(warnings, "csv_fallback_named", n("csv_fallback_named"),
+            f"{n('csv_fallback_named'):,} report file(s) had a name the usual pattern does not take and were loaded under "
+            "the report type the API listed for them, or a report type already known (the log names each one)")
     if n("api_unusable") and n("fallback_used"):
         add(warnings, "api_fallback", n("api_unusable"),
             "the Shadowserver API could not be used, so this run read the mailbox instead")

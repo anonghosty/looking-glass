@@ -81,7 +81,7 @@ a **less strict** one waits for confirmation on the server
 | B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; 64 KB limit; Caddy in front, Looking Glass on 127.0.0.1 |
 | B5 | Signed-in user → data | API calls | permissions and masking on the server; CSRF token and same-origin checks |
 | B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256 |
-| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS to 1.1.1.1, 1.0.0.1, 8.8.8.8, 8.8.4.4 when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
+| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
 | B8 | Server → auditor | the proof package | verified off the server against an earlier head and signed daily checkpoints (copies: `AUDIT_CHECKPOINT_COPY_DIR`) |
 | B9 | Analyst → the Looking Glass creator | a decoding request | by hand only: up to 5 request lines, values as `<value>`, addresses as `<address>`, path segments as `<seg>`, `<n>`, `<long>` or `<email>` (best effort: the administrator checks the lines); no host, user agent or count; TLP confirmed; logged as an export; a private report on [HTTP Requests Decoding](https://github.com/anonghosty/http-requests-decoding) |
 | B10 | Platform → pipeline | the quarterly purge permit | only for a VALID quarterly report, purge confirmed (`purge_confirmed.json`); the pipeline recomputes the dates, refuses a late or differing permit or a cutoff within 31 days, deletes only report rows, once per quarter |
@@ -184,7 +184,7 @@ a **less strict** one waits for confirmation on the server
 Known and accepted risks, or left to the operator:
 
 - **A small code can be followed day to day:** researchers get lasting codes for patterns under 5 hosts; external and demo mode do not (`small_codes.py`).
-- **Root (or passwordless sudo) can do anything,** including rewriting the audit log; only the auditor's off-server head counters that.
+- **Root, passwordless sudo, and whoever can write the code that sudo runs (the installation's user, the update helper) can do anything,** including rewriting the audit log; only the auditor's off-server head counters that.
 - **Data at rest is not encrypted, except backups** (`manage/backup.sh`, to your public key unless `--unencrypted`): use disk encryption.
 - **One Linux user runs both programs (the users are not split):** a shell as that user outside the sandbox can change the pipeline's settings and confirm its own requests.
 - **The sender check only records by default** (`MAIL_AUTH=log`) until you switch to `enforce` or use the report API ([CONFIGURATION.md](CONFIGURATION.md)).

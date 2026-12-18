@@ -291,6 +291,11 @@ VIEWER_NETWORKS=internal
 Nothing is broken. Once, on the server: `sudo deploy/caddy_front.sh adopt`
 ([Caddy in front of a running installation](INSTALLATION.md#b4c-caddy-in-front-of-a-running-installation-security)).
 
+### caddy_front.sh: "the firewall table inet lg_caddy here is for port …"
+
+Another installation sharing this network stack (WSL distributions share one) has Caddy in front. Only one can: run
+it on its own machine, or `sudo deploy/caddy_front.sh remove` on the other first.
+
 ### `sudo deploy/caddy_front.sh adopt` answers with nothing at all
 
 `.env` has no `LG_SERVICE` line. Add it (your service's name, if changed), then run adopt again:
@@ -310,7 +315,7 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo sy
 
 ### Every page says only "Bad Request.", and the journal says a request "did not carry X-Forwarded-For"
 
-With `TRUST_PROXY=1`, a request to `<your port>` without `X-Forwarded-For` gets a plain 400 (said in the journal every
+With `TRUST_PROXY=1`, a request to `<your port>` without `X-Forwarded-For` gets a plain 400 (journalled every
 10 minutes); `/healthz` is exempt.
 
 - **Through the proxy:** it must send `X-Forwarded-For`. Caddy does; for nginx keep the
@@ -320,8 +325,8 @@ With `TRUST_PROXY=1`, a request to `<your port>` without `X-Forwarded-For` gets 
 
 ### Typing `http://` shows "Client sent an HTTP request to an HTTPS server"
 
-Caddy's configuration is from an earlier release. Run `sudo deploy/caddy_front.sh update`: it writes the current
-Caddyfile (the old one returns if a step fails) and reloads Caddy. Without Caddy, Looking Glass answers `https://` only.
+The Caddyfile is from an earlier release. Run `sudo deploy/caddy_front.sh update`: it writes the current one
+(the old one returns if a step fails) and reloads Caddy. Without Caddy, Looking Glass answers `https://` only.
 
 ### The certificate no longer matches this computer's address
 

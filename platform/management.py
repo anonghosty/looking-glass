@@ -941,8 +941,10 @@ def register(app, ctx):
 
     # raised whenever a day's summary is counted differently, so summaries made the old way are not compared with new
     # ones (2: "Unknown network" no longer counts as a network, review 2026-11-13; 3: regions by the one spelling rule,
-    # counting_keys.region_key, 2026-11-27: live's days counted before it held one region more, and were compared as equal)
-    BASE_VERSION = 3
+    # counting_keys.region_key, 2026-11-27: live's days counted before it held one region more, and were compared as equal;
+    # 4: issues by the Shadowserver mapping, end of life included (op1217m, the user 2026-12-17: "Yes, one rule"): a day
+    # counted before holds fewer vulnerable hosts and issues, and would read as a jump)
+    BASE_VERSION = 4
 
     def _base_load():
         try:

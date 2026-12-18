@@ -276,6 +276,8 @@ try:
     ok("org-patterns.js: the chip row grouped under the kinds (KIND_PILL: Infections, Issues, CVEs, in that order)",
        'box.append(el("span", "op-klabel op-fgrp", label))' in src
        and src.index('"infections", "Infections"') < src.index('"issues", "Issues"') < src.index('"cves", "CVEs"'))
+    ok("org-patterns.js: the Issues chips are red (dz-pill bad; ack1217, the user: \"red will be fine\")",
+       '["issues", "Issues", "bad", "iss"]' in src)
     ok("org-patterns.js: a cross window lists every matched organisation, no other-networks figure",
        "orgs: matched, other: 0 } : null" in src)
     ok("org-patterns.js: the page line on the Cross-organisation and Abnormal tabs says exact counts; the other tabs keep \"5 or more or 'fewer than 5'\"",
@@ -402,8 +404,8 @@ try:
     ok("researcher: one address: its row reads 1, its organisation named (64630: 1), no \"5 or more\" / \"fewer than 5\"",
        crow.get("hosts") == 1 and crow.get("organisations_affected") == [{"asn": "64630", "hosts": 1}]
        and "5 or more" not in json.dumps(crow) and "fewer than 5" not in json.dumps(crow), crow)
-    ok("researcher: the row states the full set: its infections, the services issue and the CVE (grouped by kind)",
-       crow.get("item_keys") == full and (crow.get("kinds") or {}).get("issues") == ["scan_cwmp"]
+    ok("researcher: the row states the full set: its infections, the services report and the CVE (grouped by kind; op1217: a report is 'services')",
+       crow.get("item_keys") == full and (crow.get("kinds") or {}).get("services") == ["scan_cwmp"]
        and (crow.get("kinds") or {}).get("cves") == ["CVE-2023-1389"] and len((crow.get("kinds") or {}).get("infections") or []) == 5, crow)
     ok("the A- key is of the full set (not of the infections alone)",
        crow.get("key") == hp.combination_key(full) != hp.combination_key([k for k in full if k.startswith("inf:")]), crow.get("key"))

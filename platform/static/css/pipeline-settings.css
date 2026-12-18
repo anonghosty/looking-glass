@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Settings → Workers (pipeline-settings.js) and the Settings tabs */
-.st-tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.st-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid rgba(255,255,255,.08); }   /* a phone: a second row, never past the edge */
 .st-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; opacity: .7;
   padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; }
 .st-tabs button[aria-selected="true"] { opacity: 1; border-bottom-color: var(--accent, #8ee0bd); }

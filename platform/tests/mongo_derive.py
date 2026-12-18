@@ -70,7 +70,31 @@ FAM = [(r"^compromised_", "Compromised"), (r"^blocklist", "Blocklisted"), (r"^de
        (r"^scan6?_", "Exposed service"), (r"^population6?_", "Service population")]
 fam = lambda n: next((f for p, f in FAM if re.match(p, n)), "Other")
 MARK = {"exposed-admin-panel": "Exposed admin panel", "device-implant": "Device implant", "badcandy": "Badcandy",
-        "cpanel-compromised": "Cpanel compromised", "open-dir": "Open dir", "vulnerable": "Vulnerable"}
+        "cpanel-compromised": "Cpanel compromised", "open-dir": "Open dir", "vulnerable": "Vulnerable",
+        "expired-certificate": "Expired certificate", "ssl-poodle": "POODLE (SSLv3)", "poodle": "POODLE (SSLv3)",
+        "freak": "FREAK", "ssl-freak": "FREAK", "git-config-file": "Exposed Git config", "basic-auth": "Basic auth over HTTP",
+        "vulnerable-plex": "Vulnerable Plex", "badsecret": "Bad secret", "openresolver": "Open resolver",
+        "bogusresolver": "Bogus resolver", "socks4-open": "Open SOCKS proxy", "socks5-open": "Open SOCKS proxy",
+        "vnc-unauth": "VNC without login", "mqtt-anon": "Anonymous MQTT", "isakmp-vulnerable": "Vulnerable ISAKMP",
+        "vulnerable-isakmp": "Vulnerable ISAKMP", "ddos-middlebox": "DDoS middlebox", "sorry-ransomware": "Sorry ransomware",
+        "freepbx-compromised": "FreePBX compromised", "honeypot-http-scan": "Honeypot HTTP scan"}
+
+
+def tag_issues(tags):
+    """The issues a record's tags name (Shadowserver's mapping, 2026-12-17), written out here again: the table, eol / eol-x,
+    eos-x, possible-cve-x; a bare "End of life" left out beside a named one; each once."""
+    out = []
+    for x in tags:
+        x = x.strip().lower()
+        x = x[4:].strip() if x.startswith("tag:") else x
+        m = re.fullmatch(r"possible-(?:cve-)?(\d{4}-\d{4,7})", x)
+        i = (MARK.get(x) or ("End of life" if x == "eol" else f"End of life ({x[4:]})" if x.startswith("eol-") else
+             f"End of security updates ({x[4:]})" if x.startswith("eos-") else f"Possible CVE-{m.group(1)}" if m else ""))
+        if i and i not in out:
+            out.append(i)
+    if "End of life" in out and any(i.startswith("End of life (") for i in out):
+        out.remove("End of life")
+    return out
 
 
 def S(v):
@@ -160,7 +184,7 @@ def services(db, names, labels, start):
         if S(d.get("ssl_poodle")).upper() == "Y": issues.append("POODLE (SSLv3)")
         if S(d.get("freak_vulnerable")).upper() == "Y": issues.append("FREAK")
         if S(d.get("cert_expired")).upper() == "Y": issues.append("Expired certificate")
-        issues += [MARK[x] for x in tags if x in MARK]
+        issues += [i for i in tag_issues(tags) if i not in issues]
         if S(d.get("device_type")).strip().lower() == "ai-attack-framework" and "AI attack framework" not in issues:
             issues.append("AI attack framework")       # an issue by its device type (2026-11-17), written out here again
         if fam(n) == "Compromised" and not issues:

@@ -614,6 +614,8 @@ ok("sys.dont_write_bytecode = True before any other import",
 with tempfile.TemporaryDirectory() as td:
     head = src.split("import datetime as dt", 1)[0]
     open(os.path.join(td, "hostpat_detect.py"), "w").write(open(os.path.join(ROOT, "hostpat_detect.py"), encoding="utf-8").read())
+    # op1217: hostpat_detect imports issue_tags (the platform's one issue rule): beside it, as on an installation
+    open(os.path.join(td, "issue_tags.py"), "w").write(open(os.path.join(ROOT, "issue_tags.py"), encoding="utf-8").read())
     open(os.path.join(td, "w.py"), "w").write(head + "import hostpat_detect  # noqa\n")
     r = subprocess.run([sys.executable, "w.py"], cwd=td, capture_output=True, text=True, timeout=60,
                        env={k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")})

@@ -177,6 +177,14 @@ def install(app, ctx):
     audit = ctx.get("audit")
     is_demo = ctx.get("is_demo") or _demo
 
+    def kev_of(keys):
+        """op1217 (the user: "cves that are kev should show and should come first"): the CVE ids among an answer's item
+        keys that are in the KEV copy Looking Glass keeps (hostpat_asks.kev_ids); public CISA data, the same for every
+        role. No copy: []."""
+        from hostpat_asks import kev_ids
+        kev = kev_ids(ctx["base_dir"])
+        return sorted({k[4:] for k in keys if k.startswith("cve:") and k[4:].upper() in kev})
+
     def demo_refused():
         """hostpat_table.guard()'s demo rule on the analysts' view: in demo mode it is refused (403, DEMO_REFUSED); the
         researchers' counts-only view is not the analysts' view and is answered as before."""
@@ -349,14 +357,14 @@ def install(app, ctx):
             return jsonify(status=status(), alarms=st.get("alarms") or [], counts=st.get("counts") or {},
                            result=res, titles=report_titles(keys_of(res)), findings={k: [kept_words(f) for f in hp.ranked(store, k)]
                                                  for k in ("pattern", "shared", "host")},
-                           floor=hp.config()["floor"], analyst=True)
+                           floor=hp.config()["floor"], analyst=True, kev=kev_of(keys_of(res)))
         # a researcher: counts only, through the one reduction (hostpat_detect.researcher_view); not host-level
         # data, so not in the data-access log
         g.data_access_skip = True
         view = hp.researcher_view(latest) if latest else None
         export_logged("organisational patterns (counts, CSV)", f"day {(latest or {}).get('day')}")
         return jsonify(researcher_masked(dict(status=status(), view=view, floor=hp.config()["floor"], analyst=False,
-                                              titles=report_titles(keys_of(view)))))
+                                              titles=report_titles(keys_of(view)), kev=kev_of(keys_of(view)))))
 
     @app.route("/api/intel/patterns/<pid>")
     def api_pattern(pid):

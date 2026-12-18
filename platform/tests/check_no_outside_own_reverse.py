@@ -3,9 +3,9 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The outside-connection guard (tests/no_outside) on a machine whose own name resolves to a LAN address, as GitHub's
 runners do (2026-12-16; the database job failed with "NOT BY DESIGN: <the runner's name>"): the reverse look-up of the
-own name made by security._own_names (its socket.getfqdn()) is allowed and listed as known, and the report passes; the
-same look-up from any other code, a reverse look-up of the LAN address itself, and one of another name are still
-refused and fail the report. A machine whose own name resolves to loopback only records nothing.
+own name made by security._own_names is gone (2026-12-17): _own_names makes no reverse look-up, writes nothing down,
+and still knows the full name from /etc/hosts; socket.getfqdn() from any code, a reverse look-up of the LAN address
+itself, and one of another name are refused and fail the report. A machine whose own name resolves to loopback only records nothing.
 Each case runs in its own user, mount and UTS namespace (unshare -rmu): its own host name and its own /etc/hosts
 (bind-mounted), so the look-ups are answered from that file and nothing reaches DNS. Without unshare: exit 77.
 Run: .venv/bin/python -B tests/check_no_outside_own_reverse.py"""
@@ -36,12 +36,15 @@ cd "$2" || exit 72
 LG_NO_OUTSIDE="$3" PYTHONPATH="$4" PYTHONDONTWRITEBYTECODE=1 "$5" -B -c "$6" >/dev/null 2>&1
 exit 0
 '''
-OWN_NAMES = "import subprocess; subprocess.run = None; import security; security._own_names()"
+# the full name must still be known (from /etc/hosts); if not, a refused look-up of a marker name fails the report
+OWN_NAMES = ("import subprocess; subprocess.run = None; import security, socket\n"
+             "if 'lgci-runner.lan.invalid' not in security._own_names():\n"
+             "    try:\n        socket.gethostbyaddr('lgci-fqdn-lost')\n    except OSError:\n        pass")
 CASES = [
     # (label, hosts file, code, report must pass, report must name)
-    ("security._own_names on a LAN-named machine: allowed, listed as known, the report passes",
-     "lan", OWN_NAMES, True, "known, allowed: lgci-runner"),
-    ("socket.getfqdn() from any other code: refused, the report fails",
+    ("security._own_names on a LAN-named machine: no reverse look-up, nothing written down, the report passes",
+     "lan", OWN_NAMES, True, "tried: 0"),
+    ("socket.getfqdn() from any code: refused, the report fails",
      "lan", "import socket; socket.getfqdn()", False, "NOT BY DESIGN: lgci-runner"),
     ("a reverse look-up of the LAN address itself: refused, the report fails",
      "lan", "import socket\ntry:\n    socket.gethostbyaddr('10.1.2.3')\nexcept OSError:\n    pass", False, "NOT BY DESIGN: 10.1.2.3"),

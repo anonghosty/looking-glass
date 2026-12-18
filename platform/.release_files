@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1552
+# files: 1558
 .env.example
 .gitignore
 README.md
@@ -998,6 +998,7 @@ tests/check_caddy_adopt_run.py
 tests/check_caddy_data_reads.py
 tests/check_caddy_front.py
 tests/check_caddy_paths_run.py
+tests/check_caddy_table_owner.py
 tests/check_calc_offline.py
 tests/check_cert_links.py
 tests/check_checkpoint_unsigned.py
@@ -1072,6 +1073,7 @@ tests/check_data_dir_modes.py
 tests/check_data_folder_links.py
 tests/check_data_folder_mode.py
 tests/check_data_guard_bell.py
+tests/check_data_mode.py
 tests/check_data_mode_check.py
 tests/check_day_keep.py
 tests/check_day_skip.py
@@ -1284,6 +1286,7 @@ tests/check_pattern_acode.py
 tests/check_pattern_across.py
 tests/check_pattern_advisory.py
 tests/check_pattern_demo_wiring.py
+tests/check_pattern_issues.py
 tests/check_pattern_org_drill.py
 tests/check_pattern_report_day.py
 tests/check_pattern_review_flow.py
@@ -1296,6 +1299,7 @@ tests/check_peace_recipients.py
 tests/check_per_key_cache.py
 tests/check_person_key_damaged.py
 tests/check_person_key_unreadable.py
+tests/check_phone_fit_browser.py
 tests/check_pipeline_link_env.py
 tests/check_pipeline_problems_shown.py
 tests/check_pipeline_secret_files.py
@@ -1330,6 +1334,7 @@ tests/check_release_docs.py
 tests/check_release_files_closure.py
 tests/check_release_links.py
 tests/check_release_option_keys.py
+tests/check_release_tool_gates.py
 tests/check_reload_health_bounded.py
 tests/check_renamed_labels.py
 tests/check_repeat_days.py
@@ -1378,6 +1383,7 @@ tests/check_settings_tab_storage.py
 tests/check_severity_map.py
 tests/check_shadowserver_fields.py
 tests/check_share_words.py
+tests/check_shellcheck.py
 tests/check_signed_in_no_store.py
 tests/check_signed_out.py
 tests/check_signin_check.py
