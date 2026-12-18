@@ -205,10 +205,18 @@ Make the key **once**. The **private key** opens every backup and never goes on 
 1. Install age: `sudo apt install age` or `brew install age`.
 2. On your own computer: `age-keygen -o looking-glass-backup-key.txt`.
 3. `age-keygen -y looking-glass-backup-key.txt > backup_public_key`.
-4. Paste the `age1` line when `install.sh` asks, or copy the file beside `platform/.env` (for example
-   `scp backup_public_key server:`, then `sudo install -o <service user> -m 644 backup_public_key <platform folder>/`).
+4. Put the public key on the server:
+   - **New installation:** Paste the `age1` line when `install.sh` asks.
+   - **Existing installation** (already running): on the server,
+     `systemctl show -p User -p WorkingDirectory looking-glass.service` names the service user (`User`) and the
+     platform folder (`WorkingDirectory`): with the guided installer, the account that ran it and usually
+     `~/looking-glass/platform`; with the manual install, `lookingglass` and `/opt/looking-glass/src/platform`.
+     Copy the file (`scp backup_public_key server:`), then on the server, as that user:
+     `cp ~/backup_public_key <platform folder>/ && chmod 644 <platform folder>/backup_public_key`;
+     from another account: `sudo install -o <service user> -m 644 backup_public_key <platform folder>/`.
 5. Run `manage/backup.sh` once (first `sudo apt install age` there if it is missing); it should end with an `.age` file.
 6. Keep `looking-glass-backup-key.txt` off the server (a password manager or encrypted USB stick), plus a second copy.
+   Made it on the server by mistake? Copy it to your computer, then `shred -u looking-glass-backup-key.txt` there.
 7. `manage/restore_check.sh --identity /path/to/looking-glass-backup-key.txt` should end with "RESULT: restorable".
    Then remove the key.
 
@@ -217,7 +225,8 @@ Make the key **once**. The **private key** opens every backup and never goes on 
 1. In PowerShell: `winget install FiloSottile.age`, then open a new PowerShell.
 2. `age-keygen -o looking-glass-backup-key.txt`
 3. `age-keygen -y looking-glass-backup-key.txt | Out-File -Encoding ascii backup_public_key`
-4. In WSL: `cp /mnt/c/Users/<you>/backup_public_key ~/<looking glass folder>/platform/backup_public_key`.
+4. In WSL: `cp /mnt/c/Users/<you>/backup_public_key ~/looking-glass/platform/` (or the `WorkingDirectory` that
+   `systemctl show -p WorkingDirectory looking-glass.service` names).
 5. Run `manage/backup.sh` once in WSL (first `sudo apt install age` there if it is missing); it should end with an
    `.age` file.
 6. `manage/restore_check.sh --identity /mnt/c/Users/<you>/looking-glass-backup-key.txt` should end with "RESULT:

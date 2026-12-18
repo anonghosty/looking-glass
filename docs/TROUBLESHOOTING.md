@@ -14,6 +14,7 @@ installation's user unless said otherwise.
 | Update: "…/.lg-adopt.git is there and was not made by an update" | A run stopped midway: remove `.lg-adopt.git` beside `platform/`, then update again |
 | Update from a release file: "not a git checkout" | Install the current release file by hand once, then `deploy/update.sh --units-only`; later updates work from Settings |
 | Settings → Update asks to confirm it is you, again and again | v2026.12.11 and earlier: update once with `deploy/update.sh` (git) or the new release file |
+| Update: "NOT BACKED UP: no public key" | An existing installation with no backup key yet: make the key pair on your own computer, copy its public half into the platform folder, run `manage/backup.sh` once, then update ([Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation") |
 | The service does not start | `journalctl -u looking-glass -n 50`; usually `.env` (MongoDB address or account) or a path in the service file. `Looking Glass not started:`: see [Skipped due to exec condition](#skipped-due-to-exec-condition) |
 | Pages load but show no data | No reports for the replay day yet: `shadowserver status`, `tools/diagnose_reports.py` |
 | `cannot schedule new futures after interpreter shutdown` | Written during a stop or restart; nothing is lost |
@@ -505,7 +506,8 @@ failed item, and the journal `sandbox self-check:` ... `FAILED`: the unit file i
 The bell says why. Run `manage/backup.sh --with-db` as the service's user; the exit code names the part:
 - 2: refused: run as root, or `BACKUP_DIR` relative or refused ([Backups](OPERATIONS.md#backups));
   `deploy/service_unit.py check --all` then exits 7.
-- 3: no `backup_public_key`, or the archive or encryption failed.
+- 3: no `backup_public_key` (an existing installation:
+  [Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation"), or the archive or encryption failed.
 - 4: the dump failed (mongodump missing or refused); not set up (exit 0, the bell says so):
   `sudo deploy/backup_timer.sh db-account`.
 - "backup stopped: timeout": over 40 minutes, or stopped.
