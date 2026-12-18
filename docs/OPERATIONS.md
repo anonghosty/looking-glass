@@ -204,9 +204,9 @@ Make the key **once**. The **private key** opens every backup and never goes on 
 
 1. Install age: `sudo apt install age` or `brew install age`.
 2. On your own computer: `age-keygen -o looking-glass-backup-key.txt`.
-3. `age-keygen -y looking-glass-backup-key.txt > backup_public_key` (one line starting with `age1`).
-4. Copy it beside `platform/.env`, owned by the service's user (for example `scp backup_public_key server:`, then
-   `sudo install -o <service user> -m 644 backup_public_key <platform folder>/`).
+3. `age-keygen -y looking-glass-backup-key.txt > backup_public_key`.
+4. Paste the `age1` line when `install.sh` asks, or copy the file beside `platform/.env` (for example
+   `scp backup_public_key server:`, then `sudo install -o <service user> -m 644 backup_public_key <platform folder>/`).
 5. Run `manage/backup.sh` once (first `sudo apt install age` there if it is missing); it should end with an `.age` file.
 6. Keep `looking-glass-backup-key.txt` off the server (a password manager or encrypted USB stick), plus a second copy.
 7. `manage/restore_check.sh --identity /path/to/looking-glass-backup-key.txt` should end with "RESULT: restorable".

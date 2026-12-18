@@ -676,6 +676,7 @@ v_lg_port() {  # free, or already a Looking Glass service (a re-run); never one 
   return 1
 }
 v_time() { [[ $1 == off || $1 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "Use HH:MM on the 24-hour clock (for example 06:30), or off."; return 1; }; }
+v_agekey() { [ -z "$1" ] || [[ $1 =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "Paste the one public line that starts with age1 (age-keygen -y looking-glass-backup-key.txt on your own computer), never the key file. For another kind of key, copy the file instead. Or leave it empty."; return 1; }; }
 v_guid() { [[ $1 =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || { echo "The client ID looks like 1a2b3c4d-1234-5678-9abc-0123456789ab (Overview page of the app)."; return 1; }; }
 v_keyfile() {
   local p="${1/#\~/$HOME}"
@@ -1720,6 +1721,17 @@ The key is checked with NVD next."
     if reason="$(check_nvd "$NVD_API_KEY")"; then passed "NVD accepted the key."; break; fi
     after_failure NVD_API_KEY "NVD key" "$reason" NVD_API_KEY || break
   done
+  # the backup key's PUBLIC line (age), written to platform/backup_public_key at the backup step; asked only when this
+  # installation has no backup key yet. The private key is made and kept on the administrator's own computer. Unattended
+  # with no terminal, only when the answers file names it (an older answers file without the line never stops here).
+  BACKUP_AGE_KEY=""
+  if { [ "$INTERACTIVE" = 1 ] || [ -n "${ANS[BACKUP_AGE_KEY]+x}" ]; } && [ ! -e "$PF_DIR/backup_public_key" ] && [ ! -L "$PF_DIR/backup_public_key" ] && ! grep -qE '^BACKUP_PUBLIC_KEY=.+' "$PF_DIR/.env" 2>/dev/null; then
+    ask_input BACKUP_AGE_KEY "Backup key (optional)" "The daily backup is encrypted to a key whose private half stays OFF this server. On your own computer:
+  age-keygen -o looking-glass-backup-key.txt
+  age-keygen -y looking-glass-backup-key.txt
+Paste the line it prints (age1...). Leave empty to add platform/backup_public_key later:" "" v_agekey
+    BACKUP_AGE_KEY="$REPLY"
+  fi
   ask_menu ACCESS_MODE "Who can open Looking Glass" "Who should be able to reach the sign-in page? (Everyone still signs in with MFA.)" local \
     local   "Only this computer" \
     private "This computer and chosen networks (allow list)" \
@@ -2183,7 +2195,13 @@ if [ $WANT_PF = 1 ]; then
     bg_wait sudo bash "$PF_DIR/deploy/backup_timer.sh" db-account \
       || PF_WARN="${PF_WARN:+$PF_WARN }The report database is not in the daily backup yet: run sudo platform/deploy/backup_timer.sh db-account."
     if [ ! -s "$PF_DIR/backup_public_key" ] && ! grep -qE '^BACKUP_PUBLIC_KEY=.+' "$PF_DIR/.env" 2>/dev/null; then
-      PF_WARN="${PF_WARN:+$PF_WARN }Daily backup is on but refuses until you add a key: run age-keygen on your own computer and copy its public half to platform/backup_public_key (docs/OPERATIONS.md, Backups)."
+      # the line given at the question: written once, never over a file or link already there (set -C), mode 644
+      if [ -n "${BACKUP_AGE_KEY:-}" ] && v_agekey "$BACKUP_AGE_KEY" >/dev/null \
+         && (set -C; umask 022; printf '%s\n' "$BACKUP_AGE_KEY" > "$PF_DIR/backup_public_key") 2>/dev/null; then
+        log "backup public key written: platform/backup_public_key (the age line given at the question)"
+      else
+        PF_WARN="${PF_WARN:+$PF_WARN }Daily backup is on but refuses until you add a key: run age-keygen on your own computer and copy its public half to platform/backup_public_key (docs/OPERATIONS.md, Backups)."
+      fi
     fi
     PF_WARN="${PF_WARN:+$PF_WARN }Backups on this same disk are not a real backup: copy them off the server or set BACKUP_DIR to another disk."
   else

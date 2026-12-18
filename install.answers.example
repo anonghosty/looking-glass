@@ -79,6 +79,8 @@ MAPBOX_TOKEN=
 MALPEDIA_TOKEN=
 # optional: a free NVD API key (50 CVE look-ups per 30 s instead of 5): https://nvd.nist.gov/developers/request-an-api-key
 NVD_API_KEY=
+# optional: your backup key's public line (age-keygen -y looking-glass-backup-key.txt on your own computer; age1...)
+BACKUP_AGE_KEY=
 # local | private | public
 ACCESS_MODE=local
 # private only: allowed addresses and ranges

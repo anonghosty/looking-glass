@@ -197,6 +197,7 @@ outside the pipeline's folder and the platform's top	platform/deploy/update_help
 outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.path" "$unit_dir/$name.path"
 outside the pipeline's folder and the platform's top	platform/deploy/update_helper.sh	<top>	sudo install -m 644 "$project/deploy/$name.service" "$unit_dir/$name.service"
 backup_public_key	platform/deploy/update_libraries.sh	<top>	mv data/backup_public_key backup_public_key && chmod 644 backup_public_key \
+backup_public_key	install.sh	<top>	&& (set -C; umask 022; printf '%s\n' "$BACKUP_AGE_KEY" > "$PF_DIR/backup_public_key") 2>/dev/null; then
 data/ (platform)	platform/deploy/update_run.py	_open_dir_at	os.mkdir(name, 0o700, dir_fd=dfd)
 data/ (platform)	platform/deploy/update_run.py	_write_new_at	os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
 data/ (platform)	platform/deploy/update_run.py	open_state	os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode, dir_fd=dfd)
