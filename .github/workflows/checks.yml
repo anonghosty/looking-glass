@@ -172,6 +172,18 @@ jobs:
       - name: ShellCheck (shell scripts)
         run: |
           find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 shellcheck -S warning
+  spelling:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
+        with:
+          python-version: "3.12"
+      - name: Install codespell
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/ci-tools/codespell.lock
+      - name: Spelling in docs and the top-level pages
+        run: codespell docs/ *.md
   unit:
     runs-on: ubuntu-24.04
     env:

@@ -11,7 +11,7 @@
   "documentDescribes": [
     "SPDXRef-Package-looking-glass"
   ],
-  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.18.2-fbeae2e40d05e44e",
+  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.18.2-e84ab141b9fb05c8",
   "name": "looking-glass 2026.12.18.2",
   "packages": [
     {
