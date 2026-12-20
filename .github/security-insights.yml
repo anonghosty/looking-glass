@@ -1,0 +1,518 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# OpenSSF Security Insights 2.0.0 (https://github.com/ossf/security-insights-spec)
+header:
+  schema-version: 2.0.0
+  last-updated: '2026-12-20'
+  last-reviewed: '2026-12-20'
+  url: https://github.com/anonghosty/looking-glass
+  comment: >-
+    This file contains all possible information for both project and repository,
+    though it is not required to include all of this information every time. Nor
+    is it required to include both a project and repository section if the
+    project section is intended to be inherited by repositories via
+    header.project-si-source
+project:
+  name: Looking Glass
+  homepage: https://p-l-g.org
+  funding: ''
+  roadmap: https://github.com/anonghosty/looking-glass/blob/main/docs/ROADMAP.md
+  steward:
+    uri: https://github.com/anonghosty
+    comment: >-
+      Primary project steward and maintainer responsible for the overall
+      development, architecture, security oversight, release management,
+      repository administration, and review and approval of contributions to
+      Looking Glass.
+  administrators:
+    - name: Ike Owuraku Amponsah
+      affiliation: PhosVista Community Initiative
+      email: ike@p-l-g.org
+      social: https://github.com/anonghosty
+      primary: true
+  documentation:
+    quickstart-guide: https://docs.p-l-g.org/INSTALLATION/
+    detailed-guide: https://docs.p-l-g.org/
+    code-of-conduct: https://github.com/anonghosty/looking-glass/blob/main/CODE_OF_CONDUCT.md
+    release-process: https://github.com/anonghosty/looking-glass/releases
+    support-policy: https://github.com/anonghosty/looking-glass/blob/main/docs/TROUBLESHOOTING.md
+    signature-verification: https://docs.p-l-g.org/INSTALLATION/#checking-a-releases-signature
+  repositories:
+    - name: Looking Glass
+      url: https://github.com/anonghosty/looking-glass
+      comment: >-
+        The primary Looking Glass application: a security intelligence and
+        investigation platform focused on ingesting, processing, correlating and
+        analysing Shadowserver threat intelligence reports. It provides
+        investigation workflows, security advisory generation, audit
+        capabilities and integrations with external threat intelligence
+        platforms.
+    - name: Looking Glass Libraries
+      url: https://github.com/anonghosty/looking-glass-libraries
+      comment: >-
+        A dedicated dependency distribution and recovery repository for the
+        Looking Glass ecosystem. It maintains release-specific bundles of locked
+        Python dependencies, providing an alternative acquisition source when
+        PyPI is unavailable or a package fails integrity verification.
+        Dependencies are validated against the SHA-256 hashes recorded in the
+        project's requirements.lock files before installation, supporting
+        supply-chain integrity, tamper detection and installation continuity
+        during package registry outages or suspected compromise.
+    - name: Looking Glass HTTP Requests Decoding
+      url: https://github.com/anonghosty/http-requests-decoding
+      comment: >-
+        A dedicated repository for the private submission and analysis of
+        encoded HTTP beacon requests that Looking Glass cannot currently decode.
+        CSIRT analysts initiate the process manually from **Findings → Requests
+        Looking Glass could not decode → Send to the Looking Glass creator →
+        Download the decoding request**. The resulting sanitised request file is
+        submitted privately through the repository's GitHub **Report a
+        vulnerability** security advisory form.
+
+
+        The maintainer investigates the submitted encoding, develops the
+        appropriate decoder and writes tests using fabricated values only. The
+        resulting decoder is then incorporated into a subsequent Looking Glass
+        release. Actual submitted requests are never committed to this
+        repository or the main platform.
+
+
+        The repository is intentionally isolated from Looking Glass: no code
+        from it executes within the platform, and no automated communication or
+        data transfer takes place between the two. This provides a controlled,
+        analyst-initiated mechanism for expanding beacon-decoding coverage while
+        protecting sensitive constituent and device information.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    bug-bounty-program: ''
+    contact:
+      name: Looking Glass Project Security
+      email: security@p-l-g.org
+      primary: true
+    security-policy: https://github.com/anonghosty/looking-glass/blob/main/.github/SECURITY.md
+    in-scope:
+      - ''
+    out-of-scope:
+      - ''
+    pgp-key: >-
+      -----BEGIN PGP PUBLIC KEY BLOCK----- 
+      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
+      B4GGA3aOB5uNZe1CzudYpHg= =w0Yt -----END PGP PUBLIC KEY BLOCK-----
+    comment: >-
+      Looking Glass Project Security handles vulnerabilities in the Looking
+      Glass software.
+
+
+      How to report:
+
+      - Preferred: use the private advisory form on GitHub (Security tab of
+      anonghosty/looking-glass). Please do not open a public issue.
+
+      - No GitHub account: email security@p-l-g.org. You can encrypt your report
+      with our PGP key.
+
+
+      Please include steps to reproduce and the release tag or commit you are
+      running. Leave out tokens, passwords and addresses.
+
+
+      Problems in a specific Looking Glass installation should be reported to
+      the CSIRT team that runs that installation, not to us.
+
+
+      Only the latest release receives security fixes. Fixed vulnerabilities are
+      listed under "Security" in the release notes and in CHANGELOG.md.
+repository:
+  url: https://github.com/anonghosty/looking-glass
+  status: active
+  bug-fixes-only: false
+  accepts-change-request: true
+  accepts-automated-change-request: false
+  no-third-party-packages: false
+  core-team:
+    - name: Ike Owuraku Amponsah
+      affiliation: PhosVista Community Initiative
+      email: ike@p-l-g.org
+      social: https://github.com/anonghosty
+      primary: true
+  documentation:
+    contributing-guide: https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md
+    review-policy: https://github.com/anonghosty/looking-glass/blob/main/CONTRIBUTING.md
+    security-policy: https://docs.p-l-g.org/SECURITY/
+    governance: https://docs.p-l-g.org/GOVERNANCE/
+    dependency-management-policy: https://docs.p-l-g.org/SECURITY/
+  release:
+    changelog: https://github.com/anonghosty/looking-glass/blob/main/CHANGELOG.md
+    automated-pipeline: false
+    attestations:
+      - name: SPDX SBOM
+        predicate-uri: https://spdx.dev/Document
+        location: https://github.com/anonghosty/looking-glass/blob/main/looking-glass-sbom.spdx.json
+        comment: >-
+          SPDX 2.3 software bill of materials made from the lock files, dated
+          with the release. Every release tag and commit on main is also signed
+          with the maintainer's SSH key
+          SHA256:OgsRca17219/hsf7eF8MztBJXbPMgEYzatsAqKWznlU (ED25519); per-file
+          SHA-256 fingerprints are in platform/.release_fingerprints. How to
+          verify: docs/INSTALLATION.md, "Checking a release's signature
+    distribution-points:
+      - uri: https://github.com/anonghosty/looking-glass
+        comment: >-
+          Source repository. Install by cloning and checking out the latest
+          signed release tag, then running ./install.sh (see
+          docs/INSTALLATION.md).
+      - uri: https://sourceforge.net/projects/looking-glass-gh/
+        comment: >-
+          Signed release tags (vYYYY.MM.DD). Only the latest release receives
+          security fixes.
+      - uri: https://sourceforge.net/projects/looking-glass-gh/
+        comment: >-
+          Secondary download: release archive (.tar.gz) of the latest stable
+          release. GitHub is the primary source. A .tar.gz is not a git
+          checkout, so the installer cannot check the release signature itself;
+          verify the archive against the signed tag as in docs/INSTALLATION.md,
+          "Checking a release's signature".
+    license:
+      url: https://github.com/anonghosty/looking-glass/blob/main/LICENSE
+      expression: AGPL-3.0-only
+  security:
+    assessments:
+      self:
+        evidence: https://www.bestpractices.dev/projects/16699
+        date: 10/12/2026
+        comment: >-
+          OpenSSF Best Practices badge, project 16699: Passing level achieved
+          (100%); Silver 98%; Gold 65%. The only Silver criterion not met is
+          access continuity, because the project has a single maintainer today;
+          the plan to add a second maintainer is stated openly. Gold
+          additionally needs a second person (bus factor, two-person review) and
+          further hardening. The answers are given by the project and published
+          by the Open Source Security Foundation on bestpractices.dev; the
+          criteria and their evidence are public there.  
+
+
+          How the project is built, checked and assessed is summarised for
+          reviewers in docs/REVIEWERS.md; security controls, threat model and
+          operator checklist are in docs/SECURITY.md and docs/ARCHITECTURE.md.
+
+
+          Every release is checked by: the full test suite on made-up data
+          (privacy per role, CSRF on every write route, masking, findings, the
+          pipeline); GitHub's checks (unit and database tests, dependency audit
+          with pip-audit, Ruff, Bandit, ShellCheck, CodeQL); a security
+          self-check (platform/security_testing/security_retest.py); every page
+          for every role in a browser plus a WCAG 2.2 AA scan; a scan of what is
+          published for secrets and keys; and a signed commit and tag (SSH,
+          ED25519). After publishing, each point of an AI-assisted security
+          review that holds against the code is fixed in the next release. Every
+          commit carries a DCO sign-off; Actions and CI tools are pinned by
+          hash; libraries are hash-locked; an SPDX SBOM ships with each release.
+
+
+          Incident response: private reports via GitHub advisories or
+          security@p-l-g.org; acknowledged within 5 working days, assessed
+          within 14 days, fixed within 30/60/90 days by severity, then released
+          with a CHANGELOG Security entry, a GitHub advisory and a CVE where
+          applicable.
+
+
+          Known limitations: only the latest release receives security fixes;
+          the Content Security Policy still allows inline styles (style-src
+          'unsafe-inline'; scripts are nonce-restricted), under review; release
+          archives outside git (e.g. SourceForge .tar.gz) cannot be
+          signature-checked by the installer.
+      third-party:
+        - evidence: ''
+          date: ''
+          comment: ''
+    champions:
+      - name: Ike Owuraku Amponsah
+        email: ike@p-l-g.org
+        primary: true
+    tools:
+      - name: Bandit
+        type: SAST
+        version: 1.9.4
+        rulesets:
+          - andit default tests; fails on medium and high severity (-ll)
+          - tests folders excluded
+          - low severity listed but not failing
+          - 'findings kept on purpose are marked "# nosec <id>  # reason'
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >-
+              Runs in CI on every push and pull request, and locally by the
+              maintainer before each release; local results are not published.
+          ci:
+            name: Checks Workflow
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            comment: >-
+              Python static security analysis of platform/ and database/ on
+              every push and pull request, installed from a hash-locked file
+              (.github/ci-tools/static-analysis.lock).
+          release:
+            name: Checks on every release tag
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/tags
+            comment: >
+              Every release is a signed tag on a commit that has passed the
+              checks workflow; open any tag's commit to see that release's
+              results. All runs:
+              https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        comment: ''
+      - name: ShellCheck
+        type: SAST
+        version: 0.11.0
+        rulesets:
+          - >-
+            Severity warning and above (-S warning) fails; findings kept on
+            purpose are marked "# shellcheck disable=SCxxxx  # reason"
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >-
+              Runs in CI on every push and pull request, and locally in the full
+              test suite (tests/check_shellcheck.py) before each release; local
+              results are not published.
+          ci:
+            name: Checks Workflow
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            comment: ''
+          release:
+            name: Checks on every release tag
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/tags
+            comment: >
+              Every release is a signed tag on a commit that has passed the
+              checks workflow; open any tag's commit to see that release's
+              results. All runs:
+              https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        comment: >-
+          Checks every shell script in the repository on every push and pull
+          request (shellcheck-py 0.11.0.1). Also runs in the full local test
+          suite (tests/check_shellcheck.py), which fails on any other version.
+      - name: Ruff
+        type: Linter (static analysis)
+        version: 0.17.6
+        rulesets:
+          - >-
+            ruff.toml: F, E9, E711, E712, E713, E714, E721, E722, W6, B006,
+            B008, B023
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >-
+              Runs in CI on every push and pull request, and locally in the full
+              test suite (tests/check_shellcheck.py) before each release; local
+              results are not published.
+          ci:
+            name: Checks Workflow
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            comment: >-
+              Coding rules for platform/ and database/ (errors, unsafe
+              comparisons, bare except, bugbear rules); a change that breaks one
+              fails CI.
+          release:
+            name: Checks on every release tag
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/tags
+            comment: >-
+              Every release is a signed tag on a commit that has passed the
+              checks workflow; open any tag's commit to see that release's
+              results. All runs:
+              https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        comment: ''
+      - name: pip-audit
+        type: Dependency scanner (SCA)
+        version: 2.10.1
+        rulesets:
+          - >-
+            OSV and PyPI advisory data; --require-hashes against the lock files
+            (platform, database and docs requirements.lock)
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >
+              Runs in CI on every push and pull request, and locally by the
+              maintainer before each release; local results are not published.
+          ci:
+            name: Checks Workflow
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            comment: >-
+              Checks the exact pinned Python libraries for known vulnerabilities
+              on every push and pull request. Libraries install only with
+              --require-hashes, so a changed file stops the job.
+          release:
+            name: Checks on every release tag
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/tags
+            comment: >-
+              Every release is a signed tag on a commit that has passed the
+              checks workflow; open any tag's commit to see that release's
+              results. All runs:
+              https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        comment: ''
+      - name: Looking Glass security test suite
+        type: Security regression tests (custom)
+        version: Based on release
+        rulesets:
+          - Privacy per role
+          - CSRF on every write route
+          - Data masking
+          - sign-in/MFA/step-up
+          - sessions (DBSC)
+          - CSP
+          - HTTPS/HSTS
+          - request limits
+          - audit log
+          - SBOM and CI pins
+          - >-
+            an outside-connection guard fails any check that contacts anything
+            except the runner and its database
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >-
+              Part runs in CI on every push and pull request; the full suite
+              (tests/run_all_checks.sh) and the security retest run locally on a
+              test system before each release, as described in
+              docs/OPERATIONS.md (Checking your installation); local results are
+              not published.
+          ci:
+            name: Checks Workflow
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
+            comment: >-
+              Part runs in CI (checks.yml: unit, database and pipeline jobs).
+              The full suite (platform/tests/run_all_checks.sh) and the live
+              security retest (platform/security_testing/security_retest.py) run
+              on a test system before each release. The version follows the
+              project's release.
+          release:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: ''
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        comment: ''
+      - name: CodeQL
+        type: SAST
+        version: ''
+        rulesets:
+          - >-
+            GitHub code scanning default setup (Python, JavaScript, GitHub
+            Actions)
+          - ''
+        results:
+          adhoc:
+            name: ''
+            predicate-uri: ''
+            location: ''
+            comment: >-
+              Runs in CI on every push and pull request, and locally by the
+              maintainer before each release; local results are not published.
+          ci:
+            name: Code scanning
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/security/code-scanning
+            comment: >-
+              GitHub code scanning (CodeQL) is enabled and runs on pushes and
+              pull requests. Findings are fixed; for example,
+              tests/check_redos_bounds.py covers the report-text regexes CodeQL
+              flagged.
+          release:
+            name: Code scanning (continuous)
+            predicate-uri: ''
+            location: https://github.com/anonghosty/looking-glass/security/code-scanning
+            comment: >-
+              CodeQL scans the default branch continuously; every release is
+              tagged from it.
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        comment: ''
