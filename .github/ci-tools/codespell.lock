@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+# The GitHub checks' tools: codespell (the spelling job), every version exact, each file by its SHA-256 (the wheel PyPI
+# publishes for Python 3.12 on x86-64 Linux, the runner's). Installed with pip --require-hashes --only-binary=:all:.
+# To change a version: pip download --no-deps the new wheel, sha256sum it, and replace its line here.
+codespell==2.4.3 \
+    --hash=sha256:af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a

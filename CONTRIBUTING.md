@@ -86,6 +86,8 @@ The coding rules, from the top of the repository (`pip install ruff==0.17.6`, CI
 ruff check platform database
 ```
 
+The spelling in the guides is checked in CI with [codespell](https://github.com/codespell-project/codespell): `codespell docs/ *.md`. The project words it allows are listed in `.codespellrc`.
+
 CI runs the same checks on pull requests; they must pass.
 
 ## Changing the libraries

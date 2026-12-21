@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: the Looking Glass contributors
+[codespell]
+ignore-words-list = Shadowserver,CSIRT,ASN,sinkhole,MISP,OpenCTI,CVE,CVSS,CISA,NCSC,WHOIS,RDAP,anycast,bogon
+skip = docs/media,docs/assets/*.png
