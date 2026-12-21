@@ -35,7 +35,9 @@ the few devices that matter, and reports you can send. One modest server and a g
 [Read the user guide](USER_GUIDE.md){ .md-button }
 [See it used](USE_CASES.md){ .md-button }
 
-<p class="lg-badges"><a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices"></a></p>
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices" height="20"></a>&nbsp;&nbsp;<a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/baseline" alt="OpenSSF Baseline" height="20"></a>
+</p>
 
 <p align="center"><a href="https://phosvista.org"><img src="assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
 
