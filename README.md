@@ -11,7 +11,16 @@
 Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<br>
 <sub>Built by <a href="https://www.linkedin.com/in/iowuraku">Ike Owuraku Amponsah</a>, Cybersecurity Threat Intelligence Analyst</sub></p>
 
-<p align="center"><a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices"></a></p>
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/16699">
+    <img src="https://www.bestpractices.dev/projects/16699/badge"
+         alt="OpenSSF Best Practices">
+  </a>
+  <a href="https://www.bestpractices.dev/projects/16699">
+    <img src="https://www.bestpractices.dev/projects/16699/baseline"
+         alt="OpenSSF Baseline">
+  </a>
+</p>
 
 <p align="center"><a href="https://phosvista.org"><img src="docs/assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
 
