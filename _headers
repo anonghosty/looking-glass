@@ -1,0 +1,14 @@
+# Response headers for the home page (https://p-l-g.org/) on Cloudflare Pages.
+# GitHub Pages ignores this file. The page loads only its own files: globe.js, globe.bin,
+# the fonts in fonts/ and logo-mark.svg, so everything else is refused.
+# style-src: the SHA-256 of the one <style> block in index.html. If you change that block,
+# its hash changes and the page loses its styles until this value is updated:
+#   perl -0777 -ne 'print $1 if /<style>(.*?)<\/style>/s' index.html | openssl dgst -sha256 -binary | openssl base64
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'sha256-bfLU0RsfXwS1JMezoRJdg56mHWq74ADq/uVycmNAIxk='; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
