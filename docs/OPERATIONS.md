@@ -483,7 +483,8 @@ Installations take their Python libraries only from the lock files (`requirement
    `tests/check_installer_supply.py`, `tests/check_requirements_complete.py`). The page sweep opens every page of every
    role in a browser on a test installation with made-up data; it runs only while at least 5 GB of memory stays free,
    else it waits and never counts as passed.
-4. **Check for known vulnerabilities** (GitHub's checks run the same):
+4. **Check for known vulnerabilities** (GitHub's checks run the same, and pass over only what
+   `.github/vex/` records):
    ```bash
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock -s osv   # known-malicious packages too

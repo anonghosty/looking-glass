@@ -144,9 +144,12 @@ jobs:
         run: |
           # pip-audit==2.10.1 and what it needs, each file by its SHA-256 (.github/ci-tools/pip-audit.lock)
           python -m pip install --require-hashes --only-binary=:all: -r .github/ci-tools/pip-audit.lock
-          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock --progress-spinner off
+          # one notice is passed over, by its id: CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), Pillow 13.0.0, 2026-12-22. No fixed
+          # version exists and Looking Glass does not call the function (.github/vex/looking-glass.openvex.json). Remove it
+          # when a fixed Pillow exists: tests/check_ci_pins.py fails once the lock has another version, or after 2027-01-21
+          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock --progress-spinner off --ignore-vuln CVE-2026-137940
           # the same locks against OSV, which also lists known-malicious packages (the call above asks PyPI)
-          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock -s osv --progress-spinner off
+          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock -s osv --progress-spinner off --ignore-vuln CVE-2026-137940
   static-analysis:
     # Static code analysis on every push and pull request, so on every release (OpenSSF Best Practices, 2026-11-15):
     # Bandit for the Python code (fails on medium or high severity; the low ones are listed) and ShellCheck for the

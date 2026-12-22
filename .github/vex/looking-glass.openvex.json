@@ -1,0 +1,24 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/anonghosty/looking-glass/blob/main/.github/vex/looking-glass.openvex.json",
+  "author": "The Looking Glass maintainers",
+  "timestamp": "2026-12-22T09:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-137940",
+        "aliases": ["GHSA-rr9w-vmjp-9cg9"]
+      },
+      "products": [
+        {
+          "@id": "pkg:github/anonghosty/looking-glass@v2026.12.21",
+          "subcomponents": [{ "@id": "pkg:pypi/pillow@13.0.0" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The fault is in Pillow's ImageMath division and modulo. Looking Glass does not call ImageMath, and the PDF library it uses does not name it (found by a search of the code, not by a run). Only an administrator's logo (PNG or JPEG, at most 40 KB) and the watermark Looking Glass draws itself reach Pillow. No fixed version exists on 2026-12-22; Pillow is updated when one does."
+    }
+  ]
+}

@@ -390,4 +390,5 @@ OSV (`-s osv`), which lists known-malicious packages. A dependency named there i
 a release shipped it.
 
 **VEX.** Findings that do not affect Looking Glass are recorded as OpenVEX in `.github/vex/looking-glass.openvex.json`,
-published with the release (none so far).
+published with the release. One so far: Pillow 13.0.0, GHSA-rr9w-vmjp-9cg9, no fixed version yet; Looking Glass does not
+call the affected function, and only an administrator's logo and its own watermark reach the library.

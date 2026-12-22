@@ -250,14 +250,16 @@ repository:
           Every release is checked by: the full test suite on made-up data
           (privacy per role, CSRF on every write route, masking, findings, the
           pipeline); GitHub's checks (unit and database tests, dependency audit
-          with pip-audit, Ruff, Bandit, ShellCheck, CodeQL); a security
-          self-check (platform/security_testing/security_retest.py); every page
-          for every role in a browser plus a WCAG 2.2 AA scan; a scan of what is
-          published for secrets and keys; and a signed commit and tag (SSH,
-          ED25519). After publishing, each point of an AI-assisted security
-          review that holds against the code is fixed in the next release. Every
-          commit carries a DCO sign-off; Actions and CI tools are pinned by
-          hash; libraries are hash-locked; an SPDX SBOM ships with each release.
+          with pip-audit, Ruff, Bandit, ShellCheck, CodeQL); a scan of what
+          is published for secrets and keys; and a signed commit and tag (SSH,
+          ED25519). A security self-check (platform/security_testing/
+          security_retest.py) and a pass over every page for every role in a
+          browser with a WCAG 2.2 AA scan are run too, but not before every
+          release: v2026.12.21 had neither. After publishing, each point of an
+          AI-assisted security review that holds against the code is fixed in
+          the next release. Every commit carries a DCO sign-off; Actions and CI
+          tools are pinned by hash; libraries are hash-locked; an SPDX SBOM
+          ships with each release.
 
 
           Incident response: private reports via GitHub advisories or

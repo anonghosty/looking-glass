@@ -8,6 +8,7 @@ tools/release_root/ (the development tree). One row checks the workflows' test l
 file of the step's working directory (the pipeline's tests/ for working-directory: database). Without the pipeline
 beside the platform (database/ or shadowserver/), its loop names cannot be checked: the run then exits 77 (skipped,
 never a pass). Run: .venv/bin/python tests/check_ci_pins.py"""
+import datetime
 import glob
 import os
 import re
@@ -68,6 +69,49 @@ AUDIT = r"^\s*pip-audit --require-hashes --disable-pip -r platform/requirements\
 osv = re.search(AUDIT + r" -s osv( |$)", s, re.M) is not None
 ok("…asked of both lists: PyPI's (no -s) and OSV's (-s osv), which also lists known-malicious packages (2026-12-21)",
    osv and re.search(AUDIT + r"(?!.* (-s|--vulnerability-service)\b)", s, re.M) is not None)
+
+# a known vulnerability is passed over only by its id, in both calls, with a VEX statement, for the locked version it was
+# decided for and until a date (docs/SECURITY.md, "Dependency policy"): {id: (library, locked version, last day)}
+EXCEPTED = {"CVE-2026-137940": ("pillow", "13.0.0", "2027-01-21")}
+# the last day counts for the maintainer and on GitHub; an installation's own run does not fail because time passed
+DATED = bool(os.environ.get("GITHUB_ACTIONS")) or os.path.isfile(os.path.join(HERE, "tools", "make_release.py"))
+
+
+def exception_problems(workflow, lock, vex, today):
+    bad, calls = [], [ln for ln in workflow.splitlines() if re.match(r"\s*pip-audit ", ln)]
+    for ln in calls:
+        if sorted(re.findall(r"--ignore-vuln[ =](\S+)", ln)) != sorted(EXCEPTED):
+            bad.append(f"passed over: not exactly {', '.join(EXCEPTED)}: {ln.strip()[-70:]}")
+    if workflow.count("--ignore-vuln") != len(calls) * len(EXCEPTED):
+        bad.append("--ignore-vuln outside the pip-audit calls")
+    for vid, (lib, version, last) in EXCEPTED.items():
+        if not re.search(rf"^{re.escape(lib)}=={re.escape(version)}(?=[\s;\\]|$)", lock, re.M):
+            bad.append(f"{vid}: the lock no longer has {lib} {version}: remove the exception")
+        if today > last:
+            bad.append(f"{vid}: passed over since before {last}: decide again")
+        if f'"{vid}"' not in vex:
+            bad.append(f"{vid}: no VEX statement")
+    return bad
+
+
+def read(path):
+    if not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+lock = read(os.path.join(HERE, "requirements.lock"))
+vex = read(os.path.join(wf_dir, "..", "vex", "looking-glass.openvex.json"))
+bad = exception_problems(s, lock, vex, datetime.date.today().isoformat() if DATED else "")
+ok("a known vulnerability is passed over only as recorded: this id, this locked version, a VEX statement, until its date", not bad, "; ".join(bad))
+C, V = "  pip-audit -r a.lock --ignore-vuln CVE-2026-137940\n", '"CVE-2026-137940"'
+ok("planted: a good exception passes; another id, none, one elsewhere, a new version, a day too late and no statement are each found",
+   not exception_problems(C + C, "pillow==13.0.0 \\\n", V, "2027-01-21")
+   and all(len(exception_problems(*p)) == 1 for p in (
+       (C + C.replace("137940", "1") , "pillow==13.0.0", V, "2027-01-21"), (C + "  pip-audit -r a.lock\n" + "# --ignore-vuln", "pillow==13.0.0", V, "2027-01-21"),
+       (C + "x --ignore-vuln CVE-1\n", "pillow==13.0.0", V, "2027-01-21"), (C, "pillow==13.0.1", V, "2027-01-21"),
+       (C, "pillow==13.0.0", V, "2027-01-22"), (C, "pillow==13.0.0", "", "2027-01-21"))))
 
 # .github/security-insights.yml (2026-12-21): the faults its first version had, which the schema 2.2.0 refuses. The full
 # check is the schema's own: cue vet -c -d '#SecurityInsights' schema.cue security-insights.yml (before each change)
