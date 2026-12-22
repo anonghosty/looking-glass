@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 # Response headers for the documentation site on Cloudflare Pages (MkDocs copies this file to the top of the built
-# site). Read the Docs ignores it. Every source the policy allows, and why:
+# site). Every source the policy allows, and why:
 #   'self'                            the site's own pages, styles, scripts, images, search index and search worker
 #   script-src 'unsafe-inline'        the Material theme's small inline scripts in every page (its settings, the colour
 #                                     scheme); their text differs with the page's depth, so no fixed hash fits all
@@ -21,8 +21,8 @@
 # for, mermaid@11) under docs/assets/javascripts/vendor/ and list it first under extra_javascript in mkdocs.yml; the
 # theme then finds Mermaid already loaded and fetches nothing, and https://unpkg.com can go. The inline scripts still
 # need 'unsafe-inline' or one hash per page depth.
-# Testing: a change to these headers is first opened on a Cloudflare Pages branch preview, through a pull request,
-# before docs.p-l-g.org moves to it; never on main first.
+# Testing: a change to these headers is first opened on a Cloudflare Pages branch preview, through a pull request;
+# never on main first.
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://www.bestpractices.dev; connect-src 'self' https://api.github.com; frame-src https://www.youtube-nocookie.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests

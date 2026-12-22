@@ -32,9 +32,12 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from auth import Users, new_recovery_codes, totp_at, totp_new_secret  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import local_service  # noqa: E402  (which certificate is this installation's own)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-TLS = os.path.exists(os.path.join(ROOT, "data", "tls", "cert.pem"))
+CERT = os.path.join(ROOT, "data", "tls", "cert.pem")
+TLS = os.path.exists(CERT)
 
 
 def _service_port():
@@ -57,19 +60,13 @@ def _service_port():
 def _install_local_opener():
     """Every urllib request of this script carries this installation's automation key (data/automation.key; the
     service accepts it from this computer only), says it comes from this computer (X-Forwarded-For, for a service
-    behind a reverse proxy) and trusts the installation's own HTTPS certificate (data/tls/cert.pem)."""
-    import ssl
+    behind a reverse proxy) and accepts the installation's own HTTPS certificate only (local_service.own_https)."""
     try:
         with open(os.path.join(ROOT, "data", "automation.key")) as fh:
             key = fh.read().strip()
     except OSError:
         key = ""
-    ctx = None
-    if TLS:
-        ctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem"))
-        ctx.check_hostname = False                  # the certificate may name the machine, not 127.0.0.1
-        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx)) if ctx else urllib.request.build_opener()
+    op = urllib.request.build_opener(*([local_service.own_https(CERT)] if TLS else []))
     op.addheaders = ([("X-LG-Automation", key)] if key else []) + [("User-Agent", "LookingGlass-checks"),
                                                                    ("X-Forwarded-For", "127.0.0.1")]
     urllib.request.install_opener(op)
@@ -272,12 +269,7 @@ def client():
     jar = http.cookiejar.CookieJar()
     handlers = [urllib.request.HTTPCookieProcessor(jar), NoRedirect()]
     if TLS:
-        import ssl
-        ctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem")); ctx.check_hostname = False
-        # the server's own certificate is trusted by itself: a bought one comes with its chain but not its root
-        # (2026-11-15: a domain certificate failed "unable to get issuer certificate"; self-signed worked)
-        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        handlers.append(local_service.own_https(CERT))
     op = urllib.request.build_opener(*handlers)
     op.addheaders = [("User-Agent", UA)]
     return op, jar
@@ -363,9 +355,10 @@ def make_user(name, role):
     users.set_password(name, pw, role)
     secret = totp_new_secret()
     codes, hashes = new_recovery_codes()
-    users._load()
-    users.data["users"][name].update(totp=secret, totp_last=None, recovery=hashes)
-    users.save()
+    with users.lock:
+        users._load()
+        users.data["users"][name].update(totp=secret, totp_last=None, recovery=hashes)
+        users.save()
     return pw, secret, codes
 
 
@@ -486,12 +479,13 @@ SELFTEST_PREFIX = "lg-selftest-"
 def remove_selftest_accounts():
     """Every lg-selftest-* account removed, with its passkeys (this test's own names only). Run at the start, for what
     a run that was stopped part way left (a kill skips the end), and at the end. Returns the names removed."""
-    users._load()
-    gone = [n for n in list(users.data.get("users", {})) if n.startswith(SELFTEST_PREFIX)]
-    for n in gone:
-        users.data["users"].pop(n, None)
-    if gone:
-        users.save()
+    with users.lock:
+        users._load()
+        gone = [n for n in list(users.data.get("users", {})) if n.startswith(SELFTEST_PREFIX)]
+        for n in gone:
+            users.data["users"].pop(n, None)
+        if gone:
+            users.save()
     try:
         pks = _passkey_store()
         for n in set(gone) | {ADMIN, VIEWER}:
@@ -570,11 +564,11 @@ class RunRecords:
         self.greeted = set(_json_of("greetings.json"))
         self.toured = set(_json_of("tour_seen.json"))
         self.invites = set(_json_of("invites.json"))
-        self.kept = {}
+        self.before = {}
         for n in self.KEPT:
             p = os.path.join(_DATA, n)
-            self.kept[n] = (_bytes_of(n), (os.stat(p).st_mode & 0o777) if os.path.exists(p) else 0o600)
-        self.last = {n: raw for n, (raw, _) in self.kept.items()}   # each file as this run last left it
+            self.before[n] = (_bytes_of(n), (os.stat(p).st_mode & 0o777) if os.path.exists(p) else 0o600)
+        self.last = {n: raw for n, (raw, _) in self.before.items()}   # each file as this run last left it
         self.foreign = set()                                        # saved by someone else before one of the run's saves
 
     def before_save(self, n):
@@ -645,7 +639,7 @@ class RunRecords:
                 _write_whole(name, json.dumps(d).encode("utf-8"))
             out[name] = len(gone)
         same, others = True, []
-        for n, (raw, mode) in self.kept.items():
+        for n, (raw, mode) in self.before.items():
             now = _bytes_of(n)
             if now == raw:
                 continue
@@ -788,10 +782,7 @@ try:
     stolen = [c for c in op2.handlers if isinstance(c, urllib.request.HTTPCookieProcessor)][0].cookiejar
     th = [urllib.request.HTTPCookieProcessor(stolen), NoRedirect()]
     if TLS:                                   # the attacker's browser connects over HTTPS like everyone else
-        import ssl
-        tctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem")); tctx.check_hostname = False
-        tctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN          # (a bought certificate's chain: see above)
-        th.append(urllib.request.HTTPSHandler(context=tctx))
+        th.append(local_service.own_https(CERT))
     thief = urllib.request.build_opener(*th)
     thief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(thief, "/api/clock"); ok("stolen cookie from another browser -> refused (401)", s == 401, str(s))
@@ -822,10 +813,7 @@ try:
     pj = [c for c in pop.handlers if isinstance(c, urllib.request.HTTPCookieProcessor)][0].cookiejar
     ph2 = [urllib.request.HTTPCookieProcessor(pj), NoRedirect()]
     if TLS:
-        import ssl
-        pctx = ssl.create_default_context(cafile=os.path.join(ROOT, "data", "tls", "cert.pem")); pctx.check_hostname = False
-        pctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN          # (a bought certificate's chain: see above)
-        ph2.append(urllib.request.HTTPSHandler(context=pctx))
+        ph2.append(local_service.own_https(CERT))
     pthief = urllib.request.build_opener(*ph2); pthief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(pthief, "/api/clock"); ok("a stolen 5-day cookie from another browser is refused, and the session ends", s == 401 and req(pop, "/api/clock")[0] == 401, str(s))
     # rotation of long sessions (unit check of the session store; on the server it happens every 12 hours)
@@ -868,7 +856,8 @@ try:
     s, _, _ = kept_post(aop, "/api/settings", as_now, {"Content-Type": "application/json", "X-CSRF-Token": t}, aop); ok("admin + CSRF token + same values -> saved (200)", s == 200, str(s))
 
     print("\nPassword change ends sessions")
-    users._load(); users.data["users"][VIEWER]["changed"] = int(time.time()) + 1; users.save()
+    with users.lock:
+        users._load(); users.data["users"][VIEWER]["changed"] = int(time.time()) + 1; users.save()
     time.sleep(1.2)
     s, _, _ = req(vop, "/api/clock"); ok("viewer session ended after a password change", s == 401, str(s))
 

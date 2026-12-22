@@ -108,6 +108,12 @@ try:
     ok("an admin sees the lock, with minutes left and the limits", r.status_code == 200
        and any(x["ip"] == "192.0.2.77" and x["name"] == "carol" and x["minutes_left"] >= 1 for x in j.get("locked", []))
        and j.get("limits", {}).get("account_fails") == throttle.account_fails, str(j)[:200])
+    real_max, told = throttle.address_lock_max, []
+    for cap in (throttle.address_window, 24 * 3600):
+        throttle.address_lock_max = cap
+        told.append(((a.get("/api/admin/lockouts", headers=H).json or {}).get("limits") or {}).get("address_max_hours"))
+    throttle.address_lock_max = real_max
+    ok("the cap is told only where locks can grow (0: they do not)", told == [0, 24], told)
     r = n.post("/api/admin/lockouts/unlock", json={"ip": "192.0.2.77", "name": "carol"}, headers=H)
     ok("an analyst cannot unlock (403)", r.status_code == 403 and throttle.locked("192.0.2.77", "carol"))
     r = a.post("/api/admin/lockouts/unlock", json={"ip": "192.0.2.77", "name": "carol"}, headers=H)
@@ -141,6 +147,41 @@ try:
     ok("an admin unlocks it", r.status_code == 200 and not throttle.locked("192.0.2.77", "carol"), str(r.status_code))
     ok("…written to the audit log as login_unlocked, with who and what", any(e == "login_unlocked" and k.get("user") == ADMIN
        and "192.0.2.77" in k.get("detail", "") for e, k in logged), str(logged))
+    # a whole office behind one address (2026-12-21): 20 typos by 20 people
+    print("An office behind one address")
+    office = "127.0.0.1"                                # where the test clients come from
+    for i in range(20):
+        throttle.failed(office, f"typo{i}")
+    throttle.ok(office, "typo3")
+    ok("one person's right sign-in does not lift the address lock; another address is not touched",
+       throttle.locked(office, "typo3") and not throttle.locked("192.0.2.78", "typo3"))
+    import signin_check
+    real_required, signin_check.passkeys_required = signin_check.passkeys_required, lambda: False
+    stepup.harness_off(False)                           # the fresh check on, as in the service
+    try:
+        r1 = a.post("/api/admin/lockouts/unlock", json={"ip": office}, headers=HC)
+        r = a.post("/api/stepup/code", json={"code": "000000", "method": "POST", "path": "/api/admin/lockouts/unlock"}, headers=HC)
+        r2 = a.post("/api/admin/lockouts/confirm/code", json={"code": "000000"}, headers=HC)
+    finally:
+        stepup.harness_off()
+        signin_check.passkeys_required = real_required
+    ok("an administrator signed in there: the ordinary fresh check waits too (429), the unlock's own is not stopped (a wrong code: 401, "
+       "the lock stays; a right one: tests/check_stepup.py)",
+       (r1.status_code, r.status_code, r2.status_code) == (403, 429, 401) and (r1.json or {}).get("stepup") == "code" and throttle.locked(office, "typo3"),
+       (r1.status_code, r.status_code, r2.status_code, r.get_data(as_text=True)[:200]))
+    s = sessions.s[auth._h(tok_a)]; keep = (s.get("persist"), s.get("created"))
+    s["persist"], s["created"] = True, s["created"] - 13 * 3600
+    r = a.post("/api/admin/lockouts/unlock", json={"ip": office}, headers=HC)
+    r2 = A.app.test_client().post("/login", data={"username": ADMIN, "password": "x"}, headers=H)
+    ok("an administrator there with an old session must sign in again, and cannot (this is what manage/unlock_signin.py is for)",
+       (r.status_code, r2.status_code) == (403, 429) and (r.json or {}).get("reauth"), (r.status_code, r2.status_code))
+    ok("...and is told so, with what works instead", all(w in (r.json or {}).get("error", "") for w in (
+        "does not work from here", "another administrator", "manage/unlock_signin.py")), r.json)
+    s["persist"], s["created"] = keep
+    logged.clear()
+    r = a.post("/api/admin/lockouts/unlock", json={"ip": office}, headers=HC)
+    ok("confirmed (the fresh check is off here): lifted, the audit entry names the address", r.status_code == 200
+       and not throttle.locked(office, "typo3") and any(k.get("target") == office for e, k in logged if e == "login_unlocked"), logged)
     import audit_portal
     ok("the Audit portal names it and counts it as a privileged action",
        audit_portal.LABEL.get("login_unlocked") and "login_unlocked" in audit_portal.PRIVILEGED and audit_portal.TAB_OF.get("login_unlocked") == "accounts")

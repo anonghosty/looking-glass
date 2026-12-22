@@ -22,12 +22,19 @@ from __future__ import annotations
 
 import os
 import shutil
-import time
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+import report_names
+
 MB = 1 << 20
 CHUNK = 1 << 20
+
+
+# the two ways of packing whose unpacking gives back at most the bytes asked for, so that the limits are looked at in time.
+# The other ways (bzip2, LZMA and later ones) can give a whole file at once; report zips use deflate, as nearly every zip does
+METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
 
 class ZipRefused(Exception):
@@ -91,6 +98,10 @@ def check_listing(infos, limits: Limits) -> None:
     if locked:
         raise ZipRefused(f"holds {len(locked)} file(s) encrypted with a password ({os.path.basename(locked[0].filename)[:80]}), "
                          "which cannot be unpacked without it")
+    other = [i for i in files if i.compress_type not in METHODS]
+    if other:
+        raise ZipRefused(f"holds {len(other)} file(s) packed in a way that is not unpacked here (method {other[0].compress_type}: "
+                         "only stored and deflate are)")
     if len(files) > limits.max_files:
         raise ZipRefused(f"holds {len(files)} files, more than {limits.max_files} (ZIP_MAX_FILES)")
     stated = sum(i.file_size for i in files)
@@ -130,15 +141,7 @@ def copy_member(zf, info, dst: Path, budget: Budget) -> int:
 
 def quarantine(zip_path: Path, base_dir: Path, reason: str) -> Path:
     """Move a refused zip out of the way, with a note of why; it is not unpacked or retried again."""
-    q = base_dir / "quarantine"
-    q.mkdir(parents=True, exist_ok=True)
-    dst, n = q / zip_path.name, 0
-    while os.path.lexists(dst) or os.path.lexists(f"{dst}.reason.txt"):     # never over an earlier one (or its link)
-        n += 1
-        dst = q / f"{zip_path.stem}-{int(time.time())}{f'-{n}' if n > 1 else ''}{zip_path.suffix}"
-    shutil.move(str(zip_path), dst)
-    dst.with_name(dst.name + ".reason.txt").write_text(
-        f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  refused: {reason}\n"
+    return report_names.keep_aside(zip_path, base_dir / "quarantine", lambda _kept: (
+        f"refused: {reason}\n"
         "Not unpacked. If it is a genuine report, raise the limit named above in .env and move the zip back into "
-        "attachments_backup/.\n", encoding="utf-8")
-    return dst
+        "attachments_backup/.\n"))

@@ -27,10 +27,32 @@ import os
 import re
 import reqjson
 import zipfile
+from datetime import datetime, timezone
 
 from flask import Response, g, jsonify, render_template, request
 
+import across_tally
 import findings as _findings      # acted_role / role_label: which role an administrator's step played
+
+
+def researcher_view(code, what, s):
+    """The researcher's view of a review: the Executive portal's breakdowns (s: a search's summary, or one organisation's
+    part of it), counts and names only."""
+    return {"code": code, "what": what,
+            "devices": s.get("devices", 0), "records": s.get("records", 0), "repeat": s.get("repeat", 0),
+            "multi_day": s.get("multi_day", 0), "same_day": s.get("same_day", 0), "networks": s.get("networks", 0),
+            "top_networks": [{"label": n["label"], "devices": n["devices"]} for n in (s.get("top_networks") or [])[:8]],
+            # every region (a short list by nature: no cap)
+            "regions": [{"label": r["label"], "devices": r["devices"]} for r in (s.get("regions") or [])],
+            "cities": [{"label": c["label"], "devices": c["devices"]} for c in (s.get("top_cities") or [])[:6]],
+            "per_day": s.get("per_day") or [], "kinds": s.get("kinds") or [], "ports": s.get("ports") or [],
+            # how many there are beside each top list ("Top 8 of 23 regions"): management reads them as complete
+            "regions_total": len(s.get("regions") or []),
+            "totals": {"top_networks": s.get("networks", 0) or len(s.get("networks_all") or []),
+                       "regions": len(s.get("regions") or []),
+                       "cities": s.get("cities", 0) or len(s.get("top_cities") or []),
+                       "kinds": (s.get("totals") or {}).get("kinds", len(s.get("kinds") or [])),
+                       "ports": (s.get("totals") or {}).get("ports", len(s.get("ports") or []))}}
 
 
 def install(app, ctx):
@@ -61,8 +83,11 @@ def install(app, ctx):
         if review and added:
             an = rv.get("analyst") or {}
             # exactly what was sent: the ticked patterns, and the ticked infections and CVEs/issues with their devices
-            job["enrich"] = {"cross": sent or [], "cross_total": len(sent or []), "multi_hosts": sum(x["hosts"] for x in sent or []),
-                             "sources": an.get("sources") or [], "days": an.get("days") or prev.get("days") or [],
+            sent_hosts = sum(x["hosts"] for x in sent or [])
+            job["enrich"] = {"cross": sent or [], "cross_total": an.get("patterns_total") or len(sent or []),
+                             # every device in two or more reports, beside those in the ticked patterns (never one for the other)
+                             "multi_hosts": max(sent_hosts, an.get("multi_hosts") or 0), "sent_hosts": sent_hosts,
+                             "tally": an.get("tally"), "sources": an.get("sources") or [], "days": an.get("days") or prev.get("days") or [], "any_of": an.get("any_of") or [],
                              "issues": s_iss, "issues_total": len(s_iss), "infections": s_inf,
                              "infections_hosts": len({d["ip"] for x in s_inf for d in x.get("devices") or []}) or sum(x["hosts"] for x in s_inf),
                              "services": [], "sent": True}
@@ -74,6 +99,8 @@ def install(app, ctx):
                           "sent_infections": s_inf if added else [],
                           "sent_issues": s_iss if added else [],
                           "days": (rv.get("analyst") or {}).get("days") or [],
+                          "any_of": (rv.get("analyst") or {}).get("any_of") or [],      # "on any of these days", as before it was sent
+                          "multi_hosts": (rv.get("analyst") or {}).get("multi_hosts") or 0,
                           "advisor": ctx["people_name"](review["assignee"]) if rv.get("decision") and review.get("assignee") else ""}
                          if review else None)
 
@@ -128,10 +155,13 @@ def install(app, ctx):
             if ip and ip not in asn_of:
                 asn_of[ip] = asn
         pv = job["preview"] or {}
+        job["_seen_in"] = pv.pop("_seen_in", None)         # each device's reports: stays here, for one network's own groups
         # each across-report pattern, infection and CVE/issue with its devices (to tick into the report, 2026-11-14:
         # the infections and CVEs could be seen but not ticked)
         for x in (pv.get("cross") or []) + (pv.get("infections") or []) + (pv.get("issues") or []):
-            x["devices"] = [{"ip": ip, "asn": str(asn_of.get(ip) or ""), "network": ctx["network"](asn_of.get(ip)) if asn_of.get(ip) else ""}
+            more = x.pop("more", {})                       # how many values few devices carry a device has beside the pattern
+            x["devices"] = [{"ip": ip, "asn": str(asn_of.get(ip) or ""), "network": ctx["network"](asn_of.get(ip)) if asn_of.get(ip) else "",
+                             **({"more": more[ip]} if ip in more else {})}
                             for ip in x.pop("ips", [])]
         job["needs_review"] = not pattern and bool((job["preview"] or {}).get("cross")) and not job.get("verify")
         if job["needs_review"]:
@@ -192,7 +222,9 @@ def install(app, ctx):
         for key, evs in (("found", found), ("around", around)):
             for e in evs:
                 d = str(e.get("extracted_date") or e.get("timestamp") or "")[:10]
-                if e.get("id") and d:
+                if "_calls" in e:                          # a sinkhole report beside a services search: no record of its own
+                    by_day[d].setdefault("calls", []).append(e)
+                elif e.get("id") and d:
                     # a pattern search holds both platforms' records: the services ones apart (lgsearch)
                     k_ = "found_svc" if pattern and e.get("_platform") == "services" else key
                     by_day[d].setdefault(k_, []).append(e["id"])
@@ -268,6 +300,7 @@ def install(app, ctx):
                     found.append(e)
                 if e.get("id") in ai:
                     around.append(e)
+            around += ids.get("calls") or []               # as they were at the search (combos.sink_calls)
         m = ctx["svc_matcher"](entry) if entry.get("section") == "services" and ctx.get("svc_matcher") else None
         per_day = [tuple(p) for p in kept["per_day"]]
         if rv.get("decision") == "analyst" or (rv.get("drilled") and rv.get("decision") == "researcher"):
@@ -345,7 +378,7 @@ def install(app, ctx):
         x = F.get(fid)
         rv = (x or {}).get("review") or {}
         ips = analyst_devices(rv)
-        if not ips or rv.get("drill"):
+        if rv.get("drill") or not (ips or (x or {}).get("network")):
             return
         k, _ = records_of(fid)
         if not k:
@@ -353,8 +386,10 @@ def install(app, ctx):
         comms = k["entry"].get("section") == "infections"
         m = k["m"]
         host = m.host if m is not None else ((lambda e: e.get("src_ip")) if comms else (lambda e: e.get("ip")))
-        label = f"The devices the analyst drilled down to in {rv['source']}" + (f", on {x['network']}" if x.get("network") else "")
-        figs, code_ = drill_build(rv["source"], comms, [e for e in k["found"] if host(e) in ips], label)
+        label = (f"The devices {'the analyst drilled down to in' if ips else 'of'} {rv['source']}"
+                 + (f", on {x['network']}" if x.get("network") else ""))
+        evs = [e for e in k["found"] if host(e) in ips] if ips else org_records(x, k, org_asns(x, k))
+        figs, code_ = drill_build(rv["source"], comms, evs, label)
         if not figs:
             return
         with F.lock:
@@ -427,9 +462,11 @@ def install(app, ctx):
             return None, (f"None of {network or 'this organisation'}'s devices are in the finding's records any more: "
                           "no report is made (it would not be about them).")
         job = {"id": f"review{fid}", "user": me, "log": [], "state": "done", "advisory": advisory, "file_base": file_base,
-               "flags_day": k.get("report_day"), "earlier": k.get("earlier") or {}, "kept_flags": k.get("flags")}
+               "flags_day": k.get("report_day"), "earlier": k.get("earlier") or {}, "kept_flags": k.get("flags"), "own_figures": own is not None}
         apply(job, x)
-        res = book.package(job, k["entry"], k["found"], k["per_day"], None, k["around"], k["m"], network=network or None,
+        # the days that were searched, never the days in memory when the report is made (a search of the report day has its own)
+        days = None if k.get("report_day") else [datetime.fromisoformat(d).replace(tzinfo=timezone.utc) for d, _ in k["per_day"]] or None
+        res = book.package(job, k["entry"], k["found"], k["per_day"], days, k["around"], k["m"], network=network or None,
                            asns=asns)
         z = zipfile.ZipFile(io.BytesIO(res["bytes"]))
         pdf = next(n for n in z.namelist() if n.endswith(".pdf"))
@@ -491,7 +528,7 @@ def install(app, ctx):
         if not x or not x.get("review") or not F.sees(x, user()[0], hp("settings")):
             return jsonify(error="No such review."), 404
         rv = x["review"]
-        if not rv.get("drill") and analyst_devices(rv):
+        if not rv.get("drill") and (analyst_devices(rv) or x.get("network")):
             # a review sent before management's figures were of the drill-down (2026-11-14): worked out once from its
             # kept records and kept with the finding
             try:
@@ -591,27 +628,12 @@ def install(app, ctx):
         if not to:
             return jsonify(error=err), getattr(F, "refusal_code", lambda e: 400)(err)
         entry, s = j["inputs"][0], j.get("summary") or {}
-        # the researcher's view: the Executive portal's breakdowns of the combination, counts and names only
-        researcher = {"code": entry["code"], "what": book.describe(entry["code"]) if hasattr(book, "describe") else entry["code"],
-                      "devices": s.get("devices", 0), "records": s.get("records", 0), "repeat": s.get("repeat", 0),
-                      "multi_day": s.get("multi_day", 0), "same_day": s.get("same_day", 0), "networks": s.get("networks", 0),
-                      "top_networks": [{"label": n["label"], "devices": n["devices"]} for n in (s.get("top_networks") or [])[:8]],
-                      # every region (a short list by nature: no cap)
-                      "regions": [{"label": r["label"], "devices": r["devices"]} for r in (s.get("regions") or [])],
-                      "cities": [{"label": c["label"], "devices": c["devices"]} for c in (s.get("top_cities") or [])[:6]],
-                      "per_day": s.get("per_day") or [], "kinds": s.get("kinds") or [], "ports": s.get("ports") or [],
-                      # how many there are beside each top list ("Top 8 of 23 regions"): management reads them as complete
-                      "regions_total": len(s.get("regions") or []),
-                      "totals": {"top_networks": s.get("networks", 0) or len(s.get("networks_all") or []),
-                                 "regions": len(s.get("regions") or []),
-                                 "cities": s.get("cities", 0) or len(s.get("top_cities") or []),
-                                 "kinds": (s.get("totals") or {}).get("kinds", len(s.get("kinds") or [])),
-                                 "ports": (s.get("totals") or {}).get("ports", len(s.get("ports") or []))}}
+        researcher = researcher_view(entry["code"], book.describe(entry["code"]) if hasattr(book, "describe") else entry["code"], s)
         # the analyst's view: each ticked pattern, how many hosts share exactly that infrastructure, in which reports
-        analyst = {"patterns": [{"code": c, "hosts": avail[c]["hosts"], "parts": [{"title": p["title"], "items": p["items"]} for p in avail[c]["parts"]]}
+        analyst = {"patterns": [{"code": c, "hosts": avail[c]["hosts"], "split": avail[c].get("split", ""), "parts": [{"title": p["title"], "items": p["items"]} for p in avail[c]["parts"]]}
                                 for c in codes],
                    "multi_hosts": prev.get("multi_hosts", 0), "patterns_total": prev.get("cross_total", 0),
-                   "sources": prev.get("sources") or [], "days": prev.get("days") or [],
+                   "sources": prev.get("sources") or [], "tally": prev.get("tally"), "days": prev.get("days") or [], "any_of": prev.get("any_of") or [],
                    # the ticked infections and CVEs/issues, in words and counts (management never sees an address)
                    "infections": [{"name": n, "hosts": av_inf[n]["hosts"], "reports": [r["title"] for r in av_inf[n].get("reports") or []][:6],
                                    "reports_total": len(av_inf[n].get("reports") or [])} for n in t_inf],
@@ -620,8 +642,8 @@ def install(app, ctx):
         me, role = user()
         section = entry.get("section") or "infections"
         # exactly what was sent, with the devices' addresses: for the analyst's report later (never shown to management)
-        sent = [{"code": c, "hosts": avail[c]["hosts"], "parts": avail[c]["parts"], "devices": avail[c].get("devices") or []} for c in codes]
-        keep = lambda x: {k: v for k, v in x.items() if k in ("name", "hosts", "reports", "seen_in", "devices")}  # noqa: E731
+        sent = [{"code": c, "hosts": avail[c]["hosts"], "split": avail[c].get("split", ""), "parts": avail[c]["parts"], "devices": avail[c].get("devices") or []} for c in codes]
+        keep = lambda x: {k: v for k, v in x.items() if k in ("name", "hosts", "reports", "sets", "devices")}  # noqa: E731
         sent_inf = [keep(av_inf[n]) for n in t_inf]
         sent_iss = [keep(av_iss[n]) for n in t_iss]
         base = {"source": entry["code"], "codes": codes, "researcher": researcher, "analyst": analyst, "requested_by": me, "sent": sent,
@@ -655,35 +677,32 @@ def install(app, ctx):
             return jsonify(error=f"Not a network of this search: {bad[0]}."), 400
         if drilled_ips and not nets:                       # one review on every organisation: the whole drill-down
             base["drill"], base["drill_code"] = drill_of(drilled_ips, drill_label)
+            # where the devices were seen: of the ticked ones, which the report covers, not of the whole search
+            base["analyst"] = dict(analyst, **across_tally.narrow(j.get("_seen_in"), drilled_ips))
 
         def for_net(net):
             """The review narrowed to one organisation: its figures, and the ticked patterns its devices are in."""
             p = per_net[net]
-            sent_n = []
-            for x in sent:
-                dv = [d for d in x["devices"] if d.get("ip") in p["ips"]]
-                if dv:
-                    sent_n.append(dict(x, devices=dv, hosts=len(dv)))
-            pats = [dict(pt, hosts=next(s_["hosts"] for s_ in sent_n if s_["code"] == pt["code"]))
-                    for pt in analyst["patterns"] if any(s_["code"] == pt["code"] for s_ in sent_n)]
-
-            def narrow(items):                     # the ticked infections or issues of this organisation's devices only
-                out = []
-                for x in items:
-                    dv = [d for d in x.get("devices") or [] if d.get("ip") in p["ips"]]
-                    if dv:
-                        out.append(dict(x, devices=dv, hosts=len(dv)))
-                return out
-            inf_n, iss_n = narrow(sent_inf), narrow(sent_iss)
+            own = book.package(j, *j["inputs"][:5], m=j["inputs"][5], network=net, summary_only=True)["summary"]
+            sent_n = across_tally.part(sent, p["ips"])
+            of_code = {s_["code"]: s_ for s_ in sent_n}
+            pats = [dict(pt, hosts=of_code[pt["code"]]["hosts"], split=of_code[pt["code"]]["split"])
+                    for pt in analyst["patterns"] if pt["code"] in of_code]
+            # the ticked infections and issues of this organisation's devices only
+            inf_n, iss_n = (across_tally.part(xs, p["ips"], j.get("_seen_in")) for xs in (sent_inf, sent_iss))
+            # what the report covers: this organisation's part of the drill-down, or all of its devices when none of them was
+            # ticked; their groups and their number in two or more reports by the same rule (across_tally.narrow)
+            mine = drilled_ips & p["ips"]
+            part = across_tally.narrow(j.get("_seen_in"), mine or p["ips"])
             words = lambda xs: [{"name": x["name"], "hosts": x["hosts"], "reports": [r["title"] for r in x.get("reports") or []][:6]} for x in xs]  # noqa: E731
-            drill_n = {}
-            if drilled_ips:                        # this organisation's part of the drill-down: its own figures and code
-                fg, cd = drill_of(drilled_ips & p["ips"], f"{drill_label}, on {net}")
-                drill_n = {"drill": fg, "drill_code": cd}
-            return dict(base, network=net, **drill_n, codes=[s_["code"] for s_ in sent_n], sent=sent_n, sent_infections=inf_n, sent_issues=iss_n,
-                        researcher=dict(researcher, devices=len(p["ips"]), records=p["records"], networks=1,
-                                        top_networks=[{"label": net, "devices": len(p["ips"])}]),
-                        analyst=dict(analyst, patterns=pats, multi_hosts=sum(s_["hosts"] for s_ in sent_n),
+            # always a code of its own: the portal is never opened on everyone's devices for it
+            fg, cd = drill_of(mine or p["ips"], f"{drill_label if mine else 'The devices of ' + entry['code']}, on {net}")
+            return dict(base, network=net, drill=fg, drill_code=cd, codes=[s_["code"] for s_ in sent_n], sent=sent_n, sent_infections=inf_n, sent_issues=iss_n,
+                        researcher=dict(researcher_view(researcher["code"], researcher["what"], own), devices=len(p["ips"]), records=p["records"],
+                                        networks=1, top_networks=[{"label": net, "devices": len(p["ips"])}]),
+                        analyst=dict(analyst, patterns=pats, multi_hosts=part.get("multi_hosts", sum(s_["hosts"] for s_ in sent_n)),
+                                     tally=part.get("tally"), sources=part.get("sources") or [],
+                                     patterns_total=None,      # how many the whole search has is not this organisation's
                                      infections=words(inf_n), issues=words(iss_n)))
         if len(nets) > 1:
             case, kids = F.create_case(entry["code"], section, researcher["what"][:200], title, text, me, role, to,

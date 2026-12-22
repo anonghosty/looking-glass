@@ -8,6 +8,8 @@ Description=Looking Glass organisational patterns: every hour
 
 [Timer]
 OnBootSec=15min
+# the first run too when the timer is started long after the computer (OnBootSec alone gives none then)
+OnActiveSec=15min
 OnUnitActiveSec=1h
 RandomizedDelaySec=300
 Persistent=true

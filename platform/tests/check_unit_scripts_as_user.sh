@@ -33,7 +33,7 @@ ok() {  # ok LABEL INFO COMMAND...: the row passes when COMMAND succeeds; INFO i
   if "$@"; then echo "  ok   $label"; else fails=$((fails + 1)); echo "  FAIL $label${info:+  [$info]}"; fi
 }
 lacks() { ! printf '%s\n' "$1" | grep -qF -- "$2"; }   # lacks TEXT WORD: WORD is not in TEXT
-if [ "$(id -u)" = 0 ]; then echo "FAIL: run this check as an account that is not root (it stands in for root itself)"; exit 1; fi
+if [[ "$(id -u)" = 0 ]]; then echo "FAIL: run this check as an account that is not root (it stands in for root itself)"; exit 1; fi
 me="$(id -un)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/lg-unit-as-user.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
@@ -78,16 +78,16 @@ for s in unusual_timer.sh update_helper.sh connectors_timer.sh hostpat_timer.sh;
                hostpat_timer.sh) parts="service timer"; suffix=hostpat ;;     # the organisational patterns timer (P2)
                *) parts="service timer"; suffix=connectors ;; esac
   for mode in root user; do
-    who="root (as the installer runs it, with sudo)"; [ "$mode" = user ] && who="the folder's owner (by hand)"
+    who="root (as the installer runs it, with sudo)"; [[ "$mode" = user ]] && who="the folder's owner (by hand)"
     echo "$s install, run as $who"
     p="$T/$s-$mode/platform"
     mkdir -p "$p/deploy" "$p/data"
     echo "SECRET_KEY=made-up-for-the-check" > "$p/.env"
     cp "$platform/deploy/$s" "$p/deploy/$s"
-    [ ! -f "$platform/deploy/pycache.sh" ] || cp "$platform/deploy/pycache.sh" "$p/deploy/pycache.sh"
+    [[ ! -f "$platform/deploy/pycache.sh" ]] || cp "$platform/deploy/pycache.sh" "$p/deploy/pycache.sh"
     : > "$p/deploy/service_unit.py"
     log="$T/$s-$mode.log"; : > "$log"
-    fr=0; [ "$mode" = root ] && fr=1
+    fr=0; [[ "$mode" = root ]] && fr=1
     out="$(cd "$T" && env PATH="$T/bin:$PATH" LG_STUB_LOG="$log" FAKE_ROOT="$fr" PYTHONPYCACHEPREFIX="$T/caller-pyc" \
            HOME="$T" bash "$p/deploy/$s" install 2>&1)"; rc=$?
     ok "exit 0 (rc=$rc)" "$(printf '%s\n' "$out" | tail -3 | tr '\n' ' ')" [ "$rc" = 0 ]
@@ -97,19 +97,19 @@ for s in unusual_timer.sh update_helper.sh connectors_timer.sh hostpat_timer.sh;
     n="$(printf '%s\n' "$renders" | grep -c 'render-unit')"
     ok "render-unit ran twice ($n)" "" [ "$n" = 2 ]
     bad="$(printf '%s\n' "$renders" | grep -v "^python3 as=$me ")"
-    [ "$n" = 2 ] || bad="${bad}(render-unit ran $n times)"
+    [[ "$n" = 2 ]] || bad="${bad}(render-unit ran $n times)"
     ok "every render-unit ran as the folder's owner ($me), never as root" "$(printf '%s\n' "$bad" | head -1 | cut -c1-160)" \
        [ -z "$bad" ]
-    if [ "$mode" = root ]; then
+    if [[ "$mode" = root ]]; then
       viasudo="$(grep -c "^sudo -u $me python3 .*/deploy/service_unit.py render-unit" "$log")"
       ok "as root: each render-unit went through sudo -u $me ($viasudo)" "" [ "$viasudo" = 2 ]
       ok "as root: the sudo -u run gets the no-compiled-Python prefix, not the caller's folder" "$renders" \
          lacks "$renders" "$T/caller-pyc"
     fi
     name="looking-glass-$suffix"; missing=""
-    for x in $parts; do [ -f "$p/deploy/$name.$x" ] || missing="$missing $name.$x"; done
+    for x in $parts; do [[ -f "$p/deploy/$name.$x" ]] || missing="$missing $name.$x"; done
     ok "both unit files written into deploy/" "missing:$missing" [ -z "$missing" ]
   done
 done
 echo "$checks checks, $fails failed"
-[ "$fails" = 0 ]
+[[ "$fails" = 0 ]]

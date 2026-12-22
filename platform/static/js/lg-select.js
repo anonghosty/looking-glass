@@ -77,7 +77,7 @@
       if (!items.length) list.append(el("p", "lgs-none", "Nothing matches."));
     };
     draw("");
-    document.body.append(pop);
+    (sel.closest("dialog[open]") || document.body).append(pop);      // under a window opened with showModal the page takes no click or key
     // place it under the button (or above when there is no room), at least as wide as the button
     const r = ui.btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
     pop.style.minWidth = `${Math.max(r.width, 200)}px`;

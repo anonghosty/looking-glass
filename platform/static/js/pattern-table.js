@@ -19,7 +19,6 @@
   const plural = (n, w) => `${fmt(n)} ${n === 1 ? w : /(s|x|ch|sh)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`}`;
   // the pattern card's kind colours (org-patterns.js KIND_PILL): Infections bad, Issues info, CVEs warn
   const PILL = { Infections: "bad", Issues: "info", CVEs: "warn" };
-  const ICON_X = "M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z";
   const SOURCES_INTRO = "Each name is looked up once: the researchers' definitions, Malpedia, MISP Galaxy and MITRE ATT&CK. Only the names are looked up.";
 
   // the window: the map's analysis dialog markup (templates/index.html :270-287), built once
@@ -31,8 +30,7 @@
   h2.id = "ptTitle"; badges.append(range); ttl.append(kicker, h2, badges);
   const acts = el("div", "i-actions"), acSlot = el("span", "pt-acode");
   const xb = el("button", "icon-btn"); xb.type = "button"; xb.setAttribute("aria-label", "Close the pattern's analysis");
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "18"); svg.setAttribute("height", "18");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("fill", "currentColor"); path.setAttribute("d", ICON_X); svg.append(path); xb.append(svg);
+  xb.append(window.LGLoader.closeIcon(18));
   acts.append(acSlot, xb); head.append(ttl, acts);
   const body = el("div", "i-body");
   win.append(head, body);

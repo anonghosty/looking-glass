@@ -129,7 +129,7 @@ def peeringdb(asns):
 def clean(holder):
     """'EXAMPLE-AS, GH' -> 'Example'; 'EXNET-AS - Example Networks, GH' -> 'Example Networks' (best effort)."""
     h = re.sub(r",\s*[A-Z]{2}$", "", holder or "").strip()
-    parts = re.split(r"\s+-\s+", h, maxsplit=1)
+    parts = re.split(r"(?<!\s)\s+-\s+", h, maxsplit=1)
     name = parts[1] if len(parts) > 1 and len(parts[1]) > 3 else parts[0]
     name = re.sub(r"(-AS\d*|_AS|-ASN\d*|\bAS\b)$", "", name, flags=re.I).strip(" -_")
     return name.title() if name.isupper() else name
@@ -195,16 +195,17 @@ def lock_file_failed(path, err):
         logging.getLogger(__name__).warning("lock file %s unusable (%s): this process's own lock only", path, err)
 
 
-class _RegistryLock:
-    """A re-entrant thread lock that, held by the outermost owner, also holds flock on REGISTRY_LOCK_PATH. Without a
-    data folder (a bare copy of the code) the thread lock alone."""
+class FileLock:
+    """A re-entrant thread lock that, held by the outermost owner, also holds flock on the file at path (the registry's
+    here, the accounts' in auth.Users). Without a data folder (a bare copy of the code) the thread lock alone; .thread is
+    that one, for a reader that must not wait for another process."""
 
     def __init__(self, path):
-        self.path, self._t, self._depth, self._fd = path, threading.RLock(), 0, None
+        self.path, self.thread, self._depth, self._fd = path, threading.RLock(), 0, None
 
     def acquire(self, blocking=True, timeout=-1):
         end = None if blocking and timeout < 0 else time.monotonic() + (max(0, timeout) if blocking else 0)
-        if not self._t.acquire(blocking, timeout):
+        if not self.thread.acquire(blocking, timeout):
             return False
         self._depth += 1
         if self._depth == 1:
@@ -222,7 +223,7 @@ class _RegistryLock:
                     if time.monotonic() >= end:
                         os.close(fd)
                         self._depth -= 1
-                        self._t.release()
+                        self.thread.release()
                         return False
                     time.sleep(0.05)
                 except OSError as e:
@@ -237,7 +238,7 @@ class _RegistryLock:
             fd, self._fd = self._fd, None
             os.close(fd)                                   # closing it lets the other process in
         self._depth -= 1
-        self._t.release()
+        self.thread.release()
 
     def __enter__(self):
         self.acquire()
@@ -247,7 +248,7 @@ class _RegistryLock:
         self.release()
 
 
-FILE_LOCK = _RegistryLock(REGISTRY_LOCK_PATH)
+FILE_LOCK = FileLock(REGISTRY_LOCK_PATH)
 
 
 def _merge(path, counts, found, aliases=True):

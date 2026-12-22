@@ -21,17 +21,17 @@
 # bc_ext KIND                -> .age | .gpg
 _pc="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../deploy/pycache.sh"   # no compiled Python beside the code
 # shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
-if [ -f "$_pc" ]; then . "$_pc"
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$_pc" ]]; then . "$_pc"
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 bc_pubkey() {
   local project="$1" p=""
   p="$(grep -E '^BACKUP_PUBLIC_KEY=' "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'" )"
-  [ -n "$p" ] && [ "${p:0:1}" != "/" ] && p="$project/$p"
-  [ -z "$p" ] && p="$project/backup_public_key"
-  [ -s "$p" ] && echo "$p"
+  [[ -n "$p" ]] && [[ "${p:0:1}" != "/" ]] && p="$project/$p"
+  [[ -z "$p" ]] && p="$project/backup_public_key"
+  [[ -s "$p" ]] && echo "$p"
 }
 bc_old_key() {
-  [ -e "$1/data/backup_public_key" ] || [ -L "$1/data/backup_public_key" ] || return 1
+  [[ -e "$1/data/backup_public_key" ]] || [[ -L "$1/data/backup_public_key" ]] || return 1
   echo "$1/data/backup_public_key"
 }
 # bc_clean FILE -> a private temporary copy of a key file as plain UTF-8 lines: a key saved on Windows may start with a
@@ -55,11 +55,11 @@ bc_kind_clean() {
   elif grep -qE '^AGE-SECRET-KEY-' "$1" 2>/dev/null; then echo age
   else echo unknown; fi
 }
-bc_ext() { [ "$1" = age ] && echo .age || echo .gpg; }
+bc_ext() { [[ "$1" = age ]] && echo .age || echo .gpg; }
 # the gpg-agent a throwaway keyring started, and its socket folder (/run/user/<uid>/gnupg/d.*), go with the keyring
 # (lastfix 2026-12-10: each decrypt left its agent running past the keyring's removal and a socket folder for good)
 bc_agent_stop() {
-  if [ -n "${1:-}" ] && [ -d "$1" ] && command -v gpgconf >/dev/null; then
+  if [[ -n "${1:-}" ]] && [[ -d "$1" ]] && command -v gpgconf >/dev/null; then
     gpgconf --homedir "$1" --kill gpg-agent >/dev/null 2>&1
     gpgconf --homedir "$1" --remove-socketdir >/dev/null 2>&1
   fi

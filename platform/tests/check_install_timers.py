@@ -342,9 +342,9 @@ try:
        [g for g in GUARDED if not g[3]] or len(GUARDED))
 
     print("\nL4. deploy/*.sh: no chown, chmod or mkdir on a \"$project/...\" path without the as-user prefix, where root is possible")
-    # a script that refuses root before its first such line is exempt (deploy/install.sh: `[ "$(id -u)" != 0 ] || { ...
+    # a script that refuses root before its first such line is exempt (deploy/install.sh: `[[ "$(id -u)" != 0 ]] || { ...
     # exit 1; }`, so its chmod 600 .env, mkdir data and chmod +x run as the user)
-    REFUSES_ROOT = re.compile(r'^\[ "\$\(id -u\)" != 0 \] \|\| \{[^}]*exit 1; \}', re.M)
+    REFUSES_ROOT = re.compile(r'^\[\[ "\$\(id -u\)" != 0 \]\] \|\| \{[^}]*exit 1; \}', re.M)
     CMD = re.compile(r'(?:^|[;&|{(]\s*|\s)(chown|chmod|mkdir)\s[^;&|]*"\$project/')
     for sh in sorted(glob.glob(os.path.join(PLAT, "deploy", "*.sh"))):
         src = read(sh)
@@ -418,8 +418,14 @@ try:
     print("\nO. TROUBLESHOOTING.md")
     tr = read(first(os.path.join(PLAT, "tools", "release_root", "docs", "TROUBLESHOOTING.md"),
                     os.path.join(os.path.dirname(PLAT), "docs", "TROUBLESHOOTING.md")))
-    ok("### A worker's files belong to root: the chown and run through the service",
-       "### A worker's files belong to root" in tr and "systemctl start --wait" in tr and "sudo chown -R" in tr)
+    entry = tr.partition("### A worker's files belong to root")[2].partition("\n### ")[0]
+    ok("### A worker's files belong to root: the chown back to the folder's owner, in that entry",
+       'sudo chown -R "$(stat -c %U .)": data/hostpat' in entry and "data/unusual" in entry)
+    # the entry gives the command and says it goes through the service; that the command is systemctl start --wait is
+    # run and checked in part I, for every timer script
+    ok("…then the run through the service, as the installation's user, never the worker by hand",
+       re.search(r"^deploy/hostpat_timer\.sh run +# through its service, as the installation's user$", entry, re.M) is not None
+       and "python" not in entry and "sudo deploy/hostpat_timer.sh run" not in entry)
     ok("### A timer is not running: enable --now and health", "### A timer is not running" in tr
        and "sudo systemctl enable --now" in tr.split("### A timer is not running", 1)[-1][:1500])
     ok("no em dash in TROUBLESHOOTING.md", chr(0x2014) not in tr)

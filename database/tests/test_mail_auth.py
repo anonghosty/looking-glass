@@ -6,12 +6,13 @@ a correctly signed report passes; a changed body, a changed subject, a forged se
 domain, no signature, a missing key, DNS that does not answer and plain garbage are each recorded for what they are;
 nothing ever raises. (On real mail it was tried on the 80 newest Shadowserver e-mails, 2026-11-12: all passed.)
 Run: .venv/bin/python tests/test_mail_auth.py"""
-import base64, hashlib, sys, tempfile
+import base64, hashlib, random, re, signal, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa  # noqa: E402
 import mail_auth  # noqa: E402
+import switches  # noqa: E402
 
 fails, checks = [], 0
 
@@ -215,6 +216,37 @@ for junk in (b"", b"\x00\xff garbage", b"DKIM-Signature: v=1; d=; b=\r\n\r\n", b
     r = C.check(junk)
     ok(f"{junk[:20]!r}: a result, no exception", r["result"] in mail_auth.RESULTS, r["result"])
 
+print("The work grows with the message's size, never with its square (2026-12-21)")
+rnd, bad = random.Random(1221), []
+for n in range(4000):
+    b = b"".join(rnd.choice((b"\r\n", b"\r\n", b"a", b" ", b"\t", b"\r", b"\n")) for _ in range(rnd.randrange(14)))
+    old = re.sub(rb"(\r\n)+$", b"", b) + b"\r\n"            # as it was until 2026-12-21
+    if not b.endswith(b"\n\n") and mail_auth._canon_body(b, "simple") != old:
+        bad.append(b)
+ok("the empty lines at the end are left out exactly as before (4,000 made-up bodies)", not bad, repr(bad[:3]) if bad else "")
+ok("folded headers are read exactly as before", mail_auth._fields(b"A: 1\r\n b\r\n\tc\r\nB: 2\r\n") == [b"A: 1\r\n b\r\n\tc", b"B: 2"])
+FAKE = b"DKIM-Signature: v=1; a=rsa-sha256; c=%s; d=example.net; s=mail; h=%s; bh=AA==; b=AA=="
+TRUE_BH = (FAKE % (b"simple/simple", b":".join([b"zz"] * 199 + [b"to"]))).replace(b"bh=AA==", b"bh=" + base64.b64encode(   # the right body hash:
+    hashlib.sha256(mail_auth._canon_body(BODY, "simple")).digest()))                                             # its headers are read too
+RUN = b"\r\n" * 1_000_000 + b"x"                              # 2 MB of line breaks, then one letter
+signal.alarm(120)                                            # the old check would still be running tomorrow: ended here
+for what, raw, want in (
+        ("2 MB of line breaks, simple", message(body=RUN, sig=FAKE % (b"simple/simple", b"From")), "fail"),
+        ("2 MB of line breaks, relaxed", message(body=RUN, sig=FAKE % (b"relaxed/relaxed", b"From")), "fail"),
+        ("ten signatures over them", message(body=RUN, sig=b"\r\n".join([FAKE % (b"simple/simple", b"From")] * 10)), "fail"),
+        ("eleven signatures", message(sig=b"\r\n".join([FAKE % (b"simple/simple", b"From")] * 11)), "permerror"),
+        ("200 KB of folded header lines", message(head=HEAD + [b"X-A: 1" + b"\r\n b" * 50_000], sig=FAKE % (b"simple/simple", b"From")), "fail"),
+        ("2 MB of headers", message(head=HEAD + [b"X-A: 1" + b"\r\n b" * 500_000], sig=FAKE % (b"simple/simple", b"From")), "permerror"),
+        ("60,000 small headers, ten signatures naming 200 each", message(head=HEAD + [b"a:"] * 60_000, sig=b"\r\n".join([TRUE_BH] * 10)), "fail"),
+        ("a signature naming 60,000 headers", message(sig=FAKE % (b"simple/simple", b":".join([b"to"] * 60_000))), "permerror")):
+    t0 = time.monotonic()
+    r = C.check(raw)
+    took = time.monotonic() - t0
+    ok(f"{what}: {want}, in under 10 s", r["result"] == want and took < 10, f"{r['result']}, {took:.2f} s: {r['reason']}")
+signal.alarm(0)
+r = C.check(message())
+ok("…while a genuine report still passes", r["result"] == "pass", r["reason"])
+
 print("Recorded")
 with tempfile.TemporaryDirectory() as d:
     log = mail_auth.Log(Path(d) / "state.sqlite")
@@ -225,9 +257,16 @@ with tempfile.TemporaryDirectory() as d:
     ok("each message once, with its result; the ones that did not pass listed with their files",
        counts == {"pass": 1, "none": 1} and len(odd) == 1 and odd[0][3] == "none" and odd[0][6] == "b.zip", f"{counts} {odd}")
     log.close()
-ok("MAIL_AUTH: off switches it off, enforce blocks, anything else (or nothing) only records",
-   mail_auth.mode({"MAIL_AUTH": "off"}) == "off" and mail_auth.mode({}) == "log" and mail_auth.mode({"MAIL_AUTH": "enforce"}) == "enforce"
-   and mail_auth.mode({"MAIL_AUTH": "typo"}) == "log")
+ok("MAIL_AUTH: off switches it off, enforce blocks, log (or nothing) only records",
+   mail_auth.mode({"MAIL_AUTH": "off"}) == "off" and mail_auth.mode({"MAIL_AUTH": "enforce"}) == "enforce"
+   and mail_auth.mode({"MAIL_AUTH": "log"}) == mail_auth.mode({"MAIL_AUTH": ""}) == mail_auth.mode({}) == "log")
+for value, counts in (("made-up-word", "enforce"), ("off   # made-up-word", "enforce"), ("enforce   # made-up-word", "enforce"),
+                      ("log   # made-up-word", "log")):
+    env = {"MAIL_AUTH": value}
+    said = switches.problems(switches.PIPELINE, env)
+    ok(f"MAIL_AUTH={value}: counts as {counts}, never as off, and is named with that, never its text",
+       mail_auth.mode(env) == counts and len(said) == 1 and said[0].startswith("MAIL_AUTH is neither")
+       and f"counts as {counts}" in said[0] and "made-up-word" not in said[0], said)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

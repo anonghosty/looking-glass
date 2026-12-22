@@ -17,7 +17,7 @@
   const FINDING = (new URLSearchParams(location.search).get("finding") || "").match(/^\d{1,9}$/)?.[0] || "";
   let againP = null;
   const againOf = () => (againP ||= FINDING ? fetch(`/api/findings/${encodeURIComponent(FINDING)}/again`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null));
-  let entry = null, job = null, timer = null, autoDownload = false, lookSeq = 0, drawSeq = 0;
+  let entry = null, job = null, timer = null, autoDownload = null, lookSeq = 0, drawSeq = 0;
 
   function say(node, text, kind) { node.textContent = text; node.className = `cb-msg ${kind || ""}`; }
   const iso = (d) => d.toISOString().slice(0, 10);
@@ -34,7 +34,7 @@
     let r, d;
     try {
       r = await fetch(`/api/combo-codes/${encodeURIComponent(code)}`, { cache: "no-store" });
-      d = await r.json().catch(() => ({}));
+      d = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // an answer that cannot be read is no code
     } catch {
       if (seq !== lookSeq) return;
       $("cbCodeMsg").classList.remove("lg-loading"); $("cbCodeMsg").querySelector(".lg-logo-wrap")?.remove();
@@ -177,13 +177,13 @@
   // download a ZIP on its own (external review, 2026-11-12)
   // whether a CSV can be downloaded here now: the download button is on the page, shown and enabled
   const csvHere = () => { const d = $("cbDownload"); return !!d && !d.hidden && !d.disabled && d.offsetParent !== null; };
-  function failed() { autoDownload = false; $("cbDownload").textContent = "Download PDF + CSV (ZIP)"; done(); }
+  function failed() { autoDownload = null; $("cbDownload").textContent = "Download PDF + CSV (ZIP)"; done(); }
   async function poll() {
     const mine = job;                             // a poll for a search that was left behind stops here
     let r, d;
     try {
       r = await fetch(`/api/combos/search/${encodeURIComponent(mine)}`, { cache: "no-store" });
-      d = await r.json().catch(() => ({}));
+      d = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // said below, and Search can be pressed again
     } catch {
       if (mine !== job) return;
       $("cbLog").append(el("li", "bad", "The connection was interrupted. Search again.")); failed(); return;
@@ -210,17 +210,18 @@
     const note = el("span", "cb-filter-note", "The whole search.");
     bar.append(el("b", null, "Showing"), sel, note);
     sel.addEventListener("change", async () => {
-      const n = sel.value;
+      const n = sel.value, mine = job;           // figures for a search that was left behind are not drawn over the newer one
       const ns = $("cbNet"); if (ns && [...ns.options].some((o) => o.value === n)) { ns.value = n; ns.onchange && ns.onchange(); }
       if (!n) { figures(full); note.textContent = "The whole search."; bar.classList.remove("on"); return; }
       note.textContent = `Reading ${n}'s devices…`; note.classList.add("lg-loading"); sel.disabled = true;
       try {
-        const r = await fetch(`/api/combos/search/${encodeURIComponent(job)}/summary?network=${encodeURIComponent(n)}`, { cache: "no-store" });
-        const x = await r.json().catch(() => ({}));
+        const r = await fetch(`/api/combos/search/${encodeURIComponent(mine)}/summary?network=${encodeURIComponent(n)}`, { cache: "no-store" });
+        const x = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // said below, never "0 devices"
+        if (mine !== job) return;
         if (!r.ok) { note.textContent = x.error || `Could not filter (HTTP ${r.status})`; return; }
         const xs = x.summary || {};
         figures(xs); bar.classList.add("on");
-        note.textContent = `${fmt(xs.devices)} of ${fmt(full.devices)} devices, ${fmt(xs.records)} of ${fmt(full.records)} records: everything below is ${n} only.`;
+        note.textContent = `${fmt(xs.devices)} of ${fmt(full.devices)} devices, ${fmt(xs.records)} of ${fmt(full.records)} records: the figures, the map and the lists are ${n} only; Across every category stays the whole search.`;
       } catch { note.textContent = "The connection was interrupted. Pick the network again.";
       } finally { sel.disabled = false; note.classList.remove("lg-loading"); note.querySelector(".lg-logo-wrap")?.remove(); }
     });
@@ -247,7 +248,7 @@
   function figures(s) {
     const tiles = $("cbTiles"); tiles.replaceChildren();
     const known = (s.regions || []).filter((r) => r.value !== "Unknown region");
-    for (const [v, l, sub] of [[s.devices, "devices", entry?.code?.startsWith("LG-KP-") ? "carry every item of it" : "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
+    for (const [v, l, sub] of [[s.devices, "devices", entry?.code?.startsWith("LG-KP-") ? "carry every item of it" : s.code_split ? "carry this" : "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
       [s.repeat, "repeating it", s.devices ? `${window.LGShare.of(s.repeat || 0, s.devices)} of the devices, on more than one day` : ""],
       [s.same_day || 0, "several records, one day", "more ports or reports, the same day: not a repeat"],
       // a pattern code's search has no one name to follow across its reports: the figure comes from the analysis across
@@ -271,6 +272,7 @@
       for (const [day, n] of per) { const c = el("div", "cb-col"); c.title = `${day}: ${fmt(n)} records`; const b = el("i"); b.style.height = `${Math.max(n ? 4 : 1, (n / max) * 100)}%`; c.append(b, el("small", null, day.slice(5))); ch.append(c); }
       days.append(el("h3", null, "Records per day"), ch);
     }
+    if (s.code_split) days.append(el("p", "cb-hint", `${s.code_split}.`));      // who carries one more value (across_tally.exactly)
     // across reports: what the devices found carried in the name's other reports, each pattern with its own code
     const x = s.across || {};
     if (x.patterns?.length) {
@@ -278,19 +280,23 @@
       const ul = el("ul", "cb-x");
       for (const p of x.patterns) {
         const li = el("li"); const parts = el("div", "cb-x-parts");
-        for (const part of p.parts) { const b = el("div", "cb-part"); b.append(el("span", "cb-rep", part.report), chips(part.items)); parts.append(b); }
+        for (const part of p.parts) { const b = el("div", "cb-part"); b.append(el("span", "cb-rep", `${part.report} ${fmt(p.devices)}`), chips(part.items)); parts.append(b); }
+        if (p.split) parts.append(el("p", "cb-hint", `${p.split}.`));
         const side = el("div", "cb-x-side"); side.append(el("b", null, fmt(p.devices)), el("span", null, p.devices === 1 ? "device" : "devices"));
         const a = el("a", "cb-x-code", p.code); a.href = `/combinations?code=${p.code}`; a.title = "Search exactly this cross-report pattern";
         side.append(a); li.append(parts, side); ul.append(li);
       }
       days.append(ul);
-      if (x.patterns_total > x.patterns.length) days.append(el("p", "cb-hint", `The ${x.patterns.length} most frequent of ${fmt(x.patterns_total)} patterns; the devices CSV gives each device's pattern code.`));
+      const left = x.multi - x.patterns.reduce((n, p) => n + p.devices, 0);
+      if (x.patterns_total > x.patterns.length) days.append(el("p", "cb-hint", `The ${x.patterns.length} most frequent of ${fmt(x.patterns_total)} patterns; ${window.LGTally.devs(left)} in the others. The devices CSV gives each device's pattern code.`));
     } else if (s.devices && entry?.kind === "r") days.append(el("p", "cb-hint", "Across reports: none of these devices was seen in another report of this name in this period."));
     if (!s.devices) days.append(el("p", "cb-hint", `No device carried exactly this ${entry?.kind === "p" ? "pattern" : "combination"} in this period. Try the stored history over a longer range.`));
   }
   function afterShow(s) {
     // the report for one network provider (to attach to the advisory sent to that operator), or for all of them
-    const ns = $("cbNet"), keep = ns.value;
+    // autoDownload: the network ("": the whole search) whose expired download waits for this result; null: none waits
+    const ns = $("cbNet"), asked = autoDownload, keep = asked ?? ns.value;
+    autoDownload = null;
     ns.replaceChildren(new Option("All networks", ""));
     for (const n of s.networks_all || []) ns.append(new Option(`${n.label}${n.asn ? ` (AS${n.asn})` : ""} · ${fmt(n.devices)} device${n.devices === 1 ? "" : "s"}`, n.label));
     ns.value = [...ns.options].some((o) => o.value === keep) ? keep : "";
@@ -298,10 +304,15 @@
       $("cbDownload").dataset.href = `/api/combos/search/${encodeURIComponent(job)}/download${ns.value ? `?network=${encodeURIComponent(ns.value)}` : ""}`;
       $("cbDownload").textContent = ns.value ? `Download the report for ${ns.value} (PDF + CSV)` : "Download PDF + CSV (ZIP)";
     };
-    ns.onchange = setHref; setHref();
+    ns.onchange = () => { $("cbDlNote").hidden = true; setHref(); }; setHref();
+    $("cbDlNote").hidden = true;
     $("cbDownload").hidden = !s.devices && !s.records;
-    if (autoDownload) { autoDownload = false; $("cbDownload").click(); return; }
+    if (asked !== null && asked === ns.value) { $("cbDownload").dataset.again = "1"; $("cbDownload").click(); return; }
     $("cbStep3Box").scrollIntoView({ behavior: "smooth", block: "start" });
+    // the network is not in the new result: said, and no other file is downloaded in its place
+    if (asked !== null) {
+      window.LGConfirmList.tell({ title: "Nothing was downloaded", text: `The search was run again, and ${asked} has no device in the new result: there is no report for it.` });
+    }
   }
   // ---------------- where: the country's regions coloured by devices; hover a region for its devices, cities, networks and
   // the addresses (this page is for analysts); beside it, each region with its cities
@@ -332,14 +343,33 @@
     svg.replaceChildren();
     const country = s.country;
     if (!country || !window.LGRegions) { box.classList.add("nomap"); return; }
-    if (shapesFor !== country) { shapesFor = country; shapesP = fetch(`/static/data/adm1/${country}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null); }
+    if (shapesFor !== country) { shapesFor = country; shapesP = fetch(`/static/data/adm1/${country}.json`).then((r) => {
+      if (r.status === 404) return null;            // a country without a map: only the list, as always
+      if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`);
+      return r.json();
+    }); }
     // the map's place shows the loading line until its regions are in (2026-11-15: an empty map showed)
     box.querySelector(".cb-map-wait")?.remove();
     const wait = el("p", "lg-loading cb-map-wait", "Loading the map…"); svg.before(wait); svg.style.visibility = "hidden";
-    const shapes = await shapesP;
+    let shapes = null, lostMap = "";
+    try { shapes = await shapesP; } catch (e) {     // not kept: the next drawing asks for the map again
+      if (shapesFor === country) shapesFor = null;
+      lostMap = `Could not load the map: ${window.LGLoader.errorText(e)}`;
+    }
     wait.remove(); svg.style.visibility = "";
     if (seq !== drawSeq) return;
-    if (!shapes) { box.classList.add("nomap"); return; }
+    if (!shapes) {
+      box.classList.add("nomap");
+      if (!lostMap) return;
+      const again = el("button", "lg-btn sm ghost", "Retry"); again.type = "button";
+      again.addEventListener("click", async () => {
+        again.disabled = true; await drawGeo(s);
+        window.LGLoader.focusOn(tree.querySelector("button") || tree.querySelector("h3"), again);
+      });
+      const said = el("p", "cb-hint bad", lostMap); said.setAttribute("role", "status");
+      said.append(" ", again); tree.prepend(said);
+      return;
+    }
     box.classList.remove("nomap");
     const resolve = window.LGRegions.index(shapes), byKey = new Map();
     for (const r of rows) { const k = resolve(r.value); if (k) byKey.set(k, r); }
@@ -481,25 +511,28 @@
   // the download goes through the platform's one helper (LGLoader.download): the file keeps its name, an expired search
   // is run again, and a search waiting for management's decision says so instead of a broken file
   $("cbDownload").addEventListener("click", async () => {
-    const a = $("cbDownload");
+    const a = $("cbDownload"), net = $("cbNet").value, again = a.dataset.again;
+    delete a.dataset.again;
     if (a.dataset.busy || !a.dataset.href) return;      // a double click: one download (and at most one re-run)
     a.dataset.busy = "1";
     try {
       const res = await window.LGLoader.download(a.dataset.href, { button: a, busy: "Preparing the download…", name: "looking-glass_combination.zip" });
-      if (res.ok || !res.message) return;
-      if (res.status === 404 && entry) {
-        // the search has expired (kept an hour): run it again with the same settings, then download
+      if (res.ok) { const n = $("cbDlNote"); n.textContent = res.headers?.get("X-Report-Note") || ""; n.hidden = !n.textContent; return; }
+      if (!res.message) return;
+      if (res.status === 404 && entry && !again) {
+        // the search has expired (kept an hour): run it again with the same settings, once, then download
         a.textContent = "Running the search again…";
-        autoDownload = true; start(); return;
+        autoDownload = net; start(); return;
       }
       if (res.status === 409) {               // across-report data: management decides first (combo_review.py)
         const d = res.data || {};
         const box = document.querySelector(".ce-review");
         if (box) { box.scrollIntoView({ behavior: "smooth", block: "start" }); box.classList.add("pulse"); setTimeout(() => box.classList.remove("pulse"), 1600); }
-        const st = box?.querySelector(".ce-state"); if (st && d.error) { st.className = "ce-state todo"; st.textContent = d.error; } else alert(d.error || "Management decides first.");
+        const st = box?.querySelector(".ce-state"); if (st && d.error) { st.className = "ce-state todo"; st.textContent = d.error; }
+        else await window.LGConfirmList.tell({ title: "Not downloaded yet", text: d.error || "Management decides first." });
         return;
       }
-      alert(res.message);
+      await window.LGConfirmList.tell({ title: "Nothing was downloaded", text: res.message });
     } finally { delete a.dataset.busy; }
   });
   // ---------------- the analysts' codes: a searchable drop-down list to revisit one and report on it again
@@ -554,7 +587,7 @@
   // after the restart, whose box allowed 13: widened here too (guarded: a missing box never stops the page)
   { const ci = $("cbCode"); if (ci && ci.maxLength > 0 && ci.maxLength < 16) ci.maxLength = 16; }
   $("cbCodeForm").addEventListener("submit", (e) => { e.preventDefault(); look($("cbCode").value); });
-  $("cbSearch").addEventListener("click", () => { autoDownload = false; start(); });   // a search the analyst starts never downloads on its own
+  $("cbSearch").addEventListener("click", () => { autoDownload = null; start(); });   // a search the analyst starts never downloads on its own
   $("cbStop").addEventListener("click", async () => {
     const b = $("cbStop");
     if (!job || b.disabled) return;

@@ -206,7 +206,7 @@
       t.textContent = `Peak ${String(peak).padStart(2, "0")}:00 · ${fmt(hours[peak])}`; svg.append(t);
     }
     // the UTC hours of the day, as Shadowserver's; the same hour in the CSIRT's time zone beside it (localtime.js)
-    const d0 = state.data ? Date.parse(`${state.data.day}T00:00:00Z`) : NaN, LT = window.LGTime;
+    const d0 = state.data ? Date.parse(`${state.data.day}T00:00:00Z`) : Number.NaN, LT = window.LGTime;
     pts.forEach((p, i) => { const c = sv("circle", { cx: p[0], cy: p[1], r: 9, class: "hit" }); const tt = sv("title");
       tt.textContent = `${String(i).padStart(2, "0")}:00–${String((i + 1) % 24).padStart(2, "0")}:00 UTC${LT && Number.isFinite(d0) ? LT.slot(d0 + i * 3600000, d0 + (i + 1) * 3600000) : ""}: ${fmt(hours[i])}`;
       c.append(tt); svg.append(c); });
@@ -405,12 +405,33 @@
     if (!country) { if ($("mgMapNote")) $("mgMapNote").hidden = true; return; }
     if (state.shapesFor !== country) {           // load once; every map drawn meanwhile waits for the same download
       state.shapesFor = country; state.mapWhole = false;
-      state.shapesP = fetch(`/static/data/adm1/${country}.json`).then((r) => r.json()).catch(() => null);
+      state.shapesP = fetch(`/static/data/adm1/${country}.json`).then((r) => {
+        if (r.status === 404) return null;         // a country without a map: kept, not asked for again
+        if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`);
+        return r.json();
+      });
     }
-    const shapes = state.shapes = await state.shapesP;
+    let shapes = null, lostMap = "";
+    try { shapes = await state.shapesP; } catch (e) {     // not kept: the next drawing asks for the map again
+      if (state.shapesFor === country) state.shapesFor = null;
+      lostMap = `Could not load the map: ${window.LGLoader.errorText(e)}`;
+    }
     if (svg.dataset.draw !== mine) return;     // a newer selection is being drawn on this map
+    state.shapes = shapes;
     const note = $("mgMapNote");
-    if (!shapes || !window.LGRegions) { svg.closest(".mg-mapwrap").classList.add("nomap"); if (note) note.hidden = true; return; }
+    note?.querySelector("button")?.remove();
+    if (!shapes || !window.LGRegions) {
+      const said = !!(lostMap && note);        // over the map's place, as for the wrong country: that place stays
+      svg.closest(".mg-mapwrap").classList.toggle("nomap", !said); if (note) note.hidden = !said;
+      if (!said) return;
+      note.querySelector("span").textContent = lostMap; note.querySelector("a").hidden = true;
+      const again = el("button", "mg-link mg-mapnote-btn", "Retry"); again.type = "button";
+      again.addEventListener("click", async () => {
+        again.disabled = true; await regionMap(svg, rows, country);
+        window.LGLoader.focusOn(note.querySelector("button") || svg, again);
+      });
+      note.append(again); return;
+    }
     svg.closest(".mg-mapwrap").classList.remove("nomap");
     const resolve = window.LGRegions.index(shapes);
     const known = rows.filter((r) => r.value && r.value !== "Unknown region");
@@ -1138,11 +1159,23 @@
   // Shadowserver's Intelligence reports: each group's total today against the usual, and its 7 days (counts only, never a
   // host: /api/intelligence/totals, intelligence.py)
   async function intelligence() {
+    const box = $("mgIntel"), note = $("mgIntelNote"), head = $("mgIntelHead");
     let d;
-    try { const r = await fetch("/api/intelligence/totals", { cache: "no-store" }); if (!r.ok) return; d = await r.json(); }
-    catch { return; }
-    if (!d || !(d.groups || []).length) return;
-    const box = $("mgIntel"), note = $("mgIntelNote");
+    try {
+      const r = await fetch("/api/intelligence/totals", { cache: "no-store" });
+      if (r.status === 403) return;              // not for this role
+      if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`);
+      d = await r.json();
+    } catch (e) {
+      const again = el("button", "mg-link", "Retry"); again.type = "button";
+      again.addEventListener("click", async () => {
+        again.disabled = true; await intelligence();
+        window.LGLoader.focusOn(note.querySelector("button") || head, again);
+      });
+      note.replaceChildren(`Could not load Abused or compromised: ${window.LGLoader.errorText(e)} `, again);
+      head.hidden = note.hidden = false; return;
+    }
+    if (!d || !(d.groups || []).length) { head.hidden = note.hidden = true; return; }
     const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
     const a = d.arriving || {};
     note.textContent = `Today's reports so far: ${a.in} of the usual ${a.usual} (the reports for ${day(d.today)}). `
@@ -1159,7 +1192,7 @@
       steps(st, gr.per_day.map((p) => ({ count: p.rows, label: day(p.day) })), "records");
       box.append(c);
     }
-    $("mgIntelHead").hidden = note.hidden = box.hidden = false;
+    head.hidden = note.hidden = box.hidden = false;
   }
 
   // ---------------- every chart's value on hover, at once (the user, 2026-11-23: "when I hover on the charts some

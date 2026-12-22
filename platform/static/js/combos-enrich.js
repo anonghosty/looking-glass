@@ -28,23 +28,28 @@
     cb.addEventListener("change", () => { cb.checked ? set.add(name) : set.delete(name); row.classList.toggle("on", cb.checked); });
     lab.append(cb, el("span", null, "Send this one")); return lab;
   }
+  // the reports of an infection or a CVE/issue, as groups that add up to its number (across-tally.js)
+  const GROUPS = { more: "lg-btn sm ce-more", list: () => el("div"), put: (w, x) => {
+    const r = el("div", "ce-row"); r.append(el("span", "ce-srck", x.label), el("span", "ce-sub2", window.LGTally.say(x))); w.append(r); } };
+  const setsOf = (i) => { const w = el("div", "ce-sub"); if (i.sets) w.append(window.LGTally.draw(i.sets, { ...GROUPS, fold: 4 })); return w; };
+  // the days counted; several days together: two reports are not always of the same day (services_intel.for_hosts any_of)
+  const dayWords = (e) => `In the days in memory (${((e.any_of || []).length ? e.any_of : e.days || []).join(", ")}).${(e.any_of || []).length ? " In two reports means in both on any of these days." : ""}`;
+  // where these devices were seen: one row per exact set of reports, adding up to every device
+  function seenCard(e) {
+    const w = el("article", "ce-src");
+    w.append(el("b", null, `Where these devices were seen${(e.any_of || []).length ? ", on any of these days" : ""}: ${pl(e.tally.devices, "device")}`), window.LGTally.draw(e.tally, GROUPS), window.LGTally.byReport(e.sources, e.tally.devices, GROUPS));
+    return w;
+  }
   function draw(out, e, tick, names) {
     out.replaceChildren();
-    if ((e.sources || []).length) {                    // where these devices were seen, every report by kind
-      const w = el("article", "ce-src"); w.append(el("b", null, "Where these devices were seen"));
-      for (const s of e.sources) {
-        const r = el("div", "ce-row"); r.append(el("span", "ce-srck", `${s.reports.length} ${s.kind.replace(/ reports$/, "").toLowerCase()} report${s.reports.length === 1 ? "" : "s"}:`));
-        r.append(el("span", "ce-sub2", s.reports.map((y) => `${y.title} (${fmt(y.hosts)})`).join(" · "))); w.append(r);
-      }
-      out.append(w);
-    }
+    if (e.tally) out.append(seenCard(e));
     const sec =(title, n, cls) => { const c = el("article", `ce-sec ${cls}`); const h = el("header"); h.append(el("i"), el("b", null, title), el("span", null, n)); c.append(h); out.append(c); return c; };
     // infections
     const inf = sec("Infections", e.infections.length ? `${pl(e.infections_hosts, "device")} calling botnet sinkholes` : "none", "inf");
     if (!e.infections.length) inf.append(el("p", "cb-hint", "None of these devices calls a botnet sinkhole in the days in memory."));
     for (const i of e.infections) {
       const r = el("div", "ce-row"); r.append(el("code", "ce-name", i.name), el("span", "ce-n", pl(i.hosts, "device")));
-      if (i.reports.length) r.append(el("span", "ce-sub", `in ${i.reports.map((x) => `${x.title} (${fmt(x.hosts)})`).join(", ")}`));
+      r.append(setsOf(i));
       if (names) r.append(nameTick(tickedInf, i.name, r));
       inf.append(r);
     }
@@ -54,8 +59,7 @@
     else for (const i of e.issues) {                  // each with the services reports it was found in
       const r = el("div", "ce-row"), c = el("span", `ce-chip${/^CVE-/i.test(i.name) ? " cve" : ""}`, i.name); c.append(el("em", null, fmt(i.hosts)));
       r.append(c);
-      if ((i.seen_in || []).length) for (const g of i.seen_in) r.append(el("span", "ce-sub", `${g.kind} ${g.reports.length}: ${g.reports.map((x) => `${x.title} (${fmt(x.hosts)})`).join(" · ")}`));
-      else r.append(el("span", "ce-sub", `in ${(i.reports || []).map((x) => `${x.title} (${fmt(x.hosts)})`).join(", ") || "the services reports"}`));
+      r.append(setsOf(i));
       if (names) r.append(nameTick(tickedIss, i.name, r));
       cve.append(r);
     }
@@ -67,12 +71,12 @@
     xs.forEach((x, idx) => {
       const r = el("div", "ce-svc"); if (idx >= 6) r.hidden = true;     // the six patterns with most devices; the rest on request
       for (const p of x.parts) {
-        const row = el("div", "ce-xpart"); row.append(el("b", null, p.title));
+        const row = el("div", "ce-xpart"); row.append(el("b", null, `${p.title} ${fmt(x.hosts)}`));
         row.append(p.items.length ? chips(p.items) : el("span", "ce-n", "the report only")); r.append(row);
       }
       const foot = el("div", "ce-combo"); const a = el("a", "cb-x-code", x.code); a.href = `/combinations?code=${x.code}`; a.title = "Search exactly this cross-report pattern";
       // the figure management weighs: how many hosts share exactly this infrastructure
-      const fig = el("span", "ce-n", `${pl(x.hosts, "host")} share this exact pattern`);
+      const fig = el("span", "ce-n", x.split || `${pl(x.hosts, "host")} share this exact pattern`);
       if (tick) {
         const lab = el("label", "ce-tick"), cb = el("input"); cb.type = "checkbox"; cb.value = x.code; cb.checked = ticked.has(x.code); cb.disabled = locked;
         cb.addEventListener("change", () => { cb.checked ? ticked.add(x.code) : ticked.delete(x.code); r.classList.toggle("on", cb.checked); });
@@ -86,7 +90,9 @@
       more.addEventListener("click", () => { svc.querySelectorAll(".ce-svc[hidden]").forEach((x) => { x.hidden = false; }); more.remove(); });
       svc.append(more);
     }
-    out.append(el("p", "cb-hint", `In the days in memory (${(e.days || []).join(", ")}).` + (tick !== false ? " Added to this search's report: summary points in the PDF and …_other_categories.csv in the ZIP." : "")));
+    const left = window.LGTally.rest(e.cross_smaller);     // the patterns not listed, so they add up to the header's number
+    if (left) svc.append(el("p", "cb-hint", `${left.label} ${left.what}.`));
+    out.append(el("p", "cb-hint", dayWords(e) + (tick !== false ? " Added to this search's report: summary points in the PDF and …_other_categories.csv in the ZIP." : "")));
   }
 
   // ---------------- across-report data: tick the patterns, send them to a manager, the report follows the decision
@@ -114,14 +120,7 @@
   const IPS_SHOWN = 12;
   function analystDraw(out, e, tick) {
     out.replaceChildren();
-    if ((e.sources || []).length) {
-      const w = el("article", "ce-src"); w.append(el("b", null, "Where these devices were seen"));
-      for (const s of e.sources) {
-        const r = el("div", "ce-row"); r.append(el("span", "ce-srck", `${s.reports.length} ${s.kind.replace(/ reports$/, "").toLowerCase()} report${s.reports.length === 1 ? "" : "s"}:`));
-        r.append(el("span", "ce-sub2", s.reports.map((y) => `${y.title} (${fmt(y.hosts)})`).join(" · "))); w.append(r);
-      }
-      out.append(w);
-    }
+    if (e.tally) out.append(seenCard(e));
     const xs = e.cross || [];
     const sec = el("article", "ce-sec svc ce-x");
     const h = el("header"); h.append(el("i"), el("b", null, "Across reports, by IP address"), el("span", null, `${fmt(e.multi_hosts || 0)} IP address${(e.multi_hosts || 0) === 1 ? "" : "es"} in 2+ reports`));
@@ -131,13 +130,14 @@
     const groups = new Map();
     for (const x of xs) {
       const key = x.parts.map((p) => p.title).join(" → ");
-      const g = groups.get(key) || { titles: x.parts.map((p) => p.title), codes: [], devices: [], hosts: 0 };
+      const g = groups.get(key) || { titles: x.parts.map((p) => p.title), codes: [], splits: [], devices: [], hosts: 0 };
+      if (x.split) g.splits.push(`${x.code}: ${x.split}.`);
       g.codes.push(x.code); g.devices.push(...(x.devices || [])); g.hosts += x.hosts; groups.set(key, g);
     }
     [...groups.values()].sort((a, b) => b.hosts - a.hosts).forEach((x, idx) => {
       const r = el("div", "ce-svc ce-xrow"); if (idx >= 6) r.hidden = true;
       const rep = el("div", "ce-xreps"); rep.append(el("span", "ce-n", `In ${x.titles.length} reports:`));
-      x.titles.forEach((t, i) => { if (i) rep.append(el("span", "ce-arrow", "+")); rep.append(el("b", null, t)); });
+      x.titles.forEach((t, i) => { if (i) rep.append(el("span", "ce-arrow", "+")); rep.append(el("b", null, `${t} ${fmt(x.hosts)}`)); });
       r.append(rep);
       // the devices: IP address and network, the first few, the rest on request, all copyable
       const devs = x.devices;
@@ -168,14 +168,17 @@
         cb.addEventListener("change", () => { for (const cd of x.codes) cb.checked ? ticked.add(cd) : ticked.delete(cd); r.classList.toggle("on", cb.checked); });
         lab.append(cb, el("span", null, "Send these")); foot.append(lab, fig, codes);
       } else foot.append(el("span"), fig, codes);
-      r.append(foot); sec.append(r);
+      r.append(foot, ...x.splits.map((t) => el("p", "cb-hint", t))); sec.append(r);
     });
     if (groups.size > 6) {
       const more = el("button", "lg-btn sm ce-more", `Show all ${groups.size} report sets`); more.type = "button";
       more.addEventListener("click", () => { sec.querySelectorAll(".ce-xrow[hidden]").forEach((y) => { y.hidden = false; }); more.remove(); });
       sec.append(more);
     }
-    out.append(el("p", "cb-hint", `In the days in memory (${(e.days || []).join(", ")}).`));
+    // what is not listed, so the rows and this line add up to the header's number
+    const left = (e.multi_hosts || 0) - xs.reduce((s, x) => s + x.hosts, 0), n = e.cross_smaller?.groups || 0;
+    if (left > 0) sec.append(el("p", "cb-hint", `${fmt(left)} IP address${left === 1 ? "" : "es"} ${e.sent || !n ? "in patterns not sent" : `in ${fmt(n)} more pattern${n === 1 ? "" : "s"}, not listed`}.`));
+    out.append(el("p", "cb-hint", dayWords(e)));
   }
   function reviewBox(job, st, entry, c) {
     const pv = st.preview || {}, rv = st.review;
@@ -201,7 +204,7 @@
       const out = el("div", "ce-out"); c.append(out);
       if ((rv.decision === "both" || rv.decision === "analyst") && ((rv.sent || []).length || (rv.sent_infections || []).length || (rv.sent_issues || []).length)) {
         c.querySelector("h3").textContent = rv.decision === "analyst" ? "What the report carries: the devices you drilled down to" : "Across every category: what management added to the report";
-        if ((rv.sent || []).length) analystDraw(out, { cross: rv.sent, sources: [], days: rv.days || [], multi_hosts: rv.sent.reduce((s, x) => s + x.hosts, 0) }, false);
+        if ((rv.sent || []).length) analystDraw(out, { cross: rv.sent, sources: [], days: rv.days || [], any_of: rv.any_of || [], sent: true, multi_hosts: Math.max(rv.multi_hosts || 0, rv.sent.reduce((s, x) => s + x.hosts, 0)) }, false);
         addedNames(out, rv);
         out.append(el("p", "cb-hint", `Exactly what was sent to management on finding ${rv.finding}: these and their devices are in the report (summary points in the PDF, and …_other_categories.csv with every device).`));
       } else {
@@ -394,7 +397,7 @@
     const dl0 = document.querySelector(".cb-dl"); if (dl0) dl0.hidden = false;
     // a refusal (the search expired, no access) is said, never read as a search with nothing to review (2026-11-27 audit)
     const stP = fetch(`/api/combos/search/${encodeURIComponent(job)}`, { cache: "no-store" }).then(async (r) => {
-      const st = await r.json().catch(() => ({}));
+      const st = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // nor is an answer cut off on the way
       if (!r.ok) throw new Error(st.error || `HTTP ${r.status}`);
       return st;
     }).then((st) => {

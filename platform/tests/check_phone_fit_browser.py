@@ -91,7 +91,13 @@ AUDIT = (HEAD + '<link rel="stylesheet" href="/static/css/app.css"><link rel="st
          '<header class="hud"><div class="hud-left"><div class="brand"><div class="brand-title">Looking Glass</div></div></div></header>'
          '<main class="st-main"><div class="au-checks"><button class="au-check" type="button"><b>LG-07</b>'
          '<div><code>' + "LG-AUDIT-MADE-UP-" + "0123456789ABCDEF" * 3 + '</code><p>A made-up check with a long code.</p></div>'
-         '<span class="au-check-go">View →</span></button></div></main></body></html>').encode()
+         '<span class="au-check-go">View →</span></button></div>'
+         '<div class="table-wrap"><table class="hosts adm-table au-table"><thead><tr><th>Time (UTC)</th><th>Event</th><th>By</th><th>Account</th>'
+         '<th>Address</th><th>Location</th><th>Browser</th><th>Detail</th></tr></thead><tbody><tr><td class="mono">2026-12-20 09:14</td>'
+         '<td>Password accepted at sign-in<div class="adm-flag warn" id="odd"><b>Suspicious: look at this first</b>'
+         '<div>Password accepted, passkey step not finished: no finish recorded</div><div>From 203.0.113.9</div></div></td>'
+         '<td>–</td><td>example-analyst</td><td class="mono">203.0.113.9</td><td>–</td><td>Chrome · Windows</td>'
+         '<td class="adm-detail">sign-in card in place</td></tr></tbody></table></div></main></body></html>').encode()
 PAGES = {"/map": MAP, "/settings": SETTINGS, "/findings": FINDINGS, "/audit": AUDIT}
 
 
@@ -150,6 +156,8 @@ def main():
                 pg.goto(origin + "/audit"); pg.wait_for_timeout(300)
                 ok("Audit: a long code keeps the page the device's width", pg.evaluate("innerWidth") == w
                    and pg.evaluate("document.documentElement.scrollWidth") <= w, [pg.evaluate("innerWidth"), pg.evaluate("document.documentElement.scrollWidth")])
+                out = pg.evaluate(OUTSIDE, "#odd, #odd div")
+                ok("Audit: a suspicious entry's reasons are in sight without scrolling sideways", not out, out)
                 ok("no script error", not errs, errs)
                 ctx.close()
             b.close()

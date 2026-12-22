@@ -14,30 +14,30 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 project="$(pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 force=()
 case "${1:-}" in --force) force=(--force) ;; '') ;; -h|--help) sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option $1 (deploy/update_libraries.sh --help)"; exit 1 ;; esac
 # the backup public key lives beside .env, where the service cannot write (manage/backup_crypt.sh): one an earlier
 # release kept in data/backup_public_key is moved there once, as a plain file only (a link is left where it is, and said)
-if [ -L data/backup_public_key ]; then
+if [[ -L data/backup_public_key ]]; then
   echo "WARNING: data/backup_public_key is a link: not moved, and not read. Put your backup public key in $project/backup_public_key."
-elif [ -f data/backup_public_key ] && [ ! -e backup_public_key ] && [ ! -L backup_public_key ]; then
+elif [[ -f data/backup_public_key ]] && [[ ! -e backup_public_key ]] && [[ ! -L backup_public_key ]]; then
   mv data/backup_public_key backup_public_key && chmod 644 backup_public_key \
     && echo "The backup public key moved from data/backup_public_key to $project/backup_public_key (compare it with the public key you made: it must be yours)."
-elif [ -f data/backup_public_key ]; then
+elif [[ -f data/backup_public_key ]]; then
   echo "NOTE: data/backup_public_key is no longer read (the key is $project/backup_public_key); remove it once you have checked."
 fi
 # data/ holds the installation's own records: 700 (a release file unpacked over the folder may have opened it). Only
 # as the folder's user, never as root, never through a link; said when changed
-if [ -L data ]; then
+if [[ -L data ]]; then
   echo "WARNING: data is a symbolic link: its mode is left alone (it should be a folder of $(stat -c %U .))."
-elif [ -d data ] && [ "$(stat -c %a data)" != 700 ]; then
+elif [[ -d data ]] && [[ "$(stat -c %a data)" != 700 ]]; then
   dm="$(stat -c %a data)"
-  if [ "$(id -u)" = 0 ]; then
+  if [[ "$(id -u)" = 0 ]]; then
     echo "NOTE: data/ is $dm, not 700: not changed as root. As $(stat -c %U .): chmod 700 $project/data"
-  elif [ -O data ]; then
+  elif [[ -O data ]]; then
     chmod 700 data && echo "data/ was $dm: set to 700 (only $(id -un) reads the installation's records)."
   else
     echo "WARNING: data/ is $dm and belongs to $(stat -c %U data), not $(id -un): not changed."
@@ -53,12 +53,12 @@ update() {  # FOLDER PART IMPORTS
   local rc=0
   python3 "$project/deploy/safe_libraries.py" install --lock "$1/requirements.lock" --venv "$1/.venv" --part "$2" \
     --report-dir "$1" --import "$3" "${force[@]}" || rc=$?
-  if [ "$rc" = 10 ]; then flagged=1
-  elif [ "$rc" != 0 ]; then echo "Stopped: the $2 libraries were not changed (see above)."; exit "$rc"; fi
+  if [[ "$rc" = 10 ]]; then flagged=1
+  elif [[ "$rc" != 0 ]]; then echo "Stopped: the $2 libraries were not changed (see above)."; exit "$rc"; fi
 }
 update "$project" platform flask,pymongo,dotenv,gunicorn,reportlab
 db="$(dirname "$project")/database"
-if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
+if [[ -f "$db/requirements.lock" ]] && [[ -f "$db/shadowserver_pipeline.py" ]]; then
   update "$db" database requests,pymongo,cryptography,dns
 fi
 # code files the new release no longer ships: moved aside to backups/stale-<time>/ in each folder, never deleted
@@ -73,11 +73,11 @@ stale "$project" platform
 # <pipeline>/.pipeline.lock is removed once, only while no run holds it (taken here first, never waited for); a run
 # holding it keeps it until the next update. A link in its place is left and said. Only a pipeline with shared/ (a real
 # folder, not a link) has moved its lock there; for one without, the top-level file is still its lock and stays.
-has_shared() { [ -d "$1/shared" ] && [ ! -L "$1/shared" ]; }  # PIPELINE_FOLDER
+has_shared() { [[ -d "$1/shared" ]] && [[ ! -L "$1/shared" ]]; }  # PIPELINE_FOLDER
 old_lock() {  # PIPELINE_FOLDER
-  if [ -L "$1/.pipeline.lock" ]; then
+  if [[ -L "$1/.pipeline.lock" ]]; then
     echo "NOTE: $1/.pipeline.lock is a symbolic link: left where it is (remove it by hand)."
-  elif [ -f "$1/.pipeline.lock" ]; then
+  elif [[ -f "$1/.pipeline.lock" ]]; then
     if flock -n "$1/.pipeline.lock" rm -f "$1/.pipeline.lock"; then
       echo "The pipeline's old run lock ($1/.pipeline.lock) was removed: the lock is $1/shared/.pipeline.lock now."
     else
@@ -87,14 +87,14 @@ old_lock() {  # PIPELINE_FOLDER
 }
 # a pipeline beside it under its older folder name, ../shadowserver (pipeline_link.find_dir): its old lock too
 sv="$(dirname "$project")/shadowserver"
-if [ -f "$sv/requirements.lock" ] && [ -f "$sv/shadowserver_pipeline.py" ] && has_shared "$sv"; then old_lock "$sv"; fi
-if [ -f "$db/requirements.lock" ] && [ -f "$db/shadowserver_pipeline.py" ]; then
+if [[ -f "$sv/requirements.lock" ]] && [[ -f "$sv/shadowserver_pipeline.py" ]] && has_shared "$sv"; then old_lock "$sv"; fi
+if [[ -f "$db/requirements.lock" ]] && [[ -f "$db/shadowserver_pipeline.py" ]]; then
   stale "$db" database
   if has_shared "$db"; then old_lock "$db"; fi
   # shared/, the one folder of the pipeline the platform's services read (database/shared_files.py): filled now, so
   # the platform shows the pipeline at once; else at the pipeline's next run (until then the pages say so)
-  if [ -f "$db/shared_files.py" ]; then
-    ( cd "$db" && { [ -x .venv/bin/python ] && .venv/bin/python -I -X "$LG_PYX" shared_files.py || python3 -I -X "$LG_PYX" shared_files.py; } ) \
+  if [[ -f "$db/shared_files.py" ]]; then
+    ( cd "$db" && { [[ -x .venv/bin/python ]] && .venv/bin/python -I -X "$LG_PYX" shared_files.py || python3 -I -X "$LG_PYX" shared_files.py; } ) \
       || echo "NOTE: the pipeline's shared/ folder was not filled now; its next run fills it."
   fi
 fi
@@ -104,7 +104,7 @@ fi
 # or deploy/update.sh --units-only) and writes data/units_state.json for the administrators' bell and Security ->
 # Service files; nothing to say in a developer copy without installed units
 python3 deploy/service_unit.py check --all | grep -E 'OUT OF DATE|MISSING|out of date|install --all' || true
-if [ "$flagged" = 1 ]; then
+if [[ "$flagged" = 1 ]]; then
   echo "WARNING: a library file from one source did not match its lock and was refused; matching copies were installed."
   echo "         See suspected-packages.txt and report it (docs/INSTALLATION.md, 'When a library file does not match')."
 fi

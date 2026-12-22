@@ -111,6 +111,16 @@
       sec.append(c);
     }
   }
+  // every report that led to a name, as groups that add up to the name's number (across-tally.js)
+  const SEEN = { more: "lg-btn sm", fold: 4, list: () => el("div", "ax-seenin"),
+    put: (w, x) => { const r = el("div"); r.append(el("b", null, x.label), el("span", null, window.LGTally.say(x))); w.append(r); } };
+  const seenIn = (t) => window.LGTally.draw(t, SEEN);
+  // where these hosts were seen: a row per group, every report with the group's number
+  const GROUPS = { more: "lg-btn sm", list: () => el("div", "ax-what"), put: (w, x) => {
+    const r = el("div", "ax-src-r"), l = el("div", "ax-set"); r.append(el("b", null, x.label), l); w.append(r);
+    for (const y of x.reports || []) { const c = el("span", "ax-issue"); c.title = y.kind || ""; c.append(document.createTextNode(y.title), el("em", null, fmt(x.n))); l.append(c); }
+    if (!x.reports) l.append(el(x.sum ? "b" : "span", x.sum ? null : "ax-hint", x.what));
+  } };
   // infections from the services side: the hosts calling botnet sinkholes, with the sinkhole code per services report
   function sinkholeRows(sec, x) {
     if (!x.infections.length) { sec.append(empty("None of these hosts is in the network communications reports of the report day.")); return; }
@@ -118,8 +128,7 @@
     const ul = el("ul", "ax-list");
     // one row and one code per infection, its services reports named (the user, 2026-11-19: not one per report)
     for (const i of x.infections) {
-      const reps = (i.reports || []).map((r) => `${r.title} (${fmt(r.hosts)})`).join(" · ");
-      const what = el("div", "ax-what"); what.append(chips([i.name]), el("span", "ax-rep", reps ? `in ${reps}` : ""));
+      const what = el("div", "ax-what"); what.append(chips([i.name])); if (i.sets) what.append(seenIn(i.sets));
       ul.append(codeRow(i.code, `Hosts also calling botnet sinkholes as ${i.name}`, what, pl(i.hosts, "host"), true));
     }
     sec.append(ul);
@@ -131,9 +140,7 @@
     const ul = el("ul", "ax-list ax-iss-list");
     for (const i of x.issues) {
       const li = el("li"), b = chip(i.name, `ax-issue${/^CVE-/i.test(i.name) ? " cve" : ""}`); b.append(el("em", null, fmt(i.hosts))); b.dataset.v = i.name;
-      const w = el("div", "ax-seenin");
-      for (const g of i.seen_in || []) { const r = el("div"); r.append(el("b", null, `${g.kind} ${g.reports.length}`), el("span", null, g.reports.map((y) => `${y.title} (${fmt(y.hosts)})`).join(" · "))); w.append(r); }
-      if (!w.children.length) w.append(el("span", null, `in ${(i.reports || []).map((r) => `${r.title} (${fmt(r.hosts)})`).join(", ") || "the services reports"}`));
+      const w = i.sets ? seenIn(i.sets) : el("span");
       // tickable like the combinations (2026-11-14): the first tick makes (or finds) the analyst code of exactly this
       // selection's devices that carry it, which then goes with the reply
       const lab = el("label", "ax-tick ax-iss-tick"), cb = el("input"); cb.type = "checkbox";
@@ -166,7 +173,7 @@
     if (!x.services.length) { sec.append(empty("None of these hosts is in the services reports of the report day.")); return; }
     for (const s of x.services) {
       const c = el("article", "ax-card");
-      const hd = el("header", "ax-card-h"); hd.append(el("div", "ax-card-t"), el("span", "ax-fig", pl(s.hosts, "host")));
+      const hd = el("header", "ax-card-h"); hd.append(el("div", "ax-card-t"), el("span", "ax-fig", x.tally ? `${fmt(s.hosts)} of ${pl(x.tally.devices, "device")}` : pl(s.hosts, "device")));
       hd.firstChild.append(el("b", "ax-catname", s.title)); c.append(hd);
       const ul = el("ul", "ax-list");
       const bare = s.combinations.filter((k) => !k.items.length).reduce((n, k) => n + k.hosts, 0);
@@ -192,13 +199,14 @@
       const all = new Set([...n.reports.map((r) => r.report), ...(n.other_reports || [])]);
       for (const x of n.across) rows.push({ n, x, everyRep: all.size > 1 && x.parts.length === all.size, all: [...all] });
     }
-    const multi = d.names.reduce((s, n) => s + (n.multi_devices || 0), 0);
+    const multi = d.across_devices ?? d.names.reduce((s, n) => s + (n.multi_devices || 0), 0);
+    const total = d.names.reduce((s, n) => s + (n.across_total || n.across.length), 0);
     const spanning = rows.filter((r) => r.everyRep).length;
     if (!rows.length) {
       sec.append(empty(`None of these ${w}s was seen in another report of its name on ${d.day}: each turns up in ${[...new Set(d.names.flatMap((n) => n.reports.map((r) => r.report)))].join(", ")} only.`));
       return;
     }
-    sec.append(el("p", "ax-xsum", `${pl(multi, w)} of the selection ${multi === 1 ? "is" : "are"} also in other reports of their name · ${pl(rows.length, "exact pattern")}` +
+    sec.append(el("p", "ax-xsum", `${pl(multi, w)} of the selection ${multi === 1 ? "is" : "are"} also in other reports of their name · ${pl(total, "exact pattern")}` +
       (spanning ? `, ${spanning} of them through every report the name was seen in` : "") + ". Values outlined are carried in every report of that pattern."));
     rows.sort((a, b) => (b.everyRep - a.everyRep) || b.x.devices - a.x.devices);
     const ul = el("ul", "ax-list");
@@ -212,7 +220,7 @@
         tag.append(b);
       }
       what.append(tag);
-      for (const p of x.parts) { const b = el("div", "ax-part"); b.append(el("span", "ax-rep", p.report), chips(p.items, every)); what.append(b); }
+      for (const p of x.parts) { const b = el("div", "ax-part"); b.append(el("span", "ax-rep", `${p.report} ${fmt(x.devices)}`), chips(p.items, every)); what.append(b); }
       const li = codeRow(x.code, `${n.name} across ${x.parts.map((p) => p.report).join(" + ")}`, what, pl(x.devices, w), true);
       if (everyRep) li.classList.add("ax-span");
       if (ul.children.length >= ACROSS_SHOWN) li.hidden = true;     // the rest on request, so the page stays readable
@@ -224,18 +232,23 @@
       more.addEventListener("click", () => { for (const li of ul.children) li.hidden = false; more.remove(); applyFocus(); });
       sec.append(more);
     }
+    // what the list leaves out, name by name, so the groups of a name add up to its devices in two or more reports
+    const left = d.names.map((n) => [n.name, window.LGTally.rest(n.across_smaller)]).filter(([, l]) => l);
+    if (left.length) sec.append(el("p", "ax-hint", `${left.map(([name, l]) => `${name}: ${l.label} ${l.what}`).join("; ")}.`));
+    if (d.names.filter((n) => n.multi_devices).length > 1) sec.append(el("p", "ax-hint", `A ${w} with two names is in a group of each.`));
     const quiet = d.names.filter((n) => !n.across.length && n.devices);
     if (quiet.length) sec.append(el("p", "ax-hint", `In one report only: ${quiet.map((n) => n.name).join(", ")}.`));
   }
 
   async function load() {
-    let r;
-    try { r = await fetch(`/api/intel/acode/${encodeURIComponent(code)}`, { cache: "no-store" }); }
-    catch (e) {                                // the connection dropped: say so, never a page that loads for ever (review 2026-11-13)
+    let r, d;
+    try {
+      r = await fetch(`/api/intel/acode/${encodeURIComponent(code)}`, { cache: "no-store" });
+      d = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // cut off on the way: no answer
+    } catch (e) {                              // the connection dropped: say so, never a page that loads for ever (review 2026-11-13)
       $("axLoading")?.remove(); window.LGLoader?.ready();
       main.append(el("p", "ax-empty", `Could not open it: ${window.LGLoader.errorText(e)}`)); return;
     }
-    const d = await r.json().catch(() => ({}));
     $("axLoading")?.remove();
     window.LGLoader?.ready();
     if (!r.ok) { main.append(el("p", "ax-empty", d.error || `Could not open ${code} (HTTP ${r.status})`)); return; }
@@ -277,19 +290,15 @@
     main.append(focusBar);
     if (!d.records) { main.append(el("p", "ax-empty", `The selection has no records on ${d.day} any more (the day may no longer be in the database).`)); return; }
     const x = d.cross || { infections: [], issues: [], services: [], days: [] };
+    // could not be counted (cross: null): the sections that need it say so, never "none"
+    const counted = (draw, sec) => { if (d.cross) draw(sec, x); else sec.append(empty("Could not be counted just now: open this page again in a moment.")); };
     const mem = (x.days || []).length ? ` (the report day: ${x.days.join(", ")})` : "";
-    // where these hosts were seen: every report, grouped by kind
-    if ((x.sources || []).length) {
+    // where these hosts were seen: one row per exact set of reports, adding up to every device (across-tally.js)
+    if (x.tally) {
       const w = el("section", "ax-src");
-      w.append(el("h2", null, "Where these hosts were seen"));
-      for (const s of x.sources) {
-        const r = el("div", "ax-src-r");
-        r.append(el("b", null, `${s.reports.length} ${s.kind.replace(/ reports$/, "").toLowerCase()} report${s.reports.length === 1 ? "" : "s"}`));
-        const l = el("div", "ax-set"); for (const y of s.reports) { const c2 = el("span", "ax-issue"); c2.append(document.createTextNode(y.title), el("em", null, fmt(y.hosts))); l.append(c2); }
-        r.append(l); w.append(r);
-      }
+      w.append(el("h2", null, `Where these hosts were seen: ${pl(x.tally.devices, "device")}`), window.LGTally.draw(x.tally, GROUPS), window.LGTally.byReport(x.sources, x.tally.devices, SEEN));
       main.append(w);
-    }
+    } else main.append(el("p", "ax-empty", "The other categories could not be counted just now: open this page again in a moment."));
     // the analyst asked about the combinations across reports only: those first, the other categories folded below
     const acrossOnly = d.focus === "across";
     if (acrossOnly) {
@@ -302,12 +311,12 @@
     if (rest) { rest.append(el("summary", null, "Other categories: infections, CVEs and issues, services")); main.append(rest); }
     // 1. infections
     const inf = section("inf", "Infections", d.section === "issues" ? `These hosts in the network communications reports${mem}: the infections they call botnet sinkholes as.` : "The infections and categories in exactly the analyst's records, with their combinations.", rest);
-    if (d.section === "issues") sinkholeRows(inf, x); else nameCards(inf, d);
+    if (d.section === "issues") counted(sinkholeRows, inf); else nameCards(inf, d);
     // 2. CVEs and issues
     const cve = section("cve", "CVEs and issues", d.section === "issues" ? "The CVEs and issues in exactly the analyst's records, with their combinations." : `What the services scans found on these hosts${mem}.`, rest);
-    if (d.section === "issues") nameCards(cve, d); else issueChips(cve, x);
+    if (d.section === "issues") nameCards(cve, d); else counted(issueChips, cve);
     // 3. services
-    serviceRows(section("svc", "Services", `The services reports these hosts are in${mem}, with their pattern combinations. A value is shown only when 5 or more hosts share it.`, rest), x);
+    counted(serviceRows, section("svc", "Services", `The services reports these hosts are in${mem}, with their pattern combinations. A value is shown only when 5 or more hosts share it.`, rest));
     // 4. across reports
     if (!acrossOnly) acrossRows(section("x", "Across reports", "Every name's hosts followed into its other reports that day: what each carried in each report. Patterns that run through every report come first."), d);
     // the reply to the analyst, on the finding

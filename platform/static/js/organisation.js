@@ -47,7 +47,7 @@
       window.LGLogoTool.open(f).then((url) => {
         if (!url) { msg("Logo not changed."); return; }
         logo = url; show(logo); msg("New logo chosen: save to keep it."); sync();
-      });
+      }).catch((e) => msg(`The logo could not be opened: ${window.LGLoader.errorText(e, true)}`, true));
       return;
     }
     if (f.size > maxKb * 1024) { msg(`The logo is ${Math.ceil(f.size / 1024)} KB: at most ${maxKb} KB, please.`, true); return; }

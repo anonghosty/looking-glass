@@ -81,7 +81,7 @@ a **less strict** one waits for confirmation on the server
 | B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; 64 KB limit; Caddy in front, Looking Glass on 127.0.0.1 |
 | B5 | Signed-in user → data | API calls | permissions and masking on the server; CSRF token and same-origin checks |
 | B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256 |
-| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
+| B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS from Cloudflare or Google when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
 | B8 | Server → auditor | the proof package | verified off the server against an earlier head and signed daily checkpoints (copies: `AUDIT_CHECKPOINT_COPY_DIR`) |
 | B9 | Analyst → the Looking Glass creator | a decoding request | by hand only: up to 5 request lines, values as `<value>`, addresses as `<address>`, path segments as `<seg>`, `<n>`, `<long>` or `<email>` (best effort: the administrator checks the lines); no host, user agent or count; TLP confirmed; logged as an export; a private report on [HTTP Requests Decoding](https://github.com/anonghosty/http-requests-decoding) |
 | B10 | Platform → pipeline | the quarterly purge permit | only for a VALID quarterly report, purge confirmed (`purge_confirmed.json`); the pipeline recomputes the dates, refuses a late or differing permit or a cutoff within 31 days, deletes only report rows, once per quarter |
@@ -110,7 +110,7 @@ a **less strict** one waits for confirmation on the server
 |---|---|
 | Reach pages without signing in | Password (scrypt) plus authenticator code, or a passkey, everywhere |
 | Replay an authenticator or recovery code | Each works once |
-| Guess passwords | Lock after 5 failures (`LOGIN_ACCOUNT_LOCK_MIN`, 15 minutes); 20 per address an hour; same answer and timing |
+| Guess passwords | Lock after 5 failures (`LOGIN_ACCOUNT_LOCK_MIN`, 15 minutes); 20 per address an hour, repeated locks up to 4 hours; same answer and timing |
 | Steal or plant a session | Hashed server-side sessions, new ID at sign-in; HttpOnly, SameSite=Strict, Secure, `__Host-`; bound to the browser; DBSC |
 | CSRF or DNS rebinding | CSRF token (sign-out too), JSON only, `Origin` and `Sec-Fetch-Site` checks, host allow list |
 | Become the first administrator | One-time setup code readable only on the server; HTTPS from another computer |
@@ -143,7 +143,7 @@ a **less strict** one waits for confirmation on the server
 | Test a guessed address against an analyst code | Random codes, resolved only through the code book |
 | Single out a host through organisational patterns | Counts only; under 5 reads "fewer than 5"; networks named from 5 hosts |
 | Open someone else's finding or advisory | Participants and admins only |
-| Change Settings, roles or accounts | Server-side permissions; exclusive and fixed roles; last administrator kept |
+| Change Settings, roles or accounts | Server-side permissions; exclusive and fixed roles; last administrator kept; the first one removed only on the server |
 | Read or download host data quietly | Every export and host-level view audited (views off on the server only) |
 | See sign-up conflicts or quarantine evidence without the role | `users`, `settings` and `audit` permissions checked on the server; every download audited and sealed; the auditor's Sign-up conflicts tab keeps `SIGNUP_CONFLICT_KEEP_DAYS` days (90 by default, 7 to 400), removes those beyond the newest 200 on every new one (`signup_entries_purged`) and audits each view (`signup_values_viewed`) |
 | Hide among self-test entries | Recognised by reserved names and markers only; kept in the chain |
@@ -154,6 +154,7 @@ a **less strict** one waits for confirmation on the server
 | Send a report that no longer matches the advisory | Text fingerprint; refused until regenerated |
 | Register "Grace" beside "grace" | Case-insensitive names and e-mail addresses |
 | Abuse a left-open session or malware in the browser | A fresh check (`stepup.py`) before sensitive downloads and changes; see section 6 |
+| Lift a sign-in lock with an administrator's open session | A fresh code or passkey every time; from a locked address also the bell for 7 days; audited |
 | Add or remove someone's passkey | Asks every time (except the first two); owner's bell for 7 days; audited |
 | Send constituent data out through a connector | See B11 |
 | Read addresses through Unusual activity | Counts only; devices and Confirm and Dismiss need *unmasked* |
@@ -204,6 +205,7 @@ Known and accepted risks, or left to the operator:
 - **Dependencies are pinned with hashes,** but a compromised package with no advisory yet is not caught.
 - **The audit portal shows evidence, not verdicts:** the auditor decides on the 15 control checks.
 - **Without DBSC** a session is bound to address and browser only.
+- **Cloudflare builds and serves the documentation site:** a break-in there changes no installation by itself, but could show false instructions; the signed release holds the same guides.
 - **The report feed is signed with one key** (public half in `report_map.py`); a new key comes only with a release.
 - **Changed code files can be kept on the Code check** (own password) while unchanged, until the next release; `live_edits/ADDED` files are never moved.
 - **Pattern counts from 5 up can be compared** to learn differences (`HOSTPAT_FLOOR`).

@@ -14,8 +14,11 @@ answer 20 s late and a planted busy page thread: 250 ms of work at a time from 1
 - Unusual activity (/unusual, /api/unusual late): the loading line's logo (#ptList), a card's loader.
 The server, account and browser helpers are tests/check_arrive_holds.py's.
 Rows per page (NEW = must FAIL with live's files from before r26b, LG_LOGO_SERVE_DIR below; SAME = may pass on both):
- L0 NEW  at ~4.6 s the logo's wrapper runs an endless animation of transform only, marked will-change: transform
- L1 NEW  ~5 s: the wrapper's computed transform differs between two reads ~0.6 s apart, the loading screen up at both
+ L0 NEW  at ~4.6 s (6.8 s at most) the logo's wrapper runs an endless animation of transform only, marked will-change: transform
+ L1 NEW  then: the wrapper's computed transform differs between two reads ~0.6 s apart, the loading screen up at both
+         (both reads later, by 6.8 s at most, when the sway began late: 2.6 s after its beginning at the earliest, so a
+         logo that sways one round only, 2.4 s, stands still at both. It begins with the page's first picture, which on the
+         map waits for a style sheet from an outside site)
  L2 NEW  inside the unbroken busy stretch (8.0 to 9.7 s): the browser's own screencast (Page.startScreencast, frames
          from the compositor) sends two or more different pictures: it moves while the page's thread is blocked
  L3 SAME the loading screen still up after the stretch (the rows above mean something)
@@ -51,11 +54,11 @@ LOOK = """([s, u]) => { const w = document.querySelector(s); const o = document.
   const cs = getComputedStyle(w); const r = w.getBoundingClientRect();
   const an = (w.getAnimations ? w.getAnimations() : []).map((a) => { const e = a.effect; const t = e && e.getTiming ? e.getTiming() : {};
     const props = new Set(); for (const k of (e && e.getKeyframes ? e.getKeyframes() : [])) for (const p of Object.keys(k)) if (!['offset', 'easing', 'composite', 'computedOffset'].includes(p)) props.add(p);
-    return { name: a.animationName || '', state: a.playState, iterations: t.iterations === Infinity ? 'Infinity' : t.iterations, props: [...props] }; });
+    return { name: a.animationName || '', state: a.playState, start: a.startTime, iterations: t.iterations === Infinity ? 'Infinity' : t.iterations, props: [...props] }; });
   return { now: Math.round(performance.now()), up, wrap: true, transform: cs.transform, name: cs.animationName, will: cs.willChange,
            shown: cs.display !== 'none' && r.width > 0, an }; }"""
 SERVED = ("app.css", "loader.js", "arrive-fade.js")
-fails, checks = [], 0
+fails, checks, whys = [], 0, []      # whys: what each failed row measured, said again at the end (a suite keeps the last lines only)
 
 
 def ok(label, cond, info=""):
@@ -63,6 +66,7 @@ def ok(label, cond, info=""):
     checks += 1
     if not cond:
         fails.append(label)
+        whys.append(f"  why: {label[:60]}: {str(info)[:700]}")
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:700]}]" if info != "" else ""), flush=True)
     return bool(cond)
 
@@ -102,7 +106,12 @@ def page_run(b, tok, ua, origin, files, page, say=True):
                 t.pg.wait_for_timeout(d)
         wait_to(4600)
         a = t.ev(LOOK, [sel, upq])
-        wait_to(5200)
+        begun = [x["start"] if x["start"] is not None else a["now"] for x in a.get("an") or []]
+        first = min(max([4600] + [x + 2600 for x in begun]), 6800)
+        if first > 4600:
+            wait_to(first)
+            a = t.ev(LOOK, [sel, upq])
+        wait_to(first + 600)
         c = t.ev(LOOK, [sel, upq])
         loop = [x for x in (a.get("an") or []) if x["iterations"] == "Infinity" and x["state"] == "running"
                 and x["props"] and set(x["props"]) <= {"transform", "opacity"}]
@@ -124,9 +133,9 @@ def page_run(b, tok, ua, origin, files, page, say=True):
         held = st["off"] is None or st["off"] >= 9600 if upq == "cover" else e.get("up")
         res["L3"] = bool(held)
         if say:
-            ok(f"L0. NEW {label}: at ~4.6 s the logo's wrapper runs an endless transform-only animation, will-change: transform", res["L0"],
+            ok(f"L0. NEW {label}: at ~4.6 s (6.8 s at most) the logo's wrapper runs an endless transform-only animation, will-change: transform", res["L0"],
                {"an": a.get("an"), "will": a.get("will"), "up": a.get("up"), "at": a.get("now")})
-            ok(f"L1. NEW {label}: ~5 s, the wrapper's transform differs between two reads, the loading screen up at both", res["L1"],
+            ok(f"L1. NEW {label}: 0.6 s later, the wrapper's transform differs between two reads, the loading screen up at both", res["L1"],
                {"a": [a.get("now"), a.get("transform"), a.get("up")], "c": [c.get("now"), c.get("transform"), c.get("up")]})
             ok(f"L2. NEW {label}: the page's thread blocked 8.0 to 9.7 s: two or more different screencast pictures inside it", res["L2"],
                {"frames inside": len(inside), "distinct": distinct, "at": [x[0] for x in inside][:12], "all frames": len(frames)})
@@ -193,6 +202,7 @@ def driver(origin, ck, ua):
                 r = {"error": str(e)[:200]}
             ok(f"negative: {name}: the map's {row} fails", H.negative_caught(r, row), r)
         b.close()
+    print("\n".join(["", *whys]))
     print(f"\n{checks - len(fails)}/{checks} loading-logo checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)
     return 1 if fails else 0
 

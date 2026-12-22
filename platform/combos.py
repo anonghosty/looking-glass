@@ -44,6 +44,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Response, g, jsonify, render_template, request, has_request_context
 
+import across_tally
 import counting_keys as _ck
 import csvsafe
 import export_fields
@@ -59,6 +60,7 @@ from services_intel import ISSUE, SINK       # a services code's part "the host 
 
 CODE_RX = re.compile(r"^LG-[CX]-[0-9A-F]{8}$")          # the researchers' codes (this module)
 ANY_RX = re.compile(r"^LG-[CXAB]-[0-9A-F]{8}$")         # and the analysts' (acodes.py) and decoded beacons (beacon_findings.py)
+NONE_ON = "No device of this search is on {network}."
 SEARCH_ID = re.compile(r"[0-9a-f]{16}")                 # a Combinations page search (a review's report is review<N>)
 # codes an earlier check recorded for its own made-up family ("examplebot", c2-made-up.example) when the suite ran on
 # an installation (2026-11-29): harmless, but not a real pattern. A look-up answers them like an unknown code, only
@@ -274,6 +276,41 @@ def items_of(m, section, e):
     return m.items(e) if hasattr(m, "items") else I.record_items(section, e, m.me)
 
 
+def marked_items(m, section, e):
+    """items_of() for the count across reports, and with them, each in a tuple of its own, the values few devices carry
+    that an analysis window may name (services_intel.Matcher.both): those are only ever counted here (_shared)."""
+    if "_calls" in e:                                      # a sinkhole report beside the devices found (sink_calls)
+        return {f"Infection: {n}" for n in e["_calls"]}
+    if not hasattr(m, "both"):
+        return items_of(m, section, e)
+    shared, every = m.both(e)
+    return set(shared) | {(i,) for i in every if i not in shared}
+
+
+def sink_calls(md, hosts, day_iso, in_memory):
+    """The sinkhole reports these devices of a services search call, one entry each, shaped like a record of that day so
+    they are counted, narrowed to one network and kept with a review as the day's other reports are. md: that day's
+    matcher; a day not in memory has the calls of the days in memory, as its search has (day_matcher)."""
+    return [{"ip": h, "report": r, "extracted_date": day_iso, "_calls": sorted(names), "_elsewhere": not in_memory}
+            for h in sorted(hosts) for r, names in sorted((getattr(md, "sink_rep", {}).get(h) or {}).items())]
+
+
+def _shared(items):
+    """(the items themselves, sorted; how many beside them few devices carry) of one report of a device."""
+    keep = tuple(sorted(i for i in items if isinstance(i, str)))
+    return keep, len(items) - len(keep)
+
+
+def _beside(reps, want):
+    """How many values a device carries beside a code's own ({report: its items}): 0 for exactly these; None when its
+    shared values are not the code's (a code made on an analysis window names a value few devices carry)."""
+    if all({i if isinstance(i, str) else i[0] for i in its} == want.get(r, set()) for r, its in reps.items()):
+        return 0
+    if all(set(_shared(its)[0]) == want.get(r, set()) for r, its in reps.items()):
+        return sum(_shared(its)[1] for its in reps.values())
+    return None
+
+
 class _SummaryOnly(Exception):
     """package(summary_only=True): skip the PDF."""
 
@@ -412,14 +449,27 @@ def device_counts(devs):
 def enrich_points(enr):
     """The analysis across every category, in the report's words (summary points of the PDF)."""
     out = []
-    for s in enr.get("sources") or []:
+    t = enr.get("tally")
+    if t:                                              # each device once, by its exact set of reports: adds up to all of them
+        any_of = enr.get("any_of") or []               # several days counted together: said, never as if it were one day
+        out.append(f"Where these devices were seen{', on any of these days (' + ', '.join(any_of) + ')' if any_of else ''}: {across_tally.words(t)}")
+    for s in ([] if t else enr.get("sources") or []):  # a finding sent before the groups were kept: each report's own total
         n = len(s["reports"])
         out.append(f"Seen in {n} {s['kind'].lower().replace(' reports', '')} report{'s' if n != 1 else ''}: "
                    + ", ".join(f"{r['title']} ({r['hosts']:,})" for r in s["reports"][:10]) + (f" and {n - 10} more" if n > 10 else "") + ".")
     xs = enr.get("cross") or []
     if xs:
-        out.append(f"Across reports: {enr.get('multi_hosts', 0):,} of these devices are in two or more reports, in {enr.get('cross_total', len(xs)):,} exact patterns; "
-                   + "; ".join(f"{x['code']} ({x['hosts']:,}): " + " + ".join(p["title"] for p in x["parts"]) for x in xs[:4]) + ".")
+        sent = enr.get("sent_hosts")
+        multi, total = enr.get("multi_hosts", 0), enr.get("cross_total", len(xs))
+        known = multi is not None                      # None: one network's part of a review whose reports were not kept
+        multi = multi if known else sent
+        first = sum(x["hosts"] for x in xs[:4])
+        more = (sent if sent is not None else multi) - first       # the devices of the patterns not named in this line
+        out.append(f"Across reports: {multi:,} of these devices {'is' if multi == 1 else 'are'} in two or more reports{' on any of these days' if enr.get('any_of') else ''}"
+                   + (f", in {total:,} exact pattern{'s' if total != 1 else ''}" if sent is None else
+                      f"{'; ' + format(sent, ',') if known else ','} in the {len(xs):,} pattern{'s' if len(xs) != 1 else ''} sent" + (f", {multi - sent:,} in patterns not sent" if multi > sent else "")) + "; "
+                   + "; ".join(f"{x['code']} ({x.get('split') or format(x['hosts'], ',')}): " + " + ".join(p["title"] for p in x["parts"]) for x in xs[:4])
+                   + (f"; {more:,} in {(len(xs) if sent is not None else total) - len(xs[:4]):,} more" if more > 0 else "") + ".")
     iss = enr.get("issues") or []
     if iss:
         out.append("CVEs and issues found on them: " + ", ".join(f"{i['name']} ({i['hosts']:,})" for i in iss[:10])
@@ -437,22 +487,53 @@ def enrich_points(enr):
 def enrich_rows(enr):
     """The analysis across every category as CSV rows: category, report, value, hosts, records, code."""
     rows = []
-    for s in enr.get("services") or []:
+    if enr.get("any_of"):                              # several days counted together
+        rows.append(["days", "", f"in two reports: in both on any of these days ({', '.join(enr['any_of'])})", "", "", ""])
+    t = enr.get("tally")
+    if t:                                              # each device in one row: they add up to the total
+        for g in t["groups"]:
+            rows.append(["where seen", " | ".join(r["title"] for r in g["reports"]), "devices in exactly these reports", g["devices"], "", ""])
+        sm = t["smaller"]
+        if sm.get("devices") or sm.get("fewer_than"):
+            rows.append(["where seen", "", f"in {sm['groups']:,} smaller groups, not listed" if sm.get("groups") else "in smaller groups, not listed",
+                         sm.get("devices") or f"fewer than {sm['fewer_than']}", "", ""])
+        rows += [["where seen", "", what, n, "", ""] for what, n in (("in one report only", t["one"]), ("in no report of that day", t["none"])) if n]
+        rows.append(["where seen", "", "total", t["devices"], "", ""])
+    services = enr.get("services") or []
+    for s in services:
         rows.append(["services", s["title"], "", s["hosts"], s.get("records", ""), ""])
-    for x in enr.get("cross") or []:                   # the exact patterns across reports (LG-X)
+    if enr.get("services_total", 0) > len(services):
+        rows.append(["services, not listed", "", f"{enr['services_total'] - len(services):,} more reports", "", "", ""])
+    xs = enr.get("cross") or []
+    for x in xs:                                       # the exact patterns across reports (LG-X)
         rows.append(["across reports", " | ".join(p["title"] for p in x["parts"]),
                      " | ".join(f"{p['title']}: {' + '.join(p['items']) or 'the report only'}" for p in x["parts"]), x["hosts"], "", x["code"]])
+        if x.get("split"):                            # the devices of the row above, by what they carry: not one more number
+            rows.append(["across reports, of these", " | ".join(p["title"] for p in x["parts"]), x["split"], "", "", x["code"]])
         for dv in x.get("devices") or []:             # each device of it, as it was sent to management
             rows.append(["across reports device", " | ".join(p["title"] for p in x["parts"]),
                          f"{dv['ip']}" + (f" ({dv['network']})" if dv.get("network") else ""), 1, "", x["code"]])
-    for i in enr.get("issues") or []:
-        rows.append(["cve / issue", "; ".join(f"{r['title']} ({r['hosts']})" for r in i.get("reports") or []), i["name"], i["hosts"], "", i.get("code") or ""])
+    if xs:                                             # what the patterns above leave out, and what they add up to
+        multi, listed = enr.get("multi_hosts", 0), sum(x["hosts"] for x in xs)
+        left = 0 if multi is None else multi - listed
+        if left > 0:
+            n = enr.get("cross_total", 0) - len(xs)
+            rows.append(["across reports, not listed", "", "in patterns not sent" if enr.get("sent") else f"in {n:,} more pattern{'s' if n != 1 else ''}", left, "", ""])
+        rows.append(["across reports, total", "", "devices in the patterns sent" if multi is None else "devices in two or more reports",
+                     listed if multi is None else multi, "", ""])
+    issues = enr.get("issues") or []
+    for i in issues:
+        rows.append(["cve / issue", across_tally.sets_text(i), i["name"], i["hosts"], "", i.get("code") or ""])
         for dv in i.get("devices") or []:             # ticked by the analyst: each device of it, as sent to management
             rows.append(["cve / issue device", i["name"], f"{dv['ip']}" + (f" ({dv['network']})" if dv.get("network") else ""), 1, "", ""])
+    if enr.get("issues_total", 0) > len(issues):
+        rows.append(["cve / issue, not listed", "", f"{enr['issues_total'] - len(issues):,} more", "", "", ""])
     for i in enr.get("infections") or []:
         rows.append(["infection (calling sinkholes)", "", i["name"], i["hosts"], "", i.get("code") or ""])   # one code per name
-        for r in i.get("reports") or []:
-            rows.append(["infection in a services report", r["title"], i["name"], r["hosts"], "", ""])
+        for g in (i.get("sets") or {}).get("groups") or [{"reports": [r], "devices": r.get("hosts", "")} for r in i.get("reports") or []]:
+            rows.append(["infection, seen in", " | ".join(r["title"] for r in g["reports"]), i["name"], g["devices"], "", ""])
+        if (left := ((i.get("sets") or {}).get("smaller") or {}).get("devices")):      # so its rows add up to its number
+            rows.append(["infection, not listed", "in smaller groups", i["name"], left, "", ""])
         for dv in i.get("devices") or []:
             rows.append(["infection device", i["name"], f"{dv['ip']}" + (f" ({dv['network']})" if dv.get("network") else ""), 1, "", ""])
     return rows
@@ -881,9 +962,11 @@ def install(app, ctx):
             cols = {c for c, lbl in labels.items() if lbl in reps}
         found, around, per_day = [], [], []
 
-        def keep(evs, hit):
+        def keep(evs, hit, md, di):
             hs = {m.host(e) for e in hit}
             around.extend(e for e in evs if m.of_name(e) and m.host(e) in hs)
+            if svc_code:                                      # what the services records do not hold: the sinkholes called
+                around.extend(sink_calls(md, hs, di, di in mem_isos))
         try:
             if days is None:                                  # the report day, or the days in memory, each day on its own
                 look = rep if scope == "report" else mem_days
@@ -891,9 +974,10 @@ def install(app, ctx):
                                   "No day in memory yet" if not look else f"Searching the {len(look)} days in memory, each day on its own")
                 for d in look:
                     di = d.start.date().isoformat()
-                    hit = (m if scope == "report" else day_matcher(entry, labels, di, mem_isos)).match(d.events)
+                    md = m if scope == "report" else day_matcher(entry, labels, di, mem_isos)
+                    hit = md.match(d.events)
                     found += hit
-                    keep(d.events, hit)
+                    keep(d.events, hit, md, di)
                     per_day.append((di, len(hit)))
                     job["log"].append(f"{di}: {len(hit):,} records")
                 if scope == "report" and look:                # the other days in memory: the same, or changed
@@ -910,12 +994,14 @@ def install(app, ctx):
                         break
                     mem = store.days.get(day)
                     evs = mem.events if mem is not None else ctx["fetch"](entry["section"], cols, day)
-                    hit = day_matcher(entry, labels, day.date().isoformat(), mem_isos).match(evs)
+                    di = day.date().isoformat()
+                    md = day_matcher(entry, labels, di, mem_isos)
+                    hit = md.match(evs)
                     if wset is not None:
                         hit = [e for e in hit if m.host(e) in wset]
                     found += hit
-                    keep(evs, hit)
-                    per_day.append((day.date().isoformat(), len(hit)))
+                    keep(evs, hit, md, di)
+                    per_day.append((di, len(hit)))
                     job["done"] = i + 1
                     job["log"].append(f"{day.date()}: {len(hit):,} records" + (" (in memory)" if mem is not None else ""))
                 if wset is not None and job.get("verify"):    # closing the loop in one line (the architect, 2026-12-02)
@@ -939,30 +1025,42 @@ def install(app, ctx):
             job["state"], job["error"] = "failed", "The search failed; the service log has the details."
             job["log"].append(f"Failed: {type(exc).__name__}")
 
-    def across(entry, m, around):
+    def across(entry, m, around, found=()):
         """What the devices found carried in each of the name's reports: the exact cross-report patterns (LG-X codes),
-        and which sets of reports they were seen in. Counted per device over the whole period searched."""
-        per = collections.defaultdict(lambda: collections.defaultdict(set))
-        for e in around:
-            per[m.host(e)][m.report(e)].update(items_of(m, entry["section"], e))
+        and which sets of reports they were seen in. Counted per device on one day of the period searched (the day it was in
+        the most reports; for a cross-report code, a day it carried the code): two reports of two different days are not
+        the same device seen in both (across_tally.by_day). "of": each device's pattern, "code_split": the devices of a
+        cross-report code by across_tally.exactly; both stay on the server."""
+        section, matched = entry["section"], collections.defaultdict(set)
+        for e in (found if entry["kind"] == "x" else ()):
+            matched[m.host(e)].add(across_tally.day_of(e))
+        per = across_tally.by_day(((m.host(e), across_tally.day_of(e), m.report(e), marked_items(m, section, e)) for e in around), matched)
         sets = collections.Counter(tuple(sorted(r)) for r in per.values())
-        pats = collections.Counter(tuple(sorted((r, tuple(sorted(i))) for r, i in reps.items())) for reps in per.values() if len(reps) > 1)
-        # every pattern, the most devices first (ties by the pattern itself, so the order is the same every time): the
-        # page shows the top 15, the PDF the first ones it has room for, the ZIP's patterns CSV every one
-        every = sorted(pats.items(), key=lambda kv: (-kv[1], kv[0]))
-        hosts_of = collections.defaultdict(list)          # each pattern's devices (analysts' report: an advisory names them)
+        of, more = {}, {}                                  # each device in two or more reports: its pattern, its values beside it
         for h, reps in per.items():
             if len(reps) > 1:
-                hosts_of[tuple(sorted((r, tuple(sorted(i))) for r, i in reps.items()))].append(h)
+                of[h] = tuple(sorted((r, _shared(i)[0]) for r, i in reps.items()))
+                more[h] = sum(_shared(i)[1] for i in reps.values())
+        hosts_of = collections.defaultdict(list)          # each pattern's devices (analysts' report: an advisory names them)
+        for h, p in of.items():
+            hosts_of[p].append(h)
+        # every pattern, the most devices first (ties by the pattern itself, so the order is the same every time): the
+        # page shows the top 15, the PDF the first ones it has room for, the ZIP's patterns CSV every one
+        every = sorted(((p, len(hs)) for p, hs in hosts_of.items()), key=lambda kv: (-kv[1], kv[0]))
         if every:                                          # every code, so each one in the patterns CSV resolves
-            book.record(entry["section"], entry["name"], None, [p for p, _ in every])     # so the analyst can pass the codes on
-        all_p = [{"code": I.cross_code(entry["section"], entry["name"], p), "devices": n, "ips": sorted(hosts_of[p]),
+            book.record(section, entry["name"], None, [p for p, _ in every])     # so the analyst can pass the codes on
+        all_p = [{"code": I.cross_code(section, entry["name"], p), "devices": n, "ips": sorted(hosts_of[p]),
+                  "split": across_tally.split_of(more[h] for h in hosts_of[p]),
                   "parts": [{"report": r, "items": list(i)} for r, i in p]} for p, n in every]
+        want = {r: set(i) for r, i in getattr(m, "e", entry).get("parts") or []}
+        beside = [_beside(per[h], want) for h in matched if h in per]
+        # a code of a name (an infection's or an issue's devices) compares no values: nothing to say of it
+        whole = len(beside) == len(matched) and None not in beside and not (getattr(m, "sink", None) or getattr(m, "issue", None))
         # every set of reports (they add up to every device: the PDF's shares are of the whole)
         all_sets = [{"reports": list(r), "devices": n} for r, n in sorted(sets.items(), key=lambda kv: (-kv[1], kv[0]))]
-        return {"devices": len(per), "multi": sum(n for r, n in sets.items() if len(r) > 1),
+        return {"devices": len(per), "multi": len(of), "of": of, "code_split": across_tally.split_of(beside) if whole else "",
                 "sets": all_sets, "patterns": all_p[:15], "all_patterns": all_p,
-                "patterns_total": len(pats), "totals": {"patterns": len(pats), "sets": len(sets)}}
+                "patterns_total": len(every), "totals": {"patterns": len(every), "sets": len(sets)}}
 
     def geography(devs, section):
         """Devices per country, region and city (the region map and its cities, as in the Executive report)."""
@@ -1018,11 +1116,24 @@ def install(app, ctx):
                 sel = {str(a) for a in asns}
                 found = [e for e in found if str(asn_of(e) or "") in sel]
             else:
-                found = [e for e in found if (net(asn_of(e)) or "Unknown") == network]
+                # records without a network: listed as "Unknown network" on the page, sent for review as "Unknown"
+                want = "Unknown" if network == _ck.UNKNOWN_NET else network
+                found = [e for e in found if (net(asn_of(e)) or "Unknown") == want]
             hs = {m.host(e) for e in found}
             around = [e for e in around if m.host(e) in hs]
-            n_by_day = collections.Counter(str(e.get("extracted_date") or "")[:10] for e in found)
+            n_by_day = collections.Counter(across_tally.day_of(e) for e in found)
             per_day = [(dd, n_by_day.get(dd, 0)) for dd, _ in per_day]
+            if is_a:
+                # an analyst code's names, days and words are the whole selection's: here the names and the days of these
+                # devices only, and not its filter, which can name another network
+                import acodes as _acodes
+                own_names = _acodes.names_in(entry["platform"], found)
+                entry = dict(entry, names=own_names, name=own_names[0] if len(own_names) == 1 else "the analyst's selection",
+                             sel={}, label="a part of the analyst's selection")
+                if n_by_day:
+                    own_days = sorted(set(n_by_day) - {""}) or [entry["day"]]
+                    entry.update(days=own_days, day=own_days[-1])
+                    per_day = [(dd, n) for dd, n in per_day if dd in own_days]
         rows, devices = [], {}
         for e in sorted(found, key=lambda e: e.get("_t") or 0):
             h = m.host(e)
@@ -1073,18 +1184,19 @@ def install(app, ctx):
         # reports from its own records (combos_pattern.across_of; walkthrough 2026-12-11), devices by IP, no codes
         x = (CP.across_of(found) if is_p else
              {"devices": 0, "multi": 0, "sets": [], "patterns": [], "all_patterns": [], "patterns_total": 0,
-              "totals": {"patterns": 0, "sets": 0}} if is_a else across(entry, m, around))
-        # per device: the other reports of the name it was seen in, and its cross-report pattern code
-        per_dev = collections.defaultdict(lambda: collections.defaultdict(set))
+              "totals": {"patterns": 0, "sets": 0}} if is_a else across(entry, m, around, found))
+        # per device: the other reports of the name it was seen in, and the code of the pattern across() counts it in
+        per_dev = collections.defaultdict(set)
         for e in ([] if is_a or is_p else around):
-            per_dev[m.host(e)][m.report(e)].update(items_of(m, section, e))
-        xcode = {h: I.cross_code(section, entry["name"], [(r, tuple(sorted(i))) for r, i in reps.items()])
-                 for h, reps in per_dev.items() if len(reps) > 1}
+            per_dev[m.host(e)].add(m.report(e))
+        code_of = {tuple((q["report"], tuple(q["items"])) for q in p_["parts"]): p_["code"] for p_ in x["all_patterns"]}
+        xcode = {h: code_of[p_] for h, p_ in (x.get("of") or {}).items()}
+        code_split = x.get("code_split") or ""         # a cross-report code: who carries one more value few devices carry
 
         def also_of(d):
             """The device's other reports as people read them (a services report's title, never its key: "Device
             Identification", not device_id), sorted. The CSV keeps the keys, beside its reports column."""
-            return sorted({T(r) for r in set(per_dev.get(d["ip"], {})) - d["reports"]})
+            return sorted({T(r) for r in per_dev.get(d["ip"], set()) - d["reports"]})
         # ports: the ports of this selection's own records; all_ports_and_services: every port the address was seen open
         # on that day in the services reports, with the service (the user, 2026-11-19)
         pat_cols = [c for c, _ in more]
@@ -1093,7 +1205,7 @@ def install(app, ctx):
         dev_rows = [[d["ip"], d["hostname"], ", ".join(sorted(d["ports"], key=lambda p: (len(p), p))), d["flags"].get("ports") or "",
                      d["asn"], d["network"], d["country"] or "", d["region"], (d["city"] or "").title(), d["records"],
                      len(d["days"]), d["first"] or "", d["last"] or "", ", ".join(sorted(d["reports"])),
-                     ", ".join(sorted(set(per_dev.get(d["ip"], {})) - d["reports"])), ", ".join(d["flags"]["infections"]),
+                     ", ".join(sorted(per_dev.get(d["ip"], set()) - d["reports"])), ", ".join(d["flags"]["infections"]),
                      ", ".join(d["flags"]["issues"]), ", ".join(d["flags"]["cves"]), earlier_text(d),
                      *[" | ".join(sorted(d["pattern"].get(c) or ())) for c in pat_cols],
                      entry["code"], xcode.get(d["ip"], "")] for d in devs]
@@ -1132,9 +1244,11 @@ def install(app, ctx):
         repeat, multi_day, same_day = device_counts(devs)        # one rule for the tiles, the PDF and the review
         n_dev, n_rec = len(devs), len(rows)
         dv = lambda n: f"{n:,} device{'s' if n != 1 else ''}"
-        first = (f"{dv(n_dev)} in the analyst's selection on {d0}" if is_a else
-                 f"{dv(n_dev)} carried exactly this {word} between {d0} and {d1}" if d0 != d1 else f"{dv(n_dev)} carried exactly this {word} on {d0}")
-        first += f", in {n_rec:,} record{'s' if n_rec != 1 else ''}."
+        when = f"between {d0} and {d1}" if d0 != d1 else f"on {d0}"
+        first = (f"{dv(n_dev)} in the analyst's selection {when}" if is_a else
+                 # "exactly" is said of the devices it is true of
+                 f"{dv(n_dev)} carried {'' if code_split else 'exactly '}this {word} {when}")
+        first += f", in {n_rec:,} record{'s' if n_rec != 1 else ''}." + (f" {code_split}." if code_split else "")
         if repeat:
             first += f" {repeat:,} of them ({_share(repeat, n_dev)}) carried it on more than one day."
         elif n_dev:
@@ -1144,7 +1258,7 @@ def install(app, ctx):
                       "not a repeat.")
         if is_a:
             pts = [f"Analyst code {entry['code']}: {describe(entry)}.", first.strip(),
-                   "The records are the analyst's selection on that day, exactly as the analysis window showed it"
+                   f"The records are the analyst's selection on {'that day' if d0 == d1 else 'those days'}, exactly as the analysis window showed it"
                    + (f"; the names in it: {', '.join(entry.get('names', []))}." if entry.get("names") else ".")]
         elif is_p:
             pts = [f"{CP.KINDS[entry['pattern_kind']]} {entry['code']}: {own_desc()}.", first, CP.exact_line(entry)]
@@ -1190,7 +1304,10 @@ def install(app, ctx):
                        f"{x['patterns_total']:,} exact pattern{'s' if x['patterns_total'] != 1 else ''}, listed under Across reports with "
                        f"{'its code' if x['patterns_total'] == 1 else 'their codes'} for a follow-up search.")
         elif entry["kind"] == "r":
-            pts.append(f"None of these devices was seen in another report of {T(entry['name'])} in this period.")
+            pts.append(f"None of these devices was seen in another report of {T(entry['name'])} on the same day in this period.")
+        if any(e.get("_elsewhere") for e in around):         # never read as a call of a day that was not looked at
+            pts.append("For a searched day that was no longer in memory, the sinkhole reports beside these devices are those of "
+                       "the days that were in memory at the search.")
         # the researchers' notes on the name (an analyst code: on each of its names), the ones that point at this code first
         note_names = entry.get("names", []) if is_a else [] if is_p else [entry["name"]]
         notes = sorted(({**n, "name": nm} for nm in note_names for n in ctx["notes"].list(section, nm)),
@@ -1220,37 +1337,57 @@ def install(app, ctx):
                                "listed under Across reports with their devices by IP address")
                      .replace("For a cross-report code,", "For a pattern across reports,")
                      .replace("both CSV files are limited to its devices and records", "the devices CSV is limited to its devices"))
+                t = re.sub(r"\b(patterns?) (not )?sent\b", r"\1 \2listed", t)          # who sent what is the team's own
                 t = re.sub(r"\b(?:LG-(?:[ABCX]|O|XO)-[0-9A-F]{8}|(?:LG-AB-|LG-KP-|A-)[0-9A-F]{10})\s*", "", t)     # pattern codes too
                 return re.sub(r"\s{2,}", " ", t).strip()
             pts = [no_codes(p_) for p_ in pts]
-        enr = job.get("enrich")
-        if enr and network and (enr.get("cross") or (enr.get("sent") and (enr.get("infections") or enr.get("issues")))):
-            # one organisation's report: only the across-report patterns, and the ticked infections and CVEs/issues, of
-            # its own devices, with only those devices
+        enr, enr_note = job.get("enrich"), ""
+        one_net = bool(network) or asns is not None
+        if enr and one_net and not enr.get("sent"):
+            # one network's report: the analysis is counted again for its own devices, before any figure is written. When
+            # that cannot be done it is left out and the report says so; the page's figures never carry it (summary_only)
             hs_net = {d["ip"] for d in devs}
-
-            def own(items):
-                out_ = []
-                for p_ in items or []:
-                    if "devices" not in p_:
-                        out_.append(p_)
-                        continue
-                    dv_ = [d for d in p_.get("devices") or [] if d.get("ip") in hs_net]
-                    if dv_:
-                        out_.append(dict(p_, devices=dv_, hosts=len(dv_)))
-                return out_
-            cross_net = []                         # the patterns exactly as before: one without its devices is left out
-            for p_ in enr.get("cross") or []:
-                dv_ = [d for d in p_.get("devices") or [] if d.get("ip") in hs_net]
-                if dv_:
-                    cross_net.append(dict(p_, devices=dv_, hosts=len(dv_)))
-            inf_own, iss_own = own(enr.get("infections")), own(enr.get("issues"))
-            enr = dict(enr, cross=cross_net, cross_total=len(cross_net), multi_hosts=sum(p_["hosts"] for p_ in cross_net),
-                       infections=inf_own, issues=iss_own,
+            try:
+                enr = (ctx["cross"](hs_net, job.get("flags_day") or "memory") or None) if hs_net and not summary_only else None
+            except Exception:                              # noqa: BLE001  (the report goes out without the analysis)
+                if ctx.get("logger"):
+                    ctx["logger"].exception("the analysis across every category failed for one network")
+                enr = None
+            if enr is None:
+                enr_note = "The analysis across every category is not in this report: it could not be counted for this network alone."
+        elif enr and one_net:
+            # what management decided on: only the across-report patterns, infections and CVEs/issues of its own devices,
+            # with only those devices; one whose devices are not known is left out
+            hs_net = {d["ip"] for d in devs}
+            unknown = any(not p_.get("devices") for k_ in ("cross", "infections", "issues") for p_ in enr.get(k_) or [])
+            if unknown:                            # never how many: that is the whole search's number
+                enr_note = "Some of the views sent are not in this report: they could not be counted for this network alone."
+            cross_net, inf_own, iss_own = (across_tally.part(enr.get(k_), hs_net, job.get("_seen_in")) for k_ in ("cross", "infections", "issues"))
+            if any(p_.get("unnamed") for p_ in inf_own + iss_own):
+                enr_note = (enr_note + " Some reports of the infections and issues sent are not named in this report: whether this "
+                                       "network's devices were in them is not known.").strip()
+            # its own groups and its own number in two or more reports, by the same rule; not kept: only the patterns listed
+            # (a finding for one organisation: what was sent is already its own, when it is of exactly the file's devices)
+            kept = enr if job.get("own_figures") and (enr.get("tally") or {}).get("devices") == len(hs_net) else {}
+            part = across_tally.narrow(job.get("_seen_in"), hs_net) or kept
+            if not part and (enr.get("tally") or enr.get("sources")):
+                enr_note = (enr_note + " Where these devices were seen is not in this report: it could not be counted for this network alone.").strip()
+            listed = sum(p_["hosts"] for p_ in cross_net)
+            enr = dict(enr, cross=cross_net, cross_total=len(cross_net), multi_hosts=part.get("multi_hosts"), sent_hosts=listed,
+                       tally=part.get("tally"), sources=part.get("sources") or [], sent=True,
+                       infections=inf_own, issues=iss_own, infections_hosts=len({d["ip"] for x_ in inf_own for d in x_["devices"]}),
                        # the counts beside them are this network's too ("and N more" counts its own, not the whole search's)
                        infections_total=len(inf_own), issues_total=len(iss_own))
+            if not (cross_net or inf_own or iss_own or part):
+                enr = None                                # "nothing more in the other categories" is not known here
+                enr_note = enr_note or "None of the views sent are about this network's devices."
         if enr:
             pts.extend([no_codes(p_) for p_ in enrich_points(enr)] if job.get("advisory") else enrich_points(enr))
+        if enr_note and not summary_only:
+            if job.get("advisory"):                    # an advisory's words never speak of the team's own steps
+                ctx.get("logger") and ctx["logger"].warning("advisory report %s: %s", job.get("id"), enr_note)
+            else:
+                pts.append(enr_note)
         # activity by hour of the day (network communications carry the event time)
         hours = None
         if section == "infections":
@@ -1444,7 +1581,7 @@ def install(app, ctx):
                 # a pattern: its kind, never its code, as the name (an advisory's eyebrow reads it)
                 "name": CP.KINDS[entry["pattern_kind"]] if is_p else entry["name"],
                 "headline": (f"{len(devs):,} device{'s' if len(devs) != 1 else ''} in the analyst's selection ({span})" if is_a else
-                             f"{len(devs):,} device{'s' if len(devs) != 1 else ''} carried exactly this {word} ({span})")
+                             f"{len(devs):,} device{'s' if len(devs) != 1 else ''} carried {'' if code_split else 'exactly '}this {word} ({span})")
                             + (f" on {network}" if network else ""),
                 "kpis": {"devices": len(devs), "records": len(rows), "repeat": repeat, "same_day": same_day, "also": x["multi"],
                          "regions": len([r for r in regions if r["value"] != "Unknown region"]), "cities": sum(len(v) for v in details.values()),
@@ -1462,6 +1599,7 @@ def install(app, ctx):
                 "csv_devices": f"{base}_devices.csv", "csv_records": f"{base}_records.csv",
                 "csv_patterns": f"{base}_patterns.csv" if x["all_patterns"] else "",
                 # the PDF draws the first 8 patterns it has room for and says "8 of N"; every one is in the patterns CSV
+                "code_split": code_split,
                 "across": {"multi": x["multi"], "patterns_total": x["patterns_total"],     # reports by their titles
                            "patterns": [dict(p, parts=[dict(q, title=T(q["report"])) for q in p["parts"]]) for p in x["patterns"][:8]]},
                 # every set of reports, kind and port: the PDF's cards draw the top ones and say "Top n of N"
@@ -1516,10 +1654,10 @@ def install(app, ctx):
             zf.writestr(f"{base}_records.csv", csv_text(*without([c for c, _ in cols], rows, CODES)))
             if x["all_patterns"]:                     # every exact pattern across reports (the PDF draws the first ones)
                 zf.writestr(f"{base}_patterns.csv", csv_text(*without(
-                    ["cross_report_code", "devices", "reports", "pattern", "ip_addresses"],
+                    ["cross_report_code", "devices", "reports", "pattern", "ip_addresses", "devices_split"],
                     [[p_["code"], p_["devices"], len(p_["parts"]),
                       " | ".join(f"{T(q['report'])}: {' + '.join(q['items']) or 'the report only'}" for q in p_["parts"]),
-                      " ".join(p_["ips"])] for p_ in x["all_patterns"]], CODES)))
+                      " ".join(p_["ips"]), p_.get("split") or ""] for p_ in x["all_patterns"]], CODES)))
             if enr:                                   # the analysis across every category, one row per finding
                 zf.writestr(f"{base}_other_categories.csv",
                             csv_text(*without(["category", "report", "value", "hosts", "records", "code"], enrich_rows(enr), CODES)))
@@ -1537,7 +1675,7 @@ def install(app, ctx):
         tot = max(1, len(devs))
         if network and not summary_only:          # one network's report: a file of its own, nothing else changes
             # logged where it leaves the platform (the download, or the review's report), once per download
-            return {"name": f"{base}.zip", "bytes": z.getvalue(),
+            return {"name": f"{base}.zip", "bytes": z.getvalue(), "note": enr_note, "devices": len(devs),
                     "audit": f"{entry['name']} · {span} · network {network} · {len(devs)} devices, {len(rows)} records"}
         summ = {"devices": len(devs), "records": len(rows), "repeat": repeat, "multi_day": multi_day, "same_day": same_day,
                           "networks_all": [{"label": k, "asn": v["asn"], "devices": v["devices"], "records": v["records"]}
@@ -1559,7 +1697,7 @@ def install(app, ctx):
                                            "records": d["records"], "days": len(d["days"]), "last": (d["last"] or "")[:16].replace("T", " "),
                                            "also": also_of(d), "infections": d["flags"]["infections"], "issues": d["flags"]["issues"],
                                            "cves": d["flags"]["cves"], "earlier": d["earlier"]} for d in devs[:15]],
-                          "report_day": job.get("flags_day") or None,
+                          "report_day": job.get("flags_day") or None, "code_split": code_split,
                           "across": {"multi": x["multi"], "patterns": x["patterns"][:10], "patterns_total": x["patterns_total"], "sets": x["sets"][:6],
                                      "totals": {"patterns": x["patterns_total"], "sets": len(x["sets"])}},
                           "totals": {"networks": len(per_net), "cities": len(city_rows), "kinds": len(kind), "ports": len(ports),
@@ -1804,7 +1942,7 @@ def install(app, ctx):
             return jsonify(summary=j.get("summary"), network="")
         s = package(j, *j["inputs"][:5], m=j["inputs"][5], network=network, summary_only=True)["summary"]
         if not s["devices"]:
-            return jsonify(error=f"No device of this search is on {network}."), 404
+            return jsonify(error=NONE_ON.format(network=network)), 404
         return jsonify(summary=s, network=network)
 
     @app.route("/api/combos/search/<jid>/download")
@@ -1821,13 +1959,16 @@ def install(app, ctx):
             allowed, why = gate(j)
             if not allowed:
                 return jsonify(error=why, needs_review=True), 409
-        network = (request.args.get("network") or "").strip()[:120]
+        network, note = (request.args.get("network") or "").strip()[:120], ""
         if network:
             # the report for one network provider: packaged now from the search's records (kept with the search)
             if not (j and j.get("inputs")):
                 return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404
             res = package(j, *j["inputs"][:5], m=j["inputs"][5], network=network)
+            if not res["devices"]:
+                return jsonify(error=NONE_ON.format(network=network)), 404
             name, data, detail, target = res["name"], res["bytes"], res.get("audit", ""), j.get("code", "")
+            note = res.get("note") or ""
         elif j and j["result"]:
             name, data, detail, target = j["result"]["name"], j["result"]["bytes"], j["result"].get("audit", ""), j.get("code", "")
         else:
@@ -1850,7 +1991,8 @@ def install(app, ctx):
         ctx["audit"].add("combo_export", user=user(), target=target, detail=f"{detail} · {name}" if detail else name)
         return Response(data, mimetype="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "Content-Length": str(len(data)),
-                                 "Cache-Control": "no-store"})
+                                 # what the report leaves out, for the page to say beside the button (combos.js)
+                                 "Cache-Control": "no-store", **({"X-Report-Note": note} if note else {})})
 
     @app.route("/combinations")
     def combinations_page():

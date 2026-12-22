@@ -34,6 +34,7 @@ algorithm; or a header block that Python's email parser, which the pipeline uses
 check, such as a line without a colon or a lone carriage return: then nothing is vouched for).
 
 Report: python3 mail_auth.py [days]   (counts per result, and the messages that did not pass)
+Held:   python3 mail_auth.py held, release <id>, again <time or id> (an e-mail that could not be processed, read again)
 """
 import base64
 import datetime as dt
@@ -47,6 +48,14 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+
+try:
+    import switches                  # the on/off settings and MAIL_AUTH's words, one rule for all who read them
+except ImportError:                  # started with python -I or loaded by its path alone: the file beside this one
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("switches", str(Path(__file__).resolve().parent / "switches.py"))
+    switches = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(switches)
 
 RESULTS = ("pass", "other", "fail", "none", "temperror", "permerror")
 # headers that decide who sent a report and how its parts are read: never more copies than the signature covers
@@ -62,10 +71,10 @@ def _fields(head: bytes):
     out = []
     for line in head.split(b"\r\n"):
         if line[:1] in (b" ", b"\t") and out:
-            out[-1] += b"\r\n" + line
+            out[-1].append(line)
         elif line:
-            out.append(line)
-    return out
+            out.append([line])
+    return [b"\r\n".join(parts) for parts in out]
 
 
 _FIELD_NAME = re.compile(rb"^[\x21-\x39\x3b-\x7e]+:")    # RFC 5322 2.2: printable US-ASCII except ":", then ":"
@@ -153,6 +162,11 @@ def resigned(res, expect: str = "shadowserver.org") -> str:
     return s if s and not is_expected(s, expect) and is_expected(res.get("from_domain") or "", expect) else ""
 
 
+# Anyone can mail the mailbox, and the check reads a message before any signature is known to be good: its work must grow
+# with the message's size, never with its square (2026-12-21). Past these bounds a message is not checked (permerror).
+HEAD_MAX = 256 * 1024      # bytes of headers
+SIGS_MAX = 10              # DKIM-Signature fields
+SIGNED_MAX = 200           # names in one signature's h=
 WEAK_BITS = 1024           # RFC 8301 3.2: an RSA key under 1024 bits must not be used
 
 
@@ -189,7 +203,10 @@ def _tags(value: str) -> dict:
 def _canon_body(body: bytes, mode: str) -> bytes:
     if mode == "relaxed":
         body = b"\r\n".join(re.sub(rb"[ \t]+", b" ", ln).rstrip(b" \t") for ln in body.split(b"\r\n"))
-    body = re.sub(rb"(\r\n)+$", b"", body)
+    end = len(body)                     # the empty lines at the end, counted back once (a pattern read long runs again and again)
+    while body[max(end - 2, 0):end] == b"\r\n":
+        end -= 2
+    body = body[:end]
     if mode == "relaxed" and not body:
         return b""
     return body + b"\r\n"
@@ -273,8 +290,9 @@ class Checker:
         self.keys[name] = out
         return out
 
-    def _verify_one(self, field: bytes, fields, body: bytes):
-        """(result, signing domain, selector, reason) for one DKIM-Signature field."""
+    def _verify_one(self, field: bytes, fields, body: bytes, canon=None):
+        """(result, signing domain, selector, reason) for one DKIM-Signature field. canon: this message's canonical
+        bodies by mode, so each is made once however many signatures it has."""
         t = _tags(field.split(b":", 1)[1].decode("ascii", "replace"))
         d, s, a = t.get("d", "").lower(), t.get("s", ""), t.get("a", "").lower()
         self.last_key = (a[:40], 0)                       # recorded for every signature, valid or not (2026-11-29)
@@ -296,9 +314,14 @@ class Checker:
             if self.clock() > int(t["x"]):
                 stamp = dt.datetime.fromtimestamp(min(int(t["x"]), 253402300799), dt.timezone.utc)
                 return "fail", d, s, f"the signature expired on {stamp:%Y-%m-%d %H:%M} UTC (x= tag)"
+        if t["h"].count(":") >= SIGNED_MAX:
+            return "permerror", d, s, f"the signature names more than {SIGNED_MAX} headers"
         hc, _, bc = (t.get("c") or "simple/simple").lower().partition("/")
-        bc = bc or "simple"
-        cb = _canon_body(body, bc)
+        bc = "relaxed" if bc == "relaxed" else "simple"
+        canon = {} if canon is None else canon
+        if bc not in canon:
+            canon[bc] = _canon_body(body, bc)
+        cb = canon[bc]
         if "l" in t:
             # l= signs only the first l bytes of the body: anything appended after them would still pass. Such a
             # signature does not vouch for the whole report, so it counts as a fail (external review, 2026-11-12;
@@ -317,7 +340,11 @@ class Checker:
             h = h.strip().lower()
             if not h:
                 continue
-            cands = [f for f in fields if f.split(b":", 1)[0].strip().lower() == h.encode()]
+            if "names" not in canon:            # the fields by name, made once: not every field again for each name in h=
+                canon["names"] = {}
+                for f in fields:
+                    canon["names"].setdefault(f.split(b":", 1)[0].strip().lower(), []).append(f)
+            cands = canon["names"].get(h.encode(), [])
             n = used.get(h, 0)
             if n < len(cands):
                 data += _canon_header(cands[len(cands) - 1 - n], hc) + b"\r\n"      # bottom-up for repeated fields
@@ -354,6 +381,9 @@ class Checker:
         try:
             raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             head, sep, body = raw.partition(b"\r\n\r\n")
+            if len(head) > HEAD_MAX:
+                out["reason"] = f"the headers are larger than {HEAD_MAX // 1024} KB: not checked"
+                return out
             fields = _fields(head)
             msg = email.message_from_bytes(raw)
             out["from_domain"] = (email.utils.parseaddr(msg.get("From") or "")[1].rpartition("@")[2]).lower()
@@ -376,10 +406,14 @@ class Checker:
                 if not_from_expected(out, self.expect):       # unsigned and not From the expected domain: not a report
                     out["reason"] = f"neither validly signed by {self.expect} nor sent From it; no DKIM signature"
                 return out
+            if len(sigs) > SIGS_MAX:
+                out["reason"] = f"the message has more than {SIGS_MAX} DKIM signatures: not checked"
+                return out
+            canon = {}
             results = []                     # (result, domain, selector, reason, (alg, bits), From signed, extra copies)
             names = [f.split(b":", 1)[0].strip().lower().decode("latin-1") for f in fields]
             for f in sigs:
-                r = self._verify_one(f, fields, body)
+                r = self._verify_one(f, fields, body, canon)
                 h = [x.strip().lower() for x in _tags(f.split(b":", 1)[1].decode("ascii", "replace")).get("h", "").split(":")]
                 # a header the parser reads first must be the signed one: a copy added above a signed header (an unsigned
                 # Content-Type over the signed one, review 2026-11-13) passed while the parser read the attacker's. More
@@ -516,11 +550,8 @@ class Log:
 
 
 def mode(env=None) -> str:
-    """log (default: record only), enforce (a report that does not pass is quarantined) or off."""
-    v = ((env if env is not None else os.environ).get("MAIL_AUTH") or "log").strip().lower()
-    if v in ("off", "0", "false", "no"):
-        return "off"
-    return "enforce" if v in ("enforce", "block", "on") else "log"
+    """log (default: record only), enforce (a report that does not pass is quarantined) or off (switches.mail_auth)."""
+    return switches.mail_auth((env if env is not None else os.environ).get("MAIL_AUTH"))[0]
 
 
 def not_ours_hint(env=None, expect: str = "shadowserver.org") -> str:
@@ -555,6 +586,10 @@ def hint(result: str, reason: str, signer: str = "", expect: str = "shadowserver
         foreign = bool(_NOT_OURS.match(why)) and not is_expected(from_domain or "", expect)
     if foreign:
         return not_ours_hint(expect=expect)
+    if "could not be processed" in why:
+        return ("Looking Glass could not read this e-mail, so a copy of it is kept and a report in it may be missing: "
+                "update Looking Glass if a newer release is out, then have it read again (docs/TROUBLESHOOTING.md). If it "
+                "repeats, tell the Looking Glass project the reason above.")
     if "rsa-sha1" in why:
         return ("Shadowserver's signature uses rsa-sha1, a weak algorithm that RFC 8301 no longer accepts, so it cannot be "
                 "verified. If every report does this, tell Shadowserver.")
@@ -685,7 +720,11 @@ FILES_SUBDIR = "files"
 # named RELEASE was released by itself at the next run, skipping the confirmation on the server)
 # RELEASE.purging: the name purge_quarantine renames RELEASE to (review U4: in a folder of the older layout an attachment
 # of that name was overwritten by the rename)
-RESERVED = (RELEASE_FILE, "meta.json", "meta.json.tmp", RELEASE_FILE + ".purging")
+# held-message.eml: the whole e-mail, kept when it could not be processed (shadowserver_pipeline._hold_message): not a
+# report file, so such a folder is never released
+HELD_MESSAGE = "held-message.eml"
+READ_AGAIN = "READ_AGAIN"                                  # the request to read such an e-mail again (ask_again)
+RESERVED = (RELEASE_FILE, "meta.json", "meta.json.tmp", RELEASE_FILE + ".purging", HELD_MESSAGE, READ_AGAIN)
 LAYOUT = "files"                                          # meta "layout": the attachments are in files/
 UNSAFE_WHY = "its attachments use a name the quarantine reserves"    # why such a folder is never released
 GONE_WHY = "none of its files is in quarantine"      # why a folder none of whose files is there (an earlier purge
@@ -743,33 +782,57 @@ def write_meta(qdir: Path, key: str, res: dict, subject: str, files, links, atta
 SUBFOLDERS = ("released", "purged")
 
 
-def _folders(base: Path):
-    """[(folder, meta)] of every quarantined message still in quarantine/mail_auth/ (not released, not purged)."""
-    import json
-    root = quarantine_root(base)
-    out = []
-    for d in sorted(root.glob("*")) if root.exists() else []:
-        if d.is_dir() and not d.is_symlink() and d.name not in SUBFOLDERS and (d / "meta.json").exists():
-            try:
-                m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(m, dict):                       # a meta that is not an object (damaged, by hand) is skipped:
-                out.append((d, m))                        # it stopped held() and the whole purge (review S5)
-    return out
+def _places(base: Path, sub: str = "", unreadable=None) -> list:
+    """The message folders in quarantine/mail_auth/, or in its subfolder `sub`. One that cannot be opened is none, with
+    every Python alike (2026-12-21: pathlib raises on 3.12 and not on 3.14); unreadable gets (its name, why)."""
+    root = quarantine_root(base) / sub
+    try:
+        names = sorted(os.listdir(root))
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        _unreadable(unreadable, root.name, exc)
+        return []
+    return [root / n for n in names if n not in SUBFOLDERS and os.path.isdir(root / n) and not os.path.islink(root / n)]
 
 
-def held(base: Path):
+def _unreadable(unreadable, name: str, exc) -> None:
+    if unreadable is not None:
+        unreadable.append((name, f"cannot be opened: {type(exc).__name__}"))
+
+
+def _record(qdir: Path, unreadable=None):
+    """A quarantined message's meta, or None: there is none, it cannot be opened (unreadable gets it), or it is no object
+    (damaged, by hand: it stopped held() and the whole purge, review S5)."""
+    try:
+        meta = json.loads((qdir / "meta.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return None
+    except OSError as exc:
+        _unreadable(unreadable, qdir.name, exc)
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
+def _folders(base: Path, sub: str = "", unreadable=None):
+    """[(folder, meta)] of every quarantined message still in quarantine/mail_auth/ (not released, not purged), or of those
+    in its subfolder `sub`."""
+    records = [(d, _record(d, unreadable)) for d in _places(base, sub, unreadable)]
+    return [(d, m) for d, m in records if m is not None]
+
+
+def held(base: Path, taken: bool = False):
     """[(folder, meta)] of the reports held back and not released yet. Mail neither validly signed by the expected
     domain nor sent From it (meta not_ours) is quarantined too, but it is not a report and is not listed for release
     (2026-11-29). Each meta carries "unsafe": the attachment names that keep it from ever being released (unsafe_names:
     a name the quarantine reserves; take_releases refuses it), [] when it can be released (review 2026-11-30), and
     "gone": True when its meta names files and none of them is in quarantine (files_gone: take_releases refuses it too,
     review U1). A record damaged by hand (damaged()) is not listed: nothing offers, accepts or reports its release
-    (review Q1), and the purge finishes it as any other."""
+    (review Q1), and the purge finishes it as any other. One whose release was begun and could not be finished ("taken_at",
+    _take_one) is no longer held: its reports are being loaded. Only take_releases asks for those too (taken)."""
     out = []
     for d, m in _folders(base):
-        if m.get("not_ours") or damaged(m):
+        if m.get("not_ours") or damaged(m) or (m.get("taken_at") and not taken):
             continue
         m["unsafe"] = unsafe_names(_names(m))
         m["gone"] = files_gone(d, m)
@@ -811,6 +874,8 @@ def files_gone(qdir: Path, meta) -> bool:
     file system (ENAMETOOLONG), and held(), releasable() and the purge must never stop on one folder (review T1); it
     follows a link as take_releases does, so a link to nothing counts as not there (review S2); a link at all is not a
     saved file (the pipeline never makes one; attachment_facts says the same), so it never counts (review R3)."""
+    if meta.get("taken_at"):                              # not lost: an earlier run began to release them (_take_one)
+        return False
     names = _names(meta)
     bad = unsafe_names(names)
     store = files_dir(qdir, meta)
@@ -835,6 +900,7 @@ def releasable(qdir: Path, meta) -> bool:
 
 
 KEEP_DAYS = 10
+ASKED_MEANWHILE = "a release was asked while it was purged"      # purge_quarantine's errors that are no fault
 
 
 def keep_days(env=None) -> int:
@@ -860,7 +926,8 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
     but only while its RELEASE is younger than `days`: take_releases runs only when the mailbox is read, and a release
     never taken (REPORT_SOURCE=api, the sender check unavailable) must not keep the files for ever. A release asked
     while the folder is being purged (`mail_auth.py release` during a run) stops its purge before anything is removed: it
-    is an error, the folder stays for the next run; one that arrives once its files are being removed finishes the purge
+    is an error, the folder stays for the next run; so does a folder whose e-mail an administrator asked to read again
+    (READ_AGAIN), while that request is younger than `days` (2026-12-21). A release that arrives once its files are being removed finishes the purge
     and is logged as too late (never a file-less folder left to be reported released). A release never taken is
     logged when its RELEASE is dropped (even when the purge then fails: the next run has no RELEASE to log)."""
     import logging
@@ -869,7 +936,7 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
     cut = now - dt.timedelta(days=days)
     done_dir = quarantine_root(base) / "purged"
     out = []
-    for qdir, meta in _folders(base):
+    for qdir, meta in _folders(base, unreadable=errors):
         try:
             at = dt.datetime.fromisoformat(str(meta.get("at") or ""))
             if at.tzinfo is None:
@@ -881,13 +948,12 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
         if at >= cut:
             continue
         stale = releasable(qdir, meta)                    # a release that could be taken, asked longer ago than `days`
-        if stale and _release_since(qdir, cut):
+        if (stale and _release_since(qdir, cut)) or _newer(qdir / READ_AGAIN, cut):
             continue
         try:
             if _stamp(rel) != r0:                         # a release asked (or asked again) since the check: nothing
                 if errors is not None:                    # removed, the folder stays for take_releases (review V1/V4)
-                    errors.append((qdir.name, "a release was asked while it was purged; nothing was removed, it stays "
-                                              "for the next run"))
+                    errors.append((qdir.name, f"{ASKED_MEANWHILE}; nothing was removed, it stays for the next run"))
                 continue
             removed = 0
             if r0 is not None:                            # the old RELEASE goes first, and only the one checked
@@ -899,8 +965,7 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
                     else:                                 # a newer RELEASE still: it supersedes this one (review T3:
                         gone.unlink(missing_ok=True)      # no RELEASE.purging left behind)
                     if errors is not None:
-                        errors.append((qdir.name, "a release was asked while it was purged; nothing was removed, it "
-                                                  "stays for the next run"))
+                        errors.append((qdir.name, f"{ASKED_MEANWHILE}; nothing was removed, it stays for the next run"))
                     continue
                 gone.unlink()
                 removed += 1
@@ -919,7 +984,7 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
                             qdir.name, ago, why)
             files_removed = 0
             for p in list(qdir.iterdir()):
-                if p.name in ("meta.json", RELEASE_FILE):
+                if p.name in ("meta.json", RELEASE_FILE, READ_AGAIN):      # a request goes along with the record
                     continue
                 if p.is_dir() and not p.is_symlink():
                     shutil.rmtree(p)                      # a file that cannot be removed: an error, retried next run
@@ -929,7 +994,7 @@ def purge_quarantine(base: Path, days: int = KEEP_DAYS, now=None, errors=None):
             removed += files_removed
             if rel.exists() and not files_removed:        # a release asked while it was purged, nothing lost yet: kept
                 if errors is not None:
-                    errors.append((qdir.name, "a release was asked while it was purged; what is left stays for the next run"))
+                    errors.append((qdir.name, f"{ASKED_MEANWHILE}; what is left stays for the next run"))
                 continue
             # a release that arrived once files were removed: the purge is finished (never a file-less folder left for
             # take_releases to report released) and logged below as too late
@@ -966,12 +1031,17 @@ def _stamp(p: Path):
     return (st.st_mtime_ns, st.st_ino, st.st_size)
 
 
-def _release_since(qdir: Path, cut) -> bool:
-    """The folder's RELEASE was written after cut (a stat error: not)."""
+def _newer(p: Path, cut) -> bool:
+    """The file was written after cut (a stat error: not)."""
     try:
-        return (Path(qdir) / RELEASE_FILE).stat().st_mtime > cut.timestamp()
+        return Path(p).stat().st_mtime > cut.timestamp()
     except OSError:
         return False
+
+
+def _release_since(qdir: Path, cut) -> bool:
+    """The folder's RELEASE was written after cut."""
+    return _newer(Path(qdir) / RELEASE_FILE, cut)
 
 
 def request_release(qdir: Path, by: str) -> None:
@@ -982,7 +1052,7 @@ def request_release(qdir: Path, by: str) -> None:
                                                  .isoformat(timespec="seconds")}), encoding="utf-8")
 
 
-def take_releases(base: Path, attach_dir: Path, refused=None):
+def take_releases(base: Path, attach_dir: Path, refused=None, before=None, failed=None):
     """Move the attachments of every released message into attach_dir (never over an existing file). Returns
     [(key, links, files, by)]; the folder goes to quarantine/mail_auth/released/ with its meta, as the record.
     A folder whose attachments include a reserved name (RESERVED: RELEASE, meta.json, meta.json.tmp, RELEASE.purging) or a name that is
@@ -990,12 +1060,12 @@ def take_releases(base: Path, attach_dir: Path, refused=None):
     before the files/ subfolder, the mail's own attachment named RELEASE stood for an administrator's release); it
     stays held until it is purged. refused gets (folder name, the names) for each. A folder none of whose files is in
     quarantine (an earlier purge stopped halfway, or they could not be saved) is never released either: it is logged and
-    stays until it is purged."""
+    stays until it is purged. before(links): called with a folder's links before anything of it moves, so a run that ends at
+    any point has lost none (2026-12-21). One that cannot be taken, or not to the end, is finished by the next run, the others
+    are taken; failed gets the name of each. One taken in part is returned too: what was moved is loaded (_take_one)."""
     import logging
-    import shutil
     out = []
-    done = quarantine_root(base) / "released"
-    for qdir, meta in held(base):
+    for qdir, meta in held(base, taken=True):
         rel = qdir / RELEASE_FILE
         if not rel.exists():
             continue
@@ -1008,8 +1078,6 @@ def take_releases(base: Path, attach_dir: Path, refused=None):
             who = json.loads(rel.read_text(encoding="utf-8")).get("by", "")
         except (OSError, ValueError, AttributeError):
             who = ""
-        moved = []
-        store = files_dir(qdir, meta)
         key, links = meta.get("key"), meta.get("links")
         if damaged(meta):                                 # held() leaves it out already; checked again before anything
             # moves, so one folder never loses the run's other releases (review R1); it stays until it is purged
@@ -1020,18 +1088,210 @@ def take_releases(base: Path, attach_dir: Path, refused=None):
             logging.getLogger(__name__).warning("Sender check: quarantined message %s: not released, %s (the mail "
                                                 "server still holds the e-mail)", qdir.name, GONE_WHY)
             continue
+        moved, finished = _take_one(qdir, meta, Path(attach_dir), before)
+        if not finished and failed is not None:
+            failed.append(qdir.name)
+        if moved is not None:
+            out.append((key, set(links or []), moved, who))
+    return out
+
+
+def _take_one(qdir: Path, meta: dict, attach_dir: Path, before) -> tuple:
+    """([the attachments moved], to the end) of one released folder; (None, False): nothing of it was taken, it is held as
+    before. "taken_at" goes into its record before anything moves: a folder taken in part is not held any more, and the next
+    run finishes it although its files are gone (2026-12-21)."""
+    import logging
+    import shutil
+    record = {k: v for k, v in meta.items() if k not in ("unsafe", "gone")}      # held() adds those two
+    store, links, moved = files_dir(qdir, meta), meta.get("links") or [], []
+    begun = bool(record.get("taken_at"))
+    try:
+        _write_record(qdir, {"taken_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **record})
+        if before:
+            before(links)
+        begun = begun or bool(links)                      # they are fetched from now on
         for name in meta.get("files") or []:
-            src, dst = store / name, Path(attach_dir) / name
+            src, dst = store / name, attach_dir / name
             # os.path, never Path.exists: on Python 3.12 it raises for a name too long for the file system (a save that
             # failed), which stopped every release of the run (review S1); a name not there, or a link (review R3: it
             # would release the file it points to), is not moved
             if saved_file(src) and not os.path.lexists(dst):
                 shutil.move(str(src), str(dst))
                 moved.append(name)
+        done = qdir.parent / "released"
         done.mkdir(parents=True, exist_ok=True)
+        if os.path.isdir(done / qdir.name):               # the same e-mail held and released before: the newest record
+            shutil.rmtree(done / qdir.name)               # stays, as in the purge (move would put this one inside it)
         shutil.move(str(qdir), str(done / qdir.name))
-        out.append((key, set(links or []), moved, who))
+        return moved, True
+    except Exception as exc:                              # noqa: BLE001  (one folder never stops the others)
+        logging.getLogger(__name__).warning("Sender check: quarantined message %s: its release could not be finished this "
+                                            "run (%s), tried again next run", qdir.name, type(exc).__name__)
+    if begun or moved:
+        return moved, False
+    try:
+        _write_record(qdir, record)
+    except OSError:                                       # it stays marked; the next run takes it all the same
+        pass
+    return None, False
+
+
+def _write_record(qdir: Path, meta: dict) -> None:
+    tmp = qdir / "meta.json.tmp"
+    tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    os.replace(tmp, qdir / "meta.json")
+
+
+# An e-mail that could not be processed, read again (2026-12-21): `again` writes READ_AGAIN beside its meta.json, as a
+# release is asked, and the next run that reads the mailbox takes it as if it had never been read.
+UNPROCESSED = re.compile(r"^the e-mail could not be processed \(\w+\); sender check: ([\w ]+)$")   # as _hold_message writes it
+SINCE = re.compile(r"\d{4}-\d\d-\d\d([T ]\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)?)?", re.A)
+FOLDER = re.compile(r"[0-9a-f]{20}")                       # quarantine_dir
+
+
+def _utc(text: str):
+    """An ISO time; UTC when it names no offset. ValueError when it is none."""
+    at = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)
+
+
+def unprocessed(base: Path) -> list:
+    """[(folder, meta, signed)] of every e-mail that could not be processed and was not read since, also those whose copy
+    was purged (it is read from the mailbox, not from the copy). signed: validly signed by the expected domain."""
+    out = {}
+    for d, m in _folders(base, "purged") + _folders(base):       # one held again after its purge: the newer record
+        checked = _not_read(m)
+        if checked:
+            out[d.name] = (d, m, checked == "pass")
+    return list(out.values())
+
+
+def _not_read(meta) -> str:
+    """The sender check's word on an e-mail that could not be processed and was not read since; "" for any other."""
+    why = UNPROCESSED.match(str(meta.get("reason") or ""))
+    return why.group(1) if why and not damaged(meta) and not meta.get("read_again_at") else ""
+
+
+def was_held(base: Path, key: str) -> bool:
+    """This e-mail could not be processed on an earlier run, and was not read since. Only its own two records are looked
+    at; one that cannot be opened is none (the purge, first in every run, says so)."""
+    here = quarantine_dir(base, key)
+    records = (_record(d) for d in (here, here.parent / "purged" / here.name))
+    return any(m is not None and _not_read(m) for m in records)
+
+
+def _chosen(base: Path, what: str):
+    """([folders to read again], left out as not signed, records whose time cannot be read) for ask_again."""
+    if FOLDER.fullmatch(what):
+        return [d for d, _, _ in unprocessed(base) if d.name == what], 0, 0
+    if not SINCE.fullmatch(what):
+        raise ValueError("neither a time nor a held folder's name")
+    cut = _utc(what)
+    if cut > dt.datetime.now(dt.timezone.utc):
+        raise ValueError("a time to come")
+    folders, unsigned, unreadable = [], 0, 0
+    for d, m, signed in unprocessed(base):
+        try:
+            if _utc(str(m.get("at"))) < cut:
+                continue
+        except ValueError:
+            unreadable += 1
+            continue
+        if signed:
+            folders.append(d)
+        else:
+            unsigned += 1
+    return folders, unsigned, unreadable
+
+
+def ask_again(base: Path, what: str, by: str) -> dict:
+    """Ask that held e-mails that could not be processed are read again. what: a time (every one held since then that the
+    expected domain validly signed) or one folder's whole name (whoever sent it: it is checked again like any other).
+    ValueError for anything else: never taken as "all". {"asked", "purged" (of those: only the record is left here),
+    "unsigned" (left out), "failed"}."""
+    folders, unsigned, failed = _chosen(base, what)
+    n = {"asked": 0, "purged": 0, "unsigned": unsigned, "failed": failed}
+    note = json.dumps({"by": by[:120], "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+    for d in folders:
+        try:
+            (d / READ_AGAIN).write_text(note, encoding="utf-8")
+        except OSError:                                   # a run is purging it just now, or no right to write there
+            n["failed"] += 1
+            continue
+        n["asked"] += 1
+        n["purged"] += d.parent.name == "purged"
+    return n
+
+
+def asked_again(base: Path, days: int = KEEP_DAYS) -> dict:
+    """{key: who asked} of the e-mails to read again. A request not met within `days` days is dropped."""
+    out = {}
+    cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+    for d in _places(base, "purged") + _places(base):
+        p = d / READ_AGAIN
+        if not os.path.isfile(p):                         # nearly every folder: its record is not opened
+            continue
+        meta = _record(d)
+        if meta is None or not _not_read(meta):
+            continue
+        if not _newer(p, cut):
+            _drop_request(p, days)
+            continue
+        try:
+            out[meta["key"]] = str(json.loads(p.read_text(encoding="utf-8"))["by"])
+        except (OSError, ValueError, KeyError, TypeError):
+            out[meta["key"]] = "?"
     return out
+
+
+def _drop_request(p: Path, days: int) -> None:
+    import logging
+    logging.getLogger(__name__).warning("Held e-mail %s: the request to read it again was not met within %d days and is "
+                                        "dropped; ask again if it is still wanted", p.parent.name, days)
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:                                       # said again next run
+        pass
+
+
+def done_again(base: Path, key: str, read: bool) -> None:
+    """The e-mail was handled, so its request goes. read: it could be processed this time, so its copy goes too and its
+    record stays under purged/ with the time (no longer listed as held, and no later request takes it again)."""
+    import shutil
+    root, name = quarantine_root(base), quarantine_dir(base, key).name
+    here, record = root / name, root / "purged" / name
+    for d in (here, record):
+        (d / READ_AGAIN).unlink(missing_ok=True)
+    if not read:
+        return
+    if (here / "meta.json").is_file():
+        shutil.rmtree(record, ignore_errors=True)
+        shutil.rmtree(files_dir(here), ignore_errors=True)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(here), str(record))
+    meta = json.loads((record / "meta.json").read_text(encoding="utf-8"))
+    meta["read_again_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    tmp = record / "meta.json.tmp"
+    tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    os.replace(tmp, record / "meta.json")
+
+
+def _again(base: Path, what: str) -> int:
+    """The command `again`."""
+    try:
+        n = ask_again(base, what, f"command line ({os.environ.get('USER', '?')})")
+    except ValueError as exc:
+        print(f"nothing was asked: {what[:80]!r} is not usable ({exc}). Give the time since when, in UTC (2026-12-21 or "
+              "2026-12-21T14:30), or one folder's whole name (python3 mail_auth.py held)")
+        return 1
+    print(f"{n['asked']} e-mail(s) that could not be processed: read again at the next pipeline run that reads the mailbox")
+    for count, text in ((n["purged"], "of them: the copy here was purged; the mailbox may still hold the e-mail"),
+                        (n["unsigned"], "left out: not validly signed, or not checked (python3 mail_auth.py again <folder "
+                                        "name> takes one)"),
+                        (n["failed"], "could not be asked: being purged, a damaged record, or no right to write there")):
+        if count:
+            print(f"  {count} {text}")
+    return 1 if n["failed"] or (FOLDER.fullmatch(what) and not n["asked"]) else 0
 
 
 def _data_dir():
@@ -1050,10 +1310,13 @@ def _data_dir():
 
 def main(argv):
     base = _data_dir()
+    if len(argv) > 1 and argv[1] == "again":
+        return _again(base, " ".join(argv[2:]))
     if len(argv) > 1 and argv[1] == "held":
         for qdir, meta in held(base):
             print(f"{qdir.name}  {meta.get('at')}  {meta.get('result'):<9} from {meta.get('from_domain') or '?'}  "
                   f"{meta.get('reason')}  | {(meta.get('subject') or '')[:60]}" + ("  (release asked)" if (qdir / RELEASE_FILE).exists() else "")
+                  + ("  (read again asked)" if (qdir / READ_AGAIN).exists() else "")
                   + (f"  (cannot be released: {UNSAFE_WHY})" if meta.get("unsafe") else
                      f"  (cannot be released: {GONE_WHY})" if meta.get("gone") else ""))
         return 0

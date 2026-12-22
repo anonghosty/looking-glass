@@ -158,7 +158,7 @@ src = open(os.path.join(ROOT, "deploy", "caddy_front.sh"), encoding="utf-8").rea
 ok("adopt: a command of its own, reusing setup's steps (one place); RUN end to end by tests/check_caddy_adopt_run.py",
    "  adopt) adopt ;;" in src and "do_setup() {" in src and "in_step() {" in src and "in_step do_setup" in src)
 ok("…root only; a Caddyfile someone else wrote, a local installation, a public one without its domain's certificate: refused",
-   all(w in src for w in ('need_root\n  [ -f "$project/.env" ]', "was not written by Looking Glass: not replaced",
+   all(w in src for w in ('need_root\n  [[ -f "$project/.env" ]]', "was not written by Looking Glass: not replaced",
                           "ACCESS_MODE is local", "not a self-signed one")))
 ok("…says what will change and asks once (--yes only for the checks and scripts)", 'read -r -p "Go ahead? Type yes: "' in src
    and "not asked on a terminal: run it again with --yes" in src)
@@ -206,7 +206,7 @@ ok(f"Caddy's site caps its connections to Looking Glass ({_cap}) below the servi
 # never a silent stop (2026-11-26: adopt answered a server's administrator with nothing at all)
 ok("…any step that fails says where and what (an ERR trap, inherited by every function: set -E), said once",
    "set -Eeuo pipefail" in src and "trap 'on_err $? $LINENO \"$BASH_COMMAND\"' ERR" in src
-   and '[ "$BASHPID" = "$$" ] || [ -n "${LG_IN_STEP:-}" ] || return 0' in src)
+   and '[[ "$BASHPID" = "$$" ]] || [[ -n "${LG_IN_STEP:-}" ]] || return 0' in src)
 _fn = re.search(r"^  (bind_of\(\) \{.*\})$", src, re.M)
 _bind = {}
 if _fn and shutil.which("bash"):
@@ -230,9 +230,9 @@ _done = src[src.index('echo "DONE: Caddy answers on port'):src.index("The admini
 _trust = _done.index("go on trusting it")
 ok("…the last words match what happened: a certificate made now means https:// and one 'trust it' question per "
    "browser; 'the same certificate' is said only when there was one before",
-   "made_cert=1" in src and 'if [ "$made_cert" = 1 ]; then' in _done and "now with https://" in _done
+   "made_cert=1" in src and 'if [[ "$made_cert" = 1 ]]; then' in _done and "now with https://" in _done
    and "asks once to trust the new certificate" in _done
-   and _done.index('if [ "$made_cert" = 1 ]') < _done.index('elif [ "$internal" = 1 ]') < _trust)
+   and _done.index('if [[ "$made_cert" = 1 ]]') < _done.index('elif [[ "$internal" = 1 ]]') < _trust)
 import task_monitor  # noqa: E402
 task_monitor.CADDYFILE = cf
 os.environ["ACCESS_MODE"] = "private"
@@ -288,7 +288,7 @@ ok("setup installs it and reloads systemd; remove takes it away", 'hardening > "
 print("Caddy's package source")
 src = open(SCRIPT, encoding="utf-8").read()
 ok("the signing key is pinned by its full fingerprint", 'KEY_FP="65760C51EDEA2017CEA2CA15155B6D79CA56EA34"' in src)
-ok("…and refused when the downloaded key differs", '[ "$fp" = "$KEY_FP" ] ||' in src)
+ok("…and refused when the downloaded key differs", '[[ "$fp" = "$KEY_FP" ]] ||' in src)
 ok("the repository is Caddy's stable one, signed-by that keyring, and preferred for the caddy package",
    "signed-by=$KEYRING" in src and "dl.cloudsmith.io/public/caddy/stable/deb/debian" in src and "Pin-Priority: 900" in src)
 
@@ -302,13 +302,13 @@ upd = src.split("  update)", 1)[1].split(";;", 1)[0] if "  update)" in src else 
 ok("update: only where Looking Glass set Caddy up", 'grep -qF "$MARK" || die "Caddy is not set up by Looking Glass here' in upd)
 ok("…the repository key checked against the pinned fingerprint before anything is fetched",
    "key_ok" in upd and upd.index("key_ok") < upd.index("apt-get update") and 'gpg --show-keys --with-colons "$KEYRING"' in src
-   and '[ "$fp" = "$KEY_FP" ] || die "Caddy\'s repository key has an unexpected fingerprint' in src)
+   and '[[ "$fp" = "$KEY_FP" ]] || die "Caddy\'s repository key has an unexpected fingerprint' in src)
 ok("…Caddy only, from its own repository list, keeping our Caddyfile",
    "--only-upgrade -o Dpkg::Options::=--force-confold caddy" in upd and '-o Dir::Etc::sourcelist="$LIST"' in upd)
 ok("…our Caddyfile and hardening checked afterwards, then the site through Caddy",
-   'die "$CONF was replaced during the update' in upd and '[ -f "$DROPIN" ]' in upd and upd.rstrip().find("check_front") > upd.find("apt-get install"))
+   'die "$CONF was replaced during the update' in upd and '[[ -f "$DROPIN" ]]' in upd and upd.rstrip().find("check_front") > upd.find("apt-get install"))
 ok("…restarted only when the version or our Caddyfile changed, and it says which",
-   'if [ "$before" != "$after" ] || [ "$old" != "$(cat "$CONF")" ]; then' in upd and "Caddy updated: $before -> $after" in upd)
+   'if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF")" ]]; then' in upd and "Caddy updated: $before -> $after" in upd)
 # setup's steps are one function since 2026-11-25 (adopt uses them too): read its body
 setup_part = src.split("do_setup() {", 1)[1].split("\n}\n", 1)[0]
 ok("setup and update make sure Ubuntu's automatic updates are there", "auto_updates || true" in setup_part and "auto_updates || true" in upd
@@ -349,6 +349,10 @@ def fake(installed="2.10.0", candidate="2.10.2", uu="install ok installed", peri
 
 ok("the bell: nothing where Looking Glass did not set Caddy up", caddy_watch.state(conf=other, autoupd=auto, run=fake()) is None
    and caddy_watch.bell(conf=other, autoupd=auto, run=fake()) == [])
+os.environ["LANGUAGE"] = "de"
+rc_, said_ = caddy_watch._run(["sh", "-c", 'echo "$LANGUAGE $LC_ALL"'])
+ok("…the programs it reads answer in English, LANGUAGE set or not", rc_ == 0 and said_.strip() == "C C", (rc_, said_))
+del os.environ["LANGUAGE"]
 b = caddy_watch.bell(conf=mine, autoupd=auto, run=fake())
 ok("…a newer Caddy in its repository: one alert, for administrators, saying the command", len(b) == 1 and b[0]["key"] == "caddy-behind:2.10.2"
    and b[0]["perms"] == ("settings",) and "caddy_front.sh update" in b[0]["text"], b)
@@ -380,12 +384,12 @@ _plant = inst.replace('--name "$SERVICE_NAME" --no-sources', '--name "$SERVICE_N
 ok("…the rule fails a planted --network in the platform's arguments, and an iargs+=(--network) line",
    _plant != inst and not never_network(_plant) and not never_network(inst + '\n  iargs+=(--network)\n'))
 ok("an internal installation puts Caddy in front too, with its own certificate (--internal)",
-   '[ "$HTTPS" = domain ] || [ "$HTTPS" = selfsigned ]; then' in inst and '--internal --public-port "$PUBLIC_PORT"' in inst)
-priv = inst.split('elif [ "$ACCESS_MODE" != local ]; then', 1)[1].split("HTTPS=\"$REPLY\"", 1)[0] if 'elif [ "$ACCESS_MODE" != local ]; then' in inst else ""
+   '[[ "$HTTPS" = domain ]] || [[ "$HTTPS" = selfsigned ]]; then' in inst and '--internal --public-port "$PUBLIC_PORT"' in inst)
+priv = inst.split('elif [[ "$ACCESS_MODE" != local ]]; then', 1)[1].split("HTTPS=\"$REPLY\"", 1)[0] if 'elif [[ "$ACCESS_MODE" != local ]]; then' in inst else ""
 ok("…and offers no proxy of your own and no 'No HTTPS' there (Caddy could not be guaranteed in front)",
    priv and not re.search(r'^\s+(proxy|none)\s+"', priv, re.M) and re.search(r'^\s+selfsigned\s+"', priv, re.M)
    and re.search(r'^\s+domain\s+"', priv, re.M), priv[-400:])
-ok("…the firewall and the self-check use Caddy's port", 'sudo ufw allow "$PUBLIC_PORT/tcp"' in inst
+ok("…the firewall and the self-check use Caddy's port", 'fw_set "$PUBLIC_PORT"' in inst
    and '--resolve "$TLS_DOMAIN:$PUBLIC_PORT:127.0.0.1"' in inst)
 ok("…a re-run keeps the port Caddy already holds (a domain's site or an internal one)",
    "grep -qE \"^https://[^ ]*:$1 \\{|^https://:$1 \\{\" /etc/caddy/Caddyfile" in inst)

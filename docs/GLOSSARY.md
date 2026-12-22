@@ -9,10 +9,10 @@ the platform: the **Glossary** tab on the overview page and the **Glossary** but
 - [Who and where](#who-and-where) (18 terms)
 - [Threats](#threats) (28 terms)
 - [Numbers and measures](#numbers-and-measures) (14 terms)
-- [Using the platform](#using-the-platform) (36 terms)
-- [Accounts, roles and permissions](#accounts-roles-and-permissions) (53 terms)
+- [Using the platform](#using-the-platform) (37 terms)
+- [Accounts, roles and permissions](#accounts-roles-and-permissions) (54 terms)
 - [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) (14 terms)
-- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (51 terms)
+- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (52 terms)
 - [Related tools](#related-tools)
 - [A–Z index](#az-index)
 
@@ -284,7 +284,10 @@ The full set seen on an address with an abnormal issue count: its infections, wi
 The first item of the Intel gathered window opened from a pattern: the pattern's counts (issues by kind, networks, days seen) with its code (LG-O- or LG-XO-). Move to notes sends the whole pattern on as one finding.
 
 **The window's rail figures**  
-What each figure in the Intel gathered window's rail counts: a report "N records · N kinds"; a pattern's issue "N records · N hosts in memory · N kinds"; Across reports "N combinations · N devices in 2+"; Across reports lists every combination from 1 device.
+What each figure in the Intel gathered window's rail counts: a report "N records · N kinds"; a pattern's issue "N records · N hosts in memory · N kinds"; Across reports "N devices in more than one report · N combinations in its own reports".
+
+**Across reports: how devices are matched**  
+By exact IP address on the report day; a changed address, or IPv4 in one report and IPv6 in the other, is not matched. A report and its IPv6 twin count as one. A code goes by the values more devices share, so it can cover more devices than a group: the group says how many. Services and infections have their own days, named when they differ.
 
 **Kind of ask (Indicators, Organisational patterns)**  
 Looking Glass asks is one list with two kinds. Indicators are Intel gathered's indicators seen today for two names, on both platforms, or in two reports of one name, in Intel gathered's own order and counted in records. Organisational patterns are pairs of issues far above chance and their usual, and what is always important when new. The buttons above the list (Every kind, Indicators, Organisational patterns) pick one; management sees an indicator only by its kind and counts.
@@ -376,6 +379,9 @@ An internal or external auditor. They use the Audit portal (/audit) only, read o
 
 **Admin (role)**  
 Administrators. Everything the other roles can do, plus Settings (country, constituency, the password policy, the pipeline's Workers settings), accounts, roles, sessions and the Audit portal. Peace of mind lets an administrator step out of the day-to-day findings.
+
+**First administrator**  
+The administrator who set Looking Glass up with the setup code, marked in data/users.json. No other administrator can remove, disable or change this account, or end its sessions: only manage/manage_users.py on the server can. Where none is marked (an installation from before this existed), Admin and the bell say so until someone chooses one there with: manage/manage_users.py first NAME.
 
 **Disabled account**  
 An account an administrator turned off with Disable (Admin → Users). The person is signed out at once and cannot sign in; everything the account made, and its history, stays. Enable gives the account back the status it had before: one that was waiting for approval waits again.
@@ -643,6 +649,9 @@ The auditor's page (/audit), read only: the audit log by tab (sign-ins, accounts
 **Code check (fingerprints)**  
 A daily comparison of the installed code files with the list of fingerprints the release shipped. It names files that were changed or added, so an administrator can keep them or move them to quarantine.
 
+**Sign-in without a recorded finish**  
+A right password after which the audit log holds no finished sign-in. The person may have given up, or someone else may know the password: the log cannot tell which. On the Audit portal, Authentication, Suspicious lists them with the reasons.
+
 **Audit log (hash chain)**  
 The record of who did what, when and from where on Looking Glass. Each entry holds the hash of the entry before it, so changing, inserting or removing any entry breaks the chain from that point; archives and removals by the retention period are recorded in the chain too. The Audit portal checks it, and anyone can check it independently with the proof package.
 
@@ -749,6 +758,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [A thread's normal](#using-the-platform) · 
 [Abnormal issue count](#using-the-platform) · 
 [Abnormal issue count](#using-the-platform) · 
+[Across reports: how devices are matched](#using-the-platform) · 
 [Actively exploited (CISA KEV)](#accounts-roles-and-permissions) · 
 [Activity by 15 minutes](#numbers-and-measures) · 
 [Activity level](#numbers-and-measures) · 
@@ -834,6 +844,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [External (role)](#accounts-roles-and-permissions) · 
 [Filters](#using-the-platform) · 
 [Finding](#accounts-roles-and-permissions) · 
+[First administrator](#accounts-roles-and-permissions) · 
 [Follow-up (details lists)](#using-the-platform) · 
 [Head (continuity check)](#security-audit-and-the-pipeline) · 
 [Header menus](#using-the-platform) · 
@@ -940,6 +951,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Share of all events](#numbers-and-measures) · 
 [Sign-in check](#security-audit-and-the-pipeline) · 
 [Sign-in page name](#security-audit-and-the-pipeline) · 
+[Sign-in without a recorded finish](#security-audit-and-the-pipeline) · 
 [Sign-up link](#threats) · 
 [Sign-up that made no account](#threats) · 
 [Sinkhole](#threats) · 

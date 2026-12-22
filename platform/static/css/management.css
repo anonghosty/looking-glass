@@ -162,7 +162,7 @@ body.is-loading .mg-grid, body.is-loading .mg-kpis { opacity: .55; transition: o
 .mg-drawer.open { transform: none; }
 .mg-drawer-head { display: flex; justify-content: space-between; gap: 12px; padding: 22px 24px 14px; border-bottom: 1px solid var(--mg-card-b); }
 .mg-drawer-head h2 { margin: 0; font-size: 20px; font-family: "Geist Mono", monospace; word-break: break-all; }
-.mg-close { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--mg-card-b); background: rgba(255, 255, 255, .04); color: #fff; font-size: 20px; cursor: pointer; }
+.mg-close { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; flex: none; border-radius: 10px; border: 1px solid var(--mg-card-b); background: rgba(255, 255, 255, .04); color: #fff; cursor: pointer; }
 .mg-close:hover { background: rgba(255, 255, 255, .1); }
 .mg-drawer-body { padding: 18px 24px 28px; overflow-y: auto; }
 .mg-ex-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 6px; margin-bottom: 4px;

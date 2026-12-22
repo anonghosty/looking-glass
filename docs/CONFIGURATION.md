@@ -13,15 +13,17 @@ Looking Glass is configured in three places:
   changed there within a safe range (recent sign-in, audit-logged), kept in `data/config.json`, win over `.env` and
   apply after **Restart now**. Passwords and tokens show only as set or not. To undo: **Use the default**, or delete
   `data/config.json` and restart.
-  When kept values are not in use, the page says "Settings kept on this page are NOT in use" and the bell "Settings kept
-  on Configuration are NOT in use": applying failed at start (journal: `Settings → Configuration NOT applied at
-  start`), `data/config.json` is unreadable, or the app started without `gunicorn.conf.py`. Then `.env` and the
-  defaults apply.
+  "Settings kept on this page are NOT in use" (the page) or "Settings kept on Configuration are NOT in use" (the bell):
+  applying failed at start (journal: `Settings → Configuration NOT applied at start`), `data/config.json` is
+  unreadable, or the app started without `gunicorn.conf.py`. Then `.env` and the defaults apply.
 
 The database pipeline has its own `.env` in `../database` ([../../database/README.md](../database/README.md)).
 
 **Values in `.env`** may not contain `${` or a line break, and a password or key may not contain `'`. Put a value with
-a space, `#`, `$`, `"` or a backtick in single quotes (the guided installer does, and refuses the rest).
+a space, `#`, `$`, `"` or a backtick in single quotes. A comment goes on its own line. A sign-in, masking, proxy
+or mail check setting that is neither on nor off counts as its safe side (`MAIL_AUTH`: `enforce`); the log and the bell
+name it. `MONGO_TLS` and `MONGO_ALLOW_PLAINTEXT` are on only as `1`, `true`, `yes` or `on`; else off, and a database on
+another server is refused or, with `MONGO_ALLOW_PLAINTEXT=1`, reached unencrypted (audit log, daily bell).
 
 ## Database
 
@@ -38,19 +40,16 @@ a space, `#`, `$`, `"` or a backtick in single quotes (the guided installer does
 | `MONGO_COLLECTIONS` | empty | empty = every compatible report (recommended), else a comma-separated list |
 | `EXCLUDE_COLLECTIONS` | `outdated_dnssec_key` | reports never used (comma separated) |
 
-New report types are found within about 15 seconds.
-
 **MongoDB on another computer.** The TLS and plaintext settings come from `.env` only and are checked at installation,
 before every update, on every pipeline run and daily:
 
 - The certificate must verify against `MONGO_TLS_CA_FILE`, name `MONGO_HOST` in its subjectAltName (IP entry for an
   address, DNS entry for a name) and be within its dates. Key: RSA 2048 bits or more, EC P-256, P-384 or P-521, Ed25519
-  or Ed448; RSA under 2048, EC P-192 or P-224, and DSA are weak.
+  or Ed448; smaller keys and DSA are weak.
 - `MONGO_TLS_CA_FILE` holds no private key. If it does, a daily warning, and the services read a certificates-only copy
   written by `deploy/service_unit.py install --all` (run it again after changing the original).
 - `MONGO_TLS_CERT_KEY_FILE` (client certificates only): one PEM file, no passphrase, mode 600, owned by the service's
   user.
-- `MONGO_ALLOW_PLAINTEXT=1` is audit-logged and warned about daily in the bell.
 
 What stops and what warns: [TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate). Making
 the certificate: [INSTALLATION.md](INSTALLATION.md#mongodb-on-another-computer-the-certificate).
@@ -116,10 +115,11 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 | `CSP_REPORT_ONLY` | `0` | `1`: the Content-Security-Policy reports instead of blocks (diagnostics) |
 | `LOGIN_ACCOUNT_FAILS`, `LOGIN_ACCOUNT_LOCK_MIN` | `5`, `15` | wrong tries for one account from one address before it locks (3 to 20); minutes locked (5 to 240) |
 | `LOGIN_ADDRESS_FAILS`, `LOGIN_ADDRESS_WINDOW_MIN` | `20`, `60` | failures from one address within the window (15 to 1440 min) before it locks (10 to 500); raise it when many people share one address |
+| `LOGIN_ADDRESS_LOCK_MAX_HOURS` | `4` | longest lock of one address, in hours (1 to 24, never below the window): locked again within a day, it waits twice as long each time, up to this |
 | `LOGIN_CODE_FAILS`, `LOGIN_CODE_WINDOW_MIN` | `10`, `60` | wrong authenticator codes for one account, any address, within the window (15 to 1440 min) before that step locks (5 to 50); password reset counts apart |
 
-Locks survive restarts (`data/login_counters.json`); administrators lift them on Admin → Locked sign-ins. Values out
-of bounds take the nearest bound. What each protection does: [SECURITY.md](SECURITY.md).
+Locks survive restarts (`data/login_counters.json`; a damaged one is kept as `.damaged` and audited); administrators lift them on Admin → Locked sign-ins, or, when none can get in, on the
+server with `manage/unlock_signin.py` ([OPERATIONS.md](OPERATIONS.md#accounts)). Values out of bounds take the nearest bound. What each protection does: [SECURITY.md](SECURITY.md).
 
 ## Connectors (OpenCTI and MISP)
 
@@ -266,6 +266,12 @@ a pass or fail: the conclusion is the auditor's.
 | `AUDIT_WORK_HOURS` | `07-19` | working hours in UTC; sign-ins outside them are counted on the dashboard |
 | `AUDIT_FAIL_ALERT` | `10` | LG-06 (NIST AC-7): whether this many failed sign-ins from one address in one day was reached |
 | `AUDIT_REVIEW_DAYS` | `7` | LG-13 (NIST AU-6): the review interval; above 7 (CIS 8.11's figure), 8.11 shows as "related", not backed |
+| `AUDIT_STALL_MINUTES` | `15` | *Suspicious* (Authentication tab): a right password without a recorded finish for this long (11 to 1440: the second step stays open for 10). The defaults here and in the five rows below are starting points, not measured |
+| `AUDIT_STALL_REPEAT` | `3` | *look at this first* from this many unfinished sign-ins of one account together |
+| `AUDIT_STALL_ACCOUNTS` | `3` | *look at this first* when this many accounts have one from the same address |
+| `AUDIT_TRIED_COUNT` | `10` | this many wrong or locked tries on one account together are listed, as one line |
+| `AUDIT_STALL_WINDOW_MIN` | `60` | "together": no quiet time longer than this many minutes in between |
+| `AUDIT_FAMILIAR_DAYS` | `90` | an address or browser is new when the account's sign-ins of this many days before do not have it (an IPv6 address counts by its /64) |
 | `FINDING_ACT_DAYS` | `30` | days after its devices were last seen that an unacted finding closes ("Time to act expired"; never one approved, with the advisor or awaiting its advisory); `0` = never |
 | `FINDING_GRACE_DAYS` | `7` | never closed this way sooner than this many days after opening |
 | `DATA_ACCESS_LOG` | `1` | `0` stops logging views of host-level data; downloads are always logged. Off, CIS 3.14 shows as "related", not backed |
@@ -328,8 +334,8 @@ a pass or fail: the conclusion is the auditor's.
 `SPIKE_RATIO`, `SPIKE_MIN_EVENTS`, `SPIKE_CACHE_SECONDS` and `PIPELINE_STALE_HOURS`. Every other setting is set in
 `.env` only.
 
-**Switches of the checks** are read only by the checks; a serving installation ignores them, and `LG_STEPUP_TESTS_OFF`
-is not read at all. Each one that loosens a check is listed with its guard in `tests/check_loosening_switches.py`.
+**Switches of the checks** are read only by the checks; a serving installation ignores them. Each one
+that loosens a check is listed with its guard in `tests/check_loosening_switches.py`.
 
 **Memory.** Up to four days per platform (the day before, the replay day, the next, the target), plus one during a full
 reload: roughly 1 GB per million records held, plus the Executive portal's past records.
@@ -339,12 +345,14 @@ reload: roughly 1 GB per million records held, plus the Executive portal's past 
 Private to the service's user, never committed.
 
 - **Accounts:** `users.json`, `roles.json` (scrypt password hashes, authenticator keys, recovery code hashes, roles);
-  `sessions.json` (cookie hashes only); `automation.key` (the local check scripts' key); `login_counters.json`;
-  `invites.json` (only each sign-up link's SHA-256); `tour_seen.json`.
+  `sessions.json` (cookie hashes only); `login_counters.json`; `lock_lifts.json`, `first_admin_refused.json` (locks
+  lifted from a locked address, tries against the first administrator: for the bell, 7 days); `invites.json` (only each
+  sign-up link's SHA-256); `tour_seen.json`; `automation.key` (the local check scripts' key). To replace it, remove the
+  file and run `deploy/reload.sh`: the start makes a new one, which the scripts read. A restored backup brings the old
+  one back.
 - **Audit:** `audit.log`, `audit.head`, `audit_archive/`; `copy_seals.jsonl` (keyed fingerprints only, kept as long
   as audit archives), `copy_seal.key` (when `COPY_SEAL_KEY` is unset); `trace_watch.json` (times only).
-- **Settings:** `settings.json`, `schedule.json`, `region_matches.json`, `config.json`. `signin_look.json` is no longer
-  used and may be deleted.
+- **Settings:** `settings.json`, `schedule.json`, `region_matches.json`, `config.json`.
 - **Research:** `name_kinds.json`, `name_ratings.json`, `definitions.json`, `notes.json`, `asns.json`,
   `combo_codes.json` (no address), `acodes/` (record IDs behind analyst codes), `findings.json`, `seen_names.json`.
 - **Caches:** `geocache.json`, `malpedia_cache.json`, `beacon_summaries.json` (the beacon decoder's public answers,
@@ -359,8 +367,7 @@ Private to the service's user, never committed.
   installed; only later quarters are made by themselves).
 - **Other:** `tls/` (HTTPS certificate and key, `deploy/make_tls_cert.sh`).
 
-Shipped with the code and replaced by updates: `infections.json`, `issues.json` (services issues that are not CVEs) and
-`service_reports.json`.
+Shipped with the code and replaced by updates: `infections.json`, `issues.json` and `service_reports.json`.
 
 ### AS numbers only: the address ranges of your networks
 

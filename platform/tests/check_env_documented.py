@@ -5,7 +5,8 @@
 of comment_strip.py were in neither place).
 
 1. The code is read, never run: every name given as a literal to os.environ.get / os.getenv / os.environ[...] /
-   setdefault, or to one of the modules' own _env_*() / env_*() helpers, in every .py file of the platform folder
+   setdefault, to switches.on / read / plainly_on, or to one of the modules' own _env_*() / env_*() helpers, in every
+   .py file of the platform folder
    (not the checks, the security retest or the virtual environments).
 2. Each one is in .env.example (as NAME= or # NAME=), and in CONFIGURATION.md: the release's copy, and in a development
    copy the platform's docs/CONFIGURATION.md too (the two are kept by hand). Only the names are read, never a value.
@@ -35,18 +36,20 @@ def ok(label, cond, info=""):
 NAME = r"""["']([A-Z][A-Z0-9_]{2,})["']"""
 # a request's environ (WSGI: request.environ.get("HTTP_...")) is a request header, not a setting
 READS = re.compile(r"(?:os\.environ\.get|os\.getenv|(?<!request\.)\benviron\.get|os\.environ\.setdefault|\b_?env_[a-z_]+"
-                   r"|\b_env)\(\s*" + NAME + r"|(?<!request\.)\benviron\[\s*" + NAME + r"\s*\]")
+                   r"|\b_env|\bswitches\.(?:on|read|plainly_on))\(\s*" + NAME + r"|(?<!request\.)\benviron\[\s*" + NAME + r"\s*\]")
 SKIP_DIRS = {".venv", ".venvs", ".git", "__pycache__", "node_modules", "data", "tests", "security_testing", "release_root",
              ".ruff_cache"}
 
 SYSTEM = "set by the operating system, the terminal or systemd, never in .env"
 WEB = "a request's CGI variable from the web server (WSGI environ), never in .env"
 BUILD = "the maintainer's build and publish tools (tools/), not shipped and of no use on an installation"
+PIPELINE = "the pipeline's own setting, in its .env and documented there (database/.env.example, database/README.md)"
 INSTALLER = "set by the installer or the service unit for its own steps, never by an administrator in .env"
 ALLOWED = {
     "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM,
     "REMOTE_ADDR": WEB, "PATH_INFO": WEB, "REQUEST_METHOD": WEB, "HTTP_X_FORWARDED_FOR": WEB,
     "HTTP_IF_NONE_MATCH": WEB,      # the browser's If-None-Match (request.environ: response_compress.py, static_cache.py)
+    "IMAP_VERIFY_TLS": PIPELINE,    # shown and judged here from the pipeline's values (pipeline_settings.py, system_alerts.py)
     "LG_PRIVATE_TERMS": BUILD, "LG_PUBLISHED_REPO": BUILD, "LG_PIPELINE_DIR": BUILD, "LG_HELD_DIR": BUILD,
     "LG_RELEASE": INSTALLER, "LG_LIBRARIES_DIR": INSTALLER, "LG_LIBRARIES_URL": INSTALLER, "LG_PYPI_URL": INSTALLER,
     "LG_SYSTEMD_DIR": INSTALLER, "LG_SYSTEMD_USER": INSTALLER, "LG_CA_COPY_DIR": INSTALLER, "LG_CA_BUNDLE": INSTALLER,
@@ -157,10 +160,11 @@ if dev_tree:
 print("== 1. the settings the code reads")
 got = reads()
 ok("the code was read: settings found", len(got) >= 50, len(got))
-ok("…the reader finds each way a setting is read (os.environ.get, getenv, [...], a module's _env_int)",
+ok("…the reader finds each way a setting is read (os.environ.get, getenv, [...], a module's _env_int, switches.on and read)",
    all(READS.search(s) for s in ('os.environ.get("AB_CD")', "os.getenv('AB_CD', 1)", 'os.environ["AB_CD"]',
-                                  '_env_int("AB_CD", 2, 1)', 'env_float("AB_CD", 1, 0, 2)', 'os.environ.setdefault("AB_CD", "x")'))
-   and not READS.search('os.environ.get(name)') and not READS.search('"AB_CD"'))
+                                  '_env_int("AB_CD", 2, 1)', 'env_float("AB_CD", 1, 0, 2)', 'os.environ.setdefault("AB_CD", "x")',
+                                  'switches.on("AB_CD")', 'switches.read("AB_CD", v)', 'switches.plainly_on("AB_CD")'))
+   and not READS.search('os.environ.get(name)') and not READS.search('switches.on(name, env)') and not READS.search('"AB_CD"'))
 with tempfile.TemporaryDirectory() as plant:
     with open(os.path.join(plant, "planted.py"), "w", encoding="utf-8") as f:
         f.write('import os\nfrom flask import request\nA = request.environ.get("HTTP_X")\nB = request.environ["HTTP_Y"]\n'

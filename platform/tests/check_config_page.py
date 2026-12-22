@@ -133,6 +133,11 @@ text = json.dumps(snap)
 ok("a secret is never in an answer, only whether it is set", "s3cret-value" not in text and "pk.made-up" not in text
    and by["MONGO_PASSWORD"]["set"] is True and by["NVD_API_KEY"]["set"] is False)
 ok("a shown setting gives the exact .env line to change", by["MFA_REQUIRED"]["env_line"] == "MFA_REQUIRED=1" and not by["MFA_REQUIRED"]["editable"])
+helps = {i["key"]: i["help"] for i in C.snapshot(tmp, {"MFA_REQUIRED": "false", "REGISTRATION": "maybe", "TRUST_PROXY": "0"})["items"]}
+ok("a setting that is neither on nor off says what it counts as; a clear one says nothing of it",
+   helps["MFA_REQUIRED"].startswith("Neither on nor off, so it counts as on.")
+   and helps["REGISTRATION"].startswith("Neither on nor off, so it counts as off.")
+   and not helps["TRUST_PROXY"].startswith("Neither") and not by["MFA_REQUIRED"]["help"].startswith("Neither"), helps)
 
 print("4. The API")
 from flask import Flask, g  # noqa: E402

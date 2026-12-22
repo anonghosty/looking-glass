@@ -79,6 +79,7 @@
     let d; try { d = await getJSON("/api/admin/users"); } catch (e) { banner(`Could not load users: ${window.LGLoader.errorText(e)}`, true); return; }
     finally { $("adLoading")?.remove(); if (usersWrap) usersWrap.hidden = false; window.LGLoader?.ready(); }
     roleNames = d.roles; ROLE_INFO = d.info || {}; ROLE_SHOWN = d.names || {};
+    $("noFirst").textContent = d.no_first; $("noFirst").hidden = !d.no_first;
     drawRoleLegend();
     const pend = d.users.filter((u) => u.status === "pending").length;
     $("pendingBadge").hidden = !pend; $("pendingBadge").textContent = pend;
@@ -98,6 +99,12 @@
       }
       if (u.reset_allowed) st.append(el("div", "adm-flag ok", "Reset allowed (24 h)"));
       if (u.reset_cancelled) st.append(el("div", "adm-flag warn", "Allowed reset cancelled: " + u.reset_cancelled.why));
+      // the server refuses every change to this account (first_administrator.py); the buttons it refuses are not offered
+      if (u.first) {
+        const f = el("div", "adm-flag ok"); f.append(el("span", "adm-status active", "First administrator"), el("div", null, "Can only be removed on the server"));
+        if (u.reset_requested) f.append(el("div", null, "New password, on the server. " + d.first_way));
+        st.append(f);
+      }
       const roleTd = el("td", "adm-role"); const sel = el("select", "adm-select lg-enhance"); for (const r of roleNames) { const o = el("option", null, shown(r)); o.value = r; sel.append(o); }
       sel.value = u.status === "pending" && roleNames.includes(CHOSEN[u.name]) ? CHOSEN[u.name] : u.role;
       // active accounts: the new role applies at once; pending accounts: it is kept (CHOSEN) and applied by Approve
@@ -106,6 +113,7 @@
         else act(u.name, "role", { role: sel.value }, `Role of ${u.name} changed to ${sel.value}.`);
       });
       sel.title = ROLE_INFO[u.role] || "";
+      sel.disabled = u.first;
       roleTd.append(sel);
       const mfa = el("td", null, u.mfa ? `On · ${u.recovery_left} recovery` : "Not set up");
       const reg = el("td", "adm-meta"); reg.append(el("div", null, fmtT(u.registered.at || u.created)), el("div", "muted", [u.registered.ip, u.registered.location].filter(Boolean).join(" · ") || "–"), el("div", "muted", shortUA(u.registered.ua)));
@@ -126,27 +134,30 @@
       if (u.status === "pending" && u.matches) {
         st.append(el("div", "adm-flag warn", `E-mail address of a ${u.matches} account`));
       }
-      if (u.status === "pending") btn("Approve", "primary", () => (!u.matches || confirm(`${u.name}'s e-mail address belongs to a ${u.matches} account. ` +
-        "It may be the same person signing up again. Approve anyway?")) &&
+      if (u.status === "pending" && !u.first) btn("Approve", "primary", async () => (!u.matches || await window.LGConfirmList.ask({ title: `Approve ${u.name}?`,
+        text: `${u.name}'s e-mail address belongs to a ${u.matches} account. It may be the same person signing up again. Approve anyway?`, yes: "Approve anyway" })) &&
         act(u.name, "approve", { role: sel.value, ...(u.matches ? { anyway: true } : {}) }, `${u.name} approved as ${sel.value}.`));
       // Enable (item 9; "restore" on the server): back to the status it had before Disable (a pending account to pending)
-      if (u.status === "disabled") btn("Enable", "", () => confirm(`Enable ${u.name}? The account gets back the status it had before it was disabled ` +
-        "(an account that was waiting for approval waits again).") && act(u.name, "restore", {}, `${u.name} enabled.`));
-      if (!u.you) {
+      if (u.status === "disabled") btn("Enable", "", async () => await window.LGConfirmList.ask({ title: `Enable ${u.name}?`, yes: "Enable",
+        text: "The account gets back the status it had before it was disabled (an account that was waiting for approval waits again)." }) && act(u.name, "restore", {}, `${u.name} enabled.`));
+      if (!u.you && !u.first) {
         if (u.sessions) btn("Kick", "", () => act(u.name, "kick", {}, `${u.name} logged out everywhere.`));
         if (u.mfa && u.status === "active" && !u.reset_allowed) btn(u.reset_requested ? "Allow password reset" : "Allow password reset (24 h)", u.reset_requested ? "primary" : "",
-          () => confirm(`Let ${u.name} set a new password with their authenticator code during the next 24 hours?`) && act(u.name, "allow_reset", {}, `${u.name} may reset their password for 24 hours.`));
+          async () => await window.LGConfirmList.ask({ title: "Allow a password reset", yes: "Allow the reset",
+            text: `Let ${u.name} set a new password with their authenticator code during the next 24 hours?` }) && act(u.name, "allow_reset", {}, `${u.name} may reset their password for 24 hours.`));
         // Disable (item 9; "revoke" on the server): signed out now, no sign-in; data and history stay; Enable undoes it
-        if (u.status !== "disabled") btn("Disable", "warn", () => confirm(`Disable ${u.name}? They are signed out now and cannot sign in. ` +
-          "Their data and history stay. Enable gives the account back the status it had.") && act(u.name, "revoke", {}, `${u.name} disabled.`));
-        if (u.mfa) btn("Reset authenticator", "", () => confirm(`Remove ${u.name}'s authenticator? They set it up again at next login and need approval again.`) && act(u.name, "reset_mfa", {}, `${u.name}'s authenticator reset.`));
+        if (u.status !== "disabled") btn("Disable", "warn", async () => await window.LGConfirmList.ask({ title: `Disable ${u.name}?`, yes: "Disable", danger: true,
+          text: "They are signed out now and cannot sign in. Their data and history stay. Enable gives the account back the status it had." }) && act(u.name, "revoke", {}, `${u.name} disabled.`));
+        if (u.mfa) btn("Reset authenticator", "", async () => await window.LGConfirmList.ask({ title: `Remove ${u.name}'s authenticator?`, yes: "Remove the authenticator", danger: true,
+          text: "They set it up again at next login and need approval again." }) && act(u.name, "reset_mfa", {}, `${u.name}'s authenticator reset.`));
         // a person who lost every passkey (stepup.py): they sign in with the authenticator code and register new ones
         btn("Reset passkeys", "", async () => {
-          if (!confirm(`Remove every passkey of ${u.name}? They are signed out, sign in with their authenticator code and register new passkeys.`)) return false;
+          if (!await window.LGConfirmList.ask({ title: `Remove every passkey of ${u.name}?`, yes: "Remove the passkeys", danger: true,
+            text: "They are signed out, sign in with their authenticator code and register new passkeys." })) return false;
           try { const j = await post(`/api/admin/users/${encodeURIComponent(u.name)}/passkeys/reset`, {}); banner(`${u.name}'s passkeys reset (${j.removed || 0} removed).`); loadUsers(); return true; }
           catch (e) { banner(window.LGLoader.errorText(e, true), true); return false; }
         });
-        btn("Delete", "danger", () => confirm(`Delete the account ${u.name}? This cannot be undone.`) && act(u.name, "delete", {}, `${u.name} deleted.`));
+        btn("Delete", "danger", async () => await window.LGConfirmList.ask({ title: `Delete the account ${u.name}?`, text: "This cannot be undone.", yes: "Delete", danger: true }) && act(u.name, "delete", {}, `${u.name} deleted.`));
       }
       tr.append(name, st, roleTd, mfa, reg, last, ses, actTd); tb.append(tr);
     }
@@ -230,6 +241,7 @@
     if (lim.account_fails) {
       $("locksRule").textContent = `An account is locked after ${lim.account_fails} wrong tries from one address, for ${lim.account_minutes} minutes; `
         + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes`
+        + (lim.address_max_hours ? ` (locked again within a day: twice as long each time, up to ${lim.address_max_hours} hour${lim.address_max_hours === 1 ? "" : "s"})` : "")
         + (lim.code_fails ? `; an account's authenticator codes after ${lim.code_fails} wrong codes from any address within ${lim.code_minutes} minutes (sign-in and reset page each)` : "")
         + ". Lift a lock only when you know who was trying.";
     }
@@ -248,11 +260,11 @@
       const td = el("td"); const b = el("button", "pill-btn", "Unlock"); b.type = "button";
       b.addEventListener("click", async () => {
         const what = r.kind === "address" ? `every sign-in from ${r.range || r.ip}` : codes ? `the codes of ${r.name} from every address` : `${r.name} from ${r.range || r.ip}`;
-        if (!window.confirm(`Lift the lock on ${what}? It is written to the audit log.`)) return;
+        if (!await window.LGConfirmList.ask({ title: "Lift the lock", text: `Lift the lock on ${what}? It is written to the audit log.`, yes: "Unlock" })) return;
         b.disabled = true;
         try { const x = await post("/api/admin/lockouts/unlock", r.kind === "address" ? { ip: r.ip } : { ip: r.ip, name: r.key || r.name });   // an unknown name: its key
-          banner(`Unlocked: ${what}.`); drawLocks(x.locked || [], lim); }
-        catch (e) { b.disabled = false; banner(window.LGLoader.errorText(e, true), true); }
+          banner(`Unlocked: ${what}.` + (x.address_locked ? " The whole address is locked too, so they still wait: unlock the address as well." : "")); drawLocks(x.locked || [], lim); }
+        catch (e) { b.disabled = false; banner(window.LGLoader.errorText(e, true), true); loadLocks(true); }
       });
       td.append(b); tr.append(td); tb.append(tr);
     }
@@ -267,13 +279,16 @@
   if ($("locksBadge")) loadLocks(true);                   // the badge shows locks from any tab
   // the 30-second refresh never redraws the users table under the admin (audit 2026-11-27, 9-6: a role box, a button or
   // the table's place was replaced while they used it): not while the keyboard focus or the pointer is in the table, a
-  // request of theirs runs, or the page is out of sight; it follows at the next refresh
+  // request of theirs runs (its action button is disabled meanwhile; the first administrator's role box always is, and is
+  // no request), or the page is out of sight; it follows at the next refresh
   const usersBusy = () => {
     const t = $("usersTable"); if (!t) return false;
-    return document.hidden || t.contains(document.activeElement) || t.matches(":hover") || !!t.querySelector("button:disabled")
+    return document.hidden || t.contains(document.activeElement) || t.matches(":hover") || !!t.querySelector(".adm-actions button:disabled")
       || !!document.querySelector(".lgs-pop");          // a role list open (lg-select.js puts it under the page's body)
   };
-  setInterval(() => { const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) loadUsers();
+  setInterval(() => {
+    if (document.querySelector("dialog[open]")) return;   // a question is open (confirm-list.js, lg-stepup.js): nothing is redrawn under it
+    const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) loadUsers();
     if ($("locksBadge")) loadLocks(true);
     if ($("scBadge")) window.LGSignupConflicts?.load(true); }, 30000);   // its badge (and list) kept current, as the locks'
   void PERMS;

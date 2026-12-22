@@ -61,6 +61,9 @@ The demo data (`lg_demo`) is enough for nearly every change.
   [ShellCheck](https://www.shellcheck.net/) with no warning. CI runs all three. A finding kept on purpose is marked in
   place with the reason: `# noqa: F401  # why`, `# nosec B310  # why` or `# shellcheck disable=SC2024  # why`. Layout
   follows the file you change (PEP 8 for new Python modules).
+- **No new code smells:** `platform/tests/check_code_smells.py` fails on the kinds SonarCloud found here that a plain
+  reading finds for certain (in shell, `[[ ... ]]` instead of `[ ... ]`; in scripts, `Number.parseInt`, `.sort()` with
+  a compare function). The old places that stay are counted in it, by kind: a number may only go down.
 
 ## Checks to run
 

@@ -13,6 +13,7 @@ The store: data/passkeys.json (0600), {"users": {name: [{"id", "pk", "count", "n
 "transports"}]}}, ids and keys in base64url. Nothing secret is kept: a stolen copy lets nobody sign in.
 """
 import json
+import logging
 import os
 import re
 import secrets
@@ -56,12 +57,38 @@ def rp_of(host_header, secure):
     return name, f"{'https' if secure else 'http'}://{host}"
 
 
+class Unreadable(Said):
+    """The passkeys file is there but cannot be read: no change is saved over it, or everybody's passkeys would be gone.
+    A ValueError with words of Looking Glass's own, for the page and for manage_users.py."""
+
+    def __init__(self, why):
+        super().__init__("The passkeys file cannot be read. Nothing changed. See Accounts file in docs/TROUBLESHOOTING.md.",
+                         detail=f"data/passkeys.json cannot be read ({why})")
+
+
 class Store:
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
 
+    def _read(self):
+        """The file, for a change: only a missing one is empty. Unreadable when it cannot be read or is no passkeys file."""
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d["users"], dict):
+                raise TypeError("users")
+            return d
+        except FileNotFoundError:
+            return {"users": {}}
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+            why = "not a passkeys file" if isinstance(e, (KeyError, TypeError)) else type(e).__name__
+            logging.getLogger(__name__).error("the passkeys file %s cannot be read (%s): it is kept as it is and no change is "
+                                              "saved until it can", self.path, why)
+            raise Unreadable(why) from e
+
     def _load(self):
+        """The file, for a page or a sign-in: none when it cannot be read."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
@@ -89,7 +116,7 @@ class Store:
 
     def add(self, user, cred_id, public_key, count, name, transports=()):
         with self.lock:
-            d = self._load()
+            d = self._read()
             lst = d["users"].setdefault(user, [])
             if len(lst) >= MAX_PER_USER:
                 raise Said(f"At most {MAX_PER_USER} passkeys per person.")
@@ -101,7 +128,7 @@ class Store:
 
     def used(self, user, cred_id, count):
         with self.lock:
-            d = self._load()
+            d = self._read()
             for c in d["users"].get(user) or []:
                 if c["id"] == cred_id:
                     c["count"], c["last_used"] = int(count), int(_now())
@@ -109,7 +136,7 @@ class Store:
 
     def rename(self, user, short_id, name):
         with self.lock:
-            d = self._load()
+            d = self._read()
             hit = next((c for c in d["users"].get(user) or [] if c["id"][:16] == short_id), None)
             if not hit:
                 return False
@@ -120,7 +147,7 @@ class Store:
     def remove(self, user, short_id, keep_at_least=0):
         """Remove one; refused when it would leave fewer than keep_at_least."""
         with self.lock:
-            d = self._load()
+            d = self._read()
             lst = d["users"].get(user) or []
             new = [c for c in lst if c["id"][:16] != short_id]
             if len(new) == len(lst):                 # first: an unknown one is not "keep at least" (B10-5)
@@ -135,7 +162,7 @@ class Store:
     def reset(self, user):
         """Every passkey of a person removed (an administrator's reset): returns how many there were."""
         with self.lock:
-            d = self._load()
+            d = self._read()
             n = len(d["users"].pop(user, None) or [])
             self._save(d)
             return n

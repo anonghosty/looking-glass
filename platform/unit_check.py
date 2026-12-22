@@ -23,6 +23,8 @@ COMMAND = "deploy/service_unit.py install --all"
 # 2026-12-01)
 NOT_ACTIVE = ("This release's sandbox, start-up link check and new units are not active on this server until you run "
               f"{COMMAND} (it asks for your sudo password once)")
+# only timer files differ: nothing protects less, so the sentence above would be wrong
+TIMERS = f"Only the timers' schedule changed; it applies on this server once you run {COMMAND} (it asks for your sudo password once)"
 CHANGES = ("the start check that runs before every start (deploy/verify_install.py --links-only)",
            "the home folder hidden from the services except the installation (~/.ssh and the rest)",
            "the database pipeline's .env, env_backups/ and secrets/ out of the services' reach")
@@ -30,10 +32,11 @@ _UNIT_RE_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 
 
 def state(base):
-    """The last check's facts: {at, out_of_date: [unit names], units: n, present}. A file that is a link, too large
-    or not of the expected shape counts as no check."""
+    """The last check's facts: {at, out_of_date: [unit names], timers_only, units: n, present}. timers_only: every unit
+    out of date is a .timer that is installed here (a missing one is more than a changed schedule). A file that is a
+    link, too large or not of the expected shape counts as no check."""
     path = os.path.join(base, "data", STATE)
-    empty = {"at": 0, "out_of_date": [], "units": 0, "present": False}
+    empty = {"at": 0, "out_of_date": [], "timers_only": False, "units": 0, "present": False}
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
@@ -51,7 +54,8 @@ def state(base):
     except (TypeError, ValueError):
         at = 0.0
     units = d.get("units") if isinstance(d.get("units"), list) else []
-    return {"at": at, "out_of_date": old[:20], "units": len(units), "present": True}
+    timers_only = bool(old) and not d.get("missing") and all(u.endswith(".timer") for u in old)
+    return {"at": at, "out_of_date": old[:20], "timers_only": timers_only, "units": len(units), "present": True}
 
 
 def bell(base, now=None):
@@ -62,10 +66,14 @@ def bell(base, now=None):
     names = ", ".join(st["out_of_date"])
     # a new key every day (UTC) while they differ, so the alert comes back daily after it was read (team lead, 2026-12-01)
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
+    if st["timers_only"]:
+        text = f"{TIMERS}. Out of date: {names}."
+    else:
+        text = (f"{NOT_ACTIVE}. Out of date: {names}. This release's protections ({'; '.join(CHANGES)}) apply only "
+                "once they are copied again.")
     return [{"key": "units-out-of-date:" + hashlib.sha256(names.encode("utf-8")).hexdigest()[:16] + ":" + day, "problem": True,
              "title": f"{len(st['out_of_date'])} Looking Glass service file{'s' if len(st['out_of_date']) != 1 else ''} out of date",
-             "text": (f"{NOT_ACTIVE}. Out of date: {names}. This release's protections ({'; '.join(CHANGES)}) apply only "
-                      "once they are copied again. On the server, in the platform's folder, as the installation's user "
+             "text": (f"{text} On the server, in the platform's folder, as the installation's user "
                       "(it shows each change first). Security → Service files says more."),
              "at": st["at"] or now or time.time(), "link": "/security#cardUnits", "perms": ("settings",)}]
 
@@ -74,8 +82,8 @@ def view(base):
     """What Security → Service files shows: the last check, the units out of date, the command, what changed."""
     st = state(base)
     return {"present": st["present"], "out_of_date": st["out_of_date"], "units": st["units"], "command": COMMAND,
-            "not_active": NOT_ACTIVE,
-            "check": "deploy/service_unit.py check --all", "changes": list(CHANGES),
+            "not_active": TIMERS if st["timers_only"] else NOT_ACTIVE,
+            "check": "deploy/service_unit.py check --all", "changes": [] if st["timers_only"] else list(CHANGES),
             "at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(st["at"])) if st["at"] else ""}
 
 

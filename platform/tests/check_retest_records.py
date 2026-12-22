@@ -168,7 +168,7 @@ if WANT <= found:
         status its answer. Round 4: before_save() for each file it keeps, then record_post() (judged by the answer);
         rounds 2-3: saving() around it, whatever the answer; before round 2: a bare post."""
         names = (names,) if isinstance(names, str) else tuple(names)
-        mine = [n for n in names if n in run.kept]
+        mine = [n for n in names if n in run.before]
         if hasattr(run, "before_save"):
             for n in mine:
                 run.before_save(n)

@@ -4,7 +4,8 @@
 # labels of tests/check_pipeline_writers.py). One per line: label<TAB>file<TAB>function<TAB>its text.
 # A new or changed writer: read it, then add its line here (check_pipeline_writers.py --list prints them).
 shared/	database/bin/shadowserver	status	[[ -e $lock || -L $lock ]] || (umask 022; mkdir -p "$PROJECT_DIR/shared" && : > "$lock") 2>/dev/null || true
-.env (the settings, hidden by name)	database/create_pipeline_db_user.py	main	open(ENV_PATH, "w", encoding="utf-8") [names: .env already uses , .env now uses the pipeline account., store_mongo_admin.sh]
+.env (the settings, hidden by name)	database/create_pipeline_db_user.py	write_env_file	os.replace(tmp, ENV_PATH) [names: .env., .tmp]
+.env (the settings, hidden by name)	database/create_pipeline_db_user.py	write_env_file	tempfile.mkstemp(dir=os.path.dirname(ENV_PATH), prefix=".env.", suffix=".tmp") [names: .env., .tmp]
 outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	"$PROJECT_DIR" "$PROJECT_DIR" | sudo tee /usr/local/bin/shadowserver >/dev/null
 not a writer (a > in a message, or a read)	database/deploy.sh	<top>	MONGO_PORT (its port) and an account of it in .env (install.sh offers this); or, to let deploy.sh reconfigure it
 outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	[[ -f /etc/mongod.conf && ! -f /etc/mongod.conf.orig ]] && sudo cp /etc/mongod.conf /etc/mongod.conf.orig
@@ -31,6 +32,16 @@ a copy of a secret into env_backups/ or secrets/	database/env_backups.py	move_as
 data/ (platform)	database/env_backups.py	record	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp]
 data/ (platform)	database/env_backups.py	record	os.replace(tmp, path) [names: .tmp]
 .mail_state.sqlite	database/mail_auth.py	Log.__init__	sqlite3.connect(str(path))
+quarantine/	database/mail_auth.py	_take_one	done.mkdir(parents=True, exist_ok=True)
+quarantine/	database/mail_auth.py	_take_one	shutil.move(str(qdir), str(done / qdir.name))
+quarantine/	database/mail_auth.py	_take_one	shutil.move(str(src), str(dst))
+quarantine/	database/mail_auth.py	_write_record	os.replace(tmp, qdir / "meta.json") [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	_write_record	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	ask_again	(d / READ_AGAIN).write_text(note, encoding="utf-8")
+quarantine/	database/mail_auth.py	done_again	os.replace(tmp, record / "meta.json") [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	done_again	record.parent.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	done_again	shutil.move(str(here), str(record)) [names: meta.json, meta.json.tmp]
+quarantine/	database/mail_auth.py	done_again	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	purge_quarantine	done_dir.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	purge_quarantine	os.replace(gone, rel) [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	purge_quarantine	os.replace(rel, gone) [names: meta.json, meta.json.tmp]
@@ -39,9 +50,6 @@ quarantine/	database/mail_auth.py	purge_quarantine	shutil.move(str(qdir), str(ds
 quarantine/	database/mail_auth.py	purge_quarantine	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
 not a writer (a > in a message, or a read)	database/mail_auth.py	readiness	sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
 quarantine/	database/mail_auth.py	request_release	(qdir / RELEASE_FILE).write_text(json.dumps({"by": by[:120], "at": dt.datetime.now(dt.timezone.utc) .isoformat(timespec="seconds")}), encoding="utf-8")
-quarantine/	database/mail_auth.py	take_releases	done.mkdir(parents=True, exist_ok=True)
-quarantine/	database/mail_auth.py	take_releases	shutil.move(str(qdir), str(done / qdir.name))
-quarantine/	database/mail_auth.py	take_releases	shutil.move(str(src), str(dst))
 quarantine/	database/mail_auth.py	write_meta	os.replace(tmp, qdir / "meta.json") [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	write_meta	qdir.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	write_meta	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
@@ -58,16 +66,16 @@ attachments_backup/	database/report_api.py	_download	open(part, "wb")
 attachments_backup/	database/report_api.py	_download	os.replace(part, dest)
 attachments_backup/	database/report_api.py	pull	attach_dir.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
 not a writer (a > in a message, or a read)	database/report_api.py	types_by_file	sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) [names: .mail_state.sqlite]
-quarantine/	database/report_names.py	quarantine	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} not loaded: {why(name)}.\n" "If it is a genuine report, rename the file to its Shadowserver report name and move it back into " "attachments_backup/.\n", encoding="utf-8") [names: .reason.txt, quarantine]
-quarantine/	database/report_names.py	quarantine	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine]
-quarantine/	database/report_names.py	quarantine	shutil.move(str(path), str(dst)) [names: .reason.txt, quarantine]
+quarantine/	database/report_names.py	keep_aside	folder.mkdir(parents=True, exist_ok=True) [names: .reason.txt]
+quarantine/	database/report_names.py	keep_aside	reason.write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} {note(kept)}", encoding="utf-8", errors="backslashreplace") [names: .reason.txt]
+quarantine/	database/report_names.py	keep_aside	shutil.move(str(path), str(kept)) [names: .reason.txt]
 .mail_state.sqlite	database/report_types.py	Types.__init__	sqlite3.connect(str(path))
 retention_removed.jsonl	database/retention.py	prune_sorted	os.open(note_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600) [names: retention_removed.jsonl]
 pipeline_status.json	database/retention.py	status	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) [names: .tmp, pipeline_status.json]
 pipeline_status.json	database/retention.py	status	os.replace(tmp, p) [names: .tmp, pipeline_status.json]
 shared/	database/run.sh	<top>	(umask 022; mkdir -p shared)
 logs/	database/run.sh	<top>	.venv/bin/python -u shadowserver_pipeline.py "$@" 2>&1 | tee -a "logs/pipeline-$(date +%F).log"
-shared/	database/run.sh	<top>	[ -e shared/.pipeline.lock ] || (umask 022; : > shared/.pipeline.lock)
+shared/	database/run.sh	<top>	[[ -e shared/.pipeline.lock ]] || (umask 022; : > shared/.pipeline.lock)
 logs/	database/run.sh	<top>	echo "$(date '+%F %T') WARNING [RUN] no Looking Glass platform beside the pipeline: its code links were not checked before the run" >> "logs/pipeline-$(date +%F).log"
 logs/	database/run.sh	<top>	mkdir -p logs
 logs/	database/run.sh	<top>	printf '%s\n' "$(date '+%F %T') ERROR [RUN] pipeline stopped: a code link. $why" | tee -a "logs/pipeline-$(date +%F).log"
@@ -102,9 +110,8 @@ attachments_backup/	database/shadowserver_pipeline.py	_download_link	os.replace(
 unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	os.replace(tmp, target)
 unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	service_dir.mkdir(parents=True, exist_ok=True)
 unzipped_backup/	database/shadowserver_pipeline.py	_extract_zip	tmp.mkdir(parents=True)
-quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} not loaded whole: {reason}.\n" f"Some of its rows may already be stored in MongoDB (those written before the loader stopped); the others are " f"not.\n" f"To try it again (for example on a c [names: .reason.txt, quarantine, sorting_backup/]
-quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine, sorting_backup/]
-quarantine/	database/shadowserver_pipeline.py	_quarantine_loader	shutil.move(str(src), str(dst)) [names: .reason.txt, quarantine, sorting_backup/]
+quarantine/	database/shadowserver_pipeline.py	_hold_message	store.mkdir(parents=True, exist_ok=True)
+sorting_backup/	database/shadowserver_pipeline.py	_sort_loose	service_dir.mkdir(parents=True, exist_ok=True) [names: .csv]
 sorting_backup/	database/shadowserver_pipeline.py	atomic_write	open(tmp, "wb")
 sorting_backup/	database/shadowserver_pipeline.py	atomic_write	os.replace(tmp, path)
 shared/	database/shadowserver_pipeline.py	hold_run_lock	os.open(path, os.O_RDONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o644)
@@ -112,8 +119,7 @@ sorting_backup/	database/shadowserver_pipeline.py	move_replace	os.replace(src, d
 sorting_backup/	database/shadowserver_pipeline.py	move_replace	shutil.move(str(src), str(dst))
 attachments_backup/	database/shadowserver_pipeline.py	pull_emails	s.attachments_dir.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
 attachments_backup/	database/shadowserver_pipeline.py	pull_emails	store.mkdir(parents=True, exist_ok=True) [names: .mail_state.sqlite]
-sorting_backup/	database/shadowserver_pipeline.py	unzip_and_sort	d.mkdir(parents=True, exist_ok=True) [names: .csv, .zip]
-sorting_backup/	database/shadowserver_pipeline.py	unzip_and_sort	service_dir.mkdir(parents=True, exist_ok=True) [names: .csv, .zip]
+sorting_backup/	database/shadowserver_pipeline.py	unzip_and_sort	d.mkdir(parents=True, exist_ok=True) [names: .zip]
 shared/	database/shared_files.py	copy_sqlite	os.replace(tmp, d / name) [names: .tmp, mail_state.sqlite]
 not a writer (a > in a message, or a read)	database/shared_files.py	copy_sqlite	sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=10) [names: .tmp, mail_state.sqlite]
 shared/	database/shared_files.py	copy_sqlite	sqlite3.connect(tmp) [names: .tmp, mail_state.sqlite]
@@ -140,10 +146,7 @@ data/ (platform)	database/worker_settings.py	open_dir	os.open(path, _DIR_FLAGS, 
 .env (the settings, hidden by name)	database/worker_settings.py	write_env	tempfile.mkstemp(dir=str(path.parent), prefix=".env.", suffix=".tmp") [names: .env., .tmp]
 unzipped_backup/	database/zip_limits.py	copy_member	dst.parent.mkdir(parents=True, exist_ok=True)
 unzipped_backup/	database/zip_limits.py	copy_member	open(dst, "wb")
-quarantine/	database/zip_limits.py	quarantine	dst.with_name(dst.name + ".reason.txt").write_text( f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} refused: {reason}\n" "Not unpacked. If it is a genuine report, raise the limit named above in .env and move the zip back into " "attachments_backup/.\n", encoding="utf-8") [names: .reason.txt, quarantine]
-quarantine/	database/zip_limits.py	quarantine	q.mkdir(parents=True, exist_ok=True) [names: .reason.txt, quarantine]
-quarantine/	database/zip_limits.py	quarantine	shutil.move(str(zip_path), dst) [names: .reason.txt, quarantine]
-shared/	install.sh	<top>	( cd "$DB_DIR" && PY=.venv/bin/python; [ -x "$PY" ] || PY=python3; "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" web_settings.py ) >> "$LOG" 2>&1 \
+shared/	install.sh	<top>	( cd "$DB_DIR" && PY=.venv/bin/python; [[ -x "$PY" ]] || PY=python3; "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" web_settings.py ) >> "$LOG" 2>&1 \
 not a writer (a > in a message, or a read)	install.sh	<top>	1. App registrations > New registration (single tenant, no redirect URI):
 not a writer (a > in a message, or a read)	install.sh	<top>	2. API permissions > Add > Microsoft Graph > Application permissions >
 not a writer (a > in a message, or a read)	install.sh	<top>	3. Certificates & secrets > New client secret: copy its VALUE.
@@ -151,7 +154,7 @@ install-logs/	install.sh	<top>	>> "${LOG:-/dev/null}" 2>&1 || fail "The service 
 not a writer (a > in a message, or a read)	install.sh	<top>	Add new > the Client ID > scope:
 not a writer (a > in a message, or a read)	install.sh	<top>	Create it, open it, Keys > Add key > JSON (download the file).
 not a writer (a > in a message, or a read)	install.sh	<top>	Mail.Read > Add, then 'Grant admin consent'.
-install-logs/	install.sh	<top>	[ "$SCHEDULE" = off ] && (cd "$DB_DIR" && bin/shadowserver schedule off >> "$LOG" 2>&1 || true)
+install-logs/	install.sh	<top>	[[ "$SCHEDULE" = off ]] && (cd "$DB_DIR" && bin/shadowserver schedule off >> "$LOG" 2>&1 || true)
 not a writer (a > in a message, or a read)	install.sh	<top>	certificate expires; install the renewed one with platform/manage/install_cert.sh (it updates Caddy too).${FW_NOTE:+
 install-logs/	install.sh	<top>	else LOG="$ROOT/install-logs/install-$(date +%Y%m%d-%H%M%S).log"; : > "$LOG"; fi
 not a writer (a > in a message, or a read)	install.sh	<top>	iargs=(install --domain "$TLS_DOMAIN" --cert "$TLS_CERT_FILE" --key "$TLS_KEY_FILE" --by installer)
@@ -208,7 +211,7 @@ backups/	platform/deploy/update_run.py	update	os.makedirs(dest, mode=0o700, exis
 outside the pipeline's folder and the platform's top	platform/deploy/update_run.py	update	tempfile.TemporaryDirectory(prefix="lg-update-") [names: backup.sh, backups, index.lock, reload.sh, update_libraries.sh]
 backups/	platform/manage/backup.sh	<top>	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256"
 backups/	platform/manage/backup.sh	<top>	chmod 600 "$part"; mv -f -- "$part" "$out"; part=""
-backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [ "$with_db" = 0 ] || db_backup || true; exit 3; }
+backups/	platform/manage/backup.sh	<top>	make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [[ "$with_db" = 0 ]] || db_backup || true; exit 3; }
 backups/	platform/manage/backup.sh	fail	(cd "$dest" && sha256sum "$(basename "$out")") > "$out.sha256" && chmod 600 "$out.sha256" \
 backups/	platform/manage/backup.sh	fail	chmod 600 "$out.part" && mv -f -- "$out.part" "$out" || fail "the finished dump could not be put in place ($out)"
 backups/	platform/manage/backup.sh	fail	mkdir -p "$dest"

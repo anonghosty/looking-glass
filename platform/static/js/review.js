@@ -18,7 +18,7 @@
     // showed 0 everywhere)
     // alt: a drill-down's own code on each platform ("comms:LG-A-…,services:LG-A-…"): the portal's switch shows that
     // platform's code, not this one's (the user's screenshot 2026-12-11: the services LG-A on Infections read 0)
-    const u = `/management?embed=1&plat=${plat}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${day}` : "")
+    const u = `/management?embed=1&plat=${encodeURIComponent(plat)}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${day}` : "")
       + (alt ? `&alt=${encodeURIComponent(alt)}` : "");
     const f = el("iframe", "rv-frame"); f.src = u; f.title = "The Executive portal for this view"; f.setAttribute("scrolling", "no");
     // the portal at its full height, so the page scrolls as one (no scroll bar inside, nothing cut off)
@@ -48,6 +48,8 @@
     window.LGLoader?.ready();
     if (!r.ok) { main.append(el("p", "fd-empty", d.error || `Could not open the review (HTTP ${r.status})`)); return; }
     const f = d.finding, rv = f.review, A = rv.analyst || {};
+    // sent with nothing ticked (no across-report pattern, infection or CVE/issue): the researcher's view only
+    const plain = !rv.codes.length && !(A.infections || []).length && !(A.issues || []).length;
     // a pattern code's review (lgsearch): its kind in words, not "combination" (the lead: "Yes: the pattern kind instead
     // of "combination" on the finding and review pages.")
     const word = f.pattern_kind ? f.pattern_kind.charAt(0).toLowerCase() + f.pattern_kind.slice(1) : "combination";
@@ -98,7 +100,7 @@
     }
     if (!d.researcher.finding && !notes.length) rs.append(el("p", "fd-empty", `No note from the researchers on this ${word} yet.`));
     const as = el("section", "rv-card rv-analyst");
-    as.append(el("h2", null, "What the analyst is saying"), el("p", "rv-what", rv.drill_code ? `The devices drilled down to (${rv.drill_code}), from ${rv.source}` : `The request on ${rv.source}`));
+    as.append(el("h2", null, "What the analyst is saying"), el("p", "rv-what", rv.drill_code && !plain ? `The devices drilled down to (${rv.drill_code}), from ${rv.source}` : `The request on ${rv.source}`));
     if (f.text) {
       const q = el("blockquote", "rv-quote");
       q.append(el("b", null, "Final comments"), el("p", null, f.text), el("small", null, `${f.role || "Analyst"}: ${f.by} · ${f.created}`));
@@ -117,8 +119,6 @@
     const vs = el("section", "rv-card rv-views");
     vs.append(el("h2", null, "The views, as the Executive portal shows them"));
     const both = d.plat_researcher === d.plat_analyst;
-    // sent with nothing ticked (no across-report pattern, infection or CVE/issue): the researcher's view only
-    const plain = !rv.codes.length && !(A.infections || []).length && !(A.issues || []).length;
     // the drill-down first (2026-11-14): exactly the devices the analyst selected, which is what the report and the
     // advisory cover; the whole combination is the context they came from
     const D = rv.drill || null;
@@ -133,13 +133,15 @@
       : byPlat.length > 1 ? byPlat.map((x, i) => [i ? `d${i}` : "d", `The drill-down: ${PLAT[x.platform]}`,
         `${fmt(x.devices)} device${x.devices === 1 ? "" : "s"} of the ${fmt(D?.devices)} sent, on ${PLAT[x.platform]}${drillDay ? ` (last seen ${drillDay})` : ""}`,
         [x.code], x.platform, drillDay, alt])
-      : [["d", "The drill-down", `${fmt(D?.devices)} device${D?.devices === 1 ? "" : "s"} the analyst selected: what the report covers${drillDay ? ` (last seen ${drillDay})` : ""}`, [rv.drill_code], d.plat_researcher, drillDay, alt]];
+      : [["d", plain && f.network ? "This organisation's devices" : "The drill-down", `${fmt(D?.devices)} device${D?.devices === 1 ? "" : "s"}${plain && f.network ? "" : " the analyst selected"}: what the report covers${drillDay ? ` (last seen ${drillDay})` : ""}`, [rv.drill_code], d.plat_researcher, drillDay, alt]];
+    const everyone = f.network ? ", at every organisation" : "";
     const views = [
       ...drillTabs,
-      ["r", rv.drill_code ? `The whole ${word} (context)` : "The researcher's view", `the ${word} ${rv.source}`, [rv.source], d.plat_researcher],
+      // these open the portal on every device of a code; for one organisation's finding each says that it is context
+      ["r", rv.drill_code || f.network ? `The whole ${word} (context)` : "The researcher's view", `the ${word} ${rv.source}${everyone}`, [rv.source], d.plat_researcher],
       ...(!rv.codes.length ? [] : [
-        ["a", "The analyst's view", `${rv.codes.length} across-report pattern${rv.codes.length === 1 ? "" : "s"}: ${fmt((A.patterns || []).reduce((s, x) => s + x.hosts, 0))} devices`, rv.codes, d.plat_analyst],
-        ...(both ? [["b", "Both together", "the combination and the patterns", [rv.source, ...rv.codes], d.plat_researcher]] : [])]),
+        ["a", f.network ? "The patterns ticked (context)" : "The analyst's view", `${rv.codes.length} across-report pattern${rv.codes.length === 1 ? "" : "s"}${everyone || `: ${fmt((A.patterns || []).reduce((s, x) => s + x.hosts, 0))} devices`}`, rv.codes, d.plat_analyst],
+        ...(both ? [["b", f.network ? "Both together (context)" : "Both together", `the combination and the patterns${everyone}`, [rv.source, ...rv.codes], d.plat_researcher]] : [])]),
     ];
     // nothing ticked is not "in no other report" (walkthrough 2026-12-11: said of LG-XO-45BE00C7, 4 of whose devices
     // are in two reports): it says what the analyst did

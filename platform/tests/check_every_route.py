@@ -99,7 +99,7 @@ def path_value(name, kind):
 
 
 QUERY_KINDS = {"not a date": "2026-13-45T99", "negative": "-5", "huge": "9" * 40, "non-numeric": "abc",
-               "given twice": ["1", "x"], "5000 chars": LONG, "unicode": "‏‮ab\U0001F98A\x00c"}
+               "given twice": ["1", "x"], "5000 chars": LONG, "unicode": "\u200f\u202eab\U0001F98A\x00c"}
 BODIES = {
     "no body": {},
     "JSON {}": {"json": {}},

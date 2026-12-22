@@ -163,7 +163,7 @@ def install(app, ctx):
 
     @app.route("/api/admin/invites", methods=["GET", "POST"])
     def api_invites():
-        # making a link changes something: the CSRF token and a recent sign-in (tests/check_csrf_routes.py reads this)
+        # making a link changes something: the CSRF token and a recent sign-in (tests/check_csrf_routes.py)
         bad = guard(change=True) if request.method == "POST" else guard()
         if bad:
             return bad

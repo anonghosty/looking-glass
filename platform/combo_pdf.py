@@ -434,7 +434,7 @@ def build(d, meta):
             y = doc.chips(M + 160, y, W - 2 * M - 160, items) - 2
         y -= 4
         k = d["kpis"]
-        tiles = [(fmt(k["devices"]), "Devices", "with exactly this", BLUE),
+        tiles = [(fmt(k["devices"]), "Devices", "with this" if d.get("code_split") else "with exactly this", BLUE),
                  (fmt(k["records"]), unit, f"{k['records'] / max(1, k['devices']):.1f} per device", VIOLET),
                  (fmt(k["repeat"]), "Repeating it", (f"{_share(k['repeat'], k['devices'])} of the devices, on more than one day" if k["repeat"]
                                                  else "none on more than one day"), AMBER),
@@ -534,7 +534,9 @@ def build(d, meta):
 
         def pats_note(shown):
             """ "8 of 23 exact patterns are drawn here ...", or "" when every pattern is drawn."""
-            return (f"{shown:,} of {p_total:,} exact patterns are drawn here, the most devices first; {where_all()}."
+            left = d["across"]["multi"] - sum(p["devices"] for p in d["across"]["patterns"][:shown])
+            return (f"{shown:,} of {p_total:,} exact patterns are drawn here, the most devices first; "
+                    + (f"{left:,} more device{'s are' if left != 1 else ' is'} in the others; " if left > 0 else "") + f"{where_all()}."
                     if p_total > shown else "")
         side = []                                         # (title, subtitle, rows, bars options, row height)
         if d["report_sets"]:
@@ -599,12 +601,18 @@ def build(d, meta):
             from reportlab.lib.utils import simpleSplit
             return simpleSplit(doc.s(text), doc.F["m"], 8, width - 28)
 
+        def name_lines(p, part):
+            """A report's title with the pattern's number, wrapped and never cut: a long title keeps its number."""
+            from reportlab.lib.utils import simpleSplit
+            name = f"{part.get('title') or part['report']} {fmt(p['devices'])}"
+            return simpleSplit(doc.s(name), doc.F["b"], 8, 100) or [name]
+
         def est(p, width):
             """About how tall a pattern is: its head, and per report the rows its chips take at this width."""
-            h = 28 + 11 * len(ip_lines(p, width))
+            h = 28 + 11 * len(ip_lines(p, width)) + (12 if p.get("split") else 0)
             for part in p["parts"]:
                 line = sum(doc.c.stringWidth(doc.s(str(it)), doc.F["r"], 7.6) + 22 for it in part["items"]) or 40
-                h += 22 * max(1, -(-line // max(60, width - 142)))
+                h += max(22 * max(1, -(-line // max(60, width - 142))), 9.5 * len(name_lines(p, part)) + 6)
             return h
 
         bottom = (y - hh) if across_on else 0
@@ -634,6 +642,9 @@ def build(d, meta):
                 if p.get("code"):                          # a pattern's has none (combos_pattern.across_of)
                     doc.pill(M + 14 + doc.c.stringWidth(doc.s(head), doc.F["b"], 9.6) + 10, yy - 9.5, p["code"], VIOLET, 7.4)
                 yy -= 22
+            if p.get("split"):                             # who carries one more value few devices carry: counted, not named
+                doc.text(M + 14, yy - 2, doc.fit(p["split"], lw - 28, 8), 8, DIM)
+                yy -= 12
             for pi_, part in enumerate(p["parts"]):
                 if yy < bottom + 24:
                     # never past the card: the reports left are named as a count, and where they are in full
@@ -642,13 +653,11 @@ def build(d, meta):
                                                     lw - 36, 8), 8, DIM)
                     yy -= 12
                     break
-                name = part.get("title") or part["report"]
-                from reportlab.lib.utils import simpleSplit
-                name_lines = simpleSplit(doc.s(name), doc.F["b"], 8, 100) or [name]       # wrapped, never cut
-                for i, ln in enumerate(name_lines[:2]):
+                names = name_lines(p, part)                # the pattern's number beside each report
+                for i, ln in enumerate(names):
                     doc.text(M + 22, yy - 9.5 - i * 9.5, ln, 8, DIM, True)
                 yy2 = doc.chips(M + 128, yy, lw - 142, part["items"], 7.6) - 2
-                yy = min(yy2, yy - 9.5 * len(name_lines[:2]) - 6)
+                yy = min(yy2, yy - 9.5 * len(names) - 6)
             doc.c.setStrokeColor(Color(1, 1, 1, .05)); doc.c.line(M + 14, yy + 2, M + lw - 14, yy + 2)
 
     # ---------------- impact (an analyst's report; an advisory has it on its own pages): what the reports these devices

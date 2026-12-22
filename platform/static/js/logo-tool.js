@@ -73,10 +73,10 @@
     return null;
   }
 
-  function open(file) {
-    return new Promise(async (resolve) => {
-      let pic;
-      try { pic = await loadImage(file); } catch (e) { alert(window.LGLoader.errorText(e, true)); resolve(null); return; }
+  async function open(file) {
+    let pic;
+    try { pic = await loadImage(file); } catch (e) { await window.LGConfirmList.tell({ title: "The logo could not be opened", text: window.LGLoader.errorText(e, true) }); return null; }
+    return new Promise((resolve) => {
       const st = { img: pic.img, box: contentBox(pic.img), clear: hasClear(pic.img), trim: true, zoom: 1, dx: 0, dy: 0, bg: "clear" };
       if (!st.clear) st.bg = "clear";
       const prev = document.activeElement;

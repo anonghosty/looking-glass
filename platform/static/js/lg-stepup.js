@@ -67,15 +67,18 @@
     const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e;
   }
 
+  // where the answer is checked: the server names its own place for lifting a sign-in lock (stepup.py UNLOCK_CONFIRM)
+  const checkAt = (info) => info.confirm || "/api/stepup";
+
   let open = null;               // one dialog at a time: a second refusal waits for the first answer
   window.LGStepUp = {
     ask(info, target) {
       if (open) return open;
       open = new Promise((resolve) => {
-        const d = el("dialog", "lg-stepup");
+        const d = el("dialog", "lg-stepup"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "lgStepupTitle");     // dialog-focus.js: Tab and Escape are this window's
         Object.assign(d.style, { maxWidth: "440px", width: "calc(100vw - 32px)", boxSizing: "border-box", padding: "20px 22px",
           borderRadius: "12px", border: "1px solid #3a3a42", background: "#16161a", color: "#ededef", font: "14px/1.5 system-ui, sans-serif" });
-        const h = el("h2", "lg-stepup-title", "Confirm it is you");
+        const h = el("h2", "lg-stepup-title", "Confirm it is you"); h.id = "lgStepupTitle";
         Object.assign(h.style, { margin: "0 0 8px", fontSize: "18px" });
         const p = el("p", "lg-stepup-text", `To ${info.action || "do this"}, confirm with ${info.stepup === "passkey" ? "your passkey" : "a code from your authenticator app"}.`
           + (info.every_time ? " This action asks every time." : " This covers the next 10 minutes."));
@@ -91,7 +94,7 @@
             if (!window.LGPasskey.supported()) throw new Error("This browser or address cannot use passkeys here.");
             const opts = await post("/api/stepup/passkey/options");
             const credential = await window.LGPasskey.get(opts);
-            done(await post("/api/stepup/passkey", { credential, ...target }));
+            done(await post(`${checkAt(info)}/passkey`, { credential, ...target }));
           } catch (e) { err.textContent = e && e.name ? window.LGPasskey.words(e) : window.LGLoader.errorText(e, true); btn.disabled = false; }
         };
         d.append(h, p);
@@ -105,7 +108,7 @@
           const ok = el("button", "pill-btn primary", "Confirm"); ok.type = "button";
           const send = async () => {
             err.textContent = ""; ok.disabled = true;
-            try { done(await post("/api/stepup/code", { code: inp.value, ...target })); }
+            try { done(await post(`${checkAt(info)}/code`, { code: inp.value, ...target })); }
             catch (e) { err.textContent = window.LGLoader.errorText(e, true); ok.disabled = false; inp.select(); }
           };
           ok.addEventListener("click", send);

@@ -15,7 +15,7 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
   const hdr = (json) => (json ? { "Content-Type": "application/json", "X-CSRF-Token": csrf() } : {});
   const TYPES = {};
-  let rows = [], typeList = [], view = "todo", identifying = false, lastKey = "";
+  let rows = [], typeList = [], view = "todo", identifying = false, lastKey = "", isRead = false;
   if (!$("cardNets")) return;
   // Settings shows the networks read-only; they are edited on the Definitions page
   const RO = $("cardNets").dataset.readonly === "1";
@@ -45,9 +45,10 @@
 
   async function load() {
     const r = await fetch("/api/networks", { cache: "no-store", headers: hdr(false) });
-    if (!r.ok) { $("cardNets").hidden = true; return; }
+    if (r.status === 403) { $("cardNets").hidden = true; return; }      // not for this role; any other failure is said in the card
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Looking Glass answered ${r.status}`);
     const j = await r.json();
-    rows = j.networks; identifying = j.identifying; canLookup = !!j.can_lookup; eventsDay = j.events_day || ""; setTypes(j.types);
+    isRead = true; rows = j.networks; identifying = j.identifying; canLookup = !!j.can_lookup; eventsDay = j.events_day || ""; setTypes(j.types);
     $("cardNets").hidden = false; counts();
     // nothing left to review: open on every network, each still editable (a company renames, rebrands, merges…)
     if (view === "todo" && !rows.some((x) => !x.reviewed)) view = "all";
@@ -85,24 +86,26 @@
       b = el("button", "lg-btn sm"); b.type = "button"; b.id = "netSaveAll";
       b.title = "Mark every named network that is not reviewed yet as reviewed, with the name and type its row shows. Check them first.";
       b.addEventListener("click", async () => {
-        const list = toAccept();
+        // read before the question: what is saved is what the rows showed when it was asked
+        const list = toAccept().map((x) => ({ asn: x.asn, ...(rowInputs.has(x.asn) ? rowInputs.get(x.asn)() : { name: x.name, type: x.type, note: x.note || "" }) }));
         if (!list.length) return;
-        if (!window.confirm(`Mark ${list.length} network${list.length === 1 ? "" : "s"} reviewed, with the name and type each row shows?`)) return;
+        if (!await window.LGConfirmList.ask({ title: "Save all", yes: "Mark as reviewed",
+          text: `Mark ${list.length} network${list.length === 1 ? "" : "s"} reviewed, with the name and type each row shows?` })) return;
         let saved = 0; const failed = [];
         busy(b, true, "Saving…");
         for (const x of list) {
-          const v = rowInputs.has(x.asn) ? rowInputs.get(x.asn)() : { name: x.name, type: x.type, note: x.note || "" };
           try {
-            const r = await fetch("/api/networks/entry", { method: "POST", headers: hdr(true), body: JSON.stringify({ asn: x.asn, ...v }) });
+            const r = await fetch("/api/networks/entry", { method: "POST", headers: hdr(true), body: JSON.stringify(x) });
             const j = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(j.error || `Refused (${r.status})`);
             saved += 1; flash($("netStatus"), `Saving: ${fmt(saved)} of ${fmt(list.length)}`);
           } catch (e) { failed.push(`AS${x.asn}: ${window.LGLoader.errorText(e)}`); }
         }
         busy(b, false);
-        await load();
-        flash($("netStatus"), `${fmt(saved)} network${saved === 1 ? "" : "s"} marked reviewed` + (failed.length ? `; not saved: ${failed.slice(0, 3).join("; ")}` : "."),
-          failed.length ? "bad" : "ok");
+        let old = "";                                               // what was saved is said also when the list cannot be read again
+        try { await load(); } catch (e) { old = ` Could not load the list again: ${window.LGLoader.errorText(e)}`; }
+        flash($("netStatus"), `${fmt(saved)} network${saved === 1 ? "" : "s"} marked reviewed` + (failed.length ? `; not saved: ${failed.slice(0, 3).join("; ")}` : ".") + old,
+          failed.length || old ? "bad" : "ok");
       });
       ($("netLookAll") || $("netStatus")).after(b);
     }
@@ -211,6 +214,7 @@
   }
 
   function render() {
+    if (!isRead) return;                         // never "No networks yet." for a list that was not read
     for (const b of document.querySelectorAll("[data-net]")) b.setAttribute("aria-selected", String(b.dataset.net === view));
     const tb = $("netEdTable").querySelector("tbody"); tb.replaceChildren(); grow();
     $("netTypeFilter").hidden = view === "types";
@@ -329,7 +333,7 @@
   $("netTypeAlias").addEventListener("keydown", (e) => { if (e.key === "Enter") $("netTypeAdd").click(); });
   // the page's logo stays until this card has its data (LGLoader.wait, 2026-11-15)
   (window.LGLoader?.wait || ((p) => p))(load())
-    .catch((e) => { console.error("Network names could not be loaded:", e); flash($("netStatus"), `Could not load: ${window.LGLoader.errorText(e)}`, "bad"); });
+    .catch((e) => { console.error("Network names could not be loaded:", e); flash($("netStatus"), `Could not load: ${window.LGLoader.errorText(e)}`, "bad"); $("cardNets").hidden = false; });
   // Settings: redraw the choices when the constituency changes elsewhere (the Constituency card's mode, Undo changes, the
   // blocks' counts arriving), only when it did; a change made in this table updates its own row
   if (RO && window.LGConstituency) window.LGConstituency.onChange(() => {

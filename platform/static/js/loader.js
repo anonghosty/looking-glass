@@ -21,10 +21,12 @@
     try { for (const k of Object.keys(localStorage)) if (k === "tm.pins" || k.startsWith("tm.pins:")) localStorage.removeItem(k); }
     catch { /* private mode */ }
   }
+  // not in the capture phase: a page that asks first (config-page.js) stops the form there, and Cancel keeps the pins
   document.addEventListener("submit", (e) => {
     const f = e.target;
+    if (e.defaultPrevented) return;
     try { if (f && f.tagName === "FORM" && new URL(f.getAttribute("action") || "", location.href).pathname === "/logout") dropPins(); } catch { /* not a form address */ }
-  }, true);
+  });
   // Looking Glass could not be reached (r90: never the browser's own error text on a page): a READ (GET or HEAD) that
   // got no answer, or a gateway page instead of Looking Glass's answer (502, 503, 504 that is not JSON), is tried again
   // on its own after 2, 4, 8 and 15 s, saying so in plain words in a small line at the foot of the page (or through
@@ -46,6 +48,19 @@
     return e.unreachable === true || e.name === "SyntaxError" || e.name === "TimeoutError"
       || NET_RE.test(m) || JSON_RE.test(m) || GATEWAY_RE.test(m);
   }
+  // a promise that failed and that nothing on the page caught (loader.js is on every page but the sign-in ones): it stays
+  // an error in the browser's console, with one line in plain words (once for each error). Nothing is shown on the page:
+  // what to say there belongs to the part that failed. A request or a page animation that was stopped is no error.
+  const told = new Set();
+  function uncaught(e) {
+    const why = e.reason, name = (why && why.name) || "", text = String((why && why.message) || why || "");
+    if (name === "AbortError" || (/^(InvalidState|Timeout)Error$/.test(name) && /transition/i.test(text))) { e.preventDefault(); return; }
+    const key = `${name}: ${text}`;
+    if (told.has(key) || told.size >= 20) return;
+    told.add(key);
+    console.warn("Looking Glass: a step on this page failed and no part of the page handled it. The error:", why);
+  }
+  window.addEventListener("unhandledrejection", uncaught);
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   // the line at the foot of the page while reads are being tried again (built with the DOM: no HTML, no inline style
   // attribute; the CSSOM is allowed by the page's Content-Security-Policy)
@@ -130,6 +145,15 @@
   // the logo and the full-screen cover come from arrive-fade.js (LGLogo, in the <head> of every page that has this
   // file, tests/check_arrive_cover.py): the same logo, drawn from one place, also before this file runs (n21)
   const svg = (size = 28) => (window.LGLogo ? window.LGLogo.svg(size) : "");
+  // the X of every Close button a script builds: drawn, as the templates have it, never a character (whose place in the
+  // button depends on the font). 16 px; 18 in the map's large windows
+  const closeIcon = (size = 16) => {
+    const NS = "http://www.w3.org/2000/svg", icon = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+    icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("width", size); icon.setAttribute("height", size); icon.setAttribute("aria-hidden", "true");
+    p.setAttribute("fill", "currentColor"); p.setAttribute("d", "M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z");
+    icon.append(p);
+    return icon;
+  };
 
   // ---- 1. loading messages get the searching logo
   // svc-loading, kbn-loading, mp-loading: the services, notes and Malpedia panes' own lines (2026-11-15: they had no logo)
@@ -270,6 +294,7 @@
     /** how long, at most, holdArrival keeps the arrival's cover (ms from arrive()) */
     ARRIVE_MAX,
     svg,
+    closeIcon,
     /** leave for another page with the logo animation */
     go(url, label) {
       // a place on THIS page (only the #part differs, e.g. the bell's /settings#monitor while on Settings): the browser
@@ -406,6 +431,14 @@
     /** true when no usable answer came from Looking Glass: none at all (the browser's "Failed to fetch", "NetworkError
         when attempting to fetch resource.", "Load failed"), or one that is not its JSON (a gateway page) */
     lost,
+    /** after a pressed Retry, which is gone or switched off by then: the keyboard goes on at `to` (the new Retry, else the
+        loaded part or its heading), unless the person went somewhere else meanwhile */
+    focusOn(to, pressed) {
+      const at = document.activeElement;
+      if (!to || (at && at !== document.body && at !== pressed)) return;
+      if (!to.matches("button, a[href]")) to.tabIndex = -1;
+      to.focus({ preventScroll: true });
+    },
     /** The words a page shows for a caught error (r90: one shared function, tests/check_error_text.py). The server's
         own message (an Error the page made from its JSON "error") is kept as it is; the browser's own text never
         reaches the page: no answer or no JSON answer gives UNREACHABLE for a read and NOT_DONE for an action

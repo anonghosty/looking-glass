@@ -46,7 +46,7 @@ def cut(lines, start, stop):
 
 lines = open(SUITE, encoding="utf-8").read().split("\n")
 FILTER = cut(lines, "list_of() {", "# The checks leave no trace")
-LAST = cut(lines, "# the last row:", '[ "$maint" -gt 0 ]')
+LAST = cut(lines, "# the last row:", '[[ "$maint" -gt 0 ]]')
 ok("the row filter and the last row are where this check expects them in " + SUITE, bool(FILTER and LAST and "run()" in FILTER
    and "check_left_no_trace.py end" in LAST))
 if not (FILTER and LAST):

@@ -50,6 +50,7 @@ import password_policy
 import pipeline_link
 import reqjson
 import report_files
+import switches
 
 UNLOCK_SECONDS = 600
 RESULTS_SENT = 50              # the pipeline's newest done requests sent to the page (it shows 5, "Show all" the rest)
@@ -129,6 +130,16 @@ def _named(rows):
     name = people._DEFAULT[-1].name if people._DEFAULT else people.person_label
     return [dict(r, by=people.person_label(r["by"]) if r.get("by") else "", by_name=name(r["by"]) if r.get("by") else "")
             if isinstance(r, dict) else r for r in rows or []]
+
+
+def in_force(ws, env):
+    """{setting: its value now}; the two that can be spelled several ways as the pipeline takes them, not as written: a
+    page that shows "yes" or a value with a comment as off would switch the check off at the next save, and a save
+    compares by this meaning, so that it asks only for what the person changed."""
+    now = {k: env.get(k, f[4]) for k, f in ws.SPEC.items()}
+    now["MAIL_AUTH"] = switches.mail_auth(env.get("MAIL_AUTH"))[0]
+    now["IMAP_VERIFY_TLS"] = "true" if switches.on("IMAP_VERIFY_TLS", env) else "false"
+    return now
 
 
 def install(app, ctx):
@@ -266,6 +277,7 @@ def install(app, ctx):
         env = pipeline_link.settings(d)
         provider = (env.get("MAIL_PROVIDER") or "imap").lower()
         waiting = waiting_list(ws, d, env)
+        now = in_force(ws, env)
         key_waiting = any(r.get("kind") == "apikey" for r in waiting)
         st = api_state()
         _, sk = me()
@@ -275,7 +287,7 @@ def install(app, ctx):
                        fields=[{"key": f[0], "group": f[1], "label": f[2], "kind": f[3], "default": f[4],
                                 "choices": [{"value": c, "label": ws.CHOICE_LABELS.get(f[0], {}).get(c, c)} for c in f[5]] if f[3] == "choice" else None,
                                 "min": f[5] if f[3] == "int" else None, "max": f[6] if f[3] == "int" else None,
-                                "help": f[7], "value": env.get(f[0], f[4])}
+                                "help": f[7], "value": now[f[0]]}
                                for f in ws.FIELDS if not f[8] or f[8] == provider],
                        pending=_named(waiting), results=_named(ws.results(ddir(), limit=RESULTS_SENT)), pipeline_dir=str(d),
                        totals={"results": results_total(ws)},
@@ -322,13 +334,14 @@ def install(app, ctx):
         key_ok = pipeline_link.api_key_set(d) or any(r.get("kind") == "apikey" for r in ws.pending(ddir()))
         if clean.get("REPORT_SOURCE") == "api" and not key_ok:
             return jsonify(error="Save the Shadowserver API key (below) before choosing the API: Shadowserver checks it first."), 400
-        changed = {k: v for k, v in clean.items() if env.get(k, ws.SPEC[k][4]) != v}
+        now = in_force(ws, env)
+        changed = {k: v for k, v in clean.items() if now[k] != v}
         if not changed:
             unlocked.pop(me()[1], None)
             return jsonify(ok=True, changed=[], note="Nothing had changed. Locked again.")
         why = weak(ws, {"kind": "settings", "values": changed}, env)
         rid = requested(ws, "settings", {"values": changed},
-                        "; ".join(f"{k}: {env.get(k, ws.SPEC[k][4])} → {v}" for k, v in changed.items()), why)
+                        "; ".join(f"{k}: {now[k]} → {v}" for k, v in changed.items()), why)
         return jsonify(ok=True, changed=sorted(changed), request=rid, confirm=bool(why),
                        note=confirm_note(ws, d, rid, why) if why else
                        "Requested and locked: the pipeline checks and applies it at its next run (within about 30 minutes).")

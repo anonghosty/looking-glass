@@ -224,7 +224,7 @@ class ServiceRegistry(Registry):
             if "ip" not in fields:
                 continue                      # not about a host
             try:
-                has_fn_index = any(list(ix["key"].keys())[0] == "filename" for ix in c.list_indexes())
+                has_fn_index = any(next(iter(ix["key"])) == "filename" for ix in c.list_indexes())
             except Exception:
                 has_fn_index = False
             diag = diagnose_service(fields, docs, has_fn_index, self.fallback_scan)

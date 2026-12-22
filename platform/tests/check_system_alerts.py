@@ -114,6 +114,13 @@ try:
         f = with_pipe_env(f"IMAP_VERIFY_TLS={v}\n")
         ok(f"IMAP_VERIFY_TLS={v}: a problem in the bell, pointing at Settings → Workers",
            len(f) == 1 and f[0]["problem"] and f[0]["link"] == "/settings#workers" and "Check the mail server's certificate" in f[0]["text"], str(f))
+    unclear = lambda: [a for a in A.current(now) if a["key"].startswith("unclear-setting-pipeline")]  # noqa: E731
+    ok("…a plain value is not named as unclear", not unclear(), str(unclear()))
+    f = with_pipe_env("IMAP_VERIFY_TLS=true   # made-up-words\n")
+    u = unclear()
+    ok("a comment behind the value: the certificate is checked, and the bell names the setting, never what is behind it",
+       f == [] and len(u) == 1 and u[0]["problem"] and "IMAP_VERIFY_TLS is neither on nor off, so it counts as on" in u[0]["text"]
+       and "made-up-words" not in str(u), str((f, u)))
     f = with_pipe_env("IMAP_VERIFY_TLS=false\n")
     nxt = [a for a in A.current(now + 86400) if a["key"].startswith("mail-tls-off")]
     ok("…said again every day (a new key each day), so a cleared reminder comes back tomorrow",
@@ -122,7 +129,7 @@ try:
     ok("…cleared for the day by the person who read it", not any(i["id"] == "sys:" + f[0]["key"] for i in A.for_user("ann", now)))
     ok("Gmail API and Microsoft Graph always check: never this reminder",
        with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=gmail_api\n") == [] and with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=microsoft_graph\n") == [])
-    # the platform's reading is the pipeline's own (mail_sources._truthy), where the pipeline is beside the platform
+    # the platform's reading is the pipeline's own (mail_sources.ImapSource), where the pipeline is beside the platform
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pdir_ = next((d for d in ([SRC] if SRC else [os.path.join(os.path.dirname(here), "database"), os.path.expanduser("~/shadowserver")])
                   if os.path.isfile(os.path.join(d, "mail_sources.py"))), None)
@@ -136,13 +143,13 @@ try:
             ms_ = None
             not_here("the pipeline's mail_sources.py, to compare its own reading of IMAP_VERIFY_TLS", f"it could not be loaded here: {ex!r}")
         if ms_ is not None:
-            vals_ = ("true", "1", "yes", "on", "TRUE", " true ", "false", "0", "no", "off", "False", "", "maybe")
+            vals_ = ("true", "1", "yes", "on", "TRUE", " true ", "false", "0", "no", "off", "False", "", "maybe", "true   # a comment", "false   # a comment")
             mism = []
             for v in vals_:
                 with_pipe_env(f"IMAP_VERIFY_TLS={v}\n")
-                if A.mail_tls_off() != (not ms_._truthy(v)):
+                if A.mail_tls_off() != (not ms_.ImapSource({"IMAP_SERVER": "s", "IMAP_USER": "u", "IMAP_PASSWORD": "p", "IMAP_VERIFY_TLS": v}).verify):
                     mism.append(v)
-            ok("…'off' means exactly what it means to the pipeline (mail_sources._truthy), for every spelling", not mism, str(mism))
+            ok("…'off' means exactly what it means to the pipeline (mail_sources.ImapSource), for every spelling", not mism, str(mism))
             open(penv_path, "w").write(base_env); lg_web_copy.write(pipe)
     else:
         not_here("the pipeline's mail_sources.py, to compare its own reading of IMAP_VERIFY_TLS")

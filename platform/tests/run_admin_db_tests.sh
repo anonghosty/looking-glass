@@ -19,15 +19,15 @@
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "deploy/pycache.sh" ]; then . "deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "deploy/pycache.sh" ]]; then . "deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 ETC=/etc/looking-glass/mongo-admin.env
 DRV=deploy/throwaway_account_root.py
 SYSPY=/usr/bin/python3
 fail=0; RUN=""; RT=""
 tmp=$(umask 077; mktemp)
 cleanup() {
-  if [ -n "$RUN" ]; then
+  if [[ -n "$RUN" ]]; then
     # the one-run account, its role and its databases: dropped and verified, on every way out
     if sudo "$SYSPY" -I -B -X pycache_prefix=/dev/null/looking-glass-no-pycache "$RT/drv.py" drop --admin-file "$ETC" --run "$RUN"; then :
     else echo "FAILED: the one-run account lg_tw_$RUN was not fully dropped (above); drop it with $DRV drop --run $RUN"; fail=1; fi
@@ -38,8 +38,8 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'fail=1; exit 1' INT TERM HUP
-[ -x "$SYSPY" ] || { echo "No system Python ($SYSPY)."; fail=1; exit 1; }
-[ -f "$DRV" ] || { echo "No $DRV here."; fail=1; exit 1; }
+[[ -x "$SYSPY" ]] || { echo "No system Python ($SYSPY)."; fail=1; exit 1; }
+[[ -f "$DRV" ]] || { echo "No $DRV here."; fail=1; exit 1; }
 RT=$(sudo mktemp -d /tmp/lg-admin-db-XXXXXX) || { echo "sudo is needed (the administrator file is root's)."; fail=1; exit 1; }
 case "$RT" in /tmp/lg-admin-db-*) ;; *) echo "STOP: unexpected folder $RT"; RT=""; fail=1; exit 1 ;; esac
 # root runs only its own copy of the driver (root 700), with the system Python, isolated
@@ -48,7 +48,7 @@ made=$(sudo "$SYSPY" -I -B -X pycache_prefix=/dev/null/looking-glass-no-pycache 
        --out "$RT/acct.env") || { echo "$made" | grep -v '^RUN='; echo "Could not make the one-run account."; fail=1; exit 1; }
 RUN=$(printf '%s\n' "$made" | sed -n 's/^RUN=\([0-9a-f]\{8\}\)$/\1/p')
 printf '%s\n' "$made" | grep -v '^RUN='
-[ -n "$RUN" ] || { echo "The one-run account gave no run id."; fail=1; exit 1; }
+[[ -n "$RUN" ]] || { echo "The one-run account gave no run id."; fail=1; exit 1; }
 # shellcheck disable=SC2024  # only reading needs root; the copy goes to this user's own 0600 temporary file
 sudo cat "$RT/acct.env" > "$tmp" || { fail=1; exit 1; }
 export LG_MONGO_ADMIN_FILE=$tmp
@@ -69,8 +69,8 @@ done
 # SKIP; audit 2026-11-27: both passed with exit 0). They get this run's account too: the
 # server as the throwaway (LG_THROWAWAY_MONGO; their port rule still refuses 27017, and the installation's own port for
 # any account but a one-run one) and each its own slot of the account's lg_tw_<run>_<n> databases (8; slots 5 and 6)
-DB=""; for d in ../database ../shadowserver; do [ -f "$d/tests/test_report_names.py" ] && [ -x "$d/.venv/bin/python" ] && DB=$d && break; done
-if [ -z "$DB" ]; then
+DB=""; for d in ../database ../shadowserver; do [[ -f "$d/tests/test_report_names.py" ]] && [[ -x "$d/.venv/bin/python" ]] && DB=$d && break; done
+if [[ -z "$DB" ]]; then
   printf '%-45s %s\n' "pipeline: tests/test_report_names.py" "FAILED (not run: no ../database or ../shadowserver with tests/ and .venv)"; fail=1
   RES+=("pipeline:tests/test_report_names.py=failed")
 else
@@ -78,7 +78,7 @@ else
   if [ $rc = 0 ] && ! echo "$out" | grep -q skipped; then echo passed; RES+=("pipeline:tests/test_report_names.py=passed")
   elif [ $rc = 0 ] || [ $rc = 77 ]; then echo "FAILED (some tests skipped):"; echo "$out" | grep -i skip | head -3; fail=1; RES+=("pipeline:tests/test_report_names.py=failed")
   else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:tests/test_report_names.py=failed"); fi
-  if [ -f "$DB/tests/test_quarterly_purge.py" ]; then
+  if [[ -f "$DB/tests/test_quarterly_purge.py" ]]; then
     printf '%-45s ' "pipeline: tests/test_quarterly_purge.py"; out=$(cd "$DB" && LG_THROWAWAY_MONGO="$MONGO_HOST:$MONGO_PORT" LG_THROWAWAY_SLOT=$slot .venv/bin/python tests/test_quarterly_purge.py 2>&1); rc=$?; slot=$((slot + 1))
     if [ $rc = 0 ] && ! echo "$out" | grep -q SKIPPED; then echo passed; RES+=("pipeline:tests/test_quarterly_purge.py=passed")
     elif [ $rc = 0 ] || [ $rc = 77 ]; then echo "FAILED (the database part was skipped)"; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed")
@@ -86,7 +86,7 @@ else
   fi
 fi
 # the result, for the maintainer's publish step (team lead, 2026-12-01): which tests passed, on which code
-if [ -n "$FP" ]; then
+if [[ -n "$FP" ]]; then
   .venv/bin/python -I served_build.py admin-result . "$FP" "${RES[@]}" || echo "The result could not be recorded (data/admin_db_tests.json)."
 else
   echo "No code fingerprint (served_build.py fingerprint failed): the result is not recorded."

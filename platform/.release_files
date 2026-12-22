@@ -1,11 +1,13 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1559
+# files: 1583
 .env.example
 .gitignore
 README.md
 acode_warm.py
 acodes.py
+across_tally.py
 address_blocks.py
+address_jail.py
 advisory.py
 advisory_attack.py
 advisory_pdf.py
@@ -49,6 +51,7 @@ connector_payload.py
 connectors.py
 connectors_worker.py
 control_map.py
+counter_clock.py
 counting_keys.py
 csvsafe.py
 cves.py
@@ -106,6 +109,7 @@ finding_rules.py
 finding_watch.py
 findings.py
 findings_live.py
+first_administrator.py
 first_run.py
 followup_signs.py
 geo.py
@@ -138,6 +142,7 @@ job_schedule.py
 library_supply.py
 load_stamps.py
 loader_gate.py
+lock_lift_watch.py
 lockouts.py
 lookup_jobs.py
 malpedia.py
@@ -152,6 +157,7 @@ manage/manage_users.py
 manage/region_aliases.py
 manage/restore_check.sh
 manage/slow_requests.py
+manage/unlock_signin.py
 manage/verify_backup.sh
 management.py
 masked_fields.py
@@ -228,6 +234,7 @@ shares.py
 signin_assets.py
 signin_check.py
 signin_name.py
+signin_watch.py
 signin_welcome.py
 signup_conflicts.py
 signup_conflicts_admin.py
@@ -781,6 +788,7 @@ static/img/logo.svg
 static/js/account.js
 static/js/acode-make.js
 static/js/acode.js
+static/js/across-tally.js
 static/js/address-blocks.js
 static/js/admin.js
 static/js/advisory-portal.js
@@ -867,6 +875,7 @@ static_cache.py
 stepup.py
 svc_onepass.py
 svc_patterns.py
+switches.py
 system_alerts.py
 task_monitor.py
 templates/_kb_cards.html
@@ -918,6 +927,7 @@ tests/check_abnormal_acode.py
 tests/check_account_alerts.py
 tests/check_account_setup.py
 tests/check_accounts.py
+tests/check_accounts_unreadable.py
 tests/check_acode_chain.py
 tests/check_acode_dns_items.py
 tests/check_acode_issue.py
@@ -925,7 +935,9 @@ tests/check_acode_random.py
 tests/check_acodes.py
 tests/check_across_floor.py
 tests/check_across_lift.py
+tests/check_across_tally.py
 tests/check_address_blocks.py
+tests/check_address_lock.py
 tests/check_addresses.py
 tests/check_adopt_folder_message.py
 tests/check_advisory_attack.py
@@ -1012,6 +1024,7 @@ tests/check_code_integrity.py
 tests/check_code_links.py
 tests/check_code_lock.py
 tests/check_code_readonly.py
+tests/check_code_smells.py
 tests/check_code_specials.py
 tests/check_combo_code_held.py
 tests/check_combo_code_parts_masked.py
@@ -1106,6 +1119,7 @@ tests/check_exec_trend_note_once.py
 tests/check_external_masking.py
 tests/check_facet_counts.py
 tests/check_facets_bruteforce.py
+tests/check_failures_said.py
 tests/check_feature_coverage.py
 tests/check_feed_alerts.py
 tests/check_feed_daily_read.py
@@ -1126,6 +1140,7 @@ tests/check_findings_live.py
 tests/check_findings_ui.py
 tests/check_fingerprint.py
 tests/check_first_admin_proxy.py
+tests/check_first_administrator.py
 tests/check_fix_b01.py
 tests/check_fix_b02.py
 tests/check_fix_b03.py
@@ -1182,9 +1197,12 @@ tests/check_installer_age.py
 tests/check_installer_anim.py
 tests/check_installer_backup_key.py
 tests/check_installer_caddy_db.py
+tests/check_installer_firewall.py
 tests/check_installer_last_step.py
+tests/check_installer_mail.py
 tests/check_installer_memory.py
 tests/check_installer_questions.py
+tests/check_installer_rerun.py
 tests/check_installer_supply.py
 tests/check_intel.py
 tests/check_intel_link.py
@@ -1218,6 +1236,7 @@ tests/check_loader_everywhere.py
 tests/check_loader_retry.py
 tests/check_local_fonts.py
 tests/check_lockouts.py
+tests/check_login_counters.py
 tests/check_login_throttle.py
 tests/check_logo_tool.py
 tests/check_lookup_job_masking.py
@@ -1263,18 +1282,21 @@ tests/check_nothing_missing_api.py
 tests/check_notifications.py
 tests/check_number_scope.py
 tests/check_offline_names.py
+tests/check_one_network_outputs.py
 tests/check_ops_start.py
 tests/check_org_patterns_browser.py
 tests/check_org_patterns_page.py
 tests/check_output_lint.py
 tests/check_overview.py
 tests/check_overview_layout.py
+tests/check_own_certificate.py
 tests/check_own_password.py
 tests/check_p2_proposals.py
 tests/check_page_count_notes.py
 tests/check_page_cut_lists.py
 tests/check_page_cuts_maps.py
 tests/check_page_cuts_portals.py
+tests/check_page_questions.py
 tests/check_page_routes.py
 tests/check_page_script_guards.py
 tests/check_pages_no_store_ready.py
@@ -1392,6 +1414,7 @@ tests/check_signin_inline.py
 tests/check_signin_motion.py
 tests/check_signin_name.py
 tests/check_signin_swap.py
+tests/check_signin_watch.py
 tests/check_signup_closed.py
 tests/check_signup_conflicts_admin.py
 tests/check_signup_conflicts_audit.py
@@ -1420,6 +1443,7 @@ tests/check_svc_intel_stable_order.py
 tests/check_svc_onepass.py
 tests/check_svc_patterns.py
 tests/check_svcwarm4.py
+tests/check_switches.py
 tests/check_system_alerts.py
 tests/check_task_monitor.py
 tests/check_test_names.py

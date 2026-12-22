@@ -108,6 +108,7 @@
     ],
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
+      ["#logOdd", "Suspicious", "On the Authentication tab: only what may need a look, each with its reasons. A right password whose sign-in has no recorded finish, or many wrong tries on one account. It only shows: nobody is blocked."],
       [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, sign-up conflicts, data sent out, integrity and evidence, Trace a leak."],
       ["#pane-signups", "Sign-up conflicts", "Sign-ups that made no account because the name or e-mail address already had one, from the audit log over the keeping time (SIGNUP_CONFLICT_KEEP_DAYS, 90 days by default): per day, the most in one hour, and each one with the account whose name was used and what was typed (full name, e-mail address, sign-in name). What was typed is kept that long and then removed; backups made earlier still hold older entries until those backups are removed. Your view of this list is in the audit log."],
       ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
@@ -170,7 +171,7 @@
     ],
     "/intel/": [
       ["#axMain .ax-hero", "The analyst's selection", "The code, the day, the selection in words and its figures. Addresses are never shown."],
-      ["#axMain .ax-src", "Where these hosts were seen", "Every report the hosts appear in, with host counts."],
+      ["#axMain .ax-src", "Where these hosts were seen", "Each host once, by its exact set of reports: one number per row, adding up to the total."],
       ["#axMain .ax-sec-inf", "Infections", "The infections in the selection, with their combination codes to tick."],
       ["#axMain .ax-sec-cve", "CVEs and issues", "The CVEs and issues found on these hosts."],
       ["#axMain .ax-sec-svc", "Services", "The services reports these hosts are in, with their pattern combinations."],

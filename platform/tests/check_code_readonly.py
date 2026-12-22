@@ -74,7 +74,7 @@ INVENTORY = {
     "name_definitions.py::api_kb_entry": (2, "data: data/definitions.json"),
     "app.py::api_networks_entry": (2, "data: data/asns.json"),
     "asn_lookup.py::save": (2, "data: data/asns.json"),
-    "asn_lookup.py::_RegistryLock.acquire": (1, "data: data/asns.json.lock (held with flock, never removed)"),
+    "asn_lookup.py::FileLock.acquire": (1, "data: data/asns.json.lock, data/users.json.lock (held with flock, never removed)"),
     "at_rest.py::_run": (1, "runs: findmnt/lsblk/cryptsetup status, read only"),
     "attack_map.py::AttackMap._locked": (1, "data: data/.attack_mappings.lock"),
     "attack_map.py::AttackMap._write": (3, "data: data/attack_mappings.json"),
@@ -110,7 +110,7 @@ INVENTORY = {
     "auth.py::Audit._clear_gap": (1, "data: data/audit_write_failed.json"),
     "auth.py::Audit._write_gap": (2, "data: data/audit_write_failed.json"),
     "auth.py::Roles.__init__": (1, "data: data/.roles_networks_added"),
-    "auth.py::Throttle._save": (2, "data: data/login_counters.json"),
+    "auth.py::Throttle._save": (3, "data: data/login_counters.json, and a damaged one kept as .damaged"),
     "auth.py::_secure_write": (3, "data: data/roles.json and the other account files"),
     "auth.py::install": (1, "data: data/automation.key"),
     "beacon_keep.py::SummaryStore.flush": (3, "data: data/beacon_summaries.json"),
@@ -225,6 +225,7 @@ INVENTORY = {
     "person_code.py::_key": (4, "data: data/person_code.key (the per-account codes' key, made once, owner-only)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
+    "lock_lift_watch.py::_write": (2, "data: data/lock_lifts.json (beside the sign-in counters)"),
     "signup_conflicts.py::_rewrite": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
                                          "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov); "
                                          "record(), drop_old() and drop_daily() write through it (row 6, 2026-12-09)"),

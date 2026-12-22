@@ -23,7 +23,7 @@
     let r, d;
     try {
       r = await fetch(`/api/findings?state=${state}`, { cache: "no-store" });
-      d = await r.json().catch(() => ({}));
+      d = await r.json().catch((e) => { if (r.ok) throw e; return {}; });    // cut off on the way: no answer, never an empty list
     } catch {
       if (seq !== loadSeq) return;
       if (quiet) return;                      // a lost connection in a background read keeps what is on the page (and a reply being written)
@@ -92,7 +92,7 @@
   }
   let closedPeriod = "all";
   function inPeriod(at) {
-    if (closedPeriod === "all" || !at || isNaN(at)) return true;
+    if (closedPeriod === "all" || !at || Number.isNaN(at.getTime())) return true;
     const now = new Date(), day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const start = closedPeriod === "week" ? day - ((now.getUTCDay() + 6) % 7) * 864e5          // Monday of this week
       : closedPeriod === "month" ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
@@ -361,9 +361,10 @@
     };
     const cols = el("div", "fd-views");
     // the drill-down first (2026-11-14): the figures of exactly the devices the analyst selected, which the report covers
-    if (rv.drill) {
+    const ticked = [A.patterns, A.infections, A.issues].some((x) => (x || []).length);
+    if (rv.drill && (ticked || !f.network || !R.regions)) {            // one organisation, nothing ticked: the same devices as beside it
       const D = rv.drill, dc = el("article", "fd-view d");
-      dc.append(el("div", "fd-view-k", "What the analyst drilled down to (what the report covers)"));
+      dc.append(el("div", "fd-view-k", `${ticked || !f.network ? "What the analyst drilled down to" : "This organisation's devices"} (what the report covers)`));
       const kd = el("div", "fd-kpis");
       for (const [v, l] of [[D.devices, "devices"], [D.records, "records"], [D.networks, "networks"]]) {
         const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); kd.append(t);
@@ -374,14 +375,16 @@
       if ((D.per_day || []).length) dc.append(el("h4", null, "Records per day"), bars(D.per_day.map(([d, n]) => ({ label: d, n })), "n"));
       p.append(dc);
     }
-    // the researcher's view (with a drill-down: the whole combination, as context)
-    const rc = el("article", "fd-view r");
-    rc.append(el("div", "fd-view-k", rv.drill ? `The whole ${kindWord(f)} (context)` : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
+    // the researcher's view (with a drill-down: the whole combination, as context; one organisation's finding: its own)
+    const rc = el("article", "fd-view r"), whole = f.network ? "All of this organisation's devices" : `The whole ${kindWord(f)}`;
+    rc.append(el("div", "fd-view-k", rv.drill && (ticked || !f.network) ? `${whole} (context)` : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
     const k = el("div", "fd-kpis");
     for (const [v, l] of [[R.devices, "devices"], [R.records, "records"], [R.networks, "networks"], [R.repeat, "repeating (more than one day)"], [R.same_day, "several records, one day"]]) {
+      if (v == null) continue;                           // not known for this organisation alone: left out, never 0
       const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k.append(t);
     }
     rc.append(k);
+    if (f.network && R.repeat == null) rc.append(el("p", "hint", "Repeats, regions and records per day are not shown: this finding was sent before they were counted for one organisation."));
     if ((R.top_networks || []).length) perList(rc, "Devices per network", R.top_networks, (R.totals || {}).top_networks ?? (R.totals || {}).networks ?? R.networks, "networks");
     if ((R.regions || []).length) perList(rc, "Devices per region", R.regions, (R.totals || {}).regions, "regions");
     if ((R.per_day || []).length) rc.append(el("h4", null, "Records per day"), bars(R.per_day.map(([d, n]) => ({ label: d, n })), "n"));
@@ -389,17 +392,21 @@
     const ac = el("article", "fd-view a");
     ac.append(el("div", "fd-view-k", "The analyst's view: the same devices across reports"));
     const k2 = el("div", "fd-kpis");
-    for (const [v, l] of [[A.multi_hosts, "devices in 2+ reports"], [(A.patterns || []).length, "patterns sent"], [A.patterns_total, "patterns in all"]]) {
+    for (const [v, l] of [[A.multi_hosts, "devices in 2+ reports"], [(A.patterns || []).length, "patterns sent"],
+      ...(f.network || A.patterns_total == null ? [] : [[A.patterns_total, "patterns in all"]])]) {       // the whole search's: not one organisation's
       const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k2.append(t);
     }
     ac.append(k2);
     for (const x of A.patterns || []) {
       const b = el("div", "fd-pat");
-      b.append(el("div", "fd-pat-h", `${Number(x.hosts).toLocaleString("en-US")} host${x.hosts === 1 ? " shares" : "s share"} this exact infrastructure · across ${x.parts.length} reports`));
-      for (const pt of x.parts) { const r = el("div", "fd-pat-r"); r.append(el("b", null, pt.title), el("span", null, pt.items.join(" + ") || "the report only")); b.append(r); }
+      b.append(el("div", "fd-pat-h", `${x.split || `${Number(x.hosts).toLocaleString("en-US")} host${x.hosts === 1 ? " shares" : "s share"} this exact infrastructure`} · across ${x.parts.length} reports`));
+      for (const pt of x.parts) { const r = el("div", "fd-pat-r"); r.append(el("b", null, `${pt.title} ${Number(x.hosts).toLocaleString("en-US")}`), el("span", null, pt.items.join(" + ") || "the report only")); b.append(r); }
       b.append(el("code", "fd-view-code", x.code)); ac.append(b);
     }
-    if ((A.sources || []).length) {
+    if (A.tally) {                                       // one row per exact set of reports, adding up to every device
+      const o = { more: "lg-btn sm", list: () => el("div"), put: (w, l) => { const r = el("div", "fd-pat-r"); r.append(el("b", null, l.label), el("span", null, window.LGTally.say(l))); w.append(r); } };
+      ac.append(el("h4", null, `Where these devices were seen${(A.any_of || []).length ? `, on any of these days (${A.any_of.join(", ")})` : ""}`), window.LGTally.draw(A.tally, o), window.LGTally.byReport(A.sources, A.tally.devices, o));
+    } else if ((A.sources || []).length && !f.network) { // sent before the groups were kept: the whole search's totals
       ac.append(el("h4", null, "Where these devices were seen"));
       for (const s of A.sources) ac.append(el("p", "fd-src", `${s.kind} ${s.reports.length}: ${s.reports.map((y) => `${y.title} (${y.hosts})`).join(" · ")}`));
     }

@@ -20,7 +20,8 @@ Details and a password ([Password rules](#password-rules)), an authenticator (th
 one-time recovery codes, shown once: store them offline.
 
 - New accounts are **pending**, and answer a sign-in like a wrong password, until an administrator approves them with a
-  role. The last administrator is always kept.
+  role. The last administrator is always kept, and no other administrator can remove the
+  [first one](#the-first-administrator).
 - Limits: 5 new accounts per address per hour; 100 sign-ups waiting from the last 7 days (pending accounts plus
   sign-ups that made no account); 30 e-mail domain DNS look-ups per address per hour.
 - A taken name or e-mail address (any letter case, deleted accounts' too) is never revealed: same steps and last page,
@@ -47,7 +48,9 @@ password replaced during sign-in, before any session exists; it cannot be reused
 ### Signing in
 Password, then the app's 6-digit code or a recovery code (each works once; 30 seconds of clock drift either side), then
 a new session ID. Wrong names and passwords get the same answer and timing; letter case does not make a new name. Lock:
-5 failures per account and address, then 15 minutes; 20 per address an hour. The page shows no text from its address
+5 failures per account and address, then 15 minutes; 20 per address an hour, and an address locked again within a day waits twice as long each time, up to
+4 hours (`LOGIN_ADDRESS_LOCK_MAX_HOURS`). Anyone behind a shared address can keep it locked with 20 wrong tries per lock:
+raise `LOGIN_ADDRESS_FAILS` or lower that cap where many people share one. The page shows no text from its address
 but its own notices. Disabled accounts are told so only after the right password. TOTP is offline and seen by no outside service.
 
 ### No sign-in names in the pages
@@ -77,7 +80,9 @@ Nothing under /static/ before sign-in: styles, scripts and globe are in the page
   the real site, so a relaying look-alike fails; only public keys and counters are kept (`data/passkeys.json`); user verification is required.
 - **A fresh check before high-value actions** (a passkey where in force, else a code), valid 10 minutes; changes to
   accounts, roles, sign-up links, connectors, passkeys, the sign-in check and updating ask every time. Checked on the
-  server before every request (`stepup.py`), audited; wrong codes count towards the lock.
+  server before every request (`stepup.py`), audited; wrong codes count towards the lock. A locked
+  address stops it too, except for a signed-in administrator lifting a sign-in lock: that one request only, the
+  account's own locks still count, audited, and the administrators' bell rings.
 - A `local` or `private` installation seeing sign-ins from public addresses says so in the bell: close it off, or make
   it public with Caddy and Passkey. Passkey changes after the first two show in the owner's bell for 7 days.
 - **Not covered:** a malicious browser extension (administer from a profile without extensions); malware with a
@@ -185,7 +190,8 @@ one tick means one host lacks it), with nothing more about that host.
 ### Admin page (Admin button in the top bar)
 - **Users:** details, status, role, MFA, last sign-in, open sessions; approve, change role, revoke, restore, allow
   password reset, reset authenticator or passkeys, end sessions, delete. Nobody can revoke, delete or reset their own
-  account; the last administrator cannot be removed or demoted. A sign-up link is shown once and can be revoked.
+  account; the last administrator cannot be removed or demoted, nor the [first one](#the-first-administrator) by anyone
+  here. A sign-up link is shown once and can be revoked.
 - **Audit log** (`data/audit.log`, mode 600): sign-ins and failures, lockouts, account, role and permission changes,
   session misuse, password resets, recovery-code use, Settings changes, each with time, account, address, location and
   browser.
@@ -204,9 +210,20 @@ one tick means one host lacks it), with nothing more about that host.
 
 **Location** is "This computer", "Local network" or "Internet"; addresses go to no online service.
 
+### The first administrator
+The account made with the setup code is marked in `data/users.json` (`first_admin`). The server refuses every other
+administrator, and the automation key, that tries to delete, disable, demote or sign out this account, reset its
+authenticator or passkeys, or allow it a password reset (`first_administrator.py`); each try is audited
+(`first_admin_refused`) and rings the bell. Their own password, passkeys and sessions work as for anyone. The mark is
+never worked out: an installation without one is told to choose on the server
+([OPERATIONS.md](OPERATIONS.md#the-first-administrator)). **Limit:** whoever controls the server itself can still remove
+this account. **Not covered:** another administrator can still change the sign-in check for everyone; the way back is
+`SIGNIN_CHECK=code` in `.env` ([TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
+
 ### Command line (server)
 `manage/manage_users.py` (for example if every administrator is locked out): `add NAME [--admin]`, `passwd`, `mfa`,
-`role`, `remove`, `list`. Accounts it creates are active at once.
+`passkeys`, `first`, `role`, `remove`, `list`. Accounts it creates are active at once. `manage/unlock_signin.py` lifts a
+sign-in lock: for administrators only (password and code), only while the service is stopped, audited with who and which lock.
 
 ### Pipeline settings from the web app (Settings → Workers)
 The web app never writes the pipeline's files: a change is a request in `data/pipeline_requests/`, re-checked by the
@@ -234,7 +251,8 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
   ([Configuration](CONFIGURATION.md)).
 - **Timeouts:** `SESSION_IDLE_MINUTES` (default 60), `SESSION_MAX_HOURS` (default 12). **Stay signed in**: at most 5
   days, the ID replaced every 12 hours, changes need a fresh sign-in after 12 hours.
-- **Logout** needs the CSRF token; password changes and removed accounts end sessions at once.
+- **Every POST, PUT, PATCH and DELETE** needs the session's CSRF token (the seven exceptions, each with its reason:
+  `tests/check_csrf_routes.py`), **Logout** too; password changes and removed accounts end sessions at once.
 - **No plain-HTTP logins from other computers**, unless `ALLOW_INSECURE_REMOTE_LOGIN=1`.
 - **CSP:** nonce, no eval, no inline handlers, report data inserted as text, no `wasm-unsafe-eval` (the map library's
   "WebAssembly compilation ... blocked" console entries are expected). **`Cache-Control: no-store`** on the API, the
@@ -347,7 +365,7 @@ was checked.
 | **Release signing key** | SSH key signing release tags and the maintainer's commits; fingerprint in [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature). Only on the maintainer's computer, never on a server, in CI or a shared backup; a new key is announced in the first release it signs | Remove it from GitHub; publish a new fingerprint and an advisory naming the leak time and every tag and commit signed since |
 | **Feed signing key** | Signs report feeds only; on the maintainer's computer, apart from the release key; its public part is in the code | Stop publishing feeds; release code without the leaked key; installations accept it until they update |
 | **GitHub** | The account owning `anonghosty/looking-glass`, `looking-glass-libraries` and `http-requests-decoding`; the maintainer is the only collaborator | Check collaborators, deploy keys, webhooks, rulesets, apps and every commit, tag and release since |
-| **Read the Docs**, **Cloudflare** | Build and serve the docs from `main` (`docs/_headers`) | Rebuild from a known `main` |
+| **Cloudflare**; **Read the Docs** while its older copy is on | Builds and serves docs.p-l-g.org from `main` (`docs/_headers`) | Rebuild from a known `main` |
 | **OpenSSF Best Practices** | The [bestpractices.dev](https://www.bestpractices.dev/projects/16699) entry | Check answers and history |
 | **Mail provider**, **the domain p-l-g.org** | The project's addresses (among them security@p-l-g.org), registrar and DNS | Check forwarding, DNS and transfer lock; tell reporters whose unpublished reports could have been read |
 | **YouTube channel** | The project's films | Take down anything not the maintainer's |
@@ -367,9 +385,10 @@ build step enforces it). A finding is never silenced without a VEX statement.
 otherwise not added, or replaced before the next release.
 
 **Malicious packages.** Libraries install only from the lock files, each file checked against its sha256, ready-built
-only ([When a library file does not match](INSTALLATION.md#when-a-library-file-does-not-match)); `pip-audit -s osv` is
-planned for malicious-package entries. A dependency named in one is removed at once, with an advisory if a release
-shipped it.
+only ([When a library file does not match](INSTALLATION.md#when-a-library-file-does-not-match)); pip-audit also asks
+OSV (`-s osv`), which lists known-malicious packages. A dependency named there is removed at once, with an advisory if
+a release shipped it.
 
 **VEX.** Findings that do not affect Looking Glass are recorded as OpenVEX in `.github/vex/looking-glass.openvex.json`,
-published with the release (none so far).
+published with the release. One so far: Pillow 13.0.0, GHSA-rr9w-vmjp-9cg9, no fixed version yet; Looking Glass does not
+call the affected function, and only an administrator's logo and its own watermark reach the library.

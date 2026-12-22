@@ -339,7 +339,7 @@
   (() => {   // drag the top edge of the stream to resize it (as on the map platform)
     let startY = 0, startH = 0;
     const move = (e) => { const h = Math.max(120, Math.min(innerHeight * 0.7, startH + (startY - e.clientY))); document.documentElement.style.setProperty("--stream-h", `${h}px`); stage.resize(); };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); ls.set("lg.svc.streamH", parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--stream-h"))); };
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); ls.set("lg.svc.streamH", Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--stream-h"))); };
     $("streamResize").addEventListener("pointerdown", (e) => { startY = e.clientY; startH = $("stream").getBoundingClientRect().height; addEventListener("pointermove", move); addEventListener("pointerup", up); });
   })();
   document.addEventListener("keydown", (e) => {
@@ -782,7 +782,7 @@
   }
 
   // ================================================================== the stage: constellation or Ghana regions
-  const css = (v) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
+  const css = (v) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
   function freeArea(top = 64, bottom = 24) {
     const g = css("--gutter") || 12, W = innerWidth, H = innerHeight;
     const a = { x0: css("--left-w") + g * 2, x1: W - css("--right-w") - g * 2, y0: css("--hud-h") + g * 2 + top, y1: H - css("--stream-h") - g * 2 - bottom };
@@ -823,19 +823,57 @@
     $("zoomFit").addEventListener("click", () => { Z = { k: 1, tx: 0, ty: 0 }; frameMode = "full"; redraw(); });
     // report region name -> map region key, through the names, ISO names and aliases in the map file (static/js/regions.js)
     let resolve = (n) => { const k = normRegion(n); return shapes && shapes[k] ? k : null; };
+    let lostMap = "";                            // why the map file could not be read: said on the page, with Retry
+    function mapNotice() {
+      let n = $("mapLost");
+      if (!n) {
+        if (!lostMap) return;
+        n = el("div", "region-notice"); n.id = "mapLost"; n.setAttribute("role", "status");
+        const b = el("button", "pill-btn primary", "Retry"); b.type = "button";
+        b.addEventListener("click", async () => {
+          b.disabled = true; loadedFor = null; await draw();
+          window.LGLoader.focusOn(n.hidden ? $("zoomIn") : b, b);       // the map's first control
+        });
+        n.append(el("span"), b); $("regionNotice").after(n);
+      }
+      n.hidden = !lostMap || state.view !== "ghana";
+      n.querySelector("span").textContent = lostMap; n.querySelector("button").disabled = false;
+      if (!n.hidden) $("regionNotice").hidden = true;            // one notice at a time in this place
+    }
+    // the map file of `want`, kept only while it is still the one asked for (latest): a late answer never takes the place
+    // of a newer one
+    async function readMap(want, latest) {
+      const code = want.split("|")[0];
+      try {
+        let f = file && loadedFor && loadedFor.split("|")[0] === code ? file : null;      // only the matches changed: the file is here
+        const fresh = !f;
+        if (fresh) {
+          const r = await fetch(`/static/data/adm1/${code}.json`);
+          if (!r.ok && r.status !== 404) throw new Error(`Looking Glass answered ${r.status}`);
+          if (r.ok) f = await r.json();             // 404: a country without a map
+          if (!latest()) return;
+        }
+        shapes = f ? Object.fromEntries(Object.entries(f.regions).map(([k, v]) => [k, v.polys])) : {}; bbox = f ? f.bbox : null; file = f;
+        if (fresh) { Z = { k: 1, tx: 0, ty: 0 }; frameMode = "auto"; }   // another country: framed on its records again
+        if (f && window.LGRegions) { resolve = window.LGRegions.index(f, COUNTRY.matches); COUNTRY.regionNames = window.LGRegions.regionNames(f); }
+        lostMap = "";
+      } catch (e) {
+        if (!latest()) return;
+        shapes = {}; bbox = null; file = null; lostMap = `Could not load the map: ${window.LGLoader.errorText(e)}`;
+      }
+      loadedFor = want;
+    }
+    let reading = null;                          // the one request that is out: every drawing meanwhile waits for it
     async function load() {
       const want = `${COUNTRY.code}|${JSON.stringify(COUNTRY.matches || {})}`;   // the admin's matches redraw the map too
-      if (shapes && loadedFor === want) return shapes;
-      try {
-        if (!file || !shapes || !loadedFor || loadedFor.split("|")[0] !== COUNTRY.code) {
-          file = await (await fetch(`/static/data/adm1/${COUNTRY.code}.json`)).json();
-          shapes = Object.fromEntries(Object.entries(file.regions).map(([k, v]) => [k, v.polys])); bbox = file.bbox;
-          Z = { k: 1, tx: 0, ty: 0 }; frameMode = "auto";   // another country: framed on its records again
-        }
-        if (window.LGRegions) { resolve = window.LGRegions.index(file, COUNTRY.matches); COUNTRY.regionNames = window.LGRegions.regionNames(file); }
-      } catch { shapes = {}; bbox = null; file = null; }
-      loadedFor = want;
-      return shapes;
+      if (shapes && loadedFor === want) { reading = null; return; }   // here already: what is still out is not wanted any more
+      if (!reading || reading.want !== want) {
+        const mine = { want }; reading = mine;
+        mine.done = readMap(want, () => reading === mine);
+      }
+      const mine = reading;
+      await mine.done;
+      if (reading === mine) reading = null;
     }
     const nameOf = (key) => (file && file.regions[key] ? (window.LGRegions ? window.LGRegions.shortName(file.regions[key].name) : file.regions[key].name) : titleCase(key));
     // several report names can fall on one map region (e.g. a newer province drawn inside the one it was carved from): add them up
@@ -863,12 +901,12 @@
     const RAMP = ["#1d2a4a", "#1f6f8b", "#2bb07f", "#f5b54a", "#e5484d"];   // never passes through grey
     function rampColor(f) {
       const x = Math.max(0, Math.min(1, f)) * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(x)), t = x - i;
-      const a = parseInt(RAMP[i].slice(1), 16), b = parseInt(RAMP[i + 1].slice(1), 16);
+      const a = Number.parseInt(RAMP[i].slice(1), 16), b = Number.parseInt(RAMP[i + 1].slice(1), 16);
       const c = (s) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
       return `rgb(${c(16)},${c(8)},${c(0)})`;
     }
     async function draw() {
-      await load(); svg.replaceChildren(); paths = new Map();
+      await load(); mapNotice(); svg.replaceChildren(); paths = new Map();
       if (!shapes || !Object.keys(shapes).length || !bbox) return;
       const { x0, x1, y0, y1 } = freeArea(76, 30);
       // the reports' region names (e.g. GREATER ACCRA, Alger, Al Qāhirah) matched to the map's regions through its aliases;
@@ -969,7 +1007,7 @@
         c.animate([{ r: "3px", opacity: 1 }, { r: "22px", opacity: 0 }], { duration: 1100, easing: "ease-out" }).onfinish = () => c.remove();
       }
     }
-    function setData(d) { data = d; if (state.view === "ghana") draw(); }
+    function setData(d) { data = d; if (lostMap) loadedFor = null; if (state.view === "ghana") draw(); }   // a map that was lost is asked for again
     return { draw, hit, setData };
   })();
 
@@ -1030,7 +1068,7 @@
       parts.push({ b, sx: W / 2 + Math.cos(ang) * R, sy: H / 2 + Math.sin(ang) * R, t0: performance.now(), dur: reducedMotion ? 1 : 900 + Math.random() * 500,
         c: sevColor(ev.severity), crit: ev.severity === "critical" || ev.issues.length > 0 });
     }
-    const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };
+    const hexA = (hex, a) => { const n = Number.parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };
     const fit = (t, w, fs) => { if (t.length * fs * 0.55 <= w) return t; const n = Math.max(3, Math.floor(w / (fs * 0.55)) - 1); return t.slice(0, n) + "…"; };
     function draw(now) {
       if (!W || !H) return;
@@ -1097,7 +1135,7 @@
     for (const b of $("viewSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
     $("ghana").toggleAttribute("hidden", v !== "ghana");   // an <svg> has no .hidden property: use the attribute
     $("mapZoom").hidden = v !== "ghana";
-    if (v !== "ghana") $("regionNotice").hidden = true;
+    if (v !== "ghana") { $("regionNotice").hidden = true; if ($("mapLost")) $("mapLost").hidden = true; }
     $("stageHint").textContent = stageHint();
     if (v === "ghana") ghana.draw();
     stage.legend();
@@ -1616,7 +1654,8 @@
                 if (r.total > r.rows.length) {
                   const q = new URLSearchParams(pairs); q.set("at", atParam()); q.set("metric", r.metric); q.set("all", "1");
                   const res = await fetch(`/api/svc/drill?${q}`, { credentials: "same-origin", signal });
-                  if (res.ok) all = await res.json();
+                  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Looking Glass answered ${res.status}`);
+                  all = await res.json();         // the whole list, never only the rows shown without a word
                 }
                 return [...new Set(all.rows.flatMap((row) => (r.row_kind === "issue" ? [row.name] : row.issues || [])).filter(Boolean))];
               },
@@ -1959,5 +1998,8 @@
     setInterval(() => syncClock().catch(() => {}), 15000); setInterval(tickHud, 250);
     setInterval(() => { if (state.stats) redrawIntel(state.stats); }, 60000);
     requestAnimationFrame(loop);
-  })();
+  })().catch((err) => {                          // a fault while the page starts is said, never a page that stands still in silence
+    console.error("The page could not finish opening:", err);
+    window.LGLoader?.ready(); toast(window.LGLoader.errorText(err)); clearTimeout(toastTimer);   // this one stays
+  });
 })();

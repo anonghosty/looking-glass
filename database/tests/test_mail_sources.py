@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The three mail sources against mocked servers (no network, no real credentials):
 Microsoft Graph (token, folder, paging, raw message, error hints), Gmail API (signed service-account token,
-label, paging, raw message), IMAP settings checks, and the MailState skip-list."""
+label, paging, raw message), IMAP settings checks, the mail server's certificate (a stand-in on this computer), and
+the MailState skip-list."""
 import base64
 import json
 import os
@@ -339,7 +340,7 @@ class ImapCertificateTest(unittest.TestCase):
         self.assertEqual(reason, "the mail server's certificate has expired")
 
     def test_each_problem_its_own_advice(self):
-        for code, msg, want, said in ((18, "self-signed certificate", "only if that server has always used", "is self-signed"),
+        for code, msg, want, said in ((18, "self-signed certificate", "IMAP_TLS_CA_FILE", "is self-signed"),
                                       (19, "self-signed certificate in certificate chain", "root certificate", "authority"),
                                       (62, "Hostname mismatch", "IMAP_SERVER", "another name"),
                                       (9, "certificate is not yet valid", "clock", "not valid yet"),
@@ -364,6 +365,176 @@ class ImapCertificateTest(unittest.TestCase):
             with self.assertRaises(ms.MailSourceError) as cm:
                 ms.make_source(self.ENV).list(1)
         self.assertEqual(cm.exception.reason, "the mail server could not be reached")
+
+
+class ImapCaFileTest(unittest.TestCase):
+    """IMAP_TLS_CA_FILE against a mail server stand-in on this computer, certificates made here: the certificate or
+    authority in the file is trusted and nothing else, the name and the dates still checked; a file that cannot be used
+    stops before any connection; the password is never sent when the certificate is refused."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.own = cls._cert("own", "localhost")
+        cls.ca = cls._cert("ca", ca=True)
+        cls.leaf = cls._cert("leaf", "localhost", by=cls.ca)
+        cls.plain_ca = cls._cert("plain-ca", ca=True, usage=False)     # as a plain `openssl req -x509` makes one
+        cls.plain_leaf = cls._cert("plain-leaf", "localhost", by=cls.plain_ca)
+        cls.other = cls._cert("other", "localhost")
+        cls.elsewhere = cls._cert("elsewhere", "mail.example.org")
+        cls.expired = cls._cert("expired", "localhost", days=(-9, -1))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    @classmethod
+    def _cert(cls, label, name="", by=None, ca=False, days=(-1, 30), usage=True):
+        """(certificate, key, the certificate's file, the server's file with its key)"""
+        import datetime as dt
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization as se
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+        key, now = ec.generate_private_key(ec.SECP256R1()), dt.datetime.now(dt.timezone.utc)
+        me = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"made-up {label}")])
+        signer = by[1] if by else key
+        b = (x509.CertificateBuilder().subject_name(me).issuer_name(by[0].subject if by else me)
+             .public_key(key.public_key()).serial_number(x509.random_serial_number())
+             .not_valid_before(now + dt.timedelta(days=days[0])).not_valid_after(now + dt.timedelta(days=days[1]))
+             .add_extension(x509.BasicConstraints(ca, None), True)
+             .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
+             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()), False))
+        if name:
+            b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), False)
+        if ca and usage:
+            b = b.add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), True)
+        cert = b.sign(signer, hashes.SHA256())
+        pem = cert.public_bytes(se.Encoding.PEM)
+        alone, both = Path(cls.dir.name) / f"{label}.pem", Path(cls.dir.name) / f"{label}-server.pem"
+        alone.write_bytes(pem)
+        both.write_bytes(pem + key.private_bytes(se.Encoding.PEM, se.PrivateFormat.PKCS8, se.NoEncryption()))
+        return cert, key, str(alone), str(both)
+
+    def _try(self, server, **env):
+        """Connect to the stand-in that shows `server`'s certificate. (the source or the error, what it was sent, how
+        many connections came)"""
+        import functools
+        import imaplib
+        import socket
+        import ssl
+        import threading
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(server[3])
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(.2)
+        sent, came, done = [], [], threading.Event()
+
+        def serve():
+            while True:
+                try:
+                    conn = listener.accept()[0]
+                    break
+                except TimeoutError:
+                    if done.is_set():
+                        return                             # nobody came
+            came.append(1)
+            try:
+                conn.settimeout(10)
+                with ctx.wrap_socket(conn, server_side=True) as s, s.makefile("rwb") as f:
+                    f.write(b"* OK ready\r\n")
+                    f.flush()
+                    for line in f:
+                        sent.append(line)
+                        tag, word = line.split()[:2]
+                        f.write({b"CAPABILITY": b"* CAPABILITY IMAP4rev1\r\n",
+                                 b"EXAMINE": b"* 0 EXISTS\r\n* OK [UIDVALIDITY 7] fine\r\n"}.get(word.upper(), b""))
+                        f.write(tag + b" OK done\r\n")
+                        f.flush()
+            except (OSError, ValueError):
+                pass                                       # the certificate was refused, or the client went away
+            finally:
+                conn.close()
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        real = functools.partial(imaplib.IMAP4_SSL, port=listener.getsockname()[1])
+        src = ms.make_source({**ImapCertificateTest.ENV, "IMAP_SERVER": "localhost", "MAIL_TIMEOUT": "10", **env})
+        try:
+            with mock.patch("imaplib.IMAP4_SSL", real):
+                src._connect()
+            src.imap.shutdown()
+            got = src
+        except ms.MailSourceError as exc:
+            got = exc
+        finally:
+            done.set()
+            t.join(12)
+            listener.close()
+        return got, b"".join(sent), len(came)
+
+    def _refused(self, server, want, **env):
+        got, sent, _ = self._try(server, **env)
+        self.assertIsInstance(got, ms.MailSourceError)
+        self.assertIn(want, str(got))
+        self.assertNotIn(b"LOGIN", sent)
+        self.assertNotIn(b"not-a-real-password", sent)
+        return str(got)
+
+    def _signed_in(self, server, **env):
+        got, sent, _ = self._try(server, **env)
+        self.assertIsInstance(got, ms.ImapSource, got)
+        self.assertEqual(got.uidvalidity, "7")
+        self.assertIn(b"LOGIN", sent)
+
+    def test_own_certificate(self):
+        text = self._refused(self.own, "is self-signed")
+        self.assertIn("IMAP_TLS_CA_FILE", text)
+        self.assertNotIn("IMAP_VERIFY_TLS", text)          # switching the check off is never the advice
+        self._signed_in(self.own, IMAP_TLS_CA_FILE=self.own[2])
+
+    def test_own_authority(self):
+        self.assertIn("IMAP_TLS_CA_FILE", self._refused(self.leaf, "is not trusted"))
+        self._signed_in(self.leaf, IMAP_TLS_CA_FILE=self.ca[2])
+        self._signed_in(self.leaf, IMAP_TLS_CA_FILE=self.leaf[2])       # the server's certificate without its issuer
+
+    def test_only_the_certificate_in_the_file(self):
+        for f in (self.other, self.ca):
+            self.assertIn("name the server's own certificate",
+                          self._refused(self.own, "is not trusted by the file in IMAP_TLS_CA_FILE", IMAP_TLS_CA_FILE=f[2]))
+
+    def test_an_authority_without_key_usage(self):
+        import sys
+        if sys.version_info >= (3, 13):                    # refused since 3.13 (VERIFY_X509_STRICT): the advice must work
+            self.assertIn("name the server's own certificate", self._refused(
+                self.plain_leaf, "is not trusted by the file in IMAP_TLS_CA_FILE", IMAP_TLS_CA_FILE=self.plain_ca[2]))
+        else:
+            self._signed_in(self.plain_leaf, IMAP_TLS_CA_FILE=self.plain_ca[2])
+        self._signed_in(self.plain_leaf, IMAP_TLS_CA_FILE=self.plain_leaf[2])      # what the message says to do
+
+    def test_name_and_dates_still_checked(self):
+        self._refused(self.elsewhere, "is for another name", IMAP_TLS_CA_FILE=self.elsewhere[2])
+        self._refused(self.expired, "has expired", IMAP_TLS_CA_FILE=self.expired[2])
+
+    def test_a_file_that_cannot_be_used_stops(self):
+        junk = Path(self.dir.name) / "junk.pem"
+        junk.write_text("not a certificate\n", encoding="utf-8")
+        for path, want in ((self.dir.name + "/none.pem", "does not exist"), (str(junk), "could not be read as a certificate"),
+                           (self.dir.name, "could not be read as a certificate"),
+                           ("~lg-no-such-user/mail.pem", "could not be read as a certificate")):
+            got, sent, came = self._try(self.own, IMAP_TLS_CA_FILE=path)
+            self.assertIsInstance(got, ms.MailSourceError)
+            self.assertIn(want, str(got))
+            self.assertNotIn(self.dir.name, got.reason)    # the bell's words hold no path
+            self.assertEqual((sent, came), (b"", 0), "no connection at all")
+
+    def test_a_line_copied_with_its_comment_is_checked(self):
+        text = self._refused(self.own, "is self-signed", IMAP_VERIFY_TLS="true   # false only for a self-signed certificate")
+        self.assertIn("IMAP_TLS_CA_FILE", text)
+
+    def test_check_switched_off_as_before(self):
+        self._signed_in(self.own, IMAP_VERIFY_TLS="false")
+        self._signed_in(self.own, IMAP_VERIFY_TLS="false", IMAP_TLS_CA_FILE=self.dir.name + "/none.pem")
 
 
 if __name__ == "__main__":

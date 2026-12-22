@@ -47,6 +47,7 @@ import re
 
 from flask import abort, g, jsonify, request
 
+import across_tally
 import hostpat_detect as hp
 
 # A-: an infection combination; LG-XO: a cross-organisation match (lgolink3)
@@ -262,8 +263,8 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
         need = need & seen
     sets = collections.Counter(tuple(sorted(set(data["host_reports"].get(h, ())) | set(data["sink_rep"].get(h, {})))) for h in hs)
     multi = sum(n for s, n in sets.items() if len(s) > 1)
-    report_sets = [{"reports": list(s), "devices": n, "share": round(n / max(1, len(hs)), 4)}
-                   for s, n in sets.most_common() if n >= least][:10]
+    set_rows, sets_total, _ = across_tally.split(sets, least, 10)
+    report_sets = [{"reports": list(s), "devices": n, "share": n / max(1, len(hs))} for s, n in set_rows]
     xp, xph = collections.Counter(), collections.defaultdict(list)
     for h in hs:
         pat = SI.host_pattern(data, h, lifted=True)
@@ -272,13 +273,12 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
         if len(pat) > 1:
             xp[pat] += 1
             xph[pat].append(h)
-    cross, small = [], 0
-    for pattern, n in xp.most_common():
-        if n < least:
-            small += 1
-            continue
+    cross = []
+    rows, cross_total, smaller = across_tally.split(xp, least, 8)       # the 8 largest, and what is not listed
+    notes = SI.group_notes(data, xph)
+    for pattern, n in rows:
         parts = [{"report": r, "items": list(items)} for r, items in pattern]
-        x = {"parts": parts, "devices": n, "share": round(n / max(1, multi), 4),
+        x = {"parts": parts, "devices": n, "share": n / max(1, multi), "note": notes.get(pattern, ""),
              "code": small_codes.code_for(I.cross_code(SI.SECTION, parts[0]["report"], [(p["report"], p["items"]) for p in parts]), n, sees)}
         if carried:
             try:
@@ -286,8 +286,6 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
             except Exception:                              # noqa: BLE001  (the card shows without its summary line)
                 pass
         cross.append(x)
-        if len(cross) >= 8:
-            break
     hook = sv.ctx.get("on_codes")
     if hook and cross:
         try:
@@ -299,8 +297,15 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
     # labels): a services report by sv.title_of, a sinkhole report as named
     title = getattr(sv, "title_of", lambda n: n)
     named = {r for s in report_sets for r in s["reports"]} | {p["report"] for x in cross for p in x["parts"]}
-    return {"devices": len(hs), "multi_devices": multi, "cross_combos": cross, "cross_combos_total": len(cross) + small,
-            "report_sets": report_sets, "report_sets_total": sum(1 for s, n in sets.items() if n >= least),
+    kind, svc = getattr(sv, "kind_of", lambda n: ""), {r for h in hs for r in data["host_reports"].get(h, ())}
+    # the groups over EVERY host of the pattern; one the index does not hold is in no report of that day (their number
+    # says so), and of the devices in two or more reports, "without" carried no row's set (need)
+    gone = len({str(h) for h in hosts}) - len(hs)
+    tally = across_tally.of_sets({**sets, (): gone + sets.get((), 0)}, lambda r: title(r) or r if r in svc else r,
+                                 lambda r: kind(r) if r in svc else "Sinkhole reports", least)
+    return {"devices": len(hs), "multi_devices": multi, "cross_combos": cross, "cross_combos_total": cross_total,
+            "cross_combos_smaller": smaller, "cross_combos_without": max(0, multi - sum(xp.values())), "tally": tally,
+            "report_sets": report_sets, "report_sets_total": sets_total,
             "labels": {r: title(r) or r for r in sorted(named)},
             "shared": [], "shared_total": 0, "days": data.get("days") or []}
 

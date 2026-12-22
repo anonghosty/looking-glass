@@ -22,7 +22,7 @@ A declined proposal always gets its reason.
 
 | Role | Who | What they do |
 |---|---|---|
-| **Maintainer** | [@anonghosty](https://github.com/anonghosty), the owner of the GitHub repository | Reviews and merges changes, makes releases (signed commits and tags), answers security reports, keeps the documentation and the docs site current, and owns the project's settings on GitHub, Read the Docs, Cloudflare Pages and the OpenSSF Best Practices entry |
+| **Maintainer** | [@anonghosty](https://github.com/anonghosty), the owner of the GitHub repository | Reviews and merges changes, makes releases (signed commits and tags), answers security reports, keeps the documentation and the docs site current, and owns the project's settings on GitHub, Cloudflare Pages, Read the Docs (while its older copy is on) and the OpenSSF Best Practices entry |
 | **Contributor** | anyone | Opens issues and pull requests following the contribution guide, under the [code of conduct](https://github.com/anonghosty/looking-glass/blob/main/CODE_OF_CONDUCT.md) |
 | **Security reporter** | anyone | Reports a vulnerability privately; credited when it is fixed, unless they ask not to be |
 | **CSIRT operator** | each installation's team | Runs their own installation and its data; problems in an installation go to that team, never here |
@@ -45,7 +45,7 @@ Only [@anonghosty](https://github.com/anonghosty), the maintainer, has access to
 | GitHub: the repositories `anonghosty/looking-glass`, `anonghosty/looking-glass-libraries` and `anonghosty/http-requests-decoding` (admin) | changing code, settings, rulesets, releases and security advisories, and reading private vulnerability reports |
 | The release signing key | signing release tags and the maintainer's own commits |
 | The feed signing key | signing the report feed installations take |
-| Read the Docs, Cloudflare Pages | building and serving the documentation site |
+| Cloudflare Pages; Read the Docs while its older copy is on | building and serving the documentation site |
 | The OpenSSF Best Practices entry | changing the project's answers on bestpractices.dev |
 
 The maintainer alone must also hold the mail provider's account for the project's addresses (security reports sent to

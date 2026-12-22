@@ -42,17 +42,18 @@
         tr.insertCell().textContent = k.name; tr.insertCell().textContent = when(k.created); tr.insertCell().textContent = when(k.last_used);
         const c = tr.insertCell();
         const ren = document.createElement("button"); ren.type = "button"; ren.className = "pill-btn"; ren.textContent = "Rename";
+        // 40: the longest name the server keeps (passkeys.clean_name)
         ren.addEventListener("click", async () => {
-          const name = prompt("A new name for this passkey", k.name);
+          const name = await window.LGConfirmList.name({ title: "Rename the passkey", label: "A new name for this passkey", value: k.name, max: 40, yes: "Rename" });
           if (name == null) return;
-          err(); try { draw({ ...d, ...(await call(`/api/passkeys/${encodeURIComponent(k.id)}/rename`, { name })) }); } catch (e) { err(window.LGLoader.errorText(e, true)); }
+          ren.disabled = true; err(); try { draw({ ...d, ...(await call(`/api/passkeys/${encodeURIComponent(k.id)}/rename`, { name })) }); } catch (e) { ren.disabled = false; err(window.LGLoader.errorText(e, true)); }
         });
         const rm = document.createElement("button"); rm.type = "button"; rm.className = "pill-btn"; rm.textContent = "Remove";
         rm.disabled = d.public && list.length <= minimum;
         if (rm.disabled) rm.title = `Keep at least ${minimum}: add another one first.`;
         rm.addEventListener("click", async () => {
-          if (!confirm(`Remove the passkey "${k.name}"? That device can no longer sign in to Looking Glass.`)) return;
-          err(); try { draw({ ...d, ...(await call(`/api/passkeys/${encodeURIComponent(k.id)}/remove`, {})) }); } catch (e) { err(window.LGLoader.errorText(e, true)); }
+          if (!await window.LGConfirmList.ask({ title: `Remove the passkey "${k.name}"?`, text: "That device can no longer sign in to Looking Glass.", yes: "Remove the passkey", danger: true })) return;
+          rm.disabled = true; err(); try { draw({ ...d, ...(await call(`/api/passkeys/${encodeURIComponent(k.id)}/remove`, {})) }); } catch (e) { rm.disabled = false; err(window.LGLoader.errorText(e, true)); }
         });
         c.append(ren, " ", rm);
       }

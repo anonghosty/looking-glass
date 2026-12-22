@@ -90,6 +90,9 @@ class Book:
     def review_records(self, fid):
         return self.kept[fid], None
 
+    def review_org_asns(self, x, k):
+        return set(x["network_asns"])
+
     def get(self, code):
         return {"LG-A-1": {"kind": "a", "platform": "services", "day": "2026-11-15", "days": ["2026-11-14", "2026-11-15"]},
                 "LG-A-2": {"kind": "x"}}.get(code)
@@ -178,12 +181,13 @@ def wait_ready(fid, tries=200):
 hist = [{"at": OPENED, "status": "new"}]
 print("What a finding is about")
 BOOK.kept["1"] = {"entry": {"kind": "r"}, "m": None, "plat": "comms", "per_day": [("2026-11-10", 3), ("2026-11-11", 0), ("2026-11-12", 2)],
-                  "found": [{"src_ip": "192.0.2.1", "src_asn": 64500, "source": "event4_sinkhole"},
-                            {"src_ip": "192.0.2.2", "src_asn": 64501, "source": "event4_sinkhole"}]}
-F.items["1"] = {"id": 1, "status": "new", "at": OPENED, "review": {"decision": ""}, "network": "Example Net", "history": hist}
+                  "found": [{"src_ip": "192.0.2.1", "src_asn": 64500, "source": "event4_sinkhole", "extracted_date": "2026-11-10"},
+                            {"src_ip": "192.0.2.2", "src_asn": 64501, "source": "event4_sinkhole", "extracted_date": "2026-11-12"}]}
+F.items["1"] = {"id": 1, "status": "new", "at": OPENED, "review": {"decision": ""}, "network": "A name since changed", "network_asns": ["64500"], "history": hist}
 c1 = api.compute(F.items["1"])
-ok("one organisation's sub-finding: only its own devices (1 of 2)", c1["devices"] == 1, str(c1))
-ok("…its reported days: the days of the kept search with records", (c1["reported_first"], c1["reported_last"]) == ("2026-11-10", "2026-11-12"))
+ok("one organisation's sub-finding: only its own devices (1 of 2), by AS number, whatever it is called now", c1["devices"] == 1, str(c1))
+ok("…its reported days: its own devices' (2026-11-10), not the other organisation's last day (2026-11-12)",
+   (c1["reported_first"], c1["reported_last"]) == ("2026-11-10", "2026-11-10"))
 ok("…seen again in the latest day by the combination's own matcher (192.0.2.1)", c1["again"] == 1 and c1["again_ips"] == ["192.0.2.1"], str(c1))
 BOOK.kept["2"] = {}
 F.items["2"] = {"id": 2, "status": "new", "at": OPENED, "review": {"x": 1}, "history": hist}

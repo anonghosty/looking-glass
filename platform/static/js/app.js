@@ -258,7 +258,7 @@
   const flagV = ((document.querySelector('script[src*="/static/js/"]')?.src || "").match(/\?v=[^&#]*/) || [""])[0];   // the same ?v= (static_cache.py)
   const flagUrl = (cc) => (cc && /^[a-z]{2}$/i.test(cc) && cc !== "EU" ? `/static/img/flags/${cc.toLowerCase() === "uk" ? "gb" : cc.toLowerCase()}.png${flagV}` : "");
   const flagImg = (cc) => { const i = el("img", "flag"); i.alt = ""; const u = flagUrl(cc); if (u) { i.src = u; i.loading = "lazy"; } else i.style.visibility = "hidden"; return i; };
-  const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const hexRgb = (h) => [Number.parseInt(h.slice(1, 3), 16), Number.parseInt(h.slice(3, 5), 16), Number.parseInt(h.slice(5, 7), 16)];
   const sevColor = (s) => SEV[s] || SEV.info;
   const infName = (ev) => ev.infection || ev.family || ev.tag || "unknown";
   const store = {
@@ -411,7 +411,7 @@
   });
   function fitDefault(animate = true) {
     const css = getComputedStyle(document.documentElement);
-    const px = (v) => parseFloat(css.getPropertyValue(v)) || 0;
+    const px = (v) => Number.parseFloat(css.getPropertyValue(v)) || 0;
     const g = px("--gutter");
     const pad = { top: px("--hud-h") + g * 3, bottom: px("--stream-h") + g * 3, left: px("--left-w") + g * 3, right: px("--right-w") + g * 3 };
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -667,7 +667,7 @@
     const b = map.getBounds();
     if (pts.every((p) => b.contains(p))) return;
     const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
-    const css = getComputedStyle(document.documentElement), px = (v) => parseFloat(css.getPropertyValue(v)) || 0, gt = px("--gutter");
+    const css = getComputedStyle(document.documentElement), px = (v) => Number.parseFloat(css.getPropertyValue(v)) || 0, gt = px("--gutter");
     const pad = { top: px("--hud-h") + gt * 4, bottom: px("--stream-h") + gt * 4, left: px("--left-w") + gt * 4, right: px("--right-w") + gt * 4 };
     if (window.innerWidth - pad.left - pad.right < 160 || window.innerHeight - pad.top - pad.bottom < 120) { pad.left = pad.right = 20; pad.top = pad.bottom = 60; }
     try { map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: pad, maxZoom: 6, duration: state.lite ? 0 : 1200 }); } catch { /* bounds too small */ }
@@ -781,7 +781,7 @@
       const miss = (aw.check || {}).what || ((aw.check || {}).missing || []).join(", ");
       toast(aw.switched
         ? `The report day ${aw.day} has started with ${miss ? `still missing: ${miss}` : "reports still missing"}. The figures fill in as they arrive.`
-        : `Yesterday's reports are not complete yet${miss ? ` (still waiting for ${miss})` : ""}: still showing ${c.replay_day}. The day changes as soon as they are in.`, aw.switched ? "" : "bad");
+        : `Yesterday's reports are not complete yet${miss ? ` (still waiting for ${miss})` : ""}: still showing ${c.replay_day}. The day changes as soon as they are in.`);
     }
     state.awaitingSaid = awKey;
     const switched = state.schedState !== null && (c.replay_day !== state.replayDay || c.state !== state.schedState);
@@ -1379,7 +1379,7 @@
     };
     const up = () => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
-      store.set("tm.streamH", parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--stream-h")));
+      store.set("tm.streamH", Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--stream-h")));
     };
     $("streamResize").addEventListener("pointerdown", (e) => {
       startY = e.clientY; startH = $("stream").getBoundingClientRect().height;
@@ -2522,7 +2522,8 @@
                 let all = r;
                 if (r.total > r.rows.length) {
                   const res = await fetch(`/api/insight/drill?kind=${encodeURIComponent(d.kind)}&value=${encodeURIComponent(d.value)}&metric=${r.metric}&at=${encodeURIComponent(d.as_of)}&all=1`, { credentials: "same-origin", signal });
-                  if (res.ok) all = await res.json();
+                  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Looking Glass answered ${res.status}`);
+                  all = await res.json();         // the whole list, never only the rows shown without a word
                 }
                 return [...new Set(all.rows.flatMap((row) => [].concat(row.infections || row.infection || [])).filter(Boolean))];
               },
@@ -3026,5 +3027,8 @@
         if (away > 60000) toast(`The replay paused while this tab was in the background (${Math.round(away / 60000)} min) and has continued from where it stopped. Press Catch up to jump to the current replay time.`);
       }
     });
-  })();
+  })().catch((err) => {                          // a fault while the page starts is said, never a page that stands still in silence
+    console.error("The page could not finish opening:", err);
+    window.LGLoader?.ready(); toast(window.LGLoader.errorText(err)); clearTimeout(toastTimer); toastIsError = false;   // this one stays
+  });
 })();

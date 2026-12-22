@@ -463,8 +463,8 @@ part("network look-ups per person (app._LOOKUP_SEEN)", t_lookup_seen)
 BOUNDS = {
     "app.py::_COUNTRY_BBOX": "one per country code in the country file (about 250 at most)",
     "app.py::_LOOKUP_SEEN": "people with a network look-up in the last minute (swept at each look-up)",
-    "asn_lookup.py::_LOCK_WARNED": "at most 2 paths per process: the registry lock (asn_lookup.py:183 "
-                                   "REGISTRY_LOCK_PATH) and data/connectors.json.lock (connectors.py:171/:175; every "
+    "asn_lookup.py::_LOCK_WARNED": "at most 3 paths per process: the registry lock (asn_lookup.py "
+                                   "REGISTRY_LOCK_PATH), the accounts' (auth.Users, data/users.json.lock) and data/connectors.json.lock (connectors.py:171/:175; every "
                                    "product Targets() is built on the fixed data/connectors.json: connectors.py:83, "
                                    ":341, connectors_worker.py:173); no part of the path comes from a request",
     "asn_prefixes.py::_CACHE": "one entry per kind (stored table, shipped copy, the listed AS numbers' ranges, added "

@@ -143,6 +143,7 @@ def live_servers(folder=None):
 # sibling (name + ".tmp...", a rotated ".1") counts with it. Anything else that changes FAILS.
 SERVER_WRITES = (
     "data/sessions.json", "data/login_counters.json",       # auth.py: every request, sign-in counters, session-prune
+    "data/lock_lifts.json",                                 # ...which also drops lifts older than 7 days (lock_lift_watch)
     "data/audit.log", "data/audit_archive/", "data/audit_write_failed.json",   # auth.Audit, audit_chain rotation
     "data/audit_checkpoints/",                              # audit_checkpoint.loop
     "data/copy_seals.jsonl",                                # insider.py: copy records, copy-seals-prune

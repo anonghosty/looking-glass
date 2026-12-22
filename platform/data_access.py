@@ -17,13 +17,13 @@ The built-in self-test's accounts are not logged. DATA_ACCESS_LOG=0 in .env turn
 says so, and CIS 3.14 is no longer backed by LG-15); downloads (data_exported) are always logged.
 """
 import collections
-import os
 import re
 import threading
 import time
 
 import ip_find
 import reqjson
+import switches
 
 REPEAT_WINDOW = 600
 # path -> (event, what it shows): GET requests answered 200 are logged
@@ -169,7 +169,7 @@ def _cut(v, n):
 
 
 def enabled():
-    return os.environ.get("DATA_ACCESS_LOG", "1") != "0"
+    return switches.on("DATA_ACCESS_LOG")
 
 
 class DataAccessLog:

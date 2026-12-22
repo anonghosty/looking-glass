@@ -102,8 +102,10 @@
       {% if u.out_of_date %}
       <p class="st-hint"><b>{{ u.not_active }}</b></p>
       <p class="st-hint"><b>Out of date:</b> {{ u.out_of_date | join(", ") }} (checked {{ u.at }}).</p>
+      {% if u.changes %}
       <p class="st-hint">What this release changes in them, among others:</p>
       <ul class="st-hint">{% for c in u.changes %}<li>{{ c }}</li>{% endfor %}</ul>
+      {% endif %}
       <ol class="st-hint">
         <li>On the server, open a terminal as the account that owns the installation, in the platform's folder.</li>
         <li>Run <span class="mono">{{ u.command }}</span>. It shows every change first, asks once for your sudo password,
@@ -124,6 +126,7 @@
 
   </main>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
   {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/password-policy.js') }}"></script>

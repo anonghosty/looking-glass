@@ -84,7 +84,7 @@
   addEventListener("pageswap", (e) => {
     const v = e.viewTransition;
     if (!v) return;
-    for (const p of [v.ready, v.finished, v.updateCallbackDone]) if (p && p.catch) p.catch(() => {});
+    for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {});
     let to = "";
     try { to = new URL(e.activation.entry.url).pathname; } catch { /* unknown: left as it is */ }
     if (to && !/^\/(?:login|register|forgot)$/.test(to)) v.skipTransition();

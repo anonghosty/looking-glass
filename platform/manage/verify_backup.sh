@@ -12,12 +12,12 @@
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(basename "$project")"
 . "$project/manage/backup_crypt.sh"
 allow_unsigned=0; identity=""
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --allow-unsigned) allow_unsigned=1; shift ;;
     --identity) identity="${2:-}"; shift 2 ;;
@@ -27,36 +27,36 @@ done
 # (ls fails when one of the three kinds has no file yet: that is not an error here)
 newest() { { ls -t "$HOME/backups/$name"-*.tar.gz "$HOME/backups/$name"-*.tar.gz.age "$HOME/backups/$name"-*.tar.gz.gpg 2>/dev/null || true; } | head -1; }
 f="${1:-$(newest)}"
-[ -n "$f" ] && [ -f "$f" ] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
+[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
 pub="${2:-$project/data/audit_signing/signing_key.pub}"
-py="$project/.venv/bin/python"; [ -x "$py" ] || py=python3
+py="$project/.venv/bin/python"; [[ -x "$py" ]] || py=python3
 case "$f" in *.age|*.gpg) enc="encrypted (${f##*.})" ;; *) enc="NOT encrypted" ;; esac
 echo "archive: $f ($(stat -c %s "$f") bytes, $enc)"
 rc=0
 unsigned() {
-  if [ "$allow_unsigned" = 1 ]; then echo "signature: $1 (accepted: --allow-unsigned)"; else echo "signature: $1: NOT VERIFIED (--allow-unsigned accepts it)"; rc=1; fi
+  if [[ "$allow_unsigned" = 1 ]]; then echo "signature: $1 (accepted: --allow-unsigned)"; else echo "signature: $1: NOT VERIFIED (--allow-unsigned accepts it)"; rc=1; fi
 }
-if [ ! -f "$f.sha256.sig" ]; then
+if [[ ! -f "$f.sha256.sig" ]]; then
   unsigned "NONE (made before backups were signed, or without openssh-client)"
-elif [ ! -f "$pub" ]; then
+elif [[ ! -f "$pub" ]]; then
   unsigned "NOT CHECKED (no public key at $pub: give the one you keep as the second argument)"
 else
   state="$("$py" "$project/audit_checkpoint.py" verify-file "$f.sha256" looking-glass-backup "$pub" || true)"
   echo "signature: $state"
-  [ "$state" = "valid" ] || rc=1
+  [[ "$state" = "valid" ]] || rc=1
 fi
 # the checksum file must be about THIS archive: its name, and the SHA-256 of the archive given here (sha256sum -c alone
 # would check whichever file the line names; security review of edd2d57)
 # (no checksum file: said, and a failure; it stopped on an unbound variable with no result, audit 2026-11-27)
 want=""; named=""
-[ -f "$f.sha256" ] && { read -r want named < "$f.sha256" || true; }
+[[ -f "$f.sha256" ]] && { read -r want named < "$f.sha256" || true; }
 named="${named#\*}"
 have="$(sha256sum "$f" | cut -d' ' -f1)"
-if [ ! -f "$f.sha256" ]; then
+if [[ ! -f "$f.sha256" ]]; then
   echo "checksum: NO CHECKSUM FILE ($(basename "$f").sha256 is missing: the archive cannot be checked)"; rc=1
-elif [ "$(basename "$named")" != "$(basename "$f")" ]; then
+elif [[ "$(basename "$named")" != "$(basename "$f")" ]]; then
   echo "checksum: the checksum file is for $(basename "$named"), not for this archive"; rc=1
-elif [ "$have" != "$want" ]; then
+elif [[ "$have" != "$want" ]]; then
   echo "checksum: DOES NOT MATCH (the archive changed or is damaged)"; rc=1
 else
   echo "checksum: matches ($have)"
@@ -66,7 +66,7 @@ fi
 echo "freshness: $("$py" "$project/audit_checkpoint.py" backup-age "$f" "${want:-}" 2>/dev/null || echo 'not checked')"
 case "$f" in
   *.age|*.gpg)
-    if [ -z "$identity" ]; then
+    if [[ -z "$identity" ]]; then
       echo "contents: not opened (encrypted; give your private key with --identity to compare .env and count the files)"
       exit $rc
     fi ;;
@@ -96,6 +96,6 @@ case "$res" in
   same\ *|different\ *) ;;
   *) echo "contents: CANNOT BE OPENED with that key"; exit 1 ;;
 esac
-if [ "${res%% *}" = same ]; then echo ".env: included and identical"; else echo ".env: MISSING OR DIFFERENT"; fi
+if [[ "${res%% *}" = same ]]; then echo ".env: included and identical"; else echo ".env: MISSING OR DIFFERENT"; fi
 echo "files: ${res##* }"
 exit $rc

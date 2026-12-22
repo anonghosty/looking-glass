@@ -80,14 +80,15 @@
     if (!a) { td.append(el("span", "muted", "–")); td.title = "No device of this name was seen in more than one of its reports"; return td; }
     const b = el("button", "dz-xflag"); b.type = "button";
     b.append(el("b", null, "⇄"), el("span", null, `${fmt(a.devices)} ${section === "issues" ? (a.devices === 1 ? "host" : "hosts") : (a.devices === 1 ? "device" : "devices")}`));
-    b.title = `Across reports detected: ${fmt(a.devices)} seen in more than one report (${a.reports.join(", ")}). Open the cross-report view.`;
+    b.title = `${fmt(a.devices)} seen in more than one of its own reports (${a.reports.join(", ")}). Open the cross-report view.`;
     b.addEventListener("click", () => window.LGIntel?.open(name, section, "*across*"));
     td.append(b); return td;
   }
 
   async function load() {
     const r = await fetch("/api/kb/unresolved", { cache: "no-store", headers: hdr(false) });
-    if (!r.ok) { $("cardInf").hidden = true; $("cardIss").hidden = true; return; }
+    if (r.status === 403) { $("cardInf").hidden = true; $("cardIss").hidden = true; return; }      // not for this role; any other failure is said in the cards
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Looking Glass answered ${r.status}`);
     data = await r.json();
     $("cardInf").hidden = false; $("cardIss").hidden = false;
     // the report database could not be read: the names are listed, "seen in" may be missing (review 2026-11-14)
@@ -112,12 +113,19 @@
     await sourcesPanel().catch(() => {});      // inside the card: part of its first load, so it never pops in after
   }
 
+  const notLoaded = (e) => {
+    for (const id of ["infStatus", "issStatus"]) flash($(id), `Could not load: ${window.LGLoader.errorText(e)}`, "bad");
+    $("cardInf").hidden = false; $("cardIss").hidden = false;
+  };
+
   // ---------------- the local copies of MISP Galaxy and MITRE ATT&CK: last refresh, entries; "Refresh sources" for admins
   async function sourcesPanel(note) {
     const box = $("infSources"); if (!box) return;
     let s;
-    try { const r = await fetch("/api/name-sources", { cache: "no-store", headers: hdr(false) }); if (!r.ok) { box.hidden = true; return; } s = await r.json(); }
-    catch { box.hidden = true; return; }
+    // the sources could not be read: no panel, but what was just asked for is still answered
+    const unread = () => { box.hidden = !note; if (note) box.replaceChildren(el("p", `dz-sources-line ${note.kind || ""}`, note.text)); };
+    try { const r = await fetch("/api/name-sources", { cache: "no-store", headers: hdr(false) }); if (!r.ok) { unread(); return; } s = await r.json(); }
+    catch { unread(); return; }
     box.replaceChildren();
     const line = el("p", "dz-sources-line");
     line.append(el("b", null, "Offline sources: "));
@@ -152,6 +160,7 @@
     return rows.filter((x) => !q || [x.name, x.title, x.family_found, (x.reports || []).join(" "), x.description, (x.sources || []).join(" ")].join(" ").toLowerCase().includes(q));
   }
   function renderInf() {
+    if (!data) return;                           // not read yet: the status line says why (here and in renderIss)
     for (const b of document.querySelectorAll("[data-inf]")) b.setAttribute("aria-selected", String(b.dataset.inf === infTab));
     const tb = $("infTable").querySelector("tbody"); tb.replaceChildren();
     markHeads("infTable", "inf");
@@ -199,6 +208,7 @@
   $("infSearch").addEventListener("input", renderInf);
 
   $("infLookup").addEventListener("click", async () => {
+    if (!data) { load().catch(notLoaded); return; }     // the names were not read: they are asked for first
     const btn = $("infLookup");
     // the names that need it; when every name is known, all names again (Malpedia answers come from the week-long cache)
     let names = [...data.unchecked, ...data.unresolved].map((x) => x.name);
@@ -227,6 +237,7 @@
       .sort((a, b) => Number(!!b.exploited) - Number(!!a.exploited) || (b.cvss || 0) - (a.cvss || 0) || b.hosts - a.hosts);
   }
   function renderIss() {
+    if (!data) return;
     for (const b of document.querySelectorAll("[data-iss]")) b.setAttribute("aria-selected", String(b.dataset.iss === issTab));
     const tb = $("issTable").querySelector("tbody"); tb.replaceChildren();
     markHeads("issTable", "iss");
@@ -273,6 +284,7 @@
   $("issSearch").addEventListener("input", renderIss);
 
   $("issLookup").addEventListener("click", async () => {
+    if (!data) { load().catch(notLoaded); return; }
     const btn = $("issLookup");
     const names = (data.issues || []).map((x) => x.name);
     if (!names.length) { flash($("issStatus"), "No issues in the services data loaded.", "warn"); return; }
@@ -413,7 +425,9 @@
       if (!r.ok) throw new Error(j.error || `Refused (${r.status})`);
       $("kbMsg").className = "id-msg good"; $("kbMsg").textContent = "Saved ✓ Every user now sees this definition.";
       if (section === "issues") issTab = isCve(body.name) ? "cves" : "defined"; else infTab = "defined";
-      await load(); setTimeout(() => show(false), 900);
+      // it is saved: said also when the lists cannot be read again
+      try { await load(); } catch (e) { notLoaded(e); }
+      setTimeout(() => show(false), 900);
     } catch (e) { $("kbMsg").className = "id-msg bad"; $("kbMsg").textContent = window.LGLoader.errorText(e, true); }
     finally { btn.disabled = false; btn.classList.remove("is-busy"); }
   });
@@ -423,6 +437,6 @@
   load().then(loaded).catch((e) => {
     loaded();
     console.error("Definitions could not be loaded:", e);
-    for (const id of ["infStatus", "issStatus"]) flash($(id), `Could not load: ${window.LGLoader.errorText(e)}`, "bad");
+    notLoaded(e);
   });
 })();

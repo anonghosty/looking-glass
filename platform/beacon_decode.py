@@ -39,6 +39,7 @@ import base64
 import binascii
 import collections
 import json
+import math
 import re
 import threading
 import time
@@ -835,7 +836,7 @@ def _env_seconds(name, default, low, high):
         v = float(os.environ.get(name) or default)
     except ValueError:
         v = default
-    return min(max(v, low), high) if v == v else default
+    return default if math.isnan(v) else min(max(v, low), high)
 
 
 class Budget:
@@ -1075,7 +1076,6 @@ def shape(value):
         enc = ("URL-safe Base64" if re.search(r"[-_]", t) else "Base64") if b is not None else "text"
         b = b if b is not None else t.encode("ascii", "replace")
     n = len(b)
-    import math
     cnt = {}
     for c in b:
         cnt[c] = cnt.get(c, 0) + 1

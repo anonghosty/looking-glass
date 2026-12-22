@@ -294,7 +294,7 @@ def cve_name(cv, cve):
         return ""
     if not desc:
         return ""
-    m = _AKA.search(desc)
+    m = _AKA.search(desc[:4000])           # the pattern's time grows with the square of a long run of spaces
     if m:
         name = m.group(0)
         name = re.sub(r"^(?:aka|also known as)\s+(?:the |a |an )?", "", name, flags=re.I).strip(" \"'.,;)")

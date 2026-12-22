@@ -214,6 +214,13 @@ FEATURES = {
         "docs": [("docs/USER_GUIDE.md", "**Sign-up conflicts:**"),
                  ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_audit.py")],
     },
+    # 2026-12-21: Audit portal -> Authentication -> Suspicious (read by audit_portal.py; not a module features.py installs)
+    "signin_watch": {
+        "tour": [("/audit", "#logOdd")],
+        "glossary": ["unfinished_signin"],
+        "docs": [("docs/USER_GUIDE.md", "**Suspicious** (Authentication)"), ("docs/CONFIGURATION.md", "AUDIT_STALL_MINUTES"),
+                 ("docs/TECHNICAL_REFERENCE.md", "signin_watch.py")],
+    },
     # 2026-11-29 update: Settings -> Workers -> Reports not loaded (the domain (TLD) reports kept, not loaded yet)
     "reports_not_loaded": {
         "tour": [("/settings", "#not-loaded")],

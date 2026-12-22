@@ -158,7 +158,7 @@ if ROOT_FILES:
        and "-r platform/requirements.lock" in wf and "-r database/requirements.lock" in wf, unsafe_pip(wf, True))
     ok("GitHub checks: this check runs in the unit job", "check_installer_supply" in wf)
     rtd = read(os.path.join(ROOT_FILES, ".readthedocs.yaml"))
-    ok("the docs site installs docs/requirements.lock (pip checks every hash)", "requirements: docs/requirements.lock" in rtd)
+    ok("Read the Docs' build file names docs/requirements.lock (docs.p-l-g.org's build command is in Cloudflare, not checked)", "requirements: docs/requirements.lock" in rtd)
 ra = read(os.path.join(HERE, "tests", "run_all_checks.sh"))
 ok("run_all_checks.sh runs this check", "tests/check_installer_supply.py" in ra)
 if PIPE and os.path.exists(os.path.join(PIPE, "safe_libraries.py")):

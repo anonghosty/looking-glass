@@ -45,7 +45,8 @@ EXTRA = {
   *Status*) echo "install ok installed"; exit 0 ;;
 esac; exit 1''',
     "gpg": r'''echo "fpr:::::::::${GPG_FP}:"''',
-    "apt-cache": r'''echo "caddy:"; echo "  Installed: x"; echo "  Candidate: ${CAND:-(none)}"''',
+    # its label translated, as on a German server, unless it is asked in the C locale
+    "apt-cache": r'''w=Installationskandidat; [ "${LC_ALL:-}" = C ] && w=Candidate; echo "caddy:"; echo "  Installed: x"; echo "  $w: ${CAND:-(none)}"''',
     "apt-get": r'''echo "apt-get $*" >> "$T/calls.log"; case "$*" in *only-upgrade*) [ -n "${NEW_VER:-}" ] && echo "$NEW_VER" > "$T/caddy.ver" ;; esac; exit 0''',
     "sleep": "exit 0",
     "curl": r'''echo "curl $*" >> "$T/calls.log"; [ -n "${FAIL_CURL:-}" ] && exit 7; exit 0''',
@@ -237,7 +238,7 @@ def main():
         ok("…and the automatic-updates file it had not (status's advice for 'OFF' is to run update)", os.path.isfile(p["autoupd"]))
 
         print("4. status")
-        rc, out = run(T, s, "status", CAND="2.12.0")
+        rc, out = run(T, s, "status", CAND="2.12.0", LC_ALL="", LANGUAGE="de")
         ok("where it points, the versions, the automatic updates",
            rc == 0 and "Caddy in front: https://lg.example.org:8443 -> https://127.0.0.1:5000" in out
            and "Caddy 2.11.9 installed, 2.12.0 available" in out and "automatic updates: on" in out, out[-500:])

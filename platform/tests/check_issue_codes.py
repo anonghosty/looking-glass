@@ -119,7 +119,7 @@ ok("a cap with the total kept", len(many["cves"]["names"]) == 1 and many["issues
 print("4. the infection / issue pages")
 src = open(os.path.join(HERE, "intel.py"), encoding="utf-8").read()
 ok("the pattern's device set is taken out before the answer leaves", 'x.pop("_hosts", None)' in src and '"carries"' in src)
-ok("only the 12 shown patterns keep a device set", "c.most_common(12)" in src)
+ok("only the 12 shown patterns keep a device set", "for p, _n in across_tally.split(c, top=12)[0]}" in src)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

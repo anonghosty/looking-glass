@@ -59,6 +59,7 @@ import threading
 from flask import abort, g, jsonify, request
 
 import hostpat_detect as hp
+import switches
 
 # lgolink3c (the lead's (d): "the Cross window's organisation item sends LG-XO plus the AS number; the Org window sends
 # LG-O (the core)"): an LG-XO code too, resolved to the exact Cross set in the asked organisation (pick)
@@ -104,7 +105,7 @@ def _read(path):
 def _demo():
     """Demo mode as app.is_demo reads it for a viewer with the unmasked permission: the installation's PUBLIC_DEMO, or
     the request's demo=1 (the Demo button). Outside a request: the installation's setting only."""
-    if os.environ.get("PUBLIC_DEMO") == "1":
+    if switches.on("PUBLIC_DEMO"):
         return True
     try:
         return request.args.get("demo") == "1"

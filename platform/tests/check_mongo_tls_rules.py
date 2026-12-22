@@ -150,6 +150,28 @@ try:
     r = run_case(srv, ca, good_client)
     ok("a client key file with its own key, mode 600, owned by the service's user: the rules are met", r["ok"],
        str(r["problems"]))
+    # the check reads the server's certificate before it is trusted: the client certificate is not offered to it
+    own_ca = os.path.join(T, "own-ca.pem")
+    for tls12 in (False, True):
+        ver = "TLS 1.2" if tls12 else "the newest TLS"
+        for must in (False, True):
+            lst = M.Listener(srv, client_ca=own_ca, must=must, tls12=tls12)
+            try:
+                r = MT.check({"MONGO_HOST": HOST, "MONGO_PORT": "27017", "MONGO_TLS": "1", "MONGO_TLS_CA_FILE": ca,
+                              "MONGO_TLS_CERT_KEY_FILE": good_client}.get, connect_to=("127.0.0.1", lst.port), timeout=5)
+            finally:
+                lst.close()
+            ok(f"a server that {'requires' if must else 'asks for'} a client certificate ({ver}): the rules are met",
+               r["ok"], str(r["problems"]))
+            ok("...and none was handed to it", lst.clients == ([] if must else [False]), str(lst.clients))
+    lst = M.Listener(srv, client_ca=own_ca, must=True, tls12=True)
+    try:
+        r = MT.check({"MONGO_HOST": HOST, "MONGO_PORT": "27017", "MONGO_TLS": "1", "MONGO_TLS_CA_FILE": ca}.get,
+                     connect_to=("127.0.0.1", lst.port), timeout=5)
+    finally:
+        lst.close()
+    ok("...required, and MONGO_TLS_CERT_KEY_FILE not set (TLS 1.2): refused (unreachable), as before",
+       codes(r) == ["unreachable"], str(r["problems"]))
     loose = M.write(T, "client-644.pem", M.pem_cert(cc) + M.pem_key(ck), 0o644)
     r = run_case(srv, ca, loose)
     ok("a client key file at mode 644: refused (client_mode), the fix is chmod 600",
@@ -214,7 +236,7 @@ try:
                       '"$PF_DIR/deploy/mongo_tls_check.py"')   # -X: tests/check_isolated_python.py
     ok("install.sh: after the MongoDB login on another computer, mongo_tls_check.py; a rule not met is a refusal",
        0 < i_login < i_tls and 'rc=1; reason="The MongoDB certificate rules are not met' in inst
-       and '[ "$MONGO_MODE" = remote ]' in inst[i_login:i_tls])
+       and '[[ "$MONGO_MODE" = remote ]]' in inst[i_login:i_tls])
     ok("install.sh: MONGO_TLS_CERT_KEY_FILE is asked, handed to the login check and written to both .env files",
        "ask_input MONGO_TLS_CERT_KEY_FILE" in inst and 'MCK="${MONGO_TLS_CERT_KEY_FILE:-}"' in inst
        and inst.count('"MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"') >= 2

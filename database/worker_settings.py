@@ -43,6 +43,14 @@ import tempfile
 import time
 from pathlib import Path
 
+try:
+    import switches                  # the on/off settings and MAIL_AUTH's words, one rule for all who read them
+except ImportError:                  # started with python -I or loaded by its path alone: the file beside this one
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("switches", str(Path(__file__).resolve().parent / "switches.py"))
+    switches = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(switches)
+
 DOMAIN_RX = re.compile(r"^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 FOLDER_RX = re.compile(r"^[^\x00-\x1f\"\\]{1,120}$")
 # Ponytail review, 2026-11-30: every control character and every other line break (\x1c-\x1e, \x85, U+2028, U+2029,
@@ -106,8 +114,8 @@ FIELDS = [
     ("MS_FOLDER", "email", "Mailbox folder", "folder", "inbox", None, None, "The folder holding the reports.", "microsoft_graph"),
     ("IMAP_FETCH_BATCH", "email", "Messages per fetch", "int", "25", 1, 500, "E-mails downloaded per request.", "imap"),
     ("IMAP_VERIFY_TLS", "email", "Check the mail server's certificate", "bool", "true", None, None,
-     "Keep it on. Off only for a mail server that has always used its own (self-signed) certificate, or for a short "
-     "while when its certificate expired and is being renewed: with it off, someone on the network path could read the "
+     "Keep it on. For a mail server with its own (self-signed) certificate, name that certificate's file in "
+     "IMAP_TLS_CA_FILE in the pipeline's .env. With the check off, someone on the network path could read the "
      "mailbox password and hand over forged reports. Switching it off is confirmed on the server (confirm_request.sh); "
      "while it is off, the administrators' bell says so every day.", "imap"),
     ("MAIL_TIMEOUT", "email", "Mail server timeout (seconds)", "int", "120", 5, 600, "How long to wait for the mail server.", None),
@@ -211,17 +219,16 @@ def problems(req, env):
     return [f"unknown request {clean(kind, 40)!r}"]
 
 
-# What a value MEANS to the pipeline: the same rules its own modules apply (mail_auth.mode, mail_sources._truthy,
+# What a value MEANS to the pipeline: the same rules its own modules apply (switches.py, mail_auth.mode,
 # report_api.source, zip_limits.Limits.from_env, the MAIL_AUTH_DOMAIN default), so "block" counts as Block and a 0
 # unzip limit as its default (external review, 2026-11-12: raw strings let MAIL_AUTH=block → log pass unconfirmed).
 # tests/test_worker_settings_effective.py checks these against those modules.
 def eff_auth(v):
-    v = str(v if v is not None else "log").strip().lower() or "log"
-    return "off" if v in ("off", "0", "false", "no") else "enforce" if v in ("enforce", "block", "on") else "log"
+    return switches.mail_auth(v)[0]
 
 
 def eff_tls(v):
-    return str(v if v is not None else "true").strip().lower() in ("1", "true", "yes", "on")
+    return switches.read("IMAP_VERIFY_TLS", v)[0]
 
 
 def eff_source(v):

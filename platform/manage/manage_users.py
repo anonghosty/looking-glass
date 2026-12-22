@@ -4,6 +4,7 @@
 # runs itself with the project's own Python (.venv), from wherever it is called
 ''''exec "$(dirname -- "$0")/../.venv/bin/python" -X pycache_prefix=/dev/null/looking-glass-no-pycache "$0" "$@" # '''
 HELP = """Looking Glass accounts (data/users.json). Run on the server; passwords are typed here, never on a web page.
+Everything but help, list and first without a name only as Looking Glass's own user (manual installation: sudo -u lookingglass ...).
 
   add NAME [--admin]      create an account (asks for the password), set up its authenticator app and recovery codes;
                           a deleted account's name is refused unless --reuse-name (the same person coming back)
@@ -11,6 +12,13 @@ HELP = """Looking Glass accounts (data/users.json). Run on the server; passwords
   mfa NAME                set up (or replace) the authenticator app; new recovery codes (ends the account's sessions)
   role NAME ROLE        change the role (external, analyst, admin or a custom role)
   remove NAME             delete the account (ends its sessions)
+  passkeys NAME           remove every passkey (all lost): NAME signs in with the authenticator code, then adds new ones
+  first                   who is the first administrator, or the administrators to choose from (--quiet: no names)
+  first NAME              mark NAME as the first administrator, or move the mark to NAME (type the name to confirm):
+                          nobody can remove this account on the platform, only this script can;
+                          the marked account itself, when it is disabled or waiting: makes it active again
+  remove NAME --first NEW, role NAME ROLE --first NEW
+                          the first administrator: the mark moves to NEW, then NAME is removed or gets the role
   list                    accounts, roles, MFA status, recovery codes left
 
 Usage: ./manage/manage_users.py add alice --admin
@@ -23,7 +31,9 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, NEW_NAME_RE, NEW_NAME_RULE, Users, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
 from auth import CHECK_PREFIX, TEST_PREFIX  # noqa: E402
+import first_administrator  # noqa: E402
 import signup_conflicts  # noqa: E402
+from system_alerts import KEPT_NAMES  # noqa: E402
 
 CHECK_NAMES = (TEST_PREFIX, CHECK_PREFIX)      # names kept for the checks and the security retest
 
@@ -35,8 +45,10 @@ def audit(event, name, detail):
     """Account changes made here go in the audit log like the Admin page's (audit 2026-11-27, 5-12): the same events,
     made by the "manage script" on the server, never a password or a key."""
     import auth
-    auth.Audit(os.path.join(os.path.dirname(PATH), "audit.log")).add(event, user="manage script", target=name,
-                                                                     detail=detail, ip="", ua="manage_users")
+    log = auth.Audit(os.path.join(os.path.dirname(PATH), "audit.log"))
+    log.add(event, user="manage script", target=name, detail=detail, ip="", ua="manage_users")
+    if log.failing:
+        print("WARNING: the audit entry could not be written: check the disk.")
 
 
 def ask_password(name):
@@ -53,7 +65,24 @@ def ask_password(name):
     sys.exit("No password set.")
 
 
-def setup_mfa(name):
+SETTLE_S = 2
+LOST = "not kept: something else saved the accounts at the same moment (manage_users.py)"
+
+
+def settled(*changes):
+    """Look again after a moment. Each change: (name, holds(the account, {} when it is gone), entry(words) in the audit log).
+    A service still running an older version does not know the accounts' lock, and could write the copy it had read back over
+    this change. The change's own entry is written before this wait, so a stop here leaves none out; a lost one gets a second."""
+    time.sleep(SETTLE_S)
+    lost = [entry for name, holds, entry in changes if not holds(users.get(name) or {})]
+    for entry in lost:
+        entry(LOST)
+    if lost:
+        sys.exit("NOT DONE: something else saved the accounts at the same moment and this change is lost. Run the command again.")
+
+
+def setup_mfa(name, entry=None):
+    """entry(words): the change's audit entry (none for a new account: add writes its own)."""
     secret = totp_new_secret()
     print("\nSet up the authenticator app (Google / Microsoft Authenticator, Aegis, FreeOTP...):")
     print("  Google Authenticator: + > Enter a setup key > Account: Looking Glass " + name + ", Key: the line below, Type: Time based")
@@ -70,13 +99,22 @@ def setup_mfa(name):
     else:
         sys.exit("Authenticator not confirmed; nothing changed.")
     codes, hashes = new_recovery_codes()
-    users._load()
-    u = users.data["users"][name]
-    u.update(totp=secret, totp_last=None, recovery=hashes, changed=int(time.time()))
-    users.save()
+    with users.lock:
+        users._load()
+        u = users.data["users"][name]
+        u.update(totp=secret, totp_last=None, recovery=hashes, changed=int(time.time()))
+        users.save()
+    if entry:
+        entry("authenticator set up again on the server (manage_users.py)")
     print("\nRecovery codes (each works once if the phone is lost). Store them somewhere safe; they are not shown again:")
     for c in codes:
         print("   ", c)
+
+    def lost(words):
+        print("\nThe recovery codes above are NOT valid.")
+        if entry:
+            entry(words)
+    settled((name, lambda u: u.get("totp") == secret, lost))
 
 
 def need(name, exists=True):
@@ -86,6 +124,8 @@ def need(name, exists=True):
         sys.exit(f"No account {name}.")
     if not exists and any(n.lower() == name.lower() for n in users.all()):
         sys.exit(f"Account {name} already exists.")
+    if not exists and name.lower() in KEPT_NAMES:
+        sys.exit("That name is kept for Looking Glass itself. Choose another.")
     if not exists and name.lower().startswith(CHECK_NAMES):
         # the checks' and the security retest's names: their entries count as the checks' own, so a person's account
         # under such a name would be hidden with them (2026-11-29)
@@ -127,15 +167,139 @@ def keep_email(name, u):
     return note, gone
 
 
+def own_user():
+    """Another user (root too) would leave a file the service cannot read (as unlock_signin.py)."""
+    if os.geteuid() != os.stat(os.path.dirname(PATH)).st_uid:
+        sys.exit("Refused: run this as Looking Glass's own user (the owner of data/), so the files stay its own.")
+
+
+def may_be_first(name):
+    if name not in first_administrator.admins(users.data) or not users.data["users"][name].get("totp"):
+        sys.exit(f"{name} is not an active administrator with an authenticator app. Nothing changed.")
+
+
+def confirm(name, what):
+    print(what)
+    try:
+        typed = input(f"Type {name} to go on: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed != name:
+        sys.exit("Not confirmed. Nothing changed.")
+
+
+def set_first(name, old, change=None, done=None):
+    """Give the mark to name; change() alters the account that had it, in the same save, and done() writes that change's
+    entry and returns it as settled() takes it. Everything is read and checked again first: the web, or another run of this
+    script, may have changed the file while the name was typed."""
+    with users.lock:
+        users._load()
+        may_be_first(name)
+        if first_administrator.name_of(users.data) != old:
+            sys.exit("The first administrator was changed meanwhile. Nothing changed here: run it again.")
+        if change:
+            change()
+        users.data[first_administrator.KEY] = name
+        users.save()
+    if old:
+        audit("first_admin_moved", old, "the mark was given to another administrator (manage_users.py)")
+    audit("first_admin_set", name, "chosen on the server (manage_users.py)")
+    settled((name, lambda _u: first_administrator.name_of(users.data) == name, lambda words: audit("first_admin_set", name, words)),
+            *([done()] if done else []))
+    print(f"{name} is now the first administrator.")
+
+
+def show_first(quiet):
+    users._load()
+    first = first_administrator.name_of(users.data)
+    if quiet:                                           # deploy/update.sh: its output is kept, so no sign-in names
+        print(first_administrator.nobody(users.data) or first_administrator.stuck(users.data) or "The first administrator is marked.")
+        return
+    if first:
+        print(f"First administrator: {first} ({users.data['users'][first].get('status')}). Only this script can remove or "
+              "change this account.")
+        return
+    print("No first administrator is marked, so nobody is protected. The active administrators:")
+    day = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t)) if isinstance(t, (int, float)) else "unknown"  # noqa: E731
+    for n in first_administrator.admins(users.data):
+        u = users.data["users"][n]
+        print(f"  {n:20s} created {day(u.get('created'))}  approved by {u.get('approved_by') or 'nobody'}")
+    print("You decide which one: manage/manage_users.py first NAME")
+
+
+def free_first(name):
+    """The marked account is disabled or waiting (an older version did that): active again, nothing else changes."""
+    status = users.get(name).get("status")
+    if not users.get(name).get("totp"):
+        sys.exit(f"{name} has no authenticator app. Run mfa {name} first, then this again. Nothing changed.")
+    confirm(name, f"{name} is the first administrator, and the account is {status}. It becomes active again.")
+    with users.lock:
+        users._load()
+        if not first_administrator.stuck(users.data) or first_administrator.name_of(users.data) != name:
+            sys.exit("The account was changed meanwhile. Nothing changed here: run it again.")
+        u = users.data["users"][name]
+        u["status"] = "active"
+        u.pop("status_before", None)
+        users.save()
+    audit("user_restore", name, f"{status} -> active on the server (manage_users.py)")
+    settled((name, lambda u: u.get("status") == "active", lambda words: audit("user_restore", name, words)))
+    print(f"{name} is active again and can sign in.")
+
+
+def choose_first(name):
+    need(name)
+    old = first_administrator.name_of(users.data)
+    if name == old and first_administrator.stuck(users.data):
+        free_first(name); return
+    may_be_first(name)
+    if name == old:
+        print(f"{name} is the first administrator already."); return
+    confirm(name, f"{name} becomes the first administrator" + (f" instead of {old}, who loses the protection." if old else ".")
+            + " Nobody can remove this account on the platform, only this script can.")
+    set_first(name, old)
+
+
+def keep_last(name):
+    if first_administrator.admins(users.data) == [name]:
+        sys.exit("This is the last administrator: give another account the admin role first. Nothing changed.")
+
+
+def successor(a, name, what):
+    """Before `name` stops being an administrator here: "" when it is an ordinary account; the new first administrator
+    (--first NEW, confirmed) when it is the first one. The last administrator is always kept."""
+    new = a[a.index("--first") + 1] if "--first" in a[:-1] else ""
+    if name != first_administrator.name_of(users.data):
+        if "--first" in a:
+            sys.exit(f"--first is only for the first administrator, and {name} is not. Nothing changed.")
+        keep_last(name)
+        return ""
+    if not new or new == name:
+        sys.exit(f"{name} is the first administrator. Move the mark first (first NEW), or in one step: add --first NEW, "
+                 "an active administrator. Nothing changed.")
+    need(new)
+    may_be_first(new)
+    confirm(name, f"{name} is the first administrator. {new} becomes the first administrator, then {name} {what}.")
+    return new
+
+
 def main(a):
-    if not a or a[0] in ("-h", "--help"):
+    if not a or a[0] in ("-h", "--help", "help"):
         print(HELP); return
     cmd = a[0]
+    users._load()
+    if users.unread:
+        sys.exit(f"The accounts file cannot be read ({users.unread}). Nothing changed: see Accounts file in docs/TROUBLESHOOTING.md.")
     if cmd == "list":
+        first = first_administrator.name_of(users.data)
         for n, u in sorted(users.all().items()):
-            print(f"  {n:20s} {u.get('role', LOWEST_ROLE):10s} MFA {'on ' if u.get('totp') else 'OFF'}  recovery codes left: {len(u.get('recovery', []))}")
+            print(f"  {n:20s} {u.get('role', LOWEST_ROLE):10s} MFA {'on ' if u.get('totp') else 'OFF'}  recovery codes left: {len(u.get('recovery', []))}" + ("  first administrator" if n == first else ""))
         return
+    if cmd not in ("add", "passwd", "mfa", "passkeys", "first", "role", "remove"):
+        print(HELP); return
     name = a[1] if len(a) > 1 else ""
+    if cmd == "first" and name in ("", "--quiet"):          # only reads, like list: anyone who can read the accounts
+        show_first(quiet=bool(name)); return
+    own_user()
     if cmd == "add":
         need(name, exists=False)
         reuse = reserved(name)
@@ -148,9 +312,17 @@ def main(a):
         try:
             # read users.json again (reserved() loads it): the web may have changed it while the password was typed,
             # and saving the earlier copy would undo that; a name no longer listed is not removed again
-            released = reuse and reserved(name)
-            if released:
-                users.data["deleted_names"].remove(name.lower()); users.save()
+            with users.lock:
+                users._load()
+                released = reuse and reserved(name)
+                if released:
+                    users.data["deleted_names"].remove(name.lower())
+                # a mark left from an account of that name that is gone is not the new account's: first NAME gives one
+                stale = users.data.get(first_administrator.KEY) == name
+                if stale:
+                    users.data.pop(first_administrator.KEY)
+                if released or stale:
+                    users.save()
             users.set_password(name, pw, role)
             print(f"Account {name} ({role}) created.")
             setup_mfa(name)
@@ -158,20 +330,39 @@ def main(a):
             # no authenticator confirmed (or a stop before it): the account goes again, never left with a password and
             # no second factor (external review, 2026-11-12); a name released here is reserved again (Ponytail B09-1,
             # 2026-12-15). One fresh read of users.json, both changes, one save: nothing the web wrote is undone.
-            if released:
-                reserve(name)                               # reads users.json afresh
-            else:
-                users._load()
-            users.data["users"].pop(name, None); users.save()
+            with users.lock:
+                if released:
+                    reserve(name)                           # reads users.json afresh
+                else:
+                    users._load()
+                users.data["users"].pop(name, None); users.save()
             sys.exit(("Authenticator not confirmed" if isinstance(stop, SystemExit) else f"Stopped ({type(stop).__name__})")
                      + f": account {name} was not kept. Run add again.")
         audit("registered", name, f"created on the server (manage_users.py), role {role}")
+        if role == "admin" and not first_administrator.name_of(users.data):
+            print(f"No first administrator is marked yet. To protect this account: first {name}")
     elif cmd == "passwd":
-        need(name); users.set_password(name, ask_password(name)); print("Password changed; the account's sessions have ended.")
+        need(name); users.set_password(name, ask_password(name))
+        now = users.data["users"][name]["hash"]
         audit("password_reset", name, "password set on the server (manage_users.py)")
+        settled((name, lambda u: u.get("hash") == now, lambda words: audit("password_reset", name, words)))
+        print("Password changed; the account's sessions have ended.")
     elif cmd == "mfa":
-        need(name); setup_mfa(name); print("Authenticator set up; the account's sessions have ended.")
-        audit("user_reset_mfa", name, "authenticator set up again on the server (manage_users.py)")
+        need(name); setup_mfa(name, lambda words: audit("user_reset_mfa", name, words))
+        print("Authenticator set up; the account's sessions have ended.")
+    elif cmd == "passkeys":
+        need(name)
+        import passkeys
+        try:
+            n = passkeys.Store(os.path.join(os.path.dirname(PATH), "passkeys.json")).reset(name)
+        except passkeys.Unreadable as e:
+            sys.exit(str(e))
+        with users.lock:
+            users._load(); users.data["users"][name]["changed"] = int(time.time()); users.save()
+        print(f"{n} passkey(s) removed; the account's sessions have ended.")
+        audit("passkeys_reset", name, f"{n} passkey(s) removed on the server (manage_users.py)")
+    elif cmd == "first":
+        choose_first(name)
     elif cmd == "role":
         need(name)
         import json as _json
@@ -179,20 +370,47 @@ def main(a):
         known = set(_json.load(open(rp))) if os.path.exists(rp) else {"external", "analyst", "researcher", "management", "admin"}
         if len(a) < 3 or a[2] not in known:
             sys.exit("role NAME " + "|".join(sorted(known)))
-        users._load(); old = users.data["users"][name].get("role", LOWEST_ROLE)
-        users.data["users"][name]["role"] = a[2]; users.save(); print(f"{name} is now {a[2]}.")
-        audit("user_role", name, f"{old} -> {a[2]}")
+        new = successor(a, name, f"gets the role {a[2]}") if a[2] != "admin" else ""
+        old = users.get(name).get("role", LOWEST_ROLE)
+
+        def role_done():
+            audit("user_role", name, f"{old} -> {a[2]}")
+            return name, lambda u: u.get("role") == a[2], lambda words: audit("user_role", name, f"{old} -> {a[2]} {words}")
+        if new:
+            set_first(new, name, lambda: users.data["users"][name].update(role=a[2]), role_done)
+        else:
+            with users.lock:
+                users._load()
+                if a[2] != "admin":
+                    keep_last(name)
+                users.data["users"][name]["role"] = a[2]; users.save()
+            settled(role_done())
+        print(f"{name} is now {a[2]}.")
     elif cmd == "remove":
-        need(name); users._load()
-        note, purged = keep_email(name, users.data["users"].get(name) or {})
-        users.data["users"].pop(name, None); reserve(name); users.save()
+        need(name)
+        new = successor(a, name, "is deleted")
+        mail = []                                  # keep_email's answer: (words, dropped count)
+
+        def delete():
+            reserve(name)                          # reads users.json afresh, so before the changes
+            mail.extend(keep_email(name, users.data["users"].get(name) or {}))
+            users.data["users"].pop(name, None)
+
+        def delete_done():
+            note, purged = mail
+            audit("user_delete", name, "removed on the server (manage_users.py)" + note)
+            if purged:
+                audit("deleted_emails_purged", "", signup_conflicts.purge_words(purged))
+            return name, lambda u: not u, lambda words: audit("user_delete", name, words)
+        if new:
+            set_first(new, name, delete, delete_done)
+        else:
+            with users.lock:
+                users._load(); keep_last(name)
+                delete(); users.save()
+            settled(delete_done())
         print(f"Account {name} removed; its sessions have ended. The name stays reserved"
-              + ("; its e-mail address is kept as a keyed hash, so a sign-up with it makes no account." if "keyed hash" in note else "."))
-        audit("user_delete", name, "removed on the server (manage_users.py)" + note)
-        if purged:
-            audit("deleted_emails_purged", "", signup_conflicts.purge_words(purged))
-    else:
-        print(HELP)
+              + ("; its e-mail address is kept as a keyed hash, so a sign-up with it makes no account." if "keyed hash" in mail[0] else "."))
 
 
 if __name__ == "__main__":

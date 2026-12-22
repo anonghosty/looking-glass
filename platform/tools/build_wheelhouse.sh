@@ -17,10 +17,10 @@ VERSION="${1:-}"; OUT="${2:-.}"
 [[ $VERSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 PF="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$PF/deploy/pycache.sh" ]; then . "$PF/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$PF/deploy/pycache.sh" ]]; then . "$PF/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 TOP="$(dirname "$PF")"
-if [ -f "$TOP/install.sh" ] && [ -d "$TOP/database" ]; then DB="$TOP/database"; DOCS="$TOP/docs"
+if [[ -f "$TOP/install.sh" ]] && [[ -d "$TOP/database" ]]; then DB="$TOP/database"; DOCS="$TOP/docs"
 else DB="${LG_PIPELINE_DIR:-$TOP/shadowserver}"; DOCS="$PF/tools/release_root/docs"; fi
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -30,7 +30,7 @@ B="$T/bundle"; mkdir -p "$B/locks"
 problems=0
 for part in platform:"$PF" database:"$DB" docs:"$DOCS"; do
   name="${part%%:*}"; dir="${part#*:}"; lock="$dir/requirements.lock"
-  [ -f "$lock" ] || { echo "$name: no $lock"; problems=1; continue; }
+  [[ -f "$lock" ]] || { echo "$name: no $lock"; problems=1; continue; }
   cp "$lock" "$B/locks/$name.lock"
   d="$B/$name"; mkdir -p "$d"
   for py in 3.12 3.13 3.14; do for m in x86_64 aarch64; do
@@ -52,7 +52,7 @@ EOF
       for req in $missing; do
         "${PIP[@]}" download -q --timeout 30 --retries 2 --no-cache-dir --no-deps "$req" -d "$T/one" "${tags[@]}" > /dev/null 2>&1 || none="$none $req"
       done
-      echo "$name: NO WHEEL for Python $py on $m:${none:- (see below)}"; [ -n "$none" ] || tail -3 "$T/log" | sed 's/^/    /'
+      echo "$name: NO WHEEL for Python $py on $m:${none:- (see below)}"; [[ -n "$none" ]] || tail -3 "$T/log" | sed 's/^/    /'
       problems=1; continue
     fi
     # every dependency is in the bundle for this computer (offline, as an installation without internet would)
@@ -90,9 +90,9 @@ print(f"checked against the locks: {len(sums)} files" + (f", {len(bad)} problem(
 sys.exit(1 if bad else 0)
 EOF
 for part in platform database docs; do
-  [ -d "$B/$part" ] && echo "$part: $(find "$B/$part" -type f | wc -l) files, $(du -sh "$B/$part" | cut -f1)"
+  [[ -d "$B/$part" ]] && echo "$part: $(find "$B/$part" -type f | wc -l) files, $(du -sh "$B/$part" | cut -f1)"
 done
-[ "$problems" = 0 ] || { echo "The bundle is NOT complete (above): nothing was written."; exit 1; }
+[[ "$problems" = 0 ]] || { echo "The bundle is NOT complete (above): nothing was written."; exit 1; }
 tgz="$OUT/looking-glass-libraries-$VERSION.tar.gz"
 tar -C "$B" --owner=0 --group=0 --numeric-owner --sort=name -czf "$tgz" .
 ( cd "$OUT" && sha256sum "$(basename "$tgz")" > "$(basename "$tgz").sha256" )

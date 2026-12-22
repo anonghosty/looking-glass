@@ -11,6 +11,9 @@ A confirmation covers 10 minutes of high-value actions, except the most dangerou
 to accounts, roles and sign-up links, and turning on or changing a connector target. The list is RULES below, one
 place, checked before every request on the server: no page can forget it. Every confirmation, failure and refusal is
 in the audit log; wrong codes count towards the sign-in lock like a wrong sign-in.
+A sign-in lock stops the check too, with one exception: lifting a sign-in lock (UNLOCK) is confirmed at its own two
+routes (UNLOCK_CONFIRM), which an ADDRESS lock does not stop, or it would keep an administrator there from lifting it. The
+account's own lock and its code lock stop them as anywhere, and a success is good for that one asked request only.
 
 Also here: the passkey pages and their API (/account, /api/passkeys), the administrators' passkey reset, and the
 sign-in rule on public installations that a person registers MIN_PUBLIC passkeys before anything else.
@@ -24,6 +27,8 @@ import time
 
 from flask import g, jsonify, redirect, render_template, request
 
+import first_administrator
+import lockouts
 import passkeys
 import reqjson
 import signin_check
@@ -78,6 +83,10 @@ RULES = [
     # Settings -> Update (platform_update.py): installing a release; looking for one changes nothing and needs no check
     ({"POST"}, r"/api/admin/update", lambda: _json().get("kind") == "update", "update", True),
 ]
+# lifting a sign-in lock: its own check, for administrators signed in at an address that is itself locked (the user,
+# 2026-12-21). Chosen by the route that is called: nothing in a request's body widens it.
+UNLOCK = ("POST", "/api/admin/lockouts/unlock")
+UNLOCK_CONFIRM = "/api/admin/lockouts/confirm"       # + /code or /passkey
 WORDS = {"export": "download a complete or unmasked list", "reveal": "show leaked accounts unmasked",
          "trace": "trace a leak", "accounts": "change accounts, roles or sign-up links",
          "settings": "change the constituency or the configuration", "purge": "run the quarterly purge",
@@ -261,11 +270,11 @@ def install(app, ctx):
                 gr = grants.pop(hashlib.sha256(tok.encode()).hexdigest(), None) if tok else None
             body = request_print()
             if gr and gr["key"] == skey() and gr["kind"] == kind and gr["method"] == request.method and gr["path"] == p \
-                    and gr.get("body") == body and time.time() - gr["at"] < GRANT_SECONDS:
+                    and gr.get("body") == body and time.monotonic() - gr["at"] < GRANT_SECONDS:
                 audit.add("stepup_used", user=u["user"], target=p, detail=f"{kind}: confirmed for this action")
                 return None
             with glock:
-                now = time.time()
+                now = time.monotonic()                 # never set back, as the server's clock can be
                 for k in [k for k, v in asked.items() if now - v["at"] > ASK_SECONDS]:
                     asked.pop(k, None)
                 if len(asked) >= ASK_MAX:
@@ -278,25 +287,31 @@ def install(app, ctx):
             return None
         h, also = how()
         audit.add("stepup_asked", user=u["user"], target=p, detail=f"{kind}: {h}" + (" (every time)" if every else ""))
+        own = {"confirm": UNLOCK_CONFIRM} if (request.method, p) == UNLOCK else {}
         return jsonify(error=f"Confirm it is you to {WORDS[kind]}.", stepup=h, also_passkey=also, every_time=every,
-                       kind=kind, action=WORDS[kind]), 403
+                       kind=kind, action=WORDS[kind], **own), 403
 
-    def finish(kind_path):
+    def grant_for(goal):
+        """The one-time grant for the request with this (method, path) this session was asked about, None when none was."""
+        method, path = goal
+        with glock:
+            now = time.monotonic()
+            a = asked.pop((skey(), method, path), None)      # only every-time requests are kept as asked
+            if not (a and now - a["at"] <= ASK_SECONDS and a.get("kind")):   # a grant only for the request asked about
+                return None
+            tok = secrets.token_urlsafe(24)
+            for k in [k for k, v in grants.items() if now - v["at"] > GRANT_SECONDS]:
+                grants.pop(k, None)
+            grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": a["kind"], "method": method,
+                                                                "path": path, "body": a["body"], "at": now}
+            return tok
+
+    def finish(goal):
         """After a passed check: the window (10 minutes), and for an every-time action a grant for that one request."""
-        method, path = kind_path
         mark(stepup_at=time.time())
-        out = {"ok": True, "window": WINDOW}
-        if method and path:
-            with glock:
-                now = time.time()
-                a = asked.pop((skey(), method, path), None)      # only every-time requests are kept as asked
-                if a and now - a["at"] <= ASK_SECONDS and a.get("kind"):   # a grant only for the request asked about
-                    tok = secrets.token_urlsafe(24)
-                    for k in [k for k, v in grants.items() if now - v["at"] > GRANT_SECONDS]:
-                        grants.pop(k, None)
-                    grants[hashlib.sha256(tok.encode()).hexdigest()] = {"key": skey(), "kind": a["kind"], "method": method,
-                                                                        "path": path, "body": a["body"], "at": now}
-                    out["grant"] = tok
+        out, tok = {"ok": True, "window": WINDOW}, grant_for(goal)
+        if tok:
+            out["grant"] = tok
         return out
 
     def target():
@@ -311,16 +326,10 @@ def install(app, ctx):
         h, also = how()
         return jsonify(how=h, also_passkey=also, window_left=window_left(), passkeys=store.count(me()))
 
-    @app.route("/api/stepup/code", methods=["POST"])
-    def api_stepup_code():
-        name = me()
-        if not name or not csrf_ok():
-            return jsonify(error="Refused (sign in again)."), 403
+    def check_code(name, ip):
+        """None when this request's authenticator code is right (and now used up), else the refusal, a wrong one counted."""
         if public():
             return jsonify(error="This site asks for your passkey."), 400
-        ip, _ = client()
-        if throttle.locked(ip, name) or throttle.code_locked(name):     # this address, or this account from any address
-            return jsonify(error="Too many wrong codes. Wait a few minutes."), 429
         code = re.sub(r"\s+", "", str(_json().get("code") or ""))[:12]
         if not code:                                   # nothing typed: not an attempt, nothing counted
             return jsonify(error="Type the code from your authenticator app."), 400
@@ -337,6 +346,29 @@ def install(app, ctx):
             audit.add("stepup_failed", user=name, detail="wrong or reused authenticator code")
             return jsonify(error="Wrong or already used code."), 401
         throttle.ok(ip, name)                          # (the account-wide code count is not cleared: it slides)
+        return None
+
+    def locked_answer(ip, name, own, codes=0):
+        """The 429 of a locked check, with the minutes left of the locks that run: own (words) when it is this account's
+        lock, else that the address is locked and who can lift that. codes: the minutes of the account's own code lock."""
+        m = max(1, codes, throttle.wait_minutes(ip, name) if throttle.locked(ip, name) else 0)
+        wait = f"Try again in {m} minute{'s' if m != 1 else ''}"
+        if throttle.address_locked(ip):
+            return jsonify(error=f"Sign-ins from this address are locked after too many failed ones. {wait}. An administrator "
+                           "can lift the lock on Admin > Locked sign-ins."), 429
+        return jsonify(error=f"{own} {wait}."), 429
+
+    @app.route("/api/stepup/code", methods=["POST"])
+    def api_stepup_code():
+        name = me()
+        if not name or not csrf_ok():
+            return jsonify(error="Refused (sign in again)."), 403
+        ip, _ = client()
+        if throttle.locked(ip, name) or throttle.code_locked(name):     # this address, or this account from any address
+            return locked_answer(ip, name, "Too many wrong codes.", codes=throttle.code_wait_minutes(name))
+        refused = check_code(name, ip)
+        if refused:
+            return refused
         t = target()
         audit.add("stepup_ok", user=name, target=t[1], detail="authenticator code")
         return jsonify(finish(t))
@@ -353,14 +385,8 @@ def install(app, ctx):
             return jsonify(error="No passkey is registered for this account."), 400
         return jsonify(passkeys.authentication_options(store, challenges, "stepup:" + skey(), name, rp))
 
-    @app.route("/api/stepup/passkey", methods=["POST"])
-    def api_stepup_passkey():
-        name = me()
-        if not name or not csrf_ok():
-            return jsonify(error="Refused (sign in again)."), 403
-        ip, _ = client()
-        if throttle.locked(ip, name):
-            return jsonify(error="Too many failed checks. Wait a few minutes."), 429
+    def check_passkey(name, ip):
+        """None when this request's passkey answer is right (its challenge now used up), else the refusal, a wrong one counted."""
         rp, origin = passkeys.rp_of(request.host, request.is_secure)
         if not rp:
             return jsonify(error=origin), 400
@@ -374,9 +400,59 @@ def install(app, ctx):
             audit.add("stepup_failed", user=name, detail=f"passkey: {(getattr(e, 'detail', '') or str(e))[:120]}")
             return jsonify(error=words(e)), 401
         throttle.ok(ip, name)
+        return None
+
+    @app.route("/api/stepup/passkey", methods=["POST"])
+    def api_stepup_passkey():
+        name = me()
+        if not name or not csrf_ok():
+            return jsonify(error="Refused (sign in again)."), 403
+        ip, _ = client()
+        if throttle.locked(ip, name):
+            return locked_answer(ip, name, "Too many failed checks.")
+        refused = check_passkey(name, ip)
+        if refused:
+            return refused
         t = target()
         audit.add("stepup_ok", user=name, target=t[1], detail="passkey")
         return jsonify(finish(t))
+
+    # ---------------- lifting a sign-in lock: the same two checks, not stopped by the lock of the ADDRESS (UNLOCK above)
+    def confirm_unlock(check, detail):
+        """The grant for the one unlock request this session was asked about; no 10-minute window. A session exists only
+        after both sign-in steps, and 'users' is an administrators' permission only (auth.EXCLUSIVE_PERMS)."""
+        name = me()
+        if not (name and has_perm and has_perm("users")):
+            return jsonify(error="Lifting a lock needs the 'users' permission."), 403
+        if not csrf_ok():
+            return jsonify(error="Refused (sign in again)."), 403
+        ip, _ = client()
+        if not ctx["fresh"]():                         # the unlock would refuse it: said before a code is used up
+            return jsonify(error=lockouts.old_session(throttle, ip), reauth=True), 403
+        if throttle.account_locked(ip, name) or throttle.code_locked(name):
+            m = throttle.own_wait_minutes(ip, name)
+            return jsonify(error=f"Too many wrong codes for your account. Try again in {m} minute{'s' if m != 1 else ''}, "
+                           "or ask another administrator."), 429
+        choose = jsonify(error="Choose the lock to lift first."), 409
+        with glock:
+            a = asked.get((skey(), *UNLOCK))
+        if not a or time.monotonic() - a["at"] > ASK_SECONDS:      # none chosen, or too long ago: nothing checked or counted
+            return choose
+        refused = check(name, ip)
+        if refused:
+            return refused
+        audit.add("stepup_ok", user=name, target=UNLOCK[1],
+                  detail=detail + (", from a locked address" if throttle.address_locked(ip) else ""))
+        grant = grant_for(UNLOCK)
+        return jsonify(ok=True, grant=grant) if grant else choose      # none: another confirmation took it meanwhile
+
+    @app.route(UNLOCK_CONFIRM + "/code", methods=["POST"])
+    def api_admin_lockouts_confirm_code():
+        return confirm_unlock(check_code, "authenticator code")
+
+    @app.route(UNLOCK_CONFIRM + "/passkey", methods=["POST"])
+    def api_admin_lockouts_confirm_passkey():
+        return confirm_unlock(check_passkey, "passkey")
 
     # ---------------- the person's own passkeys
     @app.route("/account")
@@ -435,7 +511,11 @@ def install(app, ctx):
         name = me()
         if not name or not csrf_ok():
             return jsonify(error="Refused (sign in again)."), 403
-        if not store.rename(name, pid[:16], _json().get("name")):
+        try:
+            found = store.rename(name, pid[:16], _json().get("name"))
+        except passkeys.Unreadable as e:
+            return jsonify(error=words(e)), 400
+        if not found:
             return jsonify(error="No such passkey."), 404
         return jsonify(ok=True, passkeys=store.public_list(name))
 
@@ -445,7 +525,10 @@ def install(app, ctx):
         if not name or not csrf_ok():
             return jsonify(error="Refused (sign in again)."), 403
         gone = next((c.get("name") or "Passkey" for c in store.of(name) if c["id"][:16] == pid[:16]), "Passkey")
-        ok, why = store.remove(name, pid[:16], keep_at_least=passkeys.MIN_PUBLIC if public() else 0)
+        try:
+            ok, why = store.remove(name, pid[:16], keep_at_least=passkeys.MIN_PUBLIC if public() else 0)
+        except passkeys.Unreadable as e:
+            ok, why = False, words(e)
         if not ok:
             return jsonify(error=why), 400
         audit.add("passkey_removed", user=name, detail=f"{store.count(name)} passkey(s) left")
@@ -460,11 +543,19 @@ def install(app, ctx):
             return jsonify(error="Refused."), 403
         if not ctx["fresh"]():
             return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
-        if name == who:
-            return jsonify(error="Another administrator resets your passkeys."), 400
         if not users.get(name):
             return jsonify(error="No such account."), 404
-        n = store.reset(name)
+        if name == who:
+            first = name == first_administrator.name_of(users.data)      # no other administrator can: the server command
+            return jsonify(error=first_administrator.refused_text("passkeys") if first
+                           else "Another administrator resets your passkeys."), 400
+        refused = first_administrator.refusal(users, audit, g.user, name, "passkeys")
+        if refused:
+            return refused
+        try:
+            n = store.reset(name)
+        except passkeys.Unreadable as e:                # nothing removed, so no session ended and no "0 removed" entry
+            return jsonify(error=words(e)), 400
         sessions.end_user(name)
         audit.add("passkeys_reset", user=who, target=name, detail=f"{n} passkey(s) removed; the person registers new ones at their next sign-in")
         return jsonify(ok=True, removed=n)

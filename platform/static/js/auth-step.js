@@ -137,7 +137,7 @@
         const type = r.headers.get("Content-Type") || "";
         // only a page on the list (D1); anything else that answered is not read and not shown
         if (!C.signedOut(at) || !type.includes("text/html")) {
-          try { if (r.body) r.body.cancel(); } catch { /* */ }
+          if (r.body) r.body.cancel().catch(() => {});   // nothing to do when it cannot be cancelled
           pw = ""; unusable(card, form); return;
         }
         const doc = new DOMParser().parseFromString(await r.text(), "text/html");

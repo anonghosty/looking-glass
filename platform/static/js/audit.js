@@ -24,7 +24,7 @@
     return d;
   }
   const HINTS = {
-    auth: "Sign-ins and sign-outs, failed sign-ins and lockouts, authenticator set-ups, recovery codes and password resets.",
+    auth: "Accepted passwords, sign-ins and sign-outs, failed sign-ins and lockouts, authenticator set-ups, recovery codes and password resets.",
     accounts: "Registrations, approvals, role changes, revocations, restores, deletions, authenticator resets and changes to what a role may do.",
     sessions: "Sessions ended by an administrator, and session misuse (a session used from another address or browser).",
     config: "Settings (country, constituency), network names and types, definitions, the organisation, and Peace of mind.",
@@ -167,7 +167,7 @@
         if (c.view) {
           r.type = "button"; r.title = `Open the evidence: ${TAB_NAMES[c.view.tab] || c.view.tab}`;
           r.append(el("span", "au-check-go", "View →"));
-          r.addEventListener("click", () => { $("logAlerts").checked = !!c.view.alerts; show(c.view.tab); window.scrollTo({ top: 0, behavior: "smooth" }); });
+          r.addEventListener("click", () => { $("logAlerts").checked = !!c.view.alerts; $("logOdd").setAttribute("aria-pressed", "false"); show(c.view.tab); window.scrollTo({ top: 0, behavior: "smooth" }); });
         }
         g.append(r);
       }
@@ -208,31 +208,63 @@
   // ---------------- one tab of the log
   // only the newest load writes rows and moves logOffset; "Show more" waits while the log loads (review 2026-11-13)
   let logTab = "auth", logOffset = 0, logSeq = 0;
+  // "Suspicious" (signin_watch.py): on the Authentication tab only, where every such entry is
+  const ODD_TITLE = $("logOdd").title;
+  const oddOnly = () => logTab === "auth" && $("logOdd").getAttribute("aria-pressed") === "true";
+  // an entry's reasons, in words, under its event (the note Admin puts under a status: seen on a phone without scrolling)
+  function oddBox(s) {
+    const box = el("div", "adm-flag" + (s.level === "first" ? " warn" : ""));
+    box.append(el("b", null, s.level === "first" ? "Suspicious: look at this first" : "Suspicious: worth a look"));
+    for (const w of s.reasons || []) box.append(el("div", null, w));
+    return box;
+  }
+  // an empty list says whether the period has none, or the search or a filter hides them
+  function noneText(d) {
+    if (oddOnly() && d.suspicious != null) {
+      if (d.suspicious === 1) return "The 1 suspicious sign-in in the period does not match the search.";
+      if (d.suspicious) return `None of the ${fmt(d.suspicious)} suspicious sign-ins in the period matches the search.`;
+      return `No suspicious sign-ins in the period. An unfinished one is listed after ${fmt(d.wait_minutes)} minutes.`
+        + (d.not_judged_before ? " Unfinished sign-ins are known only from this release on; earlier entries are not judged." : "");
+    }
+    return (d.counts || {})[logTab] ? "No event of this kind in the period matches the search or filter." : "No events of this kind in the period.";
+  }
+  function logLine(cls, text) {
+    const tr = el("tr"), td = el("td", cls, text); td.colSpan = 8; tr.append(td);
+    $("logTable").querySelector("tbody").replaceChildren(tr);
+  }
   async function loadLog(reset) {
     const seq = ++logSeq;
     if (reset) logOffset = 0;
     const q = encodeURIComponent($("logSearch").value.trim());
     const more = $("logMore"); more.disabled = true;
     // a new search or filter: the old rows give way to the searching line at once (2026-11-15: they stayed on screen)
-    if (reset) {
-      const tr = el("tr"), td = el("td", "lg-loading", "Searching the log…"); td.colSpan = 8; tr.append(td);
-      $("logTable").querySelector("tbody").replaceChildren(tr);
-    }
+    if (reset) logLine("lg-loading", "Searching the log…");
     let d;
     try {
-      d = await getJSON(`/api/audit/events?tab=${logTab}&${per()}&q=${q}&limit=200&offset=${logOffset}&alerts=${$("logAlerts").checked ? 1 : 0}&selftests=${$("logTests").checked ? 1 : 0}`);
+      d = await getJSON(`/api/audit/events?tab=${logTab}&${per()}&q=${q}&limit=200&offset=${logOffset}&alerts=${$("logAlerts").checked ? 1 : 0}&selftests=${$("logTests").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}`);
+    } catch (e) {
+      if (seq !== logSeq) return;                          // a newer load is running: it says how it went
+      if (reset) { logLine("muted", "Could not load."); $("logOdd").textContent = "Suspicious"; $("logCount").textContent = ""; more.hidden = true; }
+      throw e;
     } finally { if (seq === logSeq) more.disabled = false; }
     if (seq !== logSeq) return;
+    $("banner").hidden = true;                             // an earlier failure is over
     for (const [key, n] of Object.entries(d.counts || {})) { const s = document.querySelector(`[data-n="${key}"]`); if (s) s.textContent = fmt(n); }
     document.querySelectorAll("[data-n]").forEach((s) => { if (!(s.dataset.n in (d.counts || {}))) s.textContent = "0"; });
+    // null: the server could not work them out. Said in words, never as (0)
+    $("logOdd").textContent = d.suspicious == null ? "Suspicious" : `Suspicious (${fmt(d.suspicious)})`;
+    $("logOdd").title = `${ODD_TITLE}. An unfinished sign-in is listed after ${fmt(d.wait_minutes)} minutes`;
+    if (d.suspicious == null && logTab === "auth") banner("Suspicious could not be worked out. The list shows the entries without it.", true);
     const tb = $("logTable").querySelector("tbody"); if (reset) tb.replaceChildren();
-    if (reset && !d.rows.length) { const tr = el("tr"); const td = el("td", "muted", "No events of this kind in the period."); td.colSpan = 8; tr.append(td); tb.append(tr); }
+    if (reset && !d.rows.length) logLine("muted", noneText(d));
     for (const r of d.rows) {
       const tr = el("tr", (r.alert ? "adm-alert" : "") + (r.selftest ? " adm-selftest" : "") + (r.privileged ? " au-priv" : ""));
       if (r.selftest) tr.title = "Made by the built-in security self-test or a check on this computer";
       const br = el("td", null, shortUA(r.ua)); br.title = r.ua || "";
-      tr.append(el("td", "mono", fmtT(r.t)), el("td", null, r.label), el("td", null, r.user_label || r.user || "–"),
+      const what = el("td"); what.append(el("span", null, r.label));      // " · self-test" stands beside the name (app.css)
+      tr.append(el("td", "mono", fmtT(r.t)), what, el("td", null, r.user_label || r.user || "–"),
         el("td", null, r.target_label || r.target || "–"), el("td", "mono", r.ip || "–"), el("td", null, r.location || "–"), br, el("td", "adm-detail", r.detail || ""));
+      if (r.suspicious) tr.children[1].append(oddBox(r.suspicious));
       tb.append(tr);
     }
     logOffset += d.rows.length;
@@ -240,8 +272,14 @@
     $("logMore").hidden = logOffset >= d.total;
   }
   let lst; $("logSearch").addEventListener("input", () => { clearTimeout(lst); lst = setTimeout(() => loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true)), 300); });
-  $("logAlerts").addEventListener("change", () => loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true)));
+  // "Alerts only" and "Suspicious" release each other: an accepted password is no alert, so both together would hide it
+  $("logAlerts").addEventListener("change", () => { if ($("logAlerts").checked) $("logOdd").setAttribute("aria-pressed", "false"); loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true)); });
   $("logTests").addEventListener("change", () => loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true)));
+  $("logOdd").addEventListener("click", () => {
+    const b = $("logOdd"); b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+    if (oddOnly()) $("logAlerts").checked = false;
+    loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true));
+  });
   $("logMore").addEventListener("click", () => loadLog(false).catch((e) => banner(window.LGLoader.errorText(e), true)));
 
   // ---------------- access review
@@ -405,7 +443,7 @@
   $("evCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=all&selftests=1&${per()}`, "the events"));
   // this tab's events as the tab shows them: its self-test and "alerts only" ticks and its search (review 2026-11-30)
   $("logCsv").addEventListener("click", () => download(`/api/audit/export.csv?tab=${logTab}&selftests=${$("logTests").checked ? 1 : 0}`
-    + `&alerts=${$("logAlerts").checked ? 1 : 0}&q=${encodeURIComponent($("logSearch").value.trim())}&${per()}`, "this tab's events"));
+    + `&alerts=${$("logAlerts").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}&q=${encodeURIComponent($("logSearch").value.trim())}&${per()}`, "this tab's events"));
   const evPeriod = () => { $("evPeriod").textContent = `For ${$("auFrom").value} to ${$("auTo").value} (UTC, both days included), as chosen above.`; };
 
   // ---------------- tabs
@@ -426,7 +464,7 @@
     for (const p of document.querySelectorAll(".au-pane")) p.hidden = p.id !== `pane-${pane}`;
     if (LOG_TABS.has(tab)) {
       logTab = tab; $("logTitle").textContent = TAB_NAMES[tab]; $("logHint").textContent = HINTS[tab];
-      $("logTestsBox").hidden = tab === "system";
+      $("logTestsBox").hidden = tab === "system"; $("logOdd").hidden = tab !== "auth";
     }
     try { history.replaceState(null, "", tab === "overview" ? location.pathname : `#${tab}`); } catch { /* */ }
     const run = () => work(tab)().catch((e) => banner(`Could not load: ${window.LGLoader.errorText(e)}`, true));

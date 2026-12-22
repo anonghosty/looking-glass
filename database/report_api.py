@@ -267,7 +267,8 @@ def pull(base_dir: Path, attach_dir: Path, days: int, threads: int, stats, log, 
         done = set() if refetch else files.done()
         todo, bad, queued = [], 0, set()
         for it in items:
-            f, i = str((it or {}).get("file") or ""), str((it or {}).get("id") or "")
+            it = it if isinstance(it, dict) else {}         # an answer that is no report: counted below
+            f, i = str(it.get("file") or ""), str(it.get("id") or "")
             if not (FILE_RX.match(f) and ID_RX.match(i)):
                 bad += 1
                 continue
@@ -290,6 +291,8 @@ def pull(base_dir: Path, attach_dir: Path, days: int, threads: int, stats, log, 
                 return it, size, digest, ""
             except ApiError as exc:
                 return it, 0, "", str(exc)
+            except OSError as exc:                         # one that cannot be saved never stops the others (2026-12-21)
+                return it, 0, "", f"could not be saved ({type(exc).__name__})"
         new = 0
         with ThreadPoolExecutor(max_workers=max(1, min(threads, 8))) as ex:
             for it, size, digest, err in ex.map(one, todo):

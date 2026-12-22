@@ -41,7 +41,7 @@
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   // a count as the server sent it: a number, or the server's own words ("fewer than 5", "10 or more")
   const count = (v) => (typeof v === "number" ? fmt(v) : String(v == null ? "" : v));
-  const num = (v) => (typeof v === "number" ? v : parseInt(String(v), 10) || 0);
+  const num = (v) => (typeof v === "number" ? v : Number.parseInt(String(v), 10) || 0);
   // lgolink3d (svcwarm4's contract): X-LG-Poll: 1; a 202 {working} is asked again after retry_after seconds (onWorking
   // told what), never handed on as data; an older server (no 202) answers as before
   const get = async (u, onWorking) => {

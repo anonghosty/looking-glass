@@ -67,8 +67,9 @@ ok("the box of a search starts by taking its own ticks", bool(bx) and bx.index("
    if "ticksFor(job)" in bx and "fetch(`/api/combos/search/${encodeURIComponent(job)}`" in bx else False)
 
 print("10-13 combos-enrich.js: the search's state is read only from an answer that was accepted")
-ok("the state read checks r.ok and throws on a refusal",
-   bool(re.search(r"fetch\(`/api/combos/search/\$\{encodeURIComponent\(job\)\}`, \{ cache: \"no-store\" \}\)\.then\(async \(r\) => \{\s*const st = await r\.json\(\)\.catch\(\(\) => \(\{\}\)\);\s*if \(!r\.ok\) throw", ce)))
+# an accepted answer cut off on the way is thrown too, never read as {} (tests/check_failures_said.py runs it)
+ok("the state read checks r.ok and throws on a refusal, and on an accepted answer that cannot be read",
+   bool(re.search(r"fetch\(`/api/combos/search/\$\{encodeURIComponent\(job\)\}`, \{ cache: \"no-store\" \}\)\.then\(async \(r\) => \{\s*const st = await r\.json\(\)\.catch\(\(e\) => \{ if \(r\.ok\) throw e; return \{\}; \}\);[^\n]*\s*if \(!r\.ok\) throw", ce)))
 ok("no state is read straight from an unchecked answer", ".then((r) => r.json()).then((st)" not in ce)
 
 fd = page("findings.js")
@@ -213,7 +214,7 @@ const pv = { infections: [{ name: "inf-A", hosts: 2, reports: [], devices: [] }]
   out.j3_form = !!b3.querySelector(".ce-plain");
   console.log(JSON.stringify(out));
 })();
-""").replace("/*__SRC__*/", page("combos-enrich.js"))
+""").replace("/*__SRC__*/", page("across-tally.js") + page("combos-enrich.js"))      # combinations.html loads both, in this order
 o = run("combos-enrich.js", js)
 if o:
     ok("10-1 run: the first search's tick is made", o["tick_found"], o)

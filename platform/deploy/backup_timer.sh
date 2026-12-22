@@ -12,19 +12,19 @@
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d '"'"'"' \r')"; name="${name:-looking-glass}-backup"
 base="${name%-backup}"
 unit_dir=/etc/systemd/system
 user="$(stat -c %U "$project")"
 as_user=(); pyx="$LG_PYX"
-if [ "$(id -u)" = 0 ]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
+if [[ "$(id -u)" = 0 ]]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
 # before $name is used (it goes into sudo install, rm and systemctl): service_unit.py name-check, as the folder's
 # owner, holds the one name rule and refuses another service's units (LG_SERVICE=mysql and an administrator's
 # mysql-backup.service)
 name_check() {
-  [ "$user" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+  [[ "$user" != root ]] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
   "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2
 }
 case "${1:-}" in install|status|remove|run) name_check ;; esac
@@ -54,7 +54,7 @@ except ValueError as e: sys.exit(f"refused: {e}")' "$project" "$user")" \
     echo "A backup on this same disk is not a real backup: copy it off the server, or set BACKUP_DIR to another disk."
     ;;
   status)
-    if [ -f "$unit_dir/$name.timer" ]; then
+    if [[ -f "$unit_dir/$name.timer" ]]; then
       systemctl list-timers "$name.timer" --no-pager 2>/dev/null | head -3 || true
       systemctl status "$name.service" --no-pager -n 5 2>/dev/null | tail -6 || true
     else
@@ -68,10 +68,10 @@ except ValueError as e: sys.exit(f"refused: {e}")' "$project" "$user")" \
     echo "Removed. The backups in the backup folder stay."
     ;;
   run)
-    sc=(sudo systemctl); [ "$(id -u)" != 0 ] || sc=(systemctl)
-    wait=(--wait); [ "${2:-}" != --no-wait ] || wait=()
+    sc=(sudo systemctl); [[ "$(id -u)" != 0 ]] || sc=(systemctl)
+    wait=(--wait); [[ "${2:-}" != --no-wait ]] || wait=()
     rc=0; "${sc[@]}" start "${wait[@]}" "$name.service" || rc=$?
-    [ "$rc" = 0 ] || echo "Not started or not backed up (exit $rc): deploy/backup_timer.sh status"
+    [[ "$rc" = 0 ]] || echo "Not started or not backed up (exit $rc): deploy/backup_timer.sh status"
     journalctl -u "$name.service" -n 20 --no-pager 2>/dev/null || true
     exit "$rc"
     ;;

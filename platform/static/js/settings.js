@@ -38,7 +38,9 @@
   }
 
   async function load() {
-    data = await (await fetch("/api/settings", { cache: "no-store" })).json();
+    const r = await fetch("/api/settings", { cache: "no-store" }), d = await r.json();
+    if (!r.ok) throw new Error(d.error || `Looking Glass answered ${r.status}`);      // a refusal never takes the place of the settings
+    data = d;
     Object.assign(TYPE_NAMES, data.type_labels || {});          // every network type, the ones this site added included
     const s = data.settings;
     saved = { country: s.country, timezone: s.timezone || "", networks: [...s.networks].map(String).sort(), cidrs: uniqSorted(s.cidrs),
@@ -101,7 +103,10 @@
       if (st.state === "done" || st.state === "stopped") {
         // the choices not applied yet stay as they were
         const keep = { c: new Set(chosen), s: new Set(someNets), p: new Map([...picks].map(([a, v]) => [a, new Set(v)])), o: [...others], m: mode };
-        await load();
+        try { await load(); } catch (e) {           // the job is over; only the list on the page is the old one
+          $("idMsg").className = "id-msg bad";
+          $("idMsg").textContent = `${st.message ? `${st.message} ` : ""}Could not load the new names; reload the page. ${window.LGLoader.errorText(e)}`;
+        }
         chosen = keep.c; someNets = keep.s; picks = keep.p; others = keep.o; drawOthers(); setMode(keep.m);
       }
     }
@@ -173,6 +178,15 @@
   }
 
   // ---------------- country
+  // a part of it that could not be read: said, with Retry (which asks for both again)
+  function lostLine(node, text) {
+    const again = el("button", "pill-btn", "Retry"); again.type = "button";
+    again.addEventListener("click", async () => {
+      again.disabled = true; await renderCountry();
+      window.LGLoader.focusOn($("previewLost")?.querySelector("button") || $("matchHint").querySelector("button") || document.querySelector(".st-match h3"), again);
+    });
+    node.classList.add("bad"); node.setAttribute("role", "status"); node.replaceChildren(text, " ", again);
+  }
   let countrySeq = 0;
   async function renderCountry() {
     const mine = ++countrySeq;
@@ -181,30 +195,47 @@
     $("countryMeta").textContent = info.regions ? `${info.regions} first-level regions · ${info.continent || ""}`.replace(/ · $/, "")
       : info.kind === "whole" ? "Drawn as one area: the open data has no first-level regions for it, so every record counts for the whole country"
       : "No map available for this country: its records are still counted";
-    const svg = $("preview"); svg.replaceChildren(); shapes = null;
+    const svg = $("preview"); svg.replaceChildren(); svg.removeAttribute("hidden"); shapes = null;
     // the map's place shows the loading line until its regions are in (2026-11-15: an empty map showed)
-    document.getElementById("previewWait")?.remove();
+    for (const id of ["previewWait", "previewLost"]) document.getElementById(id)?.remove();
     let wait = null;
     if (hasMap) {
       wait = el("p", "lg-loading", `Loading the map of ${info.country || iso}…`); wait.id = "previewWait";
       svg.before(wait); svg.style.visibility = "hidden";
     }
-    let got = null;
-    if (hasMap) { try { got = await (await fetch(`/static/data/adm1/${iso}.json`)).json(); } catch { got = null; } }
+    let got = null, lostMap = "";
+    if (hasMap) {
+      try {
+        const r = await fetch(`/static/data/adm1/${iso}.json`);
+        if (!r.ok && r.status !== 404) throw new Error(`Looking Glass answered ${r.status}`);
+        if (r.ok) got = await r.json();             // 404: a country without a map
+      } catch (e) { lostMap = `Could not load the map: ${window.LGLoader.errorText(e)}`; }
+    }
     if (mine !== countrySeq) return;           // another country was picked meanwhile: its own call draws the map (review 2026-11-13)
     wait?.remove(); svg.style.visibility = "";
+    if (lostMap) {                             // in the map's place
+      const said = el("p", "st-hint"); said.id = "previewLost"; lostLine(said, lostMap);
+      svg.before(said); svg.setAttribute("hidden", "");
+    }
     shapes = got;
     const keys = shapes ? Object.keys(shapes.regions) : [];
     const country = norm(info.country || "");
     // report region names -> map regions through the map's names, ISO names and aliases (static/js/regions.js)
     const resolve = shapes && window.LGRegions ? window.LGRegions.index(shapes)
       : (r) => { const k = norm(r); return keys.find((x) => x === k) || keys.find((x) => x.replace(/[^A-Z]/g, "") === k.replace(/[^A-Z]/g, "")) || null; };
-    const shortName = (k) => (window.LGRegions ? window.LGRegions.shortName(shapes.regions[k].name) : shapes.regions[k].name);
+    const shortName = (k) => {
+      const name = shapes?.regions[k]?.name || titleCase(k);      // no map file: the key
+      return window.LGRegions ? window.LGRegions.shortName(name) : name;
+    };
     const whole = !!(shapes && shapes.whole);
     // what each report name matched, from the server (region_matches.py): the map's own names, the administrator's
     // choices, the country itself, or nothing yet with the closest region suggested (2026-11-15)
-    let rm = null;
-    try { rm = await (await fetch(`/api/settings/region-matches?country=${encodeURIComponent(iso)}`, { cache: "no-store" })).json(); } catch { rm = null; }
+    let rm = null, lostMatch = "";
+    try {
+      const r = await fetch(`/api/settings/region-matches?country=${encodeURIComponent(iso)}`, { cache: "no-store" });
+      if (!r.ok && r.status !== 403) throw new Error(`Looking Glass answered ${r.status}`);
+      if (r.ok) rm = await r.json();                // 403: read only, matched here by the map's own names
+    } catch (e) { lostMatch = `Could not load the matches: ${window.LGLoader.errorText(e)}`; }
     if (mine !== countrySeq) return;
     const rows = rm && Array.isArray(rm.rows) ? rm.rows.map((x) => ({ r: x.name, n: x.records, status: x.status, suggestion: x.suggestion, score: x.score,
         unknown: !whole && x.target === "__country__", hit: x.target && x.target !== "__country__" ? x.target : (whole && shapes ? Object.keys(shapes.regions)[0] : null) }))
@@ -215,19 +246,22 @@
     const perRegion = new Map(); for (const x of rows) if (x.hit) perRegion.set(x.hit, (perRegion.get(x.hit) || 0) + x.n);
     const tb = $("matchTable").querySelector("tbody"); tb.replaceChildren();
     const regionName = (k) => (k === "__country__" ? "the country itself (region unknown)" : shapes && shapes.regions[k] ? shortName(k) : k);
+    const unread = lostMap && !rm;             // neither the map nor the matches: nothing is known about a name
     for (const x of rows) {
       const tr = el("tr");
       tr.append(el("td", null, x.r ? titleCase(x.r) : "(empty)"), el("td", "mono", fmt(x.n)),
-        el("td", x.unknown ? "" : x.hit ? "ok" : "no", x.unknown ? "Region unknown (country only)" : x.hit ? shortName(x.hit) : "not on this map"));
+        el("td", x.unknown || unread ? "" : x.hit ? "ok" : "no", x.unknown ? "Region unknown (country only)" : x.hit ? shortName(x.hit) : unread ? "–" : "not on this map"));
       tr.append(matchCell(x, iso, regionName, rm));
       tb.append(tr);
     }
     const known = rows.filter((x) => !x.unknown), matched = known.filter((x) => x.hit).length;
     $("matchHint").classList.remove("bad");
     $("matchHint").textContent = !data.data_regions.length ? "No records loaded yet for yesterday."
+      : matched === 0 && known.length && (lostMap || lostMatch) ? ""      // not read: nothing is said about another country
       : matched === 0 && known.length
         ? `None of the ${known.length} regions in yesterday's reports are on ${info.country}'s map: the reports seem to be for another country. The map will still be shown, with a note asking to select the right country.`
         : `${matched} of ${known.length} regions in yesterday's reports are drawn on this country's map${known.length - matched ? `; ${known.length - matched} are not (their records still count in the region list)` : ""}.`;
+    if (lostMatch) lostLine($("matchHint"), lostMatch);
     if (!shapes) return;
     const [x0, y0, x1, y1] = shapes.bbox, W = svg.clientWidth || 400, H = svg.clientHeight || 340;
     const kx = Math.cos((((y0 + y1) / 2) * Math.PI) / 180), s = Math.min((W - 20) / ((x1 - x0) * kx), (H - 20) / (y1 - y0));
@@ -561,8 +595,12 @@
       $("applyState").textContent = "Not applied"; refresh();
     }
   });
-  for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => {
-    if (!$("save").disabled && !confirm("You have changes that are not applied yet. Leave without applying them?")) return;
+  // the header's page buttons; the Configuration tab's changes count too (config-page.js)
+  for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", async () => {
+    if (!$("save").disabled || window.LGConfigPage?.unsaved()) {
+      if (!await window.LGConfirmList.ask({ title: "Leave this page", text: "You have changes that are not applied yet. Leave without applying them?", yes: "Leave", danger: true })) return;
+      window.LGConfigPage?.drop();
+    }
     if (window.LGLoader) window.LGLoader.go(b.dataset.go); else location.href = b.dataset.go;
   });
   const loaded = () => { $("stLoading")?.remove(); $("stMain")?.classList.remove("st-pending"); window.LGLoader?.ready(); };

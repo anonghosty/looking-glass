@@ -60,7 +60,7 @@ try:
     (plat / "data").mkdir(parents=True)
     p = W / "database"
     p.mkdir()
-    for n in ("shared_files.py", "secrets_gate.py", "mail_auth.py", "worker_settings.py", "web_settings.py"):
+    for n in ("shared_files.py", "secrets_gate.py", "mail_auth.py", "worker_settings.py", "web_settings.py", "switches.py"):
         shutil.copy(os.path.join(DB_SRC, n), p / n)
     (p / "shadowserver_pipeline.py").write_text("# stand-in\n")
     (p / ".env").write_text("MAIL_AUTH=log\nREPORT_SOURCE=api\nIMAP_PASSWORD=made-up-pass\n")

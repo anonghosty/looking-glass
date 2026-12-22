@@ -35,11 +35,13 @@ Settings (`.env`):
 ```
 MAIL_PROVIDER=imap
 IMAP_SERVER=imap.gmail.com
-IMAP_USER=you@gmail.com            # or you@your-domain
+IMAP_USER=you@gmail.com
 IMAP_PASSWORD=<the 16-letter app password>
-IMAP_FOLDER=INBOX                  # or a label, e.g. Shadowserver
+IMAP_FOLDER=INBOX
 IMAP_VERIFY_TLS=true
 ```
+`IMAP_USER` may be you@your-domain, `IMAP_FOLDER` a label. In this file a `#` behind a value is part of the value: put
+a comment on its own line.
 Folder and label names are used exactly as written, spaces included, no quotes (`IMAP_FOLDER=Shadow Reports`); a
 nested label takes a slash, e.g. `CSIRT/Shadowserver`.
 
@@ -62,8 +64,10 @@ Settings:
 ```
 MAIL_PROVIDER=gmail_api
 GMAIL_SERVICE_ACCOUNT_FILE=secrets/gmail-service-account.json
-GMAIL_USER=shadowserver@your-domain    # the mailbox that receives the reports
-GMAIL_LABEL=INBOX                      # or the label your reports get, e.g. Shadowserver
+# the mailbox that receives the reports
+GMAIL_USER=shadowserver@your-domain
+# or the label your reports get, e.g. Shadowserver
+GMAIL_LABEL=INBOX
 ```
 
 ## C. Microsoft 365 / Exchange Online with Microsoft Graph
@@ -95,7 +99,8 @@ MS_TENANT_ID=<Directory (tenant) ID>
 MS_CLIENT_ID=<Application (client) ID>
 MS_CLIENT_SECRET=<secret Value>
 MS_MAILBOX=shadowserver@your-domain
-MS_FOLDER=inbox                    # or the name of a folder, e.g. Shadowserver
+# or the name of a folder, e.g. Shadowserver
+MS_FOLDER=inbox
 ```
 Personal outlook.com / hotmail.com addresses cannot be used; use a Microsoft 365 work mailbox.
 
@@ -111,8 +116,16 @@ IMAP_SERVER=mail.your-domain
 IMAP_USER=shadowserver@your-domain
 IMAP_PASSWORD=<password>
 IMAP_FOLDER=inbox
-IMAP_VERIFY_TLS=true               # false only for a server with a self-signed certificate
+IMAP_VERIFY_TLS=true
+# only for a server with its own certificate or authority: that file (PEM)
+IMAP_TLS_CA_FILE=
 ```
+For such a server, get the server's own certificate (this always works; an authority's only with the usual
+extensions) from whoever runs it, compare its SHA-256 fingerprint with them
+(`openssl x509 -in mail.pem -noout -fingerprint -sha256`) and put it into the pipeline's `secrets/`
+folder: `IMAP_TLS_CA_FILE=secrets/mail.pem`. That file alone is then trusted, the server's name and the dates still
+checked. Keep `IMAP_VERIFY_TLS=true`: without the check, someone on the network path could read the mailbox password and
+hand over forged reports.
 
 ---
 

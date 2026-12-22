@@ -110,27 +110,30 @@
         const x = el("a", "pill-btn", l.text); x.href = l.href; act.append(x);
       }
       const msg = el("span", "cb-msg"); msg.setAttribute("role", "status");
+      const send = async (b, what, body) => {
+        b.disabled = true;
+        try { await call(`/api/unusual/${encodeURIComponent(c.id)}/${encodeURIComponent(what)}`, body); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+        finally { b.disabled = false; }
+      };
       if (confirmed) {
         const u = el("button", "pill-btn", "Stop watching");
         u.type = "button";
         u.addEventListener("click", async () => {
-          if (!window.confirm(`Stop watching "${c.name}"? It can be suggested again.`)) return;
-          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/untrack`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          if (await window.LGConfirmList.ask({ title: `Stop watching "${c.name}"?`, text: "It can be suggested again.", yes: "Stop watching" })) await send(u, "untrack", {});
         });
         act.append(u);
       } else {
         const ok = el("button", "pill-btn primary", "Confirm");
         ok.type = "button";
         ok.addEventListener("click", async () => {
-          const name = window.prompt("A name for this thread, as your team will call it:", c.report_names?.join(" + ") || "");
-          if (!name) return;
-          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/confirm`, { name }); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          const name = await window.LGConfirmList.name({ title: "Watch this thread", label: "A name for this thread, as your team will call it:",
+            value: c.report_names?.join(" + "), max: 80, yes: "Confirm" });      // 80: what the server keeps (unusual.py)
+          if (name) await send(ok, "confirm", { name });
         });
         const no = el("button", "pill-btn", "Dismiss");
         no.type = "button";
         no.addEventListener("click", async () => {
-          if (!window.confirm("Dismiss it? This thread stays quiet for 30 days, unless it doubles.")) return;
-          try { await call(`/api/unusual/${encodeURIComponent(c.id)}/dismiss`, {}); await load(); } catch (e) { msg.textContent = window.LGLoader.errorText(e, true); msg.className = "cb-msg bad"; }
+          if (await window.LGConfirmList.ask({ title: "Dismiss it?", text: "This thread stays quiet for 30 days, unless it doubles.", yes: "Dismiss" })) await send(no, "dismiss", {});
         });
         act.append(ok, no);
       }

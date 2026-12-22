@@ -8,7 +8,7 @@ static/js/connectors-admin.js, the held copy when there is one), never into the 
    check); an empty field sends nothing; "Test and replace" sends the key to /api/connectors/<id>/key with the id
    encoded, then empties the field.
 2. The card's "New key" button opens keyEditor().
-3. Gate: no static/js file asks for a key, password, token or secret with prompt().
+3. Gate: no static/js file asks for a key, password, token or secret in the page's plain text window (LGConfirmList.name).
 
 Without node parts 2 and 3 still run and the check ends with 77 (part 1 not run); with LG_NO_SKIP=1 or LG_SUITE=all
 part 1 fails instead. Run: .venv/bin/python tests/check_connector_key_field.py"""
@@ -86,14 +86,14 @@ const act = async (path, body, okText) => { sent.push({ path, body }); };
 print("\n2. The card")
 ok('"New key" opens keyEditor()', re.search(r'btn\("New key", "", \(\) => keyEditor\(', src) is not None)
 
-print("\n3. Gate: no secret asked with prompt()")
+print("\n3. Gate: no secret asked in a plain text field")
 asks = []
 for f in sorted(glob.glob(os.path.join(PF, "static", "js", "*.js"))):
     name = os.path.basename(f)
-    for m in re.finditer(r"(?<![\w.])prompt\(([^)]*)\)", open(pick(name), encoding="utf-8").read()):
+    for m in re.finditer(r"LGConfirmList\.name\(([^)]*)\)", open(pick(name), encoding="utf-8").read()):
         if re.search(r"\b(key|keys|password|token|secret)\b", m.group(1), re.I):
-            asks.append(f"{name}: prompt({m.group(1)[:50]})")
-ok("no static/js file asks for a key, password, token or secret with prompt()", not asks, asks)
+            asks.append(f"{name}: name({m.group(1)[:50]})")
+ok("no static/js file asks for a key, password, token or secret with LGConfirmList.name()", not asks, asks)
 
 print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 if no_node and not fails:                       # parts 2 and 3 passed; part 1 was not run: counted, never a pass

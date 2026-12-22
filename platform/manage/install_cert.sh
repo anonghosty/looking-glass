@@ -13,8 +13,8 @@
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 py=python3
 cd "$project"
 case "${1:-}" in
@@ -23,11 +23,11 @@ case "${1:-}" in
   ""|-h|--help) sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) mode=install ;;
 esac
-[ $# -ge 3 ] || { echo "usage: manage/install_cert.sh [--check] DOMAIN CERTIFICATE KEY [INTERMEDIATES]"; exit 2; }
+[[ $# -ge 3 ]] || { echo "usage: manage/install_cert.sh [--check] DOMAIN CERTIFICATE KEY [INTERMEDIATES]"; exit 2; }
 args=("$mode" --domain "$1" --cert "$2" --key "$3" --by "$(id -un)")
-[ -n "${4:-}" ] && args+=(--chain "$4")
+[[ -n "${4:-}" ]] && args+=(--chain "$4")
 "$py" deploy/install_cert.py "${args[@]}"
-[ "$mode" = check ] && exit 0
+[[ "$mode" = check ]] && exit 0
 bash deploy/reload.sh
 # (|| true: without LG_PORT in .env, grep's "no match" stopped the script here under pipefail, silently, after the
 # reload and before Caddy got the renewed certificate; audit 2026-11-27, as deploy/make_tls_cert.sh found 2026-11-26)
@@ -39,7 +39,7 @@ if head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass'
   sudo bash deploy/caddy_front.sh sync --project "$project"
   port="$(sed -n 's#^https://[^:]*:\([0-9]*\) {#\1#p' /etc/caddy/Caddyfile)"
 fi
-cab=(); [ -n "${LG_CA_BUNDLE:-}" ] && cab=(--cacert "$LG_CA_BUNDLE")
+cab=(); [[ -n "${LG_CA_BUNDLE:-}" ]] && cab=(--cacert "$LG_CA_BUNDLE")
 for _ in $(seq 1 30); do
   if curl -sf --max-time 10 "${cab[@]}" --resolve "$1:$port:127.0.0.1" "https://$1:$port/healthz" >/dev/null 2>&1; then
     echo "https://$1$([ "$port" = 443 ] || echo ":$port") answers with the new certificate"; exit 0

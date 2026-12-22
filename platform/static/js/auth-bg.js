@@ -79,7 +79,7 @@
     if (!v) return;
     // a page that takes no transition (/welcome) is still handed the one the sign-in page offered, already dropped:
     // expected, so not reported as an error (row 27e); /welcome's dive keeps its own fade-in of the land
-    for (const p of [v.ready, v.finished, v.updateCallbackDone]) if (p && p.catch) p.catch(() => {});
+    for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {});
     if (!document.body.classList.contains("lg-welcome")) arrived();
   }, { once: true });
 
@@ -182,7 +182,7 @@
   function pickHub(i, now) {
     const others = hubs.filter((h, j) => h && j !== i).map((h) => h.v);
     const vis = SOURCES.filter((v) => facing(v, 0.3) && !others.some((o) => o === v || near(o, v)));
-    hubs[i] = vis.length ? { v: vis[(Math.random() * vis.length) | 0], since: now } : null;
+    hubs[i] = vis.length ? { v: vis[Math.trunc(Math.random() * vis.length)], since: now } : null;
   }
   function keepHubs(now) {
     for (let i = 0; i < HUB_COUNT; i++) {
@@ -193,15 +193,15 @@
   const liveHubs = () => hubs.filter((h) => h && facing(h.v, 0.1)).map((h) => h.v);
   const COLORS = ["#e5484d", "#f5b54a", "#5b8def", "#e5484d", "#8e7cf0"];
   const arcs = [], rings = [];
-  const pickColor = () => COLORS[(Math.random() * COLORS.length) | 0];
+  const pickColor = () => COLORS[Math.trunc(Math.random() * COLORS.length)];
   // attacks run only between points on the side facing the viewer, so every arc starts and lands on the visible globe
   const facing = (v, min = 0.18) => rot(v)[2] > min;
   function spawn(from) {
     const vis = SOURCES.filter((v) => facing(v));
-    const a = from || vis[(Math.random() * vis.length) | 0];
+    const a = from || vis[Math.trunc(Math.random() * vis.length)];
     if (!a) return;
     const targets = liveHubs().filter((v) => v !== a);
-    const b = targets.length && (from || Math.random() < 0.7) ? targets[(Math.random() * targets.length) | 0] : vis[(Math.random() * vis.length) | 0];
+    const b = targets.length && (from || Math.random() < 0.7) ? targets[Math.trunc(Math.random() * targets.length)] : vis[Math.trunc(Math.random() * vis.length)];
     if (!b || a === b) return;
     arcs.push({ a, b, t: 0, speed: 0.0065 + Math.random() * 0.006, color: pickColor(), w: 1 + Math.random() * 1.3 });
   }

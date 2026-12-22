@@ -133,7 +133,7 @@ print("install.sh animates only for a person at a real terminal")
 src = open(INSTALL, encoding="utf-8").read()
 ok("--no-animation turns it off, and is in the help", "--no-animation) NO_ANIM=1" in src and "--no-animation      no animated logo" in src)
 ok("never for an unattended installation, NO_COLOR or a dumb terminal",
-   all(x in src for x in ('[ -z "$ANSWERS" ]', '[ "$ASSUME_YES" = 0 ]', '[ -z "${NO_COLOR:-}" ]', '[ "${TERM:-dumb}" != dumb ]')))
+   all(x in src for x in ('[[ -z "$ANSWERS" ]]', '[[ "$ASSUME_YES" = 0 ]]', '[[ -z "${NO_COLOR:-}" ]]', '[[ "${TERM:-dumb}" != dumb ]]')))
 ok("the progress screen is stopped on every way out (gauge_close: STOP, then wait)", 'echo STOP > "$GAUGE_STATUS"' in src
    and src.count("gauge_close") >= 6)
 

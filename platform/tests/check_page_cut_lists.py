@@ -132,7 +132,7 @@ globalThis.location = { pathname: "/page", hash: SC.hash || "", search: "" };
 globalThis.history = { replaceState() {} };
 globalThis.scrollTo = () => {};
 globalThis.setInterval = () => 0; globalThis.clearInterval = () => {};
-globalThis.confirm = () => true; globalThis.prompt = () => null;
+globalThis.LGConfirmList = { ask: async () => true, name: async () => null };
 globalThis.LGLoader = { wait: (p) => p, busy() {}, ready() {}, pane: (_p, _t, run) => run(), errorText: (e) => String((e && e.message) || e) };
 const fetches = [];
 globalThis.fetch = async (url) => { url = String(url); fetches.push(url);

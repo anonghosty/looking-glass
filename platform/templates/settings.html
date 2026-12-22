@@ -283,6 +283,7 @@
   </section>
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/regions.js') }}"></script>
   {# address-blocks.js before settings.js: settings.js asks it which saved ranges are a network's blocks #}
@@ -295,7 +296,6 @@
   {% if "settings" in lg_perms %}<script src="{{ url_for('static', filename='js/quarterly.js') }}"></script>
   {# before pipeline-settings.js: it reads #not-loaded before that script sets the address to the tab it shows #}
   <script src="{{ url_for('static', filename='js/reports-not-loaded.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/pipeline-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='js/task-monitor.js') }}"></script>
   <script src="{{ url_for('static', filename='js/config-page.js') }}"></script>

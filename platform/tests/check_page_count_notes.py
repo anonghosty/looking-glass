@@ -14,6 +14,7 @@ figures, and every line below must be drawn:
   management.js "Sectors (network type)", "Industry (Shadowserver)"; "N events from devices without a region" beside
                 the Regions map and "... without a network" beside the networks; "A device seen in two regions (or
                 networks of two types) counts in each." under Regions and Sectors (hosts on the services platform)
+  combos-enrich.js after management's decision a search over several days still says "on any of these days"
   intelligence.js  which days the report's records are dated (dated.text)
 
 Skips (77) where node is not installed. Run: .venv/bin/python tests/check_page_count_notes.py"""
@@ -253,6 +254,26 @@ console.log(JSON.stringify(out));
         ok("nothing without a network: no line (never '0 events ...')", o["none"] == ["Most affected networks"], o["none"])
         ok("Executive services: Shadowserver's own column is titled 'Industry (Shadowserver)' (comms keeps its own card)",
            o["x2"] == "Industry (Shadowserver)" and o["x2_comms"] == "", (o["x2"], o["x2_comms"]))
+
+# ---------------------------------------------------------------- combos-enrich.js
+CE = H.page_src("combos-enrich.js")
+print(f"== combos-enrich.js ({os.path.basename(H.page_path('combos-enrich.js'))})")
+ce_defs = defs_of(CE, ["el", "fmt", "pl", "dayWords", "addedNames", "IPS_SHOWN", "analystDraw", "reviewBox"])
+if ce_defs is not None:
+    SENT = {"finding": "#7", "decision": "analyst", "advisor": "", "days": ["2026-12-20"], "multi_hosts": 1,
+            "sent": [{"code": "LG-X-00000001", "hosts": 1, "devices": [{"ip": "198.51.100.1"}], "parts": [{"title": "Accessible SSH"}, {"title": "Accessible HTTP"}]}]}
+    JS = r"""window.lgDeviceNote = () => document.createElement("p");
+""" + ce_defs + r"""
+const said = (rv) => { const c = el("section"); try { reviewBox("j1", { review: rv }, null, c); } catch (e) { keep(e); } return lines(c).filter((x) => x.startsWith("In the days in memory")); };
+const [several, one] = JSON.parse(process.argv[1]); console.log(JSON.stringify({ several: said(several), one: said(one), errs: ERRS }));
+"""
+    o, raw = H.run(JS, [dict(SENT, any_of=["2026-12-19", "2026-12-20"]), SENT])
+    if o is None:
+        ok("the analyst's view after the decision runs", False, raw)
+    else:
+        ok("after management's decision, a search over several days: the days, and 'on any of these days'",
+           o["several"] == ["In the days in memory (2026-12-19, 2026-12-20). In two reports means in both on any of these days."], o)
+        ok("... one day, or a finding sent before this was kept: the days alone", o["one"] == ["In the days in memory (2026-12-20)."] and not o["errs"], o)
 
 # ---------------------------------------------------------------- intelligence.js
 IT = H.page_src("intelligence.js")

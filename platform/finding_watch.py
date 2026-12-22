@@ -28,6 +28,8 @@ from datetime import datetime, timedelta, timezone
 
 from flask import g, jsonify
 
+import across_tally
+
 SYSTEM_USER = "looking-glass"
 EXPIRED = "Time to act expired"
 
@@ -97,8 +99,12 @@ def install(app, ctx):
             evs = k["found"]
             if x.get("network"):                       # one organisation's sub-finding: its own devices only
                 asn = (lambda e: e.get("src_asn")) if comms else (lambda e: e.get("asn"))
-                evs = [e for e in evs if (ctx["network"](asn(e)) or "") == x["network"]]
-            days = sorted(d for d, n in k["per_day"] if n)
+                own = book.review_org_asns(x, k)       # by AS number (combo_review.org_asns): a network renamed since is still found
+                evs = [e for e in evs if str(asn(e) or "") in own]
+                # …and the days they were reported on, not the whole search's
+                days = sorted({across_tally.day_of(e) for e in evs} - {""})
+            else:
+                days = sorted(d for d, n in k["per_day"] if n)
             return {"platform": plat, "hosts": {host(e) for e in evs if host(e)}, "days": days, "entry": entry,
                     "reports": {e.get("source") if comms else e.get("report") for e in evs}}
         for c in x.get("codes") or []:
@@ -159,9 +165,12 @@ def install(app, ctx):
                     with lock:
                         keep_result(cache, fid, {"key": key_of(x), "at": time.time(), "result": res})
                     if res.get("reported_last"):
-                        # last seen: the latest report while it still shows the devices, else the last reported day
+                        # last seen: the latest report while it still shows the devices, else the last reported day. A day
+                        # already kept never goes back, so time to act never gets shorter: for one organisation it can be
+                        # the whole search's last day (kept before 2026-12-21), and is then for act_until only, never shown
                         seen = res["latest"] if res.get("again") else res["reported_last"]
-                        F.set_reported(fid, res["reported_first"], res["reported_last"], max(seen, res["reported_last"]))
+                        F.set_reported(fid, res["reported_first"], res["reported_last"],
+                                       max(seen, res["reported_last"], (x.get("reported") or {}).get("seen") or ""))
             except Exception:                              # noqa: BLE001  (one finding never stops the others)
                 if log:
                     log.exception("finding %s: reported days / repeats not worked out", fid)
@@ -207,6 +216,20 @@ def install(app, ctx):
         except Exception:                                  # noqa: BLE001  (unknown: never close it)
             return True
 
+    def why_expired(x, n):
+        """Its closing's reason. One organisation's finding names the last day its own devices were reported on, as counted
+        here, never the kept "seen" (it can be the whole search's); not counted yet: no day."""
+        rp = x.get("reported") or {}
+        seen = max(filter(None, (rp.get("seen"), rp.get("last"))), default="")
+        if not seen:
+            return f"{EXPIRED}: opened more than {n} days ago."
+        if not x.get("network"):
+            return f"{EXPIRED}: its devices were last seen in the reports of {seen}, more than {n} days ago."
+        with lock:
+            own = ((cache.get(str(x["id"])) or {}).get("result") or {}).get("reported_last")
+        return (f"{EXPIRED}: this finding's reports of its devices end on {own}, more than {n} days ago." if own else
+                f"{EXPIRED}: its devices were last seen more than {n} days ago.")
+
     def expire_due():
         """Close every finding nobody is acting on whose time to act has passed. Returns the numbers closed."""
         n = act_days()
@@ -219,10 +242,7 @@ def install(app, ctx):
                 continue
             until = act_until(x)
             if until and until < today:
-                rp = x.get("reported") or {}
-                seen = max(filter(None, (rp.get("seen"), rp.get("last"))), default="")
-                why = (f"{EXPIRED}: its devices were last seen in the reports of {seen}, more than {n} days ago." if seen else
-                       f"{EXPIRED}: opened more than {n} days ago.")
+                why = why_expired(x, n)
                 if F.expire(x["id"], why, SYSTEM_USER):
                     out.append(x["id"])
                     if ctx.get("audit"):                   # in the audit trail, like every other status change

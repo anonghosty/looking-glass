@@ -126,7 +126,8 @@ from malpedia import MAX_PER_MINUTE as MAX_MP  # noqa: E402,F401  (lookup_jobs.p
 import offline_names  # noqa: E402  (MISP Galaxy + MITRE ATT&CK, read from data/ only: behind Malpedia, nothing sent out)
 OFFLINE_NAMES = offline_names.OfflineNames(os.path.join(BASE_DIR, "data"), needles=Malpedia.needles)
 cve_intel = cves.CveIntel(os.path.join(BASE_DIR, "data", "cve_cache.json"), os.environ.get("NVD_API_KEY", ""), logger=app.logger)
-PUBLIC_DEMO = os.environ.get("PUBLIC_DEMO") == "1"   # force demo masking for every request
+import switches  # noqa: E402
+PUBLIC_DEMO = switches.on("PUBLIC_DEMO")   # force demo masking for every request
 # requests slower than SLOW_REQUEST_S, by route pattern only, so slow pages in real use can be found (slow_log.py);
 # first, so it times the whole request
 import slow_log  # noqa: E402
@@ -1521,7 +1522,7 @@ _audit_portal.install(app, {"has_perm": AUTH["has_perm"], "users": AUTH["users"]
                             "signer": lambda: AUDIT_SIGNER, "throttle": AUTH["throttle"],
                             "audit": AUTH["audit"], "people": people, "perms_catalog": auth.PERMS, "auditor_role": auth.AUDITOR_ROLE,
                             "access_mode": security.access_mode,
-                            "tls": lambda: os.path.exists(os.path.join(BASE_DIR, "data", "tls", "cert.pem")) or os.environ.get("TRUST_PROXY") == "1"})
+                            "tls": lambda: os.path.exists(os.path.join(BASE_DIR, "data", "tls", "cert.pem")) or switches.plainly_on("TRUST_PROXY")})
 # Audit portal → Sender check (sender_audit.py, read only) and Settings → Workers (pipeline_settings.py): the pipeline's
 # DKIM sender check, its quarantine and its settings; mailbox and database passwords are never shown or edited
 import sender_audit as _sender_audit  # noqa: E402

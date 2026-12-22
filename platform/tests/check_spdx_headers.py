@@ -66,7 +66,8 @@ GENERATED = {".release_files", ".release_files_history", ".release_fingerprints"
 # what a release puts at its top (tools/release_root): files and the folders docs, .github, overrides
 TOP_SHIPPED = {"docs", ".github", "overrides", "CONTRIBUTING.md", ".readthedocs.yaml", "CODE_OF_CONDUCT.md", "install.sh",
                "README.md", ".gitignore", "mkdocs_hooks.py", "ruff.toml", "install.answers.example", "installer_anim.py",
-               "uninstall.sh", "mkdocs.yml", "CHANGELOG.md", "ACCESSIBILITY.md", "LICENSE", "feed"}
+               "uninstall.sh", "mkdocs.yml", "CHANGELOG.md", "ACCESSIBILITY.md", "LICENSE", "feed",
+               ".codespellrc"}
 # vendor: a library shipped as published, its licence file beside it (static/js/vendor/*.LICENSE.txt), never rewritten
 # (signin_assets.py pins its sha384)
 SKIP_DIRS = {".git", ".venv", ".venvs", ".installer-venv", "__pycache__", "node_modules", "site", ".ruff_cache", "media", "backups", "data",

@@ -7,7 +7,7 @@
   DNS that does not answer (never held against the person); the country list when the system list is missing
 - profile and password rules: each reason a name, organisation, address, country or password is refused
 - where an address is (this computer, local network, the Internet; never an online look-up)
-- the stores: accounts, roles (fixed and exclusive permissions), sessions (idle, maximum age, another address or
+- the stores: accounts (a damaged file is never saved over), roles (fixed and exclusive permissions), sessions (idle, maximum age, another address or
   browser, a new id, ending one), the failed sign-in counters (locks, minutes left, what is locked, lifting a lock,
   kept across a restart without old or broken rows) and the audit log (a write that fails is counted, then the gap is
   the first entry once it works; search, names and self-test entries)
@@ -200,6 +200,16 @@ try:
     with open(up, "w") as fh:
         fh.write("{not json")
     ok("a broken file: still no accounts, no error", U.all() == {})
+    try:
+        U.set_password(GRACE, "Steady-Harbour-63!", role="analyst", status="pending")
+        refused = False
+    except auth.AccountsUnreadable:
+        refused = True
+    ok("…an account is not saved over it: refused (AccountsUnreadable)", refused)
+    with open(up, "rb") as fh:
+        ok("…and the file is byte for byte as it was", fh.read() == b"{not json")
+    os.remove(up)
+    ok("the broken file gone: a new installation again, nothing of the refused account kept", U.all() == {} and not U.unread)
     U.set_password(GRACE, "Steady-Harbour-63!", role="analyst", status="pending")
     g_ = U.get(GRACE)
     ok("set_password: a hash, the role and status given, the time the password was set",

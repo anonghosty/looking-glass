@@ -132,7 +132,7 @@ ok("the code's page passes items_as_shown=True", "masked_names(v, items_as_shown
 ok("the analysts' list passes items_as_shown=True", "masked_names(out, items_as_shown=True)" in src)
 ok("no masked_names call left without it", not re.search(r"masked_names\((v|out)\)", src))
 i_e, i_w = src.find("I.ensure_constituency()"), src.find('with I.with_records(evs, svc=section == "issues"):')
-i_r, i_x = src.find("items = I.record_items(section, e, I._norm(n))"), src.find("update(I.record_items(section, e, I._norm(n)))")
+i_r, i_x = src.find("items = I.record_items(section, e, I._norm(n))"), src.find("rep(e), I.record_items(section, e, I._norm(n))))")
 ok("the page builds the shared list, then adds the code's own records, before both record_items calls",
    0 < i_e < i_w < i_r < i_x, (i_e, i_w, i_r, i_x))
 body = src[i_w:i_x]

@@ -152,7 +152,6 @@
 "run\ttests/check_cov_security.py\tNo server, no database. Run: .venv/bin/python tests/check_cov_security.py\"\"\"",
 "run\ttests/check_cov_services_kb.py\tNo database needed. Run: .venv/bin/python tests/check_cov_services_kb.py\"\"\"",
 "run\ttests/check_csp_sources.py\tRun: .venv/bin/python tests/check_csp_sources.py\"\"\"",
-"run\ttests/check_csrf_routes.py\tRun: .venv/bin/python tests/check_csrf_routes.py",
 "run\ttests/check_csv_list_separators.py\tWithout node the check skips (77); with LG_NO_SKIP=1 it fails instead. Run: .venv/bin/python tests/check_csv_list_separators.py\"\"\"",
 "run\ttests/check_csv_stamp.py\tapp and temporary folders: no database, no network, no live file. Run: .venv/bin/python tests/check_csv_stamp.py\"\"\"",
 "run\ttests/check_cut_lists_data.py\tNo database, no live file: temporary folders and stand-ins only. Run: .venv/bin/python tests/check_cut_lists_data.py",

@@ -6,7 +6,7 @@
   "use strict";
   function play(fig, t) {
     var id = fig.getAttribute("data-yt");
-    var start = t == null ? parseInt(fig.getAttribute("data-start") || "0", 10) : t;
+    var start = t == null ? Number.parseInt(fig.getAttribute("data-start") || "0", 10) : t;
     var src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) +
       "?autoplay=1&rel=0&playsinline=1&cc_load_policy=1&start=" + start;
     var frame = fig.querySelector(".lg-film-frame");
@@ -21,7 +21,7 @@
     frame.replaceChildren(ifr);
     fig.classList.add("is-playing");
     fig.querySelectorAll(".lg-film-ch").forEach(function (b) {
-      b.classList.toggle("is-on", parseInt(b.getAttribute("data-t"), 10) === start);
+      b.classList.toggle("is-on", Number.parseInt(b.getAttribute("data-t"), 10) === start);
     });
   }
   function wire(root) {
@@ -32,7 +32,7 @@
       if (poster) poster.addEventListener("click", function () { play(fig); });
       fig.querySelectorAll(".lg-film-ch").forEach(function (b) {
         b.addEventListener("click", function () {
-          play(fig, parseInt(b.getAttribute("data-t"), 10));
+          play(fig, Number.parseInt(b.getAttribute("data-t"), 10));
           var frame = fig.querySelector(".lg-film-frame");
           if (frame.getBoundingClientRect().top < 0) frame.scrollIntoView({ behavior: "smooth", block: "start" });
         });
