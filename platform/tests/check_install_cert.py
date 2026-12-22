@@ -196,7 +196,7 @@ print("The installer")
 inst = next((p for p in (os.path.join(HERE, "..", "install.sh"), os.path.join(HERE, "tools", "release_root", "install.sh")) if os.path.isfile(p)))
 s = open(inst, encoding="utf-8").read()
 ok("it offers a certificate bought for a domain", 'domain     "A certificate bought for a domain name' in s and "install_cert.py" in s)
-pub = s.split('if [ "$ACCESS_MODE" = public ]; then', 1)[1].split('elif [ "$ACCESS_MODE" != local ]', 1)[0] if 'if [ "$ACCESS_MODE" = public ]; then' in s else ""
+pub = s.split('if [[ "$ACCESS_MODE" = public ]]; then', 1)[1].split('elif [[ "$ACCESS_MODE" != local ]]', 1)[0] if 'if [[ "$ACCESS_MODE" = public ]]; then' in s else ""
 pub_tags = re.findall(r'^\s+(\w+)\s+"[^"]*"\s*\\?$', pub.split("ask_menu PUBLIC_HTTPS", 1)[-1].split('HTTPS="$REPLY"', 1)[0], re.M)
 ok("an internet-facing site has one HTTPS choice only: a certificate for a domain, with Caddy in front",
    "ask_menu PUBLIC_HTTPS" in pub and pub_tags == ["domain"], pub_tags)
@@ -214,7 +214,12 @@ ok("it checks itself over real HTTPS for the domain (no -k)", "--resolve" in s a
 ok("it recommends Block for the sender check in production", "Recommended: No at first, Yes in production" in s)
 # the security retest and the checks talk to this server over HTTPS: they must accept a bought certificate's chain too,
 # not only a self-signed one (2026-11-15, the fresh install on a test machine, every retest check failed "unable to get issuer")
-for f in ("security_testing/security_retest.py", "tests/lgauth.py"):
+# (security_retest.py: tools/local_service.py own_https, that certificate alone; check_own_certificate.py runs it)
+src = open(os.path.join(HERE, "security_testing", "security_retest.py"), encoding="utf-8").read()
+ok("security_retest.py: every https connection by local_service.own_https, no certificate rule of its own",
+   src.count("local_service.own_https(CERT)") == 4 and "ssl" not in re.findall(r"^\s*import (\w+)", src, re.M)
+   and "HTTPSHandler" not in src)
+for f in ("tests/lgauth.py",):
     src = open(os.path.join(HERE, f), encoding="utf-8").read()
     ok(f"{f} trusts the server's own certificate with its chain (partial chain), not only a self-signed one",
        src.count("create_default_context(cafile=") == src.count("VERIFY_X509_PARTIAL_CHAIN") >= 1)

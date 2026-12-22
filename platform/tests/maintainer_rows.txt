@@ -16,6 +16,7 @@ check_attack_mergeout_parity.py # advisory page = PDF, ATT&CK boxes
 check_copy_fail_closed.py       # copy buttons fail closed
 check_welcome_next.py           # welcome page's next path
 check_loader_retry.py           # loader.js retries
+check_failures_said.py          # failed reads and actions are said
 check_services_withchosen.py    # services filter menus
 check_device_note.py            # the device note on pages and PDFs
 check_findings_ui.py            # Findings page wording
@@ -113,6 +114,7 @@ check_connector_key_field.py    # Settings, Connectors: the new key in a passwor
 check_copy_plain_text.py        # the copy buttons put plain text on the clipboard
 check_csv_list_separators.py    # CSV cells stay text whatever the list separator
 check_held_release_dialog.py    # Settings, Workers: processing held-back reports
+check_page_questions.py         # every question in the platform's own window, never the browser's
 check_js_link_schemes.py        # links built from data open only http(s)
 check_map_pins_storage.py       # the map's pinned events in the browser's storage
 check_map_tooltip_text.py       # the map's hover text as text
@@ -121,4 +123,5 @@ check_settings_tab_storage.py   # Settings tabs and the remembered platform take
 # the maintainer's own tools and linters (2026-12-17): not shipped (the release tool), or not installed on an installation (ShellCheck)
 check_release_tool_gates.py     # tools/looking-glass-release, which make_release.py leaves out of the release
 check_shellcheck.py             # ShellCheck 0.11.0, as GitHub's static-analysis job; an installation has none
+check_code_smells.py            # the source of shell, Python and page scripts, read as text; how many old places stay may only go down
 check_no_outside_own_reverse.py # the guard's own source, in a user namespace (unshare -rmu); never a 77 on an installation

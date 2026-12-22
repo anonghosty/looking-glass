@@ -358,7 +358,7 @@ pth = open(os.path.join(ROOT, "deploy", "looking-glass-update.path.template")).r
 ok("the path unit watches only the request file", "PathExists=@PROJECT@/data/update/request.json" in pth)
 helper = open(os.path.join(ROOT, "deploy", "update_helper.sh")).read()
 ok("the helper runs as the folder's owner, also under sudo, and never as root",
-   'user="$(stat -c %U "$project")"' in helper and '[ "$user" != root ]' in helper)
+   'user="$(stat -c %U "$project")"' in helper and '[[ "$user" != root ]]' in helper)
 for t in ("unusual_timer.sh", "connectors_timer.sh", "hostpat_timer.sh"):
     src_t = open(os.path.join(ROOT, "deploy", t)).read()
     ok(f"{t}: its service is the folder's owner under sudo too (it was root, as the installer runs it)",

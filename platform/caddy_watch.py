@@ -23,7 +23,8 @@ _cache = {"at": 0.0, "state": None}
 
 def _run(args):
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=20, check=False)  # noqa: S603  (fixed commands)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=20, check=False,  # noqa: S603  (fixed commands)
+                           env=dict(os.environ, LANGUAGE="C", LC_ALL="C"))                 # their words in English
         return p.returncode, p.stdout
     except (OSError, subprocess.SubprocessError):
         return 1, ""

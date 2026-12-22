@@ -96,7 +96,7 @@ ok("exactly one apt-get install line of install.sh names age",
 req_line = next((ln for ln in inst.splitlines() if 'run "missing packages"' in ln), "")
 ok('the required-package apt-get call ends in "${MISSING[@]}" (nothing added to it)',
    req_line.rstrip().endswith('apt-get install -y -qq "${MISSING[@]}"'), req_line)
-m_upd = re.search(r'(?m)^APT_UPDATED=0\nif \[ \$\{#MISSING\[@\]\} -gt 0 \]; then\n(?:.*\n)*?  run "apt-get update"[^\n]*\n'
+m_upd = re.search(r'(?m)^APT_UPDATED=0\nif \[\[ \$\{#MISSING\[@\]\} -gt 0 \]\]; then\n(?:.*\n)*?  run "apt-get update"[^\n]*\n'
                   r"  APT_UPDATED=1\n", inst)
 ok("APT_UPDATED=0 just before the required-package block, APT_UPDATED=1 right after its apt-get update", m_upd is not None)
 

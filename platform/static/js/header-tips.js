@@ -18,7 +18,8 @@
   function show(b) {
     const name = nameOf(b);
     if (!name) return;
-    if (!tip) { tip = document.createElement("div"); tip.className = "lg-htip"; tip.setAttribute("role", "tooltip"); tip.id = "lgHtip"; document.body.append(tip); }
+    if (!tip) { tip = document.createElement("div"); tip.className = "lg-htip"; tip.setAttribute("role", "tooltip"); tip.id = "lgHtip"; }
+    (b.closest("dialog[open]") || document.body).append(tip);      // in the question window, which lies above the page (confirm-list.js)
     // the browser's late tooltip would repeat it: kept aside while ours shows, put back after
     if (b.hasAttribute("title")) { b.dataset.lgTitle = b.getAttribute("title"); b.removeAttribute("title"); }
     if (!b.getAttribute("aria-label") && !b.textContent.trim()) b.setAttribute("aria-label", name);
@@ -33,12 +34,22 @@
     cur = null; if (tip) tip.hidden = true;
   }
   const target = (e) => e.target.closest?.(SEL);
-  document.addEventListener("mouseover", (e) => { const b = target(e); if (b && b !== cur) { hide(); show(b); } });
+  // an Escape that closes a window over a button makes the browser send a mouseover to that button though the mouse did not
+  // move: no label then either, or the next Escape would close the label instead of the layer under it
+  const spot = (e) => `${e.clientX},${e.clientY}`;
+  let mouse = "", rest = "";                       // where the mouse is; where it was at the last Escape
+  document.addEventListener("mousemove", (e) => { mouse = spot(e); }, { capture: true, passive: true });
+  document.addEventListener("mouseover", (e) => {
+    mouse = spot(e);
+    if (mouse === rest) return;
+    rest = "";
+    const b = target(e); if (b && b !== cur) { hide(); show(b); }
+  });
   document.addEventListener("mouseout", (e) => { const b = target(e); if (b && b === cur && !b.contains(e.relatedTarget)) hide(); });
   // focus put back on a button by an Escape that closed something (the bell, a menu) shows no label: the next Escape
   // must reach the layer under it, not a label that just appeared (n20d)
   let escAt = -1e9;
-  addEventListener("keydown", (e) => { if (e.key === "Escape") escAt = performance.now(); }, true);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { escAt = performance.now(); rest = mouse; } }, true);
   document.addEventListener("focusin", (e) => {
     const b = target(e); if (!b) return;
     hide(); if (b.matches(":focus-visible") && performance.now() - escAt > 100) show(b);
@@ -46,7 +57,7 @@
   document.addEventListener("focusout", hide);
   // Escape dismisses a showing label and is used up by it (n20d: one Escape, one layer); first (capture)
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || !tip || tip.hidden) return;
+    if (e.key !== "Escape" || e.defaultPrevented || !tip || tip.hidden || !tip.isConnected) return;     // gone with its window: nothing showing
     e.preventDefault(); hide();
   }, true);
   addEventListener("scroll", hide, true);

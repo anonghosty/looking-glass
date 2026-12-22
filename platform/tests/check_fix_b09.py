@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The page-script bugs the 2026-11-27 whole-codebase audit found (batch 09), each kept fixed. These are browser
-scripts and the suite has no JavaScript engine, so each check reads the page file itself (the held copy
+scripts and most installations have no JavaScript engine, so each check reads the page file itself (the held copy
 $LG_HELD_DIR/<name>.new when LG_HELD_DIR is set and holds it, else static/js/<name>) and checks the exact code of the fix:
   9-1  audit.js: "Signed in now" names people by full name or person code, never the sign-in name; the access review
        names each account exactly (audit evidence, like the audit trail: the owner, 2026-11-27);
@@ -10,7 +10,8 @@ $LG_HELD_DIR/<name>.new when LG_HELD_DIR is set and holds it, else static/js/<na
   9-3  app.js: one wait at a time for the Beacon filter; an answer for older filters is dropped;
   9-4  advisory.js: a dropped connection while opening an organisation keeps the page, with what went wrong;
   9-5  app.js: one Escape closes one layer (the Glossary, the intro, the insight, the details, the drawer);
-  9-6  admin.js: the 30-second refresh does not redraw the users table while the admin uses it;
+  9-6  admin.js: the 30-second refresh does not redraw the users table while the admin uses it, and goes on when only the
+       first administrator's role box is disabled (this one also runs under node, tests/page_harness.py);
   9-7  beacon-handover.js: the people list belongs to the role picked last, and a refused answer is said;
   9-8  advisory.js, attack-map.js, beacon-unknown.js, code-integrity.js: the keyboard focus is kept on redraws;
   9-9  account.js: a passkey list that cannot be read stops its loading animation;
@@ -27,6 +28,9 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import page_harness as H  # noqa: E402
+
 HELD = os.environ.get("LG_HELD_DIR", "")
 
 checks, fails = 0, []
@@ -117,6 +121,25 @@ ok("the 30-second refresh asks usersBusy() before redrawing the users table",
 ub = body(ADM, "  const usersBusy = () => {", "\n  };\n")
 ok("...busy while the focus or the pointer is in the table, a request runs, a role list is open or the page is hidden",
    all(s in ub for s in ("t.contains(document.activeElement)", 't.matches(":hover")', "button:disabled", ".lgs-pop", "document.hidden")))
+# the stand-in page has no :disabled, no :hover and no contains(): given here
+BUSY = r"""
+const plain = N.prototype.matches, $ = (id) => document.getElementById(id);
+N.prototype.contains = function (n) { return this === n || this.all().includes(n); };
+N.prototype.matches = function (s) { return s === ":hover" ? false : s.endsWith(":disabled") ? !!this.disabled && plain.call(this, s.slice(0, -9)) : plain.call(this, s); };
+""" + ub + r"""
+  };
+const add = (to, tag, cls, off) => { const n = new N(tag); n.className = cls; n.disabled = off; to.append(n); return n; };
+const table = (role, action) => { const t = $("usersTable"); t.replaceChildren(); const tr = add(t, "tr", "");
+  add(add(add(tr, "td", ""), "span", "lgs"), "button", "lgs-btn", role); add(add(tr, "td", ""), "div", "adm-actions").append(add(tr, "button", "pill-btn", action)); return usersBusy(); };
+console.log(JSON.stringify({ role: table(true, false), action: table(false, true), both: table(true, true), none: table(false, false) }));
+"""
+if H.NODE:
+    o, raw = H.run(BUSY)
+    ok("...a disabled role box alone (the first administrator's) is not busy: the table goes on refreshing", (o or {}).get("role") is False, raw)
+    ok("...an action button disabled while its request runs is busy, beside such a role box too; nothing disabled is not",
+       o and o["action"] is True and o["both"] is True and o["none"] is False, raw)
+else:
+    H.no_node(ok, "node is installed (the users table's refresh runs under it)")
 
 print("9-7 beacon-handover.js: the people list")
 pp = body(BH, "      const people = async () => {", "\n      };\n")

@@ -76,7 +76,7 @@ def is_cve(name):
     return bool(CVE_RE.match((name or "").strip().upper()))
 
 
-_SENTENCE_END = re.compile(r"(?<=[a-z0-9\)\]])[.!?](?=\s+[A-Z(\"']|\s*$)")
+_SENTENCE_END = re.compile(r"(?<=[a-z0-9\)\]])[.!?](?=(?:\s+[A-Z(\"'])|(?:\s*$))")
 
 
 def short_title(description):

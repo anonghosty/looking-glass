@@ -379,31 +379,41 @@ def _me():
         return str(os.geteuid())
 
 
-def fetch_chain(host, port, client_file=None, timeout=8):
+def _shown(t):
+    """The certificates the server has shown (DER, its own first), also when the handshake failed after them."""
+    try:
+        if hasattr(t, "get_unverified_chain"):
+            return [bytes(c) for c in t.get_unverified_chain() or []]
+        # Python 3.12 has the same call only on the inner object
+        return [ssl.PEM_cert_to_DER_cert(c.public_bytes()) for c in t._sslobj.get_unverified_chain() or []]
+    except (AttributeError, TypeError, ValueError, OSError):
+        return []
+
+
+def fetch_chain(host, port, client_held=False, timeout=8):
     """The certificates the server presents, as PEM (the server's first), read over TLS without trusting them yet:
-    the checks below decide. Raises OSError / ssl.SSLError when no TLS connection can be made."""
+    the checks below decide. Raises OSError / ssl.SSLError when no TLS connection can be made.
+    client_held: a client certificate is configured. It is never offered here, the server is not checked yet; a server
+    that ends the connection because it asked for one has shown its own certificate by then, and that is enough."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE          # only to read what is presented; nothing is sent over this connection
+    ctx.verify_mode = ssl.CERT_NONE          # only to read what is presented: no certificate, password or data of ours
     try:
         ctx.set_ciphers("DEFAULT:@SECLEVEL=0")   # so a weak key is read and named, not only a failed handshake
     except ssl.SSLError:
         pass
-    if client_file:
-        try:
-            ctx.load_cert_chain(client_file)
-        except (ssl.SSLError, OSError):
-            pass
     with socket.create_connection((host, int(port)), timeout=timeout) as s:
-        with ctx.wrap_socket(s, server_hostname=str(host).strip("[]")) as t:
-            leaf = t.getpeercert(binary_form=True)
-            chain = []
-            get = getattr(t, "get_unverified_chain", None)
-            if get:
-                try:
-                    chain = [c for c in (get() or []) if isinstance(c, (bytes, bytearray))]
-                except (ssl.SSLError, ValueError):
-                    chain = []
+        with ctx.wrap_socket(s, server_hostname=str(host).strip("[]"), do_handshake_on_connect=False) as t:
+            try:
+                t.do_handshake()
+                leaf, chain = t.getpeercert(binary_form=True), _shown(t)
+            except TimeoutError:                         # no answer in time is not a refused client certificate
+                raise
+            except OSError:                              # ssl.SSLError is one
+                chain = _shown(t) if client_held else []
+                if not chain:
+                    raise
+                leaf = chain[0]
     if not leaf:
         raise ssl.SSLError("the server presented no certificate")
     pems = [ssl.DER_cert_to_PEM_cert(bytes(leaf))]
@@ -507,7 +517,7 @@ def _check_raw(get=None, user=None, connect_to=None, timeout=8, now=None):
     c_host, c_port = connect_to or (host, port)
     pems, facts, reach = [], None, None
     try:
-        pems = fetch_chain(c_host, c_port, client if client_usable else None, timeout=timeout)
+        pems = fetch_chain(c_host, c_port, client_held=client_usable, timeout=timeout)
         facts = cert_facts(pems[0])
         if not facts:
             reach = _item("unreachable", f"the certificate MongoDB at {host}:{port} presents cannot be read",

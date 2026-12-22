@@ -30,8 +30,8 @@
     if (win) return win;
     const back = el("div", "lk-back"); back.hidden = true;
     const box = el("section", "lk-modal"); box.hidden = true; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
-    const head = el("div", "lk-head"), title = el("h2", null, "Looking up…"), close = el("button", "icon-btn", "×");
-    close.type = "button"; close.setAttribute("aria-label", "Close (a look-up still running stops)");
+    const head = el("div", "lk-head"), title = el("h2", null, "Looking up…"), close = el("button", "icon-btn");
+    close.type = "button"; close.append(window.LGLoader.closeIcon()); close.setAttribute("aria-label", "Close (a look-up still running stops)");
     close.title = "Close: a look-up still running stops (the user, 2026-11-19)";
     head.append(title, close);
     const intro = el("p", "lk-intro");

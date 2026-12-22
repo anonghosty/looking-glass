@@ -15,19 +15,12 @@ installation's user unless said otherwise.
 | Update from a release file: "not a git checkout" | Install the current release file by hand once, then `deploy/update.sh --units-only`; later updates work from Settings |
 | Settings → Update asks to confirm it is you, again and again | v2026.12.11 and earlier: update once with `deploy/update.sh` (git) or the new release file |
 | Update: "NOT BACKED UP: no public key" | An existing installation with no backup key yet: make the key pair on your own computer, copy its public half into the platform folder, run `manage/backup.sh` once, then update ([Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation") |
+| `create_pipeline_db_user.py`: No such file or directory | It is in the `database` folder, not `platform` ([The pipeline's own database account](INSTALLATION.md#the-pipelines-own-database-account)) |
 | The service does not start | `journalctl -u looking-glass -n 50`; usually `.env` (MongoDB address or account) or a path in the service file. `Looking Glass not started:`: see [Skipped due to exec condition](#skipped-due-to-exec-condition) |
+| After an update: every page opened on the server answers 400, the mail server is refused, or registration, masking or the sender check changed | Values that count differently: [Before updating](INSTALLATION.md#before-updating) |
+| After an update went back: `[SECRETS] shared/lib/switches.py` in the pipeline's log | The newer release placed it, the older one does not know it; no secret: `rm ../database/shared/lib/switches.py`. Then **Going back to an older release** below |
 | Pages load but show no data | No reports for the replay day yet: `shadowserver status`, `tools/diagnose_reports.py` |
 | `cannot schedule new futures after interpreter shutdown` | Written during a stop or restart; nothing is lost |
-
-### After `git pull`, the service restarts every few seconds
-
-`activating (auto-restart)`, exit status 3: a `git pull` is not an update. Run `deploy/update_libraries.sh`, then
-`deploy/reload.sh` ([Updating](INSTALLATION.md#updating)).
-
-### `git pull` stopped with "untracked working tree files would be overwritten by merge: platform/deploy/looking-glass-unusual.timer"
-
-Run `git pull` again. If it then names a local change, run `git checkout -- deploy/looking-glass-unusual.timer` and
-`git pull`.
 
 ### A library file does not match
 
@@ -59,8 +52,8 @@ deploy/hostpat_timer.sh status         # installed, and its last run
 deploy/hostpat_timer.sh run            # optional: the first run now, through its service (asks for sudo)
 ```
 
-If `hostpat` is in `LG_SKIP_UNITS`, take it out first, or run `sudo deploy/hostpat_timer.sh install`. The first run
-reads every kept day, so it is slower. "The asks list and the day file differ" clears after the next run; "The list
+If `hostpat` is in `LG_SKIP_UNITS`, take it out first, or run `sudo deploy/hostpat_timer.sh install`. "The asks
+list and the day file differ" clears after the next run; "The list
 changed since the page drew it": reload and choose again.
 
 ### A worker's files belong to root
@@ -69,8 +62,8 @@ A worker's page (Organisational patterns, Unusual activity, Connectors) stays em
 `data/unusual`) shows `root`: the worker ran as root. Once:
 
 ```bash
-sudo chown -R "$(stat -c %U .)": data/hostpat   # or data/unusual; Looking Glass never does this by itself
-deploy/hostpat_timer.sh run                     # through its service (systemctl start --wait), as the installation's user
+sudo chown -R "$(stat -c %U .)": data/hostpat   # or data/unusual
+deploy/hostpat_timer.sh run                     # through its service, as the installation's user
 ```
 
 ### A timer is not running
@@ -238,10 +231,24 @@ pipeline's run and the daily check; "Warns" shows in the bell daily. Settings:
 | ... is protected by a passphrase | Stops | `openssl pkey -in <file> -out <new file>`, add the certificate, mode 600 |
 | REFUSED: the certificates-only copy of ... was not written | Stops `install --all` | The CA file must be a regular file, at most 1 MiB, of PEM certificates |
 
+### Accounts file
+
+"The accounts file cannot be read" on the sign-in page (and in the service's log, with the reason): `data/users.json` is
+damaged or belongs to another account. Looking Glass keeps the file as it is; nobody can sign in and no change is saved.
+
+- **Another owner** (`ls -l data/users.json`; often a command run as root): as root,
+  `chown --reference=data data/users.json`.
+- **Damaged:** keep a copy, then put back `data/users.json` from the newest backup ([OPERATIONS.md](OPERATIONS.md)).
+
+It works again at the next request; no restart is needed.
+
+"The passkeys file cannot be read": the same two steps for `data/passkeys.json`. Until then no passkey is added, renamed or
+removed, and the file stays as it is.
+
 ### Lock files in data/
 
-"lock file ... unusable (...): this process's own lock only" (a warning): `data/asns.json.lock` or
-`data/connectors.json.lock` belongs to another account (a manual run as root). As root, chown it to the installation's
+"lock file ... unusable (...): this process's own lock only" (a warning): `data/asns.json.lock`,
+`data/users.json.lock` or `data/connectors.json.lock` belongs to another account (a manual run as root). As root, chown it to the installation's
 account.
 
 ### Settings → Update says "not checked yet" or "not known"
@@ -271,7 +278,7 @@ which MongoDB needs. `sudo systemctl disable --now mongod`, have the host enable
 | Authenticator: "illegal character" | Type the key without spaces |
 | No QR code; the log says "…qrcode-generator-1.4.4.min.js is not the file it was pinned as (sha384)" | Put the release's file back in `static/js/vendor/` (Security → Code check names it), then `deploy/reload.sh`; never another copy |
 | The code is always "wrong" | Turn on automatic time on the phone |
-| "Too many failed attempts" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`), or an administrator lifts it on Admin → Locked sign-ins ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
+| "Too many failed attempts" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 to 4 hours), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
 | Signed out unexpectedly | Idle or maximum time, a password change, or another address or browser |
 
 ### Everyone is asked for passkeys: "Passkeys need the site's host name, not an IP address"
@@ -338,7 +345,7 @@ The Caddyfile is from an earlier release. Run `sudo deploy/caddy_front.sh update
 
 ### A report is listed as "not processed yet"
 
-Usually it has no `filename` index. Create one (with an administrator account) in `mongosh`:
+Usually it has no `filename` index. With an administrator account, in `mongosh`:
 
 ```js
 use shadowserver
@@ -367,12 +374,83 @@ Still empty after the report should have come: read the pipeline's journal.
 | `... the tenant ID is wrong` | `MS_TENANT_ID`: the Directory (tenant) ID or the domain |
 | `... no app with this client ID in this tenant` | `MS_CLIENT_ID` (C1), in that tenant |
 | `Google refused ... domain-wide delegation is missing` | B4, then wait a few minutes |
-| `certificate of <server> is not trusted` | self-signed: `IMAP_VERIFY_TLS=false` |
+| `certificate of <server> is not trusted`, `is self-signed` or `is signed by an authority this computer does not know` | the server's own certificate or authority: its file in `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
+| `certificate of <server> has expired` | whoever runs the mail server renews it |
+| `IMAP_TLS_CA_FILE ... does not exist` or `could not be read as a certificate` | a PEM file the pipeline's account can read; nothing is fetched until then |
+
+### A report e-mail is "not checked"
+
+With blocking on, such an e-mail is held back. An administrator can release those listed under Audit portal, Sender
+check.
+
+| The reason says | Meaning |
+|---|---|
+| `more than 10 DKIM signatures: not checked` | it passed through many mail systems, or is not a report |
+| `the signature names more than 200 headers` | that signature is not used |
+
+If your own mail server adds the headers, ask whoever runs it to deliver the reports unchanged.
+
+### A report run does not end
+
+1. `shadowserver status` says `Running: YES`; `shadowserver logs` shows the last step. While it moves, wait: a large
+   first load can take hours.
+2. No new line for an hour: stop that run, on the pipeline's account.
+
+   ```bash
+   pkill -f shadowserver_pipeline.py
+   ```
+3. To see where a run waits: `shadowserver run --stage email` prints date and subject of each e-mail it has read,
+   oldest first. `Another pipeline run is in progress`: the schedule was first; repeat step 2. If it waits at the same
+   place again, stop it (Ctrl-C) and move the e-mail after the last one printed to another folder of the mailbox.
+4. The next run continues there: nothing is lost or loaded twice.
 
 ### A report run ends with problems where it used to say ok
 
 Read **What went wrong** and **To check** on the Task monitor card, rename or remove the files it names; the next run
 loads what it can ([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
+
+**"e-mail(s) could not be processed: a copy of each is held":** the other e-mails are not affected. The copy is
+`held-message.eml` in `quarantine/mail_auth/<id>/files/`, never released as a report.
+A plain-text report with too many lines beginning with `--` is held too.
+Update Looking Glass if a newer release is out, then have every such e-mail that Shadowserver validly signed, held since a
+time (UTC), read again at the next run, on the pipeline's account in its folder:
+
+```bash
+python3 mail_auth.py again 2026-12-21T06:00
+```
+
+- It prints how many it asked for and left out (not validly signed).
+- They come from the mailbox, so a purged copy does not matter. One older than `EMAIL_DAYS` needs
+  `shadowserver run --days N`; the bell counts those deleted or moved, and a request ends after `QUARANTINE_KEEP_DAYS`.
+- One read since is not taken again, no row is loaded twice, one still unreadable is held again.
+- One e-mail, signed or not: `python3 mail_auth.py again <id>`, its whole folder name (`python3 mail_auth.py held`, or the
+  log).
+
+**"e-mail(s) were not read, because 3 e-mails signed by Shadowserver ... could not be processed":** update
+Looking Glass if a newer release is out, or report it; the rest is read on the next runs. Then read the held ones as above.
+Not validly signed, or with `MAIL_AUTH=off`: read them with `again <id>`, or all of the last N days with
+`shadowserver run --all --days N` (slower; with blocking on, an e-mail you had released is held back again).
+
+**Going back to an older release:** it does not know `again`, may offer the held e-mails for release (do not release
+them there) and copies the links still to be fetched to `shared/`, where other accounts of the server may read them.
+Before: read the held ones. After going back, while no run is active (`shadowserver status`), on the pipeline's account
+in its data folder (`DATA_DIR` in its `.env`, else its own folder):
+
+```bash
+python3 -c "import sqlite3; c = sqlite3.connect('file:.mail_state.sqlite?mode=rw', uri=True); c.execute('DROP TABLE wanted'); c.execute('DROP TABLE refused'); print('Removed')"
+```
+
+`unable to open database file` or `no such table`: the wrong folder, or already done. After `Removed`, that `--all`
+command fetches those reports and makes a new copy.
+
+The older release also cannot make the report of a finding for one organisation with ticked infections or CVEs/issues,
+approved with the analyst's views: download it before going back.
+
+**"folder(s) of quarantine/mail_auth/ could not be opened or purged":** usually made by a run as root. In the
+pipeline's data folder: `sudo chown -R <pipeline account>: quarantine`.
+
+**"report(s) arrived broken and no whole copy came since":** can come early after a run by hand over fewer days
+(`--days`) or a broken connection; the next full run takes it back if the report is there.
 
 ### Older logs after an unclean stop
 
@@ -423,8 +501,8 @@ Keys in `.env` (`LG_TARGET_<ID>_KEY`) are not affected.
 
 ### A card says Looking Glass could not be reached
 
-The service restarted or the connection dropped. The card retries, then offers **Retry**; a download retries once. Act
-only if it keeps happening ([The service](OPERATIONS.md#the-service)).
+The service restarted or the connection dropped. The card retries, then offers **Retry**. Act only
+if it keeps happening ([The service](OPERATIONS.md#the-service)).
 
 ### A quarterly report is NOT VALID, or a quarterly PDF is not made
 
@@ -453,31 +531,30 @@ A report over `QUARTERLY_PDF_MAX_PAGES` pages (600) is not made and says so.
 
 Lower the cap that fits in `.env` and restart: `COMBO_HELD_MAX`, `AUDIT_CACHE_ARCHIVES`, `GEO_CACHE_MAX`,
 `FINDING_WATCH_KEEP`, `TASK_MONITOR_USERS_MAX`, `BEACON_KEEP_MAX`, `BEACON_KEEP_DAYS`, `COPY_LIMIT_PEOPLE_MAX`,
-`CVE_CACHE_MAX_ENTRIES` ([Configuration](CONFIGURATION.md#advanced)). The days in memory are the largest part.
+`CVE_CACHE_MAX_ENTRIES` ([Configuration](CONFIGURATION.md#advanced)).
 
 ### The copy limit of a person seems to start again early
 
-The copy limits count at most `COPY_LIMIT_PEOPLE_MAX` people (10,000); past that the oldest are let go (the audit log
-still has every copy). Set it above the people who copy or trace in a day, and restart.
+Only `COPY_LIMIT_PEOPLE_MAX` people (10,000) are counted; past that the oldest are let go (the audit log has every
+copy). Set it above the people who copy or trace in a day, and restart.
 
 ### An analysis window says "Analysing..." or "Loading the details..." for several seconds
 
-The first opening per loaded day, view and selection is worked out, then kept (TECHNICAL_REFERENCE.md, "Analyses kept
-per day and viewer, and the warm-up"). Slow every time: the Task monitor's slow requests (`data/slow_requests.jsonl`,
-`manage/slow_requests.py`) name the route, time and concurrent requests.
+The first opening per loaded day, view and selection is worked out, then kept. Slow every time: the Task
+monitor's slow requests (`data/slow_requests.jsonl`, `manage/slow_requests.py`) name the route, time and concurrent
+requests.
 
 ### After a restart a card says "being worked out", or a request answers 503
 
 The warm-up is counting: "The services definitions are being worked out", or `503` with `{"working": true, ...}` and
-`Retry-After: 3` from `/api/intel/summary`, `/api/intel/leads` or `/api/kb/services` after `LG_WORK_BOUND_S` (90 s)
-(TECHNICAL_REFERENCE.md, "After a start: the warm-up first"). Ask again; past about ten minutes, look in the Task
-monitor for a failed count.
+`Retry-After: 3` from `/api/intel/summary`, `/api/intel/leads` or `/api/kb/services` after `LG_WORK_BOUND_S` (90 s). Ask
+again; past about ten minutes, look in the Task monitor for a failed count.
 
 ### A services combination code takes several seconds to look up, or every item says "held"
 
 For viewers who do not see hosts, `LG-C-...` and `LG-X-...` codes are checked against the warm-up's "services codes
 (days in memory)" counts, so the first lookup after a start is slow. Not ready within `LG_WORK_BOUND_S`, or failed:
-every item is held ("Combination code LG-...: every item held for a viewer who does not see hosts, ..."). Try again after
+every item is held. Try again after
 "Warm-up after a change of the days in memory: ..." in the log; still held: look for a failed services count in the
 Task monitor.
 
@@ -525,15 +602,14 @@ latest at start of work. A report that never comes: Settings > Workers (last run
 
 ### The bell says "The server's clock looks wrong"
 
-The clock is not synchronised, or over 2 minutes from the database server or administrators' browsers; the day changes
-by it. `sudo timedatectl set-ntp true`, then `timedatectl status` should say "System clock synchronized: yes" (on a
-separate database computer too). The alert clears within 10 minutes; Looking Glass never sets a clock.
+It is not synchronised, or over 2 minutes from the database server or administrators' browsers. `sudo timedatectl
+set-ntp true`, then `timedatectl status` should say "System clock synchronized: yes" (on a separate database
+computer too). The alert clears within 10 minutes.
 
 ### The bell says "The data folder is open to other accounts"
 
-`data/` is more open than 0700, so other accounts may read accounts, sessions and the audit log (journal line "data
-folder"). As the installation's account, run `chmod 700 data`; the
-alert clears without a restart. Looking Glass never changes the mode itself.
+`data/` is more open than 0700, so other accounts may read accounts, sessions and the audit log. As the
+installation's account, run `chmod 700 data`; the alert clears without a restart.
 
 ### The bell says "N definitions set aside"
 
@@ -543,8 +619,8 @@ on the Definitions page, or remove it.
 
 ### The bell says reference files were kept aside
 
-Changed reference files moved to `data/legacy-reference-<date>/` and are no longer read; the release's copies are used. Write what you still need as
-site definitions on the Definitions page.
+Changed reference files moved to `data/legacy-reference-<date>/` and are no longer read. Write what you still
+need as site definitions on the Definitions page.
 
 ### A status code shows as masked (AS-number-only mode)
 

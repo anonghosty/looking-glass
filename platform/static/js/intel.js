@@ -443,19 +443,44 @@
     return box;
   }
 
+  // what is counted and how the two sides are joined, said once at the top of the view (2026-12-21: a figure's unit, the
+  // matching rule and a day's difference between the two platforms all went unsaid)
+  function acrossNote(d) {
+    const s = d.stores || (d.cross || {}).stores, w = el("div", "ig-xnote");
+    w.append(el("p", null, "Every figure beside a report is a number of devices, unless it says records. In a list that ends in a total, each device is in one row. Devices are matched by exact IP address: one that changed address, or uses IPv4 in one report and IPv6 in the other, is not matched."));
+    if (s && ((s.services || []).length || (s.communications || []).length)) {
+      const day = (x) => (x || []).join(", ") || "no day in memory";
+      w.append(el("p", s.differ ? "warn" : null, `Report day: services ${day(s.services)}, infections ${day(s.communications)}.${s.differ ? " The two days differ, so the two sides cannot be compared: a device can be missing from one." : ""}`));
+    }
+    return w;
+  }
+  // the count of this view's devices (across_tally.py): over every report of both platforms, or of this name's own
+  const tallyOf = (d) => (d.cross || {}).tally || (d.across || {}).tally || null;
+  // a report's devices in the left column, before its records: "82 of 88 devices · "
+  function repDevices(d, r) {
+    const n = r.devices ?? r.hosts, t = tallyOf(d);
+    return n == null ? "" : t && t.devices > n ? `${fmt(n)} of ${plural(t.devices, "device")} · ` : `${plural(n, "device")} · `;
+  }
+  // a report with its count, the unit named: "Sinkhole HTTP 12 devices"
+  const repCount = (name, n, unit) => { const c = el("span", "ig-rchip"); c.append(document.createTextNode(name), el("b", null, plural(n, unit))); return c; };
+
+  // a report in a group, with the group's number: "Vulnerable HTTP 10"
+  const numChip = (name, n) => { const c = el("span", "ig-rchip"); c.append(document.createTextNode(name), el("b", null, fmt(n))); return c; };
+
   function acrossView(pane) {
-    const d = st.d, a = d.across || {};
+    const d = st.d, a = d.across || {}, all = tallyOf(d) || { devices: a.devices || 0, multi: a.multi_devices || 0 };
     const path = el("div", "ig-path");
     path.append(el("code", null, d.title || d.name), el("span", "ig-sep", "›"), el("b", null, "Across reports"), el("span", "ig-sep", "›"),
-      el("span", null, `${plural(a.devices || 0, "device")} · ${fmt(a.multi_devices || 0)} seen in more than one report`));
-    pane.append(path);
+      el("span", null, `${plural(all.devices, "device")} · ${fmt(all.multi)} seen in more than one report`));
+    pane.append(path, acrossNote(d));
     if (d.section === "services") pane.append(sinkCard(d));   // the hosts that also call botnet sinkholes, first
     if (d.cross) pane.append(everyCard(d));                  // the same hosts in every other category
+    else if (d.section !== "pattern" && a.devices) pane.append(el("p", "ig-empty", "The other categories could not be counted just now: open this again in a moment."));
     // 0. combinations across reports: for devices in two or more reports, exactly what each carried in each report
     const c0 = el("article", "ig-card ig-xcombos");
     const h0 = el("header", "ig-card-h"), t0 = el("div", "ig-card-t");
     t0.append(el("i"), el("b", null, "Combinations across reports"),
-      el("span", null, `${plural(a.cross_combos_total || 0, "exact pattern")} among the ${plural(a.multi_devices || 0, "device")} seen in more than one report: what each device carried in each report`));
+      el("span", null, `${plural(a.cross_combos_total || 0, "exact pattern")} among the ${plural(a.multi_devices || 0, "device")} seen in more than one ${d.section === "infections" || d.section === "issues" ? "of this name's own reports" : "report"}: what each device carried in each report`));
     h0.append(t0); c0.append(h0);
     const xs = (a.cross_combos || []).filter((x) => !st.q || x.parts.some((p) => p.items.some((v) => v.toLowerCase().includes(st.q))));
     if (!xs.length) {
@@ -463,10 +488,10 @@
       else if (d.section === "services") c0.append(el("p", "ig-empty", (a.multi_devices || 0)
         ? `${plural(a.multi_devices, "device")} of this report ${a.multi_devices === 1 ? "is" : "are"} in other services reports too, but no exact pattern is shared by ${d.min_hosts || 5} or more: smaller groups are not shown, to keep hosts unidentifiable.`
         : "None of this report's devices is in another services report on the report day."));
-      else if (a.multi_devices || 0) c0.append(el("p", "ig-empty", "No exact pattern to show."));
+      else if (a.multi_devices || 0) c0.append(el("p", "ig-empty", "No device in more than one report carried this pattern's set there."));
       else c0.append(noOverlap(st.d.reports.map((r) => r.report)));
     }
-    const ulx = el("ul", "ig-xc"), maxx = Math.max(1, ...xs.map((x) => x.devices));
+    const ulx = el("ul", "ig-xc");
     const chipSet = (items) => {
       const set = el("div", "ig-set");
       if (!items.length) { const n = el("span", "ig-none", "no indicator: this report carries only the name"); n.title = "The records of this report name the infection but carry no domain, lookup, user agent or tag for it"; set.append(n); }
@@ -491,49 +516,44 @@
       if (same && x.parts.length > 1) {
         const blk = el("div", "ig-xc-part same");
         const hd = el("div", "ig-xc-reps"); hd.append(el("span", "ig-xc-rep", x.parts.length === 2 ? "Same in both reports" : `Same in all ${x.parts.length} reports`));
-        for (const p of x.parts) hd.append(el("span", "ig-xc-rname", rn(p.report)));
+        for (const p of x.parts) hd.append(numChip(rn(p.report), x.devices));
         blk.append(hd, chipSet(x.parts[0].items)); parts.append(blk);
       } else {
-        for (const p of x.parts) { const blk = el("div", `ig-xc-part${p.report === d.name ? " cur" : ""}`); blk.append(el("span", "ig-xc-rep", rn(p.report)), chipSet(p.items)); parts.append(blk); }
+        for (const p of x.parts) { const blk = el("div", `ig-xc-part${p.report === d.name ? " cur" : ""}`); const hd = el("div", "ig-xc-reps"); hd.append(numChip(rn(p.report), x.devices)); blk.append(hd, chipSet(p.items)); parts.append(blk); }
       }
       if (st.focus && !x.parts.some((p) => p.items.includes(st.focus))) li.classList.add("dim");
       if (x.carries) parts.append(carriesLine(x.carries, x.devices));
       const pat = x.parts.map((p) => `${rn(p.report)}: ${p.items.join(", ") || "-"}`).join(" | ");
       if (x.code) { const cr = el("div", "ig-code-row"); cr.append(codeChip(x.code, `${d.title || d.name} across ${pat}`), noteBtn(x.code, `Across ${pat}`)); parts.append(cr); }
+      if (x.note) parts.append(el("div", "ig-carries-none", x.note));       // its code covers more devices, or files leave a value out
       li.append(stat, parts, iconBtn(ICON.copy, "Copy this pattern on one line (with its code)", () => copy((x.code ? `${x.code}: ` : "") + pat, "this pattern")));
       li.title = `${plural(x.devices, "device")} carried exactly this, report by report`;
       ulx.append(li);
     }
-    void maxx;
-    // the server sends the 12 most frequent (intel.py): say so when there are more
-    const xTotal = Math.max((a.cross_combos || []).length, Number(a.cross_combos_total ?? (a.totals || {}).cross_combos) || 0);
-    c0.append(ulx, el("p", "ig-foot", "Each row is one exact pattern: the reports a device was seen in and, for each, everything it carried there. Devices counted, never shown." +
-      (xTotal > (a.cross_combos || []).length ? ` The ${(a.cross_combos || []).length} most frequent of ${fmt(xTotal)} are shown.` : "")));
-    pane.append(c0);
-    // 1. the sets of reports the devices were seen in
-    const c1 = el("article", "ig-card ig-combos");
-    const h1 = el("header", "ig-card-h"), t1 = el("div", "ig-card-t");
-    t1.append(el("i"), el("b", null, "Reports seeing the same devices"),
-      el("span", null, `${plural(a.report_sets_total || 0, "exact set")} of reports per device · devices counted, never shown`));
-    h1.append(t1); c1.append(h1);
-    const ul1 = el("ul", "ig-sets"), max1 = Math.max(1, ...(a.report_sets || []).map((s) => s.devices));
-    for (const s of a.report_sets || []) {
-      const li = el("li", s.reports.length > 1 ? "multi" : "");
-      const set = el("div", "ig-set");
-      s.reports.forEach((x, i) => { if (i) set.append(el("span", "ig-plus", " + ")); set.append(el("span", "ig-rchip", rn(x))); });
-      if (s.reports.length > 1) set.append(el("span", "ig-xtag", `${s.reports.length} reports`));
-      const bar = el("div", "ig-mbar"); const f = el("i"); f.style.width = `${Math.max(2, (s.devices / max1) * 100)}%`; bar.append(f);
-      const n = el("span"); n.append(el("b", null, fmt(s.devices)), el("small", null, pct(s.share))); bar.append(n);
-      const dv = el("span", "ig-f-host"); dv.append(svg(ICON.host, 12), document.createTextNode("devices"));
-      li.append(set, bar, dv, el("span"), el("span"));
-      ul1.append(li);
+    c0.append(ulx);
+    // what the rows leave out, by name, and what they add up to (a search shows only its matches: no total)
+    if (a.multi_devices && !st.q) {
+      const end = el("ul", "ig-sets"), left = window.LGTally.rest(a.cross_combos_smaller);
+      const line = (n, what, sum) => tallyRow(end, { n, what, sum }, a.multi_devices, 1);
+      if (left) tallyRow(end, left, a.multi_devices, 1);
+      if (a.cross_combos_without) line(a.cross_combos_without, "in more than one report, without this pattern's set there");
+      line(a.multi_devices, "Total in more than one report", true);
+      c0.append(end);
     }
-    if (!(a.report_sets || []).length) c1.append(el("p", "ig-empty", d.section === "services"
-      ? `No set of reports is shared by ${d.min_hosts || 5} or more devices.` : "No set of reports to show."));
-    const sTotal = Math.max((a.report_sets || []).length, Number(a.report_sets_total ?? (a.totals || {}).report_sets) || 0);
-    c1.append(ul1, el("p", "ig-foot", "Each row is one exact set of reports a device was seen in for this name, in the days held in memory." +
-      (sTotal > (a.report_sets || []).length ? ` The ${(a.report_sets || []).length} most frequent of ${fmt(sTotal)} are shown.` : "")));
-    pane.append(c1);
+    const others = d.cross ? Math.max(0, all.multi - (a.multi_devices || 0)) : 0;
+    c0.append(el("p", "ig-foot", "Each row is one exact pattern: the reports a device was seen in and, for each, everything it carried there. Devices counted, never shown." +
+      (others ? ` ${plural(others, "more device")} ${others === 1 ? "is" : "are"} in one of this name's own reports and in other reports: counted in the groups above.` : "")));
+    pane.append(c0);
+    // 1. a pattern window: the sets of reports its devices were seen in (elsewhere the panel above shows them)
+    if (a.tally && !(d.cross || {}).tally) {
+      const c1 = el("article", "ig-card ig-combos");
+      const h1 = el("header", "ig-card-h"), t1 = el("div", "ig-card-t");
+      t1.append(el("i"), el("b", null, "Reports seeing the same devices"),
+        el("span", null, `${plural(a.tally.groups_total, "exact set")} of two or more reports · devices counted, never shown`));
+      h1.append(t1); c1.append(h1, tallyRows(a.tally),
+        el("p", "ig-foot", "Each row is one exact set of reports, on the report day; each device is in one row."));
+      pane.append(c1);
+    }
     if (d.section === "services" || st.pattern) return;   // services: the sinkhole card is at the top; a pattern: no per-name indicators
     // 2. indicators seen in more than one report
     const c2 = el("article", "ig-card g-net");
@@ -548,7 +568,7 @@
       const li = el("li");
       const main = el("div", "ig-x-main"); main.append(el("code", null, x.value), el("small", null, x.kinds.join(" · ")));
       const where = el("div", "ig-x-where");
-      for (const [rep, n] of Object.entries(x.where)) { const c = el("span", "ig-rchip"); c.append(document.createTextNode(rep), el("b", null, fmt(n))); where.append(c); }
+      for (const [rep, n] of Object.entries(x.where)) where.append(repCount(rep, n, "record"));
       li.append(main, where, iconBtn(ICON.copy, `Copy ${x.value}`, () => copy(x.value, "the indicator")));
       ul2.append(li);
     }
@@ -557,32 +577,42 @@
     pane.append(c2);
   }
 
-  // every report that led to a finding, grouped by kind: "Sinkhole reports 1: Sinkhole DNS (1)", "Services reports 3: …"
-  function seenIn(groups) {
-    const w = el("div", "ig-seenin");
-    for (const g of groups || []) {
-      const r = el("div", "ig-seenin-r");
-      r.append(el("span", "ig-seenin-k", `${g.kind} ${g.reports.length}`),
-        el("span", "ig-seenin-l", g.reports.map((x) => `${x.title} (${fmt(x.hosts)})`).join(" · ")));
-      w.append(r);
-    }
-    return w;
+  // every report that led to a name, as groups that add up to the name's number (across-tally.js)
+  const SEEN = { more: "ig-more", fold: 4, box: "ig-seenin", list: () => el("div", "ig-seenin"),
+    put: (w, x) => { const r = el("div", "ig-seenin-r"); r.append(el("span", "ig-seenin-k", x.label), el("span", "ig-seenin-l", window.LGTally.say(x))); w.append(r); } };
+  const seenIn = (t) => window.LGTally.draw(t, SEEN);
+  // the groups of a view, one row each: every report with the group's number, its bar and its devices (the rows of
+  // "Reports seeing the same devices"); the smaller groups, one report only and the total close the list
+  function tallyRow(ul, x, total, max) {
+    const li = el("li", x.reports?.length > 1 ? "multi" : ""), set = el("div", "ig-set");
+    (x.reports || []).forEach((r, i) => { if (i) set.append(el("span", "ig-plus", " + ")); const c = numChip(r.title, x.n); c.title = r.kind || ""; set.append(c); });
+    if (x.reports?.length > 1) set.append(el("span", "ig-xtag", `${x.reports.length} reports`));
+    if (!x.reports) set.append(el(x.sum ? "b" : "span", x.sum ? null : "ig-none", x.n == null ? `${x.label} ${x.what}` : x.what));
+    const bar = el("div", "ig-mbar"), f = el("i"), n = el("span");
+    if (x.reports) { f.style.width = `${Math.max(2, (x.n / max) * 100)}%`; bar.append(f); }
+    if (x.n != null) n.append(el("b", null, fmt(x.n)), el("small", null, pct(x.n / Math.max(1, total))));
+    bar.append(n);
+    const dv = el("span", "ig-f-host"); dv.append(svg(ICON.host, 12), document.createTextNode(x.n === 1 ? "device" : "devices"));
+    li.append(set, bar, x.n == null ? el("span") : dv, el("span"), el("span")); ul.append(li);
+  }
+  function tallyRows(t) {
+    const max = Math.max(1, ...(t.groups || []).map((g) => g.devices));
+    return window.LGTally.draw(t, { more: "ig-more", open: (st.open || {}).tally, onOpen: () => { st.open = { ...(st.open || {}), tally: true }; paint(); },
+      list: () => el("ul", "ig-sets"), put: (ul, x) => tallyRow(ul, x, t.devices, max) });
   }
   // services: the report's devices that the network communications reports show calling botnet sinkholes, per infection,
   // each with its code (an analyst gets exactly those devices of this report)
   function sinkCard(d) {
-    const s = d.sinkholes || { hosts: 0, share: 0, names: [] };
+    const s = d.sinkholes || { hosts: 0, share: 0, names: [] }, noDay = d.stores && !(d.stores.communications || []).length;
     const c = el("article", `ig-card g-cred ig-sink${s.hosts ? " on" : ""}`);
     const h = el("header", "ig-card-h"), t = el("div", "ig-card-t");
     t.append(el("i"), el("b", null, "Also calling botnet sinkholes"),
       el("span", null, s.hosts ? `${plural(s.hosts, "device")} (${pct(s.share)} of this report's) are in the network communications reports too: an exposed service on a device that is already infected`
-        : "None of this report's devices is in the network communications reports of the report day"));
+        : noDay ? "Not available: no day of the network communications reports is in memory"
+          : "None of this report's devices is in the network communications reports of the report day"));
     h.append(t); c.append(h);
-    if ((s.reports || []).length) {                // which sinkhole reports these hosts are in
-      const reps = el("div", "ig-set ig-sink-reps");
-      reps.append(el("span", "ig-sink-k", "In the sinkhole reports"));
-      for (const r of s.reports) { const c2 = el("span", "ig-rchip"); c2.append(document.createTextNode(r.report), el("b", null, fmt(r.hosts))); reps.append(c2); }
-      c.append(reps);
+    if (s.hosts && s.sets) {                       // which sinkhole reports these hosts are in, each host once
+      const reps = el("div", "ig-set ig-sink-reps"); reps.append(el("span", "ig-sink-k", "In the sinkhole reports"), seenIn(s.sets)); c.append(reps);
     }
     const rows = (s.names || []).filter((x) => !st.q || x.name.toLowerCase().includes(st.q));
     if (rows.length) {
@@ -594,8 +624,7 @@
         const nm = el("button", "ig-where-name", x.name); nm.type = "button"; nm.title = `Intel gathered for ${x.name}`;
         nm.addEventListener("click", (e) => { e.stopPropagation(); open(x.name, "infections"); });
         main.append(nm);
-        if (x.seen_in?.length) main.append(seenIn(x.seen_in));
-        else if (x.reports?.length) main.append(el("span", "ig-sink-in", `in ${x.reports.map((r) => r.report).join(", ")}`));
+        if (x.sets) main.append(seenIn(x.sets));
         if (x.code) main.append(codeChip(x.code, `${d.title || d.name}: devices also calling botnet sinkholes as ${x.name}`),
           noteBtn(x.code, `${d.title || d.name}: hosts also calling botnet sinkholes as ${x.name}`));
         const f = el("div", "ig-fig"), hh = el("span", "ig-f-host"); hh.append(svg(ICON.host, 12), document.createTextNode(fmt(x.hosts)));
@@ -604,7 +633,8 @@
         li.append(main, f, iconBtn(ICON.copy, `Copy ${x.name}`, () => copy(x.name, "the name"), "ig-v-copy"));
         ul.append(li);
       }
-      c.append(ul, el("p", "ig-foot", "Threat names, not hosts. A code gives an analyst exactly the devices of this report that call a sinkhole as that infection."));
+      const more = Math.max(0, (s.names_total || 0) - (s.names || []).length);
+      c.append(ul, el("p", "ig-foot", `${more ? `And ${fmt(more)} more infections. ` : ""}A device with two infections is in both rows. A code gives an analyst exactly the devices of this report that call a sinkhole as that infection.`));
     }
     return c;
   }
@@ -612,23 +642,17 @@
   // are in with their pattern combinations, the CVEs and issues on them, the infections they call sinkholes as; codes
   // with "Move to notes"; values clickable like everywhere in this window
   function everyCard(d) {
-    const x = d.cross, me = String(d.name).toLowerCase();
+    const x = d.cross, me = String(d.name).toLowerCase(), t0 = x.tally;
     const c = el("article", "ig-card ig-every");
     const h = el("header", "ig-card-h"), t = el("div", "ig-card-t");
     t.append(el("i"), el("b", null, "In every other category"),
-      el("span", null, `the same ${d.section === "issues" ? "hosts" : "devices"} in the services reports, with the CVEs, issues and infections on them · counts and codes only`));
+      el("span", null, "the same devices in the services reports, with the CVEs, issues and infections on them · counts and codes only"));
     h.append(t); c.append(h);
-    // where these hosts were seen: every report, grouped by kind (sinkhole, vulnerability, services, other categories)
-    if ((x.sources || []).length) {
+    // where these hosts were seen: one row per exact set of reports, adding up to every device (the user, 2026-12-21)
+    if (t0) {
       const w = el("div", "ig-src");
-      w.append(el("b", "ig-src-h", `Where these ${d.section === "issues" ? "hosts" : "devices"} were seen`));
-      for (const s of x.sources) {
-        const r = el("div", "ig-src-r");
-        r.append(el("span", "ig-src-k", `${s.reports.length} ${s.kind.replace(/ reports$/, "").toLowerCase()} report${s.reports.length === 1 ? "" : "s"}`));
-        const list = el("div", "ig-src-l");
-        for (const x2 of s.reports) { const ch = el("span", "ig-rchip"); ch.append(document.createTextNode(x2.title), el("b", null, fmt(x2.hosts))); list.append(ch); }
-        r.append(list); w.append(r);
-      }
+      w.append(el("b", "ig-src-h", `Where these hosts were seen: ${plural(t0.devices, "device")}`),
+        tallyRows(t0), window.LGTally.byReport(x.sources, t0.devices, SEEN));
       c.append(w);
     }
     const qOk = (s) => !st.q || s.toLowerCase().includes(st.q);
@@ -639,18 +663,17 @@
     const svcSec = d.section === "services";
     const infs = svcSec ? [] : (x.infections || []).filter((i) => i.name.toLowerCase() !== me && qOk(i.name));
     const bi = svcSec ? el("div") : block(d.section === "issues" ? "Infections" : "Other infections", !infs.length ? "none"
-      : d.section === "issues" ? `${plural(x.infections_hosts, "host")} calling botnet sinkholes` : `${plural(infs.length, "other infection")} on these devices`, "inf");
+      : d.section === "issues" ? `${plural(x.infections_hosts, "device")} calling botnet sinkholes` : `${plural(infs.length, "other infection")} on these devices`, "inf");
     if (!infs.length && !svcSec) bi.append(el("p", "ig-empty", d.section === "issues" ? "None of these hosts calls a botnet sinkhole on the report day." : "These devices call no other infection's sinkhole on the report day."));
     for (const i of infs) {
       const row = el("div", `ig-every-r${st.focus && st.focus !== i.name ? " dim" : ""}`);
       const nm = el("button", "ig-where-name", i.name); nm.type = "button"; nm.title = `Intel gathered for ${i.name}`;
       nm.addEventListener("click", (e) => { e.stopPropagation(); open(i.name, "infections"); });
-      row.append(nm, el("span", "ig-every-n", plural(i.hosts, "host")));
+      row.append(nm, el("span", "ig-every-n", plural(i.hosts, "device")));
       // ONE code for the infection, with Move to notes; the reports its devices are in are named, without codes of
       // their own (the user, 2026-11-19: "only the infection name should be moved to notes")
       const what = `Hosts also calling botnet sinkholes as ${i.name}`;
-      const reps = (i.reports || []).map((r) => `${r.title} (${fmt(r.hosts)})`).join(" · ");
-      if (reps) row.append(el("span", "ig-every-in ig-every-reps", `in ${reps}`));
+      if (i.sets) { const w = seenIn(i.sets); w.classList.add("ig-every-reps"); row.append(w); }
       const cr = el("div", "ig-code-row");
       if (i.code) cr.append(codeChip(i.code, what), noteBtn(i.code, what));
       else cr.append(el("span", "ig-held", "Fewer than 5 devices: no lasting code for this role. An analyst can drill into it."));
@@ -667,8 +690,7 @@
       iss.forEach((i, n) => {
         const row = el("div", `ig-every-ir${st.focus && st.focus !== i.name ? " dim" : ""}`); if (n >= 12 && !openI) row.hidden = true;
         const b = chipOf(i.name); b.classList.add(/^CVE-/i.test(i.name) ? "cve" : "iss"); b.append(el("em", null, fmt(i.hosts)));
-        const w = i.seen_in?.length ? seenIn(i.seen_in) : el("span", "ig-every-in", `in ${(i.reports || []).map((r) => `${r.title} (${fmt(r.hosts)})`).join(", ") || "the services reports"}`);
-        row.append(b, w);
+        row.append(b, i.sets ? seenIn(i.sets) : el("span"));
         // ONE code for the CVE / issue (its devices in the reports it was found in), with Move to notes (the user,
         // 2026-11-19: not one per report); fewer than 5 devices: no lasting code (small_codes.py)
         const what = `Hosts carrying ${i.name}`;
@@ -693,21 +715,12 @@
     const KORD = ["Vulnerability reports", "Services reports"];
     const kinds = [...new Set(svc.map((s) => s.kind || "Services reports"))].sort((a, b) => ((KORD.indexOf(a) + 1) || 9) - ((KORD.indexOf(b) + 1) || 9));
     svc.sort((a, b) => kinds.indexOf(a.kind || "Services reports") - kinds.indexOf(b.kind || "Services reports") || b.hosts - a.hosts);
-    if (svc.length) {
-      const sum = el("div", "ig-seenin ig-svc-kinds");
-      for (const k of kinds) {
-        const of = svc.filter((s) => (s.kind || "Services reports") === k);
-        const r = el("div", "ig-seenin-r"); r.append(el("span", "ig-seenin-k", `${k} ${of.length}`), el("span", "ig-seenin-l", of.map((s) => `${s.title} (${fmt(s.hosts)})`).join(" · ")));
-        sum.append(r);
-      }
-      bs.append(sum);
-    }
     let lastKind = null;
     svc.forEach((s, n) => {
       const kind = s.kind || "Services reports";
       if (kind !== lastKind) { lastKind = kind; const kh = el("div", "ig-every-kh", `${kind} · ${svc.filter((x) => (x.kind || "Services reports") === kind).length}`); if (n >= 6 && !open_) kh.hidden = true; bs.append(kh); }
       const r = el("div", "ig-every-s"); if (n >= 6 && !open_) r.hidden = true;
-      const hh = el("div", "ig-every-r"); hh.append(el("b", null, s.title), el("span", "ig-every-n", plural(s.hosts, "host"))); r.append(hh);
+      const hh = el("div", "ig-every-r"); hh.append(el("b", null, s.title), el("span", "ig-every-n", t0 ? `${fmt(s.hosts)} of ${plural(t0.devices, "device")}` : plural(s.hosts, "device"))); r.append(hh);
       // the first 3 sets of each report, then how many more and a button for every one (2026-11-26: the rest went unsaid)
       const sets = (s.combinations || []).filter((k) => k.items.length);
       const setsOpen = !!(st.open?.sets || {})[s.title];
@@ -715,7 +728,7 @@
       for (const k of setsOpen ? sets : sets.slice(0, 3)) {
         const row = el("div", `ig-every-k${st.focus && !k.items.includes(st.focus) ? " dim" : ""}`);
         const set = el("div", "ig-set"); k.items.forEach((v, j) => { if (j) set.append(el("span", "ig-plus", " + ")); set.append(chipOf(v)); });
-        const cr = el("div", "ig-code-row"); cr.append(el("span", "ig-every-n", plural(k.hosts, "host")));
+        const cr = el("div", "ig-code-row"); cr.append(el("span", "ig-every-n", plural(k.hosts, "device")));
         // fewer than 5 devices: the pattern is shown, without a lasting code (small_codes.py); an analyst drills into it
         if (k.code) cr.append(codeChip(k.code, `${s.title}: ${k.items.join(" + ")}`), noteBtn(k.code, `${s.title}: ${k.items.join(" + ")}`));
         else cr.append(el("span", "ig-held", `Fewer than 5 devices: no lasting code for this role. An analyst can drill into it.`));
@@ -903,22 +916,25 @@
     const rail = el("nav", "ig-rail"); rail.setAttribute("role", "tablist"); rail.setAttribute("aria-label", "Reports");
     rail.append(el("div", "ig-rail-h", svc ? "This report" : `Seen in ${plural(d.reports.length, "report")}`));
     const maxRec = Math.max(1, ...d.reports.map((r) => r.records));
-    const crossAny = d.cross && ((d.cross.services || []).length || (d.cross.issues || []).length || (d.cross.infections || []).length);
+    // the name this window is about is not "another category" of its own devices
+    const others = (xs) => (xs || []).some((x) => x.name.toLowerCase() !== String(d.name).toLowerCase());
+    const crossAny = d.cross && ((d.cross.services || []).length || others(d.cross.issues) || others(d.cross.infections));
     const cross = d.reports.length > 1 || !!d.across_always || !!crossAny;
     if (cross) {                                   // the view across the reports, first in the rail
       const a = d.across || {};
       const b = el("button", "ig-rep-btn ig-rep-x"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = -1;
       b.append(el("span", "ig-rep-n", "Across reports"), el("span", "ig-rep-m", svc
-        ? `${fmt(a.multi_devices || 0)} in other reports · ${fmt(d.sinkholes?.hosts || 0)} calling sinkholes`
-        : `${plural(a.cross_combos_total || 0, "combination")} · ${plural(a.multi_devices || 0, "device")} in 2+`));
+        ? `${plural(a.multi_devices || 0, "device")} in other reports · ${fmt(d.sinkholes?.hosts || 0)} calling sinkholes`
+        : `${plural((tallyOf(d) || {}).multi ?? (a.multi_devices || 0), "device")} in more than one report · ${plural(a.cross_combos_total || 0, "combination")} in its own reports`));
       if (svc && d.sinkholes?.hosts) b.classList.add("alert");
-      if (a && !(a.multi_devices || 0)) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
+      // a name in one report of its own, its devices in the other categories: the view opens, it holds their card
+      if (!(a.multi_devices || (!svc && crossAny))) rail.append(railNone(b)); else { b.addEventListener("click", () => pick(-1)); rail.append(b); }
     }
     d.reports.forEach((r, i) => {
       const b = el("button", "ig-rep-btn"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.i = i;
       const kinds = r.indicators.length;
       b.append(el("span", "ig-rep-n", svc ? "Patterns and combinations" : rn(r.report)),
-        el("span", "ig-rep-m", `${plural(r.records, "record")} · ${kinds ? plural(kinds, svc ? "field" : "kind") : svc ? "tags only" : "name only"}`));
+        el("span", "ig-rep-m", `${repDevices(d, r)}${plural(r.records, "record")} · ${kinds ? plural(kinds, svc ? "field" : "kind") : svc ? "tags only" : "name only"}`));
       const bar = el("i", "ig-rep-bar"); bar.style.width = `${Math.max(3, (r.records / maxRec) * 100)}%`; b.append(bar);
       if (!kinds) b.classList.add("bare");
       b.addEventListener("click", () => pick(i)); rail.append(b);
@@ -1247,7 +1263,7 @@
       const one = a && !(a.multi_devices || 0) && (a.report_sets || []).length === 1 ? a.report_sets[0] : null;
       b.append(el("span", "ig-rep-n", "Across reports"), el("span", "ig-rep-m", one
         ? `${one.devices === a.devices ? "all " : ""}${plural(one.devices, "device")} in one report only: ${(a.labels || {})[one.reports[0]] || one.reports[0]}`
-        : a ? `${plural(a.cross_combos_total || 0, "combination")} · ${plural(a.multi_devices || 0, "device")} in 2+`
+        : a ? `${plural(a.multi_devices || 0, "device")} in more than one report · ${plural(a.cross_combos_total || 0, "combination")}`
         // issues that are reports only (services reports: no records counted here) say their hosts, not "0 records"
         // (the user, 2026-12-11)
         : reports.some((r) => r.records) ? `${plural(reports.length, "issue")} side by side · ${fmt(reports.reduce((s, r) => s + r.records, 0))} records`
@@ -1529,7 +1545,7 @@
     card.hidden = !d.leads.length;
   }
 
-  // per name: the devices seen in two or more of its reports (the Definitions tables' "Across reports" column)
+  // per name: the devices seen in two or more of its own reports (the Definitions tables' "Across its own reports" column)
   const acrossOf = (section, name) => ((summary || {}).across?.[section] || {})[section === "issues" ? name : String(name).toLowerCase()] || null;
   const recordsOf = (section, name) => Object.values(((summary || {})[section] || {})[section === "issues" ? name : String(name).toLowerCase()] || {}).reduce((s, r) => s + (r.records || 0), 0);
   window.LGIntel = { open, openPattern, leads, decorate, summaryReady, acrossOf, recordsOf };

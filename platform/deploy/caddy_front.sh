@@ -31,6 +31,8 @@
 #                       is (.env, the service's address and port, its certificate), says what will change and asks once,
 #                       then moves Looking Glass to 127.0.0.1 behind Caddy on the same port people use. If a step
 #                       fails, everything is put back as it was. A copy of what it changes is kept in backups/.
+#   deploy/caddy_front.sh trust-proxy [--project DIR]   TRUST_PROXY=1 in the platform's .env, nothing else (the installer,
+#                       when Caddy comes in front of an installation whose .env is kept); adopt writes it the same way
 #   deploy/caddy_front.sh sync   [--project DIR]    copy a renewed certificate to Caddy and restart it
 #   deploy/caddy_front.sh render --domain D --public-port P --backend-port B [--ca-bundle FILE]   print the Caddyfile
 #   deploy/caddy_front.sh update                    Caddy's newest version (key checked; ours kept; checked through it)
@@ -40,12 +42,12 @@
 set -Eeuo pipefail
 _pc="$(dirname "$(readlink -f "$0")")/pycache.sh"   # no compiled Python beside the code (deploy/pycache.sh)
 # shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
-if [ -f "$_pc" ]; then . "$_pc"
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$_pc" ]]; then . "$_pc"
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 # never a silent stop (2026-11-26: adopt answered with nothing on a server): any step that fails says where and what
 # (said once, by the script itself: not again by each $( ) inside it)
 on_err() {
-  [ "$BASHPID" = "$$" ] || [ -n "${LG_IN_STEP:-}" ] || return 0     # adopt's Caddy step runs in its own process
+  [[ "$BASHPID" = "$$" ]] || [[ -n "${LG_IN_STEP:-}" ]] || return 0     # adopt's Caddy step runs in its own process
   echo "caddy_front: stopped at line $2, at: $3 (exit $1). Nothing after that step was done." >&2
 }
 trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
@@ -160,9 +162,9 @@ table_owner() {   # <this installation's public port>: 0 = no such table, or our
   grep -qE '^[[:space:]]*table inet lg_caddy([[:space:]{]|$)' <<< "$lst" || return 0
   ports="$(sed -n 's/.*tcp dport \([0-9]\{1,5\}\) ct state new add @conn[46] .*/\1/p' <<< "$lst" | sort -u | tr '\n' ' ')"
   ports="${ports% }"
-  if [ -z "${1:-}" ]; then echo "the firewall table inet lg_caddy is here, but this installation's public port could not be read (its Caddyfile, $CONF); check the Caddyfile"; return 1; fi
-  if [ -z "$ports" ]; then echo "the firewall table inet lg_caddy here names no public port of Looking Glass's"; return 1; fi
-  if [ "$ports" != "$1" ]; then echo "the firewall table inet lg_caddy here is for port $ports, not $1: another installation sharing this network made it"; return 1; fi
+  if [[ -z "${1:-}" ]]; then echo "the firewall table inet lg_caddy is here, but this installation's public port could not be read (its Caddyfile, $CONF); check the Caddyfile"; return 1; fi
+  if [[ -z "$ports" ]]; then echo "the firewall table inet lg_caddy here names no public port of Looking Glass's"; return 1; fi
+  if [[ "$ports" != "$1" ]]; then echo "the firewall table inet lg_caddy here is for port $ports, not $1: another installation sharing this network made it"; return 1; fi
   return 0
 }
 table_guard() {
@@ -173,9 +175,9 @@ table_guard() {
   die "$why. Nothing changed. See it: sudo nft list table inet lg_caddy (installations sharing one network stack cannot each have Caddy in front)"
 }
 
-cmd="${1:-}"; [ $# -gt 0 ] && shift
+cmd="${1:-}"; [[ $# -gt 0 ]] && shift
 project="$(cd "$(dirname "$0")/.." && pwd)"; domain=""; pport=""; bport=""; cab=""; limit=100; internal=0; name=""; yes=0
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --yes) yes=1; shift ;;
     --conn-limit) limit="$2"; shift 2 ;;
@@ -189,7 +191,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 die() { echo "caddy_front: $*" >&2; exit 1; }
-need_root() { [ "$(id -u)" = 0 ] || die "run it with sudo"; }
+need_root() { [[ "$(id -u)" = 0 ]] || die "run it with sudo"; }
 # A file of the installation's data/ (the service's user may change it): read as that user, never as root, and never
 # through a link (the file itself, opened with O_NOFOLLOW; a folder on the way that is a link is refused too). Its
 # content goes to stdout. Refused (exit 1, said) when it is a link or not a plain file.
@@ -198,15 +200,15 @@ read_data() {
   case "$f" in "$project"/data/*) ;; *) cat -- "$f"; return ;; esac
   local rel="${f#"$project"/}" part="$project"
   local IFS=/
-  for seg in $rel; do part="$part/$seg"; [ -L "$part" ] && { echo "caddy_front: $part is a link: refused (data/ is read as it is, never through a link)" >&2; return 1; }; done
-  [ -f "$f" ] || { echo "caddy_front: $f is not a plain file" >&2; return 1; }
+  for seg in $rel; do part="$part/$seg"; [[ -L "$part" ]] && { echo "caddy_front: $part is a link: refused (data/ is read as it is, never through a link)" >&2; return 1; }; done
+  [[ -f "$f" ]] || { echo "caddy_front: $f is not a plain file" >&2; return 1; }
   o="$(stat -c %U "$project")"
   local py='import os,sys
 fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
 import stat as S
 if not S.S_ISREG(os.fstat(fd).st_mode): sys.exit("not a plain file")
 with os.fdopen(fd,"rb") as fh: sys.stdout.buffer.write(fh.read(1<<20))'
-  if [ "$(id -u)" = 0 ] && [ -n "$o" ] && [ "$o" != root ]; then
+  if [[ "$(id -u)" = 0 ]] && [[ -n "$o" ]] && [[ "$o" != root ]]; then
     runuser -u "$o" -- python3 -c "$py" "$f"
   else
     python3 -c "$py" "$f"
@@ -216,7 +218,7 @@ with os.fdopen(fd,"rb") as fh: sys.stdout.buffer.write(fh.read(1<<20))'
 # visitors that send no name (an address typed in) and checks Looking Glass behind it under that name
 cert_name() {
   local f="${1:-$project/data/tls/cert.pem}" san pem
-  [ -f "$f" ] || return 1
+  [[ -f "$f" ]] || return 1
   pem="$(read_data "$f")" || return 1
   san="$(printf '%s\n' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')"
   # the name people use first (deploy/make_tls_cert.sh lists localhost and 127.0.0.1 first: only when nothing else)
@@ -226,28 +228,28 @@ cert_name() {
     printf '%s\n' "$san" | sed -n 's/^DNS://p'; printf '%s\n' "$san" | sed -n 's/^IP Address://p'; } | sed -n 1p
 }
 valid() {
-  if [ "$internal" = 1 ]; then
-    [ -z "$domain" ] || die "--internal and --domain: one or the other"
-    [ -n "$name" ] || name="$(cert_name)" || true
+  if [[ "$internal" = 1 ]]; then
+    [[ -z "$domain" ]] || die "--internal and --domain: one or the other"
+    [[ -n "$name" ]] || name="$(cert_name)" || true
     [[ "$name" =~ ^[A-Za-z0-9.:-]+$ ]] || die "no usable name in the certificate $project/data/tls/cert.pem (make it first: deploy/make_tls_cert.sh)"
   else
     [[ "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "not a domain name: $domain"
   fi
   [[ "$pport" =~ ^[0-9]+$ ]] && [ "$pport" -ge 1 ] && [ "$pport" -le 65535 ] || die "public port: $pport"
   [[ "$bport" =~ ^[0-9]+$ ]] && [ "$bport" -ge 1 ] && [ "$bport" -le 65535 ] || die "backend port: $bport"
-  [ "$pport" != "$bport" ] || die "the public and the backend port must differ"
-  [ -z "$cab" ] || [ -f "$cab" ] || die "CA bundle not found: $cab"
+  [[ "$pport" != "$bport" ]] || die "the public and the backend port must differ"
+  [[ -z "$cab" ]] || [[ -f "$cab" ]] || die "CA bundle not found: $cab"
   [[ "$limit" =~ ^[0-9]+$ ]] && [ "$limit" -ge 10 ] && [ "$limit" -le 10000 ] || die "connection limit: 10 to 10000, not $limit"
 }
 
 render() {
   local trust="" site="https://$domain:$pport" sni="" back="$domain" tag=""
-  [ -n "$cab" ] && trust=$'\n\t\t\ttls_trust_pool file '"$CERTS/ca-bundle.pem"
-  if [ "$internal" = 1 ]; then
+  [[ -n "$cab" ]] && trust=$'\n\t\t\ttls_trust_pool file '"$CERTS/ca-bundle.pem"
+  if [[ "$internal" = 1 ]]; then
     # any name or address people use; the installation's own certificate is also what Looking Glass behind is checked
     # against (a self-signed certificate is its own authority)
     site="https://:$pport"; sni=$'\n\tdefault_sni '"$name"; back="$name"; tag=$'\n'"# internal: $name"
-    [ -n "$cab" ] || trust=$'\n\t\t\ttls_trust_pool file '"$CERTS/cert.pem"
+    [[ -n "$cab" ]] || trust=$'\n\t\t\ttls_trust_pool file '"$CERTS/cert.pem"
   fi
   cat <<EOF
 $MARK$tag
@@ -328,7 +330,7 @@ EOF
 }
 
 copy_certs() {
-  [ -f "$project/data/tls/cert.pem" ] && [ -f "$project/data/tls/key.pem" ] || die "no certificate in $project/data/tls (install it first: deploy/install_cert.py)"
+  [[ -f "$project/data/tls/cert.pem" ]] && [[ -f "$project/data/tls/key.pem" ]] || die "no certificate in $project/data/tls (install it first: deploy/install_cert.py)"
   getent group caddy >/dev/null || die "the caddy group is missing (is Caddy installed?)"
   install -d -m 750 -o root -g caddy "$CERTS"
   # read as the installation's user without following a link (read_data), then written by root from a private copy
@@ -338,7 +340,7 @@ copy_certs() {
     install -m 640 -o root -g caddy "$t/$f" "$CERTS/$f"
   done
   rm -rf "$t"
-  [ -n "$cab" ] && [ "$cab" != "$CERTS/ca-bundle.pem" ] && install -m 640 -o root -g caddy "$cab" "$CERTS/ca-bundle.pem"
+  [[ -n "$cab" ]] && [[ "$cab" != "$CERTS/ca-bundle.pem" ]] && install -m 640 -o root -g caddy "$cab" "$CERTS/ca-bundle.pem"
   return 0
 }
 
@@ -354,9 +356,9 @@ install_caddy() {
   if command -v caddy >/dev/null && grep -qs "$REPO" "$LIST"; then echo "Caddy already installed from its repository: $(caddy version | head -1)"; return; fi
   local d; d="$(mktemp -d)"
   # the downloaded key goes with its folder on every way out (a failed download or dearmor left it behind)
-  curl -1sLf "$KEY_URL" -o "$d/key.asc" || { rm -rf "$d"; die "could not download Caddy's signing key"; }
+  curl --proto '=https' --proto-redir '=https' -1sLf "$KEY_URL" -o "$d/key.asc" || { rm -rf "$d"; die "could not download Caddy's signing key"; }
   local fp; fp="$(gpg --show-keys --with-colons "$d/key.asc" 2>/dev/null | key_fps || true)"
-  [ "$fp" = "$KEY_FP" ] || { rm -rf "$d"; die "Caddy's signing key has an unexpected fingerprint (${fp:-none}; expected exactly one key, $KEY_FP): not installed"; }
+  [[ "$fp" = "$KEY_FP" ]] || { rm -rf "$d"; die "Caddy's signing key has an unexpected fingerprint (${fp:-none}; expected exactly one key, $KEY_FP): not installed"; }
   gpg --dearmor < "$d/key.asc" > "$d/keyring.gpg" || { rm -rf "$d"; die "Caddy's signing key could not be converted (gpg --dearmor)"; }
   install -m 644 "$d/keyring.gpg" "$KEYRING" || { rm -rf "$d"; die "Caddy's signing key could not be installed as $KEYRING"; }
   rm -rf "$d"
@@ -369,13 +371,13 @@ install_caddy() {
 
 package_default() {  # the sample Caddyfile the caddy package ships, unchanged (dpkg's own checksum of it)
   local want; want="$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$CONF" '$1 == f {print $2}')"
-  [ -n "$want" ] && [ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]
+  [[ -n "$want" ]] && [ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]
 }
 
 write_conf() {
-  if [ -s "$CONF" ] && ! head -1 "$CONF" | grep -qF "$MARK" && package_default; then
+  if [[ -s "$CONF" ]] && ! head -1 "$CONF" | grep -qF "$MARK" && package_default; then
     cp -p "$CONF" "$CONF.package-sample"; echo "the caddy package's sample Caddyfile kept as $CONF.package-sample"
-  elif [ -s "$CONF" ] && ! head -1 "$CONF" | grep -qF "$MARK"; then
+  elif [[ -s "$CONF" ]] && ! head -1 "$CONF" | grep -qF "$MARK"; then
     die "$CONF exists and was not written by Looking Glass: not replaced. Put Looking Glass in it yourself (docs/INSTALLATION.md, B5) or move it aside."
   fi
   local tmp; tmp="$(mktemp)"; render > "$tmp"
@@ -384,10 +386,10 @@ write_conf() {
 }
 
 key_ok() {   # the repository key apt checks Caddy's packages with is still the one pinned above
-  [ -f "$KEYRING" ] || die "Caddy's repository key ($KEYRING) is missing: run setup again"
+  [[ -f "$KEYRING" ]] || die "Caddy's repository key ($KEYRING) is missing: run setup again"
   # exactly one key, the pinned one (key_fps: every primary key in it)
   local fp; fp="$(gpg --show-keys --with-colons "$KEYRING" 2>/dev/null | key_fps || true)"
-  [ "$fp" = "$KEY_FP" ] || die "Caddy's repository key has an unexpected fingerprint (${fp:-none}, expected exactly one key, $KEY_FP): nothing updated"
+  [[ "$fp" = "$KEY_FP" ]] || die "Caddy's repository key has an unexpected fingerprint (${fp:-none}, expected exactly one key, $KEY_FP): nothing updated"
 }
 
 auto_updates() {   # Ubuntu's automatic updates, which install Caddy's updates by themselves (the 52looking-glass-caddy file)
@@ -398,7 +400,7 @@ auto_updates() {   # Ubuntu's automatic updates, which install Caddy's updates b
   fi
   local on; on="$(apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";$/\1/p' | tail -1)"
   # an administrator who switched them off is not overruled: said plainly, with what to do instead
-  if [ -z "$on" ] || [ "$on" = 0 ]; then
+  if [[ -z "$on" ]] || [[ "$on" = 0 ]]; then
     echo "WARNING: Ubuntu's automatic updates are switched off here, so Caddy's updates do not install by themselves."
     echo "         Switch them on (sudo dpkg-reconfigure -plow unattended-upgrades) or run deploy/caddy_front.sh update regularly."
     return 1
@@ -409,15 +411,15 @@ auto_updates() {   # Ubuntu's automatic updates, which install Caddy's updates b
 versions() {   # "installed candidate" ("none" when apt does not know one)
   local inst cand
   inst="$(dpkg-query -W -f='${Version}' caddy 2>/dev/null || true)"
-  cand="$(apt-cache policy caddy 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
-  [ "$cand" = "(none)" ] && cand=""
+  cand="$(LANGUAGE=C LC_ALL=C apt-cache policy caddy 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+  [[ "$cand" = "(none)" ]] && cand=""
   echo "${inst:-none} ${cand:-none}"
 }
 
 check_front() {
   local ca=() host="$domain"
-  [ -n "$cab" ] && ca=(--cacert "$cab")
-  if [ "$internal" = 1 ]; then host="$name"; [ -n "$cab" ] || ca=(--cacert "$CERTS/cert.pem"); fi
+  [[ -n "$cab" ]] && ca=(--cacert "$cab")
+  if [[ "$internal" = 1 ]]; then host="$name"; [[ -n "$cab" ]] || ca=(--cacert "$CERTS/cert.pem"); fi
   local h="$host"; [[ "$h" == *:* ]] && h="[$h]"           # an IPv6 address in a URL
   for _ in $(seq 1 20); do
     # by the certificate's own name, connected to this computer (also before DNS points there); the certificate checked
@@ -437,7 +439,7 @@ read_site() {
   fi
   # the port Looking Glass listens on behind Caddy: sync and update write the Caddyfile again with it
   bport="$(sed -n 's#.*reverse_proxy https://127\.0\.0\.1:\([0-9]*\) {#\1#p' "$CONF" | head -1)"
-  [ -f "$CERTS/ca-bundle.pem" ] && cab="$CERTS/ca-bundle.pem"
+  [[ -f "$CERTS/ca-bundle.pem" ]] && cab="$CERTS/ca-bundle.pem"
   return 0
 }
 
@@ -452,21 +454,21 @@ in_step() {
   was="$(systemctl is-active caddy 2>/dev/null || true)"
   snap="$(mktemp -d)"
   for f in "${OURS[@]}"; do
-    if [ -e "$f" ]; then mkdir -p "$snap$(dirname "$f")"; cp -a "$f" "$snap$f"; fi
+    if [[ -e "$f" ]]; then mkdir -p "$snap$(dirname "$f")"; cp -a "$f" "$snap$f"; fi
   done
   STEP_RC=0
   ( LG_IN_STEP=1; "$@" ) &
   wait "$!" || STEP_RC=$?
-  if [ "$STEP_RC" != 0 ]; then
+  if [[ "$STEP_RC" != 0 ]]; then
     echo "== putting Caddy's files back as they were" >&2
     for f in "${OURS[@]}"; do
       rm -rf "$f"
-      if [ -e "$snap$f" ]; then cp -a "$snap$f" "$f"; fi
+      if [[ -e "$snap$f" ]]; then cp -a "$snap$f" "$f"; fi
     done
     rmdir "$(dirname "$DROPIN")" "$(dirname "$NFT_DROPIN")" 2>/dev/null || true
-    [ -e "$CERTS/firewall.nft" ] || nft delete table inet lg_caddy 2>/dev/null || true
+    [[ -e "$CERTS/firewall.nft" ]] || nft delete table inet lg_caddy 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
-    if [ "$was" = active ]; then systemctl restart caddy 2>/dev/null || true; else systemctl stop caddy 2>/dev/null || true; fi
+    if [[ "$was" = active ]]; then systemctl restart caddy 2>/dev/null || true; else systemctl stop caddy 2>/dev/null || true; fi
   fi
   rm -rf "$snap"
   return 0
@@ -536,12 +538,12 @@ PY
 
 adopt() {
   need_root
-  [ -f "$project/.env" ] || die "no .env in $project: is this the platform folder? (--project DIR)"
+  [[ -f "$project/.env" ]] || die "no .env in $project: is this the platform folder? (--project DIR)"
   owner="$(stat -c %U "$project")"
-  [ "$owner" != root ] || die "$project belongs to root: Looking Glass runs as an ordinary user (docs/INSTALLATION.md)"
+  [[ "$owner" != root ]] || die "$project belongs to root: Looking Glass runs as an ordinary user (docs/INSTALLATION.md)"
   local svc unit bind mode iss subj
   svc="$(env_get LG_SERVICE)"
-  if [ -z "$svc" ]; then
+  if [[ -z "$svc" ]]; then
     # no LG_SERVICE in .env (installations from before deploy/install.sh wrote it): the service that runs this folder
     # (its WorkingDirectory), whatever its name; looking-glass when none says so
     local u wd
@@ -550,16 +552,16 @@ adopt() {
       # -connectors, -update), and the first of them was once taken for it (2026-11-26, a server without LG_SERVICE)
       case "$(systemctl show -p ExecStart --value "$u" 2>/dev/null || true)" in *gunicorn*) ;; *) continue ;; esac
       wd="$(systemctl show -p WorkingDirectory --value "$u" 2>/dev/null || true)"
-      [ -n "$wd" ] && [ "$(realpath -m "$wd")" = "$(realpath -m "$project")" ] && { svc="${u%.service}"; break; }
+      [[ -n "$wd" ]] && [[ "$(realpath -m "$wd")" = "$(realpath -m "$project")" ]] && { svc="${u%.service}"; break; }
     done
     svc="${svc:-looking-glass}"
   fi
   unit="/etc/systemd/system/$svc.service"
-  [ -f "$unit" ] || die "the service $svc is not installed here ($unit): nothing to put Caddy in front of"
+  [[ -f "$unit" ]] || die "the service $svc is not installed here ($unit): nothing to put Caddy in front of"
   if head -1 "$CONF" 2>/dev/null | grep -qF "$MARK"; then
     echo "Caddy is already in front of Looking Glass here:"; "$0" status --project "$project"; return 0
   fi
-  if [ -s "$CONF" ] && ! package_default 2>/dev/null; then
+  if [[ -s "$CONF" ]] && ! package_default 2>/dev/null; then
     die "$CONF exists and was not written by Looking Glass: not replaced. Put Looking Glass in it yourself (docs/INSTALLATION.md, B5) or move it aside."
   fi
   # the address the service listens on, as gunicorn takes it: --bind A, --bind=A, -b A, -bA. From what systemd runs,
@@ -568,43 +570,43 @@ adopt() {
   # (2026-11-26: the adopt run test's temporary folder /tmp/lg-adopt-b... was read as "-b ...")
   bind_of() { grep -oE -- '(^|[ ])(--bind[= ]|-b ?)[^ ;"]+' | head -1 | sed -E 's/^[ ]?(--bind[= ]|-b ?)//'; }
   bind="$(systemctl show -p ExecStart --value "$svc" 2>/dev/null | bind_of || true)"
-  [ -n "$bind" ] || bind="$(grep -E '^ExecStart=' "$unit" 2>/dev/null | bind_of || true)"
-  [ -n "$bind" ] || die "could not read the address $svc listens on: its ExecStart (in $unit) names no --bind or -b. Show it with: systemctl show -p ExecStart --value $svc"
+  [[ -n "$bind" ]] || bind="$(grep -E '^ExecStart=' "$unit" 2>/dev/null | bind_of || true)"
+  [[ -n "$bind" ]] || die "could not read the address $svc listens on: its ExecStart (in $unit) names no --bind or -b. Show it with: systemctl show -p ExecStart --value $svc"
   case "$bind" in *:[0-9]*) ;; *) die "the address $svc listens on is '$bind', not HOST:PORT (a socket or a config file?): put Caddy in front by hand (docs/INSTALLATION.md, B5)";; esac
   pport="${bind##*:}"
   mode="$(platform_access_mode 2>/dev/null || true)"
   case "$mode" in local|private|public) ;; *)
     die "could not read ACCESS_MODE the way Looking Glass does ($project/.venv/bin/python with security.py): nothing changed" ;; esac
-  if [ "$mode" = local ]; then
+  if [[ "$mode" = local ]]; then
     die "ACCESS_MODE is local: only this computer reaches Looking Glass, so nothing faces the network and Caddy is not needed"
   fi
   # the certificate: an internal installation makes its own when it has none; a public one needs its domain's
-  if [ "$mode" = public ]; then
-    [ -f "$project/data/tls/cert.pem" ] || die "a public installation needs a certificate for its domain first: manage/install_cert.sh (docs/INSTALLATION.md, B4a)"
+  if [[ "$mode" = public ]]; then
+    [[ -f "$project/data/tls/cert.pem" ]] || die "a public installation needs a certificate for its domain first: manage/install_cert.sh (docs/INSTALLATION.md, B4a)"
     local pem; pem="$(read_data "$project/data/tls/cert.pem")" || die "the certificate $project/data/tls/cert.pem could not be read as a plain file"
     iss="$(printf '%s\n' "$pem" | openssl x509 -noout -issuer 2>/dev/null | sed 's/^issuer= *//')"
     subj="$(printf '%s\n' "$pem" | openssl x509 -noout -subject 2>/dev/null | sed 's/^subject= *//')"
-    if [ -n "$iss" ] && [ "$iss" = "$subj" ]; then
+    if [[ -n "$iss" ]] && [[ "$iss" = "$subj" ]]; then
       die "a public installation needs a certificate for its domain, not a self-signed one: manage/install_cert.sh (docs/INSTALLATION.md, B4a)"
     fi
     domain="$(printf '%s\n' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed -n 's/^ *DNS://p' | head -1 | tr 'A-Z' 'a-z')"
-    [ -n "$domain" ] || die "no domain name in the certificate $project/data/tls/cert.pem"
+    [[ -n "$domain" ]] || die "no domain name in the certificate $project/data/tls/cert.pem"
     internal=0
   else
     internal=1
   fi
   bport=""
-  for q in $(seq 5000 5099); do [ "$q" = "$pport" ] && continue; port_free "$q" && { bport="$q"; break; }; done
-  [ -n "$bport" ] || die "no free port between 5000 and 5099 for Looking Glass behind Caddy"
+  for q in $(seq 5000 5099); do [[ "$q" = "$pport" ]] && continue; port_free "$q" && { bport="$q"; break; }; done
+  [[ -n "$bport" ]] || die "no free port between 5000 and 5099 for Looking Glass behind Caddy"
   # everything that can be checked is checked BEFORE anything changes (2026-11-26 review: a wildcard certificate's
   # '*.example.org' passed until after Looking Glass had been moved, then stopped with nothing put back). An internal
   # installation's name is checked here when it has its certificate, else right after making it.
-  [ "$internal" = 1 ] && [ -f "$project/data/tls/cert.pem" ] && { name="$(cert_name || true)"; }
-  ( [ "$internal" = 1 ] && [ ! -f "$project/data/tls/cert.pem" ] && name="pending.certificate"; valid ) \
+  [[ "$internal" = 1 ]] && [[ -f "$project/data/tls/cert.pem" ]] && { name="$(cert_name || true)"; }
+  ( [[ "$internal" = 1 ]] && [[ ! -f "$project/data/tls/cert.pem" ]] && name="pending.certificate"; valid ) \
     || die "nothing was changed"
   table_guard
   local site="the address people use now (port $pport)"
-  [ "$internal" = 0 ] && site="https://$domain:$pport"
+  [[ "$internal" = 0 ]] && site="https://$domain:$pport"
   cat <<EOF
 
 Caddy in front of this installation ($project, service $svc, ACCESS_MODE=$mode):
@@ -615,13 +617,13 @@ Caddy in front of this installation ($project, service $svc, ACCESS_MODE=$mode):
   kept:   a copy of the service file and .env in backups/; if a step fails, everything is put back
   needs:  Caddy from its signed repository (the internet), and port $pport open in the firewall as today
 EOF
-  if [ "$yes" != 1 ]; then
-    [ -t 0 ] || die "not asked on a terminal: run it again with --yes to go ahead (nothing changed)"
-    read -r -p "Go ahead? Type yes: " ans; [ "$ans" = yes ] || { echo "Nothing changed."; return 1; }
+  if [[ "$yes" != 1 ]]; then
+    [[ -t 0 ]] || die "not asked on a terminal: run it again with --yes to go ahead (nothing changed)"
+    read -r -p "Go ahead? Type yes: " ans; [[ "$ans" = yes ]] || { echo "Nothing changed."; return 1; }
   fi
   local keep grp; keep="$project/backups/caddy-adopt-$(date +%Y%m%d-%H%M%S)"; grp="$(id -gn "$owner")"
   # backups/ belongs to the service's user, as manage/backup.sh and the updates expect (never made by root here)
-  [ -d "$project/backups" ] || install -d -m 700 -o "$owner" -g "$grp" "$project/backups"
+  [[ -d "$project/backups" ]] || install -d -m 700 -o "$owner" -g "$grp" "$project/backups"
   install -d -m 700 -o "$owner" -g "$grp" "$keep"
   cp -p "$unit" "$keep/$svc.service"; cp -p "$project/.env" "$keep/env"
   echo "copies kept in $keep"
@@ -630,7 +632,7 @@ EOF
     echo "== putting everything back as it was"
     install -m 644 "$keep/$svc.service" "$unit"; cp -p "$keep/env" "$project/.env"
     # a certificate adopt made goes too: with it, the service would serve HTTPS on a port people used without (review)
-    if [ "$made_cert" = 1 ]; then
+    if [[ "$made_cert" = 1 ]]; then
       as_owner mkdir -p "$keep/made-certificate" && as_owner mv -f "$project/data/tls/cert.pem" "$project/data/tls/key.pem" "$keep/made-certificate/" 2>/dev/null \
         && echo "the certificate adopt made is moved to $keep/made-certificate"
     fi
@@ -639,7 +641,7 @@ EOF
     audit_note caddy_adopt_failed "Caddy in front: stopped at a step, everything put back ($1)"
     die "stopped: $1. Everything is as before; nothing else was changed (copies in $keep)"
   }
-  if [ "$internal" = 1 ] && [ ! -f "$project/data/tls/cert.pem" ]; then
+  if [[ "$internal" = 1 ]] && [[ ! -f "$project/data/tls/cert.pem" ]]; then
     echo "== making this installation's certificate"
     made_cert=1
     # exit 3: the certificate is made but Caddy could not be handed it yet: this setup hands it over right after
@@ -661,24 +663,24 @@ EOF
   systemctl restart "$svc" || rollback "the service did not restart"
   local up=0
   for _ in $(seq 1 90); do curl -sfk --max-time 5 "https://127.0.0.1:$bport/healthz" >/dev/null 2>&1 && { up=1; break; }; sleep 1; done
-  [ "$up" = 1 ] || rollback "Looking Glass did not answer on 127.0.0.1:$bport (journalctl -u $svc)"
+  [[ "$up" = 1 ]] || rollback "Looking Glass did not answer on 127.0.0.1:$bport (journalctl -u $svc)"
   echo "Looking Glass answers on 127.0.0.1:$bport"
   echo "== Caddy in front on port $pport"
   # the checks only (tests on a test system): a failure at the Caddy step on purpose, to prove everything is put back.
   # sudo clears the environment, so it is set only by someone who may run this as root anyway.
-  [ "${LG_ADOPT_FAIL_STEP:-}" = caddy ] && rollback "a failure at the Caddy step on purpose (LG_ADOPT_FAIL_STEP, the checks)"
+  [[ "${LG_ADOPT_FAIL_STEP:-}" = caddy ]] && rollback "a failure at the Caddy step on purpose (LG_ADOPT_FAIL_STEP, the checks)"
   # set up Caddy in its own process, then wait for it: bash ignores set -e (and the ERR trap) inside anything whose
   # result is tested with || or if, so "( do_setup ) || rollback" carried on past a failed step and said DONE
   # (review 2026-11-26). In its own process (in_step), the steps stop at the first failure, and what they wrote goes.
   in_step do_setup
-  [ "$STEP_RC" = 0 ] || rollback "Caddy could not be set up (the step above; journalctl -u caddy)"
+  [[ "$STEP_RC" = 0 ]] || rollback "Caddy could not be set up (the step above; journalctl -u caddy)"
   audit_note caddy_adopted "Caddy in front on port $pport; Looking Glass on 127.0.0.1:$bport (ACCESS_MODE=$mode)"
   echo
   echo "DONE: Caddy answers on port $pport; Looking Glass listens on 127.0.0.1:$bport only."
-  if [ "$made_cert" = 1 ]; then
+  if [[ "$made_cert" = 1 ]]; then
     echo "It had no certificate, so one was made now (self-signed): people use the same name or address and port, now with https://,"
     echo "and each browser asks once to trust the new certificate (docs/INSTALLATION.md, B4)."
-  elif [ "$internal" = 1 ]; then
+  elif [[ "$internal" = 1 ]]; then
     echo "People use the same address as before. The certificate is the same one, so screens that already trust it go on trusting it."
   else
     echo "People use the same address as before."
@@ -694,8 +696,16 @@ case "$cmd" in
   setup)
     need_root; valid; table_guard
     in_step do_setup
-    [ "$STEP_RC" = 0 ] || die "Caddy could not be set up (the step above): its files are put back as they were" ;;
+    [[ "$STEP_RC" = 0 ]] || die "Caddy could not be set up (the step above): its files are put back as they were" ;;
   adopt) adopt ;;
+  trust-proxy)
+    need_root
+    [[ -f "$project/.env" ]] && [[ ! -L "$project/.env" ]] || die "no .env of its own in $project (missing, or a link): TRUST_PROXY not set"
+    owner="$(stat -c %U "$project")"
+    [[ "$owner" != root ]] || die "$project belongs to root: Looking Glass runs as an ordinary user (docs/INSTALLATION.md)"
+    env_set TRUST_PROXY 1
+    [[ "$(env_get TRUST_PROXY)" = 1 ]] || die "TRUST_PROXY=1 could not be written into $project/.env"
+    echo "TRUST_PROXY=1 is set in $project/.env" ;;
   update)
     # Caddy only, from its signed repository, after checking the key; our Caddyfile, certificate copy, hardening and
     # firewall stay (--force-confold keeps the Caddyfile: Ubuntu's automatic updates skip a package whose shipped
@@ -710,7 +720,7 @@ case "$cmd" in
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --only-upgrade -o Dpkg::Options::=--force-confold caddy
     after="$(dpkg-query -W -f='${Version}' caddy)"
     head -1 "$CONF" | grep -qF "$MARK" || die "$CONF was replaced during the update: run setup again"
-    [ -f "$DROPIN" ] || die "the hardening drop-in $DROPIN is gone: run setup again"
+    [[ -f "$DROPIN" ]] || die "the hardening drop-in $DROPIN is gone: run setup again"
     read_site; valid
     # the Caddyfile written again as this version of Looking Glass writes it (an installation set up before it gets
     # what came since: the cap on Caddy's connections to Looking Glass, tls_trust_pool); put back if a step fails
@@ -719,13 +729,13 @@ case "$cmd" in
       write_conf
       # status says "automatic updates: OFF ... run update" when this file is missing (an installation set up before
       # it existed): update is then what puts it there (2026-11-26: it did not, so following the advice changed nothing)
-      [ -f "$AUTOUPD" ] || write_autoupd
-      if [ "$before" != "$after" ] || [ "$old" != "$(cat "$CONF")" ]; then systemctl daemon-reload; systemctl restart caddy; fi
+      [[ -f "$AUTOUPD" ]] || write_autoupd
+      if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF")" ]]; then systemctl daemon-reload; systemctl restart caddy; fi
       check_front
     }
     in_step update_steps
-    [ "$STEP_RC" = 0 ] || die "Caddy does not answer as it should after the update: its Caddyfile is put back as it was (journalctl -u caddy)"
-    if [ "$before" = "$after" ]; then echo "Caddy $after is the newest version in its repository"; else echo "Caddy updated: $before -> $after"; fi
+    [[ "$STEP_RC" = 0 ]] || die "Caddy does not answer as it should after the update: its Caddyfile is put back as it was (journalctl -u caddy)"
+    if [[ "$before" = "$after" ]]; then echo "Caddy $after is the newest version in its repository"; else echo "Caddy updated: $before -> $after"; fi
     auto_updates || true ;;
   sync)
     need_root
@@ -733,7 +743,7 @@ case "$cmd" in
     read_site; valid; table_guard
     sync_steps() {
       copy_certs
-      if [ "$internal" = 1 ]; then
+      if [[ "$internal" = 1 ]]; then
         # a self-signed certificate made again (a new address): its first name may have changed, so the Caddyfile is too
         name="$(cert_name "$CERTS/cert.pem")" || die "no usable name in the new certificate"
       fi
@@ -743,16 +753,16 @@ case "$cmd" in
       check_front
     }
     in_step sync_steps
-    [ "$STEP_RC" = 0 ] || die "the new certificate did not work through Caddy: Caddy's copy and its Caddyfile are put back as they were" ;;
+    [[ "$STEP_RC" = 0 ]] || die "the new certificate did not work through Caddy: Caddy's copy and its Caddyfile are put back as they were" ;;
   status)
     if head -1 "$CONF" 2>/dev/null | grep -qF "$MARK"; then
       echo "Caddy in front: $(sed -n 's#^\(https://[^ ]*\) {#\1#p' "$CONF") -> $(sed -n 's#.*reverse_proxy \(https://[^ ]*\) {#\1#p' "$CONF"), service $(systemctl is-active caddy 2>/dev/null || true)"
       read -r inst cand <<< "$(versions)"
-      if [ "$cand" != none ] && [ "$inst" != "$cand" ] && dpkg --compare-versions "$inst" lt "$cand" 2>/dev/null; then
+      if [[ "$cand" != none ]] && [[ "$inst" != "$cand" ]] && dpkg --compare-versions "$inst" lt "$cand" 2>/dev/null; then
         echo "Caddy $inst installed, $cand available: sudo deploy/caddy_front.sh update"
       else echo "Caddy $inst installed (the newest apt knows of)"; fi
       on="$(apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";$/\1/p' | tail -1)"
-      if [ -n "$on" ] && [ "$on" != 0 ] && [ -f "$AUTOUPD" ]; then echo "automatic updates: on"
+      if [[ -n "$on" ]] && [[ "$on" != 0 ]] && [[ -f "$AUTOUPD" ]]; then echo "automatic updates: on"
       else echo "automatic updates: OFF for Caddy (sudo deploy/caddy_front.sh update, or switch them on)"; fi
     else echo "no Caddy set up by Looking Glass here"; fi ;;
   remove)
@@ -763,12 +773,12 @@ case "$cmd" in
       nft delete table inet lg_caddy 2>/dev/null || true
       rm -f "$CONF"; rm -rf "$CERTS"; rm -f "$DROPIN" "$NFT_DROPIN"; rmdir "$(dirname "$DROPIN")" "$(dirname "$NFT_DROPIN")" 2>/dev/null || true
       systemctl daemon-reload   # $AUTOUPD stays: the caddy package stays, so its security updates go on
-      [ -f "$CONF.package-sample" ] && mv "$CONF.package-sample" "$CONF"
+      [[ -f "$CONF.package-sample" ]] && mv "$CONF.package-sample" "$CONF"
       echo "Looking Glass's Caddy configuration and certificate copy removed (the caddy package stays: sudo apt purge caddy)"
     else echo "no Caddy set up by Looking Glass here: nothing removed"; fi ;;
   table-owner)
     if why="$(table_owner "$pport")"; then echo "no table inet lg_caddy, or this installation's (port $pport)"; else echo "$why"; exit 1; fi ;;
   # the whole header, the commands included (it stopped mid-sentence before them, 2026-11-26)
-  *) [ -n "$cmd" ] && echo "caddy_front: unknown command: $cmd" >&2
+  *) [[ -n "$cmd" ]] && echo "caddy_front: unknown command: $cmd" >&2
      sed -n '4,/^set -Eeuo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

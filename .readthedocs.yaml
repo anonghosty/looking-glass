@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
-# Read the Docs: builds the documentation site from mkdocs.yml and docs/ on every push
+# Read the Docs' older copy of the documentation site; the site is https://docs.p-l-g.org/ (Cloudflare Pages)
 version: 2
 
 build:

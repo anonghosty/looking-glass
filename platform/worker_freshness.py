@@ -62,7 +62,8 @@ _UNIT_S = {"us": 1e-6, "ms": 1e-3, "s": 1, "sec": 1, "second": 1, "seconds": 1, 
 def span_seconds(text):
     """A systemd time span ("1h", "15min", "2h 30min", "90") in seconds; None when it is not one."""
     text = (text or "").strip()
-    if not text or not re.fullmatch(r"(\s*\d+\s*[a-z]*)+", text):
+    # each number and each run of spaces is read in one way only: a long number cannot be split up again and again
+    if not text or not re.fullmatch(r"(?:\d+(?!\d)\s*(?:[a-z]+\s*)?)+", text):
         return None
     total = 0.0
     for n, u in _SPAN.findall(text):

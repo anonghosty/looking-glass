@@ -1233,7 +1233,10 @@ def cmd_check_all(name, skip=()):
         if r["state"] == "old":
             sys.stdout.writelines(difflib.unified_diff(r["cur"].splitlines(True), r["new"].splitlines(True),
                                                        f"installed {r['unit']}", f"this release {r['unit']}"))
-    print(f"\n{len(old)} unit file(s) out of date or missing. This release's protections apply only once they are copied again.\n"
+    timers = all(r["state"] == "old" and r["unit"].endswith(".timer") for r in old)
+    print(f"\n{len(old)} unit file(s) out of date or missing. "
+          + ("Only the timers' schedule changed." if timers
+             else "This release's protections apply only once they are copied again.") + "\n"
           "To update them all at once (shows the changes, asks once for your sudo password, keeps the old files):\n"
           f"    deploy/service_unit.py install --all{'' if name == 'looking-glass' else ' --name ' + name}")
     return 3

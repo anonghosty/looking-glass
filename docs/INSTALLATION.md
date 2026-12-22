@@ -265,8 +265,9 @@ The pipeline's own account (database folder):
 Its role (`lookingglass_pipeline_on_<database>`) may read, add, change and delete report rows and create collections
 and indexes, but not drop or rename them, nor touch another database; the rights are checked before `.env` changes.
 The administrator account stays in `/etc/looking-glass/mongo-admin.env` (`sudo cat` it), out of the programs' reach.
-The installer does all this. For someone else's MongoDB, `--print` on either script shows their administrator the
-commands; they give you the password, and their own account is never needed.
+The installer does all this; an existing installation: [the pipeline's own account](#the-pipelines-own-database-account).
+For someone else's MongoDB, `--print` on either script shows their administrator the commands; they give you the
+password, and their own account is never needed.
 
 ### A6. The first administrator **(security)**
 On the computer itself (your Windows browser counts), open `http://localhost:<your port>`:
@@ -390,7 +391,8 @@ Looking Glass listens only on `127.0.0.1` (a port from 5000 to 5099), so slow co
   Its service is locked down (drop-in `caddy.service.d/looking-glass.conf`, 1 GB of memory, 512 processes, no OCSP
   stapling, security updates automatic); an nftables table (`inet lg_caddy`) lets it send only to this computer, 100
   connections per address (`deploy/caddy_front.sh setup --conn-limit N`).
-- The installer opens 443 in an active `ufw`, checks `https://lookingglass.example.org` through Caddy and records it in
+- The installer opens 443 in an active `ufw` (`private`: only from the networks in `VIEWER_NETWORKS`; when you change
+  them, change the rules too), checks `https://lookingglass.example.org` through Caddy and records it in
   the audit log. Point the domain's DNS record at the server's public address.
 
 **Renewal:** the bell warns 30, 14 and 3 days before expiry. As Looking Glass's user (same checks; previous pair kept
@@ -433,6 +435,11 @@ It reads `.env`, address, port and `data/tls/`, says what will change and asks o
 
 The change or a failed attempt is in the audit log. To undo: copy the two backup files back, run
 `sudo deploy/caddy_front.sh remove`, then `sudo systemctl daemon-reload && sudo systemctl restart looking-glass`.
+
+`./install.sh` run again: *Only this computer* stops before any change while Caddy is in front (run `remove` first). With
+`platform/.env` kept, that file decides: `local` gets no Caddy; otherwise `TRUST_PROXY=1` is set in it. Replaced,
+`REF_SECRET`, `CONNECTOR_KEY_SECRET`, `BACKUP_DIR` and `BACKUP_PUBLIC_KEY` stay (pipeline: `DATA_DIR`); the summary names
+every other setting that goes back to the example's value.
 
 ### B5. HTTPS with a reverse proxy **(security)**
 **Caddy** gets and renews certificates by itself for a name reachable from the internet (internally: your CA or `tls
@@ -494,7 +501,8 @@ sudo ufw enable
 
 With **Check the installation at the end**, the installer already ran steps 1 and 2 (plus `tests/check_libraries.py`,
 `deploy/verify_install.py --links-only`, the check before every service start, and in a git checkout the release
-signature, `deploy/verify_install.py --fetch`, else NOT RUN). It never runs the test suite.
+signature, `deploy/verify_install.py --fetch`, else NOT RUN; NOT CHECKED when there is no release tag or GitHub cannot be
+reached). It never runs the test suite.
 
 1. Security protections (about 10 minutes, must end with **ALL PASSED**): creates and removes its own test accounts,
    signs in and out, writes audit entries, changes none of your data; refuses to run without `LG_LIVE_RETEST=1`:
@@ -581,6 +589,23 @@ vulnerability** in the [Looking Glass repository](https://github.com/anonghosty/
 
 Problems after an update: [TROUBLESHOOTING.md, Install and update](TROUBLESHOOTING.md#install-and-update).
 
+### Before updating
+
+From v2026.12.18.2 or earlier, look for these lines in the two `.env` files; they count differently now:
+
+- **`IMAP_VERIFY_TLS=true   # ...`, `=false   # ...`, empty** or an unknown word: the check was off, now it is on. A mail
+  server with its own certificate needs its file in `IMAP_TLS_CA_FILE`
+  ([MAIL_SETUP.md](MAIL_SETUP.md), D) before the update.
+- **`MAIL_AUTH`:** `enforce   # ...`, `off   # ...` or an unknown word was `log`, now `enforce`; `log   # ...` stays `log`.
+- **`REGISTRATION=false`, `no`, `off`** or an unknown word: was open, now closed.
+- **`PUBLIC_DEMO=true`, `yes`, `on`** or an unknown word: was off, now masks everything for everyone.
+- **`TRUST_PROXY=true`, `yes`, `on`** or an unknown word: was off, now on. Without a reverse proxy write `0`, or pages
+  opened on the server itself answer 400.
+- **`private` with `ufw`:** let the port in only from your networks ([B6](#b6-firewall)); earlier installers opened it.
+
+Afterwards: findings keep their "Act by" date; figures and files made before stay as they are and are not comparable one
+to one; a code naming an IPv6 sinkhole report can find more devices, those of its IPv4 report too.
+
 ### Updating from Settings
 
 **Settings → Update** (administrators): backup, the release checked against the maintainer's signature, libraries,
@@ -593,12 +618,8 @@ deploy/update_helper.sh status        # whether it is installed, and the last ru
 ```
 
 The helper runs as that user, never root, and changes only the Looking Glass folder. Without the backup key
-the update stops before changing anything ("NOT BACKED UP: no public key").
-
-**Existing installation with no backup key yet**: make the key pair on your own computer,
-copy its public half into the platform folder as the service user, run `manage/backup.sh` once, then
-update ([OPERATIONS.md, Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step),
-"Existing installation").
+the update stops before changing anything ("NOT BACKED UP: no public key":
+[making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step)).
 
 ### Updating by hand
 
@@ -627,8 +648,8 @@ deploy/update.sh --units-only                    # shows every change, asks once
 
 Or `deploy/service_unit.py install --all --dry-run` (writes nothing), `install --all` (asks once; old files in
 `backups/service-<time>/`), `health` (ERROR names what to do), `check --all` (compares only). A new unit (for example
-`hostpat_worker.py`, hourly) is written, enabled, started and checked; until it has run its card says "No pattern day
-yet". Connectors stay opt-in ([CONNECTORS.md](CONNECTORS.md)). "Skipped due to exec condition":
+`hostpat_worker.py`, hourly) is written, enabled, started and checked. Connectors stay opt-in
+([CONNECTORS.md](CONNECTORS.md)). "Skipped due to exec condition":
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#skipped-due-to-exec-condition).
 
 `deploy/update_libraries.sh` checks the computer, builds environments beside the running ones from the locks, runs
@@ -651,15 +672,17 @@ list, moves nothing.
 `deploy/update.sh`; from a release file, unpack it over the folder, then `deploy/update_libraries.sh` (it also sets
 `data/` back to 700), `deploy/reload.sh` and `deploy/service_unit.py install --all`.
 
-`deploy/update.sh` installs the update helper and the timers itself. Older than 2026-11-25: open to the internet, tell users first that their next sign-in registers two passkeys and needs
-the host name, not the IP address; with connectors, `deploy/connectors_timer.sh install`; `private`, run `./install.sh`
-again with the same answers (Caddy in front). Older than 2026-11-23 with a bought certificate: run `./install.sh` again
-with the same answers.
+`deploy/update.sh` installs the update helper and the timers itself. Older than 2026-11-25: open to the internet, tell
+users first that their next sign-in registers two passkeys and needs the host name, not the IP address; with
+connectors, `deploy/connectors_timer.sh install`; `private` (Caddy in front), or older than 2026-11-23 with a bought
+certificate: run `./install.sh` again with the same answers.
 
 An update names what else it needs, once each:
 
 - **Service files:** `deploy/service_unit.py install --all --dry-run`, `install --all`, `health` (platform folder,
   installation's user); your `sudo systemctl edit` additions stay. `python3 deploy/service_unit.py check` needs no sudo.
+- **First administrator:** choose once who no other administrator can remove: `manage/manage_users.py first NAME`, as
+  Looking Glass's own user ([OPERATIONS.md](OPERATIONS.md#the-first-administrator)).
 - **Start of work:** off until set in Settings → Country ([USER_GUIDE.md](USER_GUIDE.md#7-settings-administrators)).
 - **Caddy:** `sudo deploy/caddy_front.sh update` once (`http://` then opens `https://`; rolled back on failure). For the
   option name `tls_trust_pool`: `sudo deploy/caddy_front.sh sync` (internal) or `setup`, or only that line:
@@ -670,6 +693,15 @@ An update names what else it needs, once each:
   ```
   Without Caddy an older installation keeps working (daily bell): rerun the installer or B4c; a public one on a
   self-signed certificate or its own proxy needs a domain certificate first.
+- **Firewall (ufw):** no update changes the rules. A `private` one set up with v2026.12.18.2 or earlier may still
+  let Caddy's port in from anywhere (Looking Glass refuses other networks). Run `./install.sh` again, or, with your port,
+  the first line for each network in `VIEWER_NETWORKS` (`internal` is four: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+  fc00::/7; `ufw` may refuse the last with IPv6 off: skip it). Only when
+  `sudo ufw status` lists them, the second line once:
+  ```bash
+  sudo ufw allow from 10.20.0.0/24 to any port 443 proto tcp comment "Looking Glass HTTPS"
+  sudo ufw delete allow 443/tcp
+  ```
 - **Pipeline check:** `./check.sh` in the database folder ([OPERATIONS.md](OPERATIONS.md#checking-your-installation)).
 - **Connector keys:** enter each stored key again with **New key** (Settings → Connectors); a key in `.env` as `LG_TARGET_<ID>_KEY` needs nothing.
 - **Bell "definitions set aside":** rename or remove the definition ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-bell-says-n-definitions-set-aside)).
@@ -677,16 +709,8 @@ An update names what else it needs, once each:
 - **Quarterly purge** (off until turned on in Settings → Quarterly): each quarter, in the database folder,
   `./confirm_purge.sh` shows the quarter due and `./confirm_purge.sh <quarter>` (for example `./confirm_purge.sh 2026Q4`)
   confirms it once its report is VALID ([OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge)).
-- **Pipeline database role,** with `MONGO_USER=lookingglass_pipeline` and the administrator in
-  `/etc/looking-glass/mongo-admin.env` (database folder):
-  ```bash
-  sudo cat /etc/looking-glass/mongo-admin.env | ./create_pipeline_db_user.py --update-rights
-  ```
-  MongoDB's `readWrite` (can drop collections) becomes a role that cannot; the password stays. Another account: without
-  `--update-rights`; someone else's MongoDB: `--print`.
-- **Backup key:** `platform/manage/backup.sh` refuses without one ("NOT BACKED UP"): copy the public half of a key pair
-  made on your own computer to `platform/backup_public_key` ([OPERATIONS.md, Backups](OPERATIONS.md#backups)); the
-  private key stays off the server (no restore without it). `--unencrypted` holds `.env` and accounts in the clear.
+- **Pipeline database account:** [check which one it uses](#the-pipelines-own-database-account).
+- **Backup key:** without one the update stops ([Updating from Settings](#updating-from-settings)).
 - **MongoDB log rotation,** if Looking Glass installed MongoDB (Looking Glass folder): `sudo database/mongo_log_rotation.sh --now`
   (daily or past 100 MB, 14 compressed logs; safe to repeat; no restart).
 - **Sectors** come from network types (Settings → **Network names & types**; Shadowserver's is *Industry
@@ -712,6 +736,40 @@ An update names what else it needs, once each:
   set before rerunning.
 - **Maintainers only:** `.maintainer_paths` (a plain file, not writable by group or others; one path and reason per line).
 - **`deploy/looking-glass.service.template` changed:** `python3 deploy/service_unit.py install` in `platform` (asks first).
+
+### The pipeline's own database account
+
+**Fresh installation, MongoDB on this computer:** no step, the installer makes the account (by hand:
+[A5](#a5-read-only-database-account-security)). On someone else's MongoDB: the last case below.
+
+**Existing installation:** an update does not make it, so reports may still load as the MongoDB administrator. In the
+Looking Glass folder:
+
+```bash
+cd database && grep '^MONGO_USER=' .env
+```
+
+**`lookingglass_pipeline`, MongoDB on this computer:** set its rights again (safe to repeat; the password stays):
+
+```bash
+sudo cat /etc/looking-glass/mongo-admin.env | ./create_pipeline_db_user.py --update-rights
+```
+
+No such file: `./store_mongo_admin.sh` first, which moves the account there from
+`env_backups/.env.before-pipeline-account`. That missing too: an administrator of this MongoDB runs what
+`./create_pipeline_db_user.py --print` shows.
+
+**Another name, MongoDB on this computer:** between two report runs, back up, then make the account (asks for sudo to
+move the administrator's account to `/etc/looking-glass/mongo-admin.env`):
+
+```bash
+../platform/manage/backup.sh && ./create_pipeline_db_user.py
+```
+
+**Someone else's MongoDB, either name:** `./create_pipeline_db_user.py --print` shows the commands for their
+administrator and the lines for this `.env`.
+
+Then, in the same folder, `./check.sh`.
 
 ## Checking a release's signature
 
@@ -747,7 +805,7 @@ and asks first.
 | Command | Removes | Keeps |
 |---|---|---|
 | `./uninstall.sh` | platform service, helper services, timers, update path unit, pipeline schedule, the installer's firewall rule for Caddy ("Looking Glass HTTPS"), the `shadowserver` command | reports database, MongoDB, this folder |
-| `./uninstall.sh --remove-database` | also the reports database, accounts `lookingglass_pipeline` and `lookingglass_ro`, role `lookingglass_pipeline_on_<database>`, `/etc/looking-glass` | other databases, accounts, roles |
+| `./uninstall.sh --remove-database` | also the reports database, accounts `lookingglass_pipeline`, `lookingglass_ro` and `lookingglass_backup`, role `lookingglass_pipeline_on_<database>`; `/etc/looking-glass` (the MongoDB administrator account) unless a MongoDB Looking Glass set up or took over stays | other databases, accounts, roles; that administrator account while such a MongoDB stays |
 | `./uninstall.sh --remove-mongodb` | also MongoDB and **all** its data, only if Looking Glass installed it | a MongoDB that was there before Looking Glass (never touched) |
 | `./uninstall.sh --remove-files` | also this folder | nothing |
 | `./uninstall.sh --all` | everything above | system packages |
@@ -763,6 +821,7 @@ and asks first.
 - Your own firewall rules for the platform's port (A7 / B6) stay.
 - Caddy and its rule go only when the port after `reverse_proxy https://127.0.0.1:` in `/etc/caddy/Caddyfile` is
   `LG_PORT` in `platform/.env`; else `sudo platform/deploy/caddy_front.sh remove`.
+- **Exit 1:** Caddy in front could not be removed; it says why and keeps the folder that can remove it.
 - `~/looking-glass/libraries` goes with `--remove-files` only inside this folder; elsewhere:
   `chmod -R u+w ~/looking-glass/libraries && rm -r ~/looking-glass/libraries`.
 - After a plain `./uninstall.sh`, `./install.sh` reinstalls with the kept settings and data.

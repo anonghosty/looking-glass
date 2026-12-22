@@ -40,8 +40,10 @@ may pass on both:
  8b SAME ...nor do a late wait(), busy() without a click and the page's own load
  9 NEW   loader.js made to throw in ready() (served through the route): the cover gone by arrive-fade.js's SAFETY,
          10 s +- 300 ms
- 10 NEW  the Executive with its page script (management.js) 1 s late (held by the route): the cover still up at 1.1 s,
-         gone only after; the hold is declared in the markup, so script timing cannot release it early
+ 10 NEW  the Executive with its page script (management.js) 2.5 s late (held by the route): the cover still up at 1.1 s,
+         gone only after; the hold is declared in the markup, so script timing cannot release it early. The route's 2.5 s
+         count from the request, which the browser sends before loader.js runs; the 1.1 s count from arrive(), later by
+         as much as the machine is busy. With 1 s the two were 24 to 37 ms apart, and the row failed on a busy machine
  -- SAME no script error on any page (run before 9 and the negatives, which throw on purpose)
 Negatives, a changed loader.js served in place of this one (each must make its check FAIL): holdArrival a pass-through
 -> 1; ARRIVE_MAX removed -> 2 (3b is an upper bound that arrive-fade.js's SAFETY also meets); busy() shown without a click -> 8b; wait() made to hold the arrival -> 7; the
@@ -227,13 +229,14 @@ def new_tab(b, tok, ua, serve, errors, reduced=False, loader=None, slow_js=None)
     for name, body in files.items():
         ctx.route(f"**/static/js/{name}*", handler(body))
     if slow_js:
-        # registered last, so asked first: the script held 1 s, then whatever serves it (the file above, or the server)
+        # registered last, so asked first: the script held 2.5 s, then whatever serves it (the file above, or the server)
         def late(route):
-            time.sleep(1.0)
+            time.sleep(2.5)
             route.fallback()
         ctx.route(f"**/static/js/{slow_js}*", late)
     pg = ctx.new_page()
     pg.on("pageerror", lambda e: errors.append(str(e)[:200]))
+    pg.on("requestfailed", lambda q: lost.append(f"{q.url[:90]}: {q.failure}") if any(x in q.url for x in LIBRARIES) else None)
     return Tab(ctx, pg)
 
 
@@ -269,6 +272,8 @@ def warm(b, origin, tok, ua, errors):
 
 
 fails, checks, errors, acts = [], 0, [], []
+whys, lost = [], []      # what each failed row measured, said again at the end (a suite keeps the last lines only); the map libraries' failed downloads
+LIBRARIES = ("mapbox-gl.js", "deck.gl")
 
 
 def ok(label, cond, info=""):
@@ -276,6 +281,7 @@ def ok(label, cond, info=""):
     checks += 1
     if not cond:
         fails.append(label)
+        whys.append(f"  why: {label[:60]}: {str(info)[:900]}")
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{str(info)[:900]}]" if info != "" else ""), flush=True)
     return bool(cond)
 
@@ -419,7 +425,7 @@ def driver(origin, ck, ua):
             t.close()
         r["idle not waited for"] = s3["off"] - a2 < ARRIVE_MAX - 1000
         if say:
-            ok("3. SAME the map's libraries loaded (the map rows mean something)", r["map libraries"], {"map": s1["map"]})
+            ok("3. SAME the map's libraries loaded (the map rows mean something)", r["map libraries"], {"map": s1["map"], "downloads that failed": lost[-4:]})
             ok("3a. NEW a tab not shown, /api/stats 20 s late: the cover still up at 5 s", r["held while hidden"],
                {"up at 5 s": s0["up"], "off": s0["off"], "arrive": a, **act(s0)})
             # an upper bound only, so it cannot prove ARRIVE_MAX: live (no hold) passes it, and with the limit taken
@@ -560,7 +566,7 @@ def driver(origin, ck, ua):
         finally:
             t.close()
         # judged on the page's own record (WATCH: off = the moment the cover first stopped being up, from a
-        # MutationObserver), not on a sample read "at 1.1 s": the late management.js arrives ~1 s after arrive() and
+        # MutationObserver), not on a sample read "at 1.1 s": the late management.js, then held 1 s, arrived ~1 s after arrive() and
         # runs and fills the first content on the main thread, so a DevTools read queued for 1.1 s is answered only
         # after the content is in and the cover has gone (suitefix, three runs on the test machine: off 1124-1137 ms,
         # content 1121-1136 ms, the sample "not up" 3 of 3). Up through 1.1 s = off at 1100 ms or later; gone only after
@@ -570,7 +576,7 @@ def driver(origin, ck, ua):
         r = {"held past the late script": off_a is not None and off_a >= 1100 and content_a is not None
              and off_a >= content_a - 20 and not s2["recover"]}
         if say:
-            ok("10. NEW the Executive's page script 1 s late: the cover still up at 1.1 s and gone only after it "
+            ok("10. NEW the Executive's page script 2.5 s late: the cover still up at 1.1 s and gone only after it "
                "(the hold is declared in the markup)", r["held past the late script"],
                {"off - arrive": off_a, "content - arrive": content_a, "recover": s2["recover"],
                 "management.js in - arrive": None if js_in is None else js_in - a,
@@ -648,6 +654,7 @@ def driver(origin, ck, ua):
                     r = {"error": str(e)[:200]}
                 ok(f"negative: {name}: {fn.__name__} fails", negative_caught(r, key), r)
         b.close()
+    print("\n".join(["", *whys]))
     print(f"\n{checks - len(fails)}/{checks} arrival hold checks passed" + (f"; FAILED: {fails}" if fails else ""), flush=True)
     return 1 if fails else 0
 

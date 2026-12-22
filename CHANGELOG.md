@@ -2,6 +2,26 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-21
+- **Updating from v2026.12.18.2 or earlier:** read [Before updating](docs/INSTALLATION.md#before-updating) first: some on/off settings can count differently now. Then run `deploy/update.sh` (git installations) or install the new release file.
+
+### Security
+Update now. This release fixes 12 faults in report loading, Combinations, accounts, settings, certificate checks and the installer: 4 High, 3 Medium, 5 Low. Affected: v2026.12.18.2 and earlier. See the [security advisories](https://github.com/anonghosty/looking-glass/security/advisories).
+
+### After updating
+- **Private installation with Caddy and ufw:** run the two commands in [One-time steps](docs/INSTALLATION.md#one-time-steps-when-updating-from-an-older-release).
+- **Name the first administrator once**, on the server: `manage/manage_users.py first NAME` ([OPERATIONS.md](docs/OPERATIONS.md#the-first-administrator)).
+- **A mail server with its own certificate:** name its file in `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](docs/MAIL_SETUP.md)).
+- **After an update from Settings → Update:** run `deploy/update.sh --units-only` once on the server.
+- **Advisories not sent yet:** generate them again.
+
+### Changed
+- Sign-in: repeat locks last longer, Audit portal → Authentication shows suspicious sign-ins, and only the server can remove the first administrator.
+- Across reports: each device is counted in one group, so the figures add up everywhere.
+- Questions are asked in Looking Glass's own window.
+- E-mails that could not be processed are kept and can be read again.
+- Reliability improvements.
+
 ## 2026-12-18 (2)
 - **Updating:** run `deploy/update.sh` (git installations) or install the new release file.
 - New installations: the installer asks for your backup key's public line (`age1...`) and writes `platform/backup_public_key`, so the first backup and Settings → Update work at once. Existing installations: [OPERATIONS.md](docs/OPERATIONS.md#backups).

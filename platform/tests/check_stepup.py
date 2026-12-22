@@ -15,6 +15,8 @@
 - signing in on a public installation: name and password, then the passkey (no authenticator code)
 - removing a passkey never goes below 2 on a public installation; an administrator's reset needs a fresh check every
   time, ends the person's sessions, and cannot be done on oneself
+- lifting a sign-in lock works from an address that is itself locked, with a code or a passkey, for a signed-in
+  administrator and that one asked request only; the account's own locks still refuse; audited, and the bell rings
 - external accounts reach their own passkey page and nothing more
 - the bell: sign-ins from public addresses on an internal installation
 Nothing is written outside a temporary folder; no database, no network.
@@ -26,7 +28,9 @@ import os
 import secrets
 import sys
 import tempfile
+import threading
 import time
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +60,7 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 import app as A  # noqa: E402
 import auth  # noqa: E402
+import lock_lift_watch  # noqa: E402
 import passkeys  # noqa: E402
 import stepup  # noqa: E402
 import system_alerts  # noqa: E402
@@ -314,6 +319,257 @@ r = an.open("/api/svc/hosts.csv", method="HEAD", headers={"User-Agent": UA, "X-C
 ok("HEAD on a complete-list download without a check: refused by the step-up like GET (asked, and audited)",
    r.status_code == 403 and sum(1 for e, _ in AUDIT if e == "stepup_asked") == n_asked + 1, r.status_code)
 
+# ---------------- 3b. lifting a sign-in lock from an address that is itself locked (the user, 2026-12-21)
+print("== lifting a sign-in lock where the address itself is locked")
+UNLOCK, CONFIRM = "/api/admin/lockouts/unlock", "/api/admin/lockouts/confirm"
+HERE, AWAY, THIRD = "127.0.0.1", "127.0.0.2", "127.0.0.3"      # ACCESS_MODE=local: this computer only
+
+
+def post_at(ip, name=ADMIN2, tok=None):
+    """This person, signed in at ip (tok: in that session): a function that posts as them there."""
+    tok = tok or sessions.create(name, ip, UA)
+    c = A.app.test_client()
+    c.set_cookie("lg_session", tok)
+    csrf = sessions.s[auth._h(tok)]["csrf"]
+
+    def post(path, body, grant=""):
+        return c.post(path, json=body, environ_base={"REMOTE_ADDR": ip},
+                      headers={"User-Agent": UA, "X-CSRF-Token": csrf, "X-LG-Stepup": grant})
+    post.tok = tok
+    return post
+
+
+def lock_address(ip):
+    for i in range(throttle.address_fails):
+        throttle.failed(ip, f"typo{i}")
+
+
+def says_locked(r, ip):
+    """The refusal says the ADDRESS is locked, its real minutes, and who can lift that."""
+    said = (r.get_json(silent=True) or {}).get("error", "")
+    return ("this address" in said and f"in {throttle.wait_minutes(ip)} minute" in said and "administrator" in said
+            and "Admin > Locked sign-ins" in said and "wrong code" not in said)
+
+
+def confirm(post, value, **more):
+    r = post(CONFIRM + "/code", {"code": value, **more})
+    return r.status_code, (r.get_json(silent=True) or {}).get("grant", "")
+
+
+throttle.fail.clear()
+half = A.app.test_client()
+r = half.post("/login", data={"username": ADMIN2, "password": PW}, headers={"User-Agent": UA})
+begun = r.status_code
+lock_address(HERE)
+r = half.post(CONFIRM + "/code", json={"code": code(ADMIN2)}, headers={"User-Agent": UA})
+ok("a sign-in that is only half done (password right, no code yet) at the locked address: nothing", begun == 200
+   and r.status_code in (302, 401, 403) and b"grant" not in r.data and throttle.address_locked(HERE), (begun, r.status_code))
+r = post_at(HERE, ANALYST)(CONFIRM + "/code", {"code": code(ANALYST)})
+ok("an analyst: refused (403)", r.status_code == 403, r.status_code)
+here = post_at(HERE)
+n = len(throttle.fail[(HERE, None)])
+ok("nothing chosen to lift yet: 409, and no try is counted", confirm(here, "000000") == (409, "")
+   and len(throttle.fail[(HERE, None)]) == n)
+a, j = asked(here(UNLOCK, {"ip": HERE}))
+ok("the unlock asks for a fresh check, at its own place", a and j.get("every_time") and j.get("confirm") == CONFIRM, j)
+r = here("/api/stepup/code", {"code": code(ADMIN2), "method": "POST", "path": UNLOCK})
+ok("the ordinary check stays locked there, also when the request names the unlock", r.status_code == 429, r.status_code)
+ok("...and says so: the address, the minutes left, and where an administrator lifts it", says_locked(r, HERE), r.get_json(silent=True))
+kept = {k: list(v) for k, v in throttle.fail.items()}
+throttle.fail.clear()
+for _ in range(throttle.code_fails):
+    throttle.code_failed(ADMIN2, ip=AWAY)
+r = here("/api/stepup/code", {"code": "000000"})
+said = (r.get_json(silent=True) or {}).get("error", "")
+ok("only the account's codes locked: the minutes of that lock, not of the shorter one, and no word about the address",
+   r.status_code == 429 and f"Too many wrong codes. Try again in {throttle.code_wait_minutes(ADMIN2)} minutes." == said
+   and throttle.code_wait_minutes(ADMIN2) > throttle.account_window // 60, said)
+throttle.fail.clear()
+throttle.fail.update(kept)
+throttle.tally.pop(ADMIN2, None)
+AUDIT.clear()
+st = confirm(here, "000000")
+ok("a wrong code is counted for the account, for its codes and for the address, and audited", st == (401, "")
+   and len(throttle.fail[(HERE, ADMIN2)]) == 1 and throttle.code_count(ADMIN2) == 1
+   and len(throttle.fail[(HERE, None)]) == n + 1 and [e for e, _ in AUDIT] == ["stepup_failed"], (st, AUDIT))
+st, grant = confirm(here, code(ADMIN2), method="POST", path="/api/admin/roles")
+a = asked(here("/api/admin/roles", {}, grant))[0]
+ok("a right code with another action named in the request: a grant for the unlock only, the other action is refused",
+   st == 200 and grant and a, (st, a))
+ok("...and no 10-minute window is opened", asked(here("/api/admin/config", {}))[0])
+here(UNLOCK, {"ip": HERE})
+st, grant = confirm(here, code(ADMIN2))
+ok("a grant for one lock does not lift another", st == 200 and asked(here(UNLOCK, {"ip": AWAY}, grant))[0]
+   and throttle.address_locked(HERE), st)
+here(UNLOCK, {"ip": HERE})
+st, grant = confirm(here, code(ADMIN2))
+AUDIT.clear()
+r = here(UNLOCK, {"ip": HERE}, grant)
+ok("the lock that was asked about is lifted", r.status_code == 200 and not throttle.address_locked(HERE), r.get_json(silent=True))
+told = [k for e, k in AUDIT if e == "login_unlocked"]
+ok("the audit entry: who, which lock, and that it came from a locked address of which kind", len(told) == 1
+   and told[0]["user"] == ADMIN2 and f"address {HERE}" in told[0]["detail"] and "from a locked address (This computer)" in told[0]["detail"], told)
+bell = system_alerts.Alerts(tmp)
+bell.data, bell.seen_path = tmp, os.path.join(tmp, "system_alerts_seen.json")
+rung = bell._lock_lifts(time.time())
+ok("the administrators' bell rings, with no address in it", len(rung) == 1 and rung[0]["perms"] == ("users",)
+   and "whole address" in rung[0]["text"] and "This computer" in rung[0]["text"] and HERE not in rung[0]["text"], rung)
+ok("...for 7 days", not bell._lock_lifts(time.time() + 7 * 86400 + 5))
+for i in range(throttle.account_fails):
+    throttle.failed(THIRD, "typo")
+away = post_at(AWAY)
+away(UNLOCK, {"ip": THIRD, "name": "typo"})
+st, grant = confirm(away, code(ADMIN2))
+AUDIT.clear()
+r = away(UNLOCK, {"ip": THIRD, "name": "typo"}, grant)
+ok("lifted from an address that is not locked: as before, no bell and no such words", r.status_code == 200
+   and len(bell._lock_lifts(time.time())) == 1 and "locked address" not in str(AUDIT), (r.status_code, AUDIT))
+throttle.fail.clear()
+lock_address(HERE)
+for where, place in ((HERE, "a locked"), (AWAY, "an unlocked")):
+    post = post_at(where)
+    post(UNLOCK, {"ip": HERE})
+    got = [confirm(post, "000000")[0] for _ in range(throttle.account_fails)]
+    st = confirm(post, code(ADMIN2))
+    ok(f"guessing from {place} address: the account's own limit, then even the right code is refused",
+       got == [401] * throttle.account_fails and st == (429, "") and throttle.account_locked(where, ADMIN2), (got, st))
+while not throttle.code_locked(ADMIN2):
+    throttle.code_failed(ADMIN2)
+post = post_at(THIRD)
+post(UNLOCK, {"ip": HERE})
+ok("...and the account's code lock refuses it from every address", confirm(post, code(ADMIN2)) == (429, "")
+   and throttle.address_locked(HERE))
+
+print("== a confirmation never outlives what it was given for")
+
+
+def relock():
+    """The address locked afresh, and an administrator's new session there."""
+    throttle.fail.clear()
+    throttle.tally.clear()
+    lock_address(HERE)
+    return post_at(HERE)
+
+
+def granted(post):
+    post(UNLOCK, {"ip": HERE})
+    return confirm(post, code(ADMIN2))[1]
+
+
+def stays(r):
+    """The unlock was refused: the lock is there and nothing says it was lifted."""
+    return r.status_code in (302, 401, 403) and throttle.address_locked(HERE) and "login_unlocked" not in [e for e, _ in AUDIT]
+
+
+def set_person(**kw):
+    with users.lock:
+        users._load()
+        users.data["users"][ADMIN2].update(kw)
+        users.save()
+
+
+def used():
+    return users.get(ADMIN2).get("totp_last")
+
+
+for where, words in ((HERE, "signing in again does not work from here"), (AWAY, "sign out and sign in again")):
+    relock()
+    post = post_at(where)
+    post(UNLOCK, {"ip": HERE})
+    s = sessions.s[auth._h(post.tok)]
+    s["persist"], s["created"] = True, s["created"] - 13 * 3600
+    value = code(ADMIN2)
+    was, n = used(), len(throttle.fail[(HERE, None)])
+    AUDIT.clear()
+    got = [post(CONFIRM + way, {"code": value}) for way in ("/code", "/passkey")]
+    ok(f"a session older than 12 hours at {where}: refused before the code is used, and told what works", all(
+        r.status_code == 403 and r.get_json().get("reauth") and words in r.get_json()["error"] for r in got)
+       and used() == was and not AUDIT and len(throttle.fail[(HERE, None)]) == n, [r.get_json(silent=True) for r in got])
+post = relock()
+post(UNLOCK, {"ip": HERE})
+for _ in range(throttle.account_fails):
+    confirm(post, "000000")
+said = (post(CONFIRM + "/code", {"code": code(ADMIN2)}).get_json() or {}).get("error", "")
+own = throttle.own_wait_minutes(HERE, ADMIN2)
+ok("the account's own lock: its real minutes are told, not the address's", f"in {own} minute" in said
+   and own <= throttle.account_window // 60 < throttle.wait_minutes(HERE, ADMIN2), (said, own))
+post = relock()
+for _ in range(throttle.code_fails):
+    throttle.code_failed(ADMIN2)
+said = (post(CONFIRM + "/code", {"code": code(ADMIN2)}).get_json() or {}).get("error", "")
+ok("...and those of its code lock", f"in {throttle.code_window // 60} minutes" in said, said)
+
+shift = [0.0]                                      # seconds gone by; the server's own clock set back an hour meanwhile
+stepup.time = types.SimpleNamespace(time=lambda: time.time() - 3600, monotonic=lambda: time.monotonic() + shift[0])
+try:
+    post = relock()
+    post(UNLOCK, {"ip": HERE})
+    value = code(ADMIN2)
+    was = used()
+    AUDIT.clear()
+    shift[0] = stepup.ASK_SECONDS + 1
+    got = confirm(post, value)
+    ok("a code typed too long after the lock was chosen: 409, the code is not used up", got == (409, "") and used() == was
+       and not AUDIT, (got, AUDIT))
+    post = relock()
+    grant = granted(post)
+    shift[0] += stepup.GRANT_SECONDS + 1
+    r = post(UNLOCK, {"ip": HERE}, grant)
+    ok("a confirmation older than 2 minutes: asked again, also with the server's clock set back", grant and asked(r)[0] and stays(r),
+       r.status_code)
+finally:
+    stepup.time = time
+post = relock()
+grant = granted(post)
+first = post(UNLOCK, {"ip": HERE}, grant).status_code
+lock_address(HERE)
+AUDIT.clear()
+r = post(UNLOCK, {"ip": HERE}, grant)
+ok("the same confirmation a second time: asked again, the new lock stays", first == 200 and asked(r)[0] and stays(r), (first, r.status_code))
+for what, change in (("made an analyst", lambda p: set_person(role="analyst")), ("disabled", lambda p: set_person(status="disabled")),
+                     ("signed out", lambda p: sessions.end(token=p.tok))):
+    post = relock()
+    grant = granted(post)
+    AUDIT.clear()
+    change(post)
+    r = post(UNLOCK, {"ip": HERE}, grant)
+    ok(f"{what} between confirming and unlocking: refused, the lock stays", grant and stays(r), (bool(grant), r.status_code, AUDIT))
+    set_person(role="admin", status="active")
+for what, same in (("one code", True), ("two codes", False)):
+    post = relock()
+    post(UNLOCK, {"ip": HERE})
+    first = code(ADMIN2)
+    values = (first, first if same else code(ADMIN2))
+    both, got = threading.Barrier(2), []
+
+    def at_once(value, there):
+        both.wait(30)
+        got.append(confirm(there, value))
+    pair = [threading.Thread(target=at_once, args=(v, post_at(HERE, tok=post.tok))) for v in values]
+    for th in pair:
+        th.start()
+    for th in pair:
+        th.join(60)
+    ok(f"two confirmations at once with {what}: one grant, and no yes without one", len(got) == 2
+       and sum(bool(g) for _, g in got) == 1 and all((st == 200) == bool(g) for st, g in got), [st for st, _ in got])
+
+path = os.path.join(tmp, lock_lift_watch.FILE)
+lock_lift_watch.note(tmp, ADMIN2, "an old lock", "This computer", now=time.time() - 8 * 86400)
+with open(path, encoding="utf-8") as fh:
+    before = json.load(fh)["lifts"]
+lock_lift_watch.prune(tmp)
+with open(path, encoding="utf-8") as fh:
+    after = json.load(fh)["lifts"]
+ok("a lift older than 7 days leaves the disk, the newer ones stay", len(after) == len(before) - 1 > 0
+   and "an old lock" not in [r["what"] for r in after], (len(before), len(after)))
+kept = os.stat(path)
+lock_lift_watch.prune(tmp)
+ok("...nothing old: the file is not written", os.stat(path).st_mtime_ns == kept.st_mtime_ns and os.stat(path).st_ino == kept.st_ino)
+with open(auth.__file__, encoding="utf-8") as fh:
+    ok("...and the sessions' clean-up does it", "lock_lift_watch.prune(data_dir)" in fh.read().split("def prune_loop", 1)[1][:400])
+throttle.fail.clear()
+throttle.tally.clear()
+
 # ---------------- 4. public installation: passkeys
 print("== public installation (ACCESS_MODE=public): passkeys")
 os.environ["ACCESS_MODE"] = "public"
@@ -369,6 +625,17 @@ r = call(ps, ps_csrf, "GET", "/api/svc/stats")
 ok("…and every other call is refused, saying why", r.status_code == 403 and (r.get_json() or {}).get("passkeys_needed"), r.status_code)
 r = ps.get("/account", headers={"User-Agent": UA})
 ok("…the passkey page itself opens", r.status_code == 200 and b"Passkeys" in r.data, r.status_code)
+for what, content in (("damaged", b'{"users": {"someone": [{"id": "x"'), ("no passkeys file", b'["someone"]')):
+    with open(store.path, "wb") as fh:
+        fh.write(content)
+    o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
+    r = call(ps, ps_csrf, "POST", "/api/passkeys", {"credential": Authenticator().create(o), "name": "Early"})
+    with open(store.path, "rb") as fh:
+        left = fh.read()
+    ok(f"the passkeys file {what}: registering answers 400 in plain words, and the file is as it was", r.status_code == 400
+       and "passkeys file cannot be read" in (r.get_json(silent=True) or {}).get("error", "") and left == content,
+       (r.status_code, r.get_json(silent=True), left))
+    os.remove(store.path)
 keys = [Authenticator(), Authenticator()]
 for i, k in enumerate(keys):
     o = call(ps, ps_csrf, "POST", "/api/passkeys/options", {}).get_json() or {}
@@ -444,6 +711,50 @@ ok("removing one (confirmed): \"A passkey was removed from your account\"", r.st
    and "Device 3" in gone[0]["text"], (r.status_code, gone))
 bell.clear(OTHER, [n["id"] for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-")])
 ok("…cleared from the bell like any other notification", not [n for n in bell.for_user(OTHER) if n["id"].startswith("sys:passkey-")])
+# lifting a sign-in lock with a passkey, from an address that is itself locked
+def passkey_answer(post, key, **kw):
+    return {"credential": key.get(post("/api/stepup/passkey/options", {}).get_json() or {}, **kw)}
+
+
+here = post_at(HERE)
+with sessions.lock:
+    for s in sessions.s.values():
+        if s["user"] == ADMIN2:
+            s["needs_passkeys"] = True
+lock_address(HERE)
+r = here(CONFIRM + "/passkey", {"credential": {"id": "x"}})
+ok("an administrator who still has to register passkeys cannot confirm a lift", r.status_code == 403
+   and (r.get_json() or {}).get("passkeys_needed"), (r.status_code, r.get_json(silent=True)))
+boss = [Authenticator(), Authenticator()]
+for i, k in enumerate(boss):
+    r = here("/api/passkeys", {"credential": k.create(here("/api/passkeys/options", {}).get_json() or {}), "name": f"Boss {i}"})
+a, j = asked(here(UNLOCK, {"ip": HERE}))
+ok("with passkeys in force the unlock asks for the passkey, at its own place", a and j.get("stepup") == "passkey"
+   and j.get("confirm") == CONFIRM, j)
+ok("...a code is refused there", confirm(here, code(ADMIN2)) == (400, ""))
+answer = passkey_answer(here, boss[0])
+r = here("/api/stepup/passkey", {**answer, "method": "POST", "path": UNLOCK})
+ok("the ordinary passkey check stays locked there, also when the request names the unlock", r.status_code == 429, r.status_code)
+ok("...and says so: the address, the minutes left, and where an administrator lifts it", says_locked(r, HERE), r.get_json(silent=True))
+r = here(CONFIRM + "/passkey", passkey_answer(here, boss[0], origin="https://look-alike.example"))
+ok("a wrong passkey answer is counted for the account", r.status_code == 401 and len(throttle.fail[(HERE, ADMIN2)]) == 1, r.status_code)
+r = here(CONFIRM + "/passkey", {**passkey_answer(here, boss[0]), "method": "POST", "path": "/api/admin/roles"})
+grant = (r.get_json(silent=True) or {}).get("grant", "")
+ok("the right one, with another action named in the request: that action is still refused", r.status_code == 200 and grant
+   and asked(here("/api/admin/roles", {}, grant))[0], r.status_code)
+here(UNLOCK, {"ip": HERE})
+grant = (here(CONFIRM + "/passkey", passkey_answer(here, boss[0])).get_json(silent=True) or {}).get("grant", "")
+r = here(UNLOCK, {"ip": HERE}, grant)
+ok("...and the lock that was asked about is lifted", r.status_code == 200 and not throttle.address_locked(HERE), r.get_json(silent=True))
+lock_address(HERE)
+here(UNLOCK, {"ip": HERE})
+got = [here(CONFIRM + "/passkey", passkey_answer(here, boss[0], origin="https://look-alike.example")).status_code
+       for _ in range(throttle.account_fails)]
+r = here(CONFIRM + "/passkey", passkey_answer(here, boss[0]))
+ok("wrong answers up to the account's limit: then the right one is refused too", got == [401] * throttle.account_fails
+   and r.status_code == 429 and throttle.address_locked(HERE), (got, r.status_code))
+throttle.fail.clear()
+throttle.tally.clear()
 # signing in with a passkey
 print("== signing in on a public installation: password, then passkey")
 def step_of(data):
@@ -503,6 +814,21 @@ r = call(ad, ad_csrf, "POST", f"/api/admin/users/{ADMIN}/passkeys/reset", {}, {"
 ok("…never on oneself", r.status_code == 400, r.status_code)
 r = call(an, an_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})
 ok("…and only by an administrator", r.status_code == 403, r.status_code)
+# a passkeys file that cannot be read is never saved over: everybody's passkeys would be gone
+for what, content in (("damaged", b'{"users": {"someone": [{"id": "x"'), ("no passkeys file", b'{"users": []}')):
+    with open(store.path, "wb") as fh:
+        fh.write(content)
+    call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {})      # asked first, as in the page
+    g = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST",
+                                                       "path": f"/api/admin/users/{OTHER}/passkeys/reset"}).get_json() or {}
+    AUDIT.clear()
+    r = call(ad, ad_csrf, "POST", f"/api/admin/users/{OTHER}/passkeys/reset", {}, {"X-LG-Stepup": g.get("grant", "")})
+    with open(store.path, "rb") as fh:
+        left = fh.read()
+    ok(f"the passkeys file {what}: the reset answers 400 in plain words, the file is as it was, no entry says it was done",
+       r.status_code == 400 and "passkeys file cannot be read" in (r.get_json(silent=True) or {}).get("error", "")
+       and left == content and not [e for e, _ in AUDIT if e == "passkeys_reset"], (r.status_code, left, AUDIT))
+os.remove(store.path)
 
 # ---------------- 6. external accounts
 print("== external accounts reach their own passkeys and nothing more")

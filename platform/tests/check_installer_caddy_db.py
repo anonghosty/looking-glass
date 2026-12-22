@@ -67,7 +67,7 @@ try:
         section("BROWSER_BLOCKED=", "\n"), section("safe_free_port() {", "\n"),
         *([section("lg_service() {", "\n}\n"), section("lg_binds() {", "\n}\n")] if "lg_service() {" in src else []),
         section("v_lg_port() {", "\n}\n").replace("/etc/caddy/Caddyfile", caddyfile)])
-    loop = section('    for q in $(seq 5000 5099); do\n      [ "$q" = "$PUBLIC_PORT" ]', "    done\n")
+    loop = section('    for q in $(seq 5000 5099); do\n      [[ "$q" = "$PUBLIC_PORT" ]]', "    done\n")
 
     def sh(code, **env):
         r = subprocess.run(["bash", "-c", "set -Eeuo pipefail\n" + fns + "\n" + code], capture_output=True, text=True,

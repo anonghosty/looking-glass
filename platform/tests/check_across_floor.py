@@ -122,11 +122,12 @@ def run(tree, lift):
 
 
 def agree(a, i):
-    """[] when what each part counts is what it shows (up to the cut)."""
+    """[] when what each part counts is what it shows, with the groups it names as not listed (2026-12-21: the total is
+    every group, no longer only the rows; a remainder under a floor has no number and never makes up the difference)."""
     bad = []
-    if a["cross_combos_total"] != len(a["cross_combos"]):
+    if a["cross_combos_total"] != len(a["cross_combos"]) + (a["cross_combos_smaller"]["groups"] or 0):
         bad.append(f"across: {a['cross_combos_total']} combinations counted, {len(a['cross_combos'])} shown")
-    if a["report_sets_total"] != len(a["report_sets"]):
+    if a["tally"]["groups_total"] != len(a["tally"]["groups"]) + (a["tally"]["smaller"]["groups"] or 0) or a["report_sets_total"] != len(a["report_sets"]):
         bad.append(f"across: {a['report_sets_total']} sets of reports counted, {len(a['report_sets'])} shown")
     if a["multi_devices"] and not a["cross_combos"]:
         bad.append("across: devices in more than one report, no combination shown")
@@ -268,14 +269,20 @@ def main():
        'min_hosts=1 if lifted(str(out.get("pattern") or "")) else None' in src)
 
 
+    tally = open(os.path.join(ROOT, "across_tally.py"), encoding="utf-8").read()       # where the rows are listed or skipped
+
+
     def total_guard(text):
-        """[] when no row of a counted list is skipped against SI.MIN_HOSTS directly (every *_total and its rows from `least`)."""
+        """[] when no row of a counted list is skipped against MIN_HOSTS directly (every *_total and its rows from `least`)."""
         return [ln.strip() for ln in text.splitlines()
-                if re.search(r"(n|len\(ch\))\s*(<|>=)\s*SI\.MIN_HOSTS", ln)]
+                if re.search(r"(n|len\(ch\)|kv\[1\])\s*(<|>=)\s*(SI\.)?MIN_HOSTS", ln)]
 
 
-    ok("whole file: every _total and its rows from the one `least` rule", not total_guard(src), total_guard(src))
-    ok("NEGATIVE: the guard flags the old skip put back", bool(total_guard(src.replace("if n < least:", "if n < SI.MIN_HOSTS:"))))
+    for name, text in (("hostpat_intel.py", src), ("across_tally.py", tally)):
+        ok(f"{name}, the whole file: every _total and its rows from the one `least` rule", not total_guard(text), total_guard(text))
+    ok("NEGATIVE: the guard flags the old skip put back in hostpat_intel.py", bool(total_guard(src + "\n        if n < SI.MIN_HOSTS:\n")))
+    ok("across_tally.split() lists its rows by `least`, and the guard flags it on the old floor instead",
+       tally.count("if kv[1] >= least]") == 1 and bool(total_guard(tally.replace("if kv[1] >= least]", "if kv[1] >= SI.MIN_HOSTS]"))))
 
     print(f"\n{checks - len(fails)} of {checks} Across floor checks passed" + (f"; FAILED: {fails}" if fails else ""))
     sys.exit(1 if fails else 0)

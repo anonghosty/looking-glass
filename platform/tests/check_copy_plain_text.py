@@ -57,8 +57,8 @@ if not node:
         sys.exit(77)
 else:
     print("1. LGCopy.copy()")
-    MARKS = "‎‏؜‪‫‬‭‮⁦⁧⁨⁩"
-    text = "203.0.113.7\r\nevil‮gnp.exe\x00\x1b[31m\x07\x7f\x85" + MARKS + "\tend\nlast"
+    MARKS = "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    text = "203.0.113.7\r\nevil\u202egnp.exe\x00\x1b[31m\x07\x7f\x85" + MARKS + "\tend\nlast"
     want = "203.0.113.7\nevilgnp.exe[31m\tend\nlast"
     prog = STUB + copy_js + r"""
 (async () => { const r = await window.LGCopy.copy({ text: %s, kind: "indicators" }); console.log(JSON.stringify({ r, written, recorded })); })();

@@ -96,7 +96,14 @@
       } catch (e) { say(window.LGLoader.errorText(e), true); }
     };
     row.append(btn("Sends", "", () => sends(0)));
-    row.append(btn("Delete", "warn", () => { if (confirm(`Delete ${t.name}? Its stored key is deleted too. What was already sent stays on the platform.`)) act(`/api/connectors/${encodeURIComponent(t.id)}/delete`, {}, "Deleted."); }));
+    const del = btn("Delete", "warn", async () => {
+      if (!await window.LGConfirmList.ask({ title: `Delete ${t.name}?`, yes: "Delete", danger: true,
+        text: "Its stored key is deleted too. What was already sent stays on the platform." })) return;
+      del.disabled = true;
+      await act(`/api/connectors/${encodeURIComponent(t.id)}/delete`, {}, "Deleted.");
+      del.disabled = false;      // refused (act says why): it can be tried again
+    });
+    row.append(del);
     const sc = t.scope || {}; const n = Object.keys(sc.networks || {}).length + (sc.cidrs || []).length;
     c.append(el("p", "st-meta", n ? `Receives: ${Object.entries(sc.networks || {}).map(([a, v]) => `AS${a} ${v === "whole" ? "(whole network)" : `(${v.length} block(s))`}`).join(", ")}${(sc.cidrs || []).length ? `; ${(sc.cidrs || []).length} other range(s)` : ""}` : "Receives: nothing ticked yet"), row, msg);
     return c;

@@ -35,6 +35,7 @@ import time
 
 from flask import Response, g, jsonify, render_template, request
 
+import across_tally
 import advisory_attack
 import data_access              # names_masked: addresses, e-mail and host names in audit details as fingerprints
 import finding_rules
@@ -583,21 +584,23 @@ def install(app, ctx):
                     rk, re_ = imp.entry(q.get("report") or q.get("title"))
                     if re_:
                         reps.setdefault(rk, (re_, None))
-            # the infections and CVEs/issues the analyst ticked (2026-11-14), for this organisation's devices
-            mine = lambda x: network == ALL or any(dv.get("ip") in ips for dv in x.get("devices") or [])  # noqa: E731
-            for x in rv.get("sent_infections") or []:
-                if mine(x):
-                    add(cats, x["name"])
-                    for sk, se in imp.sinkhole_reports():
-                        reps.setdefault(sk, (se, "the devices were seen calling a sinkhole in one of these reports"))
-            for x in rv.get("sent_issues") or []:
-                if mine(x):
-                    m = CVE_RX.fullmatch(str(x["name"]))
-                    add(cves, m.group(0).upper()) if m else add(issues, x["name"])
-                    for r in x.get("reports") or []:
-                        rk, re_ = imp.entry(r.get("report") or r.get("title"))
-                        if re_:
-                            reps.setdefault(rk, (re_, None))
+            # the infections and CVEs/issues the analyst ticked (2026-11-14), for this organisation's devices, with the
+            # reports known to be theirs (across_tally.part: the item's own list is the whole search's)
+            def mine(items):
+                if network == ALL and not x.get("network"):
+                    return items or []
+                return across_tally.part(items, ips if k else {dv.get("ip") for i in items or [] for dv in i.get("devices") or []})
+            for i in mine(rv.get("sent_infections")):
+                add(cats, i["name"])
+                for sk, se in imp.sinkhole_reports():
+                    reps.setdefault(sk, (se, "the devices were seen calling a sinkhole in one of these reports"))
+            for i in mine(rv.get("sent_issues")):
+                m = CVE_RX.fullmatch(str(i["name"]))
+                add(cves, m.group(0).upper()) if m else add(issues, i["name"])
+                for r in i.get("reports") or []:
+                    rk, re_ = imp.entry(r.get("report") or r.get("title"))
+                    if re_:
+                        reps.setdefault(rk, (re_, None))
         reports, impact = imp.summary(reps, ctx["title_of"])
         cves = sorted(set(cves))
         if "End of life" in issues and any(i.startswith("End of life (") for i in issues):

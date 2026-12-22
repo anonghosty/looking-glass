@@ -60,6 +60,12 @@ ok("service: the same sandbox lines as the unusual-activity worker", sandbox(svc
 # every hour since 2026-12-11 (Start of work; once a day at 06:00 UTC before): an interval like the unusual worker's
 ok("timer: every hour (OnUnitActiveSec=1h, no daily calendar), persistent", re.search(r"(?m)^OnUnitActiveSec=1h$", tmr)
    and "OnCalendar" not in tmr and "Persistent=true" in tmr, tmr)
+# removed and installed again on a computer up for longer than OnBootSec, a timer without OnActiveSec had no next run
+# (systemd: Persistent=true restores the last run, then a past OnBootSec is not taken; review 2026-12-21)
+for _t in ("connectors", "hostpat", "unusual"):
+    _x = read(f"deploy/looking-glass-{_t}.timer.template")
+    _b, _a = (re.findall(rf"(?m)^{k}=(\S+)$", _x) for k in ("OnBootSec", "OnActiveSec"))
+    ok(f"timer {_t}: a first run after every start of the timer (OnActiveSec, as long as OnBootSec)", len(_b) == 1 and _a == _b, _x)
 import schedule as _sched  # noqa: E402
 ok("timer: Start of work reads it as hourly (schedule.hourly_patterns)", _sched.hourly_patterns(tmr))
 ok("…and the older daily timer as not hourly", not _sched.hourly_patterns("[Timer]\nOnCalendar=*-*-* 06:00:00 UTC\n"))

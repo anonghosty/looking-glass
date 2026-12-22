@@ -342,7 +342,7 @@ try:
 
     # ------------------------------------------------------------------------------------------------ 14-7
     print("14-7  install.sh: the Mapbox note with the others")
-    m = re.search(r'\n(  gauge 81 "Setting up unusual activity.*?\n  \[ -n "\$SOURCES_WARN" \][^\n]*)\n', INST, re.S)
+    m = re.search(r'\n(  gauge 81 "Setting up unusual activity.*?\n  \[\[ -n "\$SOURCES_WARN" \]\][^\n]*)\n', INST, re.S)
     out = ""
     if m:
         rc, out, err = bash('gauge() { :; }; log() { :; }; bg_wait() { return 1; }; PF_DIR=/x; PF_WARN=""; MAPBOX_TOKEN=""; SOURCES_WARN=""\n'

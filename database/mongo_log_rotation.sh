@@ -24,7 +24,7 @@ for a in "$@"; do
     *) echo "unknown option: $a (see --help)" >&2; exit 2 ;;
   esac
 done
-[ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo $0 $*" >&2; exit 1; }
+[[ "$(id -u)" = 0 ]] || { echo "Run it with sudo: sudo $0 $*" >&2; exit 1; }
 command -v logrotate >/dev/null || { apt-get install -y logrotate >/dev/null || { echo "logrotate is not installed: sudo apt-get install logrotate" >&2; exit 1; }; }
 
 # the log MongoDB writes: systemLog.path in its configuration, else the packages' default
@@ -36,7 +36,7 @@ fi
 OWNER=$(stat -c '%U %G' "$(dirname "$LOG")" 2>/dev/null || echo "mongodb mongodb")
 
 other=$(grep -lsF "$LOG" /etc/logrotate.d/* 2>/dev/null | grep -vx "$RULE" || true)
-if [ -n "$other" ]; then
+if [[ -n "$other" ]]; then
   echo "$LOG is already rotated by: $other. Left as it is."
 else
   want="# Written by Looking Glass (database/mongo_log_rotation.sh). MongoDB's own log.
@@ -59,7 +59,7 @@ $LOG {
     echo "Already in place: $RULE"
   fi
 fi
-if [ $NOW = 1 ] && [ -f "$RULE" ] && [ -s "$LOG" ]; then
+if [ $NOW = 1 ] && [[ -f "$RULE" ]] && [[ -s "$LOG" ]]; then
   before=$(du -h "$LOG" | cut -f1)
   logrotate -f "$RULE" && echo "Rotated now: $LOG was $before, now $(du -h "$LOG" | cut -f1) (the old part is kept beside it, compressed at the next run)."
 fi

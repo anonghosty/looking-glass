@@ -56,7 +56,8 @@
     row.append(onL, daysL, save);
     save.addEventListener("click", async () => {
       const turningOn = on.checked && !P.enabled;
-      if (turningOn && !confirm(`Switch the password policy on?\n\nEvery account will have to choose a new password at its next sign-in, then every ${days.value} days.`)) return;
+      if (turningOn && !await window.LGConfirmList.ask({ title: "Switch the password policy on?", yes: "Switch it on", careful: true,
+        text: `Every account will have to choose a new password at its next sign-in, then every ${days.value} days.` })) return;
       const pw = await askPassword("Your password", "Confirm the password policy change with the password you sign in with.");
       if (pw == null) return;
       save.disabled = true;
@@ -65,7 +66,8 @@
     });
     const force = el("button", "lg-btn pp-force", "Require every account to change its password at next sign-in"); force.type = "button";
     force.addEventListener("click", async () => {
-      if (!confirm("Make EVERY account (yours too) choose a new password at its next sign-in?\n\nUse it for example after a suspected leak. People keep working until they next sign in.")) return;
+      if (!await window.LGConfirmList.ask({ title: "Require new passwords", yes: "Require new passwords", careful: true,
+        text: "Make EVERY account (yours too) choose a new password at its next sign-in?\n\nUse it for example after a suspected leak. People keep working until they next sign in." })) return;
       const pw = await askPassword("Your password", "Confirm with the password you sign in with.");
       if (pw == null) return;
       force.disabled = true;
@@ -121,9 +123,11 @@
       const want = pick.passkey.checked ? "passkey" : "code";
       if (want === C.mode) { say("Nothing to change."); return; }
       const sure = want === "passkey"
-        ? `Ask everyone for a passkey?\n\nEach person registers ${C.minimum} passkeys at their next sign-in and cannot use Looking Glass until they have. Passkeys work only on the site's host name over HTTPS.`
-        : "Go back to the authenticator code?\n\nPeople sign in with the code from their authenticator app; passkeys they registered still work for high-value actions.";
-      if (!confirm(sure)) return;
+        ? { title: "Ask everyone for a passkey?", yes: "Ask for passkeys", careful: true,
+          text: `Each person registers ${C.minimum} passkeys at their next sign-in and cannot use Looking Glass until they have. Passkeys work only on the site's host name over HTTPS.` }
+        : { title: "Go back to the authenticator code?", yes: "Use the authenticator code", careful: true,
+          text: "People sign in with the code from their authenticator app; passkeys they registered still work for high-value actions." };
+      if (!await window.LGConfirmList.ask(sure)) return;
       save.disabled = true;
       try { C = await api({ mode: want }); draw(); say(`Saved: ${C.words[C.mode]}.`); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }
@@ -166,9 +170,10 @@
       if (want === N.name) { say("Nothing to change."); return; }
       if (/[<>]/.test(want)) { say("The name cannot contain < or >.", true); return; }
       const sure = want
-        ? `Show "${want}" on the sign-in pages?\n\nEveryone who opens the sign-in page sees it, including internet scanners if the site is on the internet.`
-        : "Show no name on the sign-in pages?\n\nThey will show only \"Sign in\".";
-      if (!confirm(sure)) return;
+        ? { title: `Show "${want}" on the sign-in pages?`, yes: "Show the name",
+          text: "Everyone who opens the sign-in page sees it, including internet scanners if the site is on the internet." }
+        : { title: "Show no name on the sign-in pages?", yes: "Show no name", text: "They will show only \"Sign in\"." };
+      if (!await window.LGConfirmList.ask(sure)) return;
       save.disabled = true;
       try { N = await api({ name: want }); draw(); say(N.name ? `Saved: the sign-in pages show "${N.name}".` : "Saved: the sign-in pages show no name."); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); save.disabled = false; }

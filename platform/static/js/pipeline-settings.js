@@ -122,7 +122,16 @@
         if (s <= 0) { clearInterval(timer); timer = null; setTimeout(() => load(), 1500); } };
       S._until = S._until || Date.now() / 1000 + S.unlocked_for; clearInterval(timer); timer = setInterval(tick, 1000); tick();
       const lk = el("button", "pill-btn", "Lock now"); lk.type = "button";
-      lk.addEventListener("click", async () => { await api("/api/pipeline/lock", {}).catch(() => {}); S._until = 0; clearInterval(timer); load(); });
+      lk.addEventListener("click", async () => {
+        lk.disabled = true;
+        // never taken for locked when it is not: the bar keeps its clock, and the line says so
+        try { await api("/api/pipeline/lock", {}); }
+        catch (e) {
+          if (!lk.isConnected) return;               // the bar was drawn again meanwhile, from the server: it says how it is
+          lk.disabled = false; say(`These settings may still be unlocked. ${window.LGLoader.errorText(e, true)}`, true); return;
+        }
+        say(""); S._until = 0; clearInterval(timer); load();
+      });
       lockBar.append(lk);
     }
     body.append(lockBar);
@@ -220,7 +229,8 @@
     const v = values();
     const was = Object.fromEntries(S.fields.map((f) => [f.key, String(f.value)]));
     if (v.MAIL_AUTH === "enforce" && was.MAIL_AUTH !== "enforce"
-        && !confirm("Block reports that do not pass the sender check?\n\nA report that is not validly signed is then held back and NOT loaded until an administrator releases it. A footer or forwarding rule added on the way also breaks a genuine signature: check the Audit portal's Sender check first.")) return;
+        && !await window.LGConfirmList.ask({ title: "Block reports that do not pass the sender check?", yes: "Block them", careful: true,
+          text: "A report that is not validly signed is then held back and NOT loaded until an administrator releases it. A footer or forwarding rule added on the way also breaks a genuine signature: check the Audit portal's Sender check first." })) return;
     btn.disabled = true; say("Saving…");
     try {
       const d = await api("/api/pipeline/settings", { values: v });

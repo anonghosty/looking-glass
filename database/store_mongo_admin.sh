@@ -24,14 +24,14 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 # LG_PYX: the folder for compiled Python of a python -I run (the platform's deploy/pycache.sh when it is beside;
 # else nothing compiled is read or written)
-for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [ -n "$_p" ] && [ -f "$_p/deploy/pycache.sh" ] && { . "$_p/deploy/pycache.sh"; break; }; done
+for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [[ -n "$_p" ]] && [[ -f "$_p/deploy/pycache.sh" ]] && { . "$_p/deploy/pycache.sh"; break; }; done
 : "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
 : "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
-[ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
+[[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 DEST_DIR=/etc/looking-glass
 DEST=$DEST_DIR/mongo-admin.env
-PY=.venv/bin/python; [ -x "$PY" ] || PY=python3
-SUDO=(sudo); [ -t 0 ] || SUDO=(sudo -n)          # never wait for a password when no one can type it
+PY=.venv/bin/python; [[ -x "$PY" ]] || PY=python3
+SUDO=(sudo); [[ -t 0 ]] || SUDO=(sudo -n)          # never wait for a password when no one can type it
 
 login_check() {   # reads KEY=VALUE lines on stdin; signs in with them and says which roles it has
   # through db_connect.py, like the pipeline and the platform (audit 2026-11-27: it signed in without TLS, so the
@@ -69,7 +69,7 @@ print(e["MONGO_USER"], "signs in:", ", ".join(roles) or "no roles")
 '
 }
 
-if [ "${1:-}" = --check ]; then
+if [[ "${1:-}" = --check ]]; then
   "${SUDO[@]}" cat "$DEST" | LG_ADMIN_CHECK=1 login_check
   exit
 fi
@@ -79,7 +79,7 @@ fi
 # (env_backups.py beside this script: the one writer of a copy of a secret, shared with the platform's deploy/)
 python3 -I -X "$LG_PYX" ./env_backups.py . ../platform ../threatmap || echo "WARNING: copies of .env beside it were not moved into env_backups/."
 SRC=${1:-env_backups/.env.before-pipeline-account}
-[ -f "$SRC" ] || { echo "No $SRC here: nothing to store."; exit 1; }
+[[ -f "$SRC" ]] || { echo "No $SRC here: nothing to store."; exit 1; }
 # a MONGO_ line as a .env holds it: KEY=value, with spaces around "=" and an "export " in front allowed (as
 # python-dotenv reads it); MX: the start of such a line, for grep -E and sed -E
 MX='^[[:space:]]*(export[[:space:]]+)?'
@@ -110,7 +110,7 @@ echo "Removed $SRC. To see the administrator account again: sudo cat $DEST"
 # only that name, nowhere wider; a symbolic link is never written through
 for f in ./env_backups/.env.before-* ../platform/env_backups/.env.before-* ../threatmap/env_backups/.env.before-* \
          ./data/.env.before-* ../platform/data/.env.before-* ../threatmap/data/.env.before-*; do
-  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  [[ -f "$f" ]] && [[ ! -L "$f" ]] || continue
   u=$(grep -E '^[[:space:]]*(export[[:space:]]+)?MONGO_USER[[:space:]]*=' "$f" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
   [ "$u" = "$user" ] && grep -qE '^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
   sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"

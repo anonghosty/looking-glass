@@ -75,7 +75,7 @@ def serve(answer):
     return s, held
 
 
-def run_reload(answer, wait_s, limit):
+def run_reload(answer, wait_s, limit, script=RELOAD):
     tmp = tempfile.mkdtemp(prefix="lg-reload-chk.")
     a = subprocess.Popen(["sleep", "300"])
     b = subprocess.Popen(["sleep", "300"])
@@ -93,7 +93,7 @@ def run_reload(answer, wait_s, limit):
                    LG_RELOAD_WAIT=str(wait_s))
         t0 = time.monotonic()
         try:
-            r = subprocess.run(["bash", RELOAD], env=env, capture_output=True, text=True, timeout=limit)
+            r = subprocess.run(["bash", script], env=env, capture_output=True, text=True, timeout=limit)
             return r.returncode, r.stdout + r.stderr, time.monotonic() - t0
         except subprocess.TimeoutExpired:
             return None, "still waiting after %d s" % limit, time.monotonic() - t0
@@ -118,6 +118,32 @@ ok("  ... and says it did not become healthy within 6 s, and how to look", "did 
    and "systemctl status" in out, out)
 rc, out, took = run_reload(True, 6, 60)
 ok("a port that answers 200: reload.sh says healthy, exit 0", rc == 0 and "healthy" in out, out)
+
+# a platform folder of its own with a made-up .env: the unclear settings are named after "healthy", never their values
+with tempfile.TemporaryDirectory(prefix="lg-reload-env.") as plat:
+    os.makedirs(os.path.join(plat, "deploy"))
+    os.makedirs(os.path.join(plat, ".venv", "bin"))
+    shutil.copy(RELOAD, os.path.join(plat, "deploy", "reload.sh"))
+    shutil.copy(os.path.join(os.path.dirname(HERE), "switches.py"), plat)
+    py = os.path.join(plat, ".venv", "bin", "python")
+    with open(py, "w") as f:
+        f.write(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    os.chmod(py, 0o700)
+    envf = os.path.join(plat, ".env")
+
+    def reload_with(text):
+        with open(envf, "w") as f:
+            f.write(text)
+        return run_reload(True, 6, 60, os.path.join(plat, "deploy", "reload.sh"))[:2]
+    rc, out = reload_with('REGISTRATION="made-up-value"\nTRUST_PROXY=made-up-value\nMFA_REQUIRED=1\n')
+    ok("unclear settings in .env: still healthy and exit 0, each named with what it counts as, no value", rc == 0
+       and out.count("NOTE: .env:") == 2 and "REGISTRATION is neither on nor off, so it counts as off" in out
+       and "TRUST_PROXY is neither on nor off, so it counts as on" in out and "made-up-value" not in out, out)
+    rc, out = reload_with("REGISTRATION=0\n")
+    ok("clear settings: nothing more is said", rc == 0 and "healthy" in out and "NOTE" not in out, out)
+    os.remove(os.path.join(plat, "switches.py"))
+    rc, out = reload_with("REGISTRATION=maybe\n")
+    ok("the settings cannot be read: healthy and exit 0 all the same", rc == 0 and "healthy" in out and "Traceback" not in out, out)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed")
 sys.exit(1 if fails else 0)

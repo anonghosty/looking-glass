@@ -135,6 +135,7 @@ try:
     users = auth.Users(os.path.join(base, "data", "users.json")); users._load()
     u = users.data["users"].get("grace") or {}
     ok("the first account is an active administrator", u.get("role") == "admin" and u.get("status") == "active", str({k: u.get(k) for k in ("role", "status")}))
+    ok("…and marked as the first administrator, whom no other administrator can remove", users.data.get("first_admin") == "grace")
     ok("the setup code is gone", not os.path.exists(sc.path))
     page = c.get("/register").get_data(as_text=True)
     ok("the page asks for no setup code any more", 'name="setup_code"' not in page)

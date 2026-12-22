@@ -179,7 +179,7 @@ button { font: inherit; color: inherit; }
 .clock-time { font: 500 18px/1.2 var(--mono); letter-spacing: -0.01em; }
 .speed { appearance: none; background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237c7c85' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
   color: var(--text); border: 1px solid var(--border-strong); border-radius: 7px; padding: 6px 26px 6px 10px; font: 500 12px var(--font); cursor: pointer; }
-.icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2); cursor: pointer; color: var(--text-2); }
+.icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;   /* not the browser's own button padding */ flex: none; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2); cursor: pointer; color: var(--text-2); }
 .icon-btn:hover { background: #232328; color: var(--text); }
 .icon-btn[aria-pressed="true"] { color: var(--text); background: var(--accent-soft); border-color: rgba(91,141,239,.45); }
 #btnDrawer { display: none; }
@@ -494,7 +494,7 @@ a.account-btn { text-decoration: none; }
 .adm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .adm-actions .pill-btn, .adm-rolehead .pill-btn { padding: 4px 10px; font-size: 12px; }
 .pill-btn.warn { border-color: rgba(245,181,74,.55); color: #f5d9a8; }
-.pill-btn.danger { border-color: rgba(229,72,77,.55); color: #ffb4b6; }
+.pill-btn.danger, .lg-btn.danger, .lg-btn.danger:hover:not(:disabled) { border-color: rgba(229,72,77,.55); color: #ffb4b6; }   /* lg-btn: the question windows (confirm-list.js) */
 .pill-btn.primary { border-color: var(--accent); color: #fff; background: var(--accent-soft); }
 .adm-status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border-strong); white-space: nowrap; }
 .adm-status.active { color: #8ff0c4; border-color: rgba(43,176,127,.55); }
@@ -898,7 +898,7 @@ body[data-masked] .demo-only { display: none !important; }
 
 /* Admin > Audit log: events of the built-in security test (shown only on request) */
 .adm-table tr.adm-selftest td { color: var(--muted); }   /* dimmed by colour, not opacity: the words keep 4.5:1 */
-.adm-table tr.adm-selftest td:nth-child(2)::after { content: " · self-test"; color: var(--muted); font-size: 11px; }
+.adm-table tr.adm-selftest td:nth-child(2) > span::after { content: " · self-test"; color: var(--muted); font-size: 11px; }
 
 /* intro header. Top left: a small display-quality switch. Top right: [Executive | Admin | Settings] as one toolbar,
    then the account button; the scope line under them, right-aligned. One compact height (32px) throughout. */
@@ -1051,7 +1051,12 @@ td.mp-cell { min-width: 260px; max-width: 420px; white-space: normal; }
 .am-q, .am-note { box-sizing: border-box; border-color: var(--border-strong); }
 .am-note { resize: vertical; font: inherit; }
 /* "Confirm all": the confirmation dialog that lists what will change (confirm-list.js), on st-modal */
-.st-modal.cl-modal { display: flex; flex-direction: column; gap: 10px; max-height: min(86vh, 760px); background: #141418; }   /* solid (settings.css loads later): a long list must read cleanly */
+.st-modal.cl-modal { display: flex; flex-direction: column; gap: 10px; max-height: min(86vh, 760px); background: #141418;   /* solid (settings.css loads later): a long list must read cleanly */
+  overflow-wrap: anywhere; }   /* a long account or connector name in a title or a sentence stays inside on a phone */
+/* the <dialog> around it (the browser's top layer: above every other window): the whole screen, nothing of its own to
+   see; st-modal-back and st-modal inside it are the look */
+.cl-top { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: none; color: inherit; }
+.cl-top::backdrop { background: none; }
 .cl-intro { margin: 0; }
 .cl-count { margin: 0; font-size: 12px; color: var(--muted); }
 .cl-list { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 0; flex: 1 1 auto; border: 1px solid var(--border); border-radius: 10px; }
@@ -1084,8 +1089,8 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .lk-modal { position: fixed; z-index: 81; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(680px, calc(100vw - 32px));
   max-height: calc(100vh - 48px); overflow: auto; background: var(--surface, #141418); border: 1px solid var(--border-strong); border-radius: 14px;
   padding: 18px 20px 20px; box-shadow: 0 24px 80px rgba(0, 0, 0, .55); }
-.lk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.lk-head h2 { margin: 0; font-size: 16px; }
+.lk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lk-head h2 { margin: 0; margin-block: calc((32px - 1lh) / 2); font-size: 16px; }   /* its first line level with the Close button (32px), also when it wraps */
 .lk-intro { color: var(--text-2); font-size: 12.5px; line-height: 1.5; margin: 8px 0 0; }
 .lk-bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 14px 0 12px; }
 .lk-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #5b8def, #8b5cf6); transition: width .4s ease; }
@@ -1124,7 +1129,7 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .lgs-search:focus { outline: none; border-color: #5b8def; }
 .lgs-list { overflow-y: auto; display: grid; gap: 1px; }
 .lgs-opt { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 10px; border: 0; border-radius: 8px; background: none;
-  color: #d6ddee; font: 500 13px inherit; font-family: inherit; text-align: left; cursor: pointer; }
+  color: #d6ddee; font-family: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
 .lgs-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lgs-opt i { font-style: normal; color: #8fb0ff; font-weight: 700; }
 .lgs-opt:hover, .lgs-opt:focus { outline: none; background: rgba(91, 141, 239, .16); color: #fff; }

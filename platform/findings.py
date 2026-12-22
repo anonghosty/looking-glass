@@ -99,6 +99,21 @@ UNSTORABLE = "The text holds a character that cannot be stored (an unpaired surr
 NOT_SAVED = "The change could not be saved, so it was not made: try again, or tell an administrator."
 
 
+def review_shown(x):
+    """A finding's review as the pages get it: without "sent" (the devices' addresses, kept for the report only). One
+    organisation's finding of an earlier version (no "tally") holds figures and report names of the whole search beside
+    its own: those are left out, and the page says so."""
+    rv = {k: v for k, v in x["review"].items() if k not in ("by", "sent", "sent_infections", "sent_issues")}
+    an = rv.get("analyst")
+    if x.get("network") and isinstance(an, dict) and "tally" not in an:
+        bare = lambda items: [{k: v for k, v in i.items() if k in ("name", "hosts")} for i in items or []]   # noqa: E731
+        rv["analyst"] = dict({k: v for k, v in an.items() if k not in ("patterns_total", "sources")},
+                             infections=bare(an.get("infections")), issues=bare(an.get("issues")))
+        own = ("code", "what", "devices", "records", "networks", "top_networks")
+        rv["researcher"] = {k: v for k, v in (rv.get("researcher") or {}).items() if k in own}
+    return rv
+
+
 class SaveFailed(Exception):
     """A store could not be written; its memory was put back to what is on disk, so the two stay the same."""
 
@@ -937,8 +952,7 @@ class Findings:
                 "pattern_kind": _pattern_kind((x.get("review") or {}).get("source")
                                               or ((x.get("codes") or [""])[0] if x.get("kind") == "case" else "")),
                 # the review without "sent" (the devices' addresses, kept for the analyst's report only: never on this page)
-                "review": ({k: v for k, v in x["review"].items() if k not in ("by", "sent", "sent_infections", "sent_issues")}
-                           | {"by": self.people.name(x["review"]["by"]) if x["review"].get("by") else ""})
+                "review": (review_shown(x) | {"by": self.people.name(x["review"]["by"]) if x["review"].get("by") else ""})
                           if x.get("review") else None,
                 "assignee": self.people.name(x["assignee"]) if x.get("assignee") else "",
                 "channel": [self.people.name(u) for u in x.get("participants") or []],
@@ -946,7 +960,8 @@ class Findings:
                 "kind": x.get("kind") or "", "parent": x.get("parent") or "", "network": x.get("network") or "",
                 "children": list(x.get("children") or []),
                 # when its records were reported (finding_watch.py), and whether it closed because time to act ran out
-                "reported": dict(x.get("reported") or {}), "expired": bool(x.get("expired")),
+                # (never "seen": it is for time to act only, and for one organisation it can be the whole search's last day)
+                "reported": {k: v for k, v in (x.get("reported") or {}).items() if k != "seen"}, "expired": bool(x.get("expired")),
                 # a decoded beacon handed over (beacon_findings.py): which beacons, never a device; the page asks for them
                 # at the viewer's level (/api/beacon/finding/<id>)
                 "beacon": bool(x.get("beacon")),

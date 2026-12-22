@@ -45,6 +45,7 @@ import os
 import re
 import secrets
 import sys
+import tempfile
 
 from pymongo import MongoClient
 from pymongo.errors import OperationFailure, PyMongoError
@@ -126,6 +127,34 @@ def set_env_values(text, values):
     if any(got.get(k) != v for k, v in values.items()):
         sys.exit("PROBLEM: .env would not read back the pipeline account. .env was not changed.")
     return text
+
+
+def refuse_link():
+    """Stop when .env is a symbolic link: it would be replaced here, and the file it names would keep the administrator."""
+    if os.path.islink(ENV_PATH):
+        sys.exit("PROBLEM: .env is a symbolic link. Put the file itself here and run this again. .env was not changed.")
+
+
+def write_env_file(text):
+    """The settings file replaced whole: written beside it (600 from its first byte, the same owner), on disk, then
+    moved over. A failure at any step leaves the old file as it was (worker_settings.write_env does the same)."""
+    st = os.stat(ENV_PATH)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(ENV_PATH), prefix=".env.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            if os.fstat(fh.fileno()).st_uid != st.st_uid:      # run as root: the file stays its owner's
+                os.fchown(fh.fileno(), st.st_uid, st.st_gid)
+            os.fchmod(fh.fileno(), 0o600)
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, ENV_PATH)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def privileges(db):
@@ -262,6 +291,7 @@ def main():
     admin = client(e, e["MONGO_USER"], e["MONGO_PASSWORD"], e.get("MONGO_AUTH_SOURCE") or "admin")
     pw = secrets.token_urlsafe(24)
     values = {"MONGO_USER": NEW_USER, "MONGO_PASSWORD": pw, "MONGO_AUTH_SOURCE": "admin"}
+    refuse_link()
     # .env must read the new account back before MongoDB is changed: a stop here resets no password (set_env_values
     # exits, nothing changed); done again just before .env is written, on the file as it is then
     set_env_values(env_text(), values)
@@ -290,9 +320,12 @@ def main():
 
     text = set_env_values(env_text(), values)   # read back first: no copy kept on a stop
     keep_admin_copy()
-    with open(ENV_PATH, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.chmod(ENV_PATH, 0o600)
+    refuse_link()
+    try:
+        write_env_file(text)
+    except OSError as ex:
+        sys.exit(f"PROBLEM: .env could not be written ({ex.strerror or type(ex).__name__}). It is as it was, with the "
+                 "administrator account: solve that and run this again (the pipeline account gets a new password then).")
     print(".env now uses the pipeline account.")
     # the administrator account must not stay where the pipeline's own user can read it: store_mongo_admin.sh moves it
     # to /etc/looking-glass/ (root only) and removes the copy; without sudo the copy stays (mode 600)

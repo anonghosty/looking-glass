@@ -16,8 +16,12 @@ EVERY = 60                 # seconds between sweeps
 
 
 class Sweeper:
-    def __init__(self, longest=LONGEST_WINDOW, every=EVERY):
-        self.longest, self.every, self.last = longest, every, 0.0
+    def __init__(self, longest=LONGEST_WINDOW, every=EVERY, keep=None):
+        """keep: {label: seconds} for the keys (label, address) kept longer than the rest (address_jail.py)."""
+        self.longest, self.every, self.last, self.keep = longest, every, 0.0, keep or {}
+
+    def keep_for(self, key):
+        return self.keep.get(key[0], self.longest)
 
     def due(self, now):
         return now - self.last >= self.every
@@ -27,7 +31,7 @@ class Sweeper:
         self.last = now
         gone = 0
         for key in list(fail):
-            kept = [t for t in fail[key] if now - t < self.longest]
+            kept = [t for t in fail[key] if now - t < self.keep_for(key)]
             if kept:
                 fail[key] = kept
             else:

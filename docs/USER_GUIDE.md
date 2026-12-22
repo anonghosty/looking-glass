@@ -134,7 +134,8 @@ gave you; a message with a sign-in link is phishing, so report it.
 **Forgot password?** (right of Sign in) offers two ways:
 - **Reset it yourself:** with an authenticator code plus one of your recovery codes.
 - **Ask an administrator:** one of them allows a reset in **Admin → Users**, and you then set a new password with your
-  authenticator code. A request is shown to them for 7 days: if nobody has allowed it by then, ask again.
+  authenticator code. A request is shown to them for 7 days: if nobody has allowed it by then, ask again. For the first
+  administrator only a command on the server does it.
 
 ### Device-bound sessions
 
@@ -162,7 +163,7 @@ on both).
 
 **Rename** or **Remove** a passkey after confirming it's you. Your bell tells you when one is added or removed (except
 your first two). Lost all your devices? An administrator uses **Reset passkeys** (Admin → Users); you register new ones
-at your next sign-in.
+at your next sign-in. (For the first administrator: a command on the server.)
 
 ### Changing your password
 **Your account → Password**: your **Current password**, the **New password** twice, then **Change password**. None of
@@ -461,11 +462,12 @@ researcher's. Common values (stock user agents, "/", *root*) are never raised. *
 **only the records that carry the indicator**; **Side by side** gives each place a column. Devices are counted, never
 listed.
 
-**Across reports** (when a name is in two or more reports): **combinations across reports**, the **reports seeing the
-same devices** and the **indicators in more than one report**, as names and counts from 1 device (hashes, SSH host
-keys and free text such as banners from 5 devices). Addresses, host names, MAC addresses and serial numbers are never
-shown to anyone who does not see hosts. **In every other category** shows the same devices in the services reports,
-each with **one code** and **Move to notes** (no code for the external role and demo mode).
+**Across reports**: **combinations across reports**, **reports seeing the same devices** and **indicators in more than
+one report** (hashes, SSH host keys and free text from 5 devices). Each device is in one group, its exact set of reports,
+with one number beside each report; the groups and the lines below add up to all devices. A code covering more devices
+than its group says so. Addresses, host names, MAC addresses and serial numbers are never
+shown to anyone who does not see hosts. **In every other category** shows the same devices in the other reports, each
+with **one code** and **Move to notes** (no code for the external role and demo mode).
 
 The Intel window shows combinations as a **List** or a **Matrix**; **Focus** (click a value) dims everything without
 it, and **search** (`/`) covers all cards.
@@ -531,7 +533,8 @@ may export:
    organisations (none ticked: the whole pattern).
 4. **Download PDF + CSV (ZIP)**: a PDF (overview, devices with addresses, explanations, the researchers' notes, an
    **Impact** section) and two CSVs, one row per record and one per device (`ports` the selection's ports,
-   `all_ports_and_services` every port open that day, plus the values the pattern analysis groups by). A search older
+   `all_ports_and_services` every port open that day, plus the values the pattern analysis groups by). Across-report
+   patterns add `_patterns.csv`: its last column, `devices_split`, says how a code's devices divide. A search older
    than an hour is run again before download.
 5. **A report for one network provider**: choose it in **Report for** beside the download, or click the network in the
    *Networks* card; the PDF and CSVs then cover only that provider.
@@ -1039,9 +1042,8 @@ Unconfirmed, a request is refused after 7 days.
   After 7 clean days with blocking off, a button ticks blocking. **The check is not working** means neither this
   server's DNS nor the HTTPS resolvers (`MAIL_AUTH_DNS_SERVERS`) answered for Shadowserver's signing key.
 - **E-mail settings:** mailbox folder (or Gmail label), messages per fetch, the timeout and **Check the mail server's
-  certificate**. Keep that on; switch it off only for a mail server with its own self-signed certificate or briefly
-  during a renewal, and keep **Block reports that do not pass** on meanwhile: someone on the network could pose as the
-  mail server.
+  certificate**. Keep that on: without it, someone on the network could pose as the mail server. A mail server with its
+  own certificate: `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](MAIL_SETUP.md)).
 - **Loading performance:** loader processes, records per insert, download threads.
 - **Unzip limits:** the largest unpacked size, compression ratio and file count, and the disk space kept free.
 - **Shadowserver report API:** paste the key and secret; **Check with Shadowserver and save** saves them only if
@@ -1087,7 +1089,8 @@ A helper does the work as the installation's own user, never root. Until install
 **Admin** in the top bar (administrators):
 - **Users:** approve waiting accounts with a role, change roles, **Disable** or **Enable**, reset an authenticator,
   allow a password reset, end sessions, delete. **Disable** signs the person out at once and keeps their data;
-  **Enable** gives back the earlier status. You cannot remove the last administrator or your own account. A waiting
+  **Enable** gives back the earlier status. You cannot remove the last administrator or your own account. The
+  **First administrator** can only be removed on the server ([OPERATIONS.md](OPERATIONS.md#the-first-administrator)). A waiting
   account whose e-mail address belongs to a disabled or deleted account is marked, and **Approve** asks first. A
   deleted account's e-mail address is kept only as a keyed hash for `DELETED_EMAIL_KEEP_MONTHS` months (default 24),
   so a new sign-up with it makes no account ([SECURITY.md](SECURITY.md)).
@@ -1123,7 +1126,13 @@ days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
   ![Control checks: NIST controls, CIS's safeguards as published, and Looking Glass's own reading beside each](media/screens/57-audit-cis.png)
 - **One tab per kind of event:** Authentication, Accounts and access, Sessions, Configuration changes, Data access and
   exports, Workflow, and System and self-test, each with a search, *Alerts only*, *Include self-test events* and
-  **Export CSV**. **Data access and exports** holds every export and every **view of host-level data** (who, when, from
+  **Export CSV**. **Suspicious** (Authentication) lists only what may need a look, each with its reasons in words: a
+  right password whose sign-in has no recorded finish (someone may know it, or the person gave up: ask them, and have the
+  password changed if it was not them), and many wrong tries on one account, which anyone can make. Repeats are one line
+  with a count, *look at this first* on top. An unfinished sign-in is listed after 15 minutes (`AUDIT_STALL_MINUTES`). It
+  is worked out as you read the log, blocks nobody, and the CSV carries the reasons. Unfinished sign-ins
+  are known only from this release on; earlier entries are not judged.
+  **Data access and exports** holds every export and every **view of host-level data** (who, when, from
   where, every filter; hosts by reference). The same view within 10 minutes is logged once; `DATA_ACCESS_LOG=0` in
   `.env` turns view logging off, downloads are always logged.
 - **Copies:** every copy made with a copy button (who, what, how many lines and addresses, page, time, seal reference

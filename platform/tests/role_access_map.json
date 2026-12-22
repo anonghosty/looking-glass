@@ -2108,6 +2108,24 @@
    "admin"
   ]
  },
+ "POST /api/admin/lockouts/confirm/code": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "users"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/admin/lockouts/confirm/passkey": {
+  "open_to_any_signed_in": false,
+  "opened_by": [
+   "users"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/admin/lockouts/unlock": {
   "open_to_any_signed_in": false,
   "opened_by": [
@@ -3072,6 +3090,6 @@
    "external_access.PAGES",
    "external_access.SERVICES_API"
   ],
-  "sha256": "b77208e055410564ffdbdced3c1f66b6b644f24d8d8a645d3fd444e284156d67"
+  "sha256": "f061063ce7cb9cfd6d11ff62d13ed15f4e255425026b59856cbeedffc730cf20"
  }
 }

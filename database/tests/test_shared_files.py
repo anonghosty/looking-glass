@@ -142,7 +142,7 @@ try:
        and stat.S_IMODE(os.stat(s / "lib").st_mode) == 0o755, oct(os.stat(s).st_mode))
     want = {"pipeline_status.json", "quarterly_purge_status.json", "mail_state.sqlite", "held.json",
             "confirmed_requests.json", "report_files.json", "storage.json", "code_check.json", "secrets_check.json",
-            "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py"}
+            "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py", "lib/switches.py"}
     have = {str(x.relative_to(s)) for x in s.rglob("*") if x.is_file()}
     ok("every shared file is written", want <= have, sorted(want - have))
     ok("…and nothing that is not on the list (shared_files.NAMES)", have <= set(SH.NAMES), sorted(have - set(SH.NAMES)))

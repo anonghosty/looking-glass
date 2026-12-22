@@ -20,6 +20,8 @@ PLAT = lg_inproc.platform_copy("lg-test-auth-offline")   # before app is importe
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"
+import lg_no_db_fast  # noqa: E402
+lg_no_db_fast.apply(PLAT)     # no database: decided before app is imported, never a default address
 import app as A  # noqa: E402
 import stepup  # noqa: E402
 stepup.harness_off()   # the fresh check before high-value actions off for the app this check builds

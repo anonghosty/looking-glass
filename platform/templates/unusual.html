@@ -57,6 +57,8 @@
 {% if patterns_card %}{% with pat_hosts=True %}{% include "_patterns_card.html" %}{% endwith %}{% endif %}
   </main>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/across-tally.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/lg-stepup.js') }}"></script>
   {#- the Looking Glass drop-downs (lg-enhance): the researcher picker (people-pick.js) and the network filters -#}

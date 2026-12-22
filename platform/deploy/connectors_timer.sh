@@ -11,8 +11,8 @@
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 # (quotes and spaces taken off, as deploy/reload.sh and update_helper.sh read it: LG_SERVICE='lg' is the service lg)
 name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d '"'"'"' \r')"; name="${name:-looking-glass}-connectors"
 # before $name is used (sudo install, rm, systemctl): service_unit.py name-check, as the folder's owner, holds the
@@ -20,8 +20,8 @@ name="$(sed -n 's/^LG_SERVICE=//p' "$project/.env" 2>/dev/null | tail -1 | tr -d
 base="${name%-connectors}"
 name_check() {
   local u; u="$(stat -c %U "$project")"
-  [ "$u" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
-  if [ "$(id -u)" = 0 ]; then sudo -u "$u" python3 -I -X "$LG_PYX_OTHER" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2
+  [[ "$u" != root ]] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+  if [[ "$(id -u)" = 0 ]]; then sudo -u "$u" python3 -I -X "$LG_PYX_OTHER" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2
   else python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2; fi
 }
 unit_dir=/etc/systemd/system
@@ -30,12 +30,12 @@ case "${1:-}" in
   install)
     # the installation's user: the folder's owner, also when this runs with sudo (never root: 2026-11-25)
     user="$(stat -c %U "$project")"
-    [ "$user" != root ] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
+    [[ "$user" != root ]] || { echo "The platform folder belongs to root: install Looking Glass as its own user first."; exit 1; }
     # the unit files from their templates (deploy/service_unit.py render-unit: the home hidden but this folder, the
     # pipeline's folder hidden but its shared/), always as the installation's user: service_unit.py refuses root, and
     # this script may run with sudo (P02-1; as library_copy.py in update_helper.sh)
     as_user=(); pyx="$LG_PYX"
-    if [ "$(id -u)" = 0 ]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
+    if [[ "$(id -u)" = 0 ]]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
     for x in service timer; do
       "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" render-unit --kind connectors --part "$x" --user "$user" \
         --project "$project" --name "$name" --out "$project/deploy/$name.$x"
@@ -55,7 +55,7 @@ case "${1:-}" in
     echo "Installed: $name.timer runs $name.service every 15 minutes. Status: deploy/connectors_timer.sh status"
     ;;
   status)
-    if [ -f "$unit_dir/$name.timer" ]; then
+    if [[ -f "$unit_dir/$name.timer" ]]; then
       systemctl list-timers "$name.timer" --no-pager 2>/dev/null | head -3 || true
       systemctl status "$name.service" --no-pager -n 5 2>/dev/null | tail -6 || true
       python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" health | grep -F "$name.service" || true   # a skipped run is an ERROR
@@ -72,10 +72,10 @@ case "${1:-}" in
   run)
     # through its service, never in this shell: the worker runs as the unit's User=, in its sandbox (2026-12-09: a run
     # here under sudo wrote the worker's data as root:root 0600 and the web service could no longer read it)
-    sc=(sudo systemctl); [ "$(id -u)" != 0 ] || sc=(systemctl)
-    wait=(--wait); [ "${2:-}" != --no-wait ] || wait=()
+    sc=(sudo systemctl); [[ "$(id -u)" != 0 ]] || sc=(systemctl)
+    wait=(--wait); [[ "${2:-}" != --no-wait ]] || wait=()
     rc=0; "${sc[@]}" start "${wait[@]}" "$name.service" || rc=$?
-    [ "$rc" = 0 ] || echo "Not started (exit $rc): is it installed? deploy/connectors_timer.sh status"
+    [[ "$rc" = 0 ]] || echo "Not started (exit $rc): is it installed? deploy/connectors_timer.sh status"
     systemctl show -p Result,ExecMainStatus "$name.service" 2>/dev/null || true
     journalctl -u "$name.service" -n 20 --no-pager 2>/dev/null || true
     exit "$rc"

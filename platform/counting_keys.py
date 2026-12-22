@@ -20,6 +20,7 @@ the next, and a row sent in two files of one day (a geo and an ASN subscription)
 configure(...) is called once by app.py; until then (a test, a script) regions are worked out without a map.
 """
 import json
+import math
 import os
 import re
 import threading
@@ -38,7 +39,7 @@ def norm_asn(v):
     if v is None or v is False:
         return ""
     if isinstance(v, float):
-        if v != v:                                   # NaN
+        if math.isnan(v):
             return ""
         v = int(v)
     s = str(v).strip().upper()

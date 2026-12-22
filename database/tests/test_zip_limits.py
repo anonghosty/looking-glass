@@ -152,7 +152,7 @@ class ZipLimits(unittest.TestCase):
     def test_quarantine_never_replaces_an_earlier_one(self):
         """Three refusals of the same name in one second: three zips and three notes kept (review 2026-12-15: the
         third went over the second)."""
-        with mock.patch.object(zl.time, "time", return_value=1765000000):
+        with mock.patch("time.time", return_value=1765000000):
             for i in range(3):
                 z = self.att / "same.zip"
                 z.write_bytes(b"zip %d" % i)

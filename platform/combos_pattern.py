@@ -27,6 +27,7 @@ the researcher's finding."). No route here: combos.py calls these functions. No 
 import collections
 import re
 
+import across_tally
 import hostpat_detect as hp
 
 # an Abnormal issue count's code is LG-AB-<10 hex> (the user: "thats not LG standard it should be LG-AB"; 3d builds it);
@@ -264,11 +265,8 @@ def across_of(found):
     device that day on both platforms (the device's whole set IS the pattern's), so the reports each device was seen
     in come from them, and a reviewed report, made later from the kept records, says the same. The shape of
     combos.across(); no code per pattern (an LG-X code is one name's, a pattern has several), its devices by IP."""
-    per = collections.defaultdict(lambda: collections.defaultdict(set))
-    for e in found:
-        h, r = e.get("src_ip") or "", e.get("source") or ""
-        if h and r:
-            per[h][r].update(readable_items(e.get("_items") or []))
+    per = across_tally.by_day((e["src_ip"], across_tally.day_of(e), e["source"], readable_items(e.get("_items") or []))
+                              for e in found if e.get("src_ip") and e.get("source"))
     sets = collections.Counter(tuple(sorted(r)) for r in per.values())
     pats = collections.defaultdict(list)
     for h, reps in per.items():

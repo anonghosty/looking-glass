@@ -32,14 +32,15 @@
     }
     clearTimeout(again);
     const s = Math.min(30, Math.max(1, Number(w && w.retry_after) || 3));
-    again = setTimeout(() => { load().catch(() => { if (stat) stat.textContent = "Could not load the services; reload the page."; }); }, s * 1000);
+    again = setTimeout(() => { load().catch(notLoaded); }, s * 1000);
   }
 
   async function load() {
     const r = await fetch("/api/kb/services", { cache: "no-store", headers: { "X-LG-Poll": "1" } });
     if (r.status === 202) { working(await r.json().catch(() => null)); return; }
     clearTimeout(again);
-    if (!r.ok) { $("cardSvc").hidden = true; return; }
+    if (r.status === 403) { $("cardSvc").hidden = true; return; }      // not for this role; any other failure is said in the card
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Looking Glass answered ${r.status}`);
     data = await r.json();
     $("cardSvc").hidden = false;
     const groups = data.groups.filter((g) => data.reports.some((x) => x.group === g));
@@ -126,6 +127,7 @@
     }
   }
   function render() {
+    if (!data) return;                           // not read yet: the status line says why
     controls(); chipCounts();
     for (const b of $("svcTabs").children) b.setAttribute("aria-selected", String(b.dataset.g === tab && !$("svcSearch").value.trim() && !on.size));
     const tb = $("svcTable").querySelector("tbody"); tb.replaceChildren();
@@ -312,9 +314,10 @@
     body.append(left, right);
     box.append(t, body);
   }
-  window.LGServices = { overview, reload: () => load() };
+  const notLoaded = (e) => { $("svcStatus").className = "dz-status warn"; $("svcStatus").textContent = `Could not load the services: ${window.LGLoader.errorText(e)}`; $("cardSvc").hidden = false; };
+  window.LGServices = { overview, reload: () => load().catch(notLoaded) };
 
   // the page's logo stays until this card has its data (LGLoader.wait, 2026-11-15)
   (window.LGLoader?.wait || ((p) => p))(load(), "Opening definitions and intel")
-    .catch((e) => { $("svcStatus").textContent = `Could not load the services: ${window.LGLoader.errorText(e)}`; });
+    .catch(notLoaded);
 })();

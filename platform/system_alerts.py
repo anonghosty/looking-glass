@@ -20,6 +20,8 @@ like them so the bell shows them as they are:
   - people who signed up and wait for approval (one alert for all; it comes back when someone new signs up)
   - report types that arrive (last 7 days) but no page reads (unused_reports.py: one alert, back when a type is added)
   - this computer's addresses no longer match the HTTPS certificate or MongoDB's listening address (network changes)
+  - a sign-in lock was lifted from an address that was locked itself, for 7 days (lock_lift_watch.py)
+  - someone tried to act against the first administrator (7 days), or none is marked (first_administrator.py)
   - one person ran many small Trace a leak searches within 24 hours (insider.py: testing guesses one address at a time)
   - the quarterly report (quarterly.py): ready, for management, advisors and administrators alike (the one alert that is
     not for administrators only: an alert's "perms" says who sees it); NOT VALID, and the quarterly purge's result, for
@@ -49,9 +51,11 @@ import re
 import threading
 import time
 
+import lock_lift_watch
 import people
 import pipeline_link
 import signup_conflicts
+import switches
 import filesig  # noqa: E402
 
 RESTART_SHOW_S = 24 * 3600
@@ -233,6 +237,9 @@ def _read_status(path):
     with _STATUS_LOCK:
         _STATUS_CACHE[path] = (sig, st)
     return dict(st)
+
+
+KEPT_NAMES = ("automation", "system")     # the names the audit log writes for Looking Glass's own work (auth.py refuses them)
 
 
 def _who(name, u):
@@ -464,6 +471,8 @@ class Alerts:
         out += self._wrong_codes(now)
         out += self._reset_cancelled(now)
         out += self._roles_changed(now)
+        out += self._first_administrator(now)
+        out += self._kept_names(now)
         out += self._retest_accounts(now)
         out += self._reference_kept(now)
         out += self._definitions_set_aside(now)
@@ -473,9 +482,11 @@ class Alerts:
         out += self._no_caddy_internal(now)
         out += self._config_not_applied(now)
         out += self._mail_tls_off(now)
+        out += self._unclear_switches(now)
         out += self._report_feed(now)
         out += self._connectors_paused(now)
         out += self._small_traces(now)
+        out += self._lock_lifts(now)
         out += self._addresses(now)
         out += count_alerts(now)
         out += self._quarterly(now)
@@ -598,6 +609,21 @@ class Alerts:
         return [{"key": f"signup:{round(newest)}", "problem": True, "title": title,
                  "text": (f"waiting for your approval: {who}. On the Admin page, approve each with a role, or refuse."),
                  "at": newest, "link": "/admin"}]
+
+    def _kept_names(self, now):
+        """Accounts under a name Looking Glass uses itself (KEPT_NAMES: sign-up refuses them since 2026-12-21, one from
+        before keeps it): the audit log shows their actions as the automation key's. By full name or person code."""
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        names = sorted(n for n, u in users.items() if str(n).lower() in KEPT_NAMES and isinstance(u, dict)
+                       and u.get("status") in ("active", "pending"))
+        if not names:
+            return []
+        return [{"key": f"kept-names:{len(names)}:{round(day_start(now))}", "problem": True,
+                 "title": f"{len(names)} account(s) use a name kept for Looking Glass itself",
+                 "text": (f"{', '.join(_who(n, users[n]) for n in names)}: the sign-in names {' and '.join(KEPT_NAMES)} are Looking "
+                          "Glass's own, so the audit log cannot tell this person from the automation key. Nothing was "
+                          "changed: give them a sign-up link under another name, then remove this account on the Admin page."),
+                 "at": day_start(now), "link": "/admin", "perms": ("users",)}]
 
     def _reserved_accounts(self, now):
         """Accounts under the checks' names (lg-test-*: sign-up refuses them since 2026-11-29, but one registered before
@@ -722,6 +748,11 @@ class Alerts:
                                  "entry (role_permission_removed)."),
                         "at": at, "link": "/admin", "perms": ("users",)})
         return out
+
+    def _first_administrator(self, now):
+        """Refused tries against the first administrator, and that none is marked yet (first_administrator.py)."""
+        import first_administrator
+        return first_administrator.bell(self.data, _read_json(os.path.join(self.data, "users.json")) or {}, now, _who, day_start)
 
     RETEST_ACCOUNT_S = 2 * 3600
 
@@ -950,15 +981,30 @@ class Alerts:
 
     def mail_tls_off(self):
         """True when the pipeline reads an IMAP mailbox with the mail server's certificate NOT checked
-        (IMAP_VERIFY_TLS off in the pipeline's .env), by the pipeline's own rule (mail_sources._truthy: on is 1, true,
-        yes or on; unset is on). Gmail API and Microsoft Graph always check: never off for them."""
+        (IMAP_VERIFY_TLS off in the pipeline's .env), by the pipeline's own rule (switches.py). Gmail API and Microsoft Graph always check: never off for them."""
         pdir = pipeline_link.find_dir(self.base_dir)
         if not pdir:
             return False
         penv = pipeline_link.settings(pdir)
         if (penv.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap":
             return False
-        return (penv.get("IMAP_VERIFY_TLS", "true") or "").strip().lower() not in ("1", "true", "yes", "on")
+        return not switches.on("IMAP_VERIFY_TLS", penv)
+
+    def _unclear_switches(self, now):
+        """An on/off setting that switches a protection has a value that is neither: it counts as its safe side and is
+        named every day until it is written plainly (switches.py). Never the value itself. Administrators only."""
+        pdir, day, out = pipeline_link.find_dir(self.base_dir), time.strftime("%Y-%m-%d", time.gmtime(now)), []
+        for part, names, env, link in (("platform", switches.PLATFORM, self.env, "/settings#config"),
+                                       ("pipeline", switches.PIPELINE, pipeline_link.settings(pdir) if pdir else {}, "/settings#workers")):
+            bad = switches.problems(names, env)
+            if bad:
+                out.append({"key": f"unclear-setting-{part}:{day}", "problem": True,
+                            "title": f"A setting in the {part}'s .env is not clear",
+                            "text": "; ".join(bad) + ". Nothing may stand behind the value: a comment goes on its own line. "
+                                    + ("Then run deploy/reload.sh. " if part == "platform" else "It applies on the next run. ")
+                                    + "This reminder comes every day until then.",
+                            "at": day_start(now), "link": link})
+        return out
 
     def _mail_tls_off(self, now):
         """The mail server's certificate is not checked (the user, 2026-11-26: set off for a while when a mail server's
@@ -970,9 +1016,10 @@ class Alerts:
                  "title": "The mail server's certificate is not checked",
                  "text": ("The pipeline reads the mailbox with certificate checking switched off (IMAP_VERIFY_TLS=false), so "
                           "someone on the network path could pretend to be the mail server: read the mailbox password and "
-                          "hand over forged reports. Switch it on again as soon as the mail server has a valid certificate: "
-                          "Settings → Workers → Check the mail server's certificate (it applies on the next run). This "
-                          "reminder comes every day until then."),
+                          "hand over forged reports. Switch it on again: Settings → Workers → Check the mail server's "
+                          "certificate (it applies on the next run). For a mail server with its own certificate, first "
+                          "name that certificate's file in IMAP_TLS_CA_FILE in the pipeline's .env, on the server "
+                          "(docs/MAIL_SETUP.md). This reminder comes every day until then."),
                  "at": day_start(now), "link": "/settings#workers"}]
 
     FEED_READ_LATE_S = 2 * 86400          # the installation reads the feed once a day after 06:30 GMT
@@ -1007,6 +1054,14 @@ class Alerts:
                                  "use. docs/TROUBLESHOOTING.md lists each reason and its fix."),
                         "at": day_start(now), "link": "/settings#monitor"})
         return out
+
+    def _lock_lifts(self, now):
+        """A sign-in lock lifted from an address that was locked itself (lock_lift_watch.py), the person as _who says."""
+        import first_administrator
+        data = _read_json(os.path.join(self.data, "users.json")) or {}
+        users = data.get("users") or {}
+        return lock_lift_watch.bell(self.data, lambda name: _who(name, users.get(name)), _when, now,
+                                    first_administrator.name_of(data), first_administrator.command(first_administrator.WAY["kick"]))
 
     def _small_traces(self, now):
         """Someone ran many small Trace a leak searches (at most 3 lines or addresses each) within 24 hours: one or two addresses at a

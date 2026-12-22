@@ -244,7 +244,8 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 | `IMAP_SERVER` | mail server | none |
 | `IMAP_USER` / `IMAP_PASSWORD` | mailbox login | none |
 | `IMAP_FOLDER` | folder to read (every message in it is read; best one for Shadowserver only) | `inbox` |
-| `IMAP_VERIFY_TLS` | verify the mail server certificate (`false` only for a self-signed one) | `true` in `.env.example` |
+| `IMAP_VERIFY_TLS` | verify the mail server certificate; keep it `true` | `true` in `.env.example` |
+| `IMAP_TLS_CA_FILE` | the certificate file (PEM) of a mail server with its own certificate or authority: that file alone is trusted, name and dates still checked | none |
 | `MAIL_AUTH` | sender check (section 13): `log` records DKIM results; `enforce` also holds back reports that fail; `off` | `log` |
 | `SHADOWSERVER_API_KEY` / `SHADOWSERVER_API_SECRET` | report API key and secret, saved from Settings → Workers | none |
 | `SHADOWSERVER_API_URL` | report API address, `https://` only; redirects never followed | `https://transform.shadowserver.org/api2/` |
@@ -279,8 +280,8 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 **Unpacking limits (zip bombs).** Real bytes are counted (a zip's stated sizes can be forged) and unpacking stops at
 the first limit passed. Unpacking goes into a `.partial` folder, so a refused zip leaves nothing behind; it moves to
 `quarantine/` with a `.reason.txt` naming the limit, and is not retried. For a genuine report, raise that limit and
-move the zip back into `attachments_backup/`. A zip with password-encrypted files is quarantined too. File names inside
-a zip can never place a file outside its folder.
+move the zip back into `attachments_backup/`. A zip with password-encrypted files, or packed in
+another way than stored or deflate, is quarantined too. File names inside a zip can never place a file outside its folder.
 
 ---
 
@@ -439,13 +440,19 @@ get a stable name from the URL; attachment names are cleaned (a `/` could write 
   `LG_RUN_LOCK_FD=9`), so a second run, also from your own cron line, stops with exit code 1. The lock ends with the
   process, even after a crash. The file is mode 0644 and opened read-only, so the platform (another Linux user) can
   see a run, and one left by `sudo ./run.sh` blocks nothing. A symbolic link in its place is refused.
+- **One e-mail does not stop the others:** one that cannot be processed is held whole in `quarantine/mail_auth/`, counted on
+  the bell and named in the log ([TROUBLESHOOTING](../docs/TROUBLESHOOTING.md)).
+- **A message the mailbox does not hand over** is counted, the others are read; the next run asks for it after the newer ones.
+- **A zip that arrives broken**, as an attachment or by a link, is deleted and fetched again up to 3 times. One still
+  broken then, or not there again within a day, is an error of every run for 7 days, or until it is there, with its name:
+  ask Shadowserver to send it again.
 - **One bad row or file does not stop a report:** an unreadable CSV row (a field over 16 MB, a broken line) is counted
   (`rows_bad_csv`, "To check" on the platform) and the rest loads. A file whose loader stops (out of memory, a crash)
-  is retried alone after the others, and next run. One that stops its loader alone on 2 runs goes to
+  is retried alone after the others, and next run. One with over 2,000 columns, or one that stops its loader alone on 2 runs, goes to
   `quarantine/loader/<service>/` with a `.reason.txt`, is named on the bell and not tried again (some rows may be
   stored). To retry it (say with fewer `WORKERS`), move it back to `sorting_backup/<service>/<its own name>`, as the
-  `.reason.txt` says; a file quarantined with a number in front of its name must get its own name back, or its rows
-  are stored twice. `SORTED_KEEP_DAYS` keeps its sorted copy until it loads whole.
+  `.reason.txt` says; a file kept under another name than its own must get its own name back, or its rows
+  are stored twice: the `.reason.txt` names it (`<start of the name>-<time>.csv`; up to v2026.12.18.2 the number was in front). `SORTED_KEEP_DAYS` keeps its sorted copy until it loads whole.
 - **Empty files are read once:** a report with a header and no rows is noted in `.pipeline_state.sqlite` and skipped
   unless it changes.
 - **A message deleted or moved while the mailbox is read** is a warning (`emails_gone`); a batch the server refuses to
@@ -469,8 +476,6 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
 - `.env` (mode `600`, in `.gitignore`) holds the passwords; never share or commit it. Scripts never put passwords on
   the command line (`deploy` uses environment variables and mode-600 temporary files), so `ps` does not show them.
 - MongoDB listens on `127.0.0.1` only and requires a login. The mailbox is never changed, moved or deleted from.
-- Set `IMAP_VERIFY_TLS=false` only for a self-signed mail certificate: without the check, someone on the network path
-  could read the mailbox and its password.
 - **Reports by API** (`REPORT_SOURCE=api`): each run lists the last `EMAIL_DAYS` days (`reports/list`, signed with the
   secret in the `HMAC2` header) and downloads new files from `dl.shadowserver.org` over HTTPS into
   `attachments_backup/`. Shadowserver publishes no checksum, so each file is checked here (safe CSV name, not empty, a
@@ -514,13 +519,14 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
   `MAIL_AUTH_DOMAIN` (`fail`, `none`, `other`, `permerror`) is held in `quarantine/mail_auth/` (attachments there, links
   only noted) and not loaded; `temperror` is retried next run. An administrator releases a genuine one in Settings →
   Workers, or here (`python3 mail_auth.py held`, then `release <id>`); the next run loads it. Released folders stay in
-  `quarantine/mail_auth/released/`.
+  `quarantine/mail_auth/released/`, until the same e-mail is released again: the earlier folder is then removed, with any file
+  left in it.
 - **Mail neither validly signed by nor From `MAIL_AUTH_DOMAIN`** (spam, unsigned mail, a failing signature) is not a
   report: with `log` or `enforce` it is quarantined in `quarantine/mail_auth/` whatever the blocking setting; links are
   noted and never fetched, attachments recorded by name, size and SHA-256 (kept in the folder's `files/`). Mail From
   `MAIL_AUTH_DOMAIN` re-signed by a gateway or forwarder is an ordinary `other`: loaded with blocking off, held with it
   on, and the bell names the re-signing domains. A weak algorithm or key (rsa-sha1, or RSA under 1024 bits) is noted. A
-  held-back e-mail with an attachment named `RELEASE`, `meta.json` or `meta.json.tmp` is never released.
+  held-back e-mail with an attachment named `RELEASE`, `meta.json`, `meta.json.tmp`, `held-message.eml` or `READ_AGAIN` is never released.
 - **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run, even if the mailbox cannot be read, purges older
   quarantined files and keeps the record (`quarantine/mail_auth/purged/`, the mail state). If blocking is on and the
   check cannot run, no e-mail is read that run: the bell and Task monitor say why, files on disk are loaded, and the API

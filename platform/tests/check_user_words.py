@@ -3,11 +3,13 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Error words in answers (user_words.py): an answer shows an error's words only when Looking Glass wrote them for the
 reader (Said, or registered); a library's or Python's own text gets the fixed fallback. The connectors and the passkey
-checks answer this way (CodeQL py/stack-trace-exposure, 2026-11-25). No network, no database, nothing written.
+checks answer this way (CodeQL py/stack-trace-exposure, 2026-11-25). No network, no database; one made-up passkeys file in
+a temporary folder.
 Run: .venv/bin/python tests/check_user_words.py"""
 import os
 import re
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -74,7 +76,7 @@ print("\nRemoving a passkey: the words fit the case (B10-5)")
 
 
 class _Two(P.Store):                               # two passkeys held, read from memory: nothing read or written
-    def _load(self):
+    def _read(self):                               # the strict read: every change starts from it
         return {"users": {"lg-test-someone": [{"id": "A" * 20}, {"id": "B" * 20}]}}
 
     def _save(self, d):
@@ -87,10 +89,26 @@ ok("an unknown passkey: 'No such passkey.', not 'keep at least'", two.remove("lg
 ok("…one of two, with two to keep: 'Keep at least 2 passkeys'",
    two.remove("lg-test-someone", "A" * 16, keep_at_least=2) == (False, "Keep at least 2 passkeys: add another one first."))
 one =_Two(os.devnull)
-one._load = lambda: {"users": {"lg-test-someone": [{"id": "A" * 20}]}}
+one._read = lambda: {"users": {"lg-test-someone": [{"id": "A" * 20}]}}
 ok("…the only one, with one to keep: 'Keep at least 1 passkey', singular",
    one.remove("lg-test-someone", "A" * 16, keep_at_least=1) == (False, "Keep at least 1 passkey: add another one first."),
    one.remove("lg-test-someone", "A" * 16, keep_at_least=1))
+
+print("\nA passkeys file that cannot be read: the refusal's words, and the file kept")
+with tempfile.TemporaryDirectory(prefix="lg-user-words-") as folder:
+    damaged = os.path.join(folder, "passkeys.json")
+    with open(damaged, "wb") as fh:
+        fh.write(b'{"users": {"lg-test-someone": [')
+    try:
+        P.Store(damaged).remove("lg-test-someone", "A" * 16)
+        refusal = None
+    except ValueError as e:
+        refusal = e
+    ok("removing a passkey is refused (Unreadable), never answered as 'No such passkey.'", isinstance(refusal, getattr(P, "Unreadable", ())), refusal)
+    ok("…in words for the reader, the reason only in the detail", "passkeys file cannot be read" in W.words(refusal)
+       and "JSONDecodeError" not in W.words(refusal) and "JSONDecodeError" in getattr(refusal, "detail", ""), W.words(refusal))
+    with open(damaged, "rb") as fh:
+        ok("…and the file is byte for byte as it was", fh.read() == b'{"users": {"lg-test-someone": [')
 
 print("\nNo answer passes an error's own text (the files of this rule)")
 for f in ("connectors.py", "stepup.py", "passkeys.py", "connector_net.py"):

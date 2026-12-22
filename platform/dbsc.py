@@ -37,6 +37,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from flask import g, jsonify, make_response, render_template, request
 
+import switches
+
 START = "/api/dbsc/start"
 REFRESH = "/api/dbsc/refresh"
 PATHS = (START, REFRESH)
@@ -54,7 +56,7 @@ def _now():
 def settings(env=None):
     """DBSC (on|off, default on), DBSC_REQUIRE_ROLES (comma list, default none), DBSC_BOUND_MINUTES (5 to 30, 10)."""
     env = os.environ if env is None else env
-    on = (env.get("DBSC") or "on").strip().lower() not in ("off", "0", "false", "no")
+    on = switches.on("DBSC", env)
     roles = {r.strip() for r in (env.get("DBSC_REQUIRE_ROLES") or "").split(",") if r.strip()}
     try:
         minutes = int((env.get("DBSC_BOUND_MINUTES") or "10").strip())

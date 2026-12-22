@@ -5,7 +5,7 @@
 MAIL_PROVIDER in .env chooses the source:
 
   imap             any mail server over IMAP (also Gmail / Google Workspace with an app password)
-                   IMAP_SERVER, IMAP_USER, IMAP_PASSWORD, IMAP_FOLDER, IMAP_VERIFY_TLS
+                   IMAP_SERVER, IMAP_USER, IMAP_PASSWORD, IMAP_FOLDER, IMAP_VERIFY_TLS, IMAP_TLS_CA_FILE
   gmail_api        Google Workspace through the Gmail API, with a service account and domain-wide delegation
                    (no mailbox password stored)      GMAIL_SERVICE_ACCOUNT_FILE, GMAIL_USER, GMAIL_LABEL
   microsoft_graph  Microsoft 365 / Exchange Online through Microsoft Graph, with an app registration
@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+import switches
+
 PROVIDERS = ("imap", "gmail_api", "microsoft_graph")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -41,31 +43,34 @@ class MailSourceError(OSError):
     reason: the same in a few words, with no account name or password in it, for the administrators' bell
     (pipeline_status.json, 2026-11-26: the bell said only "the mailbox could not be read")."""
 
+    status = 0                                    # the HTTP status of the answer that was refused, when there was one
+
     def __init__(self, message, reason=""):
         super().__init__(message)
         self.reason = reason
+
+
+class SourceLost(MailSourceError):
+    """The connection broke and could not be made again: what was not read yet waits for the next run."""
 
 
 # the certificate problems an administrator can act on, by OpenSSL's verify code: what it means and what to do
 CERT_PROBLEMS = {
     10: ("the mail server's certificate has expired",
          "has expired ({msg}): ask whoever runs that mail server to renew it. Reports are read again on the first run "
-         "after that. Do not set IMAP_VERIFY_TLS=false for this: it is meant only for a server that has always used a "
-         "self-signed certificate, and would send the mailbox password over a connection that cannot be trusted"),
+         "after that. Do not set IMAP_VERIFY_TLS=false for this: it would send the mailbox password over a connection "
+         "that cannot be trusted"),
     9: ("the mail server's certificate is not valid yet",
         "is not valid yet ({msg}): check the clock of this computer and of the mail server"),
-    18: ("the mail server's certificate is self-signed",
-         "is self-signed ({msg}): set IMAP_VERIFY_TLS=false only if that server has always used its own certificate"),
-    19: ("the mail server's certificate is signed by an authority this computer does not know",
+    18: ("the mail server's certificate is self-signed: name its file in IMAP_TLS_CA_FILE",
+         "is self-signed ({msg}): if that server is meant to use its own certificate, get the certificate's file from "
+         "whoever runs it and name it in IMAP_TLS_CA_FILE"),
+    19: ("the mail server's certificate is signed by an authority this computer does not know: IMAP_TLS_CA_FILE",
          "is signed by an authority this computer does not know ({msg}): install the organisation's root certificate "
-         "on this computer, or set IMAP_VERIFY_TLS=false only if that server has always used its own certificate"),
+         "on this computer, or name its file in IMAP_TLS_CA_FILE"),
     62: ("the mail server's certificate is for another name",
          "is for another name ({msg}): type the mail server's name as its certificate gives it (IMAP_SERVER)"),
 }
-
-
-def _truthy(v: str) -> bool:
-    return (v or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def since_date(days: int) -> dt.date:
@@ -87,6 +92,11 @@ def _uid_in(data, i):
     return m.group(1) if m else None
 
 
+def _has_content(item) -> bool:
+    """An element of a FETCH answer that carries a message: a (prefix, literal) tuple."""
+    return isinstance(item, tuple) and len(item) > 1
+
+
 # --------------------------------------------------------------------------------------------------------- IMAP
 def imap_quote(name: str) -> str:
     """A folder name as an IMAP quoted string, so names with spaces or quotes work ("Shadow Reports").
@@ -104,15 +114,17 @@ class ImapSource:
         self.user = env.get("IMAP_USER", "")
         self.password = env.get("IMAP_PASSWORD", "")
         self.folder = env.get("IMAP_FOLDER", "inbox") or "inbox"
-        # the certificate is checked unless .env turns it off (only for a self-signed certificate); external review,
-        # 2026-11-12: the default used to be off
-        self.verify = _truthy(env.get("IMAP_VERIFY_TLS", "true"))
+        # the certificate is checked unless .env plainly turns it off (switches.py)
+        self.verify = switches.on("IMAP_VERIFY_TLS", env)
+        self.ca_file = (env.get("IMAP_TLS_CA_FILE") or "").strip()
         self.batch = int(env.get("IMAP_FETCH_BATCH", "25") or 25)
         self.timeout = int(env.get("MAIL_TIMEOUT", "120") or 120)
         self.imap = None
         self.failed = 0             # messages listed or asked for that the server did not hand over (counted by the run)
         self.gone = 0               # messages deleted from the mailbox between the listing and the fetch (a warning)
         self.uids = {}              # key -> UID, as list() found it
+        self.uidvalidity = "0"      # the server's numbering of the folder, as _connect() finds it
+        self.reconnected = False    # the connection was made again since list(): its sequence numbers may have moved
         missing = [k for k, v in (("IMAP_SERVER", self.server), ("IMAP_USER", self.user), ("IMAP_PASSWORD", self.password)) if not v]
         if missing:
             raise MailSourceError(", ".join(missing) + " missing in .env")
@@ -120,13 +132,35 @@ class ImapSource:
     def describe(self) -> str:
         return f"IMAP {self.user} on {self.server}, folder '{self.folder}'"
 
+    def _tls_context(self):
+        """How the server's certificate is checked: against this computer's authorities, or, with IMAP_TLS_CA_FILE,
+        against the certificate or authority in that file alone; its name and dates always. A file that cannot be used
+        stops here, never an unchecked connection. IMAP_VERIFY_TLS=false: not checked, the file not read."""
+        if not self.verify:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            return ctx
+        if not self.ca_file:
+            return ssl.create_default_context()
+        p = Path(self.ca_file)
+        try:
+            p = p.expanduser()
+            if not p.is_absolute():
+                p = Path(__file__).resolve().parent / p
+            ctx = ssl.create_default_context(cafile=str(p))
+        except FileNotFoundError as exc:
+            raise MailSourceError(f"IMAP_TLS_CA_FILE {p} does not exist", "IMAP_TLS_CA_FILE does not exist") from exc
+        except (OSError, RuntimeError) as exc:        # ssl.SSLError: no certificate in it; RuntimeError: ~nosuchuser
+            raise MailSourceError(f"IMAP_TLS_CA_FILE {p} could not be read as a certificate (PEM)",
+                                  "IMAP_TLS_CA_FILE could not be read as a certificate") from exc
+        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN      # the server's own certificate is enough, without its issuer
+        return ctx
+
     def _connect(self):
         if self.imap:
             return
-        ctx = ssl.create_default_context()
-        if not self.verify:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
+        ctx = self._tls_context()
         try:
             self.imap = imaplib.IMAP4_SSL(self.server, ssl_context=ctx, timeout=self.timeout)
         except socket.gaierror as exc:
@@ -134,13 +168,23 @@ class ImapSource:
                                   "type only the name, e.g. mail.example.org)", "the mail server's name does not exist") from exc
         except ssl.SSLCertVerificationError as exc:
             # the advice follows the problem (2026-11-26: an EXPIRED certificate was told to switch checking off)
-            known = CERT_PROBLEMS.get(getattr(exc, "verify_code", None))
+            code = getattr(exc, "verify_code", None)
+            known = CERT_PROBLEMS.get(code)
+            if self.ca_file and code not in (9, 10, 62):
+                # the file does not fit the server, or Python refuses the authority in it (an authority made without the
+                # key usage extension: code 92): the server's own certificate always works, so that is the advice
+                raise MailSourceError(f"the certificate of {self.server} is not trusted by the file in IMAP_TLS_CA_FILE "
+                                      f"({exc.verify_message}): name the server's own certificate there instead (ask "
+                                      "whoever runs that mail server for its file)",
+                                      "the certificate in IMAP_TLS_CA_FILE does not fit the mail server: name the "
+                                      "server's own certificate") from exc
             if known:
                 raise MailSourceError(f"the certificate of {self.server} " + known[1].format(msg=exc.verify_message),
                                       known[0]) from exc
             raise MailSourceError(f"the certificate of {self.server} is not trusted ({exc.verify_message}): ask whoever "
-                                  "runs that mail server; set IMAP_VERIFY_TLS=false only if it has always used its own "
-                                  "certificate", "the mail server's certificate is not trusted") from exc
+                                  "runs that mail server; if it uses its own certificate or authority, name that "
+                                  "certificate's file in IMAP_TLS_CA_FILE",
+                                  "the mail server's certificate is not trusted: IMAP_TLS_CA_FILE") from exc
         except OSError as exc:
             raise MailSourceError(f"cannot reach {self.server} on port 993 ({exc})", "the mail server could not be reached") from exc
         try:
@@ -175,82 +219,156 @@ class ImapSource:
         self._connect()
         d = since_date(days)
         typ, data = self.imap.search(None, f'SINCE "{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"')
-        ids = data[0].split() if typ == "OK" and data and data[0] else []
+        if typ != "OK":                                      # it looked like an empty folder (2026-12-21)
+            raise MailSourceError(f"{self.server} refused to list the messages")
+        ids = data[0].split() if data and data[0] else []
         out, self.legacy = [], {}
+        self.headers_refused = 0
         # the keys that hold the server's UID, as list() found it: fetch() fetches those by UID. A flag, never read back
         # from the key's text: a forged Message-ID such as "7:102" gives the old-form key "imap:7:102" (review r2)
         self.uids = {}
-        for chunk in _batched(ids, 200):
-            typ, data = self.imap.fetch(b",".join(chunk).decode(),
-                                        "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE SUBJECT FROM)])")
-            if typ != "OK":
-                self.failed += len(chunk)     # not listed this run: counted (audit 2026-11-27), listed again next run
-                continue
-            for i, item in enumerate(data):
-                if not (isinstance(item, tuple) and len(item) > 1):
+        for at in range(0, len(ids), self.LIST_BATCH):
+            before = self.failed
+            try:
+                found = self._headers(ids[at:at + self.LIST_BATCH])
+            except SourceLost:
+                if not out or self.imap:                  # connected again, but numbered anew: what is listed is no longer true
+                    raise
+                self.failed = before + len(ids) - at      # what is listed is read; the rest is listed again next run
+                break
+            for seq, uid, head in found:
+                if uid and not head:                      # listed by its number alone (_headers)
+                    key = f"imap:{self.uidvalidity}:{uid.decode()}"
+                    self.uids[key] = uid
+                    out.append((key, seq))
                     continue
-                seq = item[0].split()[0]
-                hdr = email.message_from_bytes(item[1])
+                hdr = email.message_from_bytes(head)
                 # str(): an 8-bit Message-ID comes back as an email.header.Header, and .strip() on it stopped the whole
                 # listing, so no report was fetched while that one mail stayed in the window (review N1, 30 Nov). Such an
                 # id was never stored (it crashed), so its old-form key is the hash, as for a mail with no Message-ID
                 mid = str(hdr.get("Message-ID") or "").strip()
                 if not mid.isascii():
                     mid = ""
-                old = "imap:" + (mid or hashlib.sha1(item[1], usedforsecurity=False).hexdigest())
-                uid = _uid_in(data, i)
-                key = f"imap:{getattr(self, 'uidvalidity', '0')}:{uid.decode()}" if uid else old
+                old = "imap:" + (mid or hashlib.sha1(head, usedforsecurity=False).hexdigest())
+                key = f"imap:{self.uidvalidity}:{uid.decode()}" if uid else old
                 if uid:
                     self.uids[key] = uid
                 self.legacy[key] = old
                 out.append((key, seq))
         return out
 
+    LIST_BATCH = 200                # messages listed with one question
+
+    def _headers(self, chunk) -> list:
+        """[(seq id, UID or None, header bytes)] of one batch of the listing. When the server refuses the headers of a batch,
+        or breaks over them, the batch is listed by its numbers alone (UID), which needs nothing of a message; when it
+        refuses that too, one by one. So a message it cannot hand over never hides the others (2026-12-21)."""
+        try:
+            data = self._answer(lambda: self.imap.fetch(b",".join(chunk).decode(),
+                                                        "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE SUBJECT FROM)])"))
+            return [(item[0].split()[0], _uid_in(data, i), item[1]) for i, item in enumerate(data) if _has_content(item)]
+        except SourceLost:
+            raise
+        except MailSourceError:
+            self.headers_refused += len(chunk)
+        try:
+            return self._numbers(chunk)
+        except SourceLost:
+            raise
+        except MailSourceError:
+            pass
+        try:
+            return [found for _, found in _each(self, [(seq, seq) for seq in chunk], self._number)]
+        except SourceLost:
+            raise
+        except MailSourceError as exc:                     # none of them: counted by _each
+            if self.imap is None:                          # the connection broke each time: not over one message
+                raise SourceLost(str(exc)) from exc
+            return []
+
+    def _numbers(self, chunk) -> list:
+        data = self._answer(lambda: self.imap.fetch(b",".join(chunk).decode(), "(UID)"))
+        found = [re.match(rb"(\d+) \(.*\bUID (\d+)", item) for item in data if isinstance(item, bytes)]
+        return [(m.group(1), m.group(2), b"") for m in found if m]
+
+    def _number(self, _key, seq):
+        found = self._numbers([seq])
+        if not found:
+            raise MailSourceError("the mail server did not list a message")
+        return found[0]
+
     def fetch(self, items):
         """yield (key, raw bytes) for [(key, seq id)]. A message is fetched by its UID, which its key holds
         (imap:<UIDVALIDITY>:<UID>), and its content is matched to its key by the UID the server sends back: a sequence
         number shifts when another client expunges a message, which handed one message's content over under another
         one's key (audit 2026-11-27). A key of an older form, without a UID, is fetched by its sequence number as before.
-        Every message asked for and not handed over in a refused batch is counted in self.failed: it is not marked
-        done, so it is tried again next run. One missing from a UID FETCH the server answered OK was deleted from the
-        mailbox after the listing: there is nothing to try again, so it is counted in self.gone (a warning of the run,
-        review r2), not in self.failed."""
-        self._connect()
-        uids = getattr(self, "uids", None) or {}
-        for chunk in _batched(list(items), self.batch):
-            by_uid, by_seq = {}, []
-            for key, seq in chunk:
-                uid = uids.get(key)                    # listed with its UID by list(): never parsed from the key's text
-                if uid:
-                    by_uid[uid] = key
-                else:
-                    by_seq.append((key, seq))
-            if by_uid:
-                typ, data = self.imap.uid("FETCH", b",".join(by_uid).decode(), "(UID BODY.PEEK[])")
-                got = set()
-                for i, item in enumerate((data or []) if typ == "OK" else []):
-                    if not (isinstance(item, tuple) and len(item) > 1):
-                        continue
-                    uid = _uid_in(data, i)
-                    key = by_uid.get(uid) if uid else None
-                    if key is None or key in got:      # not one this batch asked for
-                        continue
-                    got.add(key)
-                    yield key, item[1]
-                if typ == "OK":
-                    self.gone += len(by_uid) - len(got)
-                else:
-                    self.failed += len(by_uid) - len(got)
-            if by_seq:
-                keys = {seq: key for key, seq in by_seq}
-                typ, data = self.imap.fetch(b",".join(s for _, s in by_seq).decode(), "(BODY.PEEK[])")
-                n = 0
-                for item in (data or []) if typ == "OK" else []:
-                    if isinstance(item, tuple) and len(item) > 1:
-                        seq = item[0].split()[0]
-                        n += 1
-                        yield keys.get(seq, "imap:" + hashlib.sha1(item[1], usedforsecurity=False).hexdigest()), item[1]
-                self.failed += max(0, len(by_seq) - n)
+        A batch the server refuses, or whose connection breaks, is asked for again one message at a time, so one message
+        never keeps the others from being read (2026-12-21); one still not handed over is counted in self.failed: it is
+        not marked done, so it is tried again next run. One missing from a UID FETCH the server answered OK was deleted
+        from the mailbox after the listing: there is nothing to try again, so it is counted in self.gone (a warning of the
+        run, review r2), not in self.failed."""
+        self._connect_again()
+        items = list(items)
+        yield from _each(self, items, _ImapBatches(self, items))
+
+    def ask(self, chunk) -> dict:
+        """{key: raw bytes} of the messages of one batch [(key, seq id)] the server hands over (_answer)."""
+        self._connect_again()
+        by_uid = {self.uids[key]: key for key, _ in chunk if key in self.uids}       # listed with its UID by list()
+        by_seq = {seq: key for key, seq in chunk if key not in self.uids}
+        if by_seq and self.reconnected:
+            raise MailSourceError("the mail server gave no lasting number for a message, and the connection was made again")
+        return {**self._by_uid(by_uid), **self._by_seq(by_seq)}
+
+    def _by_uid(self, by_uid) -> dict:
+        if not by_uid:
+            return {}
+        data = self._answer(lambda: self.imap.uid("FETCH", b",".join(by_uid).decode(), "(UID BODY.PEEK[])"))
+        found = [(by_uid.get(_uid_in(data, i)), item[1]) for i, item in enumerate(data) if _has_content(item)]
+        return {key: raw for key, raw in reversed(found) if key}      # not one that was not asked for; the first of two
+
+    def _by_seq(self, by_seq) -> dict:
+        if not by_seq:
+            return {}
+        data = self._answer(lambda: self.imap.fetch(b",".join(by_seq).decode(), "(BODY.PEEK[])"))
+        found = [(by_seq.get(item[0].split()[0]), item[1]) for item in data if _has_content(item)]
+        return {key: raw for key, raw in found if key}
+
+    def _answer(self, send) -> list:
+        """What the server answers to one question; send() asks it. MailSourceError: it refused, or the connection broke
+        (the next question makes it again; SourceLost when that fails)."""
+        self._connect_again()
+        try:
+            typ, data = send()
+        except (imaplib.IMAP4.abort, OSError) as exc:
+            self._drop()
+            raise MailSourceError(f"the connection to {self.server} broke while reading ({type(exc).__name__})") from exc
+        except imaplib.IMAP4.error as exc:
+            raise MailSourceError(f"{self.server} did not hand over what was asked ({type(exc).__name__})") from exc
+        if typ != "OK":
+            raise MailSourceError(f"{self.server} refused to hand over what was asked")
+        return data or []
+
+    def _connect_again(self):
+        if self.imap:
+            return
+        before = self.uidvalidity
+        try:
+            self._connect()
+        except (OSError, imaplib.IMAP4.error) as exc:
+            raise SourceLost(f"the connection to {self.server} broke and could not be made again: {exc}",
+                             getattr(exc, "reason", "")) from exc
+        if self.uidvalidity != before:
+            raise SourceLost(f"{self.server} numbers the messages anew since the connection broke")
+        self.reconnected = True
+
+    def _drop(self):
+        """Give up a broken connection, without the sign-off that would wait for its answer."""
+        try:
+            self.imap.shutdown()
+        except (OSError, AttributeError):
+            pass
+        self.imap = None
 
     def close(self):
         if self.imap:
@@ -259,6 +377,38 @@ class ImapSource:
             except Exception:  # noqa: BLE001
                 pass
             self.imap = None
+
+
+class _ImapBatches:
+    """Hands over one message at a time (for _each), asked for a batch at a time; of a batch that failed, one by one."""
+
+    def __init__(self, src, items):
+        self.src = src
+        self.chunk_of = {key: chunk for chunk in _batched(items, src.batch) for key, _ in chunk}
+        self.ready, self.answered, self.alone = {}, set(), set()
+
+    def __call__(self, key, seq):
+        if key not in self.answered and key not in self.alone:
+            self._batch(self.chunk_of[key])
+        if key in self.alone:
+            self.ready.update(self.src.ask([(key, seq)]))
+        if key in self.ready:
+            return self.ready.pop(key)
+        if key in self.src.uids:
+            raise _refused("deleted from the mailbox since the listing", 410)
+        raise MailSourceError("the mail server did not hand over a message")
+
+    def _batch(self, chunk):
+        keys = [key for key, _ in chunk]
+        try:
+            self.ready.update(self.src.ask(chunk))
+            self.answered.update(keys)
+        except SourceLost:
+            raise
+        except MailSourceError:
+            if len(chunk) == 1:
+                raise
+            self.alone.update(keys)
 
 
 # --------------------------------------------------------------------------------------------------------- HTTP helper
@@ -309,9 +459,53 @@ def _api_error(r) -> str:
     return f"HTTP {r.status_code} {e or ''}: {j.get('error_description', '')}".strip()
 
 
+def _refused(text, status) -> MailSourceError:
+    exc = MailSourceError(text)
+    exc.status = status
+    return exc
+
+
+IN_A_ROW = 5               # messages refused one after another: the service, not the messages
+
+
+def _as_source_error(exc) -> MailSourceError:
+    if isinstance(exc, MailSourceError):
+        return exc
+    return MailSourceError(f"the mail service's answers could not be read ({type(exc).__name__})")
+
+
+def _each(src, items, get):
+    """yield (key, raw bytes) of each message get(key, id) hands over, for every kind of mailbox. One it does not is counted
+    and the others go on (2026-12-21: it ended the reading): src.gone (404, 410: deleted since the listing) or src.failed
+    (tried again next run). After IN_A_ROW failures in a row, or a connection that cannot be made again, the rest is left
+    for the next run, counted; when nothing at all came by then, it is the source that fails, as before. src.refused:
+    the keys not handed over, asked for last by the next run, so old ones never use up the IN_A_ROW before newer ones."""
+    src.refused = set()
+    items, got, row = list(items), False, 0
+    for at, (key, mid) in enumerate(items, 1):
+        try:
+            raw = get(key, mid)
+        except (MailSourceError, ValueError, KeyError, TypeError) as exc:      # refused, or an answer that is no message
+            if getattr(exc, "status", 0) in (404, 410):
+                src.gone += 1
+                continue
+            src.failed += 1
+            row += 1
+            src.refused.add(key)
+            if row < IN_A_ROW and not isinstance(exc, SourceLost):
+                continue
+            src.failed += len(items) - at
+            if got:
+                return
+            raise _as_source_error(exc) from None
+        got, row = True, 0
+        yield key, raw
+
+
 # --------------------------------------------------------------------------------------------------------- Gmail API
 class GmailSource:
     kind = "gmail_api"
+    failed = gone = 0               # as ImapSource
     SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
     API = "https://gmail.googleapis.com/gmail/v1/users/"
 
@@ -373,7 +567,7 @@ class GmailSource:
             msg = _api_error(r)
             if r.status_code == 403 and ("has not been used" in msg or "disabled" in msg):
                 msg += " - enable the Gmail API in the service account's Google Cloud project"
-            raise MailSourceError(f"{what}: {msg}")
+            raise _refused(f"{what}: {msg}", r.status_code)
         return r
 
     def _label(self):
@@ -403,9 +597,10 @@ class GmailSource:
         return list(reversed(out))
 
     def fetch(self, items):
-        for key, mid in items:
+        def get(_key, mid):
             raw = self._get(f"/messages/{mid}", "Gmail message", format="raw").json()["raw"]
-            yield key, base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+            return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        yield from _each(self, items, get)
 
     def close(self):
         pass
@@ -414,6 +609,7 @@ class GmailSource:
 # --------------------------------------------------------------------------------------------------------- Microsoft Graph
 class GraphSource:
     kind = "microsoft_graph"
+    failed = gone = 0               # as ImapSource
     API = "https://graph.microsoft.com/v1.0/users/"
     WELL_KNOWN = {"inbox", "archive", "junkemail", "deleteditems", "sentitems", "drafts"}
 
@@ -473,7 +669,7 @@ class GraphSource:
                         "if mailbox access is restricted (application access policy / RBAC), include this mailbox")
             elif r.status_code == 404:
                 msg += f" - mailbox {self.mailbox} or folder '{self.folder}' not found"
-            raise MailSourceError(f"{what}: {msg}")
+            raise _refused(f"{what}: {msg}", r.status_code)
         return r if raw else r.json()
 
     def _folder(self):
@@ -508,8 +704,7 @@ class GraphSource:
         return out
 
     def fetch(self, items):
-        for key, mid in items:
-            yield key, self._get(f"/messages/{mid}/$value", "Message", raw=True).content
+        yield from _each(self, items, lambda _key, mid: self._get(f"/messages/{mid}/$value", "Message", raw=True).content)
 
     def close(self):
         pass
@@ -553,6 +748,10 @@ class MailState:
         # how often each broken file was fetched again (review 2026-11-13: a file that arrives broken every time was
         # deleted and fetched again on every run, for ever)
         self.db.execute("CREATE TABLE IF NOT EXISTS refetched (file TEXT PRIMARY KEY, times INTEGER, last_at TEXT)")
+        # messages the mailbox did not hand over on an earlier run (2026-12-21): asked for after all the others
+        # links of released messages (2026-12-21): the message itself is not read again, so they are kept until downloaded
+        self.db.execute("CREATE TABLE IF NOT EXISTS wanted (url TEXT PRIMARY KEY, since TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS refused (key TEXT PRIMARY KEY, done_at TEXT)")
         self.db.commit()
 
     REFETCH_MAX = 3            # fresh downloads of one broken file; after that it is left alone (the log says so)
@@ -564,19 +763,91 @@ class MailState:
 
     def forget_file(self, name: str) -> int:
         """A saved file turned out broken and was deleted: fetch it again on the next run (its message and any
-        link that gave it are no longer marked done). Returns how many records were reopened; -1 when the file was
-        already fetched again REFETCH_MAX times and still arrived broken: then it stays as done, so it stops."""
+        link that gave it are no longer marked done). Returns how many records are open again; 0: none brought it; -1: it
+        was already fetched again REFETCH_MAX times and still arrived broken: it stays as done, so it stops. After 0 and
+        -1 nothing fetches it again: noted for given_up(). An e-mail not marked done (another of its files is broken too,
+        or one could not be saved) is read again anyway: open, never 0 or -1."""
+        now = dt.datetime.now().isoformat(timespec="microseconds")     # late() finds this file's link in `wanted` by it
         row = self.db.execute("SELECT times FROM refetched WHERE file = ?", (name,)).fetchone()
-        times = row[0] if row else 0
-        if times >= self.REFETCH_MAX:
+        times = max(0, row[0]) if row else 0
+        waiting = self.db.execute("SELECT COUNT(*) FROM files WHERE file = ? AND key NOT IN (SELECT key FROM messages)",
+                                  (name,)).fetchone()[0]
+        if times >= self.REFETCH_MAX and not waiting:
+            self._note_broken(name, self.REFETCH_MAX + 1, now)
+            self.db.commit()
             return -1
-        self.db.execute("INSERT OR REPLACE INTO refetched VALUES (?, ?, ?)",
-                        (name, times + 1, dt.datetime.now().isoformat(timespec="seconds")))
-        n = self.db.execute("DELETE FROM messages WHERE key IN (SELECT key FROM files WHERE file = ?)", (name,)).rowcount
+        n = waiting + self.db.execute("DELETE FROM messages WHERE key IN (SELECT key FROM files WHERE file = ?)",
+                                      (name,)).rowcount
+        # a link's e-mail stays done, so the link itself is wanted again (2026-12-21: it was forgotten, never fetched)
+        self.db.execute("INSERT OR IGNORE INTO wanted SELECT url, ? FROM links WHERE file = ?",
+                        (now, name))
         n += self.db.execute("DELETE FROM links WHERE file = ?", (name,)).rowcount
         self.db.execute("DELETE FROM files WHERE file = ?", (name,))
+        self._note_broken(name, min(times + 1, self.REFETCH_MAX) if n else self.UNKNOWN, now)
         self.db.commit()
         return n
+
+    UNKNOWN = -1               # refetched.times of a broken file that no e-mail or link in the record brings (again)
+
+    def _note_broken(self, name: str, times: int, now: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO refetched VALUES (?, ?, ?)", (name, times, now))
+
+    def given_up(self, days: int) -> list:
+        """The broken files of the last `days` days that nothing fetches again. One whose e-mail is open once more, for another
+        broken file of it, may still come: named only after a day."""
+        now = dt.datetime.now()
+        cut, day = ((now - dt.timedelta(days=d)).isoformat() for d in (days, 1))
+        return [r[0] for r in self.db.execute(
+            "SELECT file FROM refetched WHERE last_at >= ? AND (times > ? OR times = ?) AND (last_at < ? OR file NOT IN "
+            "(SELECT file FROM files WHERE key NOT IN (SELECT key FROM messages))) ORDER BY file",
+            (cut, self.REFETCH_MAX, self.UNKNOWN, day))]
+
+    def late(self, days: int) -> list:
+        """The broken files of the last `days` days that were to be fetched again and did not come within a day. Not those of
+        a link: it stays in `wanted`, since the same moment, and is tried and counted there."""
+        now = dt.datetime.now()
+        cut, day = ((now - dt.timedelta(days=d)).isoformat() for d in (days, 1))
+        return [r[0] for r in self.db.execute(
+            "SELECT file FROM refetched WHERE last_at >= ? AND last_at < ? AND times BETWEEN 1 AND ? "
+            "AND last_at NOT IN (SELECT since FROM wanted) ORDER BY file", (cut, day, self.REFETCH_MAX))]
+
+    def give_up(self, names) -> None:
+        """These did not come again: given_up() names them from now on."""
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        for f in names:
+            self._note_broken(f, self.UNKNOWN, now)
+        self.db.commit()
+
+    def arrived(self, names) -> None:
+        """These broken files are there whole after all, whichever way they came: no longer given up."""
+        self.db.executemany("DELETE FROM refetched WHERE file = ?", [(f,) for f in names])
+        self.db.commit()
+
+    def want(self, urls) -> None:
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        self.db.executemany("INSERT OR IGNORE INTO wanted VALUES (?, ?)", [(u, now) for u in urls])
+        self.db.commit()
+
+    def wanted(self) -> set:
+        """The links of released messages not downloaded yet."""
+        self.db.execute("DELETE FROM wanted WHERE url IN (SELECT url FROM links)")
+        self.db.commit()
+        return {r[0] for r in self.db.execute("SELECT url FROM wanted")}
+
+    def give_up_wanted(self, days: int) -> int:
+        """Drops the links wanted for longer than `days` days; how many."""
+        cut = (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="seconds")
+        n = self.db.execute("DELETE FROM wanted WHERE since < ?", (cut,)).rowcount
+        self.db.commit()
+        return n
+
+    def refused_before(self) -> set:
+        return {r[0] for r in self.db.execute("SELECT key FROM refused")}
+
+    def mark_refused(self, keys) -> None:
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        self.db.executemany("INSERT OR REPLACE INTO refused VALUES (?, ?)", [(k, now) for k in keys])
+        self.db.commit()
 
     def done_messages(self) -> set:
         return {r[0] for r in self.db.execute("SELECT key FROM messages")}
@@ -599,6 +870,7 @@ class MailState:
         self.db.execute("DELETE FROM messages WHERE done_at < ?", (cut,))
         self.db.execute("DELETE FROM links WHERE done_at < ?", (cut,))
         self.db.execute("DELETE FROM files WHERE done_at < ?", (cut,))
+        self.db.execute("DELETE FROM refused WHERE done_at < ?", (cut,))
         self.db.commit()
 
     def close(self) -> None:

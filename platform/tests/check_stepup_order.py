@@ -69,6 +69,8 @@ EXEMPT = {
     # change no setting and no data
     "POST /api/admin/monitor/cache": "empties the response cache, which fills again from the data",
     "POST /api/admin/quarterly/make": "makes an ended quarter's report again from the rows kept; nothing kept changes",
+    "POST /api/admin/lockouts/confirm/code": "the fresh check itself, for lifting a lock: opens the one asked unlock only",
+    "POST /api/admin/lockouts/confirm/passkey": "the fresh check itself, for lifting a lock: opens the one asked unlock only",
     "POST /api/admin/update": "looking for a release; installing one (kind update) is a rule, every time",
     "POST /api/pipeline/apikey/check": "tests the key that is set; changes nothing",
     "POST /api/pipeline/lock": "locks the Workers settings again (the safe direction)",

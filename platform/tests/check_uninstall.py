@@ -121,6 +121,111 @@ def run_tty(root, env, args, typed="", timeout=90):
     return p.returncode, out.decode("utf-8", "replace")
 
 
+def stand_in_database(tmp, root):
+    """The pipeline's Python with a stand-in pymongo that only writes down what it is asked: no database is reached."""
+    fake, asked = tmp / "fake" / "pymongo", tmp / "database.log"
+    fake.mkdir(parents=True)
+    (fake / "errors.py").write_text("class OperationFailure(Exception):\n    code = 0\n")
+    (fake / "__init__.py").write_text(
+        "def _log(*a):\n"
+        f"    with open({str(asked)!r}, 'a', encoding='utf-8') as f:\n"
+        "        f.write(' '.join(a) + '\\n')\n"
+        "class _Db:\n"
+        "    def __init__(self, name): self.name = name\n"
+        "    def command(self, *a): _log(self.name, *a)\n"
+        "class MongoClient:\n"
+        "    def __init__(self, **kw): self.admin = _Db('admin')\n"
+        "    def __getitem__(self, name): return _Db(name)\n"
+        "    def list_database_names(self): return ['shadowserver']\n"
+        "    def drop_database(self, name): _log('drop', name)\n")
+    venv = root / "database/.venv/bin"
+    venv.mkdir(parents=True)
+    stub(venv, "python", f'exec "{sys.executable}" -I -c "import sys; sys.path.insert(0, sys.argv[1]); exec(sys.stdin.read())" "{tmp / "fake"}"')
+    return asked
+
+
+MANAGED = "# Managed by @DB@/deploy.sh - edit .env\n"
+OURS = MANAGED + "# Installed by deploy.sh: MongoDB came with Looking Glass on this computer\n"
+TAKEN = MANAGED + "# Taken over by deploy.sh (MONGO_TAKE_OVER): MongoDB was installed before Looking Glass\n"
+
+
+def administrator_cases():
+    """--remove-database and the MongoDB administrator account (/etc/looking-glass/mongo-admin.env, its only copy): it
+    stays as long as a MongoDB this folder's deploy.sh manages stays, else it goes with the database."""
+    for label, conf, orig, keeps in (
+            ("installed by Looking Glass", OURS, None, True),
+            ("taken over", TAKEN, None, True),
+            ("taken over by an older installation (its original configuration kept)", MANAGED, "net:\n  port: 27017\n", True),
+            ("another program's", "# someone else's\nnet:\n  port: 27017\n", None, False),
+            ("none on this computer", None, None, False)):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            root, env, _, _ = setup(tmp, mongo_conf=conf)
+            if orig:
+                (tmp / "sys/mongod.conf.orig").write_text(orig)
+            asked = stand_in_database(tmp, root)
+            etc = tmp / "sys/etc-lg"
+            r = run(root, env, "--yes", "--remove-database", "--i-understand-data-loss")
+            removed, _, kept = r.stdout.partition("Kept\n")
+            kept = kept.partition("\n\n")[0]
+            check(f"--remove-database, MongoDB {label}: the database goes, its administrator account "
+                  + ("stays" if keeps else "goes"), r.returncode == 0 and "drop shadowserver" in asked.read_text()
+                  and (etc / "mongo-admin.env").exists() == keeps, (r.stdout + r.stderr)[-500:])
+            check("…and the three Looking Glass accounts, each where it was made", all(f"{where} dropUser {user}\n" in asked.read_text()
+                  for where, user in (("admin", "lookingglass_pipeline"), ("shadowserver", "lookingglass_ro"),
+                                      ("shadowserver", "lookingglass_backup"))) and "lookingglass_backup" in removed, asked.read_text())
+            check("…and the plan says so", (f"• {etc} (" in kept) == keeps and (f"• {etc} (" in removed) != keeps
+                  and (f"{etc} removed" in r.stdout) != keeps, r.stdout[:1500])
+    with tempfile.TemporaryDirectory() as t:       # the plan only: never a real removal of MongoDB
+        tmp = Path(t)
+        root, env, _, _ = setup(tmp, mongo_conf=OURS)
+        r = run(root, env, "--dry-run", "--remove-database", "--remove-mongodb")
+        removed, _, kept = r.stdout.partition("Kept\n")
+        etc = tmp / "sys/etc-lg"
+        check("MongoDB removed too: its administrator account goes with it", r.returncode == 0 and f"• {etc} (" in removed
+              and str(etc) not in kept, r.stdout[:1500])
+    with tempfile.TemporaryDirectory() as t:       # a taken-over MongoDB stays even when its removal is asked for
+        tmp = Path(t)
+        root, env, _, _ = setup(tmp, mongo_conf=TAKEN)
+        r = run(root, env, "--dry-run", "--all")
+        etc = tmp / "sys/etc-lg"
+        check("--all with a MongoDB taken over: it stays, and so does its administrator account", r.returncode == 0
+              and f"• {etc} (" in r.stdout.partition("Kept\n")[2], r.stdout[:1500])
+
+
+def caddy_cases():
+    """Caddy in front: said to be removed only when its tool did it (the exit code); when it did not, --remove-files
+    leaves the folder, which holds that tool. Stand-ins for the tool and for ufw."""
+    gone, left = "Caddy in front: its Looking Glass configuration and certificate copy removed", "Caddy in front: NOT removed"
+    for rc, args in ((0, ["--yes"]), (1, ["--yes"]), (0, ["--yes", "--remove-files"]), (1, ["--yes", "--remove-files"]),
+                     (1, ["--dry-run", "--remove-files"])):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            root, env, _, log = setup(tmp)
+            caddyfile = tmp / "sys/Caddyfile"
+            caddyfile.write_text("# Managed by Looking Glass (deploy/caddy_front.sh)\nhttps://lg.example.org:8443 {\n"
+                                 "\treverse_proxy https://127.0.0.1:5001 {\n\t}\n}\n")
+            (root / "platform/.env").write_text("LG_PORT=5001\n")
+            tool = root / "platform/deploy/caddy_front.sh"
+            tool.write_text(f'echo "caddy_front $*" >> "{log}"\nexit {rc}\n')
+            stub(tmp / "stubs", "ufw", 'echo "Status: active"')
+            r = run(root, dict(env, LG_UNINSTALL_CADDYFILE=str(caddyfile)), *args, "--i-understand-data-loss")
+            detail = (r.returncode, (r.stdout + r.stderr)[-700:])
+            files, what = "--remove-files" in args, " ".join(args)
+            if "--dry-run" in args:
+                check(f"{what}: the tool is not run, the plan reads as before", r.returncode == 0 and not log.exists()
+                      and "(would be) " + gone in r.stdout and left not in r.stdout and f"(would be) {root} deleted" in r.stdout, detail)
+            elif rc == 0:
+                check(f"{what}, Caddy's tool removed it: said so" + (", the folder deleted" if files else ""),
+                      r.returncode == 0 and "caddy_front remove" in log.read_text() and gone in r.stdout and left not in r.stdout
+                      and "Looking Glass is uninstalled." in r.stdout and root.exists() != files, detail)
+            else:
+                check(f"{what}, Caddy's tool stopped: said to be NOT removed, with the private key copy, never 'uninstalled' alone",
+                      r.returncode == 1 and "caddy_front remove" in log.read_text() and left in r.stdout and gone not in r.stdout
+                      and "private key" in r.stdout and "Looking Glass is uninstalled." not in r.stdout, detail)
+                check("…and the folder with that tool stays", tool.exists() and ("NOT deleted" in r.stdout) == files, detail)
+
+
 def dialog_stub(tmp, answers):
     """A stand-in whiptail: logs how it was called (and whether install.sh's colours came with it) and gives the next
     answer: for a yes/no window "yes" or "no", for a typing window the text ("<keep>": the Keep it button)."""
@@ -226,7 +331,7 @@ def dialog_cases():
 
 
 def real_database_case():
-    """--remove-database against a throwaway mongod in a scratch folder: the reports database and the two Looking Glass
+    """--remove-database against a throwaway mongod in a scratch folder: the reports database and the three Looking Glass
     accounts go, another database and another account stay. Not run where mongod or pymongo is missing (the run then
     exits 77)."""
     mongod = shutil.which("mongod")
@@ -254,6 +359,7 @@ def real_database_case():
             c["keep_me"]["other"].insert_one({"b": 1})
             c.admin.command("createUser", "lookingglass_pipeline", pwd="x", roles=[{"role": "readWrite", "db": "lgu_reports"}])
             c["lgu_reports"].command("createUser", "lookingglass_ro", pwd="x", roles=[{"role": "read", "db": "lgu_reports"}])
+            c["lgu_reports"].command("createUser", "lookingglass_backup", pwd="x", roles=[{"role": "read", "db": "lgu_reports"}])
             c.admin.command("createUser", "someone_else", pwd="x", roles=[{"role": "read", "db": "keep_me"}])
             root, env, cron, log = setup(tmp)
             (root / "database/.env").write_text(f"MONGO_DB=lgu_reports\nMONGO_HOST=127.0.0.1\nMONGO_PORT={port}\n"
@@ -267,8 +373,8 @@ def real_database_case():
             check("real database: run exits 0", r.returncode == 0, out)
             check("real database: reports database deleted", "lgu_reports" not in c.list_database_names(), out)
             check("real database: other database kept", "keep_me" in c.list_database_names())
-            check("real database: both Looking Glass accounts removed",
-                  not users & {"lookingglass_pipeline", "lookingglass_ro"}, str(users))
+            check("real database: the three Looking Glass accounts removed",
+                  not users & {"lookingglass_pipeline", "lookingglass_ro", "lookingglass_backup"}, str(users))
             check("real database: other account kept", "someone_else" in users, str(users))
             check("real database: administrator file removed", not (tmp / "sys/etc-lg").exists())
         finally:
@@ -371,6 +477,8 @@ def main():
         check("database removal stops cleanly without Python/pymongo", r.returncode != 0 and "NOT deleted" in r.stderr
               and (tmp / "sys/etc-lg/mongo-admin.env").exists(), (r.stdout + r.stderr)[-300:])
 
+    administrator_cases()
+    caddy_cases()
     real_database_case()
 
     with tempfile.TemporaryDirectory() as t:   # an odd database name is refused before anything happens

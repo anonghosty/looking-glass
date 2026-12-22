@@ -56,7 +56,7 @@ for name in sorted(db.list_collection_names()):
     if "ip" not in fields:
         rows.append((name, "-", "no ip field", 0, sorted(fields)[:12]))
         continue
-    idx = any(list(ix["key"].keys())[0] == "filename" for ix in c.list_indexes())
+    idx = any(next(iter(ix["key"])) == "filename" for ix in c.list_indexes())
     n = c.count_documents({"filename": {"$regex": "^" + re.escape(day)}}) if idx else -1
     total += max(n, 0)
     for f in fields:

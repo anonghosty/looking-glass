@@ -22,7 +22,11 @@ here: every connection to 27017, 5000 or 5001 is caught by a stand-in and stops 
 5. The refusal's exit code (3) is counted as a FAILURE by run_all_checks.sh (never as a skip, 77); a skip still fails
    with LG_NO_SKIP=1; lgauth with LG_PORT not set asks no service (skipped), and a request to 127.0.0.1:5000 is refused.
 6. LG_LIVE_READONLY and LG_TEST_SYSTEM are switches of tests/ only (tests/check_loosening_switches.py FORBIDDEN).
+7. Every test that imports the app has the database decided on an earlier line (lg_inproc.platform_copy, which is run
+   here; lg_no_db_fast.apply; needs_db.require; db_target.mongo; or MONGO_PORT set to 1); a program text that imports
+   the app carries it too, or its file gives the program a no-database port. Planted cases are found.
 Run: .venv/bin/python tests/check_no_default_db.py"""
+import ast
 import os
 import re
 import shutil
@@ -120,7 +124,7 @@ CHANGED = ["verify_beacon_decode.py", "verify_constituency.py", "verify_intellig
            "check_reports.py", "test_new_collections.py", "test_new_service_collections.py", "ci_seed.py",
            "check_count_keys.py", "check_quarterly.py", "check_quarterly_purge_e2e.py", "e2e_test.py",
            "check_cross_filters.py", "check_planted_route_walk.py", "check_csv_safety.py",
-           "check_services_consistency.py"]
+           "check_services_consistency.py", "check_auth_offline.py"]
 cp = copy_platform()
 for name in CHANGED:
     if not os.path.exists(os.path.join(cp, "tests", name)):
@@ -252,6 +256,7 @@ ALLOW = [
     ("check_fix_r3.py", "127.0.0.1:5001", "a Caddy file's text and its words"),
     ("check_installer_caddy_db.py", "5000", "the installer's port choice, in a scratch folder (no connection)"),
     ("check_signin_check.py", "reverse_proxy 127.0.0.1:5000", "a Caddy file's text"),
+    ("check_uninstall.py", "reverse_proxy https://127.0.0.1:5001", "a Caddy file's text, in a scratch folder"),
     ("check_service_address.py", "http://127.0.0.1:5000/api/stats", "a request sent through lgauth (mapped, or refused)"),
     ("check_reports.py", "http://127.0.0.1:5000{path}", "a request sent through lgauth (mapped to LG_PORT, or refused)"),
     ("check_csv_safety.py", "http://127.0.0.1:5000{path}", "a request sent through lgauth (mapped, or refused)"),
@@ -527,6 +532,64 @@ ls = open(os.path.join(HERE, "check_loosening_switches.py"), encoding="utf-8").r
 fb = re.search(r"FORBIDDEN = \((.*?)\)", ls, re.S)
 ok("check_loosening_switches.py FORBIDDEN names LG_TEST_SYSTEM and LG_LIVE_READONLY (never read by product code)",
    fb is not None and '"LG_TEST_SYSTEM"' in fb.group(1) and '"LG_LIVE_READONLY"' in fb.group(1), fb.group(1) if fb else "")
+
+print("\n7. Every test that imports the app decides the database first")
+SAFE_CALL = {"platform_copy", "needs_db.require", "lg_no_db_fast.apply", "db_target.mongo"}
+IMPORT_TEXT = re.compile(r"(?m)^\s*(?:import app\b|from app import\b)|;\s*(?:import app\b|from app import\b)")
+NO_DB_PORT = re.compile(r"MONGO_PORT[\"']?\]?\s*[=:,]\s*[\"']?[19]\b")       # 1 and 9: ports where nothing answers
+
+
+def undecided(src):
+    """[line] of every import of the app (or program text that imports it) with no database decided before it."""
+    tree = ast.parse(src)
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body and isinstance(n.body[0], ast.Expr)}
+    safe, imports, texts = [], [], []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import) and any(a.name == "app" for a in n.names) or isinstance(n, ast.ImportFrom) and n.module == "app":
+            imports.append(n.lineno)
+        elif isinstance(n, ast.Call):
+            name = ast.unparse(n.func)
+            if name in SAFE_CALL or name.split(".")[-1] == "platform_copy":
+                safe.append(n.lineno)
+            elif name.split(".")[-1] in ("import_module", "__import__") and n.args and ast.unparse(n.args[0]) == "'app'":
+                imports.append(n.lineno)
+        elif isinstance(n, ast.Assign) and "MONGO_PORT" in ast.unparse(n.targets[0]) and "'1'" in ast.unparse(n.value):
+            safe.append(n.lineno)
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and IMPORT_TEXT.search(n.value):
+            texts.append((n.lineno, n.value))
+    first = min(safe, default=None)
+    return sorted([ln for ln in imports if first is None or ln <= first]
+                  + [ln for ln, t in texts if not ("platform_copy(" in t or "lg_no_db_fast.apply(" in t or NO_DB_PORT.search(src))])
+
+
+bad, importing = [], 0
+for name in sorted(os.listdir(HERE)):
+    if name.endswith(".py") and name != os.path.basename(__file__):        # (this file holds the planted cases)
+        src = open(os.path.join(HERE, name), encoding="utf-8").read()
+        importing += bool(IMPORT_TEXT.search(src))
+        bad += [f"{name}:{ln}" for ln in undecided(src)]
+ok(f"{importing} tests import the app, each with the database decided first", not bad and importing > 80, bad or importing)
+PLANTED = {"nothing decided": ("import app as A\n", [1]),
+           "decided too late": ("import app\nlg_no_db_fast.apply(P)\n", [1]),
+           "inside a function": ("def f():\n    from app import x\n", [2]),
+           "by name": ("import importlib\nimportlib.import_module('app')\n", [2]),
+           "in a program text": ("run([PY, '-c', 'import os\\nimport app'])\n", [1]),
+           "live's port": ("os.environ['MONGO_PORT'] = '27017'\nimport app\n", [2]),
+           "a platform copy first": ("P = lg_inproc.platform_copy('x')\nimport app\n", []),
+           "the no-database port first": ("os.environ['MONGO_HOST'], os.environ['MONGO_PORT'] = '127.0.0.1', '1'\nimport app\n", []),
+           "another module": ("import application\n", [])}
+wrong = {k: undecided(s) for k, (s, want) in PLANTED.items() if undecided(s) != want}
+ok("planted: an import before the decision, in a function, by name or in a program text is found; a safe one is not", not wrong, wrong)
+for label, extra, want in (("nothing set: the no-database address", {}, (0, "PORT 127.0.0.1 1")),
+                           ("live's port set: refused", {"MONGO_HOST": "127.0.0.1", "MONGO_PORT": "27017"}, (3, ""))):
+    open(RECORD, "w").close()
+    p = subprocess.run([sys.executable, "-B", "-c", "import os, sys; sys.path.insert(0, 'tests'); import lg_inproc; "
+                        "lg_inproc.platform_copy('lg-test-decides'); print('PORT', os.environ['MONGO_HOST'], os.environ['MONGO_PORT'])"],
+                       cwd=cp, env=clean_env(PYTHONPATH=TRAP, LG_TRAP_NAME="lg_inproc", **extra), capture_output=True, text=True,
+                       timeout=120, stdin=subprocess.DEVNULL)
+    ok(f"lg_inproc.platform_copy, {label}, nothing connected", p.returncode == want[0] and want[1] in p.stdout
+       and not open(RECORD).read().strip(), (p.returncode, (p.stdout + p.stderr)[-300:]))
 
 shutil.rmtree(W, ignore_errors=True)
 print(f"\n{checks - len(fails)} of {checks} no-default database and service checks passed" + (f"; FAILED: {fails}" if fails else ""))

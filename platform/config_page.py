@@ -23,6 +23,7 @@ import logging
 import os
 import reqjson
 import signal
+import switches
 import threading
 import time
 
@@ -131,6 +132,8 @@ READ_ONLY = [
     ("LOGIN_ACCOUNT_LOCK_MIN", "Sign-in locks", "Account lock (minutes)", "15", ""),
     ("LOGIN_ADDRESS_FAILS", "Sign-in locks", "Failed sign-ins before an address is locked", "20", ""),
     ("LOGIN_ADDRESS_WINDOW_MIN", "Sign-in locks", "Address window (minutes)", "60", ""),
+    ("LOGIN_ADDRESS_LOCK_MAX_HOURS", "Sign-in locks", "Longest lock of one address (hours)", "4",
+     "1 to 24. An address locked again within a day waits twice as long each time, up to this."),
     ("LOGIN_CODE_FAILS", "Sign-in locks", "Wrong authenticator codes before an account's codes are locked", "10",
      "Counted for the account from every address together (5 to 50)."),
     ("LOGIN_CODE_WINDOW_MIN", "Sign-in locks", "Authenticator code window (minutes)", "60", "15 to 1440."),
@@ -150,6 +153,12 @@ READ_ONLY = [
     ("AUDIT_WORK_HOURS", "Audit", "Working hours (UTC)", "07-19", ""),
     ("AUDIT_FAIL_ALERT", "Audit", "Control check: failed sign-ins from one address in a day", "10", ""),
     ("AUDIT_REVIEW_DAYS", "Audit", "Control check: review interval (days)", "7", ""),
+    ("AUDIT_STALL_MINUTES", "Audit", "Suspicious: a right password without a recorded finish for (minutes, 11 to 1440)", "15", ""),
+    ("AUDIT_STALL_REPEAT", "Audit", "Suspicious, first: unfinished sign-ins of one account together", "3", ""),
+    ("AUDIT_STALL_ACCOUNTS", "Audit", "Suspicious, first: accounts with one from the same address", "3", ""),
+    ("AUDIT_TRIED_COUNT", "Audit", "Suspicious: wrong or locked tries on one account together", "10", ""),
+    ("AUDIT_STALL_WINDOW_MIN", "Audit", "Suspicious: a new group after a quiet time of (minutes)", "60", ""),
+    ("AUDIT_FAMILIAR_DAYS", "Audit", "Suspicious: days of the account's sign-ins compared with", "90", ""),
     ("MONGO_HOST", "Database", "Database server", "127.0.0.1", ""),
     ("MONGO_PORT", "Database", "Database port", "27017", ""),
     ("MONGO_DB", "Database", "Reports database", "shadowserver", ""),
@@ -195,7 +204,7 @@ def validate(key, value):
         v = float(str(value).strip()) if kind == "float" else int(str(value).strip())
     except (TypeError, ValueError):
         return None, f"{label}: {'a number' if kind == 'float' else 'a whole number'} is needed."
-    if v != v or not lo <= v <= hi:                      # v != v: NaN
+    if not lo <= v <= hi:                                # a NaN is in no range
         return None, f"{label}: from {lo:,} to {hi:,}."
     return (repr(v) if kind == "float" else str(v)), None
 
@@ -315,6 +324,8 @@ def snapshot(base_dir, environ=os.environ):
         value = now if now not in (None, "") else default
         item = {"key": key, "group": group, "label": label, "help": helptext, "default": default, "value": value,
                 "source": ".env" if key in envf else "default", "editable": False, "env_line": f"{key}={value}"}
+        if key in switches.SWITCHES and not switches.read(key, now)[1]:         # as it counts, not only as written
+            item["help"] = f"Neither on nor off, so it counts as {'on' if switches.on(key, environ) else 'off'}. {helptext}"
         if group == "Country":                  # chosen on the General tab, which takes precedence: .env is the start value
             item.update(value="set on the General tab", source="Settings → General", env_line=None, where="Settings → General")
         elif key == "CACHE_TTL_S":              # Settings → Task monitor keeps its own choice (response_cache.py)

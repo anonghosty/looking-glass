@@ -72,9 +72,11 @@ and is named every run until you rename or remove it. Shadowserver's **domain (T
 report file kept and not loaded.
 
 **The sender check's quarantine** (`quarantine/mail_auth/`) holds reports held back by `MAIL_AUTH=enforce` until an
-administrator releases them, and e-mails neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it, never loaded.
-Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept; a confirmed release is taken first.
-A release request not taken within the keep time lapses. A purged report, one using a reserved attachment name (`RELEASE`, `meta.json`) or one with no file left is never
+administrator releases them, and e-mails neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it, never loaded; and, whatever
+`MAIL_AUTH` says, a copy of each e-mail that could not be processed, to be read again ([TROUBLESHOOTING](TROUBLESHOOTING.md)).
+Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept; a confirmed release is taken first. When the same e-mail is released again, its
+earlier folder in `quarantine/mail_auth/released/` is removed, with its record and any file left in it.
+A release request not taken within the keep time lapses. A purged report, one using a reserved attachment name (`RELEASE`, `meta.json`, `held-message.eml`) or one with no file left is never
 released (`mail_auth.py release <id>` refuses too).
 
 **Rows.** A file changed under a loaded name is loaded again; stored rows are refused as copies. The card accounts for
@@ -101,8 +103,46 @@ For recovery:
 ```bash
 manage/manage_users.py list                 # accounts, roles, MFA, recovery codes left
 manage/manage_users.py add NAME --admin     # new administrator (asks for the password, shows the QR key)
-manage/manage_users.py help                 # every command: passwd, mfa, role, remove
+manage/manage_users.py help                 # every command: passwd, mfa, passkeys, first, role, remove
 ```
+
+**Lifting a sign-in lock.** Two ways, both for administrators only and audited:
+
+- **Admin → Locked sign-ins**, inside the running Looking Glass: any administrator who signed in within the last
+  12 hours, also from the locked address itself. It asks for a fresh code or passkey each time; a lift from a locked
+  address rings the administrators' bell for 7 days. There, an older "stay signed in" session cannot sign in again while
+  the lock runs: another administrator lifts it, or the server command below.
+- **`manage/unlock_signin.py`** on the server, when no administrator can get in. It writes the data folder itself, so it
+  refuses while the service runs; it asks for an administrator's name, password and code. In the platform folder, `list`
+  first; stop the service only when that answers:
+
+```bash
+sudo -u "$(stat -c %U data)" manage/unlock_signin.py list                 # as the owner of data/, the service's user
+sudo systemctl stop looking-glass
+sudo -u "$(stat -c %U data)" manage/unlock_signin.py unlock 203.0.113.7   # -h: every form
+sudo systemctl start looking-glass
+```
+
+### The first administrator
+
+No other administrator can remove this account; only this script can ([SECURITY.md](SECURITY.md#the-first-administrator)).
+After an update from a release without it, choose one once (Admin says so until then, and the bell reminds every day):
+
+```bash
+~/looking-glass/platform/manage/manage_users.py first NAME                                        # guided installer
+sudo -u lookingglass /opt/looking-glass/src/platform/manage/manage_users.py first NAME            # manual installation
+```
+
+Every change with this script runs as Looking Glass's own user, as written above; as root or anyone else it refuses,
+since the service could not read the file afterwards. It asks you to type the name again. `first` alone shows who it is,
+or the administrators to choose from; `first OTHER` moves the mark. To remove or demote the first administrator, name the
+next one in the same step: `remove NAME --first OTHER` or `role NAME analyst --first OTHER`.
+
+No other administrator can help the first one who loses something, only this script: the authenticator `mfa NAME`, every
+passkey `passkeys NAME`, the password `passwd NAME` (or themselves, with an authenticator code and a recovery code on the
+sign-in page). If the account is disabled or waiting for approval (after going back to an older version), Admin and
+the bell say so, and `first NAME` makes it active again. The protection is against removal: wrong tries can still lock
+their sign-in, and another administrator or `manage/unlock_signin.py` lifts that.
 
 ## The HTTPS certificate
 
@@ -181,7 +221,8 @@ ends with "RESULT: restorable" or what is missing.
 2. Stop the service (`sudo systemctl stop looking-glass`) and move the current folder aside.
 3. Unpack it in the parent folder: `age -d -i <your private key> <archive> | tar -xz` (or
    `gpg --decrypt <archive> | tar -xz`; an unencrypted one: `tar -xzf <archive>`).
-4. Run `deploy/install.sh` (it recreates `.venv` and keeps `.env`) and start the service.
+4. Run `deploy/install.sh` (it recreates `.venv` and keeps `.env`) and start the service. Then
+   `manage/manage_users.py first`: a backup from before the first administrator was chosen has none marked.
 5. Sign in, open **Audit portal → Integrity and evidence** and verify the log; note the new signing key's fingerprint.
 6. The report database, with an account that may write: `age -d -i <your private key> <name>-db-<time>.archive.gz.age |
    mongorestore --archive --gzip`.
@@ -445,6 +486,7 @@ Installations take their Python libraries only from the lock files (`requirement
 4. **Check for known vulnerabilities** (GitHub's checks run the same):
    ```bash
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock
+   pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock -s osv   # known-malicious packages too
    ```
 5. **Build the release's library bundle** for the library repository and offline computers:
    ```bash

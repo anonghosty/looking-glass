@@ -30,10 +30,10 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 # LG_PYX: the folder for compiled Python of a Python run with -I (the platform's deploy/pycache.sh when it is beside;
 # else nothing compiled is read or written)
-for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [ -n "$_p" ] && [ -f "$_p/deploy/pycache.sh" ] && { . "$_p/deploy/pycache.sh"; break; }; done
+for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [[ -n "$_p" ]] && [[ -f "$_p/deploy/pycache.sh" ]] && { . "$_p/deploy/pycache.sh"; break; }; done
 : "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
 : "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
-[ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
+[[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 PROJECT_DIR=$(pwd)
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -159,7 +159,7 @@ install_mongo_key() {   # SERIES KEYRING: download, check the fingerprint, and o
     [[ $want =~ ^[0-9A-F]{40}$ ]] || die "No pinned signing-key fingerprint for MongoDB $1 (MONGO_SERIES): its packages are not installed. Set MONGO_KEY_FINGERPRINT in .env to the fingerprint of https://pgp.mongodb.com/server-$1.asc (40 hexadecimal characters), checked against a key server such as keyserver.ubuntu.com, or use MONGO_SERIES=8.0."
   fi
   d=$(mktemp -d)
-  curl -fsSL "https://pgp.mongodb.com/server-$1.asc" -o "$d/key.asc" || { rm -rf "$d"; die "Could not download MongoDB's signing key (pgp.mongodb.com)"; }
+  curl --proto '=https' --proto-redir '=https' -fsSL "https://pgp.mongodb.com/server-$1.asc" -o "$d/key.asc" || { rm -rf "$d"; die "Could not download MongoDB's signing key (pgp.mongodb.com)"; }
   fp=$(gpg --show-keys --with-colons "$d/key.asc" 2>/dev/null | key_fps || true)
   [[ $fp == "$want" ]] || { rm -rf "$d"; die "MongoDB's signing key has an unexpected fingerprint (${fp:-none}; expected exactly one key, $want): MongoDB is not installed"; }
   gpg --dearmor < "$d/key.asc" > "$d/keyring.gpg" || { rm -rf "$d"; die "MongoDB's signing key could not be converted (gpg --dearmor)"; }
@@ -176,7 +176,7 @@ elif ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! comm
   ARCH=$(dpkg --print-architecture)
   has_pkg() {  # the repo answers 200 even for missing releases, so look inside the package index
     local idx
-    idx=$(curl -fsSL "https://repo.mongodb.org/apt/ubuntu/dists/$1/mongodb-org/$SERIES/multiverse/binary-$ARCH/Packages.gz" 2>/dev/null \
+    idx=$(curl --proto '=https' --proto-redir '=https' -fsSL "https://repo.mongodb.org/apt/ubuntu/dists/$1/mongodb-org/$SERIES/multiverse/binary-$ARCH/Packages.gz" 2>/dev/null \
           | gunzip 2>/dev/null) || return 1
     grep -q '^Package: mongodb-org$' <<<"$idx"
   }

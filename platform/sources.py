@@ -307,7 +307,7 @@ class Registry:
                 continue
             layout = detect_layout(fields)
             try:
-                has_fn_index = any(list(ix["key"].keys())[0] == "filename" for ix in c.list_indexes())
+                has_fn_index = any(next(iter(ix["key"])) == "filename" for ix in c.list_indexes())
             except Exception:
                 has_fn_index = False
             diag = diagnose(fields, docs, layout, has_fn_index, self.fallback_scan)

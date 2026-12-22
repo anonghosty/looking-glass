@@ -5,10 +5,14 @@
 worker's daily calendar timer, the not-installed note, the bell)
 and unit_check.bell() coming back daily while units differ (team lead, 2026-12-01). Temporary folders only.
 Run: .venv/bin/python tests/check_worker_freshness.py"""
+import glob
 import json
 import os
+import random
+import re
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -29,6 +33,38 @@ def ok(label, cond, info=""):
 ok("time spans: 1h, 15min, 2h 30min, 90, 5s", [WF.span_seconds(s) for s in ("1h", "15min", "2h 30min", "90", "5s")]
    == [3600, 900, 9000, 90, 5])
 ok("…not a span: empty, a calendar", WF.span_seconds("") is None and WF.span_seconds("Mon *-*-* 00:00") is None)
+# the pattern was written anew (2026-12-21): the same answers as the one before, on made-up texts and on every value the
+# shipped timers hold, and no long wait on a long text
+OLD_SPAN = re.compile(r"(\s*\d+\s*[a-z]*)+")
+UNITS = set(WF._UNIT_S) - {None}
+
+
+def old_answer(text):
+    text = (text or "").strip()
+    if not text or not OLD_SPAN.fullmatch(text):
+        return None
+    found = WF._SPAN.findall(text)
+    return None if any(u and u not in UNITS for _n, u in found) else sum((int(n) * WF._UNIT_S[u or None] for n, u in found), 0.0)
+
+
+rnd, differ = random.Random(1221), []
+for _ in range(20000):
+    s = "".join(rnd.choice(("1", "9", " ", "h", "min", "-", "x", "2")) for _ in range(rnd.randrange(1, 10)))
+    if WF.span_seconds(s) != old_answer(s):
+        differ.append(s)
+ok("time spans: 20,000 made-up texts read as before", not differ, differ[:5])
+shipped = []
+for f in sorted(glob.glob(os.path.join(os.path.dirname(HERE), "deploy", "*.timer.template"))):
+    with open(f, encoding="utf-8") as fh:
+        shipped += re.findall(r"^On(?:BootSec|ActiveSec|UnitActiveSec|Calendar)=(.+)$|^RandomizedDelaySec=(.+)$", fh.read(), re.M)
+shipped = sorted({x or y for x, y in shipped})
+ok("the shipped timers' values were found (spans and a calendar)", len(shipped) >= 6 and any("*" in v for v in shipped), shipped)
+ok("…each read as before, a calendar as no span", all(WF.span_seconds(v) == old_answer(v) and (WF.span_seconds(v) is None) == ("*" in v)
+                                                     for v in shipped), shipped)
+for s in ("1" * 3000 + "-", "1 " * 20000 + "-", "1" + " " * 20000 + "-", "1h " * 20000 + "-"):
+    t0 = time.monotonic()
+    got = WF.span_seconds(s)
+    ok(f"a text of {len(s)} characters that is no span: answered at once", got is None and time.monotonic() - t0 < 1, time.monotonic() - t0)
 
 with tempfile.TemporaryDirectory() as t:
     plat, units = os.path.join(t, "plat"), os.path.join(t, "units")
@@ -80,6 +116,18 @@ with tempfile.TemporaryDirectory() as t:
        len(d1) == 1 and d1[0]["key"] == d1b[0]["key"] and d1[0]["key"] != d2[0]["key"], (d1, d2))
     ok("…it names the command deploy/service_unit.py install --all and links Security → Service files",
        "deploy/service_unit.py install --all" in d1[0]["text"] and d1[0]["link"] == "/security#cardUnits")
+    texts = []
+    for old_units, missing in ((["looking-glass-unusual.timer"], []), (["looking-glass-unusual.timer"], ["looking-glass-unusual.timer"]),
+                               (["looking-glass-unusual.timer", "looking-glass.service"], [])):
+        with open(os.path.join(plat, "data", "units_state.json"), "w") as fh:
+            json.dump({"at": since, "out_of_date": old_units, "missing": missing, "units": [{}]}, fh)
+        texts.append((unit_check.bell(plat, now=since)[0]["text"], unit_check.view(plat)))
+    (t_bell, t_view), others = texts[0], texts[1:]
+    ok("only installed timers differ: the bell and the card say the schedule changed and the command, nothing of protections",
+       t_bell.startswith(unit_check.TIMERS) and unit_check.COMMAND in t_bell and "protections" not in t_bell
+       and t_view["not_active"] == unit_check.TIMERS and t_view["changes"] == [], (t_bell, t_view))
+    ok("…a missing timer, or a service among them: the sentence on protections stays",
+       all(b_.startswith(unit_check.NOT_ACTIVE) and v_["changes"] for b_, v_ in others), others)
     json.dump({"at": since, "out_of_date": [], "units": [{}]}, open(os.path.join(plat, "data", "units_state.json"), "w"))
     ok("…and none once they match", unit_check.bell(plat, now=since) == [])
 
@@ -113,9 +161,7 @@ finally:
 # 06:00 UTC at or after the later of the restart and the timer's install, plus its RandomizedDelaySec, plus 10 minutes
 import calendar as _cal  # noqa: E402
 import datetime as _dt  # noqa: E402
-import re  # noqa: E402
 import subprocess  # noqa: E402
-import time  # noqa: E402
 
 
 def utc(s):

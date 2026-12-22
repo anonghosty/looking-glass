@@ -146,7 +146,7 @@ ok("the existing masking already drops a certificate hash as a long ID (Patterns
 NEVER = ("ip", "hostname", "src_hostname", "mac_address", "serial_number", "cert_serial_number", "machine_name", "src_ip")
 ok("group (b): the shipped list refuses every host identifier as a pattern field (Patterns.never)",
    all(SP.Patterns(ROOT).never(f) for f in NEVER), [f for f in NEVER if not SP.Patterns(ROOT).never(f)])
-ok("across(): rows shown = rows counted", a["cross_combos_total"] == len(a["cross_combos"]) and a["report_sets_total"] == len(a["report_sets"]), a)
+ok("across(): rows shown + groups named as not listed = groups counted", a["cross_combos_total"] == len(a["cross_combos"]) + (a["cross_combos_smaller"]["groups"] or 0) and a["report_sets_total"] == len(a["report_sets"]), a)
 ok("gathered(): every host's combination is a row at n = 1 (3 hosts, 3 combinations)", sum(x["hosts"] for x in g["cross_patterns"]) == 3, g)
 a2, g2 = run_all(True)
 ok("a viewer who sees hosts gets the same values (the role decides only the codes)", shown_items(a2, g2) == its)
@@ -268,8 +268,46 @@ else:
         | users(os.path.join(ROOT, "intel.py"), "item_shown(")
     ok("svc_patterns.across_shows is asked only through services_intel.item_shown (the one place that names Across values)",
        u3 <= {"item_shown", "host_pattern", "ok"} and bool(u3), sorted(u3))
-    ok("…and item_shown only by host_pattern (lifted) and answer_items (a stored code's answer)",
-       u4 <= {"item_shown", "host_pattern", "ok", "answer_items"} and "host_pattern" in u4, sorted(u4))
+    # more_values (2026-12-21) counts the values a list outside the Across views does not name: part 5 holds it to a number
+    ok("…and item_shown only by host_pattern (lifted), answer_items (a stored code's answer) and more_values (a count)",
+       u4 <= {"item_shown", "host_pattern", "ok", "answer_items", "more_values"} and "host_pattern" in u4, sorted(u4))
+
+print("5. Outside Across a value few devices carry is counted, never named")
+import services_intel as SI  # noqa: E402
+REFUSED = {"Banner", "Certificate SHA-256", "SSH host key"}
+COUNTED = {H[0]: 3, H[1]: 2, H[2]: 1}                      # product, vendor and tag; product and tag; tag
+
+
+def counted(d):
+    return {h: SI.more_values(d, h) for h in H}
+
+
+five = fixture()
+five["host_items"][H[0]]["scan_http"].add(("Banner", "FINANCE-WS ready"))      # in one network, whatever the masking does with it
+n5 = counted(five)
+ok("more_values() returns a number and nothing else", all(type(n) is int for n in n5.values()), n5)
+ok("...and counts only what item_shown allows: the certificate hash, the SSH host key and the one-network banner add nothing",
+   n5 == COUNTED and REFUSED <= {lab for its5 in five["host_items"].values() for lab, _v in its5["scan_http"]}, n5)
+SP.ACROSS_SHOW_HOST_FINGERPRINTS = True
+try:
+    n5f = counted(fixture())
+finally:
+    SP.ACROSS_SHOW_HOST_FINGERPRINTS = False
+ok("NEGATIVE: a refused value that is counted changes the number (caught)", n5f == dict(COUNTED, **{H[0]: 5}), n5f)
+si5 = SI.ServicesIntel({})
+si5.index = lambda *a_, **k_: five
+si5.title_of, si5.kind_of = (lambda n: n), (lambda n: "services")
+NAMES5 = ("ExampleSrv", "ExampleVendor", "Tag: iot")
+o5 = si5.for_hosts(set(H), hold_small=True)
+t5 = json.dumps(o5, default=sorted)
+ok("for_hosts(), the list outside Across: it says that its devices carry more values, and names none of them",
+   [x["split"] for x in o5["cross"]] == ["3 devices: each with more values that few devices carry"]
+   and not [w for w in NAMES5 if w in t5] and not leaks(t5), o5["cross"])
+o5a = si5.for_hosts(set(H), with_hosts=True)
+ok("...the analysts' form too: per device a number, never the values",
+   [x["more"] for x in o5a["cross"]] == [COUNTED] and not [w for w in NAMES5 if w in json.dumps(o5a, default=sorted)], o5a["cross"])
+ok("NEGATIVE: the same three values are named inside the Across views, so the rows above look for the right words",
+   all(w in txt for w in NAMES5), its)
 
 print(f"\n{checks - len(fails)}/{checks} Across lift checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

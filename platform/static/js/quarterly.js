@@ -31,7 +31,7 @@
   const day = (iso) => {
     if (!iso) return "";
     const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
-    return isNaN(d) ? String(iso) : d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+    return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   };
   let timer = null, drawnOnce = false;
 

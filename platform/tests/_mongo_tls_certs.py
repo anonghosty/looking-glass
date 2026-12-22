@@ -58,15 +58,23 @@ def write(folder, name, text, mode=0o644):
 
 
 class Listener:
-    """A TLS listener on 127.0.0.1 presenting certfile (certificate + key), any key size; it only shakes hands."""
+    """A TLS listener on 127.0.0.1 presenting certfile (certificate + key), any key size; it only shakes hands.
+    client_ca: it asks for a client certificate of that CA (must: ends without one); clients: whether each one came with a
+    certificate; tls12: TLS 1.2 at most."""
 
-    def __init__(self, certfile):
+    def __init__(self, certfile, client_ca=None, must=False, tls12=False):
+        self.clients = []
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         try:
             self.ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
         except ssl.SSLError:
             pass
         self.ctx.load_cert_chain(certfile)
+        if tls12:
+            self.ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        if client_ca:
+            self.ctx.load_verify_locations(client_ca)
+            self.ctx.verify_mode = ssl.CERT_REQUIRED if must else ssl.CERT_OPTIONAL
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
@@ -85,6 +93,7 @@ class Listener:
             try:
                 conn.settimeout(5)
                 with self.ctx.wrap_socket(conn, server_side=True) as t:
+                    self.clients.append(bool(t.getpeercert(binary_form=True)))
                     try:
                         t.recv(1)
                     except (OSError, ssl.SSLError):

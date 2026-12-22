@@ -9,7 +9,9 @@ tied rows made the cut changed from run to run (planted3-6: a planted e-mail row
 1. ranked(): most first, ties by the key's text; the same list in separate processes with different hash seeds,
    hosts taken from a set as gathered() takes them;
 2. NEGATIVE: most_common() on the same counts gives a different top in at least one of those processes (the old way);
-3. gathered() ranks both lists with ranked(), never with most_common().
+3. gathered() ranks the combinations with ranked() and the cross-report patterns with across_tally.split() (since
+   2026-12-21: the cut and what it leaves out come from one place), never with most_common(); split() is held to the
+   same fixed order as ranked() by the separate processes of 1.
 No database, no network. Run: tests/check_svc_intel_stable_order.py"""
 import ast
 import json
@@ -35,12 +37,20 @@ def ok(label, cond, info=""):
 CHILD = r"""
 import collections, json, sys
 sys.path.insert(0, sys.argv[1])
+import across_tally
 import services_intel as SI
+KEY = "(-kv[1], repr(kv[0]))"                 # split()'s order; the copy below has lost the part that settles ties
+with open(across_tally.__file__, encoding="utf-8") as f:
+    text = f.read()
+untied = {"__name__": "untied"}
+exec(text.replace(KEY, "-kv[1]"), untied)
 hosts = {f"192.0.2.{i}" for i in range(1, 41)}
 xp = collections.Counter()
 for h in hosts:
     xp[(("scan_http", (f"Tag: t{int(h.rsplit('.', 1)[1]) % 20:02d}",)),)] += 1
-print(json.dumps({"ranked": [repr(k) for k, _ in SI.ranked(xp)[:8]], "most_common": [repr(k) for k, _ in xp.most_common(8)]}))
+print(json.dumps({"ranked": [repr(k) for k, _ in SI.ranked(xp)[:8]], "split": [repr(k) for k, _ in across_tally.split(xp, top=8)[0]],
+                  "keys": text.count(KEY), "untied": [repr(k) for k, _ in untied["split"](xp, top=8)[0]],
+                  "most_common": [repr(k) for k, _ in xp.most_common(8)]}))
 """
 
 
@@ -59,16 +69,23 @@ ok("ranked(): the same top 8 in every process", len(good) == 6 and all(r["ranked
    [r["ranked"][:3] for r in good])
 ok("ranked(): ties by the key's text (t00, t01, ... first)",
    bool(good) and good[0]["ranked"] == sorted(good[0]["ranked"]), good[0]["ranked"] if good else "")
+ok("across_tally.split(): the same top 8 in every process, in ranked()'s order",
+   len(good) == 6 and all(len(r["split"]) == 8 and r["split"] == good[0]["ranked"] for r in good), [r["split"][:3] for r in good])
+ok("NEGATIVE: split() without repr(kv[0]) in its sort key fails that row",
+   len(good) == 6 and all(r["keys"] == 1 and len(r["untied"]) == 8 for r in good) and any(r["untied"] != good[0]["ranked"] for r in good),
+   [(r["keys"], r["untied"][:3]) for r in good])
 ok("NEGATIVE: most_common() gives a different top 8 in some process (set order decides the ties)",
    len({tuple(r["most_common"]) for r in good}) > 1, [r["most_common"][:3] for r in good])
 
-print("3. gathered() ranks both lists with ranked()")
+print("3. gathered() ranks both lists in the fixed order")
 src = open(os.path.join(PLAT, "services_intel.py"), encoding="utf-8").read()
 fn = next((n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "gathered"), None)
 calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call)] if fn else []
 ranked_args = sorted(getattr(c.args[0], "id", "") for c in calls if getattr(c.func, "id", "") == "ranked" and c.args)
 mc = [getattr(c.func.value, "id", "?") for c in calls if getattr(c.func, "attr", "") == "most_common"]
-ok("the combinations (proj_n) and the cross-report patterns (xp) are ranked with ranked()", ranked_args == ["proj_n", "xp"], ranked_args)
+split_args = [getattr(c.args[0], "id", "") for c in calls if ast.unparse(c.func) == "across_tally.split" and c.args]
+ok("the combinations (proj_n) are ranked with ranked()", ranked_args == ["proj_n"], ranked_args)
+ok("the cross-report patterns (xp) are ranked and cut with across_tally.split()", split_args.count("xp") == 1, split_args)
 ok("…and neither with most_common()", not {"proj_n", "xp"} & set(mc), mc)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))

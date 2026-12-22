@@ -10,7 +10,8 @@ every command it calls (each stand-in writes down that it ran; nothing real is i
   finding envcheck.sh names (it prints them and exits 0) is a FAIL;
 - it runs the integrity side by name: deploy/verify_install.py against the release's file list and the start check
   (--links-only, the service's ExecCondition) for each part; the release signature (--fetch) in a git checkout, else
-  it says NOT RUN; the code check is named as the service's own (LATER), never as passed;
+  it says NOT RUN; a signature that could not be checked (exit 2) is NOT CHECKED with its reason, a bad one (exit 3)
+  or a difference (exit 1) a FAIL; the code check is named as the service's own (LATER), never as passed;
 - the security self-test runs with LG_LIVE_RETEST=1 (it refuses without it: it writes to the service it tests);
 - a failed check is listed as FAIL; the closing words say where the full suite runs.
 Also read: where install.sh takes ROOT, PF_DIR and DB_DIR from (its own location, never an answer or the environment),
@@ -84,7 +85,7 @@ def put(root, rel, body="exit 0"):
     os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
 
 
-def run_block(env_finding=False):
+def run_block(env_finding=False, fetch_rc=None):
     tmp = tempfile.mkdtemp(prefix="lg-installer-last-")
     try:
         root = os.path.join(tmp, "lg")
@@ -99,14 +100,18 @@ def run_block(env_finding=False):
             'echo "retest LG_LIVE_RETEST=${LG_LIVE_RETEST:-unset}" >> "$LG_STUB_LOG"; exit 0')
         put(root, "platform/.venv/bin/python")
         put(root, "platform/deploy/verify_install.py")
-        put(root, "bin/python3")                              # python3 -I ... verify_install.py: the stand-in
-        put(root, "bin/git", "exit 1")                        # not a git checkout
+        # python3 -I ... verify_install.py: the stand-in; fetch_rc: a git checkout, where --fetch ends with that code
+        said = 'echo "  Not checked: made-up reason." >> "$LG_STUB_INSTALL_LOG"; ' if fetch_rc == 2 else ""
+        put(root, "bin/python3", f'case "$*" in *--fetch*) {said}exit {fetch_rc or 0};; esac; exit 0')
+        put(root, "bin/git", "exit 1" if fetch_rc is None else "exit 0")
         answers = os.path.join(tmp, "answers")
         with open(answers, "w") as fh:
             fh.write("RUN_CHECKS=yes\nRUN_ALL_CHECKS=yes\nLG_SUITE=all\nCHECKS=tests/run_all_checks.sh\n"
                      "SUITE=tests/run_admin_db_tests.sh\nRUN_SUITE=1\nTESTS=run_all_checks.sh\n")
         mark = os.path.join(tmp, "SUITE_RAN")
+        inst_log = os.path.join(tmp, "install.log"); open(inst_log, "w").close()
         script = f"""set -Eeuo pipefail
+LOG={inst_log!r}
 ROOT={root!r}; DB_DIR="$ROOT/database"; PF_DIR="$ROOT/platform"; LG_PYX=pycache_prefix=/dev/null/x
 WANT_DB=1; WANT_PF=1; RUN_CHECKS=yes; NAMES_LOOKUP=no; PF_WARN=""; ANSWERS={answers!r}
 log() {{ :; }}; gauge() {{ :; }}; bg_wait() {{ "$@" >/dev/null 2>&1; }}
@@ -116,7 +121,7 @@ for k in "${{!ANS[@]}}"; do case "$k" in ROOT|PF_DIR|DB_DIR) ;; *) printf -v "$k
 {checks_block}
 printf 'RESULT %s\\n' "${{RESULTS[@]}}"
 """
-        env = dict(os.environ, PATH=os.path.join(root, "bin") + ":" + os.environ.get("PATH", ""), LG_STUB_LOG=logf,
+        env = dict(os.environ, PATH=os.path.join(root, "bin") + ":" + os.environ.get("PATH", ""), LG_STUB_LOG=logf, LG_STUB_INSTALL_LOG=inst_log,
                    LG_SUITE_MARK=mark, LG_SUITE="all", RUN_ALL_CHECKS="1", LG_RUN_SUITE="1", RUN_SUITE="1",
                    INSTALL_RUN_SUITE="1", LG_TEST_SYSTEM="1", CHECKS="tests/run_all_checks.sh")
         env.pop("LG_LIVE_RETEST", None)                   # only the installer's own call may set it
@@ -150,6 +155,19 @@ ok("the security self-test runs with LG_LIVE_RETEST=1 (it refuses without it), l
    "retest LG_LIVE_RETEST=1" in ran and any("security_retest.py" in r for r in results), (ran[-300:], results))
 rc, suite_ran, ran, results, err = run_block(env_finding=True)
 ok("envcheck.sh naming a finding (it exits 0): the environment check is a FAIL", any(r.startswith("FAIL") and "envcheck" in r for r in results), results)
+print("The release signature, in a git checkout")
+for code, want, label in ((0, "PASS  release signature", "a good signature: PASS"), (1, "FAIL  release signature", "a difference (exit 1): FAIL"),
+                          (3, "FAIL  release signature", "a bad signature (exit 3): FAIL")):
+    rc, _, _, results, err = run_block(fetch_rc=code)
+    sig = [r for r in results if "release signature" in r]
+    ok(label, rc == 0 and len(sig) == 1 and sig[0].startswith(want), (rc, sig, err))
+rc, _, _, results, err = run_block(fetch_rc=2)
+sig = [r for r in results if "release signature" in r]
+ok("could not be checked (exit 2): NOT CHECKED with the reason, never PASS and never FAIL",
+   rc == 0 and sig == ["NOT CHECKED  release signature: made-up reason."], (rc, sig, err))
+ok("…and the closing words say nothing proves yet that the code is the signed release",
+   re.search(r"grep -q '\^NOT CHECKED  release signature'; then OUT\+=\"\nNote: the release's signature could not be checked, "
+             r"so nothing says yet that this code is the signed release\.", src) is not None)
 ok("the closing words say the full suite runs on a test system, never on a live server",
    "runs on a test system with made-up data" in src and "never on a live server" in src)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

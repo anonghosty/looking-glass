@@ -129,7 +129,7 @@
       }
       // certificate checking off for the mailbox (system_alerts.mail_tls_off, the bell's daily reminder too)
       if (p.mail_tls_off) {
-        const w = el("p", "tm-badline", "Mail certificate checking is OFF (IMAP_VERIFY_TLS=false): someone on the network path could pretend to be the mail server. Switch it on again as soon as the mail server has a valid certificate: ");
+        const w = el("p", "tm-badline", "Mail certificate checking is OFF (IMAP_VERIFY_TLS=false): someone on the network path could pretend to be the mail server. Switch it on again; for a mail server with its own certificate, name the certificate's file in IMAP_TLS_CA_FILE: ");
         const a = el("a", null, "Settings → Workers"); a.href = "/settings#workers"; w.append(a, document.createTextNode("."));
         pipe.append(w);                                  // no role=alert: the page refreshes itself and would say it again
       }

@@ -12,12 +12,12 @@
 set -uo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(basename "$project")"
 . "$project/manage/backup_crypt.sh"
 allow_unsigned=0; identity=""
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --allow-unsigned) allow_unsigned=1; shift ;;
     --identity) identity="${2:-}"; shift 2 ;;
@@ -25,31 +25,31 @@ while [ $# -gt 0 ]; do
   esac
 done
 f="${1:-$(ls -t "$HOME/backups/$name"-*.tar.gz "$HOME/backups/$name"-*.tar.gz.age "$HOME/backups/$name"-*.tar.gz.gpg 2>/dev/null | head -1)}"
-[ -n "$f" ] && [ -f "$f" ] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
+[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
 pub="${2:-$project/data/audit_signing/signing_key.pub}"
-py="$project/.venv/bin/python"; [ -x "$py" ] || py=python3
+py="$project/.venv/bin/python"; [[ -x "$py" ]] || py=python3
 fails=0
-row() { printf '  %-5s %-22s %s\n' "$1" "$2" "$3"; [ "$1" = FAIL ] && fails=$((fails + 1)); return 0; }
+row() { printf '  %-5s %-22s %s\n' "$1" "$2" "$3"; [[ "$1" = FAIL ]] && fails=$((fails + 1)); return 0; }
 
 echo "Restore rehearsal: $f"
-unsigned_state=$([ "$allow_unsigned" = 1 ] && echo WARN || echo FAIL)
-unsigned_tail=$([ "$allow_unsigned" = 1 ] && echo "(accepted: --allow-unsigned)" || echo "(--allow-unsigned accepts it)")
-if [ ! -f "$f.sha256.sig" ]; then row "$unsigned_state" signature "none: an older or unsigned backup $unsigned_tail"
-elif [ ! -f "$pub" ]; then row "$unsigned_state" signature "not checked: no public key at $pub $unsigned_tail"
+unsigned_state=$([[ "$allow_unsigned" = 1 ]] && echo WARN || echo FAIL)
+unsigned_tail=$([[ "$allow_unsigned" = 1 ]] && echo "(accepted: --allow-unsigned)" || echo "(--allow-unsigned accepts it)")
+if [[ ! -f "$f.sha256.sig" ]]; then row "$unsigned_state" signature "none: an older or unsigned backup $unsigned_tail"
+elif [[ ! -f "$pub" ]]; then row "$unsigned_state" signature "not checked: no public key at $pub $unsigned_tail"
 else
   state="$("$py" "$project/audit_checkpoint.py" verify-file "$f.sha256" looking-glass-backup "$pub" 2>/dev/null || true)"
   fp="$(LG_P="$project" LG_K="$pub" "$py" -c 'import os, sys; sys.path.insert(0, os.environ["LG_P"]); import audit_checkpoint as a; print(a.fingerprint(open(os.environ["LG_K"]).read()))' 2>/dev/null || echo '?')"
-  [ "$state" = valid ] && row OK signature "valid (key $fp)" || row FAIL signature "$state"
+  [[ "$state" = valid ]] && row OK signature "valid (key $fp)" || row FAIL signature "$state"
 fi
 # the checksum file must be about THIS archive: its name, and the SHA-256 of the archive given here (security review of edd2d57)
 # (no checksum file: a FAIL row, and the rehearsal goes on to its RESULT; it stopped on an unbound variable, audit 2026-11-27)
 want=""; named=""
-[ -f "$f.sha256" ] && { read -r want named < "$f.sha256" 2>/dev/null || true; }
+[[ -f "$f.sha256" ]] && { read -r want named < "$f.sha256" 2>/dev/null || true; }
 named="${named#\*}"
 have="$(sha256sum "$f" | cut -d' ' -f1)"
-if [ ! -f "$f.sha256" ]; then row FAIL checksum "no checksum file ($(basename "$f").sha256 is missing): the archive cannot be checked"
-elif [ "$(basename "${named:-?}")" != "$(basename "$f")" ]; then row FAIL checksum "the checksum file is for $(basename "${named:-nothing}"), not for this archive"
-elif [ "$have" != "${want:-}" ]; then row FAIL checksum "does not match: the archive changed or is damaged"
+if [[ ! -f "$f.sha256" ]]; then row FAIL checksum "no checksum file ($(basename "$f").sha256 is missing): the archive cannot be checked"
+elif [[ "$(basename "${named:-?}")" != "$(basename "$f")" ]]; then row FAIL checksum "the checksum file is for $(basename "${named:-nothing}"), not for this archive"
+elif [[ "$have" != "${want:-}" ]]; then row FAIL checksum "does not match: the archive changed or is damaged"
 else row OK checksum "matches"; fi
 # the newest signed backup? (a warning: restoring an older one on purpose is allowed; security review of a40f17a)
 age="$("$py" "$project/audit_checkpoint.py" backup-age "$f" "${want:-}" 2>/dev/null || echo 'not checked')"
@@ -57,7 +57,7 @@ case "$age" in "the newest"*) row OK freshness "$age" ;; *) row WARN freshness "
 
 case "$f" in
   *.age|*.gpg)
-    if [ -z "$identity" ]; then
+    if [[ -z "$identity" ]]; then
       row FAIL encryption "encrypted (${f##*.}): give your private key with --identity to rehearse the restore"
       echo "RESULT: NOT checked (the backup is encrypted)"; exit 1
     fi
@@ -70,7 +70,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; trap 'exit 130' INT TERM HUP
 chmod 700 "$tmp"
 if bc_decrypt "$f" "$identity" | tar -xzf - -C "$tmp" 2>/dev/null; then row OK unpack "$(find "$tmp" -type f | wc -l) files"; else row FAIL unpack "the archive cannot be opened or unpacked (wrong key?)"; echo "RESULT: NOT restorable"; exit 1; fi
 r="$tmp/$name"
-[ -f "$r/.env" ] && row OK ".env" "present ($(grep -c '=' "$r/.env") settings)" || row FAIL ".env" "missing: the database and mail credentials would be lost"
+[[ -f "$r/.env" ]] && row OK ".env" "present ($(grep -c '=' "$r/.env") settings)" || row FAIL ".env" "missing: the database and mail credentials would be lost"
 cd "$project" || { echo "RESULT: cannot open $project"; exit 1; }
 "$py" - "$r/data" <<'EOF' || fails=$((fails + 1))
 import json, os, sys
@@ -116,5 +116,5 @@ if cp["count"]:
 sys.exit(1 if bad else 0)
 EOF
 echo
-if [ "$fails" -eq 0 ]; then echo "RESULT: restorable. To restore: see 'Backups' in docs/OPERATIONS.md."; else echo "RESULT: NOT restorable as it is ($fails problem(s) above)"; fi
-[ "$fails" -eq 0 ]
+if [[ "$fails" -eq 0 ]]; then echo "RESULT: restorable. To restore: see 'Backups' in docs/OPERATIONS.md."; else echo "RESULT: NOT restorable as it is ($fails problem(s) above)"; fi
+[[ "$fails" -eq 0 ]]

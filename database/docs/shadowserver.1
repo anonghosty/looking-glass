@@ -164,8 +164,9 @@ only a file that does so on 2 runs is moved to
 with a .reason.txt. Some of its rows may already be stored. Move it back to
 the path the .reason.txt names, sorting_backup/<report>/<its own name>, to try
 it again: the next run loads it again and skips the rows already stored. A
-file kept in quarantine with a number in front of its name (one of the same
-name was there already) must get its own name back when it is moved back. An e-mail deleted between the listing of the
+file kept there under another name than its own (one of the same name was there
+already, or the name is too long: <start of the name>\-<time>.csv) must get its
+own name back, as the .reason.txt gives it, or its rows are stored twice. An e-mail deleted between the listing of the
 mailbox and its fetch is a warning (emails_gone), not an error. A column
 named _id is stored as csv_id. A file with a header line and no rows is not
 read again until it changes. All output is also appended to
@@ -325,7 +326,11 @@ Mailbox to read (folder default
 .B true
 (default) verifies the mail server's certificate;
 .B false
-skips it, only for a server with a self-signed certificate.
+skips it: the password could then be read on the way.
+.TP
+.B IMAP_TLS_CA_FILE
+A certificate file (PEM) to trust instead of the public authorities, for a mail server with its own certificate or
+authority. Name and dates are still checked.
 .TP
 .B EMAIL_DAYS
 Default for

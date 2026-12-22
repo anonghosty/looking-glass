@@ -9,6 +9,7 @@ Run: .venv/bin/python tests/check_backup_sh.py"""
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -68,9 +69,9 @@ try:
     ok("…without the in-tree backups/ (no backup nested in the next)", names and not any(
         n == "platform/backups" or n.startswith("platform/backups/") for n in names), [n for n in names if "backups" in n])
     ok("…with data/ and .env", "platform/data/made-up.json" in names and "platform/.env" in names)
-    # NB3: data/asns.json.lock and data/connectors.json.lock, empty lock files, one held (flock) while the backup runs
+    # NB3: data/asns.json.lock, data/connectors.json.lock and data/users.json.lock, empty lock files, one held (flock) while the backup runs
     import fcntl
-    for n in ("asns.json.lock", "connectors.json.lock"):
+    for n in ("asns.json.lock", "connectors.json.lock", "users.json.lock"):
         open(os.path.join(proj, "data", n), "w").close()
     held = open(os.path.join(proj, "data", "asns.json.lock"), "r+")
     fcntl.flock(held.fileno(), fcntl.LOCK_EX)
@@ -81,9 +82,9 @@ try:
         held.close()
     arc = [f for f in os.listdir(dest) if f.endswith(".tar.gz")] if os.path.isdir(dest) else []
     mem = {m.name: m for m in tarfile.open(os.path.join(dest, arc[0])).getmembers()} if arc else {}
-    ok("NB3: the empty lock files in data/ (one held): exit 0, both in the archive, empty, nothing said about them",
+    ok("NB3: the empty lock files in data/ (one held): exit 0, all in the archive, empty, nothing said about them",
        r.returncode == 0 and all(mem.get(f"platform/data/{n}") is not None and mem[f"platform/data/{n}"].size == 0
-                                 for n in ("asns.json.lock", "connectors.json.lock"))
+                                 for n in ("asns.json.lock", "connectors.json.lock", "users.json.lock"))
        and "lock" not in r.stderr and "changed" not in r.stderr, (r.returncode, r.stderr[-300:], sorted(mem)[:5]))
     print("3. BACKUP_DIR")
     bd = os.path.join(W, "elsewhere")
@@ -91,6 +92,24 @@ try:
     r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env)
     ok("no folder given: BACKUP_DIR from .env", r.returncode == 0 and os.path.isdir(bd)
        and any(f.endswith(".tar.gz") for f in os.listdir(bd)), (r.returncode, r.stderr[-300:]))
+    spaced = os.path.join(W, "usb disk", "lg")
+    open(os.path.join(proj, ".env"), "w").write(f"ACCESS_MODE=local\nBACKUP_DIR=\"{spaced}\"  \n")
+    r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env)
+    ok("a folder with a space in its name, in quotes: that folder, not one without the space", r.returncode == 0 and os.path.isdir(spaced)
+       and any(f.endswith(".tar.gz") for f in os.listdir(spaced)) and not os.path.exists(os.path.join(W, "usbdisk")), (r.returncode, r.stderr[-300:]))
+    # the pipeline where the suite finds it (run_all_checks.sh, DBDIR); none: this row alone fails, the rest runs
+    places = [os.path.join(d, "run.sh") for d in (os.environ.get("LG_DB_DIR"), os.path.join(PLAT, "..", "database"),
+                                                  os.path.join(PLAT, "..", "shadowserver")) if d]
+    found = next((p for p in places if os.path.isfile(p)), "")
+    run_sh = ""
+    if found:
+        with open(found, encoding="utf-8") as fh:
+            run_sh = fh.read()
+    line = re.search(r"(?m)^if \[\[ -f \.env \]\]; then named=.*$", run_sh)
+    open(os.path.join(W, ".env"), "w").write("PLATFORM_DIR='/srv/our lg/platform' \n")
+    r = subprocess.run(["bash", "-c", (line.group(0) if line else "false") + '\nprintf "%s" "$named"'], capture_output=True, text=True, timeout=30, cwd=W)
+    ok("the pipeline's run.sh reads PLATFORM_DIR the same way", r.stdout == "/srv/our lg/platform",
+       (r.stdout, r.stderr[-300:]) if found else f"no run.sh found: {', '.join(places)}")
     open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\nBACKUP_DIR=relative/place\n")
     r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env, cwd=W)
     ok("a relative BACKUP_DIR: refused (exit 2), nothing written there", r.returncode == 2

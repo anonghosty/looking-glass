@@ -216,6 +216,59 @@ try:
             after = f.read()
         ok("the second read-back fails: stops before the administrator copy, .env byte-identical",
            "would not read back" in msg and len(backs) == 2 and after == body and not copies, (msg, len(backs), after == body, copies))
+
+        print("7. .env is replaced whole: a failed write leaves it as it was, a symbolic link is refused (2026-12-21)")
+        folder = os.path.dirname(P)
+
+        def run_main():
+            made.clear()
+            try:
+                return cpu.main()
+            except SystemExit as e:
+                return str(e.code)
+
+        def fresh():
+            with open(P, "wb") as f:
+                f.write(body)
+            os.chmod(P, 0o640)
+
+        cpu.keep_admin_copy = lambda: None
+        before = set(os.listdir(folder)) | {os.path.basename(P)}
+        fresh()
+        st = os.stat(P)
+        rc = run_main()
+        now = os.stat(P)
+        ok("written: another file moved over it, mode 600, the same owner, nothing left beside it",
+           rc == 0 and now.st_ino != st.st_ino and now.st_mode & 0o777 == 0o600
+           and (now.st_uid, now.st_gid) == (st.st_uid, st.st_gid) and set(os.listdir(folder)) == before,
+           (rc, oct(now.st_mode), sorted(set(os.listdir(folder)) - before)))
+        for step in ("fsync", "replace"):
+            fresh()
+            real = getattr(os, step)
+
+            def full(*_a, **_k):
+                raise OSError(28, "No space left on device")
+            setattr(os, step, full)
+            try:
+                msg = run_main()
+            finally:
+                setattr(os, step, real)
+            with open(P, "rb") as f:
+                after = f.read()
+            ok(f"no space at {step}: said, .env byte-identical, no temporary file left",
+               "could not be written (No space left on device)" in str(msg) and after == body
+               and set(os.listdir(folder)) == before, (msg, after == body, sorted(set(os.listdir(folder)) - before)))
+        away = os.path.join(folder, "elsewhere")
+        fresh()
+        os.rename(P, away)
+        os.symlink(away, P)
+        msg = run_main()
+        with open(away, "rb") as f:
+            after = f.read()
+        ok("a symbolic link: refused before MongoDB is asked for anything, the link and its file as they were",
+           "is a symbolic link" in str(msg) and not made and os.path.islink(P) and after == body, (msg, len(made)))
+        os.unlink(P)
+        os.unlink(away)
     finally:
         cpu.ENV_PATH, cpu.client, cpu.keep_admin_copy, sys.argv = saved_cpu
         for k in MK:

@@ -282,6 +282,17 @@ try:
     ia1 = C["LG-06"]
     ok("LG-06 (AC-7): the lockout, the address and day that failed most, against the alert level", " 0 lockout" not in ia1["evidence"]
        and "203.0.113.5" in ia1["evidence"] and "AUDIT_FAIL_ALERT" in ia1["evidence"], ia1["evidence"])
+    throttle = A.AUTH["throttle"]
+    real_limits, lg06 = (throttle.address_window, throttle.address_lock_max), []
+    try:
+        for longest in (4, 1):                           # hours; the second is not above the window of one hour
+            throttle.address_window, throttle.address_lock_max = 3600, longest * 3600
+            lg06.append({x["id"]: x for x in c.get(f"/api/audit/overview?{P}", headers=H).json["checks"]}["LG-06"]["evidence"])
+    finally:
+        throttle.address_window, throttle.address_lock_max = real_limits
+    ok("LG-06: repeated locks of one address grow, up to the limit in force; not said when they cannot grow",
+       "in 60 minutes lock the address, locked again within a day twice as long each time, up to 4 hour(s) (the limits" in lg06[0]
+       and "in 60 minutes lock the address (the limits" in lg06[1], lg06)
     au2 = C["LG-11"]
     ok("LG-11 (AU-11): judged from when the system started, said in the evidence", "system started" in au2["evidence"], au2["evidence"])
     ok("…and never 'complete since' the start: it speaks of the period chosen (review 2026-11-13)",
@@ -300,6 +311,16 @@ try:
     ok("the overview says when the system started and how long it runs", o.get("started") and o.get("running_days") is not None)
     for i in range(3):                                   # three typing mistakes from another address: normal
         audit.add("login_failed", user=TYPIST, ip="10.0.0.40", ua="x")
+    # a try against the first administrator with the automation key is shown without the self-test tick (the key's other
+    # entries stay behind it); FAILS on the code before, which took every entry of the key for a self-test's
+    for ev, target in (("first_admin_refused", "made-up-admin"), ("user_delete", "made-up-analyst")):
+        audit.add(ev, user="automation", target=target, detail="x", ip="127.0.0.1", ua="curl/8")
+    listed = c.get(f"/api/audit/events?tab=accounts&alerts=1&{P}", headers=H).json["rows"]
+    by_key = [r["event"] for r in listed if r["user"] == "automation"]
+    ok("Accounts and access, alerts only: the automation key's try against the first administrator, no other of its entries",
+       by_key == ["first_admin_refused"], by_key)
+    by_key = [x["event_code"] for x in csv_rows("tab=accounts&alerts=1") if x["event_code"] in ("first_admin_refused", "user_delete")]
+    ok("...and in that tab's CSV", by_key == ["first_admin_refused"], by_key)
     ok("LG-10: the log is unbroken", "chain whole" in C["LG-10"]["evidence"] and o["integrity"]["ok"])
 
     print("Details read as sentences (the CSV keeps them as logged too)")

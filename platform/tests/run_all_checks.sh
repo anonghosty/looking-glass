@@ -21,8 +21,8 @@ PYTHONDONTWRITEBYTECODE=1; export PYTHONDONTWRITEBYTECODE
 # LG_NO_OUTSIDE=1: the outside-connection guard (tests/no_outside/sitecustomize.py) in every check, with a made-up map
 # key so the paths that reach outside are switched on: only this computer and the database may be reached, every other
 # attempt is refused and written down, and the last line below fails on any place not by design (2026-11-18)
-if [ "${LG_NO_OUTSIDE:-}" = 1 ]; then LG_NO_OUTSIDE="$(mktemp)"; fi
-if [ -n "${LG_NO_OUTSIDE:-}" ]; then
+if [[ "${LG_NO_OUTSIDE:-}" = 1 ]]; then LG_NO_OUTSIDE="$(mktemp)"; fi
+if [[ -n "${LG_NO_OUTSIDE:-}" ]]; then
   LG_NO_OUTSIDE_DB="$(sed -n 's/^MONGO_HOST=//p' .env 2>/dev/null | tr -d "'\"" | head -1)"
   export LG_NO_OUTSIDE LG_NO_OUTSIDE_DB PYTHONPATH="$PWD/tests/no_outside${PYTHONPATH:+:$PYTHONPATH}" MAPBOX_TOKEN="dummy-map-key-for-checks"
   echo "Outside-connection guard on: nothing the checks do can leave this computer."
@@ -47,7 +47,7 @@ PY
 [ $DB_UP = 1 ] || echo "MongoDB is not reachable: checks that need the data are reported as skipped."
 # LG_NO_SKIP=1 (every release run: the development machine, the test systems; 2026-11-26, "we do not skip"): a check
 # that would be skipped because something it needs is missing FAILS instead, with what is missing
-[ "${LG_NO_SKIP:-}" = 1 ] && echo "No skipping: a check that cannot run here fails (LG_NO_SKIP=1)."
+[[ "${LG_NO_SKIP:-}" = 1 ]] && echo "No skipping: a check that cannot run here fails (LG_NO_SKIP=1)."
 # Two suites (2026-11-26): an INSTALLATION runs the installation checks, the ones that tell whether this installation
 # works and is safe, and need nothing it does not have. The MAINTAINER checks (tests/maintainer_rows.txt: the page
 # scripts under Node, real browsers, rendered PDFs, the source tree, docs and release tooling, the installer and Caddy
@@ -57,9 +57,9 @@ PY
 LG_SUITE="${LG_SUITE:-installation}"
 case "$LG_SUITE" in installation|all) ;; *) echo "LG_SUITE must be installation or all, not '$LG_SUITE'"; exit 2 ;; esac
 MAINT=$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' tests/maintainer_rows.txt 2>/dev/null | grep -v '^$')
-[ -n "$MAINT" ] || { echo "tests/maintainer_rows.txt is missing or empty"; exit 2; }
-if [ "$LG_SUITE" = all ]; then
-  for f in $MAINT; do [ -f "tests/$f" ] || { echo "tests/maintainer_rows.txt names tests/$f, which does not exist"; exit 2; }; done
+[[ -n "$MAINT" ]] || { echo "tests/maintainer_rows.txt is missing or empty"; exit 2; }
+if [[ "$LG_SUITE" = all ]]; then
+  for f in $MAINT; do [[ -f "tests/$f" ]] || { echo "tests/maintainer_rows.txt names tests/$f, which does not exist"; exit 2; }; done
   echo "Suite: all (installation and maintainer checks)."
 else
   echo "Suite: the installation's checks (the maintainer's checks run with LG_SUITE=all)."
@@ -71,8 +71,8 @@ fi
 # the docs screenshot check runs at the screenshot stage, on the final build (the screenshots are retaken last).
 list_of() { [ -n "${1:-}" ] && [ -f "$1" ] && sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$1" | grep -v '^$'; }
 ELSEWHERE=$(list_of "${LG_ROWS_ELSEWHERE:-}"); ONLY=$(list_of "${LG_ROWS_ONLY:-}")
-[ -n "${LG_ROWS_ELSEWHERE:-}" ] && [ -z "$ELSEWHERE" ] && { echo "LG_ROWS_ELSEWHERE names an empty or missing file"; exit 2; }
-[ -n "${LG_ROWS_ONLY:-}" ] && [ -z "$ONLY" ] && { echo "LG_ROWS_ONLY names an empty or missing file"; exit 2; }
+[[ -n "${LG_ROWS_ELSEWHERE:-}" ]] && [[ -z "$ELSEWHERE" ]] && { echo "LG_ROWS_ELSEWHERE names an empty or missing file"; exit 2; }
+[[ -n "${LG_ROWS_ONLY:-}" ]] && [[ -z "$ONLY" ]] && { echo "LG_ROWS_ONLY names an empty or missing file"; exit 2; }
 elsewhere=0; at_end=0
 row_file() { local a; for a in "$@"; do case "$a" in tests/*.py|tests/*.sh) echo "${a#tests/}"; return;; esac; done; }
 # TIMING ROWS: the checks that hold a time limit (ms or s per piece of work). Each takes the median of at least 5 runs
@@ -93,11 +93,11 @@ TIMING_ROWS="$TIMING_ROWS check_combowarm.py"     # combowarm: a counted combina
 TIMING_ROWS="$TIMING_ROWS check_beacon_filter_cache.py"   # B05: a Beacon-filtered answer partial within a 0.05 s decode budget (a timing row)
 TIMING_ROWS="$TIMING_ROWS check_beacon_acode_ready.py"    # B05: an analyst code's Beacon records only once labelled, a 0.05 s decode budget (a timing row)
 [ $HAS_FLOCK = 1 ] || echo "flock is not installed: timing rows cannot be kept apart from other suites on this computer."
-is_timing() { [ -n "${1:-}" ] && printf '%s\n' $TIMING_ROWS | grep -qxF "$1"; }
+is_timing() { [[ -n "${1:-}" ]] && printf '%s\n' $TIMING_ROWS | grep -qxF "$1"; }
 run_row() {  # run_row TEST_FILE CMD...: the row's command under the shared lock, or alone for a timing row
   local rf="$1"; shift
   # a suite started by a row (a check of this script) runs its rows inside that row's lock: never a second lock
-  if [ $HAS_FLOCK = 0 ] || [ -n "${LG_ROW_LOCKED:-}" ]; then "$@"; return; fi
+  if [ $HAS_FLOCK = 0 ] || [[ -n "${LG_ROW_LOCKED:-}" ]]; then "$@"; return; fi
   if is_timing "$rf"; then
     LG_ROW_LOCKED=1 flock -x "$LG_ROW_LOCK.gate" flock -x "$LG_ROW_LOCK" "$@"
   else
@@ -114,27 +114,27 @@ is_maint() {  # is this row's test file a maintainer check?
 }
 run() {
   local name="$1"; shift
-  if [ "$LG_SUITE" != all ] && is_maint "$@"; then maint=$((maint + 1)); return; fi
+  if [[ "$LG_SUITE" != all ]] && is_maint "$@"; then maint=$((maint + 1)); return; fi
   local rf; rf=$(row_file "$@")
-  if [ -n "$ONLY" ] && ! printf '%s\n' "$ONLY" | grep -qxF "$rf"; then return; fi
-  if [ -n "$ELSEWHERE" ] && [ -n "$rf" ] && printf '%s\n' "$ELSEWHERE" | grep -qxF "$rf"; then elsewhere=$((elsewhere + 1)); return; fi
-  if [ "${LG_SCREENSHOTS_AT_END:-}" = 1 ] && [ "$rf" = check_screenshots.py ]; then at_end=1; return; fi
+  if [[ -n "$ONLY" ]] && ! printf '%s\n' "$ONLY" | grep -qxF "$rf"; then return; fi
+  if [[ -n "$ELSEWHERE" ]] && [[ -n "$rf" ]] && printf '%s\n' "$ELSEWHERE" | grep -qxF "$rf"; then elsewhere=$((elsewhere + 1)); return; fi
+  if [[ "${LG_SCREENSHOTS_AT_END:-}" = 1 ]] && [[ "$rf" = check_screenshots.py ]]; then at_end=1; return; fi
   printf '%-34s ' "$name"
   out=$(run_row "$rf" "$@" 2>&1); rc=$?
   if [ $rc != 0 ] && [ $rc != 77 ] && [ $DB_UP = 0 ] \
      && echo "$out" | grep -qE 'ServerSelectionTimeoutError|pymongo\.errors|Connection refused|No servers found'; then
-    if [ "${LG_NO_SKIP:-}" = 1 ]; then
+    if [[ "${LG_NO_SKIP:-}" = 1 ]]; then
       echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "    NOT RUN (LG_NO_SKIP=1): needs MongoDB, which is not reachable"; return
     fi
     echo "skipped"; skip=$((skip + 1)); echo "    SKIPPED: needs MongoDB, which is not reachable"; return
   fi
-  if [ $rc = 77 ] && [ "${LG_NO_SKIP:-}" = 1 ]; then
+  if [ $rc = 77 ] && [[ "${LG_NO_SKIP:-}" = 1 ]]; then
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name")
     echo "    NOT RUN (LG_NO_SKIP=1): $(echo "$out" | grep -m1 SKIPPED | sed 's/^ *SKIPPED[^:]*: *//')"
   elif [ $rc = 0 ] && printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | grep -qE '(^|[^0-9,./])0 ?(of|/) ?0([^0-9/]|$)'; then
     # a row that compared nothing (its last line says 0 of 0, or 0/0) is not a pass (tests/check_zero_compared.py)
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "    compared nothing (its last line says 0 of 0): not a pass"
-  elif [ $rc = 0 ]; then echo "passed"; pass=$((pass + 1))
+  elif [ $rc = 0 ]; then echo "passed"; pass=$((pass + 1)); printf '%s\n' "$out" | sed -n 's/^NOTE: /    &/p'   # what a passing row wants seen
   elif [ $rc = 77 ]; then echo "skipped"; skip=$((skip + 1)); skipped+=("$name"); echo "$out" | grep -m1 SKIPPED | sed 's/^/    /'
   else echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "$out" | tail -15 | sed 's/^/    /'; fi
 }
@@ -165,7 +165,7 @@ run "replayed counts"                 $PY tests/verify_replayed.py
 # a machine whose own constituency must never be changed for a check (a development server) names a script that runs
 # this check on a test system instead (LG_CONSTITUENCY_CHECK); a test system sets LG_TEST_SYSTEM=1 so the check sets a
 # temporary constituency itself and restores the original byte for byte (tests/verify_constituency.py)
-if [ -n "${LG_CONSTITUENCY_CHECK:-}" ]; then run "constituency" bash "$LG_CONSTITUENCY_CHECK"
+if [[ -n "${LG_CONSTITUENCY_CHECK:-}" ]]; then run "constituency" bash "$LG_CONSTITUENCY_CHECK"
 # RESTARTS THE SERVICE: LEAD ONLY (suitefix2, 2026-12-10). On a test system it refuses unless LG_LEAD_RESTART_OK=1
 # (the lead's own run on the test machine) and unless the service it asks runs from this folder; a worker's run shows it FAILED
 # "REFUSED ... lead only", never a pass. The row keeps its name (row lists name it).
@@ -239,6 +239,7 @@ run "Executive portal routes: refusals, errors (offline)" $PY tests/check_cov_mg
 run "look-ups: CVE, KEV, EPSS, Malpedia, networks, places (faked answers)" $PY tests/check_cov_lookups.py
 run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/check_cov_audit.py
 run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
+run "Suspicious sign-ins: the cases, roles, CSV, proof copy" $PY tests/check_signin_watch.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
 run "findings over time: rules, retries, loop (offline)" $PY tests/check_cov_finding_watch.py
 run "report map: downloads, the received feed, command line (faked answers)" $PY tests/check_cov_report_map.py
@@ -247,37 +248,41 @@ run "combination search: refusals, downloads kept, sweep (offline)" $PY tests/ch
 run "combination search: a failed start ends the job (no lasting 429); LG-KP and LG-B codes left out of advisories (offline)" $PY tests/check_combos_job_fail.py
 # LG_DB_DIR names the pipeline folder to test (the maintainer's run of the held pipeline before a release); else the
 # one beside the platform
-DBDIR=""; for d in ${LG_DB_DIR:+"$LG_DB_DIR"} ../database ../shadowserver; do [ -f "$d/zip_limits.py" ] && [ -x "$d/.venv/bin/python" ] && DBDIR=$d && break; done
-if [ -n "$DBDIR" ]; then run "pipeline: unzip limits (zip bombs)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_zip_limits.py"
-if [ -n "$DBDIR" ]; then run "pipeline: row hash limits and failed rows" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_line_hash.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_fix_b12.py" ]; then run "pipeline: the audit's batch 12 fixes stay fixed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_fix_b12.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_fix_r2.py" ]; then run "pipeline: the review's fixes stay fixed (crashed files, the lock, UID keys)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_fix_r2.py"; fi
+DBDIR=""; for d in ${LG_DB_DIR:+"$LG_DB_DIR"} ../database ../shadowserver; do [[ -f "$d/zip_limits.py" ]] && [[ -x "$d/.venv/bin/python" ]] && DBDIR=$d && break; done
+if [[ -n "$DBDIR" ]]; then run "pipeline: unzip limits (zip bombs)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_zip_limits.py"
+if [[ -n "$DBDIR" ]]; then run "pipeline: row hash limits and failed rows" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_line_hash.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_fix_b12.py" ]]; then run "pipeline: the audit's batch 12 fixes stay fixed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_fix_b12.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_fix_r2.py" ]]; then run "pipeline: the review's fixes stay fixed (crashed files, the lock, UID keys)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_fix_r2.py"; fi
 else run "pipeline: unzip limits (zip bombs)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_names.py" ]; then run "pipeline: report names (quarantine)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_names.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/report_names.py" ]]; then run "pipeline: report names (quarantine)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_names.py"
 else run "pipeline: report names (quarantine)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_name_fallback.py" ]; then run "pipeline: report names the usual pattern misses (the type the API listed, a known type; made-up files)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_name_fallback.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_no_ip_reports.py" ]; then run "pipeline: reports without an IP address" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_no_ip_reports.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/mail_auth.py" ]; then run "pipeline: sender check (DKIM)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_name_fallback.py" ]]; then run "pipeline: report names the usual pattern misses (the type the API listed, a known type; made-up files)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_name_fallback.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_no_ip_reports.py" ]]; then run "pipeline: reports without an IP address" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_no_ip_reports.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/mail_auth.py" ]]; then run "pipeline: sender check (DKIM)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth.py"
 else run "pipeline: sender check (DKIM)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_dns_https.py" ]; then run "pipeline: sender check key over HTTPS" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dns_https.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_dns_https.py" ]]; then run "pipeline: sender check key over HTTPS" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dns_https.py"
 else run "pipeline: sender check key over HTTPS" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mail_auth_pipeline.py" ]; then run "pipeline: sender check blocks and releases" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth_pipeline.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mail_auth_pipeline.py" ]]; then run "pipeline: sender check blocks and releases" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_auth_pipeline.py"
 else run "pipeline: sender check blocks and releases" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mail_quarantine.py" ]; then run "pipeline: mail not signed by Shadowserver quarantined, hashes, weak algorithm, 10-day purge" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_quarantine.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mail_quarantine.py" ]]; then run "pipeline: mail not signed by Shadowserver quarantined, hashes, weak algorithm, 10-day purge" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_quarantine.py"
 else run "pipeline: mail not signed by Shadowserver quarantined, hashes, weak algorithm, 10-day purge" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_sender_readiness.py" ]; then run "pipeline: sender check week, hints, ready to block" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_sender_readiness.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mail_one_message.py" ]]; then run "pipeline: one e-mail never stops the others" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_one_message.py"
+else run "pipeline: one e-mail never stops the others" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_sender_readiness.py" ]]; then run "pipeline: sender check week, hints, ready to block" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_sender_readiness.py"
 else run "pipeline: sender check week, hints, ready to block" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_link_downloads.py" ]; then run "pipeline: link size cap, Block fails closed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_link_downloads.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_link_downloads.py" ]]; then run "pipeline: link size cap, Block fails closed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_link_downloads.py"
 else run "pipeline: link size cap, Block fails closed" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_worker_settings_effective.py" ]; then run "pipeline: Workers rules read values as the pipeline does" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_worker_settings_effective.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_worker_settings_effective.py" ]]; then run "pipeline: Workers rules read values as the pipeline does" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_worker_settings_effective.py"
 else run "pipeline: Workers rules read values as the pipeline does" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_env_one_line.py" ]; then run "pipeline: a Workers value stays one line of .env (every reader)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_env_one_line.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_quarterly_purge.py" ]; then run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_quarterly_purge.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_env_one_line.py" ]]; then run "pipeline: a Workers value stays one line of .env (every reader)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_env_one_line.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mail_sources.py" ]]; then run "pipeline: the three mail sources, the mail server's certificate" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mail_sources.py"
+else run "pipeline: the three mail sources, the mail server's certificate" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_quarterly_purge.py" ]]; then run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_quarterly_purge.py"
 else run "pipeline: quarterly purge (permit, dates, report rows only)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_throwaway_target.py" ]; then run "pipeline: the database tests use only the throwaway they are given (no sudo, no installed admin file, no default port)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_throwaway_target.py"; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_api.py" ]; then run "pipeline: reports by Shadowserver API or e-mail" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_api.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_throwaway_target.py" ]]; then run "pipeline: the database tests use only the throwaway they are given (no sudo, no installed admin file, no default port)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_throwaway_target.py"; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/report_api.py" ]]; then run "pipeline: reports by Shadowserver API or e-mail" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_api.py"
 else run "pipeline: reports by Shadowserver API or e-mail" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/report_types.py" ]; then run "pipeline: new report types noticed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_types.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/report_types.py" ]]; then run "pipeline: new report types noticed" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_report_types.py"
 else run "pipeline: new report types noticed" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 run "settings Workers + audit Sender check" $PY tests/check_pipeline_settings.py
 run "the platform reads the pipeline's .env line by line, as the pipeline does" $PY tests/check_pipeline_link_env.py
@@ -297,6 +302,10 @@ run "values of the wrong kind: refused, never a 500" $PY tests/check_wrong_types
 run "services report names are never malware names" $PY tests/check_kb_report_names.py
 run "slow requests logged by route only; one name-index rebuild" $PY tests/check_slow_log.py
 run "locked sign-ins: limits, admin list and unlock" $PY tests/check_lockouts.py
+run "one address: repeated locks grow up to a cap in hours; the offline unlock tool (administrators, service stopped)" $PY tests/check_address_lock.py
+run "the first administrator: only a server command removes the account" $PY tests/check_first_administrator.py
+run "an accounts file that cannot be read is never written over" $PY tests/check_accounts_unreadable.py
+run "sign-in counters: a damaged file is told and salvaged; an unlock that lifts nothing is no success" $PY tests/check_login_counters.py
 run "system alerts in the admins' bell" $PY tests/check_system_alerts.py
 run "heavy answers cached safely (per role, afresh after changes)" $PY tests/check_response_cache.py
 run "Settings → Task monitor (admins only, no address, actions audited)" $PY tests/check_task_monitor.py
@@ -310,6 +319,7 @@ run "a CVE ticked on an analyst code's page" $PY tests/check_acode_issue.py
 run "the reports database: loopback or internal only, TLS" $PY tests/check_db_connect.py
 run "the installer's database check: internal only, TLS, structure" $PY tests/check_install_db.py
 run "Bought certificate: checks, install, bell" $PY tests/check_install_cert.py
+run "The tools and the security retest accept this installation's own certificate only" $PY tests/check_own_certificate.py
 run "the installer's animated logo" $PY tests/check_installer_anim.py
 run "Libraries: only files that match the lock (every install path, every source)" $PY tests/check_installer_supply.py
 run "Libraries: downloads on a slow or broken line (live line, retries, the reason)" $PY tests/check_download_progress.py
@@ -394,7 +404,7 @@ run "every feature: tutorial, glossary, docs" $PY tests/check_feature_coverage.p
 run "decoder on the latest day (counts)" $PY tests/verify_beacon_decode.py
 run "researchers' notes"              $PY tests/check_notes.py
 run "combination codes + search"      $PY tests/check_combos.py
-run "Intel gathered: the report day"  $PY tests/check_report_day.py
+run "Intel gathered: the report day; Across reports: IPv6 twins, the day of each side, units"  $PY tests/check_report_day.py
 run "Combinations: the report day"   $PY tests/check_combo_report_day.py
 run "Drill-down counts behind the page" $PY tests/check_index_refresh.py
 run "Day load: skipped fields unused"  $PY tests/check_day_skip.py
@@ -465,6 +475,7 @@ run "The advisory page's ATT&CK boxes equal the PDF's for the same mappings (nod
 run "Copy buttons copy nothing unless the server confirms the copy was recorded (node)" $PY tests/check_copy_fail_closed.py
 run "The welcome page goes on only to a path of this site; reduced motion goes straight there (node)" $PY tests/check_welcome_next.py
 run "A failed read is tried again with plain words; an action is never sent twice (node)" $PY tests/check_loader_retry.py
+run "What could not be read or saved is said on the page, with a way to try again; one last handler for the rest (node)" $PY tests/check_failures_said.py
 run "A chosen filter value stays in its menu even when the new counts lack it (node)" $PY tests/check_services_withchosen.py
 run "Every route, every role, bad input: no server error, no traceback, no hang; API refusals in words" $PY tests/check_every_route.py
 # removed from the suite and GitHub CI (the maintainer, 2026-12-03: "dumb rule"; "update github ci that rule had the dumb
@@ -495,7 +506,7 @@ run "Browser: every load shows the loading screen from its first frame; a click 
 run "Browser: phones and tablets: the map bar's buttons (account, log-out), the Settings tabs, Findings cards and a long Audit code stay inside the screen" $PY tests/check_phone_fit_browser.py
 run "Browser: the map and the Executive keep the loading screen until their first content is in, 8 s at most; nothing else changes" $PY tests/check_arrive_holds.py
 run "Browser: the loading screens' logo keeps moving in a loop until it lifts (the map, the Executive, a loading line on Unusual activity), also while the page's script is busy" $PY tests/check_arrive_logo_loop.py
-run "Browser: one Escape closes one layer (bell, menu, drop-down, hover label)" $PY tests/check_escape_layers_browser.py
+run "Browser: one Escape closes one layer (bell, menu, drop-down, hover label, question window)" $PY tests/check_escape_layers_browser.py
 run "findings (researcher → advisory)" $PY tests/check_findings.py
 run "analyst codes (analyst → researcher)" $PY tests/check_acodes.py
 run "report views, cases and advisories" $PY tests/check_combo_review.py
@@ -527,6 +538,7 @@ run "deploy/update_run.py names the folder it could not make (.lg-adopt.git abov
 run "deploy/reload.sh ends its health wait in bounded time (curl -m 5, LG_RELOAD_WAIT), never waits without limit" $PY tests/check_reload_health_bounded.py
 run "the outside-connection guard on a machine whose own name is a LAN address: security._own_names makes no reverse look-up; any reverse look-up is refused" $PY tests/check_no_outside_own_reverse.py
 run "ShellCheck -S warning on every shell script here, the version of GitHub's static-analysis lock (0.11.0; another or none: FAIL)" $PY tests/check_shellcheck.py
+run "New code keeps out what SonarCloud found in ours (2026-12-21): [ ] for [[ ]] in shell, parseInt without Number., .sort() without a compare function and the like" $PY tests/check_code_smells.py
 run "data/ stays 700: the release builder packs it so, update_libraries.sh puts it back, the guide says so" $PY tests/check_data_folder_mode.py
 run "service_unit.py health: a unit that never ran is a note, a start its check refused an ERROR" $PY tests/check_unit_never_ran.py
 run "auditor role + Audit portal (evidence)" $PY tests/check_auditor_portal.py
@@ -549,23 +561,23 @@ run "Compressed answers: JSON and static text gzip, never pages or the form toke
 run "Static files: ?v=<build tag> everywhere, long cache only for the current tag (test client)" $PY tests/check_static_cache.py
 run "Timing rows run alone (TIMING_ROWS, flock) and speed checks take the median of 5 runs" $PY tests/check_timing_rows.py
 # ---- rows of the prod update's new and changed checks (registered 1 Dec, the issues group's integration)
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_dkim_strict.py" ]; then run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dkim_strict.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_dkim_strict.py" ]]; then run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dkim_strict.py"
 else run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_download_redirects.py" ]; then run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_download_redirects.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_download_redirects.py" ]]; then run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_download_redirects.py"
 else run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mongo_key_pin.py" ]; then run "pipeline: deploy.sh trusts MongoDB's apt signing key only with its pinned fingerprint (install_mongo_key), run here with keys made here, a stand-in for curl and" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mongo_key_pin.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mongo_key_pin.py" ]]; then run "pipeline: deploy.sh trusts MongoDB's apt signing key only with its pinned fingerprint (install_mongo_key), run here with keys made here, a stand-in for curl and" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_mongo_key_pin.py"
 else run "pipeline: deploy.sh trusts MongoDB's apt signing key only with its pinned fingerprint (install_mongo_key), run here with keys made here, a stand-in for curl and" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_mongo_tls_pipeline.py" ]; then run "pipeline: The pipeline checks the certificate rules for a MongoDB on another computer once a run (mongo_tls_rules, with the platform's deploy/mongo_tls_check.py" bash -c "cd '$DBDIR' && PLATFORM_DIR=\"\$LG_PLATFORM_DIR\" .venv/bin/python tests/test_mongo_tls_pipeline.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_mongo_tls_pipeline.py" ]]; then run "pipeline: The pipeline checks the certificate rules for a MongoDB on another computer once a run (mongo_tls_rules, with the platform's deploy/mongo_tls_check.py" bash -c "cd '$DBDIR' && PLATFORM_DIR=\"\$LG_PLATFORM_DIR\" .venv/bin/python tests/test_mongo_tls_pipeline.py"
 else run "pipeline: The pipeline checks the certificate rules for a MongoDB on another computer once a run (mongo_tls_rules, with the platform's deploy/mongo_tls_check.py" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_purge_server_confirm.py" ]; then run "pipeline: The quarterly purge also waits for a person on the SERVER (quarterly_purge.py, confirm_purge.sh), with made-up folders and no database (a purge that i" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_purge_server_confirm.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_purge_server_confirm.py" ]]; then run "pipeline: The quarterly purge also waits for a person on the SERVER (quarterly_purge.py, confirm_purge.sh), with made-up folders and no database (a purge that i" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_purge_server_confirm.py"
 else run "pipeline: The quarterly purge also waits for a person on the SERVER (quarterly_purge.py, confirm_purge.sh), with made-up folders and no database (a purge that i" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_reserved_names.py" ]; then run "pipeline: Report names never name one of Looking Glass's own collections, and stored file names are plain text" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_reserved_names.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_reserved_names.py" ]]; then run "pipeline: Report names never name one of Looking Glass's own collections, and stored file names are plain text" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_reserved_names.py"
 else run "pipeline: Report names never name one of Looking Glass's own collections, and stored file names are plain text" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_settings_written.py" ]; then run "pipeline: worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate() returns), so spaces around a value, its" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_settings_written.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_settings_written.py" ]]; then run "pipeline: worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate() returns), so spaces around a value, its" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_settings_written.py"
 else run "pipeline: worker_settings.weakens() judges each Settings → Workers change on the value that is WRITTEN (what validate() returns), so spaces around a value, its" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_shared_files.py" ]; then run "pipeline: shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder with made-up values only" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_shared_files.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_shared_files.py" ]]; then run "pipeline: shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder with made-up values only" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_shared_files.py"
 else run "pipeline: shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder with made-up values only" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
-if [ -n "$DBDIR" ] && [ -f "$DBDIR/tests/test_web_settings.py" ]; then run "pipeline: The pipeline's settings for the web app (web_settings.py, shared/web_settings.json beside .env) hold no secret" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_web_settings.py"
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_web_settings.py" ]]; then run "pipeline: The pipeline's settings for the web app (web_settings.py, shared/web_settings.json beside .env) hold no secret" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_web_settings.py"
 else run "pipeline: The pipeline's settings for the web app (web_settings.py, shared/web_settings.json beside .env) hold no secret" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77'; fi
 run "The administrators' bell about accounts (system_alerts.py)" $PY tests/check_account_alerts.py
 run "Setting up the authenticator after an administrator's reset (auth.py enrol_submit) counts once" $PY tests/check_account_setup.py
@@ -616,11 +628,15 @@ run "The installer's last step: read-only and integrity checks by name, never th
 run "The installer's memory check: 6 GB or more is fine, less is a warning (install.sh)" $PY tests/check_installer_memory.py
 run "The guided installer adds age, the backup encryption tool, as an optional package (install.sh)" $PY tests/check_installer_age.py
 run "The guided installer takes the backup key's public line and writes platform/backup_public_key, never over one already there (install.sh)" $PY tests/check_installer_backup_key.py
+run "The guided installer opens the firewall for Caddy only from the allowed networks of a private installation (install.sh, uninstall.sh)" $PY tests/check_installer_firewall.py
+run "The guided installer keeps the mail server's certificate file and reads MAIL_AUTH by the pipeline's rule on a re-install (install.sh)" $PY tests/check_installer_mail.py
+run "The guided installer run again: a kept platform/.env, Caddy in front and the settings kept (install.sh, caddy_front.sh)" $PY tests/check_installer_rerun.py
 run "The guided installer moves the audit signing key out of data/ (install.sh)" $PY tests/check_install_audit_key.py
 run "More spellings of an address, found by the one shared finder (ip_find.py) and so masked by every masker" $PY tests/check_ip_find_spellings.py
 run "Every 'python -I' launch in the shipped code gets its folder for compiled Python (-X pycache_prefix)" $PY tests/check_isolated_python.py
 run "The checks' throwaway copies of the platform never take its secrets (.env, keys, env_backups/, secrets/)" $PY tests/check_copy_secrets.py
 run "Every page script guards a missing element, or every page that loads it has it (an older cached page never breaks it)" $PY tests/check_page_script_guards.py
+run "Every question, message and name is asked in the platform's own window (confirm-list.js), never the browser's (node)" $PY tests/check_page_questions.py
 run "A link the pages build from data opens only an http(s) address; anything else (javascript:, data:, vbscript:) is shown as plain text, never as a link" $PY tests/check_js_link_schemes.py
 run "A JSON body that is not an object (a list, a string, a number, true) is a 400, never a 500 (security.py, reqjson.py)" $PY tests/check_json_body_types.py
 run "The fields a masked event keeps (privacy.EVENT_KEEP) per viewer" $PY tests/check_kept_fields.py
@@ -628,6 +644,7 @@ run "A line in .env or Configuration never moves a key's folder (the unit's load
 run "The local copy of the library files moves once from ~/looking-glass/libraries to the update helper's own state folder (deploy/library_copy.py, run by" $PY tests/check_library_copy.py
 run "A look-up job's progress (GET /api/lookups/<id>: its log, its current name and its answers) per viewer" $PY tests/check_lookup_job_masking.py
 run "Look-up jobs kept in memory are capped (lookup_jobs.py), with made-up people and jobs in a throwaway job table" $PY tests/check_lookup_jobs_cap.py
+run "The on/off settings that switch a protection: one rule, an unclear value counts as the safe side and is named" $PY tests/check_switches.py
 run "Every setting that loosens a check is listed with its guard; the suite's switches never in shipped code" $PY tests/check_loosening_switches.py
 run "The map's pinned events in the browser's storage ('tm.pins:<account code>', static/js/app.js and loader.js, the held copies when there are some), run" $PY tests/check_map_pins_storage.py
 run "The map's hover text (static/js/app.js geoTooltip, the held copy when there is one) shows every value as text" $PY tests/check_map_tooltip_text.py
@@ -738,6 +755,8 @@ run "Issues on the organisational patterns apart from services reports: issue_ta
 run "An organisational pattern in the Intel gathered window, sent on as one finding with its LG-O / LG-XO code (made-up days)" $PY tests/check_hostpat_intel.py
 run "Across reports in the LG-XO and LG-AB windows: every counted combination and set of reports shown at 1 to 4 hosts, names and counts only; LG-O keeps the floor (made-up data)" $PY tests/check_across_floor.py
 run "Across reports lifted in all three places by value group (svc_patterns.ACROSS_*): a rare product shows at 1 device; a machine-name banner, a certificate hash, an SSH host key never; each constant flipped is caught; outside Across as live (made-up data)" $PY tests/check_across_lift.py
+run "Across reports tally: each device in one group with one number, the smaller groups and the total named, on every page, PDF and CSV (made-up records)" $PY tests/check_across_tally.py
+run "What one network or organisation gets, by markers: findings, review, findings over time, summary, every file, the plain fallback and the advisory hold nothing of another network's, an older stored finding and an analyst code too (made-up records)" $PY tests/check_one_network_outputs.py
 run "The Abnormal combination code is LG-AB: no code made with a bare A-, an old A- key read only by canon_code (whole tree, files only)" $PY tests/check_ab_code_guard.py
 run "The timers' scripts never run a worker as root; their install ends with the timer running (offline)" $PY tests/check_install_timers.py
 run "data/ ends at 700 on a fresh install (deploy/install.sh) and on an update (deploy/update_libraries.sh), their own lines run in scratch folders" $PY tests/check_data_mode.py
@@ -793,13 +812,13 @@ run "service_unit.py --as-user, as root on the test machine" $PY tests/check_ser
 run "The unit files ship only as the real-unit probes last passed them (probe results with hashes)" $PY tests/check_unit_probe_gate.py
 run "A check that compared nothing does not pass (the row runner, the checks over the day's data)" $PY tests/check_zero_compared.py
 run "Compiled Python beside the code is HIGH; every unit and run keeps its compiled files in a private folder" $PY tests/check_compiled_python.py
-[ -n "${LG_NO_OUTSIDE:-}" ] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"
+[[ -n "${LG_NO_OUTSIDE:-}" ]] && run "nothing reached outside (guard)" $PY tests/no_outside/report.py "$LG_NO_OUTSIDE"
 # the last row: nothing the checks did in-process landed in this installation's own records (see the start above).
 # A run of only some rows (LG_ROWS_ONLY: the test system's part of a release run, a resumed run) noted the records at
 # its own start, before its own first row: its own row compares with that note, so this run's rows are guarded too.
 # That note came after any earlier run's rows, so the list asking for the guard's row to stand for an earlier full run
 # (a resumed run) proves nothing about those: that row fails (tests/check_trace_guard_full_run.py)
-if [ -n "$ONLY" ]; then
+if [[ -n "$ONLY" ]]; then
   ONLY_LIST=$ONLY; ONLY=""          # this run's own guard row runs whatever the list names
   run "the rows of this run (LG_ROWS_ONLY) left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
   ONLY=$ONLY_LIST
@@ -807,11 +826,11 @@ if [ -n "$ONLY" ]; then
 else
   run "the checks left no trace in this installation's records" $PY tests/check_left_no_trace.py end "$LG_TRACE_STATE"
 fi
-[ "$maint" -gt 0 ] && echo && echo "$maint maintainer checks are not part of an installation's checks (LG_SUITE=all runs them)."
-[ "$elsewhere" -gt 0 ] && echo && echo "$elsewhere rows run on the test system instead (LG_ROWS_ELSEWHERE): the release checklist runs them there."
-[ "$at_end" = 1 ] && echo && echo "The docs screenshot check runs at the screenshot stage, on the final build (LG_SCREENSHOTS_AT_END=1)."
-[ -n "$ONLY" ] && echo && echo "Only the rows of LG_ROWS_ONLY ran here: $(printf '%s\n' "$ONLY" | wc -l) listed."
+[[ "$maint" -gt 0 ]] && echo && echo "$maint maintainer checks are not part of an installation's checks (LG_SUITE=all runs them)."
+[[ "$elsewhere" -gt 0 ]] && echo && echo "$elsewhere rows run on the test system instead (LG_ROWS_ELSEWHERE): the release checklist runs them there."
+[[ "$at_end" = 1 ]] && echo && echo "The docs screenshot check runs at the screenshot stage, on the final build (LG_SCREENSHOTS_AT_END=1)."
+[[ -n "$ONLY" ]] && echo && echo "Only the rows of LG_ROWS_ONLY ran here: $(printf '%s\n' "$ONLY" | wc -l) listed."
 echo; echo "$pass passed, $fail failed${skip:+, $skip skipped}${failed:+: ${failed[*]}}"
 # suitefix2 (the lead 2026-12-10): a skipped row (exit 77) is never inside "passed": each is named, apart
-if [ "$skip" -gt 0 ]; then echo "Skipped, not passed ($skip):"; printf '  %s\n' "${skipped[@]}"; fi
-[ "$fail" = 0 ]
+if [[ "$skip" -gt 0 ]]; then echo "Skipped, not passed ($skip):"; printf '  %s\n' "${skipped[@]}"; fi
+[[ "$fail" = 0 ]]

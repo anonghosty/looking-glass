@@ -209,7 +209,7 @@ try:
     # _env_py under another name, and a wrapper that records which keys are checked (check / check-secret)
     CHECK_LIB = (env_py.replace("_env_py() {", "_env_py_real() {", 1) + "\n"
                  + '_env_py() { [ "$1" = write ] || printf "%s\\n" "$K" >> "$T/checked"; _env_py_real "$@"; }\n'
-                 + "\n".join(x for x in (fn(INST, n) for n in ("env_set", "env_get", "v_env_secret")) if x) + "\n")
+                 + "\n".join(x for x in (fn(INST, n) for n in ("env_set", "env_get", "env_carry", "v_env_secret")) if x) + "\n")
 
     def precheck(keep_db="no", run_writes=True, **vals):
         t = tmpdir()
@@ -292,7 +292,7 @@ try:
 
     # ------------------------------------------------------------------------------------------------ r3-0c
     print("r3-0c re-install: 'Change the answer and check again' asks the account and password again (B03-1)")
-    m = re.search(r'\n(  if \[ "\$MDB_MANAGED" = 1 \] && \[ "\$MDB_ACTIVE" = 1 \]; then   # a re-install.*?\n  fi)\n', INST, re.S)
+    m = re.search(r'\n(  if \[\[ "\$MDB_MANAGED" = 1 \]\] && \[\[ "\$MDB_ACTIVE" = 1 \]\]; then   # a re-install.*?\n  fi)\n', INST, re.S)
     ok("install.sh's re-install login check is there", m is not None)
 
     # install.sh's own question functions (text interface), answered on stdin; only the check and after_failure are
@@ -571,7 +571,7 @@ try:
     rc, out, calls = tls_box(sync_rc=1)
     ok("…the sync fails: exit 3, said", rc == 3 and "NOT FINISHED" in out and "the sync failed" in out, (rc, out[-400:]))
     ok("…install.sh accepts that 3 only when it sets Caddy up right after (it then gives Caddy the certificate)",
-       "deploy/make_tls_cert.sh || [ $? = 3 ]" in INST and re.search(r'if \[ -n "\$PUBLIC_PORT" \]; then\n(?:\s*#[^\n]*\n)*\s*run "HTTPS certificate"', INST) is not None)
+       "deploy/make_tls_cert.sh || [ $? = 3 ]" in INST and re.search(r'if \[\[ -n "\$PUBLIC_PORT" \]\]; then\n(?:\s*#[^\n]*\n)*\s*run "HTTPS certificate"', INST) is not None)
 
     # ------------------------------------------------------------------------------------------------ r3-8
     print("r3-8  backup.sh: tar's exit 1 names the files")

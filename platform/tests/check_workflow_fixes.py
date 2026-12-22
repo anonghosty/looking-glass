@@ -95,7 +95,7 @@ def admin_chosen(PH, src, re):
     bare = re.sub(r";[ \t]+//[^\n]*$", ";", src, flags=re.M)
     js = r"""
 const csrf = "t"; const acts = []; const act = async (name, action, extra) => { acts.push([name, action, extra]); return true; };
-const drawRoleLegend = () => {}; const usersWrap = null; const confirm = () => true;
+const drawRoleLegend = () => {}; const usersWrap = null; window.LGConfirmList = { ask: async () => true };
 document.getElementById("usersTable").append(document.createElement("tbody"));
 const D = { roles: ["researcher", "analyst"], names: { researcher: "Researcher/TI", analyst: "Analyst" }, info: {}, users: [
   { name: "wait1", status: "pending", role: "researcher", profile: {}, registered: {}, last_login: {}, sessions: 0, mfa: false },

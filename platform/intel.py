@@ -33,11 +33,13 @@ from flask import jsonify, request
 
 from privacy import partial_mask_text
 import privacy
+import across_tally
 import beacon_decode
 import index_refresh
 import report_day
 import hostmask
 import small_codes
+from report_map import sibling
 
 # Researchers never see what identifies a constituent host (a host name, address, e-mail, date or ID). What the services
 # reports say about a constituent's own hosts is masked (hostmask.py) before it is counted, and a value is shown only
@@ -338,6 +340,17 @@ def combo_code(section, name, report, items):
     return _assign("LG-C-", combo_key(section, name, report, items))
 
 
+def twin_labels(labels):
+    """{an IPv6 report's name: its IPv4 twin's name} from {collection: report name}: one rule (report_map.sibling) for both
+    sides of Across reports, so a report and its IPv6 twin are one report there, as the services reports always were."""
+    out = {}
+    for c, lbl in labels.items():
+        s = sibling(c)
+        if s != c:
+            out[lbl] = labels.get(s) or re.sub(r" \(IPv6\)$", "", lbl)
+    return out
+
+
 def cross_code(section, name, parts):
     """The code of one cross-report pattern: per report, everything the devices carried there (LG-X-XXXXXXXX)."""
     return _assign("LG-X-", cross_key(section, name, parts))
@@ -485,8 +498,10 @@ class Intel:
                     if host:
                         dev_reps[("issues", issue)][host].add(rep)
         days = sorted({d.start.date().isoformat() for d in comms + svc})
-        # only the sets are kept: {(section, name): Counter({(report, report): devices})}
-        sets = {k: collections.Counter(tuple(sorted(r)) for r in hosts_.values()) for k, hosts_ in dev_reps.items()}
+        # only the sets are kept: {(section, name): Counter({(report, report): devices})}; an IPv6 report under its twin's
+        # name (twin_labels). The exact patterns below keep each report's own name: their codes are made from it
+        twins = twin_labels(labels)
+        sets = {k: collections.Counter(tuple(sorted({twins.get(x, x) for x in r})) for r in hosts_.values()) for k, hosts_ in dev_reps.items()}
         # the cross-report pattern of each device seen in two or more reports: per report, everything it carried there
         # and, for the 12 patterns shown, which devices carry each: they never leave the server; the window gets what they
         # carry in the services reports (CVEs, issues, infections) as names and counts (ctx "carried", the user 2026-11-19)
@@ -498,9 +513,10 @@ class Intel:
                     pat_h[tuple(sorted((rep, tuple(sorted(items))) for rep, items in per.items()))].append(h)
             c = collections.Counter({p: len(hs) for p, hs in pat_h.items()})
             xcombos[k] = c
-            xhosts[k] = {p: frozenset(pat_h[p]) for p, _n in c.most_common(12)}
+            xhosts[k] = {p: frozenset(pat_h[p]) for p, _n in across_tally.split(c, top=12)[0]}      # as _across lists them
         dev_items.clear()            # freed now (the device sets are large); the name stays for combo() above
-        data = {"by": by, "match": match, "days": days, "sets": sets, "xcombos": xcombos, "xhosts": xhosts}
+        data = {"by": by, "match": match, "days": days, "sets": sets, "xcombos": xcombos, "xhosts": xhosts, "twins": twins,
+                "stores": report_day.stores(report_day.dates(svc), report_day.dates(comms))}
         with self.lock:
             cache.update(key=key, at=time.time(), data=data)
         return data
@@ -548,7 +564,8 @@ class Intel:
             if len(slot["combos"]) < 2:
                 single = combos[0] if combos else None   # one combination only: its code, for the analyst
                 combos = []                           # the counts above already say it all
-            reports.append({"report": rep, "records": slot["records"], "indicators": kinds, "combinations": combos, "single": single,
+            devs = set().union(*slot["ch"].values()) - {""} if slot["ch"] else set()          # counted, never sent
+            reports.append({"report": rep, "records": slot["records"], "devices": len(devs), "indicators": kinds, "combinations": combos, "single": single,
                             "combinations_total": len(slot["combos"]), "totals": {"combinations": len(slot["combos"])},
                             "combo_of": "C2 domain, DNS lookup, TLS name, user agent and tags" if section == "infections" else "associated tags and CVEs"})
         # the name's leads out of every lead (not only the first 60 the Leads card lists)
@@ -568,7 +585,8 @@ class Intel:
         self._shown(section, key[1], None, [[(p["report"], p["items"]) for p in x["parts"]] for x in across["cross_combos"]])
         # the top 20 leads of the name, with how many there are ("20 of N" on the page)
         return {"name": name, "section": section, "days": data["days"], "reports": reports, "leads": leads[:20],
-                "leads_total": len(leads), "totals": {"leads": len(leads)}, "across": across}
+                "leads_total": len(leads), "totals": {"leads": len(leads)}, "across": across,
+                "stores": data.get("stores")}                 # the day each platform was counted on (report_day.stores)
 
     def _shown(self, section, name, report, combos):
         """Tell combos.py which codes a researcher was shown, so an analyst can resolve them later (even from history)."""
@@ -585,9 +603,9 @@ class Intel:
         more than one report (a domain looked up in Sinkhole DNS and contacted in Sinkhole HTTP counts as the same)."""
         sets = data["sets"].get(key) or collections.Counter()
         devices = sum(sets.values()) or 1
-        report_sets = [{"reports": list(rs), "devices": n, "share": round(n / devices, 4)} for rs, n in sets.most_common(12)]
+        report_sets = [{"reports": list(rs), "devices": n, "share": n / devices} for rs, n in across_tally.split(sets, top=12)[0]]
         seen = collections.defaultdict(lambda: {"kinds": set(), "value": "", "where": collections.Counter()})
-        full = small_codes.viewer_sees_hosts()
+        full, twins = small_codes.viewer_sees_hosts(), data.get("twins") or {}
         for rep, slot in data["by"].get(key, {}).items():
             for kind, c in slot["kinds"].items():
                 if kind == "Family named by the report":
@@ -599,17 +617,19 @@ class Intel:
                     if v in rare:
                         continue                  # services, and beacons for researchers: only values MIN_HOSTS hosts share
                     s = seen[_match_key(kind, v)]
-                    s["kinds"].add(kind); s["value"] = s["value"] or v; s["where"][rep] += n
+                    s["kinds"].add(kind); s["value"] = s["value"] or v; s["where"][twins.get(rep, rep)] += n
         shared = [{"value": s["value"], "kinds": sorted(s["kinds"]), "where": dict(s["where"].most_common()), "records": sum(s["where"].values())}
                   for s in seen.values() if len(s["where"]) > 1]
         shared.sort(key=lambda x: (-len(x["where"]), -x["records"]))
         xc = data.get("xcombos", {}).get(key) or collections.Counter()
         multi = sum(xc.values()) or 1
         xh = data.get("xhosts", {}).get(key) or {}
-        cross_combos = [{"parts": [{"report": rep, "items": list(items)} for rep, items in pattern], "devices": n, "share": round(n / multi, 4),
+        rows, xtotal, smaller = across_tally.split(xc, top=12)
+        cross_combos = [{"parts": [{"report": rep, "items": list(items)} for rep, items in pattern], "devices": n, "share": n / multi,
                          "_hosts": xh.get(pattern)}          # taken out before the answer leaves (view)
-                        for pattern, n in xc.most_common(12)]
-        return {"cross_combos": cross_combos, "cross_combos_total": len(xc),
+                        for pattern, n in rows]
+        return {"cross_combos": cross_combos, "cross_combos_total": xtotal, "cross_combos_smaller": smaller,
+                "tally": across_tally.of_sets(sets),               # this name's own reports; the window's panel counts every report
                 "devices": sum(sets.values()), "multi_devices": sum(n for rs, n in sets.items() if len(rs) > 1),
                 "report_sets": report_sets, "report_sets_total": len(sets), "shared": shared[:40], "shared_total": len(shared),
                 # each top list's full count beside it, in one place ("12 of N" on the page)
@@ -655,7 +675,7 @@ class Intel:
             if kind in BEACON_KINDS and not full and len(set().union(*(
                     slot["vh"].get((kind, value)) or () for nm in names for slot in data["by"].get(nm, {}).values()))) < MIN_HOSTS:
                 continue                              # a decoded beacon value fewer than MIN_HOSTS devices carry
-            if kind == "URL" and len(re.sub(r"^(GET|POST|HEAD|PUT|OPTIONS)\s+|\s+HTTP/[\d.]+$", "", value).strip("/ ")) < 4:
+            if kind == "URL" and len(re.sub(r"(?:^(GET|POST|HEAD|PUT|OPTIONS)\s+)|(?:(?<!\s)\s+HTTP/[\d.]+$)", "", value).strip("/ ")) < 4:
                 continue                              # "/" and other bare paths: every scanner asks for them
             reps = {r for rs in names.values() for r in rs}
             plats = {p for p, _ in names}

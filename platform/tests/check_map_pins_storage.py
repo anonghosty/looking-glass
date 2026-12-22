@@ -99,9 +99,11 @@ ok("loader.js's fetch wrapper is found", bool(seg))
 if seg:
     prog = STORAGE + r"""
 const listeners = {};
-globalThis.document = { body: null, addEventListener: (ev, f) => { (listeners[ev] ||= []).push(f); } };
+globalThis.document = { body: null, addEventListener: (ev, f, capture) => { (listeners[ev] ||= []).push(f); if (capture) early.push(ev); } };
+const early = [];
 globalThis.location = { href: "https://lg.example.org/map", pathname: "/map", search: "" };
 globalThis.window = globalThis;
+window.addEventListener = () => {};      // loader.js's last handler for a promise nothing caught
 window.fetch = async () => ({ status: 401, ok: false, headers: { get: () => "application/json" }, clone() { return this; } });
 const fill = () => { mem.clear(); mem.set("tm.pins:p-1", "[]"); mem.set("tm.pins", "[]"); mem.set("tm.pins:p-2", "[]"); mem.set("lg.mgmt", "{}"); };
 const form = (action) => ({ tagName: "FORM", getAttribute: (k) => (k === "action" ? action : null) });
@@ -112,6 +114,8 @@ const form = (action) => ({ tagName: "FORM", getAttribute: (k) => (k === "action
   out.logout = [...mem.keys()];
   fill(); for (const f of listeners.submit || []) f({ target: form("/settings") });
   out.other = [...mem.keys()];
+  fill(); for (const f of listeners.submit || []) f({ target: form("/logout"), defaultPrevented: true });
+  out.asked = [...mem.keys()].length; out.early = early.includes("submit");
   fill(); const r = await window.fetch("/api/stats");
   out.s401 = [...mem.keys()]; out.went = location.href; out.status = r.status;
   console.log(JSON.stringify(out));
@@ -121,6 +125,8 @@ const form = (action) => ({ tagName: "FORM", getAttribute: (k) => (k === "action
     if out:
         ok("2. logging out (a form to /logout) removes every tm.pins key and nothing else", out["logout"] == ["lg.mgmt"], out["logout"])
         ok("…another form leaves them", len(out["other"]) == 4, out["other"])
+        ok("…nor does a log out a page stopped to ask first (it sees the form after that page, not before)",
+           out["asked"] == 4 and out["early"] is False, out)
         ok("3. an API answer 401 removes every tm.pins key", out["s401"] == ["lg.mgmt"], out["s401"])
         ok("…and goes to the login page", out["went"].startswith("/login?next="), out["went"])
 

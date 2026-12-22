@@ -21,34 +21,34 @@
 # Usage: manage/backup.sh [--unencrypted] [--with-db] [--prune] [destination folder]   (default: BACKUP_DIR in .env, else ~/backups)
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
-if [ "$(id -u)" = 0 ]; then
+if [[ "$(id -u)" = 0 ]]; then
   echo "NOT BACKED UP: refused as root. Run it as $(stat -c %U "$project/data" 2>/dev/null || echo "the owner of data/"): sudo -u $(stat -c %U "$project/data" 2>/dev/null || echo USER) $0 $*" >&2
   exit 2
 fi
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
-if [ -f "$project/deploy/pycache.sh" ]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
-else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [ -n "${PYTHONPYCACHEPREFIX:-}" ] || export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -f "$project/deploy/pycache.sh" ]]; then . "$project/deploy/pycache.sh"   # LG_PYX, LG_PYX_OTHER: no compiled Python beside the code
+else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
 name="$(basename "$project")"
 . "$project/manage/backup_crypt.sh"
 plain=0; with_db=0; do_prune=0
 while :; do
   case "${1:-}" in --unencrypted) plain=1; shift ;; --with-db) with_db=1; shift ;; --prune) do_prune=1; shift ;; *) break ;; esac
 done
-# a setting of .env (the last line; quotes and spaces taken off), never a secret
-bk_env() { grep -E "^$1=" "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r' || true; }
+# a setting of .env (the last line; quotes and spaces taken off at its ends, not inside: a folder's name may hold one), never a secret
+bk_env() { grep -E "^$1=" "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//" || true; }
 dest="${1:-$(bk_env BACKUP_DIR)}"
 # "~" is matched as typed (a literal tilde from the command line or .env), then replaced by $HOME: no expansion wanted
 # shellcheck disable=SC2088
 case "$dest" in "~") dest="$HOME" ;; "~/"*) dest="$HOME/${dest#"~/"}" ;; "") dest="$HOME/backups" ;; esac
-case "$dest" in /*) ;; *) [ -n "${1:-}" ] || { echo "NOT BACKED UP: BACKUP_DIR in .env must be a full path, not $dest" >&2; exit 2; } ;; esac
+case "$dest" in /*) ;; *) [[ -n "${1:-}" ]] || { echo "NOT BACKED UP: BACKUP_DIR in .env must be a full path, not $dest" >&2; exit 2; } ;; esac
 # the folder's place, links resolved (deploy/service_unit.py backup_dir_refusal: the same rule for the unit file)
 bk_dest_refusal() {  # FOLDER -> why it is refused, or nothing
   local d p h
   d="$(realpath -m -- "$1")"; p="$(realpath -m -- "$project")"
-  h="${HOME:-}"; [ -n "$h" ] || h="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)"
+  h="${HOME:-}"; [[ -n "$h" ]] || h="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)"
   h="$(realpath -m -- "${h:-/nonexistent-home}")"
   if [ "$d" = / ]; then echo "the root folder"
-  elif [ "$d" = "$h" ]; then echo "the home folder itself"
+  elif [[ "$d" = "$h" ]]; then echo "the home folder itself"
   else case "$d/" in
     "$p"/backups/*) ;;                                         # also when the platform is in a dot-folder
     "$h"/.*) echo "a dot-folder of the home ($h)" ;;
@@ -57,7 +57,7 @@ bk_dest_refusal() {  # FOLDER -> why it is refused, or nothing
   esac; fi
 }
 why="$(bk_dest_refusal "$dest")"
-[ -z "$why" ] || { echo "NOT BACKED UP: $dest is refused as the backup folder: $why. Choose another (BACKUP_DIR in .env)." >&2; exit 2; }
+[[ -z "$why" ]] || { echo "NOT BACKED UP: $dest is refused as the backup folder: $why. Choose another (BACKUP_DIR in .env)." >&2; exit 2; }
 # what the Task monitor shows of the backups (its web service cannot look at the backup folder: it sees nothing of the
 # home): data/update/backup_status.json (the database's: db_backup_status.json), written at the end of every backup,
 # also one that did not finish: when, whether it went well, the last good one, the archive and its size, where, and
@@ -110,7 +110,7 @@ os.replace(tmp, os.path.join(d, name))
 # after a backup that went well, with --prune only (the daily unit): the older archives of that kind (backup_files.py),
 # each one named
 prune() {  # platform|db
-  [ "$do_prune" = 1 ] || return 0
+  [[ "$do_prune" = 1 ]] || return 0
   python3 -I -X "$LG_PYX" "$project/backup_files.py" prune "$dest" "$name" "$1" "$(bk_env BACKUP_KEEP)" "$(bk_env BACKUP_KEEP_DAYS)" \
     || echo "note: older backups not pruned (see above)" >&2
 }
@@ -126,15 +126,15 @@ db_backup() (
   # stopped (the unit's time limit, systemctl stop, Ctrl-C): a failed status the bell names, then the EXIT clean-up
   trap 'write_status FAIL "" "backup stopped: timeout (a signal: the time limit or a stop)" "$st"; exit 130' INT TERM HUP
   fail() { echo "DATABASE NOT BACKED UP: $1" >&2; write_status FAIL "" "$1" "$st"; exit 1; }
-  if [ "$plain" = 1 ]; then write_status FAIL "" "the report database is never dumped unencrypted (--unencrypted)" "$st"; exit 1; fi
-  if [ -z "$key" ]; then write_status FAIL "" "no public key to encrypt the database dump to" "$st"; exit 1; fi
+  if [[ "$plain" = 1 ]]; then write_status FAIL "" "the report database is never dumped unencrypted (--unencrypted)" "$st"; exit 1; fi
+  if [[ -z "$key" ]]; then write_status FAIL "" "no public key to encrypt the database dump to" "$st"; exit 1; fi
   command -v mongodump >/dev/null || fail "mongodump is not installed (sudo apt install mongodb-database-tools)"
   cfgdir="$(mktemp -d)" && chmod 700 "$cfgdir" || fail "no private temporary folder for its settings (mktemp)"
   rc=0; db="$(python3 -I -X "$LG_PYX" "$project/backup_db.py" config "$project" "$cfgdir/mongodump.yaml")" || rc=$?
-  if [ "$rc" = 4 ]; then
+  if [[ "$rc" = 4 ]]; then
     echo "note: the report database is not backed up: its backup account is not set up (deploy/create_backup_db_user.py)" >&2
     write_status NOTSET "" "its backup account is not set up (deploy/create_backup_db_user.py)" "$st"; exit 0
-  elif [ "$rc" != 0 ]; then
+  elif [[ "$rc" != 0 ]]; then
     fail "the database settings in .env were refused (above)"
   fi
   out="$dest/$name-db-$stamp.archive.gz$(bc_ext "$kind")"
@@ -142,7 +142,7 @@ db_backup() (
   mongodump --config="$cfgdir/mongodump.yaml" --db="$db" --archive --gzip --quiet | bc_encrypt "$key" > "$out.part"
   s=("${PIPESTATUS[@]}")
   rm -rf -- "$cfgdir"; cfgdir=""
-  if [ "${s[0]}" != 0 ] || [ "${s[1]}" != 0 ]; then
+  if [[ "${s[0]}" != 0 ]] || [[ "${s[1]}" != 0 ]]; then
     fail "mongodump exit ${s[0]}, encryption exit ${s[1]}; the partial file is removed"
   fi
   chmod 600 "$out.part" && mv -f -- "$out.part" "$out" || fail "the finished dump could not be put in place ($out)"
@@ -156,7 +156,7 @@ db_backup() (
   prune db
 )
 key="$(bc_pubkey "$project" || true)"
-if [ "$plain" = 0 ] && [ -z "$key" ]; then
+if [[ "$plain" = 0 ]] && [[ -z "$key" ]]; then
   cat >&2 <<EOF
 NOT BACKED UP: no public key to encrypt the backup to.
 A backup holds .env (the database passwords and API keys), the accounts, the sessions, the audit log and the TLS key,
@@ -174,7 +174,7 @@ Check it is your key, then move it: mv "$old" "$project/backup_public_key"
 EOF
   fi
   write_status FAIL "" "no public key to encrypt the backup to"
-  [ "$with_db" = 0 ] || db_backup || true
+  [[ "$with_db" = 0 ]] || db_backup || true
   exit 3
 fi
 mkdir -p "$dest"
@@ -185,7 +185,7 @@ stamp="$(date -u +%Y%m%d-%H%M%S)UTC"
 # written over (2026-11-17: a check making two backups at once caught it)
 n=1; base="$stamp"
 while ls "$dest/$name-$stamp".tar.gz* >/dev/null 2>&1; do n=$((n + 1)); stamp="$base-$n"; done
-py="$project/.venv/bin/python"; [ -x "$py" ] || py=python3
+py="$project/.venv/bin/python"; [[ -x "$py" ]] || py=python3
 umask 077
 # an archive is written as <name>.part and renamed when whole: one cut short by a stop (systemctl stop, the unit's time
 # limit, Ctrl-C) is removed, never left under an archive's name (db_backup does the same in its own subshell)
@@ -208,7 +208,7 @@ make_tar() {
       --exclude="$name/data/audit_signing/signing_key" --exclude="$name/data/audit_signing/.lock" \
       --exclude="$name/backups" -czf "$out" "$name" 2> "$errf" || rc=$?
   cat "$errf" >&2
-  if [ "$rc" = 1 ]; then
+  if [[ "$rc" = 1 ]]; then
     # GNU tar: "tar: FILE: file changed as we read it", "...: File shrank by N bytes; padding with zeros",
     # "...: File removed before we read it" (review 2026-11-28: name them, never only "a file")
     changed="$(sed -n -e 's/^tar: \(.*\): file changed as we read it$/\1/p' -e 's/^tar: \(.*\): File shrank by .*$/\1/p' \
@@ -220,16 +220,16 @@ make_tar() {
   rm -f "$errf"
   return "$rc"
 }
-if [ "$plain" = 1 ]; then
+if [[ "$plain" = 1 ]]; then
   out="$dest/$name-$stamp.tar.gz"
   echo "WARNING: an UNENCRYPTED backup (--unencrypted): anyone who gets this file can read .env and the accounts." >&2
   part="$out.part"
-  make_tar "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive could not be made (see above)" >&2; write_status FAIL "" "the archive could not be made"; [ "$with_db" = 0 ] || db_backup || true; exit 3; }
+  make_tar "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive could not be made (see above)" >&2; write_status FAIL "" "the archive could not be made"; [[ "$with_db" = 0 ]] || db_backup || true; exit 3; }
 else
   kind="$(bc_kind "$key")"
   out="$dest/$name-$stamp.tar.gz$(bc_ext "$kind")"
   part="$out.part"
-  make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [ "$with_db" = 0 ] || db_backup || true; exit 3; }
+  make_tar - | bc_encrypt "$key" > "$part" || { rm -f "$part"; echo "NOT BACKED UP: the archive or its encryption failed (see above)" >&2; write_status FAIL "" "the archive or its encryption failed"; [[ "$with_db" = 0 ]] || db_backup || true; exit 3; }
   echo "encrypted ($kind) to the public key in $key"
 fi
 chmod 600 "$part"; mv -f -- "$part" "$out"; part=""          # under its name only when whole
@@ -243,7 +243,7 @@ else
 fi
 ls -l "$out" "$out.sha256" ${sig:+"$sig"}
 write_status OK "$out" "" backup_status.json "$signed"
-if [ "$plain" = 1 ]; then
+if [[ "$plain" = 1 ]]; then
   echo "--- contents ---"
   tar -tzvf "$out"
 else
@@ -251,4 +251,4 @@ else
 fi
 prune platform
 # the database's result is its own (exit 4 when its dump failed); the platform backup above stands either way
-if [ "$with_db" = 1 ]; then db_backup || exit 4; fi
+if [[ "$with_db" = 1 ]]; then db_backup || exit 4; fi

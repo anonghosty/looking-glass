@@ -96,7 +96,7 @@
       </div>
       <div class="intro-pane" id="introGlossary" hidden>
         <div class="gl-top">
-          <input type="search" class="search gl-search" id="glSearch" placeholder="Search the glossary, for example median, sinkhole, demo" autocomplete="off">
+          <input type="search" class="search gl-search" id="glSearch" aria-label="Search the glossary" placeholder="Search the glossary, for example median, sinkhole, demo" autocomplete="off">
           <span class="muted" id="glCount"></span>
         </div>
         <div class="gl-groups" id="glGroups"></div>
@@ -112,7 +112,7 @@
       {% else %}<p class="ov-sub">What your role ({{ lg_role_name }}) opens. The bell at the top tells you what changed in the findings you take part in.</p>{% endif %}
       {% set portal_skip = [] %}{% include "_portal_cards.html" %}
     </section>
-    <p class="ov-foot"><a href="https://looking-glass-gh.readthedocs.io/" target="_blank" rel="noopener noreferrer">Documentation ↗</a></p>
+    <p class="ov-foot"><a href="https://docs.p-l-g.org/" target="_blank" rel="noopener noreferrer">Documentation ↗</a></p>
   </main>
   <div class="tip" id="tip" role="tooltip" hidden></div>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>

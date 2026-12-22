@@ -279,6 +279,25 @@ ok("8 the passkey opens the session: 302 /welcome with the session cookie",
    (r8.status_code, r8.headers.get("Location")))
 ok("8 audit: login after password_ok", [e for e, _ in AUDIT][-1:] == ["login"] or "login" in [e for e, _ in AUDIT],
    [e for e, _ in AUDIT])
+P_OK, L_IN = (next((k for e, k in AUDIT if e == want), {}) for want in ("password_ok", "login"))
+FLOW = P_OK.get("flow") or "missing"
+ok("8 the entries: the step the server opened, one flow id on the start and the finish", P_OK.get("step") == "passkey"
+   and len(FLOW) == 16 and L_IN.get("flow") == FLOW, (P_OK, L_IN))
+ok("8 ... the flow id is in no answer and no cookie", not any(FLOW in t for t in [*BODIES, r8.get_data(as_text=True), *cookies(r8), step,
+                                                                                   json.dumps(o)]))
+n_ok = [e for e, _ in AUDIT].count("password_ok")
+r9 = c.post("/login", data={"step": "passkey", "next": "/", "credential": "{}"}, headers=FORM)
+o9 = A.app.test_client().post("/login/passkey-options", headers=FORM)
+ok("8 the finished step used again, and the options without a step: 401, no new password_ok", r9.status_code == 401
+   and o9.status_code == 401 and [e for e, _ in AUDIT].count("password_ok") == n_ok, (r9.status_code, o9.status_code))
+AUDIT.clear()
+cf = A.app.test_client()
+cf.set_cookie("flow", "forgedforgedforg")
+cf.post("/login?flow=forgedforgedforg&step=none", data={"username": PK, "password": PW, "flow": "forgedforgedforg"},
+        headers=dict(FORM, **{"X-Flow": "forgedforgedforg"}))
+k = next((k for e, k in AUDIT if e == "password_ok"), {})
+ok("8 the form without the page's script: the passkey step is recorded all the same; a flow id sent in is ignored",
+   k.get("step") == "passkey" and k.get("detail") == "" and len(k.get("flow", "")) == 16 and "forged" not in json.dumps(AUDIT), AUDIT)
 c8 = A.app.test_client()
 r = c8.post("/login", data={"step": "passkey", "credential": "{}"}, headers=FORM)
 ok("8 the passkey step without the step cookie: 401, no session", r.status_code == 401 and not has_cookie(r, "lg_session"),
@@ -295,6 +314,7 @@ ok("2 200 JSON, the code card, the step cookie", r.status_code == 200 and j.get(
    and 'data-v="mfa"' in (j.get("card") or "") and has_cookie(r, "lg_step"), (r.status_code, j.get("view")))
 ok("2 no session", not has_cookie(r, "lg_session") and len(sessions.s) == n_sess)
 ok("2 audit (R1): password_ok once", [e for e, _ in AUDIT] == ["password_ok"], [e for e, _ in AUDIT])
+ok("2 ... with the code step on it, not a passkey", AUDIT[0][1].get("step") == "code", AUDIT)
 BODIES.append(r.get_data(as_text=True))
 JSON_MF = j.get("card") or ""
 
@@ -314,6 +334,8 @@ for who, mfa, label in ((EN, True, "the set-up account"), (NF, False, "no second
     ok(f"3 {label}: audit (R1) exactly one line, password_ok", [e for e, _ in AUDIT] == ["password_ok"], [e for e, _ in AUDIT])
     BODIES.append(r.get_data(as_text=True))
     r = c3.post("/login", data={"username": who, "password": PW, "next": "/"}, headers=FORM)
+    ok(f"3 {label}: the entries say the form comes again, then what opened", [k.get("step") for e, k in AUDIT if e == "password_ok"]
+       == ["again", "setup" if mfa else "none"], AUDIT)
     if mfa:
         ok(f"3 {label}: then the form's usual answer, the set-up page with its step", r.status_code == 200
            and has_cookie(r, "lg_step") and not has_cookie(r, "lg_session"), r.status_code)
@@ -641,7 +663,7 @@ ok("12 view transition: the arriving card does not turn or rise as well (pagerev
 bg_js = next((s for s in SC["/login"] if "fib(14000)" in s), "")  # "" on files without it (the negative)
 ok("12 view transition: the globe's land is there from the first frame (no fade-in again) when the page came by one",
    "const arrived = () => { landAlpha = 1; };" in bg_js
-   and "for (const p of [v.ready, v.finished, v.updateCallbackDone]) if (p && p.catch) p.catch(() => {});" in bg_js
+   and "for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {});" in bg_js
    and 'if (!document.body.classList.contains("lg-welcome")) arrived();' in open(os.path.join(PLATFORM, "static", "js", "auth-bg.js"), encoding="utf-8").read())
 ok("12 the one feature test (canStore), in one place", JS.count("const canStore =") == 1
    and "window.PasswordCredential && navigator.credentials && navigator.credentials.store" in st)
@@ -698,7 +720,7 @@ ok("13 no other page carries the library (the set-up page's alone); no policy be
    A.app.test_client().post("/register", data=dict(REG, username=NEW + "f", email="swapf@walk.test"), headers=FORM).headers.get("Content-Security-Policy", "qrcode"))
 ok("13 the dropped transition on the way to /welcome is not an error: caught where the page is handed it (pagereveal, auth-bg.js) "
    "and where it is offered (pageswap, auth-turn.js)",
-   "p.catch(() => {})" in bg_js and "p.catch(() => {})" in turn_js
+   "p?.catch(() => {})" in bg_js and "p?.catch(() => {})" in turn_js
    and "if (to && !/^\\/(?:login|register|forgot)$/.test(to)) v.skipTransition();" in turn_js)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

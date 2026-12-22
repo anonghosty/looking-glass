@@ -52,7 +52,7 @@ vfn = m.group(0) if m else ""
 q = re.search(r"(?ms)^  BACKUP_AGE_KEY=\"\"\n  if (.*?)\n    ask_input BACKUP_AGE_KEY .*? v_agekey\n    BACKUP_AGE_KEY=\"\$REPLY\"\n  fi\n", inst)
 ok("the question BACKUP_AGE_KEY is asked with v_agekey and kept in BACKUP_AGE_KEY", bool(q))
 cond = q.group(1) if q else ""
-ok("…only with a terminal, or when the answers file names it", '[ "$INTERACTIVE" = 1 ] || [ -n "${ANS[BACKUP_AGE_KEY]+x}" ]' in cond, cond)
+ok("…only with a terminal, or when the answers file names it", '[[ "$INTERACTIVE" = 1 ]] || [[ -n "${ANS[BACKUP_AGE_KEY]+x}" ]]' in cond, cond)
 ok("…only when no backup_public_key (file or link) and no BACKUP_PUBLIC_KEY in .env",
    all(s in cond for s in ('! -e "$PF_DIR/backup_public_key"', '! -L "$PF_DIR/backup_public_key"', "^BACKUP_PUBLIC_KEY=.+")), cond)
 ok("the question names the public line only, made on the administrator's own computer",
@@ -71,7 +71,7 @@ for val, want, label in [
     ok(f"{label}: {'taken' if want == 0 else 'refused'}", r.returncode == want, (r.returncode, r.stdout))
 
 print("3. the backup step, run")
-b = re.search(r"(?ms)^    if \[ ! -s \"\$PF_DIR/backup_public_key\" \].*?\n    fi\n", inst)
+b = re.search(r"(?ms)^    if \[\[ ! -s \"\$PF_DIR/backup_public_key\" \]\].*?\n    fi\n", inst)
 ok("install.sh's backup step is found", bool(b))
 step = b.group(0) if b else "false\n"
 ok("…writes with set -C (never over a file or link) and umask 022", "set -C; umask 022" in step)
@@ -104,7 +104,7 @@ ok("a valid line: written as one line, mode 644, no warning", body == GOOD + "\n
 # so the key is that user's (the service's user), as manage/backup.sh and Settings -> Update read it
 ok("install.sh refuses to run as root (so the key is written by the service's user)",
    'Run ./install.sh as the ordinary user who will run Looking Glass (not root, not with sudo).' in inst
-   and re.search(r'(?m)^\[ "\$\(id -u\)" != 0 \] \|\| \{ echo "Run \./install\.sh as the ordinary user', inst) is not None)
+   and re.search(r'(?m)^\[\[ "\$\(id -u\)" != 0 \]\] \|\| \{ echo "Run \./install\.sh as the ordinary user', inst) is not None)
 wl = [ln for ln in step.splitlines() if 'backup_public_key")' in ln and "printf" in ln]
 ok("…and the write is not under sudo", len(wl) == 1 and "sudo" not in wl[0], wl)
 with tempfile.TemporaryDirectory() as d:

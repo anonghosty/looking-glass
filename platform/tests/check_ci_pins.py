@@ -64,6 +64,43 @@ ok("the database checks treat a skip as a failure", "if ! python tests/$t.py" in
 ok("libraries are checked for known vulnerabilities, with a pinned pip-audit, on the exact versions installed (the locks)",
    re.search(r"pip-audit==\d+\.\d+\.\d+", s) is not None
    and "pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock" in s)
+AUDIT = r"^\s*pip-audit --require-hashes --disable-pip -r platform/requirements\.lock -r database/requirements\.lock -r docs/requirements\.lock"
+osv = re.search(AUDIT + r" -s osv( |$)", s, re.M) is not None
+ok("…asked of both lists: PyPI's (no -s) and OSV's (-s osv), which also lists known-malicious packages (2026-12-21)",
+   osv and re.search(AUDIT + r"(?!.* (-s|--vulnerability-service)\b)", s, re.M) is not None)
+
+# .github/security-insights.yml (2026-12-21): the faults its first version had, which the schema 2.2.0 refuses. The full
+# check is the schema's own: cue vet -c -d '#SecurityInsights' schema.cue security-insights.yml (before each change)
+TOOL_TYPES = {"fuzzing", "container", "secret", "SCA", "SAST", "other"}
+
+
+def insights_problems(text):
+    bad, part = [], ""
+    for n, line in enumerate(text.splitlines(), 1):
+        part = (re.match(r"^  ([\w-]+):", line) or [part, part])[1]
+        m = re.match(r"^\s*(?:- )?([\w-]+):\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        k, v = m.groups()
+        if v in ("''", '""', "[]", "{}", "null", "~") and k not in ("predicate-uri", "results"):   # both required, may be empty
+            bad.append(f"{n}: {k} is empty")
+        if k == "type" and v not in TOOL_TYPES:
+            bad.append(f"{n}: type {v}")
+        if (k == "date" or k.startswith("last-")) and not re.fullmatch(r"'20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])'", v):
+            bad.append(f"{n}: {k} {v} is not 'YYYY-MM-DD'")
+        if k == "security-policy" and part == "vulnerability-reporting":
+            bad.append(f"{n}: security-policy is not a field of vulnerability-reporting (policy is)")
+    return bad
+
+
+PLANTED = ["comment: ''", "type: Linter (static analysis)", "date: '10/12/2026'", "  vulnerability-reporting:\n    security-policy: https://example.org/"]
+ok("the insights reader names each planted fault, and none in a good text", all(len(insights_problems(p)) == 1 for p in PLANTED)
+   and not insights_problems("- type: SAST\n  results: {}\n  predicate-uri: ''\n  date: '2026-12-21'\n"
+                                  "  documentation:\n    security-policy: https://example.org/\n"))
+ins_path = os.path.join(wf_dir, "..", "security-insights.yml")
+ins = open(ins_path, encoding="utf-8").read() if os.path.isfile(ins_path) else ""
+ok("security-insights.yml is there, with no such fault", ins and not insights_problems(ins), "; ".join(insights_problems(ins)))
+ok("…and its claim that pip-audit asks OSV is true of the workflow", "OSV" not in ins or osv)
 ok("the workflow token stays read-only", re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", s, re.M) is not None)
 
 # every name in each test loop (any `for t in`, or a loop whose body runs tests/$v.py; see loops()) of a workflow, lines

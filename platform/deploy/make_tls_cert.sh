@@ -18,11 +18,11 @@ me="$(id -un)"
 owner="$(stat -c '%U' .)"
 
 # never as root: data/ is the service's to write, and root following a link planted there would reach any file
-if [ "$(id -u)" = "0" ]; then
+if [[ "$(id -u)" = "0" ]]; then
   echo "Refused as root (nothing changed): run it as $owner, the service's user:  sudo -u $owner ./deploy/make_tls_cert.sh" >&2
   exit 2
 fi
-if [ -e data/tls ] && [ ! -w data/tls ]; then
+if [[ -e data/tls ]] && [[ ! -w data/tls ]]; then
   echo "data/tls belongs to $(stat -c '%U' data/tls), so $me cannot write it. Fix it once with:"
   echo "    sudo chown -R $owner:$owner $(pwd)/data/tls"
   exit 1
@@ -32,8 +32,8 @@ command -v openssl >/dev/null || { echo "openssl is missing: sudo apt install op
 # names and addresses the certificate covers: localhost, this machine, its addresses, and any given here
 san="DNS:localhost,IP:127.0.0.1"
 add() { case ",$san," in *",$1,"*) ;; *) san="$san,$1" ;; esac; }
-hn="$(hostname)"; [ -n "$hn" ] && add "DNS:$hn"
-fq="$(hostname -f 2>/dev/null || true)"; [ -n "$fq" ] && [ "$fq" != "$hn" ] && add "DNS:$fq"
+hn="$(hostname)"; [[ -n "$hn" ]] && add "DNS:$hn"
+fq="$(hostname -f 2>/dev/null || true)"; [[ -n "$fq" ]] && [[ "$fq" != "$hn" ]] && add "DNS:$fq"
 for ip in $(hostname -I 2>/dev/null); do
   case "$ip" in 172.17.*|172.18.*) continue ;; esac            # docker bridges: not reachable by screens
   if [[ "$ip" == *:* ]]; then add "IP:$ip"; else add "IP:$ip"; fi
@@ -53,13 +53,13 @@ rm -f data/tls/new-key.pem data/tls/new-cert.pem
 if ! openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
   -keyout data/tls/new-key.pem -out data/tls/new-cert.pem \
   -subj "/CN=$cn" -addext "subjectAltName=$san" -addext "extendedKeyUsage=serverAuth" 2>/dev/null \
-  || [ ! -s data/tls/new-cert.pem ] || [ ! -s data/tls/new-key.pem ]; then
+  || [[ ! -s data/tls/new-cert.pem ]] || [[ ! -s data/tls/new-key.pem ]]; then
   rm -f data/tls/new-key.pem data/tls/new-cert.pem
   echo "The certificate could not be made (openssl failed): nothing was changed, the one in use stays."
   exit 1
 fi
 chmod 600 data/tls/new-key.pem; chmod 644 data/tls/new-cert.pem
-if [ -f data/tls/cert.pem ]; then
+if [[ -f data/tls/cert.pem ]]; then
   keep="data/tls/previous-$(date -u +%Y%m%d-%H%M%S)"; mkdir -p "$keep"; mv data/tls/cert.pem data/tls/key.pem "$keep"/ 2>/dev/null || true
   echo "Previous certificate kept in $keep"
 fi
@@ -72,7 +72,7 @@ port="$(grep -E '^LG_PORT=' .env 2>/dev/null | cut -d= -f2- || true)"; port="${p
 # the service by the name deploy/install.sh wrote into .env (LG_SERVICE), as deploy/reload.sh finds it; else the usual
 # names (2026-11-26: a service named otherwise was never reloaded, so it went on serving the old certificate)
 svc="$(grep -E '^LG_SERVICE=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r" || true)"
-if systemctl is-active --quiet "${svc:-looking-glass}" 2>/dev/null || { [ -z "$svc" ] && systemctl is-active --quiet threatmap 2>/dev/null; }; then
+if systemctl is-active --quiet "${svc:-looking-glass}" 2>/dev/null || { [[ -z "$svc" ]] && systemctl is-active --quiet threatmap 2>/dev/null; }; then
   echo "Reloading the service on HTTPS..."
   bash deploy/reload.sh
 fi
@@ -82,12 +82,12 @@ if head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass'
   # an error (502). Given to Caddy now (audit 2026-11-27: it waited for someone to run sync by hand)
   port="$(sed -n 's#^https://:\([0-9]*\) {#\1#p' /etc/caddy/Caddyfile)"
   synced=0; why=""
-  if [ ! -f deploy/caddy_front.sh ]; then why="deploy/caddy_front.sh is not in this folder"
-  elif sudo -n true 2>/dev/null || [ -t 0 ]; then
+  if [[ ! -f deploy/caddy_front.sh ]]; then why="deploy/caddy_front.sh is not in this folder"
+  elif sudo -n true 2>/dev/null || [[ -t 0 ]]; then
     echo "Caddy is in front: giving it the new certificate (sudo deploy/caddy_front.sh sync; sudo may ask for your password)"
     if sudo bash deploy/caddy_front.sh sync --project "$(pwd)"; then synced=1; else why="the sync failed (see above)"; fi
   else why="sudo needs a password and there is no terminal to ask in"; fi
-  if [ "$synced" = 1 ]; then
+  if [[ "$synced" = 1 ]]; then
     echo "Caddy has the new certificate and answers with it."
   else
     echo "Caddy is in front: give it the new certificate now:  sudo deploy/caddy_front.sh sync"
@@ -98,7 +98,7 @@ echo "Open https://localhost:$port here, or https://<one of the addresses above>
 echo "Trust this certificate on every screen that opens Looking Glass (docs/INSTALLATION.md, A8), after checking that"
 echo "its SHA-256 fingerprint matches the one above. Never click past a certificate warning."
 # made, but Caddy in front does not have it: not a success, visitors get an error (502) until the sync (review 2026-11-28)
-if [ "${synced:-1}" = 0 ]; then
+if [[ "${synced:-1}" = 0 ]]; then
   echo "NOT FINISHED: the certificate is made and Looking Glass uses it, but Caddy was not given it ($why)." >&2
   echo "  Run:  sudo deploy/caddy_front.sh sync" >&2
   exit 3

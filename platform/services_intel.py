@@ -31,11 +31,12 @@ import re
 import threading
 import time
 
+import across_tally
 import index_refresh
 import pdf_refs
 import report_day
 import small_codes
-from intel import combo_code, cross_code
+from intel import combo_code, cross_code, twin_labels
 from report_map import sibling
 from svc_patterns import MIN_HOSTS
 
@@ -59,22 +60,6 @@ def _repeat(per_host):
     return sum(1 for c in per_host.values() if c > 1)
 
 
-KIND_ORDER = ["Sinkhole reports", "Vulnerability reports", "Services reports"]
-
-
-def grouped(counts, title_of, kind_of, sinks=None):
-    """Reports with their hosts, grouped by kind for people: [{kind, reports: [{title, hosts}]}], the sinkhole reports
-    first, then vulnerability, services, and the other categories. counts: services report -> hosts; sinks: sinkhole
-    report -> hosts."""
-    by = collections.defaultdict(list)
-    for r, n in sorted((sinks or {}).items(), key=lambda kv: -kv[1]):
-        by["Sinkhole reports"].append({"title": r, "hosts": n})
-    for r, n in sorted(counts.items(), key=lambda kv: -kv[1]):
-        by[kind_of(r)].append({"title": title_of(r), "hosts": n})
-    out = [{"kind": k, "reports": by[k]} for k in KIND_ORDER if by.get(k)]
-    return out + [{"kind": k, "reports": v} for k, v in sorted(by.items()) if k not in KIND_ORDER]
-
-
 CVE_NAME = re.compile(r"(?i)^cve-\d{4}-\d{4,7}$")
 
 
@@ -87,8 +72,10 @@ def item_shown(data, r, i):
     if i in data["showable"].get(r, ()):
         return True
     import svc_patterns as SP
-    meta = {(f["label"] if f["kind"] != "tags" else "Tag"): (f["kind"], f["field"]) for f in data["fields"].get(r) or ()}
-    k, f = meta.get(i[0], (None, None))
+    of = data.setdefault("field_of", {})              # once per report of an index, not once per item
+    if r not in of:
+        of[r] = {(f["label"] if f["kind"] != "tags" else "Tag"): (f["kind"], f["field"]) for f in data["fields"].get(r) or ()}
+    k, f = of[r].get(i[0], (None, None))
     return SP.across_shows(k, f, i[1], i in (data.get("wide") or {}).get(r, ()))
 
 
@@ -114,6 +101,11 @@ def ranked(counts):
     return sorted(counts.items(), key=lambda kv: (-kv[1], repr(kv[0])))
 
 
+def all_reports(data, h):
+    """Every report a host is in, over both platforms: its services reports and the sinkhole reports it calls."""
+    return set(data["host_reports"].get(h, ())) | set(data["sink_rep"].get(h, ()))
+
+
 def host_pattern(data, h, lifted=False):
     """A host's exact cross-report pattern: per services report, the pattern items that may be shown; per sinkhole
     report it calls, the infections ("Infection: name").
@@ -129,6 +121,35 @@ def host_pattern(data, h, lifted=False):
     parts = [(r, tuple(sorted(_label(i) for i in per.get(r, ()) if ok(r, i)))) for r in data["host_reports"].get(h, ())]
     parts += [(r, tuple(sorted(f"Infection: {n}" for n in names))) for r, names in (data["sink_rep"].get(h) or {}).items()]
     return tuple(sorted(parts))
+
+
+def more_values(data, h):
+    """How many values host_pattern(lifted) names for a host beside its shared ones: a number, never the values."""
+    n = 0
+    for r, items in (data["host_items"].get(h) or {}).items():
+        show = data["showable"].get(r, ())
+        n += sum(1 for i in items if i not in show and item_shown(data, r, i))
+    return n
+
+
+def group_notes(data, groups):
+    """An analysis window lists a device by every value it may name; its code, the findings and the files go by the values
+    MIN_HOSTS hosts share, so one code can cover more devices than the group beside it. {group: a sentence that says so},
+    for the groups concerned. groups: {host_pattern(lifted): [host, ...]}, every group of the window."""
+    by = collections.defaultdict(list)
+    for pat, hs in groups.items():
+        by[host_pattern(data, hs[0])].append((pat, len(hs), more_values(data, hs[0])))
+    out = {}
+    for shared, rows in by.items():
+        more = [k for _, n, k in rows for _ in range(n)]
+        for pat, n, k in rows:
+            if pat == shared and any(more):
+                out[pat] = f"The code, the findings and the files count {len(more):,} of these devices here: {across_tally.exactly(more)}."
+            elif k:
+                value = "the value" if k == 1 else "the values"
+                out[pat] = (f"Findings and files count {'it' if n == 1 else 'them'} in a group of {across_tally.devs(len(more))}, without {value} few devices carry."
+                            if len(more) > n else f"Findings and files list this group without {value} few devices carry.")
+    return out
 
 
 class _Recount(dict):
@@ -271,12 +292,14 @@ class ServicesIntel:
         infected = collections.defaultdict(set)                                   # host -> infection names
         sink_rep = collections.defaultdict(lambda: collections.defaultdict(set))  # host -> sinkhole report -> names
         labels = self.ctx["labels"]() if self.ctx.get("labels") else {}
+        twins = twin_labels(labels)                        # an IPv6 sinkhole report under its twin's name, as the services are
         for d in comms:
             for e in d.events:
                 if e.get("src_ip") and e.get("infection"):
                     infected[e["src_ip"]].add(e["infection"])
                     up(e["src_ip"], e["infection"], e.get("severity"))
-                    sink_rep[e["src_ip"]][labels.get(e.get("source"), e.get("source") or "Sinkhole")].add(e["infection"])
+                    rep = labels.get(e.get("source"), e.get("source") or "Sinkhole")
+                    sink_rep[e["src_ip"]][twins.get(rep, rep)].add(e["infection"])
         # an item may be shown when MIN_HOSTS hosts share it, and (free text) when they sit in MIN_NETWORKS networks
         template_labels = {b: {f["label"] for f in fs if f["kind"] == "template"} for b, fs in fields.items()}
         showable = {b: {it for it, h in v.items() if len(h) >= MIN_HOSTS and
@@ -287,7 +310,7 @@ class ServicesIntel:
         data = {"fields": fields, "vals": vals, "showable": showable, "wide": wide, "combos": combos, "combo_hosts": combo_hosts, "hosts": hosts,
                 "host_reports": host_reports, "host_items": host_items, "host_issues": host_issues, "host_cves": host_cves, "infected": infected, "sink_rep": sink_rep, "records": records,
                 "host_levels": host_levels, "host_ports": host_ports,
-                "days": sorted({d.start.date().isoformat() for d in svc})}
+                "days": report_day.dates(svc), "comms_days": report_day.dates(comms), "twins": twins}
         with self.lock:
             slot.update(key=key, at=time.time(), data=data)
         return data
@@ -324,6 +347,21 @@ class ServicesIntel:
             return {"names": [{"name": n, "hosts": k} for n, k in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:top]], "total": len(c)}
         return {"cves": part(cv), "issues": part(iss), "infections": part(inf)}
 
+    def tally_of(self, data, hosts, reports_of=None, title_of=None, kind_of=None, single=False):
+        """across_tally.tally() of these hosts: their exact sets of reports over both platforms (reports_of: another
+        choice of each host's reports), from ACROSS_MIN_DEVICES devices as every Across reports view."""
+        import svc_patterns as SP
+        title_of, kind_of = title_of or self.title_of, kind_of or self.kind_of
+        services = data["hosts"]                          # a report of the services side; any other is a sinkhole report
+        return across_tally.tally(hosts, reports_of or (lambda h: all_reports(data, h)),
+                                  lambda r: title_of(r) if r in services else r,
+                                  lambda r: kind_of(r) if r in services else "Sinkhole reports", SP.ACROSS_MIN_DEVICES, single=single)
+
+    @staticmethod
+    def name_reports(data, h, name):
+        """The reports of a host for one infection: its services reports, and the sinkhole reports that named it."""
+        return set(data["host_reports"].get(h, ())) | {r for r, ns in (data["sink_rep"].get(h) or {}).items() if name in ns}
+
     def sinkholes_of(self, base, data=None, full=None):
         """full: whether the viewer sees hosts (small_codes); None works it out. An infection fewer than MIN_HOSTS hosts
         carry gets no lasting code for a viewer who does not (external review, 2026-11-12)."""
@@ -342,16 +380,19 @@ class ServicesIntel:
         return {"hosts": len(inf_hosts), "share": len(inf_hosts) / max(1, len(hs)),
                 "reports": [{"report": r, "hosts": c} for r, c in collections.Counter(
                     r for h in inf_hosts for r in (data["sink_rep"].get(h) or {})).most_common()],
+                # the sinkhole reports as groups, each device in one (across_tally.py); the names below overlap
+                "sets": self.tally_of(data, inf_hosts, lambda h: data["sink_rep"].get(h) or (), single=True),
+                "names_total": len(names),
                 "names": [{"name": n, "hosts": c, "code": small_codes.code_for(self.sink_code(base, n), c, full),
                            "reports": [{"report": r, "hosts": k} for r, k in where[n].most_common()],
                            # every report that led to it: the sinkhole reports, and the services / vulnerability reports
-                           # these hosts are in, grouped by kind
-                           "seen_in": grouped(collections.Counter(r for h in inf_hosts if n in data["infected"][h] for r in data["host_reports"].get(h, ())),
-                                              self.title_of, self.kind_of, dict(where[n]))}
-                          for n, c in names.most_common(12)]}
+                           # these hosts are in, as groups that add up to its number
+                           "sets": self.tally_of(data, [h for h in inf_hosts if n in data["infected"][h]],
+                                                 lambda h, n=n: self.name_reports(data, h, n), single=True)}
+                          for n, c in ranked(names)[:12]]}
 
-    def gathered(self, report):
-        data = self.index()
+    def gathered(self, report, data=None):
+        data = data or self.index()
         base = sibling(report)
         hs = data["hosts"].get(base, set())
         fields = data["fields"].get(base) or self.ctx["patterns"].fields_for(base)
@@ -400,7 +441,8 @@ class ServicesIntel:
         # a lasting code through small_codes.code_for (none under MIN_HOSTS for a viewer it holds codes back from)
         import svc_patterns as SP
         least = SP.ACROSS_MIN_DEVICES
-        report_sets = [{"reports": list(s), "hosts": n} for s, n in sets.most_common() if len(s) > 1 and n >= least][:10]
+        set_rows, sets_total, _ = across_tally.split({s: n for s, n in sets.items() if len(s) > 1}, least, 10)
+        report_sets = [{"reports": list(s), "hosts": n} for s, n in set_rows]
         xp, xph = collections.Counter(), collections.defaultdict(list)
         for h in hs:
             pat = host_pattern(data, h, lifted=True)
@@ -408,15 +450,13 @@ class ServicesIntel:
                 xp[pat] += 1
                 xph[pat].append(h)
         cross = []
-        for pattern, n in ranked(xp):
-            if n < least:
-                break
+        rows, cross_total, smaller = across_tally.split(xp, least, 8)     # the 8 largest, and what is not listed
+        notes = group_notes(data, xph)
+        for pattern, n in rows:
             parts = [{"report": r, "items": list(items)} for r, items in pattern]
             cross.append({"parts": parts, "hosts": n,
                           "code": small_codes.code_for(cross_code(SECTION, base, [(p["report"], p["items"]) for p in parts]), n),
-                          "carries": self.carried(xph[pattern], data)})
-            if len(cross) >= 8:
-                break
+                          "note": notes.get(pattern, ""), "carries": self.carried(xph[pattern], data)})
         sinkholes = self.sinkholes_of(base, data)
         hook = self.ctx.get("on_codes")
         if hook:
@@ -428,14 +468,16 @@ class ServicesIntel:
                 pass
         return {"report": base, "hosts": len(hs), "records": data["records"].get(base, 0), "days": data["days"],
                 "fields": fields, "patterns": patterns, "combinations": combos, "combinations_small": small,
-                "across": {"hosts_in_other_reports": multi, "report_sets": report_sets, "cross_patterns": cross},
-                "sinkholes": sinkholes, "min_hosts": MIN_HOSTS}
+                "across": {"hosts_in_other_reports": multi, "report_sets": report_sets, "report_sets_total": sets_total,
+                           "cross_patterns": cross, "cross_total": cross_total, "cross_smaller": smaller},
+                "sinkholes": sinkholes, "min_hosts": MIN_HOSTS, "stores": report_day.stores(data["days"], data.get("comms_days"))}
 
     def intel_view(self, report, title_of=None, asks=(), kind_of=None):
         """gathered() in the shape of /api/intel (intel.py): one report (the IPv6 twin folded in), its pattern fields as
         the indicator kinds, its exact combinations, the services reports the same hosts are in, and the sinkholes."""
         title_of = title_of or (lambda n: n)
-        g = self.gathered(report)
+        data = self.index()                                # one count for the whole window: its headline and its panel agree
+        g = self.gathered(report, data)
         base, recs = g["report"], max(1, g["records"])
         kinds = []
         for p in g["patterns"]:
@@ -458,15 +500,15 @@ class ServicesIntel:
                          "single": None}],
             "across": {"devices": g["hosts"], "multi_devices": a["hosts_in_other_reports"],
                        "cross_combos": [{"parts": x["parts"], "devices": x["hosts"], "share": x["hosts"] / multi, "code": x["code"],
-                                         "carries": x.get("carries")}
+                                         "note": x.get("note", ""), "carries": x.get("carries")}
                                         for x in a["cross_patterns"]],
-                       "cross_combos_total": len(a["cross_patterns"]),
+                       "cross_combos_total": a.get("cross_total", len(a["cross_patterns"])), "cross_combos_smaller": a.get("cross_smaller"),
                        "report_sets": [{"reports": s["reports"], "devices": s["hosts"], "share": s["hosts"] / max(1, g["hosts"])}
                                        for s in a["report_sets"]],
-                       "report_sets_total": len(a["report_sets"]), "shared": [], "shared_total": 0},
-            "sinkholes": g["sinkholes"],
+                       "report_sets_total": a.get("report_sets_total", len(a["report_sets"])), "shared": [], "shared_total": 0},
+            "sinkholes": g["sinkholes"], "stores": g.get("stores"),
             # the same hosts in every other category (the window leaves out this report and the sinkholes it shows above)
-            "cross": self.for_hosts(self.index()["hosts"].get(base, set()), title_of, kind_of=kind_of, hold_small=True)}
+            "cross": self.for_hosts(data["hosts"].get(base, set()), title_of, kind_of=kind_of, hold_small=True, data=data)}
 
     def new_code(self, report, items):
         """A researcher builds a combination for a note from the pattern items Intel gathered shows (MIN_HOSTS hosts or
@@ -489,7 +531,7 @@ class ServicesIntel:
         return {"report": base, "items": sorted(items), "records": n, "devices": len(ch), "repeat_devices": _repeat(ch),
                 "days": data["days"]}, None
 
-    def for_hosts(self, hosts, title_of=None, top=8, kind_of=None, with_hosts=False, hold_small=False, scope=None):
+    def for_hosts(self, hosts, title_of=None, top=8, kind_of=None, with_hosts=False, hold_small=False, scope=None, data=None):
         """An analyst's selection (acodes.py) across every category, for a set of host addresses that never leaves this
         module: the services reports the hosts are in, with their exact pattern combinations and codes; the CVEs and
         issues on them; the infections they call sinkholes as, with the sinkhole code per services report. Counts and
@@ -497,7 +539,7 @@ class ServicesIntel:
         title_of = title_of or self.title_of
         kind_of = kind_of or self.kind_of
         hosts = {h for h in hosts if h}
-        data = self.index(scope)          # the report day; "memory" for the analysts' search (its own range)
+        data = data or self.index(scope)  # the report day; "memory" for the analysts' search (its own range)
         # hold_small (Intel gathered): a researcher browsing gets no lasting code for a pattern fewer than MIN_HOSTS hosts
         # carry (small_codes.py). An analyst's code page keeps every code: there the analyst handed the selection over.
         full = not hold_small or small_codes.viewer_sees_hosts()
@@ -535,7 +577,7 @@ class ServicesIntel:
             for n in data["infected"].get(h, ()):
                 names[n].add(h)
         infections = []
-        for n, hs in sorted(names.items(), key=lambda kv: -len(kv[1])):
+        for n, hs in sorted(names.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             reps = [{"report": s["report"], "title": s["title"], "hosts": len(hs & data["hosts"][s["report"]])}
                     for s in services if hs & data["hosts"][s["report"]]]
             # ONE code for the name: its devices in every services report they are in (the user, 2026-11-19: "only the
@@ -544,7 +586,9 @@ class ServicesIntel:
             code = small_codes.code_for(self.sink_code(all_reps[0], n, all_reps), len(hs), full) if all_reps else None
             # every services report of the name (the other-categories CSV writes one row per report), the most hosts first
             infections.append({"name": n, "hosts": len(hs), "code": code, "all_reports": all_reps,
-                               "reports": sorted(reps, key=lambda r: (-r["hosts"], r["title"])), "reports_total": len(reps)})
+                               "reports": sorted(reps, key=lambda r: (-r["hosts"], r["title"])), "reports_total": len(reps),
+                               # the same reports as groups that add up to its number (across_tally.py)
+                               "sets": self.tally_of(data, hs, lambda h, n=n: self.name_reports(data, h, n), title_of, kind_of, single=True)})
             if with_hosts:                                 # only for the analysts (combo_review.py): ticked into a report
                 infections[-1]["ips"] = sorted(hs)
         # across reports: the exact pattern of each host over every report it is in (services reports with their pattern
@@ -556,12 +600,17 @@ class ServicesIntel:
                 by_pat[p].append(h)
         xp = collections.Counter({p: len(hs) for p, hs in by_pat.items()})
         cross = []
-        for pat, n in xp.most_common(top * 2):
-            name = pat[0][0]
+        rows, xtotal, smaller = across_tally.split(xp, top=top * 2)
+        for pat, n in rows:
+            name, more = pat[0][0], {h: more_values(data, h) for h in by_pat[pat]}
             x = {"parts": [{"report": r, "title": title_of(r), "items": list(i)} for r, i in pat], "hosts": n,
+                 # the values few devices carry are not in this list: how many devices have one is said (the window shows
+                 # them as groups of their own)
+                 "split": across_tally.split_of(more.values()),
                  "code": small_codes.code_for(cross_code(SECTION, name, [(r, list(i)) for r, i in pat]), n, full), "name": name}
             if with_hosts:                                 # only for the analysts (combo_review.py): the addresses
                 x["ips"] = sorted(by_pat[pat])
+                x["more"] = {h: k for h, k in more.items() if k}
             cross.append(x)
         hook = self.ctx.get("on_codes")
         if hook and cross:
@@ -606,8 +655,21 @@ class ServicesIntel:
         order = ["Sinkhole reports", "Vulnerability reports", "Services reports"]
         sources = [{"kind": k, "reports": by_kind[k]} for k in order if by_kind.get(k)]
         sources += [{"kind": k, "reports": v} for k, v in sorted(by_kind.items()) if k not in order]
-        return {"days": data["days"], "sources": sources, "services": services[:20], "services_total": len(services),
-                "cross": cross, "cross_total": len(xp), "multi_hosts": sum(xp.values()),
+        # counted over several days ("memory"), the index does not say on which day a host was in a report: two reports
+        # then means "on any of these days", and every view says so (any_of), never as if it were one day
+        several = len(set(data["days"])) > 1 or len(set(data.get("comms_days") or ())) > 1
+        return {"days": data["days"], "stores": report_day.stores(data["days"], data.get("comms_days")), "sources": sources,
+                "any_of": sorted({*data["days"], *(data.get("comms_days") or ())}) if several else [],
+                # "Where these hosts were seen": each host in one group, its exact set of reports ("sources": each
+                # report's own total, shown folded as "88 of N")
+                "tally": self.tally_of(data, hosts, None, title_of, kind_of),
+                "services": services[:20], "services_total": len(services),
+                "cross": cross, "cross_total": xtotal, "cross_smaller": smaller, "multi_hosts": sum(xp.values()),
+                # only for the analysts' search: each device's reports, so one network's part can be counted by the same
+                # rule. combo_review.before_package takes it out before anything is sent or kept
+                **({"_seen_in": {"of": {h: sorted({title_of(r) if r in data["hosts"] else r for r in all_reports(data, h)}) for h in hosts},
+                                 "kind": {title_of(r) if r in data["hosts"] else r: kind_of(r) if r in data["hosts"] else "Sinkhole reports"
+                                          for h in hosts for r in all_reports(data, h)}}} if with_hosts else {}),
                 "issues": [{"name": i, "hosts": len(h),
                             # ONE code for the name: the devices carrying it in the reports it was found in (none below
                             # MIN_HOSTS for a viewer who does not see hosts: small_codes.py; the user, 2026-11-19)
@@ -615,12 +677,11 @@ class ServicesIntel:
                                      if issue_reps[i] else None),
                             "reports": [{"report": r, "title": title_of(r), "hosts": len(rh)}
                                         for r, rh in sorted(issue_reps[i].items(), key=lambda kv: -len(kv[1]))],
-                            # every report that led to it, grouped by kind (its hosts' sinkhole reports too)
-                            "seen_in": grouped({r: len(rh) for r, rh in issue_reps[i].items()}, title_of, kind_of,
-                                               dict(collections.Counter(r for x in h for r in (data["sink_rep"].get(x) or {})))),
+                            # every report that led to it (its hosts' sinkhole reports too), as groups that add up to its number
+                            "sets": self.tally_of(data, h, lambda x, i=i: set(hi[x][i]) | set(data["sink_rep"].get(x) or ()), title_of, kind_of, single=True),
                             # only for the analysts (combo_review.py): the hosts, for an issue ticked into a report
                             **({"ips": sorted(h)} if with_hosts else {})}
-                           for i, h in sorted(issues.items(), key=lambda kv: -len(kv[1]))][:40],
+                           for i, h in sorted(issues.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:40]],
                 # every infection name (a short list by nature: a family per name), with its count beside it
                 "issues_total": len(issues), "infections": infections, "infections_total": len(infections),
                 "infections_hosts": len({h for hs in names.values() for h in hs}),
@@ -667,8 +728,11 @@ class ServicesIntel:
         return c.most_common(n)
 
     def patterns_of(self, events, m):
-        """(records with a host, {host: its exact cross-report pattern}) for a list of events, computed once and shared by
-        every cross-report code matched against the same list (the Executive portal filters by several at a time)."""
+        """(records with a host, {host: its exact cross-report pattern, in both forms}) for a list of events, computed once
+        and shared by every cross-report code matched against the same list (the Executive portal filters by several at a
+        time). Both forms: the items MIN_HOSTS hosts share (codes of the codes page and of earlier releases), and the
+        items as an Across reports view names them (answer_items), as its codes hold them: a code made from a rare
+        product found nothing (2026-12-21)."""
         # the list and the counts themselves are kept with the result and compared by identity: an id() alone can be
         # given again to a new list once the old one is freed, and the old result was then served for it (audit
         # 2026-11-27, 8-9); holding them keeps them alive while they are the key
@@ -695,15 +759,18 @@ class ServicesIntel:
         with self.lock:
             done = set(pat)
         new = {}
+        both = getattr(m, "both", None) or (lambda e: (m.items(e),) * 2)
         for h, rs in hit["reps"].items():
             if rs != want_reps or h in done:
                 continue                                   # another set of reports: never this pattern
-            per = collections.defaultdict(set)
+            per = [collections.defaultdict(set), collections.defaultdict(set)]
             for e in hit["evs"][h]:
-                per[m.report(e)].update(m.items(e))
-            for r, names in (m.sink_rep.get(h) or {}).items():
-                per[r] = {f"Infection: {n}" for n in names}
-            new[h] = tuple(sorted((r, tuple(sorted(i))) for r, i in per.items()))
+                for p, its in zip(per, both(e)):
+                    p[m.report(e)].update(its)
+            for p in per:
+                for r, names in (m.sink_rep.get(h) or {}).items():
+                    p[r] = {f"Infection: {n}" for n in names}
+            new[h] = {tuple(sorted((r, tuple(sorted(i))) for r, i in p.items())) for p in per}
         # written and read under the lock: another request walking the same dictionary while this one added to it
         # could fail (external review, 2026-11-12)
         with self.lock:
@@ -728,10 +795,14 @@ class Matcher:
     call a sinkhole as that infection in the network communications reports of the days in memory."""
 
     def __init__(self, sv, entry, scope="memory"):
-        self.sv, self.e = sv, entry
+        self.sv = sv
         self.section, self.name = SECTION, entry["name"]
         self.me, self.lname = "", ""
         data = self.data = sv.index(scope)
+        # a code made before the IPv6 sinkhole reports went under their twin's name still finds its devices, and the devices
+        # with the same content in the IPv4 report: the two are one report now
+        twins = data.get("twins") or {}
+        self.e = entry = dict(entry, parts=[(twins.get(r, r), i) for r, i in entry["parts"]]) if entry.get("parts") else entry
         self.show = data["showable"]
         self.fields = {}
         parts = entry.get("parts") or []
@@ -759,12 +830,19 @@ class Matcher:
         """A stored code's items as answered to a viewer who does not see hosts (answer_items, this matcher's index)."""
         return answer_items(self.data, report, items)
 
-    def items(self, e):
+    def items(self, e, across=False):
+        """The record's items MIN_HOSTS hosts share. across: (those, the items as an Across reports view names them), from
+        one reading of the record (answer_items: the one rule)."""
         base = self.report(e)
         if base not in self.fields:
             self.fields[base] = self.sv.ctx["patterns"].fields_for(base)
+        its = set(self.sv.ctx["patterns"].items(base, e, self.fields[base]))
         show = self.show.get(base, ())
-        return tuple(sorted(_label(i) for i in set(self.sv.ctx["patterns"].items(base, e, self.fields[base])) if i in show))
+        shared = tuple(sorted(_label(i) for i in its if i in show))
+        return (shared, answer_items(self.data, base, [_label(i) for i in its])[0]) if across else shared
+
+    def both(self, e):
+        return self.items(e, True)
 
     def collections(self, labels):
         """The database collections of the code's reports (and their IPv6 twins), for a history search."""
@@ -784,5 +862,5 @@ class Matcher:
             return [e for e in events if self.host(e) and self.report(e) in self.reports and self.items(e) == want]
         want = tuple(sorted((r, tuple(sorted(i))) for r, i in self.e["parts"]))
         mine, pat = self.sv.patterns_of(events, self)
-        hit = {h for h, p in pat.items() if p == want}
+        hit = {h for h, forms in pat.items() if want in forms}
         return [e for e in mine if self.host(e) in hit]

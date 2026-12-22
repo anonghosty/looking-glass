@@ -31,7 +31,7 @@
   const sub = el("p", "kbn-sub", "New findings on this name, for everyone who reads about it: they appear on the cards and in the PDF reports as " +
     "“Notes shared by Researcher/TI: your name”, with the date. Saved straight away, apart from the definition.");
   titles.append(eyebrow, title, sub);
-  const close = el("button", "icon-btn kbn-close"); close.type = "button"; close.setAttribute("aria-label", "Close"); close.textContent = "✕";
+  const close = el("button", "icon-btn kbn-close"); close.type = "button"; close.setAttribute("aria-label", "Close"); close.append(window.LGLoader.closeIcon());
   head.append(titles, close);
   const bodyEl = el("div", "kbn-body");
   // the list of notes
@@ -95,7 +95,7 @@
       if (n.mine || admin) {                 // the server says whose it is (notes.py): no sign-in name on the page
         const del = el("button", "kbn-del", "Remove"); del.type = "button";
         del.addEventListener("click", async () => {
-          if (!confirm("Remove this note? It disappears from the cards and future reports.")) return;
+          if (!await window.LGConfirmList.ask({ title: "Remove this note?", text: "It disappears from the cards and future reports.", yes: "Remove the note", danger: true })) return;
           del.disabled = true;                 // one request at a time; a dropped connection said (review 2026-11-13)
           try {
             const r = await post("/api/notes/delete", { id: n.id });
@@ -116,9 +116,20 @@
     const mine = ++loadSeq;
     try {
       const r = await fetch(`/api/notes?section=${cur.section}&name=${encodeURIComponent(cur.name)}`, { cache: "no-store" });
-      const notes = r.ok ? (await r.json()).notes : [];
-      if (mine === loadSeq) render(notes);
-    } catch { if (mine === loadSeq) render([]); }
+      const d = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
+      if (!r.ok) throw new Error(d.error || `Looking Glass answered ${r.status}`);
+      if (mine === loadSeq) render(d.notes);
+    } catch (e) {                                  // never "No notes yet." for notes that could not be read
+      if (mine !== loadSeq) return;
+      const li = el("li", "kbn-empty"), said = el("span", "kbn-msg bad", `Could not load the notes: ${window.LGLoader.errorText(e)}`);
+      said.setAttribute("role", "status");
+      const again = el("button", "lg-btn sm", "Retry"); again.type = "button";
+      again.addEventListener("click", async () => {
+        again.disabled = true; await load();
+        window.LGLoader.focusOn(list.querySelector(".kbn-empty button") || listHead.firstElementChild, again);
+      });
+      li.append(said, " ", again); list.replaceChildren(li); listHead.querySelector(".kbn-count").textContent = "";
+    }
   }
 
   // ---------------- combinations: picked, moved here from Intel gathered or pasted

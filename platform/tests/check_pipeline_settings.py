@@ -256,7 +256,7 @@ try:
 
     print("The confirmation screen cannot be redrawn by a forged request; more weakening changes wait")
     import contextlib, io as _io
-    ESC = "\x1b[2A\x1b[2K\x9b2K‮evil"
+    ESC = "\x1b[2A\x1b[2K\x9b2K\u202eevil"
     forged_esc = WS.make_request(PLAT, "settings", {"values": {"MAIL_AUTH": "off"}}, "admin" + ESC)
     p_ = rd / f"{forged_esc}.json"                      # its "at" with control codes too, as a forger would write it
     j_ = json.loads(p_.read_text()); j_["at"] = "2026-11-12" + ESC; p_.write_text(json.dumps(j_))
@@ -266,7 +266,7 @@ try:
         WS.cli([]); WS.cli([forged_esc, "--yes"]); rc_bad = WS.cli([bad_val, "--yes"])
     out_ = shown.getvalue()
     ok("control codes in by, at and values never reach the terminal (escape, C1 \\x9b, right-to-left override)",
-       not any(ch in out_ for ch in ("\x1b", "\x9b", "‮")) and "admin?[2A" in out_, repr(out_[:300]))
+       not any(ch in out_ for ch in ("\x1b", "\x9b", "\u202e")) and "admin?[2A" in out_, repr(out_[:300]))
     ok("a malformed request (control codes in a value) is listed as MALFORMED and cannot be confirmed",
        "MALFORMED" in out_ and rc_bad == 1 and WS.confirmation(PIPE, bad_val) is None)
     msgs = []
@@ -277,7 +277,7 @@ try:
     WS.make_request(PLAT, "settings", {"values": {"WORKERS": "5"}}, "someone" + ESC)
     apply_now()
     lg.removeHandler(hh)
-    ok("…nor the pipeline's log", msgs and not any(ch in m for m in msgs for ch in ("\x1b", "\x9b", "‮")), repr(msgs[:3])[:300])
+    ok("…nor the pipeline's log", msgs and not any(ch in m for m in msgs for ch in ("\x1b", "\x9b", "\u202e")), repr(msgs[:3])[:300])
     res = {r_["id"]: r_ for r_ in WS.results(PLAT, limit=50)}
     ok("…the confirmed one (shown cleaned) is applied as it was written", res.get(forged_esc, {}).get("status") == "applied"
        and "MAIL_AUTH=off" in (PIPE / ".env").read_text())
@@ -340,6 +340,18 @@ try:
     ok("MAIL_AUTH unset (Record only) → log is no change", not WS.weakens({"kind": "settings", "values": {"MAIL_AUTH": "log"}}, {}))
     ok("ZIP_KEEP_FREE_MB=0 means the default 1024: lowering it to 512 counts as loosening",
        WS.weakens({"kind": "settings", "values": {"ZIP_KEEP_FREE_MB": "512"}}, {"ZIP_KEEP_FREE_MB": "0"}))
+    WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "true  # x", "MAIL_AUTH": "enforce  # x"}); lg_web_copy.write(PIPE)
+    shown = {f["key"]: f["value"] for f in c.get("/api/pipeline/settings", headers=H).json["fields"]}
+    ok("a value with a comment behind it is shown as the pipeline takes it, so the next save switches nothing off",
+       (shown["IMAP_VERIFY_TLS"], shown["MAIL_AUTH"]) == ("true", "enforce"), str(shown)[:300])
+    for written, mode in (("log  # x", "log"), ("off  # x", "enforce"), ("block", "enforce")):
+        WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "yes", "MAIL_AUTH": written, "WORKERS": "6"}); lg_web_copy.write(PIPE)
+        shown = {f["key"]: f["value"] for f in c.get("/api/pipeline/settings", headers=H).json["fields"]}
+        c.post("/api/pipeline/unlock", json={"password": PW}, headers=H)
+        r = c.post("/api/pipeline/settings", json={"values": {"IMAP_VERIFY_TLS": shown["IMAP_VERIFY_TLS"], "MAIL_AUTH": shown["MAIL_AUTH"],
+                                                               "WORKERS": "5"}}, headers=H)
+        ok(f"MAIL_AUTH={written!r} is shown as {mode}; saving another setting asks for that one only, nothing to confirm",
+           shown["MAIL_AUTH"] == mode and r.status_code == 200 and r.json.get("changed") == ["WORKERS"] and not r.json.get("confirm"), str(r.json))
     ok("IMAP_VERIFY_TLS=yes (on) → false counts as turning the check off",
        WS.weakens({"kind": "settings", "values": {"IMAP_VERIFY_TLS": "false"}}, {"IMAP_VERIFY_TLS": "yes"}))
     for p_ in rd.glob("*.json"):                       # not confirmed: drop it, and put the certificate check back on

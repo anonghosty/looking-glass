@@ -15,16 +15,16 @@ it can follow it day after day without ever seeing an address.
   external review's option 2 kept for them). They still see the pattern and how many devices carry it.
 Anything that fails while deciding: no code (it fails closed).
 """
+import switches
 from svc_patterns import MIN_HOSTS
 
 HELD = f"Fewer than {MIN_HOSTS} devices carry this pattern: no lasting code for this role. An analyst or researcher can drill into it."
 
 
 def _demo():
-    import os
     from flask import request
     # PUBLIC_DEMO forces demo masking for every request (app.py): no one sees hosts then (external review, 2026-11-12)
-    return os.environ.get("PUBLIC_DEMO") == "1" or request.args.get("demo") == "1"
+    return switches.on("PUBLIC_DEMO") or request.args.get("demo") == "1"
 
 
 def viewer_sees_hosts():

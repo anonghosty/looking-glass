@@ -41,5 +41,18 @@ def select(days, scope=None, replay_now=None):
     return hit[:1] or days
 
 
+def dates(days):
+    """The dates (YYYY-MM-DD) of the day copies counted, oldest first."""
+    return sorted({d.start.date().isoformat() for d in days})
+
+
+def stores(services, communications):
+    """The day(s) each side of Across reports was counted on, and whether they differ (each platform keeps its own days, so
+    one can be a day behind). None for a side that is not known: then nothing is said to differ."""
+    known = services is not None and communications is not None
+    return {"services": list(services or []), "communications": list(communications or []),
+            "differ": bool(known and list(services) != list(communications))}
+
+
 def scope_key(scope):
     return scope if scope not in (None, "report") else "report"

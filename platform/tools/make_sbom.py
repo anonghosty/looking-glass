@@ -37,7 +37,7 @@ COMPONENTS = ("platform", "pipeline", "docs-site")
 COMPONENT_TEXT = {
     "platform": "the Looking Glass web platform (platform/)",
     "pipeline": "the database pipeline that loads the reports (database/)",
-    "docs-site": "the documentation website, built by Read the Docs (docs/, mkdocs.yml); not installed on a server",
+    "docs-site": "the documentation website, built with MkDocs (docs/, mkdocs.yml); not installed on a server",
 }
 # files the platform ships that no lock holds (2026-12-08, anti-fingerprinting: the typefaces are no longer fetched from
 # Google Fonts). file: under the platform folder; sha256: of that file exactly as shipped (static/fonts/LICENSES.txt

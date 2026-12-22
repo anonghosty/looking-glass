@@ -99,7 +99,7 @@ What Looking Glass does, by the release that brought it, newest first (UTC dates
   it at `/intel/LG-A-…`, never seeing an address, and reply with codes.
 - **A report per network provider** (**Report for** on Combinations): PDF + CSV for one operator.
 - **Show in Executive**: the Executive portal filtered to a finding's combination, counts only.
-- **Definitions tables** sort by any column; **Across reports** flags names in more than one report.
+- **Definitions tables** sort by any column; **Across its own reports** flags names in more than one.
 - **Network names stay editable** after review; an empty review queue offers *Show every network*.
 
 ## 2026-11-09: researchers' intel, notes and a page of their own

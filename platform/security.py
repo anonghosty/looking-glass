@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from flask import abort, g, request
 
 import reqjson
+import switches
 
 # The API routes that take a file or a form on purpose (multipart uploads), and the browser's own session-binding calls
 # (dbsc.py: the proof comes in a header). Every other change to /api/ with a body is JSON (security.install).
@@ -69,9 +70,9 @@ def hsts_value():
     except ValueError:
         age = 31536000
     v = f"max-age={age}"
-    if age and os.environ.get("HSTS_INCLUDE_SUBDOMAINS") == "1":
+    if age and switches.on("HSTS_INCLUDE_SUBDOMAINS"):
         v += "; includeSubDomains"
-    if age and os.environ.get("HSTS_PRELOAD") == "1":
+    if age and switches.on("HSTS_PRELOAD"):
         v += "; preload"
     return v
 
@@ -172,6 +173,8 @@ def access_mode():
 
 
 def install(app, logger=None):
+    for x in switches.problems(switches.PLATFORM) if logger else ():
+        logger.warning("Settings in .env: %s", x)
     mode = access_mode()
     viewers = _networks(os.environ.get("VIEWER_NETWORKS"))
     any_host = (os.environ.get("ALLOWED_HOSTS") or "").strip() == "*"
@@ -185,7 +188,7 @@ def install(app, logger=None):
     import head_as_get
     head_as_get.install(app)
     import proxy_guard
-    proxy_guard.install(app, os.environ.get("TRUST_PROXY") == "1")
+    proxy_guard.install(app, switches.on("TRUST_PROXY"))
 
     # this machine's own addresses change with the network (a laptop moving networks, DHCP): an unknown host name is checked
     # against them again, at most once a minute (2026-11-13: after a network change the new address was refused until a
@@ -276,7 +279,7 @@ def install(app, logger=None):
                 plain = _re.sub(r'[^\w.\- ]+', "_", plain).strip() or "download"
                 h["Content-Disposition"] = f'{disp}; filename="{plain}"; filename*=UTF-8\'\'{_quote(name, safe="")}'
         # CSP_REPORT_ONLY=1 (diagnostics): the browser reports what the policy would block instead of blocking it
-        csp_header = "Content-Security-Policy-Report-Only" if os.environ.get("CSP_REPORT_ONLY") == "1" else "Content-Security-Policy"
+        csp_header = "Content-Security-Policy-Report-Only" if switches.on("CSP_REPORT_ONLY") else "Content-Security-Policy"
         csp = CSP.format(nonce=getattr(g, "csp_nonce", ""))
         # one exception to "never framed": the Executive portal embedded in this site's own review page (combo_review.py),
         # framed by the same origin only; and the review page may frame this site, nothing else

@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """worker_settings.weakens() judges a Settings → Workers change by what each value MEANS to the pipeline. Its eff_*
 functions copy the rules of the modules that use the values (the platform loads worker_settings.py on its own, so it
-cannot import them). This check keeps the copies honest: for many spellings, each eff_* must agree with mail_auth.mode,
-mail_sources._truthy, report_api.source, zip_limits.Limits.from_env, mail_auth.keep_days and the MAIL_AUTH_DOMAIN
+cannot import them; switches.py, which both load, is the exception). This check keeps the copies honest: for many spellings, each eff_* must agree with mail_auth.mode,
+mail_sources.ImapSource, report_api.source, zip_limits.Limits.from_env, mail_auth.keep_days and the MAIL_AUTH_DOMAIN
 default. QUARANTINE_KEEP_DAYS (2026-11-29): a Settings → Workers field; a shorter keep time waits for confirmation.
 Run: .venv/bin/python tests/test_worker_settings_effective.py"""
 import os
@@ -32,8 +32,16 @@ SPELLINGS = [None, "", "log", "LOG", " enforce ", "block", "Block", "on", "ON", 
              "true", "api", "API", " api", "email", "e-mail", "maybe", "-5", "0", "12", "2048", "3.5", "x"]
 bad = [v for v in SPELLINGS if WS.eff_auth(v) != mail_auth.mode({} if v is None else {"MAIL_AUTH": v})]
 ok("MAIL_AUTH: eff_auth agrees with mail_auth.mode", not bad, str(bad))
-bad = [v for v in SPELLINGS if WS.eff_tls(v) != mail_sources._truthy("true" if v is None else v)]
+MBOX = {"IMAP_SERVER": "mail.example.org", "IMAP_USER": "u", "IMAP_PASSWORD": "made-up"}
+SPELLINGS += ["true   # only for a lab", "false   # only for a lab", "enforce   # after a week", "log   # for a week"]
+bad = [v for v in SPELLINGS if WS.eff_tls(v) != mail_sources.ImapSource(dict(MBOX, **({} if v is None else {"IMAP_VERIFY_TLS": v}))).verify]
 ok("IMAP_VERIFY_TLS: eff_tls agrees with mail_sources (unset means on)", not bad, str(bad))
+ok("…only false, 0, no or off switches the check off; a comment behind the value, a typo or nothing never does",
+   [v for v in SPELLINGS if not WS.eff_tls(v)] == ["off", "0", "false", "no", "0"], [v for v in SPELLINGS if not WS.eff_tls(v)])
+ok("MAIL_AUTH: a value that is none of its words counts as enforce, never as a weaker mode",
+   all(WS.eff_auth(v) == "enforce" for v in ("enforce   # after a week", "off   # for a week", "maybe", "true"))
+   and WS.eff_auth(None) == WS.eff_auth("") == WS.eff_auth(" LOG ") == "log")
+ok("…log with a comment behind it stays log", WS.eff_auth("log   # for a week") == WS.eff_auth("Log # x") == "log")
 bad = [v for v in SPELLINGS if WS.eff_source(v) != report_api.source({} if v is None else {"REPORT_SOURCE": v})]
 ok("REPORT_SOURCE: eff_source agrees with report_api.source", not bad, str(bad))
 lim_attr = {"ZIP_MAX_UNPACKED_MB": ("max_unpacked", zip_limits.MB), "ZIP_MAX_RATIO": ("max_ratio", 1),

@@ -49,7 +49,7 @@ SRC = H.page_src("intel.js")
 print(f"== intel.js ({os.path.basename(H.page_path('intel.js'))})")
 defs = H.extract(SRC, ["$", "el", "fmt", "svg", "ICON", "GROUP", "ORDER", "SHOW", "pct", "beaconCode", "plural", "rn", "OS_NAME", "shownValue",
                        "iconBtn", "codeChip", "noteBtn", "beaconChip", "noteBtnFor", "copySeg", "figures", "valueRow", "kindCard", "seenIn",
-                       "everyCard", "paint"], optional=("beaconCode",))
+                       "repCount", "everyCard", "paint"], optional=("beaconCode",))
 ops = [{"value": f"op{i}", "count": 100 - i, "share": (100 - i) / 1000, "hosts": 6, "repeat_hosts": 0} for i in range(8)]
 data = {
     "report": {"report": "event4_sinkhole", "name": "m0yv", "records": 1000,

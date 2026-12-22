@@ -155,7 +155,9 @@
   undo.addEventListener("click", () => { edits.clear(); draw(); say(""); });
 
   restart.addEventListener("click", async () => {
-    if (!confirm("Restart Looking Glass now? Everyone's pages pause for about a minute while the days are loaded again.")) return;
+    if (!await window.LGConfirmList.ask({ title: "Restart Looking Glass now?", yes: "Restart", careful: true, danger: edits.size > 0,
+      text: "Everyone's pages pause for about a minute while the days are loaded again."
+        + (edits.size ? "\n\nThe changes not saved yet are lost: this page opens again after the restart." : "") })) return;
     restart.disabled = true; say("Restarting…");
     try {
       await api("/api/admin/config/restart", {});
@@ -168,10 +170,33 @@
       if (Date.now() - t0 > 180000) { say("The service has not come back yet. Check it on the server: journalctl -u looking-glass", true); window.LGLoader?.ready(); return; }
       await new Promise((r) => setTimeout(r, 2000));
     }
-    location.hash = "config"; location.reload();
+    drop(); location.hash = "config"; location.reload();
   });
 
   document.addEventListener("lg:settings-tab", (e) => { if (e.detail === "config" && !loaded) { loaded = true; load(); } });
+  // leaving with changes not saved: a link and Log out ask in the page's own window (the header's page buttons:
+  // settings.js); closing the tab, reloading and Back can only be asked by the browser, in its own words
+  const drop = () => { edits.clear(); if (S) { draw(); say(""); } };
+  window.LGConfigPage = { unsaved: () => edits.size > 0, drop };
+  async function leaving(e, go) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!await window.LGConfirmList.ask({ title: "Leave this page", text: "You have changes that are not saved yet. Leave without saving them?", yes: "Leave", danger: true })) return;
+    drop(); go();
+  }
+  document.addEventListener("click", (e) => {
+    const a = edits.size && e.target.closest?.("a[href]");
+    if (!a || e.button !== 0) return;
+    // an item in the bell's list always leaves: its own click opens the page anew, also for a place on this page
+    if (a.closest(".lg-notif-list")) { leaving(e, () => a.click()); return; }
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target === "_blank" || a.hasAttribute("download")) return;
+    const u = new URL(a.href, location.href);
+    if (!/^https?:$/.test(u.protocol) || (u.origin === location.origin && u.pathname === location.pathname && u.search === location.search)) return;   // a place on this page
+    leaving(e, () => a.click());
+  }, true);
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (edits.size && f.matches?.('form[action="/logout"]')) leaving(e, () => f.requestSubmit());
+  }, true);
   window.addEventListener("beforeunload", (e) => { if (edits.size) { e.preventDefault(); e.returnValue = ""; } });
   if (location.hash === "#config" && !loaded && !pane.hidden) { loaded = true; load(); }
 })();

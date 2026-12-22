@@ -71,11 +71,11 @@ mkdir -p logs
 # Linux user, opens it to see that a run is busy, and a lock file left by a run as root (sudo ./run.sh) does not stop
 # the next runs. The pipeline uses this descriptor (LG_RUN_LOCK_FD) instead of taking the lock a second time.
 # The lock is shared/.pipeline.lock: shared/ is the one folder of the pipeline the platform's units see (shared_files.py)
-[ -L shared ] && { echo "shared is a symbolic link: refused (remove it; the next run makes the folder again)."; exit 1; }
+[[ -L shared ]] && { echo "shared is a symbolic link: refused (remove it; the next run makes the folder again)."; exit 1; }
 (umask 022; mkdir -p shared)
-[ -L shared/.pipeline.lock ] && { echo "shared/.pipeline.lock is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
-[ -e shared/.pipeline.lock ] || (umask 022; : > shared/.pipeline.lock)
-if [ -O shared/.pipeline.lock ]; then chmod 644 shared/.pipeline.lock; fi
+[[ -L shared/.pipeline.lock ]] && { echo "shared/.pipeline.lock is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
+[[ -e shared/.pipeline.lock ]] || (umask 022; : > shared/.pipeline.lock)
+if [[ -O shared/.pipeline.lock ]]; then chmod 644 shared/.pipeline.lock; fi
 exec 9<shared/.pipeline.lock
 flock -n 9 || { echo "Another pipeline run is in progress - exiting."; exit 1; }
 export LG_RUN_LOCK_FD=9
@@ -83,7 +83,7 @@ export LG_RUN_LOCK_FD=9
 # the run lock); Python never reads a compiled file beside the code (the platform's deploy/stale_files.py COMPILED_WHY).
 # python -I ignores the environment, so those commands are given the same folder with -X pycache_prefix.
 pycache="$(pwd -P)/logs/.pycache"
-[ -L "$pycache" ] && { echo "logs/.pycache is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
+[[ -L "$pycache" ]] && { echo "logs/.pycache is a symbolic link: refused (remove it; the next run makes it again)."; exit 1; }
 rm -rf -- "$pycache"
 (umask 077; mkdir -p -- "$pycache")
 export PYTHONPYCACHEPREFIX="$pycache"
@@ -94,14 +94,14 @@ export PYTHONPYCACHEPREFIX="$pycache"
 # (PLATFORM_DIR in .env, else ../platform or ../threatmap) has no checker: said in the log, and the run goes on.
 plat=""
 named=""
-if [ -f .env ]; then named="$(sed -n 's/^PLATFORM_DIR=//p' .env | tail -1 | tr -d '"'"'"' \r')"; fi
+if [[ -f .env ]]; then named="$(sed -n 's/^PLATFORM_DIR=//p' .env | tail -1 | tr -d '\r' | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//")"; fi   # its ends only: a folder's name may hold a space
 for c in "$named" ../platform ../threatmap; do
-  if [ -n "$c" ] && [ -f "$c/deploy/verify_install.py" ]; then plat="$(cd "$c" && pwd -P)"; break; fi
+  if [[ -n "$c" ]] && [[ -f "$c/deploy/verify_install.py" ]]; then plat="$(cd "$c" && pwd -P)"; break; fi
 done
-if [ -n "$plat" ]; then
+if [[ -n "$plat" ]]; then
   rc=0
   why="$(/usr/bin/env python3 -I -X pycache_prefix="$pycache" "$plat/deploy/verify_install.py" --links-only --folder "$(pwd -P)" --part database 2>&1)" || rc=$?
-  if [ "$rc" = 4 ]; then
+  if [[ "$rc" = 4 ]]; then
     printf '%s\n' "$(date '+%F %T') ERROR   [RUN] pipeline stopped: a code link. $why" | tee -a "logs/pipeline-$(date +%F).log"
     # the status, written here without running any file of this folder (python -I, no folder on its path)
     LG_STOP_WHY="$why" /usr/bin/env python3 -I -X pycache_prefix="$pycache" -c '

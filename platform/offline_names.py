@@ -107,7 +107,7 @@ def build_misp(clusters):
     return {"source": "misp-galaxy", "versions": versions, "entries": entries}
 
 
-_CITE = re.compile(r"\s*\(Citation:[^)]*\)")
+_CITE = re.compile(r"(?<!\s)\s*\(Citation:[^)]*\)")
 _MDLINK = re.compile(r"\[([^\]]+)\]\((?:https?://[^)\s]+)\)")
 
 

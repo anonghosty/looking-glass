@@ -396,7 +396,7 @@ def serve():
                 '<link rel="stylesheet" href="/static/css/app.css"><link rel="stylesheet" href="/static/css/settings.css">'
                 '<link rel="stylesheet" href="/static/css/org-patterns.css"><link rel="stylesheet" href="/static/css/intel.css"></head>'
                 '<body class="settings-page"><main class="st-main">{% with pat_hosts=True %}{% include "_patterns_card.html" %}{% endwith %}</main>'
-                '<script src="/static/js/loader.js"></script><script src="/static/js/intel.js"></script><script src="/static/js/people-pick.js"></script>'
+                '<script src="/static/js/loader.js"></script><script src="/static/js/across-tally.js"></script><script src="/static/js/intel.js"></script><script src="/static/js/people-pick.js"></script>'
                 '<script src="/static/js/pattern-acode.js"></script><script src="/static/js/org-patterns.js"></script></body></html>')
             r = make_response(html)
             r.set_cookie("role", role, samesite="Strict")
@@ -410,7 +410,7 @@ def serve():
                 '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>check</title>'
                 '<link rel="stylesheet" href="/static/css/app.css"><link rel="stylesheet" href="/static/css/org-patterns.css"></head>'
                 '<body class="settings-page"><main class="st-main">{% include "_patterns_card.html" %}</main>'
-                '<script src="/static/js/loader.js"></script><script src="/static/js/intel.js"></script>'
+                '<script src="/static/js/loader.js"></script><script src="/static/js/across-tally.js"></script><script src="/static/js/intel.js"></script>'
                 f'<script src="{script}"></script></body></html>')
             html, n = re.subn(r'<[a-z]+ [^>]*id="patN2Words"[^>]*>.*?</[a-z]+>', "", html, count=1, flags=re.S)
             assert n == 1 and "patN2Words" not in html, "the card template has no #patN2Words to take out"
@@ -458,7 +458,7 @@ def serve():
                 '<link rel="stylesheet" href="/static/css/org-patterns.css"><link rel="stylesheet" href="/static/css/intel.css">'
                 '<link rel="stylesheet" href="/static/css/services-kb.css"></head>'
                 '<body class="settings-page"><main class="st-main">{% include "_patterns_card.html" %}</main>'
-                '<script src="/static/js/loader.js"></script><script src="/static/js/intel.js"></script><script src="/static/js/people-pick.js"></script>'
+                '<script src="/static/js/loader.js"></script><script src="/static/js/across-tally.js"></script><script src="/static/js/intel.js"></script><script src="/static/js/people-pick.js"></script>'
                 '<script src="/static/js/kb-notes.js"></script><script src="/static/js/org-patterns.js"></script></body></html>')
             r = make_response(html)
             r.set_cookie("role", role, samesite="Strict")
@@ -984,9 +984,14 @@ def live_findings(b, origin, planted):
     pg.wait_for_timeout(400)
     pane = m.locator(".ig-pane").text_content()
     n = int((re.search(r"(\d+) combination", meta) or [0, 0])[1])
-    ok("Across reports at 2 + 2 hosts: the combinations it counts are shown, and the sets of reports",
-       n >= 1 and "No exact pattern to show" not in pane and "No set of reports to show" not in pane and "The 0 most frequent" not in pane
-       and "4 devices" in meta, (meta, pane[:400]))
+    figures = lambda sel: [int(t.replace(",", "")) for t in m.locator(f".ig-pane {sel}").all_text_contents()]   # noqa: E731
+    xrows, xend = figures(".ig-xcombos .ig-xc > li .ig-xc-num b"), figures(".ig-xcombos .ig-sets > li .ig-mbar b")
+    ok("Across reports at 2 + 2 hosts: every combination it counts has its row (8 at most), and the rows add up to the total of 4 devices",
+       n >= 1 and len(xrows) == min(n, 8) and min(xrows) >= 1 and xend[-1:] == [4] and sum(xrows) + sum(xend[:-1]) == 4
+       and "4 devices" in meta, (meta, xrows, xend, pane[:400]))
+    srows, sets = figures(".ig-combos .ig-sets > li .ig-mbar b"), m.locator(".ig-pane .ig-combos .ig-sets > li.multi").count()
+    ok("Across reports at 2 + 2 hosts: the sets of reports are shown, and their rows add up to the total of 4 devices",
+       sets >= 1 and srows[-1:] == [4] and sum(srows[:-1]) == 4, (sets, srows, pane[:400]))
     ok("Across reports at 2 + 2 hosts: no address, no planted value", not addresses(m.inner_html()) and not [a for a in planted if a in m.inner_html()])
     # lgolink3d (the lead read the shot: raw "scan_http" / "scan_ssl" chips and ISSUES list; "Infections 1: qbot 4"
     # beside a zloader set): every report shows its readable title, and the combination carries the set's infection
@@ -1024,8 +1029,11 @@ def live_findings(b, origin, planted):
     for k in ("[", "[", "["):
         pg.keyboard.press(k)
     pg.wait_for_timeout(300)
-    ok("Intel window rail: a click and the [ key never select the 0 entry", m.locator(".ig-rep-x").get_attribute("aria-selected") != "true"
-       and "No set of reports to show" not in m.locator(".ig-pane").text_content(), m.locator(".ig-rep-x").get_attribute("aria-selected"))
+    # the pattern's own entry, selected when the window opened, is still the one selected and the pane is still its own
+    picked = m.locator('.ig-rep-btn[aria-selected="true"]').evaluate_all("(bs) => bs.map((b) => b.dataset.i)")
+    drawn = m.locator(".ig-pane .ig-xcombos").count()
+    ok("Intel window rail: a click and the [ key never select the 0 entry, and its view is not drawn", picked == ["-4"] and drawn == 0
+       and m.locator(".ig-pane").text_content().strip() != "", (picked, drawn))
     ok("Intel window rail: NEGATIVE: the 4-device entry of the same window was enabled and picked (the rule only greys a 0)",
        "4 devices" in meta and n >= 1, meta)
     pg.unroute(re.compile(r"/api/intel/patterns/LG-XO-[0-9A-F]{8}/across"))

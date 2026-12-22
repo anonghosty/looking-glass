@@ -11,6 +11,7 @@ Nov, counted 50 (43 on 16 Nov alone). Made-up records only (documentation addres
 3. the analysts' combination search keeps its range (both days); the Executive portal's code filter matches on the day
    it shows
 4. infections Intel gathered: the report day only, the search scope every day
+5. Across reports: an IPv6 report under its twin on both sides, the day of each side named, units on the page
 Run: .venv/bin/python tests/check_report_day.py"""
 import os
 import sys
@@ -118,6 +119,50 @@ first = iv.index()
 ok("the report day's counts are kept (2026-11-17: they were worked out again for every answer, ~3 s each)",
    iv.index() is first and iv.cache["key"] is not None)
 ok("... and each scope keeps its own", iv.index("memory") is iv.index("memory") and iv.index("memory") is not first)
+
+print("5. Across reports: the IPv6 twins, and the day of each side")
+LAB = {"event4_sinkhole_http": "Sinkhole HTTP", "event6_sinkhole_http": "Sinkhole HTTP (IPv6)",
+       "event4_sinkhole_dns": "Sinkhole DNS", "event6_only": "Only (IPv6)"}
+tw = I.twin_labels(LAB)
+ok("an IPv6 report goes under its twin's name, also when the twin has no report yet; an IPv4 one is left alone",
+   tw == {"Sinkhole HTTP (IPv6)": "Sinkhole HTTP", "Only (IPv6)": "Only"}, str(tw))
+V6 = "2001:db8::1"
+sx = [Day(D16, [svc("192.0.2.1", D16), svc(V6, D16)])]
+cx = [Day(D16, [sink("192.0.2.1", D16), dict(sink(V6, D16), source="event6_sinkhole_http")])]
+sv6 = SI.ServicesIntel(dict(ctx, svc_store=Store(sx), comms_store=Store(cx), labels=lambda: LAB))
+s6 = sv6.sinkholes_of("scan_mikrotik_service", sv6.index(), full=True)
+ok("services side: one sinkhole report, both devices", s6["reports"] == [{"report": "Sinkhole HTTP", "hosts": 2}], str(s6["reports"]))
+old = {"name": "scan_mikrotik_service", "kind": "x", "section": "services",
+       "parts": [["scan_mikrotik_service", []], ["Sinkhole HTTP (IPv6)", ["Infection: m0yv"]]]}
+ok("a code made under the IPv6 report's name still finds its devices, and the stored code is not changed",
+   V6 in [e["ip"] for e in sv6.matcher(old).match(sx[0].events)] and old["parts"][1][0] == "Sinkhole HTTP (IPv6)")
+iv6 = I.Intel(dict(ictx, store=Store(cx), svc_store=Store(sx), labels=lambda: LAB))
+ok("infections side: one set of reports, both devices", dict(iv6.index()["sets"][("infections", "m0yv")]) == {("Sinkhole HTTP",): 2},
+   str(iv6.index()["sets"]))
+ok("both sides on one day: not said to differ", sv6.for_hosts({"192.0.2.1"})["stores"]
+   == {"services": ["2026-11-16"], "communications": ["2026-11-16"], "differ": False} == iv6.index()["stores"])
+late = SI.ServicesIntel(dict(ctx, svc_store=Store(sx), comms_store=Store([Day(D15, [sink("192.0.2.1", D15)])]), labels=lambda: LAB))
+ok("the infections a day behind: both days named, and that they differ", late.for_hosts({"192.0.2.1"})["stores"]
+   == {"services": ["2026-11-16"], "communications": ["2026-11-15"], "differ": True})
+ok("a side that is not known: nothing is said to differ", report_day.stores(["2026-11-16"], None)["differ"] is False)
+
+import page_harness as H  # noqa: E402
+if H.NODE:
+    JS = H.extract(H.page_src("intel.js"), ["el", "fmt", "plural", "acrossNote", "repCount"]) + r"""
+const D = JSON.parse(process.argv[1]);
+console.log(JSON.stringify({ same: lines(acrossNote(D.same)), late: lines(acrossNote(D.late)), none: lines(acrossNote({})),
+  one: repCount("Sinkhole HTTP", 1, "device").textContent, rec: repCount("Sinkhole HTTP", 1200, "record").textContent }));
+"""
+    o, err = H.run(JS, {"same": {"stores": sv6.for_hosts({"192.0.2.1"})["stores"]}, "late": {"cross": {"stores": late.for_hosts({"192.0.2.1"})["stores"]}}})
+    o = o or {}
+    ok("the page: the units and the matching by exact IP address are said", any("records" in x and "devices" in x for x in o.get("none", []))
+       and any("matched by exact IP address" in x for x in o.get("none", [])), "" if o else str(err))
+    ok("... the day of each side; a difference only when there is one",
+       any("services 2026-11-16, infections 2026-11-16" in x for x in o.get("same", [])) and not any("differ" in x for x in o.get("same", []))
+       and any("services 2026-11-16, infections 2026-11-15" in x and "The two days differ" in x for x in o.get("late", [])), str(o))
+    ok("... every count beside a report carries its unit", o.get("one") == "Sinkhole HTTP1 device" and o.get("rec") == "Sinkhole HTTP1,200 records", str(o))
+else:
+    H.no_node(ok, "the Across view's opening lines (node)")
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

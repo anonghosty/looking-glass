@@ -11,6 +11,8 @@ Shadowserver's report names are lowercase letters, digits and underscores (scan_
 device_id6). A file whose name is anything else is moved to quarantine/report-names/ with a note of why, never
 loaded, and never met again on the next run.
 """
+import contextlib
+import os
 import re
 import shutil
 import time
@@ -40,7 +42,6 @@ def canonical(name: str) -> str:
 
 def learn_tails(sorting_dir, limit: int = 400) -> set:
     """The country parts of the ordinary reports already sorted (a few files of each report folder)."""
-    import os
     out = set()
     try:
         for d in os.scandir(sorting_dir):
@@ -119,7 +120,6 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 
 def known_types(sorting_dir, api_types=None) -> set:
     """The report types already known here: the folders of sorting_backup/ and the types the API listed."""
-    import os
     out = {t for t in (api_types or {}).values() if valid(t)}
     try:
         out |= {d.name for d in os.scandir(sorting_dir) if d.is_dir() and valid(d.name)}
@@ -130,7 +130,6 @@ def known_types(sorting_dir, api_types=None) -> set:
 
 def fallback_name(filename: str, api_types=None, known=(), env=None):
     """(report name, "api" or "known") for a report file name SERVICE_RE did not take, or None. env: default os.environ."""
-    import os
     if ((os.environ if env is None else env).get("REPORT_SUFFIX") or "").strip():
         return None
     if not filename or filename.startswith(".") or not filename.lower().endswith(".csv"):
@@ -158,17 +157,52 @@ def why(name: str) -> str:
             "at most 64 characters), so it cannot become a folder and a MongoDB collection")
 
 
+NOTE = ".reason.txt"
+NAME_MAX = 255 - len(NOTE)                                # bytes: a file system's 255, less its note's ending
+
+
+def _cut(text: str, size: int) -> str:
+    """text, at most `size` bytes long as a file name, never cut inside a character."""
+    raw = os.fsencode(text)
+    return text if len(raw) <= size else raw[:size].decode("utf-8", "ignore")
+
+
+def free_path(folder: Path, name: str) -> Path:
+    """Where a file of that name goes in a quarantine folder: never over an earlier one or its note, and short enough for
+    its own note beside it. <name>, else <start of the name>-<time><ending>, else <...>-<time>-<n><ending>."""
+    stem, ending = os.path.splitext(name)
+    if len(os.fsencode(ending)) > 20:                     # no file ending: a name with a dot in it
+        stem, ending = name, ""
+    dst, n = folder / (_cut(stem, NAME_MAX - len(os.fsencode(ending))) + ending), 0
+    while os.path.lexists(dst) or os.path.lexists(f"{dst}{NOTE}"):
+        n += 1
+        tail = f"-{int(time.time())}{f'-{n}' if n > 1 else ''}{ending}"
+        dst = folder / (_cut(stem, NAME_MAX - len(os.fsencode(tail))) + tail)
+    return dst
+
+
+def keep_aside(path, folder: Path, note) -> Path:
+    """Move path into a quarantine folder with its note beside it; note(kept): the text for the path it is kept at. The one
+    way for every quarantine of files (2026-12-21). The note is written first: when it cannot be, or the move cannot, nothing
+    has moved and OSError says so, so the same is tried again next run."""
+    path, folder = Path(path), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = free_path(folder, path.name)
+    reason = Path(f"{kept}{NOTE}")
+    try:
+        reason.write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  {note(kept)}", encoding="utf-8",
+                          errors="backslashreplace")
+        shutil.move(str(path), str(kept))
+    except OSError:
+        with contextlib.suppress(OSError):
+            reason.unlink(missing_ok=True)
+        raise
+    return kept
+
+
 def quarantine(path, base_dir, name: str) -> Path:
     """Move a file (or a whole sorting folder) with an unusable report name to quarantine/report-names/, with a note."""
-    path = Path(path)
-    q = Path(base_dir) / "quarantine" / FOLDER
-    q.mkdir(parents=True, exist_ok=True)
-    dst = q / path.name
-    if dst.exists():
-        dst = q / f"{int(time.time())}-{path.name}"
-    shutil.move(str(path), str(dst))
-    dst.with_name(dst.name + ".reason.txt").write_text(
-        f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  not loaded: {why(name)}.\n"
+    return keep_aside(path, Path(base_dir) / "quarantine" / FOLDER, lambda _kept: (
+        f"not loaded: {why(name)}.\n"
         "If it is a genuine report, rename the file to its Shadowserver report name and move it back into "
-        "attachments_backup/.\n", encoding="utf-8")
-    return dst
+        "attachments_backup/.\n"))

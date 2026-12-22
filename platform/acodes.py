@@ -34,6 +34,7 @@ from urllib.parse import parse_qsl
 
 from flask import g, jsonify, render_template
 
+import across_tally
 import findings as _findings      # storable(): texts that can be written (findings.json, the code book)
 import intel as I
 import reqjson
@@ -224,6 +225,12 @@ class PerKeyCache:
                 for k in [k for k in self.locks if k not in self.cache and k != key][:max(0, len(self.locks) - 2 * self.size)]:
                     self.locks.pop(k, None)                # the locks of dropped answers do not pile up
             return out
+
+
+def names_in(platform, evs):
+    """The infections (network communications) or issues (services) of these records, the most records first: a code's names."""
+    names = collections.Counter(n for e in evs for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
+    return [n for n, _ in names.most_common(12)]
 
 
 def install(app, ctx):
@@ -551,8 +558,7 @@ def install(app, ctx):
         labels = ctx["labels"]()
         entry["label"] = head_label(entry) + label(platform, pairs_of(entry), labels)
         host = (lambda e: e.get("src_ip")) if platform == "comms" else (lambda e: e.get("ip"))
-        names = collections.Counter(n for e in evs for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
-        entry.update(records=len(evs), hosts=len({host(e) for e in evs if host(e)}), names=[n for n, _ in names.most_common(12)])
+        entry.update(records=len(evs), hosts=len({host(e) for e in evs if host(e)}), names=names_in(platform, evs))
         # the recipient checked again under the findings' hand-over lock (Peace of mind is switched under it too), and
         # the code and its finding written under it: nothing is made for a person who stepped out meanwhile
         with _findings.handover(ctx["findings"]):
@@ -613,11 +619,10 @@ def install(app, ctx):
         sel = {"from_code": src["code"], "days": days}
         code = new_acode(book, platform, days[-1], dict(sel, focus=focus) if focus else sel)
         host = (lambda e: e.get("src_ip")) if platform == "comms" else (lambda e: e.get("ip"))
-        names = collections.Counter(n for e in found for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
         what = book.describe(src["code"]) if hasattr(book, "describe") else src["code"]
         entry = {"kind": "a", "platform": platform, "day": days[-1], "days": days, "sel": sel,
                  "label": f"The devices of {src['code']} ({what})"[:400], "records": len(found),
-                 "hosts": len({host(e) for e in found if host(e)}), "names": [n for n, _ in names.most_common(12)]}
+                 "hosts": len({host(e) for e in found if host(e)}), "names": names_in(platform, found)}
         if focus:
             entry["focus"] = focus
         me, role = user()
@@ -676,7 +681,9 @@ def install(app, ctx):
         masked = bool((entry.get("sel") or {}).get("beacon")) and not sees
         per = collections.defaultdict(lambda: {"records": 0, "hosts": set(), "reports": collections.Counter(),
                                                "combos": collections.defaultdict(lambda: {"records": 0, "hosts": collections.Counter()}),
-                                               "dev": collections.defaultdict(lambda: collections.defaultdict(set))})
+                                               # (device, day, report, items): across_tally.by_day. Each once, however many
+                                               # records say it: a code can span 31 days of a name with many records a day
+                                               "dev": set()})
         # record_items masks a constituency name: the shared list built (ensure_constituency), and, for this request
         # only, the names the code's own records carry (its days may be ones the last count did not cover)
         I.ensure_constituency()
@@ -688,7 +695,7 @@ def install(app, ctx):
                     p["records"] += 1; p["reports"][r] += 1
                     c = p["combos"][(r, items)]; c["records"] += 1
                     if h:
-                        p["hosts"].add(h); c["hosts"][h] += 1; p["dev"][h][r].update(items)
+                        p["hosts"].add(h); c["hosts"][h] += 1; p["dev"].add((h, across_tally.day_of(e), r, items))
             # across reports: the same devices in the name's other reports that day, beyond the selection (a selection
             # is often one report): what each device carried there, as the cross-report patterns Intel gathered shows
             mine = {n: p["hosts"] for n, p in per.items()}
@@ -701,9 +708,9 @@ def install(app, ctx):
                         continue
                     for n in names_of(e):
                         if n in mine and h in mine[n]:
-                            per[n]["dev"][h][rep(e)].update(I.record_items(section, e, I._norm(n)))
+                            per[n]["dev"].add((h, across_tally.day_of(e), rep(e), I.record_items(section, e, I._norm(n))))
                 d = None                                   # let go of this day before the next is read
-        out = []
+        out, in_two = [], set()                            # in_two: the devices in two or more reports of a name, each once
         # every code stays here, small patterns too: this is a selection an analyst handed to this researcher in the
         # finding's channel, and the researcher answers with these codes (Intel gathered holds small ones back: small_codes.py)
         for n, p in sorted(per.items(), key=lambda kv: -kv[1]["records"]):
@@ -714,18 +721,22 @@ def install(app, ctx):
                     book.record(section, n, r, [items])
                 combos.append({"report": r, "items": list(items), "records": c["records"], "devices": len(c["hosts"]),
                                "repeat": sum(1 for v in c["hosts"].values() if v > 1), "code": cc})
-            pats = collections.Counter(tuple(sorted((r, tuple(sorted(i))) for r, i in reps.items())) for reps in p["dev"].values() if len(reps) > 1)
-            if pats:
-                book.record(section, n, None, [pt for pt, _ in pats.most_common(8)])
+            dev = across_tally.by_day(p["dev"])            # each device on one day: two reports of two days are not two reports
+            multi = {h for h, reps in dev.items() if len(reps) > 1}
+            in_two |= multi
+            rows, total, smaller = across_tally.split(collections.Counter(
+                tuple(sorted((r, tuple(sorted(i))) for r, i in dev[h].items())) for h in multi), top=8)
+            if rows:
+                book.record(section, n, None, [pt for pt, _ in rows])
             out.append({"name": n, "defined": defined.get((section, n.lower()), ""), "records": p["records"], "devices": len(p["hosts"]),
                         "reports": [{"report": r, "records": k} for r, k in p["reports"].most_common()],
                         "combinations": combos, "combinations_total": len(p["combos"]),
                         "across": [{"code": small_codes.code_for(I.cross_code(section, n, pt), k, full=not masked), "devices": k,
                                     "parts": [{"report": r, "items": list(i)} for r, i in pt]}
-                                   for pt, k in pats.most_common(8)],
-                        "across_total": len(pats),
-                        "multi_devices": sum(1 for reps in p["dev"].values() if len(reps) > 1),
-                        "other_reports": sorted({r for reps in p["dev"].values() for r in reps} - set(p["reports"]))})
+                                   for pt, k in rows],
+                        "across_total": total, "across_smaller": smaller,
+                        "multi_devices": len(multi),
+                        "other_reports": sorted({x[2] for x in p["dev"]} - set(p["reports"]))})
         hosts = {host(e) for e in evs if host(e)}
         # every category for these hosts: the services reports they are in (pattern codes), the CVEs and issues on them,
         # the infections they call sinkholes as (services_intel.for_hosts; counts and codes only)
@@ -742,6 +753,7 @@ def install(app, ctx):
         return {"code": code, "platform": entry["platform"], "section": section, "label": label_of(entry, labels),
                 "day": span[0] if len(span) == 1 else f"{span[0]} to {span[-1]}", "days": span,
                 "records": len(evs), "devices": len(hosts), "reports": len({rep(e) for e in evs}), "names": out,
+                "across_devices": len(in_two),
                 "finding": {"id": f["id"], "number": f"#{f['id']}", "title": finding_text(f, "title"),
                             "text": finding_text(f, "text"), "status": f["status"]} if f else None,
                 "in_memory": bool(evs), "cross": cross, "focus": entry.get("focus", ""), "chain": chain_of(code) if with_chain else []}
@@ -976,9 +988,8 @@ def install(app, ctx):
         sel = {"from_code": from_code, "days": days, "drill": True, **(extra or {})}
         code = new_acode(book, platform, days[-1], sel)
         host = (lambda e: e.get("src_ip")) if platform == "comms" else (lambda e: e.get("ip"))
-        names = collections.Counter(n for e in evs for n in ([(e.get("infection") or "").lower()] if platform == "comms" else (e.get("issues") or [])) if n)
         entry = {"kind": "a", "platform": platform, "day": days[-1], "days": days, "sel": sel, "label": label[:400],
-                 "records": len(evs), "hosts": len({host(e) for e in evs if host(e)}), "names": [n for n, _ in names.most_common(12)]}
+                 "records": len(evs), "hosts": len({host(e) for e in evs if host(e)}), "names": names_in(platform, evs)}
         save_ids(code, evs)
         book.put(code, entry)
         return code

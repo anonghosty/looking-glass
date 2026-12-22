@@ -20,7 +20,7 @@ platform shows about the pipeline is written here by the pipeline, without any p
   suspected-packages.json      the library check's report for the pipeline's libraries, when there is one
   .pipeline.lock               the run lock (run.sh and the pipeline take it here), so the platform can see a run is
                                busy and pause the pipeline while it changes the database
-  lib/mail_auth.py, lib/worker_settings.py, lib/secrets_gate.py
+  lib/mail_auth.py, lib/worker_settings.py, lib/secrets_gate.py, lib/switches.py
                                copies of the pipeline's own modules the platform runs (one copy of their rules)
 
 The folder is 755, every file 644, each written whole (a new file beside it, then renamed over it: a reader never
@@ -44,8 +44,9 @@ LIB = "lib"
 LOCK = ".pipeline.lock"
 NAMES = ("web_settings.json", "pipeline_status.json", "quarterly_purge_status.json", "mail_state.sqlite", "held.json",
          "confirmed_requests.json", "report_files.json", "storage.json", "code_check.json", "secrets_check.json",
-         "suspected-packages.json", LOCK, "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py")
-LIB_MODULES = ("mail_auth", "worker_settings", "secrets_gate")
+         "suspected-packages.json", LOCK, "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py",
+         "lib/switches.py")
+LIB_MODULES = ("switches", "mail_auth", "worker_settings", "secrets_gate")
 REPORT_FOLDERS = ("attachments_backup", "unzipped_backup")
 SORTED = "sorting_backup"
 MAX_LISTED = 250000                     # report files named in report_files.json (the platform says when it is cut)
@@ -124,7 +125,7 @@ def copy_file(pdir, src, name):
     return True
 
 
-NOT_SHARED = ("messages", "links", "files", "refetched")     # the mailbox reader's own tables (mail_sources.MailState)
+NOT_SHARED = ("messages", "links", "files", "refetched", "wanted", "refused")     # the mailbox reader's own tables (mail_sources.MailState)
 API_FILES_SHARED = ("at", "file", "bytes")                  # the columns of api_files the platform reads (sender_audit)
 
 
