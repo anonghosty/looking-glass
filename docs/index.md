@@ -5,10 +5,9 @@ hide:
   - toc
 ---
 
-!!! note "prod stable is out"
-    The first production release, tested in full. Install it with `git clone` ([Installing](INSTALLATION.md)): a clone
-    gets every patch and new feature through [Updating](INSTALLATION.md#updating). **prod experimental** releases carry
-    features still being tried out.
+!!! note "prod stable is the release to install"
+    Get it with `git clone` ([Installing](INSTALLATION.md)): [Updating](INSTALLATION.md#updating) then brings every fix,
+    new feature and the matching libraries bundle. **prod experimental** releases carry features still being tried out.
 
 <div class="lg-hero" markdown>
 
