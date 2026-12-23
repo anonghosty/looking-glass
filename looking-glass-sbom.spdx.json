@@ -11,12 +11,12 @@
   "documentDescribes": [
     "SPDXRef-Package-looking-glass"
   ],
-  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.23-17d0fbbf8289c64c",
+  "documentNamespace": "https://github.com/anonghosty/looking-glass/sbom/v2026.12.23-b912b5f460df6622",
   "name": "looking-glass 2026.12.23",
   "packages": [
     {
       "SPDXID": "SPDXRef-Action-actions-checkout-3d3c42e5aac5",
-      "comment": "GitHub Action run by the checks workflow (.github/workflows), pinned to commit 3d3c42e5aac5ba805825da76410c181273ba90b1; runs on GitHub, not part of an installation.",
+      "comment": "GitHub Action run by the checks workflow (.github/workflows), pinned to commit 3d3c42e5aac5ba805825da76410c181273ba90b1 (tag v7.0.1); runs on GitHub, not part of an installation.",
       "copyrightText": "NOASSERTION",
       "downloadLocation": "git+https://github.com/actions/checkout.git@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "externalRefs": [
@@ -32,7 +32,7 @@
       "name": "actions/checkout",
       "primaryPackagePurpose": "OTHER",
       "supplier": "NOASSERTION",
-      "versionInfo": "3d3c42e5aac5ba805825da76410c181273ba90b1"
+      "versionInfo": "v7.0.1"
     },
     {
       "SPDXID": "SPDXRef-Action-actions-setup-python-6d4fd22b2046",
@@ -53,6 +53,26 @@
       "primaryPackagePurpose": "OTHER",
       "supplier": "NOASSERTION",
       "versionInfo": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+    },
+    {
+      "SPDXID": "SPDXRef-Action-ossf-scorecard-action-23f22cd43608",
+      "comment": "GitHub Action run by the checks workflow (.github/workflows), pinned to commit 23f22cd43608bae7a1f1fa2603d7314dee9538a5 (tag v2.6.0); runs on GitHub, not part of an installation.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "git+https://github.com/ossf/scorecard-action.git@23f22cd43608bae7a1f1fa2603d7314dee9538a5",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:githubactions/ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "ossf/scorecard-action",
+      "primaryPackagePurpose": "OTHER",
+      "supplier": "NOASSERTION",
+      "versionInfo": "v2.6.0"
     },
     {
       "SPDXID": "SPDXRef-Component-docs-site",
@@ -8073,6 +8093,11 @@
       "relatedSpdxElement": "SPDXRef-Package-looking-glass",
       "relationshipType": "TEST_TOOL_OF",
       "spdxElementId": "SPDXRef-Action-actions-setup-python-6d4fd22b2046"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-looking-glass",
+      "relationshipType": "TEST_TOOL_OF",
+      "spdxElementId": "SPDXRef-Action-ossf-scorecard-action-23f22cd43608"
     },
     {
       "comment": "indirect",

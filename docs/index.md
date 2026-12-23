@@ -36,7 +36,7 @@ the few devices that matter, and reports you can send. One modest server and a g
 [See it used](USE_CASES.md){ .md-button }
 
 <p align="center">
-  <a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices" height="20"></a>&nbsp;&nbsp;<a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/baseline" alt="OpenSSF Baseline" height="20"></a>
+  <a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/badge" alt="OpenSSF Best Practices" height="20"></a>&nbsp;&nbsp;<a href="https://www.bestpractices.dev/projects/16699"><img src="https://www.bestpractices.dev/projects/16699/baseline" alt="OpenSSF Baseline" height="20"></a>&nbsp;&nbsp;<a href="https://scorecard.dev/viewer/?uri=github.com/anonghosty/looking-glass"><img src="https://api.scorecard.dev/projects/github.com/anonghosty/looking-glass/badge" alt="OpenSSF Scorecard" height="20"></a>&nbsp;&nbsp;<a href="https://sonarcloud.io/summary/overall?id=anonghosty_looking-glass"><img src="https://sonarcloud.io/api/project_badges/measure?project=anonghosty_looking-glass&amp;metric=alert_status" alt="SonarCloud quality gate" height="20"></a>&nbsp;&nbsp;<a href="https://insights.linuxfoundation.org/project/anonghosty-looking-glass"><img src="https://insights.linuxfoundation.org/api/badge/health-score?project=anonghosty-looking-glass" alt="LFX Insights health score" height="20"></a>
 </p>
 
 <p align="center"><a href="https://phosvista.org"><img src="assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
