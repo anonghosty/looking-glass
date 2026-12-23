@@ -11,7 +11,11 @@
 #   https://fonts.googleapis.com      the theme's font settings (Inter, Geist Mono: theme.font in mkdocs.yml)
 #   https://fonts.gstatic.com         the font files themselves
 #   img-src data:                     the theme's icons, drawn as data: images in its styles
-#   https://www.bestpractices.dev     the OpenSSF Best Practices badge on the home page
+#   https://www.bestpractices.dev     the OpenSSF Best Practices and Baseline badges on the home page
+#   https://api.scorecard.dev         the OpenSSF Scorecard badge there; its picture comes from img.shields.io
+#   https://sonarcloud.io             the SonarCloud badge there
+#   https://insights.linuxfoundation.org  the LFX Insights badge there; its picture comes from img.shields.io
+#   https://img.shields.io            the pictures of those two badges
 #   https://api.github.com            the theme's repository box (stars and forks of anonghosty/looking-glass)
 #   https://www.youtube-nocookie.com  the films: the player (docs/assets/javascripts/films.js) loads only on play
 # This is not a strict CSP. With 'unsafe-inline' and https://unpkg.com allowed for scripts it does not stop an
