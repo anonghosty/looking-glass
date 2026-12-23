@@ -30,15 +30,16 @@ def split(counts, least=1, top=None):
     return rows, len(every), {"groups": len(left), "devices": n}
 
 
-def tally(hosts, reports_of, title_of=None, kind_of=None, least=1, top=SENT, single=False):
+def tally(hosts, reports_of, title_of=None, kind_of=None, least=1, top=SENT, single=False, code_of=None):
     """The devices by their exact set of reports. reports_of(host) -> its report names; none: counted apart ("none").
     single: a set of one report is a group too (an issue's or an infection's own row: its groups add up to its number);
     else those devices are the "one report only" line."""
-    return of_sets(collections.Counter(tuple(sorted(set(reports_of(h)))) for h in set(hosts)), title_of, kind_of, least, top, single)
+    return of_sets(collections.Counter(tuple(sorted(set(reports_of(h)))) for h in set(hosts)), title_of, kind_of, least, top, single, code_of)
 
 
-def of_sets(sets, title_of=None, kind_of=None, least=1, top=SENT, single=False):
-    """tally() of sets already counted: {(report, ...): devices} (intel.py keeps only these, not the devices)."""
+def of_sets(sets, title_of=None, kind_of=None, least=1, top=SENT, single=False, code_of=None):
+    """tally() of sets already counted: {(report, ...): devices} (intel.py keeps only these, not the devices).
+    code_of(set, devices) -> {"code", "note"} of a group of two or more reports (services_intel.set_codes)."""
     title_of, kind_of = title_of or (lambda r: r), kind_of or (lambda r: "")
     sets = dict(sets)
     devices, none = sum(sets.values()), sets.pop((), 0)
@@ -51,7 +52,8 @@ def of_sets(sets, title_of=None, kind_of=None, least=1, top=SENT, single=False):
         k = kind_of(r)
         return (KINDS.index(k) if k in KINDS else len(KINDS), k, title_of(r))
     return {"devices": devices, "multi": multi, "one": one, "none": none, "single": bool(single),
-            "groups": [{"devices": n, "reports": [{"title": title_of(r), "kind": kind_of(r)} for r in sorted(s, key=place)]}
+            "groups": [{"devices": n, "reports": [{"title": title_of(r), "kind": kind_of(r)} for r in sorted(s, key=place)],
+                        **(code_of(s, n) if code_of and len(s) > 1 else {})}
                        for s, n in rows],
             "groups_total": total, "smaller": smaller}
 

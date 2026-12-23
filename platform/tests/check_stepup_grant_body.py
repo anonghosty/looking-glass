@@ -173,6 +173,16 @@ st, g = confirm(ad, ad_csrf, "POST", PATH)
 r = call(ad, ad_csrf, "POST", PATH + "?x=1", BODY_A, {"X-LG-Stepup": g.get("grant", "")})
 ok("the same body with another query string: asked again", asked(r)[0], r.status_code)
 
+CERT_PATH = "/api/pipeline/mail-certificate"      # accepting the mail server's expired certificate: that one only
+CERT_A, CERT_B = {"sha256": "ab12" * 16, "serial": ""}, {"sha256": "cd34" * 16, "serial": ""}
+a, j = asked(call(ad, ad_csrf, "POST", CERT_PATH, CERT_A))
+ok("accepting an expired certificate is asked, right after another check too", a and j.get("every_time") is True and j.get("kind") == "mailcert", j)
+st, g = confirm(ad, ad_csrf, "POST", CERT_PATH)
+r = call(ad, ad_csrf, "POST", CERT_PATH, CERT_B, {"X-LG-Stepup": g.get("grant", "")})
+ok("…the check for one certificate does not cover another", st == 200 and asked(r)[0], r.status_code)
+with A.app.test_request_context(CERT_PATH + "/off", method="POST", json={}):
+    ok("…switching it off is never asked", stepup.rule_for("POST", CERT_PATH + "/off") is None)
+
 print("== 2. no grant without a request asked about")
 st, g = confirm(ad, ad_csrf, "POST", "/api/admin/roles")
 ok("a check for an action never asked about: no grant (the window only)", st == 200 and not g.get("grant"), (st, g))

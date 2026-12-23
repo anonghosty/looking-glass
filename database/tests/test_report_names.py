@@ -102,7 +102,7 @@ class Folders(unittest.TestCase):
 
     def settings(self, **kw):
         return sp.Settings(env_file=self.base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                           imap_verify_tls=False, mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=self.base, workers=2,
+                           mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=self.base, workers=2,
                            insert_chunk=500, download_threads=1, fetch_batch=5, days=1, **kw)
 
     def test_zip_with_bad_names(self):
@@ -313,7 +313,7 @@ def _settings(mongo):
     base = Path(tempfile.mkdtemp(prefix="reportnames-settings-"))
     atexit.register(shutil.rmtree, base, True)          # removed when the run ends, however it ends
     return sp.Settings(env_file=base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=False, mongo=mongo, mongo_db="x", mongo_cache_gb=0.25, base_dir=base, workers=2,
+                       mongo=mongo, mongo_db="x", mongo_cache_gb=0.25, base_dir=base, workers=2,
                        insert_chunk=500, download_threads=1, fetch_batch=5, days=1)
 
 

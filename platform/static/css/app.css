@@ -323,7 +323,7 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
   border: 1px solid rgba(80, 160, 255, .45); border-left: 3px solid #4ea1ff; border-radius: 6px;
   background: rgba(78, 161, 255, .10); font-size: 12.5px; line-height: 1.4; }
 .stream-notice span { flex: 1; }
-.stream-notice button { background: none; border: 0; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 2px; }
+.stream-notice button:not(.pill-btn) { background: none; border: 0; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 2px; }
 
 /* ------------------------------------------------ map popups */
 #popups { position: fixed; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
@@ -780,6 +780,10 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 
 .scrim { position: fixed; inset: 0; z-index: 7; background: rgba(0,0,0,.5); }
 .toast { position: fixed; z-index: 60; /* above the intro page too: new-report and next-phase messages */ top: calc(var(--hud-h) + 24px); left: 50%; transform: translateX(-50%); background: var(--surface-solid); border: 1px solid rgba(229,72,77,.45); padding: 8px 14px; border-radius: 8px; font-size: 13px; }
+/* the line of what is still lost (placeLine in app.js / services.js) stays, so it is a part of the page: beside the panels,
+   under the drawer (7, 8) and the windows (20 and up), across the free width between the panels. Where the stage has no room it is a .stream-notice at the top of the stream */
+.toast.stays { z-index: 5; top: calc(var(--hud-h) + var(--gutter) * 2 + env(safe-area-inset-top)); transform: none; width: fit-content; margin: 0 auto;
+  left: calc(var(--left-w) + var(--gutter) * 2); right: calc(var(--right-w) + var(--gutter) * 2); }
 /* with a window open (placeToast in app.js / services.js): a line at the top of the window, in the flow, never over its tiles */
 .modal > .toast { position: static; transform: none; margin: 0 0 10px; display: block; }
 .modal > .toast[hidden] { display: none; }

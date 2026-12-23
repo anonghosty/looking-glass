@@ -40,13 +40,14 @@ may pass on both:
  8b SAME ...nor do a late wait(), busy() without a click and the page's own load
  9 NEW   loader.js made to throw in ready() (served through the route): the cover gone by arrive-fade.js's SAFETY,
          10 s +- 300 ms
- 10 NEW  the Executive with its page script (management.js) 2.5 s late (held by the route): the cover still up at 1.1 s,
-         gone only after; the hold is declared in the markup, so script timing cannot release it early. The route's 2.5 s
-         count from the request, which the browser sends before loader.js runs; the 1.1 s count from arrive(), later by
-         as much as the machine is busy. With 1 s the two were 24 to 37 ms apart, and the row failed on a busy machine
+ 10 NEW  the Executive with its page script (management.js) held by the route until 1.5 s after arrive(): the cover still
+         up at 1.1 s, gone only after; the hold is declared in the markup, so script timing cannot release it early. Both
+         times are read on the page's own clock: a hold counted from the script's request ran against arrive(), which
+         comes later on a busy machine
  -- SAME no script error on any page (run before 9 and the negatives, which throw on purpose)
 Negatives, a changed loader.js served in place of this one (each must make its check FAIL): holdArrival a pass-through
--> 1; ARRIVE_MAX removed -> 2 (3b is an upper bound that arrive-fade.js's SAFETY also meets); busy() shown without a click -> 8b; wait() made to hold the arrival -> 7; the
+-> 1 (its second half: the markup's hold still keeps the cover, too long); ready() lets every hold go, as before r26 -> 1 and 1m, up
+at 2.5 s; ARRIVE_MAX removed -> 2 (3b is an upper bound that arrive-fade.js's SAFETY also meets); busy() shown without a click -> 8b; wait() made to hold the arrival -> 7; the
 markup's hold ignored -> 10.
 LG_ARRIVE_SERVE_DIR=<folder> serves the loader.js, app.js, management.js and arrive-fade.js found in that folder (plain
 names) instead of this platform's, to show the NEW rows failing on older files; the negatives then mean nothing.
@@ -167,6 +168,7 @@ class Tab:
     def __init__(self, ctx, pg):
         self.ctx, self.pg = ctx, pg
         self.cdp = ctx.new_cdp_session(pg)
+        self.held = []                     # new_tab's slow_js: the requests held; None once let go
 
     def ev(self, fn, arg=None):
         r = self.cdp.send("Runtime.evaluate", {"expression": f"({fn})({json.dumps(arg)})", "returnByValue": True,
@@ -194,6 +196,12 @@ class Tab:
     def at(self, ms):
         """until the page's own clock reads ms"""
         self.until("(t) => performance.now() >= t", ms, timeout=int(ms) + 40000)
+
+    def let_go(self):
+        """the held script goes on to whatever serves it, and so does any later request for it"""
+        held, self.held = self.held, None
+        for route in held:
+            route.fallback()
 
     def close(self):
         try:
@@ -229,15 +237,13 @@ def new_tab(b, tok, ua, serve, errors, reduced=False, loader=None, slow_js=None)
     for name, body in files.items():
         ctx.route(f"**/static/js/{name}*", handler(body))
     if slow_js:
-        # registered last, so asked first: the script held 2.5 s, then whatever serves it (the file above, or the server)
-        def late(route):
-            time.sleep(2.5)
-            route.fallback()
-        ctx.route(f"**/static/js/{slow_js}*", late)
+        # registered last, so asked first: the script held until t.let_go(), then whatever serves it (the file above, or the server)
+        ctx.route(f"**/static/js/{slow_js}*", lambda route: route.fallback() if t.held is None else t.held.append(route))
     pg = ctx.new_page()
     pg.on("pageerror", lambda e: errors.append(str(e)[:200]))
     pg.on("requestfailed", lambda q: lost.append(f"{q.url[:90]}: {q.failure}") if any(x in q.url for x in LIBRARIES) else None)
-    return Tab(ctx, pg)
+    t = Tab(ctx, pg)
+    return t
 
 
 def arrive(t, origin, path, cfg=None, fade=False, acts=None):
@@ -330,6 +336,13 @@ def driver(origin, ck, ua):
     def act(s):
         return {"user activation": s.get("act")} if s else {}
 
+    def up_through(s, a, ms):
+        """the cover stayed up until ms after arrive(), by the page's own record (WATCH: off); s is read after that
+        moment, and how long after changes nothing"""
+        if s["off"] is None:
+            return s["up"]
+        return s["cover_at"] is not None and s["off"] - a >= ms
+
     # ---- the scenarios: each returns {check: passed}; the negatives run them again with a changed loader.js
     def slow3(b, loader=None, say=True):
         t = tab(b, loader=loader)
@@ -344,7 +357,7 @@ def driver(origin, ck, ua):
         finally:
             t.close()
         off = s2["off"]
-        r = {"up at 2.5 s": s1["up"] and not s1["leaving"],
+        r = {"up at 2.5 s": up_through(s1, a, 2500) and not s1["leaving"],
              "gone within 1 s of the answer": off is not None and off >= ans - 50 and off - ans <= 1000}
         if say:
             ok("1. NEW the Executive, its answer 3 s late: the cover still up at 2.5 s after arrive()", r["up at 2.5 s"],
@@ -353,16 +366,19 @@ def driver(origin, ck, ua):
                {"answer": ans, "off": off, "arrive": a, "content": s2["content"], **act(s2)})
         return r
 
-    def slow_map(b):
-        t = tab(b)
+    def slow_map(b, loader=None, say=True):
+        t = tab(b, loader=loader)
         try:
             a = go(t, "/network-communications", {"delays": delays(STATS, 3000)})
             t.at(a + 2500)
             s1 = t.state()
         finally:
             t.close()
-        ok("1m. NEW the map, /api/stats 3 s late: the cover still up at 2.5 s after arrive()", s1["up"],
-           {**act(s1), "off": s1["off"], "arrive": a, "label": s1["label"]})
+        r = {"up at 2.5 s": up_through(s1, a, 2500)}
+        if say:
+            ok("1m. NEW the map, /api/stats 3 s late: the cover still up at 2.5 s after arrive()", r["up at 2.5 s"],
+               {**act(s1), "off": s1["off"], "arrive": a, "label": s1["label"]})
+        return r
 
     def limit20(b, loader=None, say=True):
         t = tab(b, loader=loader)
@@ -559,6 +575,8 @@ def driver(origin, ck, ua):
             a = go(t, "/management")
             t.at(a + 1100)
             s1 = t.state()
+            t.at(a + 1500)
+            t.let_go()
             t.until("() => window.__ah.off != null", timeout=30000)
             s2 = t.state()
             js_in = t.ev("() => { const e = performance.getEntriesByType('resource').find((x) => "
@@ -566,7 +584,7 @@ def driver(origin, ck, ua):
         finally:
             t.close()
         # judged on the page's own record (WATCH: off = the moment the cover first stopped being up, from a
-        # MutationObserver), not on a sample read "at 1.1 s": the late management.js, then held 1 s, arrived ~1 s after arrive() and
+        # MutationObserver), not on a sample read "at 1.1 s": the late management.js, when it was held 1 s from its request, arrived ~1 s after arrive() and
         # runs and fills the first content on the main thread, so a DevTools read queued for 1.1 s is answered only
         # after the content is in and the cover has gone (suitefix, three runs on the test machine: off 1124-1137 ms,
         # content 1121-1136 ms, the sample "not up" 3 of 3). Up through 1.1 s = off at 1100 ms or later; gone only after
@@ -576,7 +594,7 @@ def driver(origin, ck, ua):
         r = {"held past the late script": off_a is not None and off_a >= 1100 and content_a is not None
              and off_a >= content_a - 20 and not s2["recover"]}
         if say:
-            ok("10. NEW the Executive's page script 2.5 s late: the cover still up at 1.1 s and gone only after it "
+            ok("10. NEW the Executive's page script held until 1.5 s after arrive(): the cover still up at 1.1 s and gone only after it "
                "(the hold is declared in the markup)", r["held past the late script"],
                {"off - arrive": off_a, "content - arrive": content_a, "recover": s2["recover"],
                 "management.js in - arrive": None if js_in is None else js_in - a,
@@ -626,6 +644,9 @@ def driver(origin, ck, ua):
         negs = [
             ("holdArrival made a pass-through", [(slow3, None)],
              changed("    holdArrival(p, label) {\n", "    holdArrival(p, label) {\n      return p;\n")),
+            # the pass-through leaves the markup's hold, so the cover is still up at 2.5 s: that half has its own fault
+            ("ready() lets every hold go", [(slow3, "up at 2.5 s"), (slow_map, "up at 2.5 s")],
+             changed("    ready() {\n", "    ready() {\n      held.clear(); declared = false;\n")),
             # row 2 only: 3b is an upper bound that arrive-fade.js's SAFETY also meets (see 3b), and 3a (held at 5 s)
             # holds with or without the limit
             ("ARRIVE_MAX removed", [(limit20, "gone at ARRIVE_MAX")],

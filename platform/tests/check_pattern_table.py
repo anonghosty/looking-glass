@@ -277,7 +277,7 @@ def main():
            "window.LGPatternTable.tiles(kpis, pdrill, { report: view.name });" in intj
            and '"This report has no addresses, so it is never part of a pattern."' in intj and "if (d.no_ip)" in intj)
         ok("pattern-table.js tiles(): drawn after their own counts request, nothing on a refusal",
-           "/api/intel/pattern-lists/counts?" in js and "if (!r.ok) return;" in js and "list(drill, tab, { onClose: shut, scope });" in js)
+           "/api/intel/pattern-lists/counts?" in js and "if (!r.ok) return;" in js and "showList(drill, tab, { onClose: shut, scope });" in js and "window.LGLoader.later(list(box, tab, o)," in js)
         for tpl in ("services.html", "intelligence.html"):
             t = open(os.path.join(root, "templates", tpl), encoding="utf-8").read()
             blk = t[t.find('{% if "unmasked" in lg_perms %}<link href="{{ url_for(\'static\', filename=\'css/pattern-table.css\')'):]

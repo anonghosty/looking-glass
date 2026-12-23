@@ -10,7 +10,8 @@
   addresses from your reports, tokens or passwords in the e-mail.
 - **In an installation:** report it to the CSIRT team that runs it.
 
-Fixed vulnerabilities are listed under **Security** in the release notes and in [CHANGELOG.md](../CHANGELOG.md).
+Fixed vulnerabilities are listed under **Security** in the release notes, and in [CHANGELOG.md](../CHANGELOG.md) with
+the next release at the latest.
 
 ## Supported versions
 

@@ -9,6 +9,7 @@ its aria-label, title or text, on hover and on keyboard focus, never fetches any
 start. The browser checks (tests/browser_checks.py) hover a header button on every page of every role.
 Usage: tests/check_hover_labels.py"""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +43,14 @@ css = src("app.css", os.path.join(HERE, "static", "css", "app.css"))
 ok("styled above everything, never in the way of a click", ".lg-htip" in css and "pointer-events: none" in css[css.find(".lg-htip"):css.find(".lg-htip") + 200])
 bell = src("notifications.js", os.path.join(HERE, "static", "js", "notifications.js"))
 ok("the bell has a name before its first count arrives", 'b.title = "Notifications"; b.setAttribute("aria-label", "Notifications")' in bell)
+# the lists the keyboard steps into: their name says which keys work, and a name is read only on a part with a role
+for page in ("index.html", "services.html"):
+    tag = re.search(r'<div\b[^>]*\bid="streamBody"[^>]*>', src(page, os.path.join(HERE, "templates", page)))
+    ok(f"{page}: the list the keyboard steps into has a role, a name and its tab stop",
+       bool(tag) and all(k in tag.group(0) for k in ('role="region"', 'tabindex="0"', 'aria-label="')), tag and tag.group(0))
+globe = re.search(r'<canvas\b[^>]*\bid="authBg"[^>]*>', src("welcome.html", os.path.join(HERE, "templates", "welcome.html")))
+ok("the arrival page's globe is decoration only: hidden from a screen reader, and no key goes to it",
+   bool(globe) and 'aria-hidden="true"' in globe.group(0) and "tabindex" not in globe.group(0), globe and globe.group(0))
 bc = open(os.path.join(HERE, "tests", "browser_checks.py"), encoding="utf-8").read()
 ok("the browser checks hover a header button on every page", "a header button shows no hover label" in bc)
 

@@ -74,9 +74,9 @@ jobs:
           MAPBOX_TOKEN: dummy-map-key-for-checks
         run: |
           set -e
-          # check_planted_route_walk and check_definition_text_roles are not in this job: the platform needs the throwaway's
-          # admin login for them, which this step does not load; they run with a database in tests/run_all_checks.sh, the
-          # release run (the maintainer, 2 Dec; next update: load the login here and put them back)
+          # check_definition_text_roles is not in this job: the platform needs the throwaway's admin login for it, which
+          # this step does not load; it runs with a database in tests/run_all_checks.sh, the release run.
+          # check_planted_route_walk is in neither (the maintainer, 2026-12-03; run_all_checks.sh says so): it is run by hand
           # check_throwaway_probe: its part 2 needs LG_THROWAWAY_MONGO, set only in this job (above)
           for t in test_new_collections test_new_service_collections check_quarterly check_quarterly_purge_e2e check_throwaway_probe; do
             echo "::group::$t"
@@ -269,16 +269,16 @@ jobs:
                    check_backup_key_place check_backup_status check_banner_min_hosts check_bare_numbers \
                    check_beacon_budget check_beacon_page_budget check_bell_contrast check_bounded_books check_c2_host_demo check_caddy_data_reads \
                    check_checkpoint_unsigned check_ci_tool_hashes check_code_folders_listed check_code_lock check_code_smells \
-                   check_across_tally check_combo_code_held check_combo_demo_results check_compiled_module_named check_compiled_one_entry check_compiled_python \
+                   check_across_tally check_advisory_options check_combo_code_held check_combo_demo_results check_compiled_module_named check_compiled_one_entry check_compiled_python \
                    check_connector_key_address check_connector_key_field check_copy_plain_text check_copy_record_bounds \
                    check_csv_list_separators check_data_guard_bell check_dbsc_address_rule check_dbsc_every_route check_definition_names \
                    check_definitions_no_unusual check_env_backups check_env_backups_data check_feed_daily_read check_feed_received_only \
                    check_failures_said check_fetch_same_host check_field_classes \
                    check_free_text_call_sites check_free_text_paths check_free_text_roles check_held_release_dialog check_hostmask_path_exts check_hostmask_timing \
-                   check_installer_last_step check_installer_backup_key check_installer_firewall check_installer_mail check_installer_memory check_installer_rerun check_ip_find_spellings check_isolated_python check_js_link_schemes check_page_questions \
+                   check_installer_last_step check_installer_backup_key check_installer_firewall check_installer_mail check_installer_memory check_installer_rerun check_ip_find_spellings check_isolated_python check_js_link_schemes check_page_questions check_page_syntax \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
                    check_lookup_job_masking check_lookup_jobs_cap check_loosening_switches check_map_pins_storage check_switches \
-                   check_map_tooltip_text check_mask_text_types check_masker_reference_text \
+                   check_map_tooltip_text check_outside_text check_mask_text_types check_masker_reference_text \
                    check_mongo_ca_copy check_mongo_plaintext_env_only check_mongo_tls_mongod check_mongo_tls_rules \
                    check_nested_code check_never_mask check_no_default_db check_no_masking_stubs check_no_real_examples check_number_scope check_own_certificate check_one_network_outputs \
                    check_pages_no_store_ready check_path_lists check_path_shape_linear check_pattern_issues check_peace_recipients check_person_key_damaged \

@@ -40,7 +40,7 @@ NATIVE = re.compile(rf"""(?<![\w$.]){ASK}(?:\?\.)?\(|\b{OF}\s*(?:\?\.|\.)\s*{ASK
 LOOSE = re.compile(rf"""(?<![\w$.]){ASK}\s*(?:(?:\?\.)?\s*\(|\.\s*(?:call|apply|bind)\b)|(?:[(,=\[]|=>)\s*{ASK}\s*[),;\]]"""
                    rf"""|\{{[^{{}}]*\b{ASK}\b[^{{}}]*\}}\s*=\s*{OF}\b""")
 NOT_CODE = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.S)
-IN_PAGE = re.compile(r"""<script\b[^>]*>(.*?)</script>|\son\w+="([^"]*)\"""", re.S)
+IN_PAGE = re.compile(r"""<script\b[^>]*>(.*?)</script\b[^>]*>|\son\w+="([^"]*)\"""", re.S | re.I)
 SCRIPT = re.compile(r"filename='js/([\w.-]+\.js)'")
 
 
@@ -83,6 +83,7 @@ PLANTED = ['if (!confirm("Sure?")) return;', "x || alert(e)", 'const n = window.
            "const { confirm } = window;", 'document.defaultView.confirm("x")', "frames.alert(t)"]
 missed = [p for p in PLANTED if not native({"planted": p})]
 ok("planted: each way to call one is found", not missed, missed)
+ok("planted: one in a script tag in capitals, closed with a space, is found", len(native({"planted.html": '<SCRIPT>confirm ("x")</SCRIPT >'})) == 1)
 FINE = ["LGConfirmList.open({ confirm: 'Process' })", "confirmAll(x)", "d.alerts.map(f)", "the browser's confirm, alert or prompt", "yes: confirm || 'Confirm'",
         "// type it again to confirm (optional)", "/* the browser's\n   prompt (tests/x.py) */", 'el("p", null, "Type it again to confirm (optional)")',
         "({ title, rows, confirm }) => rows"]

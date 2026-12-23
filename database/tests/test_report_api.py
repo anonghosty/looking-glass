@@ -176,19 +176,20 @@ with tempfile.TemporaryDirectory() as d:
 
 print("API or e-mail, and falling back")
 used = []
+real_mail, real_pull = sp.pull_emails, RA.pull
 sp.pull_emails = lambda s, stats, refetch=False: used.append("email")
-real_pull = RA.pull
 
 
 def settings(base):
     return sp.Settings(env_file=base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=True, mongo={}, mongo_db="t", mongo_cache_gb=1.0, base_dir=base, workers=1,
+                       mongo={}, mongo_db="t", mongo_cache_gb=1.0, base_dir=base, workers=1,
                        insert_chunk=100, download_threads=2, fetch_batch=10, days=2)
 
 
 MAIL = {"MAIL_PROVIDER": "imap", "IMAP_SERVER": "mail.csirt.example", "IMAP_USER": "reports@csirt.example", "IMAP_PASSWORD": "pw"}
 with tempfile.TemporaryDirectory() as d:
     base = Path(d)
+    sp.mail_sources.LEARNED = base / "secrets" / sp.mail_sources.LEARNED_NAME      # and shared/ beside it: never the pipeline's own
 
     def run(env, down=False):
         used.clear(); mode["down"] = down
@@ -223,6 +224,23 @@ with tempfile.TemporaryDirectory() as d:
         u, st = run(dict(MAIL, REPORT_SOURCE="email"))
         ok("…its reason is kept for the bell and the Task monitor (2026-11-26: only the log had it)",
            st["email_failed"] == 1 and st["email_error"] == "the mail server's certificate has expired", str(dict(st)))
+        # IMAP_VERIFY_TLS=false still in .env: the real reading of the mailbox. Before 2026-12-22 it connected, unchecked
+        from unittest import mock  # noqa: E402
+        sp.pull_emails = lambda s, stats, refetch=False: (used.append("email"), real_mail(s, stats, refetch))[1]
+        off = dict(MAIL, REPORT_SOURCE="email", IMAP_VERIFY_TLS="false", MAIL_AUTH="off")
+        with mock.patch("imaplib.IMAP4_SSL", side_effect=OSError("made up")) as opened, \
+                mock.patch.object(sp.mail_sources, "MailState", wraps=sp.mail_sources.MailState) as record:
+            u, st = run(dict(off, SHADOWSERVER_API_KEY=KEY, SHADOWSERVER_API_SECRET=SECRET))
+            ok("IMAP_VERIFY_TLS=false: no connection to the mail server, the API is read in this run", opened.call_count == 0
+               and u == ["email", "api"] and st["fallback_used"] == 1 and st["email_failed"] == 1, f"{opened.call_count} {u} {dict(st)}")
+            said = [e["text"] for e in sp.run_problems(st)[0] if e["key"] == "email_failed"]
+            ok("…the run's error says the setting is gone and what to do", len(said) == 1 and "IMAP_VERIFY_TLS (off) is gone" in said[0]
+               and said[0].endswith("IMAP_TLS_CA_FILE)"), str(said))
+            ok("…and no e-mail is marked read (the record of them is not even opened)", record.call_count == 0, str(record.call_count))
+            u, st = run(dict(off, IMAP_VERIFY_TLS="true"))
+            ok("…true: the connection is tried, as before", opened.call_count == 1 and record.call_count == 1
+               and st["email_error"] == "the mail server could not be reached",
+               f"{opened.call_count} {dict(st)}")
         sp.pull_emails = mail_down
         u, st = run(dict(MAIL, REPORT_SOURCE="email"))
         ok("…a failure without a reason still says the mailbox could not be read", st["email_error"] == "the mailbox could not be read",

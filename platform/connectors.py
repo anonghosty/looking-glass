@@ -361,7 +361,7 @@ def install(app, ctx):
         if change and not csrf_ok():
             return jsonify(error="Refused (sign in again)."), 403
         if change and not fresh():
-            return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
         return None
 
     def body():

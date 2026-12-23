@@ -108,4 +108,6 @@ if [[ "$flagged" = 1 ]]; then
   echo "WARNING: a library file from one source did not match its lock and was refused; matching copies were installed."
   echo "         See suspected-packages.txt and report it (docs/INSTALLATION.md, 'When a library file does not match')."
 fi
-echo "Done. Reload the platform to use the new libraries: deploy/reload.sh"
+# a person's next step; an update from Settings or deploy/update.sh (no terminal here) restarts by itself
+if [[ -t 1 ]]; then echo "Done. Reload the platform to use the new libraries: deploy/reload.sh"
+else echo "Done: the new libraries are used from the next restart."; fi

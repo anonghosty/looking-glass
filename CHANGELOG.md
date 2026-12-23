@@ -2,6 +2,55 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-23
+
+### Before updating
+- **Mail stops if the certificate check was off:** `IMAP_VERIFY_TLS` is gone; the mail server's certificate is always checked. While `false`, `no`, `off` or `0` stands in the pipeline's `.env`, no e-mail is read; the reports wait in the mailbox and the bell says so. Name a server's own certificate in `IMAP_TLS_CA_FILE`, then remove the line ([MAIL_SETUP.md](docs/MAIL_SETUP.md), D).
+- **If the mail server's certificate has expired:** no e-mail is read until it is renewed. When that cannot wait, an administrator can verify that one certificate in **Settings → Workers** and accept it for now, at most 90 days after its last day; its issuer and the server's name are still checked. Meanwhile whoever holds its key and sits between the two servers can read the mailbox's sign-in: have it renewed ([MAIL_SETUP.md](docs/MAIL_SETUP.md), D). The bell says so daily, and it turns itself off once the certificate is good.
+- **A second platform on the same server:** If someone runs a second Looking Glass platform on the same server under a different user account, next to the pipeline's own platform, that second platform can no longer read the pipeline's reports. There is no setting to turn this off. It has to run under the pipeline's account instead.
+- **Number settings of the pipeline:** a value that is not a number above 0 counts as the default; the log and the bell name it. `EMAIL_DAYS=0` counts as 7; for today only, run `shadowserver run --days 0`. `WORKERS=0` still means automatic.
+- **Scripts that read `_other_categories.csv`:** the category "infection (calling sinkholes)" is now "infection (network communications)".
+- **Then:** run `deploy/update.sh` (git installations) or install the new release file. From v2026.12.18.2 or earlier, read [Before updating](docs/INSTALLATION.md#before-updating) first.
+
+### Security
+Everyone: update now, to exactly this version (v2026.12.23). It has security fixes. Affected: v2026.12.21 and earlier. What they fix is in the [security advisories](https://github.com/anonghosty/looking-glass/security/advisories) and in the notes of this version on the [Releases](https://github.com/anonghosty/looking-glass/releases) page.
+
+### Changed
+- Reports and pages say "network communications reports" where the reports are not only sinkholes.
+- Intel gathered: every row of "Reports seeing the same devices" has its own code and Move to notes.
+- Combinations: a result names the days that were not searched, not read to the end, or without reports of one platform.
+- An advisory over several days says under its table which days its facts are of.
+- Audit portal: Suspicious also lists tries with names that do not exist (`AUDIT_UNKNOWN_COUNT`).
+- Pages say what could not be loaded, and the bell names a report day that did not load.
+- Settings asks about choices not applied yet before you log out, follow a link or close the tab.
+- Settings → Update shows the steps of the last run and what is left to do on the server.
+- PDF reports: in the References, only http(s) addresses are links.
+- Installer: run again, it keeps the service's name, finishes an interrupted MongoDB installation and keeps a self-signed certificate that still fits. A processor without AVX is named before MongoDB is installed.
+- Uninstaller: keeps the audit signing key, and a MongoDB administrator account still in use.
+
+### Fixed
+- Combinations: a search of an LG-X code over days no longer in memory could count devices that do not match, and a services code about an issue could list the wrong devices. If you made a finding or an advisory from one, run the search again.
+- Combinations: the list across reports names each report by its title.
+- Combinations: the card of a services report's code says that it is one, and what "Exactly" compares.
+- An advisory over several days shows each approved CVE, issue and infection on the devices it was chosen for.
+- An infection an analyst ticked is in the advisory only when management approved the analyst's view.
+- Combinations and other pages that scroll as a whole: an open list was cut off and the rest of the window stayed black.
+- Combinations: the analysis of a selection fits a phone's window.
+- On phones and narrow windows, most pages hid the bell, Findings, your account and the Tutorial in the top bar.
+- On a phone the bell's list opens inside the window.
+- Settings → Update could say an update was done while the old version was still running.
+- Findings over time: a report that comes in later is counted, and the card says when the latest day is not loaded yet.
+
+### Known limits
+- Combinations: a search over days no longer in memory takes longer and needs more memory than before.
+- On the report day, a services code that asks for network communications can be compared with the network communications reports of another day; the result says so. Choose the day by its date to read that day's own.
+- A row of network communications reports only, on a services report, shows its devices; its code finds none, and the result says so.
+- Combinations: the card of a services report's code shows the report's short name (for example scan_ssh), not its title.
+- Two people changing a finding's status at the same time: the later change counts, and both are in the history.
+- Map page in windows about 1440 to 1665 pixels wide, and slightly at 1280, when higher than 820: the stream's column titles are wider than the stream and stick out on the right.
+- Services page on a very low screen with the list hidden: a notice on the regions view can be hidden, or on a narrow screen reach the zoom buttons. Showing the list again helps.
+- Pillow 13.0.0 (CVE-2026-137940) had no fixed version at the time of this release; a later release brings it.
+
 ## 2026-12-21
 - **Updating from v2026.12.18.2 or earlier:** read [Before updating](docs/INSTALLATION.md#before-updating) first: some on/off settings can count differently now. Then run `deploy/update.sh` (git installations) or install the new release file.
 

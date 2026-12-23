@@ -3,7 +3,7 @@
 # OpenSSF Security Insights 2.2.0 (https://github.com/ossf/security-insights-spec)
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-21'
+  last-updated: '2026-12-23'
   last-reviewed: '2026-12-20'
   url: https://raw.githubusercontent.com/anonghosty/looking-glass/main/.github/security-insights.yml
   comment: >-
@@ -168,7 +168,8 @@ project:
 
 
       Only the latest release receives security fixes. Fixed vulnerabilities are
-      listed under "Security" in the release notes and in CHANGELOG.md.
+      listed under "Security" in the release notes, and in CHANGELOG.md with the
+      next release at the latest.
 repository:
   url: https://github.com/anonghosty/looking-glass
   status: active
@@ -255,7 +256,8 @@ repository:
           ED25519). A security self-check (platform/security_testing/
           security_retest.py) and a pass over every page for every role in a
           browser with a WCAG 2.2 AA scan are run too, but not before every
-          release: v2026.12.21 had neither. After publishing, each point of an
+          release: v2026.12.21 had neither, and the release page of v2026.12.23
+          says which of them it had. After publishing, each point of an
           AI-assisted security review that holds against the code is fixed in
           the next release. Every commit carries a DCO sign-off; Actions and CI
           tools are pinned by hash; libraries are hash-locked; an SPDX SBOM
@@ -420,10 +422,10 @@ repository:
             location: https://github.com/anonghosty/looking-glass/actions/workflows/checks.yml
             comment: >-
               Part runs in CI (checks.yml: unit, database and pipeline jobs).
-              The full suite (platform/tests/run_all_checks.sh) and the live
-              security retest (platform/security_testing/security_retest.py) run
-              on a test system before each release. The version follows the
-              project's release.
+              The full suite (platform/tests/run_all_checks.sh) runs on a test
+              system before each release, the live security retest
+              (platform/security_testing/security_retest.py) before some. The
+              version follows the project's release.
         integration:
           adhoc: true
           ci: true

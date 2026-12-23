@@ -16,6 +16,7 @@ data (2026-11-26: "nothing goes missing on the whole platform"). Proved by runni
      "1,200: the newest 300 are listed", not "300, newest 300";
   6. connectors-admin.js: the send log says "The newest 30 of 1,234 entries" and "Show all" lists every one;
   7. pipeline-settings.js: "Done by the pipeline" says "The newest 5 of 30" and "Show all" lists the rest;
+     and the card of the mail server's expired certificate says each of its states, and sends what was typed (7b);
   8. task-monitor.js: a user's share of the server time (a fraction from request_tracker.py) reads "<1%" / ">99%".
 
 Each page is read from LG_HELD_DIR (<name>.new) when it holds one, else from static/js. Skips (77) without node.
@@ -133,7 +134,8 @@ globalThis.history = { replaceState() {} };
 globalThis.scrollTo = () => {};
 globalThis.setInterval = () => 0; globalThis.clearInterval = () => {};
 globalThis.LGConfirmList = { ask: async () => true, name: async () => null };
-globalThis.LGLoader = { wait: (p) => p, busy() {}, ready() {}, pane: (_p, _t, run) => run(), errorText: (e) => String((e && e.message) || e) };
+globalThis.LGLoader = { wait: (p) => p, busy() {}, ready() {}, pane: (_p, _t, run) => run(), errorText: (e) => String((e && e.message) || e),
+  later: (p, say) => { if (say) p.catch((e) => say(String(e))); } };     // without say: "unhandled" below names the failure
 const fetches = [];
 globalThis.fetch = async (url) => { url = String(url); fetches.push(url);
   for (const [pre, data, status] of SC.routes || []) if (url.startsWith(pre)) {
@@ -338,6 +340,75 @@ out = run(page("pipeline-settings.js"), sc, """
 no_error("pipeline", out)
 ok("30 done requests: 5 listed and 'The newest 5 of 30.'", out.get("n1") == 5 and "The newest 5 of 30." in out.get("t1", ""), (out.get("n1"), out.get("t1", "")[-200:]))
 ok("...'Show all 30' lists every one", out.get("all") and out.get("n2") == 30 and "The newest" not in out.get("t2", ""), (out.get("all"), out.get("n2")))
+
+# the card of the mail server's certificate, state by state (2026-12-23). FAILS on the old code: there is no card
+print("7b. Workers, the mail server's certificate (pipeline-settings.js)")
+FP = "ab12" * 16
+CERT = {"ready": True, "state": "expired", "sha256": FP, "expires": "2026-12-01", "on_since": "", "off_on": "", "known_since": "2026-10-04",
+        "seen_good": True, "armed": False, "serial": "", "last": {"word": "", "at": ""}, "waiting": None}
+POSTED = """const posted = []; { const plain = globalThis.fetch; globalThis.fetch = (u, o) => {
+  if (o && o.method === "POST") posted.push([String(u), JSON.parse(o.body)]); return plain(u, o); }; }"""
+LOOK = """await flush(); const card = $("wkMailCert"), box = () => card.querySelector("input");
+  const tick = async (v) => { box().checked = v; box().dispatchEvent({ type: "change" }); await flush(); };
+  out.text = txt(card); out.checked = box() && box().checked; out.off = box() && box().disabled;
+"""
+
+
+def cert(steps="", **more):
+    st = dict(S, mail_cert=dict(CERT, **more))
+    done = {"ok": True, "note": "Sent."}
+    return run(page("pipeline-settings.js"), {"hash": "#workers", "routes": [["/api/pipeline/mail-certificate", done], ["/api/pipeline/settings", st]]},
+               LOOK + steps + "\n out.posted = posted;", pre=POSTED)
+
+
+WAITS = {"on": True, "serial": False}
+for name, more, want, ticked, shut in (
+        ("expired", {}, "It expired on 2026-12-01. No e-mail is read; the reports wait in the mailbox.", False, False),
+        ("refused last time", {"last": {"word": "serial", "at": "2026-12-23T10:00:00Z"}}, "Not accepted (2026-12-23 10:00 UTC): the serial number is not this certificate's.", False, False),
+        ("asked, waiting", {"waiting": WAITS}, "Sent, checked at the next run (within about 30 minutes), or run the pipeline now. Serial number not compared; Looking Glass knows this certificate.", True, False),
+        ("asked, never seen good, waiting", {"waiting": WAITS, "known_since": "", "seen_good": False}, "or run the pipeline now. Serial number not compared.", True, False),
+        ("switching off, waiting", {"state": "on", "waiting": {"on": False, "serial": False}}, "Sent: off from the next run.", False, True),
+        ("on, confirmed", {"state": "on", "on_since": "2026-12-23T10:00:00Z", "serial": "confirmed"},
+         "On since 2026-12-23 10:00 UTC. E-mail is read, but this is not recommended: still have the certificate renewed. It turns itself off once it is good. Serial number confirmed.", True, False),
+        ("on, known while it was good", {"state": "on", "armed": True, "serial": "not compared"},
+         "It turns itself off once it is good. Serial number not compared; Looking Glass knows this certificate.", True, False),
+        # what is accepted can be taken out whatever the server shows now
+        ("another one, while one is accepted", {"state": "other", "sha256": "", "armed": True}, "another expired certificate than the one the pipeline knew", True, False),
+        ("too old, while one is accepted", {"state": "old", "sha256": "", "armed": True}, "It expired more than 90 days ago. It must be renewed.", True, False),
+        ("the record cannot be used, while one is accepted", {"state": "record", "sha256": "", "armed": True}, "cannot be used, so no expired one is accepted", True, False),
+        ("switching that off, waiting", {"state": "old", "sha256": "", "armed": True, "waiting": {"on": False, "serial": False}}, "Sent: off from the next run.", False, True),
+        ("on, never seen good", {"state": "on", "seen_good": False, "known_since": "", "serial": "not compared"},
+         "The serial number was not compared: confirmed by nobody outside. Looking Glass never saw this certificate while it was good.", True, False),
+        ("good", {"state": "good", "sha256": ""}, "The certificate is good. There is nothing to accept.", False, True),
+        ("good again", {"state": "good", "sha256": "", "off_on": "2026-12-24"}, "The certificate is good again. This turned itself off on 2026-12-24.", False, True),
+        ("not over IMAP", {"state": "unused", "sha256": ""}, "Not used: the reports are not fetched over IMAP.", False, True),
+        ("too old", {"state": "old", "sha256": ""}, "It expired more than 90 days ago. It must be renewed.", False, True),
+        ("another one", {"state": "other", "sha256": ""}, "another expired certificate than the one the pipeline knew while it was good", False, True),
+        ("the record cannot be used", {"state": "record", "sha256": ""}, "cannot be used, so no expired one is accepted", False, True),
+        ("it could not be kept", {"state": "unsaved", "sha256": ""}, "could not keep what it knows", False, True),
+        ("a file of its own", {"state": "own_file", "sha256": ""}, "the file that IMAP_TLS_CA_FILE names", False, True),
+        ("no run yet", {"ready": False, "state": "", "sha256": ""}, "The pipeline says more after its next run.", False, True)):
+    o = cert(**more)
+    ok(f"{name}: the words, " + ("ticked" if ticked else "not ticked") + (", cannot be changed" if shut else ""),
+       want in (o.get("text") or "") and o.get("checked") is ticked and o.get("off") is shut and "AB:12" not in o["text"], o)
+o = cert(r"""await tick(true); const form = card.querySelector("form"); out.form = txt(form); out.none = posted.length;
+  form.querySelector("input").value = "0A:1B"; form.dispatchEvent({ type: "submit", preventDefault() {} }); await flush();""")
+ok("ticked: the whole fingerprint to compare, Verify, and nothing sent yet", ":".join(["AB", "12"] * 16) in (o.get("form") or "") and "Verify" in o["form"] and o.get("none") == 0, o)
+ok("…known while it was good: the serial number is not needed, and nothing says nobody confirmed it",
+   "Not needed: Looking Glass has compared it with the one it knew while it was good." in (o.get("form") or "") and "nobody outside" not in o["form"], o)
+ok("…known while it was good: since when", "Looking Glass has known this certificate since 2026-10-04, while it was good." in (o.get("form") or ""), o)
+ok("Verify sends that fingerprint and what was typed", o.get("posted") == [["/api/pipeline/mail-certificate", {"sha256": FP, "serial": "0A:1B"}]], o)
+o = cert(r"""await tick(true); out.form = txt(card.querySelector("form")); button(card, /Cancel/).click(); out.gone = !find(card, (c) => c.tag === "form").length; out.box = box().checked;""",
+         known_since="", seen_good=False)
+ok("never seen while it was good: said where Verify is, and what an empty serial number means",
+   "Looking Glass never saw this certificate while it was good." in (o.get("form") or "") and "confirmed by nobody outside" in o["form"]
+   and "Not needed" not in o["form"], o)
+ok("Cancel: the form gone, not ticked, nothing sent", o.get("gone") is True and o.get("box") is False and o.get("posted") == [], o)
+for st in ("other", "old"):
+    o = cert("await tick(false);", state=st, sha256="", armed=True)
+    ok(f"unticked while the state is \"{st}\" and one is accepted: off is asked", o.get("posted") == [["/api/pipeline/mail-certificate/off", {}]], o)
+o = cert("await tick(false);", state="on")
+ok("unticked while it is on: off is asked at once, no form", o.get("posted") == [["/api/pipeline/mail-certificate/off", {}]], o)
 
 # ---------------------------------------------------------------- 8. task-monitor.js (its Users tab, on its own)
 print("8. Task monitor, Users (task-monitor.js)")

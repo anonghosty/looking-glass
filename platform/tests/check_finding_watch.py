@@ -20,12 +20,15 @@ from flask import Flask, g  # noqa: E402
 import auth  # noqa: E402
 import finding_watch  # noqa: E402
 import findings as FM  # noqa: E402
+import page_harness as H  # noqa: E402
+import services_intel as SI  # noqa: E402
 
 # this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))
 GRACE, RACHEL, NOBODY, EVE = f"{RUN}-analyst", f"{RUN}-researcher", f"{RUN}-advisor", f"{RUN}-external"
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -172,6 +175,152 @@ r9 = W.compute(F.get("9"))
 ok("reported on the replay day itself: not 'seen again', even with a later day in memory (sweep 2026-11-14)",
    r9.get("latest") == DAY_LATEST and r9.get("again") is None, str(r9))
 
+print("A services code: the latest day's own calls and values, whatever other days are in memory")
+THREE = ["192.0.2.1", "192.0.2.2", "192.0.2.3"]
+ssh_on = lambda day, **k: [dict({"ip": ip, "report": "scan_ssh", "extracted_date": day.date().isoformat()}, **k) for ip in THREE]  # noqa: E731
+calls_on = lambda day: [{"src_ip": ip, "infection": "examplebot", "source": "event4_sinkhole_http", "extracted_date": day.date().isoformat()} for ip in THREE]  # noqa: E731
+
+
+class Memory:
+    def __init__(self, days):
+        self.days = {d: Day(d, evs) for d, evs in days.items()}
+
+    def get(self, dt):
+        return self.days[LATEST]
+
+
+class Kept(Book):
+    """A review whose kept search found the three devices with this code."""
+    def __init__(self, entry):
+        self.entry = entry
+
+    def review_kept(self, fid):
+        return True
+
+    def review_records(self, fid):
+        return {"entry": self.entry, "m": None, "plat": "services", "per_day": [(DAY_REPORTED, 3)], "found": ssh_on(LATEST - timedelta(days=4))}, ""
+
+
+class One:
+    """The findings: a review of this one code."""
+    OPEN = {"researcher"}
+
+    def get(self, fid):
+        return dict(F.get("1"), id="50", review={"decision": ""})
+
+    def set_reported(self, *a, **k):
+        pass
+
+
+def watching(entry, stores, logger=None):
+    """(the watch of a review of this code with these days in memory, its services index)."""
+    pat = type("P", (), {"fields_for": lambda s, b: [{"label": "Product", "kind": "product", "field": "product"}],
+                         "items": lambda s, b, e, f: [("Product", e["product"])] if e.get("product") else []})()
+    sv = SI.ServicesIntel({"svc_store": stores["services"], "comms_store": stores["comms"], "patterns": pat, "labels": dict, "replay_now": lambda: LATEST})
+    w = finding_watch.install(Flask("again"), {"findings": One(), "book": Kept(entry), "acodes": ACodes(), "replay_now": lambda: LATEST, "stores": stores, "logger": logger,
+                                               "network": lambda a: "", "svc_matcher": sv.matcher, "comms_matcher": None, "no_loop": True, "has_perm": lambda p: True})
+    return w, sv
+
+
+def seen_again(entry, svc, comms):
+    """How many devices are again in the latest report; what is not loaded when that is not worked out."""
+    r = watching(entry, {"services": Memory(svc), "comms": Memory(comms)})[0].compute(One().get("50"))
+    return r["again"] if r["state"] == "ready" else (r["state"], r["missing"], r["latest"])
+
+
+BEFORE = LATEST - timedelta(days=1)
+CALLED = {"kind": "x", "section": "services", "name": "scan_ssh", "parts": [("scan_ssh", []), (SI.SINK, ["Infection: examplebot"])]}
+n = seen_again(CALLED, {LATEST: ssh_on(LATEST)}, {BEFORE: calls_on(BEFORE), LATEST: []})
+ok("the devices called the day before, not on the latest day: none again", n == 0, str(n))
+n = seen_again(CALLED, {LATEST: ssh_on(LATEST)}, {BEFORE: [], LATEST: calls_on(LATEST)})
+ok("NEGATIVE: they called on the latest day: 3 again", n == 3, str(n))
+n = seen_again(CALLED, {LATEST: ssh_on(LATEST)}, {BEFORE: calls_on(BEFORE)})
+ok("the latest day's network communications are not loaded yet: no number from another day", n == ("not_loaded", "network communications", DAY_LATEST), str(n))
+PLAIN = {"kind": "r", "section": "services", "name": "scan_ssh", "report": "scan_ssh", "items": []}
+other = [dict(ssh_on(BEFORE, product="ExampleServer")[0], ip=f"198.51.100.{i}") for i in range(1, 6)]
+n = seen_again(PLAIN, {BEFORE: other, LATEST: ssh_on(LATEST, product="ExampleServer")}, {LATEST: []})
+ok("a value that five devices share on the day before only is not one of the latest day's: 3 again", n == 3, str(n))
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app.py"), encoding="utf-8") as fh:
+    ok("the platform hands the day on to the matcher", '"svc_matcher": lambda entry, day: SVC_INTEL.matcher(entry, day), "comms_matcher"' in fh.read())
+
+print("A report of the latest day that comes in later, and a day that is not loaded")
+
+
+def copy_of(events, version):
+    d = Day(LATEST, events)
+    d.version, d.serial = version, int(version)
+    return d
+
+
+def asked(w, want, tries=250):
+    """The page's looks at this finding until it gets this answer (state or number); the last answer."""
+    for _ in range(tries):
+        r = w.result("50")
+        if want in (r["state"], r.get("again")) and not (r["state"] == "ready" and r["stale"]):
+            break
+        time.sleep(.02)
+    return r
+
+
+class Said:
+    def __init__(self):
+        self.lines, self.traces = [], []
+
+    def warning(self, text, *a):
+        self.lines.append(text % a)
+
+    def exception(self, *a):
+        self.traces.append(a)
+
+
+for behind in (False, True):
+    stores = {"services": Memory({LATEST: ssh_on(LATEST)}), "comms": Memory({LATEST: []})}
+    stores["comms"].days[LATEST] = copy_of([], "1")
+    w, sv = watching(CALLED, stores)
+    sv.gate.background = behind                    # as in the running service: the earlier counts are answered while it counts again
+    first = asked(w, "ready")
+    stores["comms"].days[LATEST] = copy_of(calls_on(LATEST), "2")
+    then = asked(w, 3)
+    ok("the day's network communications come in after it was compared: 0 again, then 3" + (" (counted behind the page)" if behind else ""),
+       (first.get("again"), then.get("again")) == (0, 3), f"{first} {then}")
+
+log_ = Said()
+stores = {"services": Memory({LATEST: ssh_on(LATEST)}), "comms": Memory({BEFORE: calls_on(BEFORE)})}
+w, _sv = watching(CALLED, stores, log_)
+r = asked(w, "not_loaded")
+for _ in range(5):                                 # looked at again: tried again each time
+    w.result("50")
+    time.sleep(.05)
+ok("network communications not loaded: its own answer, with what is missing and the day", (r["state"], r.get("missing"), r.get("latest")) == ("not_loaded", "network communications", DAY_LATEST), str(r))
+ok("...one line in the service log, no trace", len(log_.lines) == 1 and DAY_LATEST in log_.lines[0] and not log_.traces, f"{log_.lines} {log_.traces}")
+stores["comms"].days[LATEST] = copy_of(calls_on(LATEST), "3")
+ok("...and compared once they are loaded", asked(w, 3).get("again") == 3)
+
+
+class Failed(Memory):
+    """A store whose day could not be loaded: an empty stand-in, not kept (app.DayStore.get, services.ServiceStore.get)."""
+    def get(self, dt):
+        return Day(LATEST, [])
+
+
+for name, entry in (("a services code", PLAIN), ("an analyst's selection", dict(PLAIN, kind="a"))):
+    r = watching(entry, {"services": Failed({}), "comms": Memory({LATEST: []})})[0].compute(One().get("50"))
+    ok(f"services reports not loaded, {name}: not 0 again", (r["state"], r.get("missing")) == ("not_loaded", "services reports"), str(r))
+
+if H.NODE:
+    src = H.page_src("findings.js")
+    drawn, out = H.run("const el = (t, c, s) => { const n = document.createElement(t); if (c) n.className = c; if (s != null) n.textContent = s; return n; };\n"
+                       "let watchP = null, watchT = null, LOOKS = 0, AFTER = [];\nconst A = JSON.parse(process.argv[1]);\nconst watchOf = async () => (LOOKS++, A);\n"
+                       "globalThis.setTimeout = (f, ms) => { AFTER.push(ms); return 1; }; globalThis.clearTimeout = () => {};\n" + H.extract(src, ["dayTxt", "n0", "watchLine"]) + """
+(async () => { const w = watchLine({ id: "50" }); await null; await null; await null;
+  console.log(JSON.stringify({ lines: lines(w), loading: w.querySelectorAll(".lg-loading").length, again: w.querySelectorAll(".fd-w-again").length, after: AFTER })); })();
+""", {"50": {"state": "not_loaded", "missing": "network communications", "latest": "2026-12-20", "reported_last": "2026-12-16"}})
+    ok("the card says it in words, without the loading line, and looks again after 15 s", drawn == {"lines": ["Reported 16 Dec 2026",
+       "The network communications of 20 Dec 2026 are not loaded yet: not compared"], "loading": 0, "again": 1, "after": [15000]}, out[-400:])
+else:
+    H.no_node(ok, "the card says that the latest day is not loaded")
+    NOT_HERE.append("the card's words for a latest day that is not loaded (needs Node: a maintainer's part, run by LG_SUITE=all)")
+
 
 def call(path, role, user):
     with app.test_request_context(path):
@@ -234,4 +383,7 @@ ok("FINDING_ACT_DAYS=0: nothing ever expires", W.act_until(F.get("1")) == "" and
 os.environ.pop("FINDING_ACT_DAYS")
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

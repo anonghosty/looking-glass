@@ -4,7 +4,7 @@
 # Create a self-signed HTTPS certificate for Looking Glass in data/tls/ and switch the service to HTTPS. The
 # certificate is named after the first name given here, else this machine's name (never the product's).
 # Run it as the user the service runs as (no sudo needed):
-#     ./deploy/make_tls_cert.sh                      # this machine's name and all its addresses
+#     ./deploy/make_tls_cert.sh                      # this machine's name and addresses, and the names of the self-signed one in use
 #     ./deploy/make_tls_cert.sh lookingglass.local   # plus extra names / addresses
 # gunicorn.conf.py serves HTTPS on the same port as soon as data/tls/cert.pem and key.pem exist; this script
 # reloads the service for you. Browsers warn about a self-signed certificate until each screen trusts it: install
@@ -38,7 +38,12 @@ for ip in $(hostname -I 2>/dev/null); do
   case "$ip" in 172.17.*|172.18.*) continue ;; esac            # docker bridges: not reachable by screens
   if [[ "$ip" == *:* ]]; then add "IP:$ip"; else add "IP:$ip"; fi
 done
-for h in "$@"; do
+# no name given: those of the self-signed certificate in use stay (screens open Looking Glass by them); never a CA's
+earlier=(); old=data/tls/cert.pem
+if [[ $# = 0 && -f "$old" ]] && [[ "$(openssl x509 -in "$old" -noout -subject 2>/dev/null | cut -d= -f2-)" = "$(openssl x509 -in "$old" -noout -issuer 2>/dev/null | cut -d= -f2-)" ]]; then
+  mapfile -t earlier < <(openssl x509 -in "$old" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -nE 's/^ *(DNS|IP Address)://p' | grep -vxE 'localhost|127\..*|::1|0:0:0:0:0:0:0:1' || true)
+fi
+for h in "$@" "${earlier[@]}"; do
   if [[ "$h" =~ ^[0-9.]+$ || "$h" == *:* ]]; then add "IP:$h"; else add "DNS:$h"; fi
 done
 
@@ -60,7 +65,8 @@ if ! openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
 fi
 chmod 600 data/tls/new-key.pem; chmod 644 data/tls/new-cert.pem
 if [[ -f data/tls/cert.pem ]]; then
-  keep="data/tls/previous-$(date -u +%Y%m%d-%H%M%S)"; mkdir -p "$keep"; mv data/tls/cert.pem data/tls/key.pem "$keep"/ 2>/dev/null || true
+  # meta.json: what install_cert.py noted of that certificate (its domain), when there is one; mv takes the others without it
+  keep="data/tls/previous-$(date -u +%Y%m%d-%H%M%S)"; mkdir -p "$keep"; mv data/tls/cert.pem data/tls/key.pem data/tls/meta.json "$keep"/ 2>/dev/null || true
   echo "Previous certificate kept in $keep"
 fi
 mv -f data/tls/new-key.pem data/tls/key.pem; mv -f data/tls/new-cert.pem data/tls/cert.pem
@@ -74,7 +80,9 @@ port="$(grep -E '^LG_PORT=' .env 2>/dev/null | cut -d= -f2- || true)"; port="${p
 svc="$(grep -E '^LG_SERVICE=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r" || true)"
 if systemctl is-active --quiet "${svc:-looking-glass}" 2>/dev/null || { [[ -z "$svc" ]] && systemctl is-active --quiet threatmap 2>/dev/null; }; then
   echo "Reloading the service on HTTPS..."
-  bash deploy/reload.sh
+  # not on to Caddy: with the new certificate there and the old one here, every visitor would get an error (502)
+  bash deploy/reload.sh || { echo "NOT FINISHED: the new certificate is in data/tls, but the service did not restart or did not answer (above)."
+    echo "Do what it says; then, with Caddy in front: sudo deploy/caddy_front.sh sync"; exit 1; }
 fi
 if head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass' && grep -q '^# internal: ' /etc/caddy/Caddyfile 2>/dev/null; then
   # Caddy in front of this internal installation (deploy/caddy_front.sh --internal): it serves its own copy, and checks

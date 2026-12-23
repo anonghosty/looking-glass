@@ -37,6 +37,7 @@
   addEventListener("resize", later);
   // the name, subtitle and clocks change width after loading; fit() ends at the same size, so no loop
   if (window.ResizeObserver) { const ro = new ResizeObserver(later); ro.observe(left); ro.observe(right); }
-  document.fonts?.ready?.then(fit);
+  // quiet: the bar was measured once already, and a resize measures it again
+  document.fonts?.ready?.then(fit).catch((e) => console.warn("Looking Glass: the bar could not be measured again with its fonts:", e));
   fit();
 })();

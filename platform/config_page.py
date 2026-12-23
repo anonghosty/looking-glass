@@ -157,6 +157,8 @@ READ_ONLY = [
     ("AUDIT_STALL_REPEAT", "Audit", "Suspicious, first: unfinished sign-ins of one account together", "3", ""),
     ("AUDIT_STALL_ACCOUNTS", "Audit", "Suspicious, first: accounts with one from the same address", "3", ""),
     ("AUDIT_TRIED_COUNT", "Audit", "Suspicious: wrong or locked tries on one account together", "10", ""),
+    ("AUDIT_UNKNOWN_COUNT", "Audit", "Suspicious: tries together with names that do not exist", "3",
+     "Raise this if the count is never 0 on a public installation."),
     ("AUDIT_STALL_WINDOW_MIN", "Audit", "Suspicious: a new group after a quiet time of (minutes)", "60", ""),
     ("AUDIT_FAMILIAR_DAYS", "Audit", "Suspicious: days of the account's sign-ins compared with", "90", ""),
     ("MONGO_HOST", "Database", "Database server", "127.0.0.1", ""),
@@ -356,8 +358,9 @@ def _gunicorn_master():
 
 
 def install(app, ctx):
-    """ctx: base_dir, has_perm, csrf_ok, fresh, audit."""
+    """ctx: base_dir, has_perm, csrf_ok, fresh, audit, throttle (auth.Throttle, optional)."""
     from flask import abort, g, jsonify, make_response, request
+    import lockouts                                     # here: the workers and gunicorn.conf.py read .env without auth.py
     hp, base = ctx["has_perm"], ctx["base_dir"]
     state = {"restart_at": 0.0}
     lock = threading.Lock()
@@ -372,7 +375,7 @@ def install(app, ctx):
 
     def recent_sign_in():
         if not ctx["fresh"]():
-            abort(make_response(jsonify(error="For your security, sign out and sign in again to make changes.", reauth=True), 403))
+            abort(make_response(jsonify(error=lockouts.old_session(ctx.get("throttle"), request.remote_addr or ""), reauth=True), 403))
 
     @app.route("/api/admin/config", methods=["GET", "POST"])
     def api_admin_config():

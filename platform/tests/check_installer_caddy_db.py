@@ -102,7 +102,7 @@ try:
     dialogs = section("# ------------------------------------------------------------------------------------------------------"
                       "---- dialogs", "# ------------------------------------------------------------------------------------"
                       "---------------------- progress", keep_end=False)
-    block = section("    if [ $rc = 3 ]; then\n", "\n      esac\n    fi\n")
+    block = section("    if [[ $rc = 3 ]]; then\n", "\n      esac\n    fi\n")
     head = '''set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"; LOG="$ROOT/run.log"; : > "$LOG"; ORIG_ARGS=()
 UI=text; TITLE=t; B=; R=; D=; MAG=; CYN=; RED=; GRN=; YEL=

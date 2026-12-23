@@ -329,6 +329,21 @@ def tls_checks(cleanup):
     ok("…Caddy in front: it says to give Caddy the new certificate, and the port people use is Caddy's",
        "caddy_front.sh sync" in out and "https://localhost:8443" in out, out[-400:])
 
+    def names():
+        return subprocess.run(["openssl", "x509", "-in", os.path.join(tls, "cert.pem"), "-noout", "-subject", "-ext", "subjectAltName"],
+                              capture_output=True, text=True).stdout
+    ok("…no name given: the self-signed one's names stay, named after this machine", "DNS:lg.internal" in names()
+       and "CN=lg-host" in names().replace(" ", "") and names().count("DNS:lg-host,") == 1, names())
+    tls_run(T, P, "other.internal")
+    ok("…a name given: that one and this machine's, no earlier one (as before)", "DNS:other.internal" in names() and "lg.internal" not in names(), names())
+    for a in (["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "9", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=Made-up CA"],
+              ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "req.pem", "-subj", "/CN=ca.internal", "-addext", "subjectAltName=DNS:ca.internal"],
+              ["x509", "-req", "-in", "req.pem", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "9", "-copy_extensions", "copy", "-out", "cert.pem"]):
+        subprocess.run(["openssl", *a], cwd=tls, capture_output=True, check=True)
+    before = names()
+    tls_run(T, P)
+    ok("…a certificate from a CA gives no name to a self-signed one", "DNS:ca.internal" in before and "DNS:lg-host" in names() and "ca.internal" not in names(), (before, names()))
+
 
 if __name__ == "__main__":
     main()

@@ -4,7 +4,7 @@
 """Locked sign-ins (auth.Throttle limits from .env within bounds; lockouts.py: the admin's list and Unlock). In-process,
 no database, nothing real touched: a fresh Throttle for the counters, the app's own for the routes (test addresses only).
 Run: .venv/bin/python tests/check_lockouts.py"""
-import os, secrets, sys
+import ast, os, pathlib, secrets, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/, for lg_inproc
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
@@ -69,6 +69,59 @@ ok("unlock a whole address: every account tried from it", t.unlock("198.51.100.7
    and not t.locked("198.51.100.7", "name0") and not t.lockouts())
 ok("unlocking what is not locked clears nothing", t.unlock("203.0.113.5") == 0 and t.unlock("203.0.113.5", "bob") == 0)
 
+print("A session too old for changes: every place gives the one shared answer")
+SRC = pathlib.Path(__file__).resolve().parent.parent
+
+
+def called(c):
+    """The name a call goes by: fresh(), auth.fresh(), ctx["fresh"](), ctx.get("fresh", ...)()."""
+    f = c.func
+    if isinstance(f, (ast.Name, ast.Attribute)):
+        return f.id if isinstance(f, ast.Name) else f.attr
+    inner = f.slice if isinstance(f, ast.Subscript) else f.args[0] if isinstance(f, ast.Call) and f.args else None
+    return inner.value if isinstance(inner, ast.Constant) else ""
+
+
+def calls(node, name):
+    return [c for c in ast.walk(node) if isinstance(c, ast.Call) and called(c) == name]
+
+
+def asks_and_answers(tree):
+    """[(line, answered)] of every fresh(): answered by `if not fresh():` with old_session() in what it does. A function
+    that is itself named fresh only passes the question on."""
+    passed = {id(c) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "fresh" for c in calls(f, "fresh")}
+    right = {id(c) for i in ast.walk(tree) if isinstance(i, ast.If) and any(calls(s, "old_session") for s in i.body)
+             for n in ast.walk(i.test) if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not) for c in calls(n.operand, "fresh")}
+    return [(c.lineno, id(c) in right) for c in calls(tree, "fresh") if not c.args and id(c) not in passed]
+
+
+places = [(f"{p.relative_to(SRC)}:{line}", right) for p in sorted([*SRC.glob("*.py"), *SRC.glob("*/*.py")])
+          if p.parent.name != "tests" for line, right in asks_and_answers(ast.parse(p.read_text(encoding="utf-8")))]
+print("  " + ", ".join(where for where, _ in places))
+round_it = [where for where, right in places if not right]
+ok(f"each of the {len(places)} places that ask for a recent sign-in answers through old_session (lockouts.py)",
+   len(places) >= 40 and not round_it, round_it)
+
+
+def not_handed():
+    """The modules that take "old_session" from their ctx and are installed with "fresh" but without it."""
+    out = []
+    for name in ("app.py", "features.py"):
+        tree = ast.parse((SRC / name).read_text(encoding="utf-8"))
+        real = {a.asname or a.name: a.name for i in ast.walk(tree) if isinstance(i, ast.Import) for a in i.names}
+        for c in calls(tree, "install"):
+            module = SRC / f"{real.get(getattr(getattr(c.func, 'value', None), 'id', ''), '')}.py"
+            names = {a.id for a in c.args if isinstance(a, ast.Name)}
+            given = [*c.args, *(s.value for s in ast.walk(tree) if isinstance(s, ast.Assign)
+                                and getattr(s.targets[0], "id", None) in names)]
+            keys = {k.value for a in given for d in ast.walk(a) if isinstance(d, ast.Dict) for k in d.keys if isinstance(k, ast.Constant)}
+            if "fresh" in keys and "old_session" not in keys and '"old_session"' in module.read_text(encoding="utf-8"):
+                out.append(f"{name}:{c.lineno} {module.name}")
+    return out
+
+
+ok("...and app.py and features.py hand it to every module that uses it", not not_handed(), not_handed())
+
 print("The admin's routes")
 import app as A  # noqa: E402
 import stepup  # noqa: E402
@@ -86,16 +139,19 @@ ok("the counters and sessions of this check are kept in a temporary folder",
    throttle.path.startswith(TMP) and sessions.path.startswith(TMP))
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 ADMIN, ANALYST, UA = RUN + "-locks-admin", RUN + "-locks-analyst", "lg-check-lockouts"
+EXTERNAL = RUN + "-locks-external"
 real_get, real_add, logged = users.get, audit.add, []
 # "carol" is an account here: a typed name that is no account is counted under a keyed fingerprint and listed as
 # "an unknown name" (check_fix_r4 covers that); this check locks and unlocks a real account by its name
 users.get = lambda n: ({"status": "active", "role": "admin", "changed": 0} if n == ADMIN else
                        {"status": "active", "role": "analyst", "changed": 0} if n == ANALYST else
+                       {"status": "active", "role": "external", "changed": 0} if n == EXTERNAL else
                        {"status": "active", "role": "analyst", "changed": 0} if (n or "").lower() == "carol" else real_get(n))
 audit.add = lambda ev, **k: logged.append((ev, k))
 tok_a = sessions.create(ADMIN, "127.0.0.1", UA)
 csrf = max((s for s in sessions.s.values() if s["user"] == ADMIN and s.get("csrf")), key=lambda s: s["created"])["csrf"]
 tok_n = sessions.create(ANALYST, "127.0.0.1", UA)
+tok_e = sessions.create(EXTERNAL, "127.0.0.1", UA)
 a = A.app.test_client(); a.set_cookie("lg_session", tok_a)
 n = A.app.test_client(); n.set_cookie("lg_session", tok_n)
 H = {"User-Agent": UA}; HC = dict(H, **{"X-CSRF-Token": csrf})
@@ -177,18 +233,54 @@ try:
        (r.status_code, r2.status_code) == (403, 429) and (r.json or {}).get("reauth"), (r.status_code, r2.status_code))
     ok("...and is told so, with what works instead", all(w in (r.json or {}).get("error", "") for w in (
         "does not work from here", "another administrator", "manage/unlock_signin.py")), r.json)
+    CHANGES = ("/api/asns/identify", "/api/name-sources/refresh", "/api/attack/ctid-trust", "/api/settings/region-matches",
+               "/api/kb/product-rules", "/api/notes/delete", "/api/findings/1/decision", "/api/peace", "/api/password-policy/force",
+               "/api/pipeline/lock", "/api/account/password", "/api/admin/invites", "/api/admin/signin-name",
+               "/api/admin/signin-check", "/api/admin/update", "/api/admin/code-check/run", "/api/connectors/test",
+               "/api/admin/users/nobody/passkeys/reset")
+
+    def told():
+        return {p: (r.status_code, r.get_json(silent=True) or {}) for p in CHANGES for r in [a.post(p, json={}, headers=HC)]}
+    held = told()
     s["persist"], s["created"] = keep
+
+    def told_own(tok):
+        """What one account's own old session is told at its own password change (every role may ask that)."""
+        mine = sessions.s[auth._h(tok)]
+        kept = (mine.get("persist"), mine["created"])
+        mine["persist"], mine["created"] = True, mine["created"] - 13 * 3600
+        c = A.app.test_client()
+        c.set_cookie("lg_session", tok)
+        r = c.post("/api/account/password", json={}, headers=dict(H, **{"X-CSRF-Token": mine["csrf"]}))
+        mine["persist"], mine["created"] = kept
+        return r.status_code, r.get_json(silent=True) or {}
+    KINDS = (("an external account", tok_e, False), ("an analyst", tok_n, False), ("an administrator", tok_a, True))
+    own_held = [told_own(tok) for _, tok, _ in KINDS]
     logged.clear()
     r = a.post("/api/admin/lockouts/unlock", json={"ip": office}, headers=HC)
     ok("confirmed (the fresh check is off here): lifted, the audit entry names the address", r.status_code == 200
        and not throttle.locked(office, "typo3") and any(k.get("target") == office for e, k in logged if e == "login_unlocked"), logged)
+    s["persist"], s["created"] = True, s["created"] - 13 * 3600
+    plain = told()
+    s["persist"], s["created"] = keep
+    for (kind, tok, unlocks), (st, at) in zip(KINDS, own_held):
+        st0, at0 = told_own(tok)
+        end = "ask another administrator, or use manage/unlock_signin.py on the server." if unlocks else "ask an administrator."
+        ok(f"{kind} with an old session at the locked address: told to {end[:-1]}; the status and the other fields as elsewhere",
+           st == st0 == 403 and at.get("error", "").endswith("Do not sign out: " + end) and at == dict(at0, error=at["error"]),
+           ((st, at), (st0, at0)))
+    for p in CHANGES:
+        (st, at), (st0, at0) = held[p], plain[p]
+        ok(f"{p}, a session older than 12 hours: refused as before; only at the locked address the text says not to sign out",
+           st == st0 == 403 and at0.get("error", "").startswith("Sign in again ") and "Do not sign out" in at.get("error", "")
+           and at == dict(at0, error=at["error"]), (held[p], plain[p]))
     import audit_portal
     ok("the Audit portal names it and counts it as a privileged action",
        audit_portal.LABEL.get("login_unlocked") and "login_unlocked" in audit_portal.PRIVILEGED and audit_portal.TAB_OF.get("login_unlocked") == "accounts")
 finally:
     throttle.unlock("192.0.2.77")
     users.get, audit.add = real_get, real_add
-    for tok in (tok_a, tok_n):
+    for tok in (tok_a, tok_n, tok_e):
         sessions.end(key=auth._h(tok))
     sessions.path = saved["sessions"][0]; sessions.s.clear(); sessions.s.update(saved["sessions"][1])
     throttle.path = saved["throttle"][0]; throttle.fail.clear(); throttle.fail.update(saved["throttle"][1])

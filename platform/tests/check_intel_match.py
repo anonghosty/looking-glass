@@ -8,8 +8,10 @@ out over ONLY the records that carry the indicator, side by side; only a match L
 Made-up days (documentation addresses and example domains only); no service, no database.
 Usage: tests/check_intel_match.py"""
 import datetime
+import itertools
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -100,6 +102,22 @@ ok("kind and value are both needed", c.get("/api/intel/match?kind=domain").statu
 
 DENY["on"] = True
 ok("only for researchers and admins (403 otherwise)", c.get(f"/api/intel/match?kind=domain&value={SHARED}").status_code == 403)
+
+print("A request line without its method and version (intel.bare_path)")
+METHODS = ("GET", "POST", "HEAD", "PUT", "OPTIONS")
+# the one pattern used until 2026-12: bare_path answers the same as it on every shape below
+BEFORE = re.compile(r"(?:^(%s)\s+)|(?:(?<!\s)\s+HTTP/[\d.]+$)" % "|".join(METHODS))
+starts = ["", " ", "\t", "\n", "get ", "GETX ", *METHODS, *(m + gap for m in METHODS for gap in (" ", "   ", "\t", "\n", "\u00a0"))]
+middles = ["", "/", "/a", "/abc/d", "/a b", "GET /x", "HTTP/1.1", "/x HTTP/1.1 y", "/x\ny"]
+gaps = ["", " ", "   ", "\t ", "\n", "\u00a0", "\x1c", "\u2003 "]
+ends = ["", " ", "\n", "HTTP/", "HTTP/1.1", "HTTP/2", "HTTP/1.1 ", "HTTP/1.1\n", "HTTP/1.1\n\n", "HTTP/1.1\r\n", "http/1.1", "HTTP/1.x",
+        "HTTP/1HTTP/1", "HTTP/1 HTTP/1", "HTTP/\u0661.\u0661", "/HTTP/1.1"]
+shapes = {"".join(p) for p in itertools.product(starts, middles, gaps, ends)}
+other = [(s, BEFORE.sub("", s), intel.bare_path(s)) for s in sorted(shapes) if BEFORE.sub("", s) != intel.bare_path(s)]
+ok(f"the same answer as before on {len(shapes)} shapes", len(shapes) > 10000 and not other, repr(other[:3]))
+for line, path in (("GET / HTTP/1.1", "/"), ("POST /gate.php HTTP/1.0", "/gate.php"), ("GET HTTP/1.1", "HTTP/1.1"), ("/gate.php", "/gate.php"),
+                   ("/aHTTP/1.1", "/aHTTP/1.1")):
+    ok(f"{line!r} is {path!r}", intel.bare_path(line) == path, repr(intel.bare_path(line)))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

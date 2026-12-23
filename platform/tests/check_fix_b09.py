@@ -117,7 +117,7 @@ ok("the intro's own Escape listener left with it (no second listener on the map 
 
 print("9-6 admin.js: the refresh waits while the admin works")
 ok("the 30-second refresh asks usersBusy() before redrawing the users table",
-   bool(re.search(r'if \(t === "users" && !usersBusy\(\)\) loadUsers\(\);', ADM)))
+   bool(re.search(r'if \(t === "users" && !usersBusy\(\)\) window\.LGLoader\.later\(loadUsers\(\)\);', ADM)))
 ub = body(ADM, "  const usersBusy = () => {", "\n  };\n")
 ok("...busy while the focus or the pointer is in the table, a request runs, a role list is open or the page is hidden",
    all(s in ub for s in ("t.contains(document.activeElement)", 't.matches(":hover")', "button:disabled", ".lgs-pop", "document.hidden")))
@@ -210,7 +210,7 @@ ok("account.js: adding a passkey draws its answer with the last list, no GET fir
 pi = body(ADV, "  function picker() {")
 ok("advisory.js: All networks has a value of its own; the Choose line alone is empty and opens nothing",
    "optVal(n.network)" in pi and 'n === "" ? ALL : n' in pi and 'if (BUSY || sel.value === "") { sel.value = optVal(NET); return; }' in pi
-   and 'openNet(sel.value === ALL ? "" : sel.value)' in pi)
+   and 'showNet(sel.value === ALL ? "" : sel.value)' in pi)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

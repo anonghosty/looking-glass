@@ -500,7 +500,9 @@ def build(d, meta):
         row = lambda x: ([x["ip"], x["network"], x["asn"], x["region"], x["city"], fmt(x["records"]), fmt(x["days"]), x["last"], flag(x),   # noqa: E731
                           x["also"] or "–"] + ([x.get("earlier") or "–"] if other else []))
         tw = W - 2 * M - 28
-        room = H - M - 44 - 30 - 56                      # the table's height on one page
+        facts = d.get("facts_day") or ""                 # a search of several days: which day a row speaks of
+        foot = 46 if facts else 30
+        room = H - M - 44 - foot - 56                    # the table's height on one page
         pages, cur = [], []
         for x in devs:                                   # as many rows as fit (long cells wrap, so rows differ in height)
             if cur and doc.table_height(cols, tw, [row(r) for r in cur + [x]]) > room:
@@ -515,11 +517,14 @@ def build(d, meta):
         for pi, chunk in enumerate(pages):
             # the table lists IP addresses, so it says so (the user, 2026-11-18: "not devices, IP addresses")
             y = doc.new_page("IP addresses")
-            top = doc.card(M, y, W - 2 * M, min(y - 30, 56 + doc.table_height(cols, tw, [row(x) for x in chunk])),
+            card_h = min(y - foot, 56 + doc.table_height(cols, tw, [row(x) for x in chunk]))
+            top = doc.card(M, y, W - 2 * M, card_h,
                            "The IP addresses with the most records" if pi == 0 else "The IP addresses (continued)",
                            f"{fmt(shown)} of {fmt(d['kpis']['devices'])} shown, the most records first; every IP address is in {d['csv_devices']}"
                            + ("" if adv else f", every record in {d['csv_records']}"))      # an advisory sends the devices CSV only
             doc.table(M + 14, top, tw, cols, [row(x) for x in chunk])
+            if facts:
+                doc.text(M + 14, y - card_h - 12, facts, 8, DIM)
 
         # ---------------- across reports and what the devices are: only the parts that have something to show (an empty
         # chart is left out, and the page with it when nothing is left; the key findings already say "none")
@@ -579,7 +584,8 @@ def build(d, meta):
                                                             if pat_ else
                                                             "What these devices carried in the name's other reports: each exact pattern, with its devices by IP address" if adv else
                                                   "What these devices carried in the name's other reports: each exact pattern, with its code to search next"))
-            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), "devices in two or more reports" if pat_ else "devices also in other reports", HexColor("#a9c3ff")),
+            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), "devices in two or more reports" if pat_ else
+                                                  "devices also in other services reports" if d["across"].get("services_only") else "devices also in other reports", HexColor("#a9c3ff")),
                                                  (fmt(d["across"]["patterns_total"]), "exact patterns", TXT),
                                                  (_share(d["across"]["multi"], k["devices"]) if d["across"]["multi"] else "none",
                                                   "of the devices", HexColor("#ffd38a"))])

@@ -70,6 +70,9 @@ WARM_WAIT_MAX = 900                      # svcwarm4: the first check waits for t
 CHECK_EVERY = 24 * 3600                  # then once a day
 KIND_TEXT = {"changed": "Changed: not what the release shipped", "unknown": "Not in the release: added here",
              "link": "Changed: a symbolic link or a second name, not a file as the release shipped it"}
+# a file kept as yours earlier that changed since
+AGAIN_TEXT = {"changed": "Changed again since it was kept as yours: not what the release shipped",
+              "unknown": "Changed again since it was kept as yours: not in the release, added here"}
 GUIDE = ("Check the whole installation against the signed release: on the server, in the Looking Glass folder, run "
          "platform/deploy/verify_install.py --fetch (and, for the database pipeline, add --folder database). It fetches "
          "the release's signed tag from GitHub, checks its signature and compares every code file. A shipped file that "
@@ -127,6 +130,19 @@ def folders(base):
     # shared/code_check.json; scan() takes its findings from there (pipeline_link.code_check)
     if pdir and os.path.abspath(str(pdir)) != out[0][1] and not pipeline_link.shared_mode(pdir):
         out.append(("database", os.path.abspath(str(pdir))))
+    return out
+
+
+def named_folders(base):
+    """{part: folder} for a move command: folders(), and in shared mode the pipeline's folder too, which the service
+    itself does not look into."""
+    out = dict(folders(base))
+    try:
+        pdir = pipeline_link.find_dir(base)
+    except Exception:                    # noqa: BLE001  (no pipeline here)
+        pdir = None
+    if pdir:
+        out.setdefault("database", os.path.abspath(str(pdir)))
     return out
 
 
@@ -533,8 +549,12 @@ def check(base, audit, now=None):
                     # release shipped it. The decision is dropped; it did NOT leave the folder (audit 2026-11-27: a
                     # false code_integrity_removed was written here)
                     continue
+                # shared mode: this service cannot look into the pipeline's folder, so only what its check says is known
+                gone = ("is no longer listed by the pipeline's own code check (moved, or as the release ships it)"
+                        if part == "database" and pipeline_link.shared_mode(pinfo["folder"])
+                        else "is no longer in the code folder")
                 audit.add("code_integrity_removed", user=SYSTEM_USER, target=k,
-                          detail=f"the file marked not ours (sha256 {d.get('sha256')}) is no longer in the code folder")
+                          detail=f"the file marked not ours (sha256 {d.get('sha256')}) {gone}")
         st["decided"] = decided
         # an approval whose file is now exactly what the release ships is dropped, recorded once (the architect,
         # 2026-12-02: the list stays honest; that old content put back later is flagged again)
@@ -837,15 +857,13 @@ def install(app, ctx):
         for f in st.get("findings") or []:
             d = decided.get(f["key"]) if isinstance(decided.get(f["key"]), dict) else None
             d = d if d and d.get("sha256") == f["sha256"] else None      # a decision is for that exact content
-            kt = KIND_TEXT.get(f["kind"], f["kind"])
+            # kept as ours earlier at another SHA-256 (the architect, E, 2026-12-08: it read like a first-time finding)
+            again = f["kind"] != "link" and f["key"] in ap_now and ap_now[f["key"]] != f["sha256"]
+            kt = (AGAIN_TEXT if again else KIND_TEXT).get(f["kind"], f["kind"])
             if f["kind"] == "link":
                 kt = ("HIGH: " if f.get("high") else "") + f"{kt} ({link_text(f)})"
             elif is_shadowing(f):
                 kt = f"HIGH: {f.get('why') or 'compiled Python imported in place of a module'}; {kt}"
-            # kept as ours earlier at another SHA-256 (the architect, E, 2026-12-08: it read like a first-time finding)
-            again = f["kind"] != "link" and f["key"] in ap_now and ap_now[f["key"]] != f["sha256"]
-            if again:
-                kt = f"Changed again since it was kept as yours; {kt}"
             fs.append({"key": f["key"], "kind": f["kind"], "kind_text": kt, "high": bool(f.get("high")),
                        "compiled": is_compiled(f), "listed": f["key"] in listed, "kept_before": again,
                        "landed": landed(f, shas),
@@ -882,7 +900,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx.get("fresh", lambda: False)():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours)."), reauth=True), 403
         if not all(k in ctx for k in ("users", "throttle", "client")):
             return jsonify(error="This needs a signed-in administrator's own password."), 403
         return None
@@ -986,7 +1004,7 @@ def install(app, ctx):
                                                  f"Security → Code check: wrong password (not ours: {f['key']})")
         if bad:
             return bad
-        folder = dict(folders(base)).get(f["part"])
+        folder = named_folders(base).get(f["part"])
         if not folder:
             return jsonify(error="That file's folder is no longer found.", **view(st)), 409
         u = me()
@@ -1076,14 +1094,7 @@ def install(app, ctx):
             return bad
         u = me()
         full = (ctx.get("people_name") or (lambda x: ""))(u) or people.person_label(u)   # never the sign-in name
-        fl = dict(folders(base))
-        if "database" not in fl:                    # shared mode: the service sees only shared/, the folder is still named
-            try:
-                pdir = pipeline_link.find_dir(base)
-                if pdir:
-                    fl["database"] = os.path.abspath(str(pdir))
-            except Exception:                       # noqa: BLE001  (no pipeline here)
-                pass
+        fl = named_folders(base)
         cmds = []
         with _LOCK:
             ap = approved(base)
@@ -1136,14 +1147,7 @@ def install(app, ctx):
             return bad
         u = me()
         full = (ctx.get("people_name") or (lambda x: ""))(u) or people.person_label(u)   # never the sign-in name
-        fl = dict(folders(base))
-        if "database" not in fl:                    # shared mode: the service sees only shared/, the folder is still named
-            try:
-                pdir = pipeline_link.find_dir(base)
-                if pdir:
-                    fl["database"] = os.path.abspath(str(pdir))
-            except Exception:                       # noqa: BLE001  (no pipeline here)
-                pass
+        fl = named_folders(base)
         done = []
         with _LOCK:
             ap = approved(base)

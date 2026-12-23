@@ -70,7 +70,7 @@ import facets as _facets  # noqa: E402  (drop-down counts that follow the other 
 import counting_keys as _ck  # noqa: E402  (one rule for regions and networks on every page: count audit round 2)
 import filesig  # noqa: E402
 import svc_onepass as _onepass  # noqa: E402  (the analysis's one pass over the records, svcwarm 2026-12-10)
-from shares import pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
+from shares import count, pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 
 import privacy as _privacy  # noqa: E402  (free_text, kept_value: what a masked viewer gets of a record's text)
 
@@ -866,19 +866,19 @@ def register(app, ctx):
         n = len(sel)
         if metric in ("hosts", "events"):
             hosts_list(list(sel), "Hosts, ranked for follow-up",
-                       f"{n:,} hosts. Hosts with several issues, critical records or several reports come first.")
+                       f"{count(n, 'host')}. Hosts with several issues, critical records or several reports come first.")
         elif metric == "vulnerable":
             ips = [ip for ip, h in sel.items() if h["issues"]]
-            hosts_list(ips, "Hosts with issues", f"{len(ips):,} hosts have a concrete issue (CVE, weak encryption, expired certificate, admin panel, implant or compromise).",
+            hosts_list(ips, "Hosts with issues", f"{count(len(ips), 'host')} {'has' if len(ips) == 1 else 'have'} a concrete issue (CVE, weak encryption, expired certificate, admin panel, implant or compromise).",
                        "No host in this selection has an issue.")
         elif metric == "multi":
             ips = [ip for ip in sel if len(day_issues.get(ip, ())) > 1]
-            hosts_list(ips, "Hosts with multiple issues", f"{len(ips):,} hosts carry more than one issue across all their reports of the day. These have the largest attack surface. "
+            hosts_list(ips, "Hosts with multiple issues", f"{count(len(ips), 'host')} {'carries' if len(ips) == 1 else 'carry'} more than one issue across all their reports of the day. These have the largest attack surface. "
                        "Filter the view shows these hosts with all their reports.",
                        "No host in this selection has more than one issue, in any of its reports.", wide=True)
         elif metric == "cross":
             ips = [ip for ip in sel if len(day_reports.get(ip, ())) > 1]
-            hosts_list(ips, "Hosts in several reports", f"{len(ips):,} hosts appear in more than one Shadowserver report on the same day, for example an exposed admin panel and an old SSH server. "
+            hosts_list(ips, "Hosts in several reports", f"{count(len(ips), 'host')} {'appears' if len(ips) == 1 else 'appear'} in more than one Shadowserver report on the same day, for example an exposed admin panel and an old SSH server. "
                        "Filter the view shows these hosts with all their reports.",
                        "None of these hosts appear in another report.", wide=True)
         elif metric == "issues":
@@ -893,7 +893,7 @@ def register(app, ctx):
             group_list(lambda e: region_label(e["region"]), lambda v: v, "Regions", "Regions of the country, and the records "
                        "whose region is not known as Unknown region; click one to analyse it.", "region", "Region")
         elif metric == "share":
-            group_list(lambda e: e["family"], lambda v: v, "Report families", f"{len(evs):,} of the day's {len(day.events):,} records, by report family.", "family", "Family")
+            group_list(lambda e: e["family"], lambda v: v, "Report families", f"{len(evs):,} of the day's {count(len(day.events), 'record')}, by report family.", "family", "Family")
         return out
 
     @app.route("/api/svc/regions")

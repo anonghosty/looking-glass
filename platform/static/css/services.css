@@ -40,8 +40,10 @@
 .stage-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 .stage-legend .ramp { display: inline-block; width: 140px; height: 8px; border-radius: 4px; vertical-align: middle; margin: 0 6px;
   background: linear-gradient(90deg, #1d2a4a, #1f6f8b, #2bb07f, #f5b54a, #e5484d); }
-.region-notice { position: fixed; z-index: 6; top: calc(var(--hud-h) + var(--gutter) * 2 + 64px); left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 12px; max-width: min(620px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 10px;
+/* in the stage bar, one under the other: the regions notice, then the line of what is still lost (app.css .toast.stays) */
+.stage-bar > .toast.stays { position: static; margin: 0; max-width: 100%; pointer-events: auto; }
+.region-notice { pointer-events: auto;
+  display: flex; align-items: center; gap: 12px; max-width: min(620px, 100%); padding: 10px 14px; border-radius: 10px;
   background: rgba(20,20,23,.96); border: 1px solid rgba(245,181,74,.6); box-shadow: 0 12px 30px rgba(0,0,0,.5); font-size: 13px; color: var(--text); }
 .stage-waiting { position: fixed; z-index: 5; top: 45%; left: calc(var(--left-w) + var(--gutter) * 2); right: calc(var(--right-w) + var(--gutter) * 2);
   text-align: center; color: var(--text-2); font-size: 14px; padding: 0 24px; text-shadow: 0 1px 3px #000; }
@@ -76,6 +78,18 @@
   body.svc .r-dst::before { content: "Device"; }
 }
 @media (max-width: 700px) { .stage-legend { display: none; } .stage-hint { display: none; } .stage-bar .seg button { padding: 5px 10px; font-size: 11px; } }
+
+/* low screens (a phone held sideways): no hint and no legend, as on phones, the zoom buttons in the switch's row, and the stream
+   begins below that row (32px), its list scrolls */
+@media (min-width: 540px) and (max-height: 480px) {
+  :root { --gutter: 8px; }
+  .stage-hint, .stage-legend { display: none; }
+  .map-zoom { flex-direction: row; top: calc(var(--hud-h) + var(--gutter) * 2); bottom: auto; }
+  .stream { max-height: calc(100% - var(--hud-h) - var(--gutter) * 4 - 32px - env(safe-area-inset-bottom)); }
+}
+
+/* small screens, the list hidden: the regions notice on the stage reaches the zoom buttons, which then stand side by side under it */
+@media (max-width: 800px) and (max-height: 660px) { .stage-bar:has(> .region-notice:not([hidden])) ~ .map-zoom { flex-direction: row; } }
 
 /* keyboard use (WCAG 2.1.1 / 2.4.7, the keyboard pass of 2026-11-17): every control shows where focus is */
 [tabindex="0"]:focus-visible, [role="button"]:focus-visible, .click:focus-visible, canvas:focus-visible, th:focus-visible,

@@ -390,7 +390,22 @@ try:
     ok("analysis of an infection: its events, hosts, the regular beacon and the peak hour", r.status_code == 200
        and j.get("total") == 6 and j.get("hosts") == 2 and j.get("regular_beacons", 0) >= 1 and j.get("peak_hour") is not None, j.get("total"))
     ok("…plain-language findings, the other reports of its hosts among them",
-       any("also appear in other reports" in s for s in j.get("insights", [])), j.get("insights"))
+       any("1 of these hosts also appears in other reports" in s for s in j.get("insights", [])), j.get("insights"))
+    # both reports of one class: what is said of hosts whose reports are all of one kind, for one host and for two
+    was = ENTRIES[1]["class"], A.store.get
+    try:
+        ENTRIES[1]["class"] = SRC_A["class"]
+        second = dict(next(e for e in EVENTS if e["source"] == SRC_B["name"]), id="cov-second", src_ip="192.0.2.2")
+        for hosts, start_, events in ((1, "It is", EVENTS), (2, "Each of them is", sorted([*EVENTS, second], key=lambda e: e["_t"]))):
+            one_kind = A.Day(START, events)
+            one_kind.per_source, one_kind.by_src, one_kind.raw_total = DAY.per_source, {}, len(events)
+            one_kind.gen, one_kind.settings_version = DAY.gen, DAY.settings_version
+            A.store.get = lambda dt=None, d=one_kind: d
+            said = " ".join((c.get("/api/insight?kind=infection&value=examplebot", headers=R).json or {}).get("insights", []))
+            ok(f"…{hosts} host(s) in two reports of one kind: said of the kind, not as several of one report", f"{hosts} of these hosts also appear" in said
+               and f"{start_} in reports of one kind of activity only (for example two sinkhole reports), which can mean several infections on the same device." in said, said)
+    finally:
+        ENTRIES[1]["class"], A.store.get = was
     ok("an unknown kind: 400", c.get("/api/insight?kind=nope", headers=R).status_code == 400)
     for kind, value, want in (("source", SRC_A["name"], 9), ("src_ip", "192.0.2.1", 5), ("dst_port", "22", 2),
                               ("route", "KUMASI|GH>ASHBURN|US", None), ("dst_place", "ASHBURN|US", 11),

@@ -139,7 +139,8 @@ const document = { body: new N("body"), documentElement: new N("html"), createEl
   querySelector: (s) => document.body.querySelector(s), querySelectorAll: (s) => document.body.querySelectorAll(s), addEventListener() {} };
 const window = globalThis; window.document = document; window.addEventListener = () => {}; window.innerWidth = 1200; window.innerHeight = 800;
 window.matchMedia = () => ({ matches: false, addEventListener() {} });
-window.LGLoader = { ready() {}, errorText: (e) => String(e), wait: (p) => p, busy() {}, saveBlob() {} };
+window.LGLoader = { ready() {}, errorText: (e) => String(e), wait: (p) => p, busy() {}, saveBlob() {}, foot() {},
+  later: (p, say) => { p.catch(say ? (e) => say(String(e)) : keep); } };
 const location = { search: "", hash: "", href: "http://localhost/", pathname: "/" };
 const history = { replaceState() {}, pushState() {} };
 // a page's own errors are kept (a check prints them when it fails), never a crash of the stand-in

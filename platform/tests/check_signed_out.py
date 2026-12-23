@@ -231,7 +231,7 @@ blobs = _ip.found
 import json as _json  # noqa: E402
 import signin_assets as _SA  # noqa: E402
 _built = _SA.build(ROOT, b"\0" * 32)
-_norm = lambda s: re.sub(r"\bk[0-9a-f]{7}\b", "k", s).strip()  # noqa: E731
+_norm = lambda s: re.sub(r"\bk[0-9a-f]{12}\b", "k", s).strip()  # noqa: E731
 _code = {_norm(t) for t in _built["js"].values()}
 _land = _json.load(open(os.path.join(ROOT, "static", _SA.LAND), encoding="utf-8"))
 
@@ -257,7 +257,7 @@ _st = re.search(r"<style>(.*?)</style>", rest, re.S)
 # else in the style (a figure, a value) keeps it from being set aside, and the rows below then judge it (suitefix).
 _tpl = open(os.path.join(ROOT, "templates", "auth_base.html"), encoding="utf-8").read()
 _tail_m = re.search(r"<style>\{\{ signin_css\(\) \}\}(.*?)</style>", _tpl, re.S)
-_tail = re.sub(r"\{\{ sn\(\"[^\"]+\"\) \}\}", "k0000000", _tail_m.group(1)) if _tail_m else None
+_tail = re.sub(r"\{\{ sn\(\"[^\"]+\"\) \}\}", "k" + "0" * 12, _tail_m.group(1)) if _tail_m else None
 
 
 def _style_ours(s):

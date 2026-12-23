@@ -206,6 +206,11 @@ ok("…and a tab (TAB_OF)", not no_tab, {n: sorted(names[n])[:2] for n in no_tab
 tabs = {t for t, _ in audit_portal.TABS}
 ok("every TAB_OF names one of the portal's tabs", all(t in tabs for t in audit_portal.TAB_OF.values()),
    sorted({t for t in audit_portal.TAB_OF.values() if t not in tabs}))
+kept = (("password_changed_self", "Changed own password (Your account)", "accounts"),
+        ("password_change_failed", "Own password change refused (wrong current password)", "auth"),
+        ("quarterly_purge_password_failed", "Quarterly purge switch: wrong password", "config"))
+moved = [e for e, label, tab in kept if (audit_portal.LABEL.get(e), audit_portal.TAB_OF.get(e)) != (label, tab)]
+ok("own password and the purge switch's password keep their name and tab", not moved, moved)
 ok("no label is left empty", all(str(v).strip() for v in audit_portal.LABEL.values()))
 views = getattr(audit_portal, "DATA_VIEWS", frozenset())
 ok("host-level data shown (not downloaded) is on the data tab and kept out of the export count (DATA_VIEWS)",

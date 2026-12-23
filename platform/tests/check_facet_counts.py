@@ -85,7 +85,7 @@ S = os.environ.get("LG_HELD_DIR", "")
 js_path = os.path.join(S, "app.js.new") if S and os.path.exists(os.path.join(S, "app.js.new")) else os.path.join(HERE, "static", "js", "app.js")
 js = open(js_path, encoding="utf-8").read()
 ok("the map page asks with the filters, again whenever one changes, dropping slower older answers",
-   "p = filterParams()" in js and "loadGeo(true); loadFacets(); }, 250)" in js and "if (my !== loadFacets.seq) return;" in js)
+   "p = filterParams()" in js and re.search(r"loadGeo\(true\); (?:void )?loadFacets\(\); \}, 250\)", js) and "if (my !== loadFacets.seq) return;" in js)
 ok("…a chosen value with nothing left is still listed (0), so it can be taken off", "function withChosen(rows, key)" in js
    and js.count("withChosen(") >= 12)
 ok("…the focused box or button keeps the keyboard focus when the lists are rebuilt (and move smoothly, 2026-11-20)",

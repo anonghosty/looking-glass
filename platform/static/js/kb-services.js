@@ -86,11 +86,11 @@
     asks: ["Check pattern fields first", (a, b) => (b.pattern_asks?.length && b.hosts ? 1 : 0) - (a.pattern_asks?.length && a.hosts ? 1 : 0) || b.hosts - a.hosts],
     issues: ["Most issues on their hosts", (a, b) => b.issues_total - a.issues_total || (b.exploited || 0) - (a.exploited || 0) || b.hosts - a.hosts],
     kev: ["Actively exploited first", (a, b) => (b.exploited || 0) - (a.exploited || 0) || b.issues_total - a.issues_total],
-    sink: ["Most hosts calling sinkholes", (a, b) => sinkN(b) - sinkN(a) || b.hosts - a.hosts],
+    sink: ["Most hosts in network communications", (a, b) => sinkN(b) - sinkN(a) || b.hosts - a.hosts],
     severity: ["Severity", (a, b) => (SEVN[b.severity] || 0) - (SEVN[a.severity] || 0) || b.hosts - a.hosts],
     name: ["Name", (a, b) => a.title.localeCompare(b.title)] };
   const FILTERS = { asks: ["Check pattern fields", (x) => x.pattern_asks?.length && x.hosts], issues: ["With issues", (x) => x.issues_total > 0],
-    kev: ["Actively exploited", (x) => x.exploited > 0], sink: ["Calling sinkholes", (x) => sinkN(x) > 0] };
+    kev: ["Actively exploited", (x) => x.exploited > 0], sink: ["In network communications", (x) => sinkN(x) > 0] };
   const sinkN = (x) => (x.infections || []).reduce((s, i) => s + i.hosts, 0);
   let sortBy = "hosts"; const on = new Set(); const open = new Set();
   function controls() {
@@ -183,12 +183,12 @@
       if (all && x.issues_total > x.issues.length) iss.append(el("span", "muted", `the ${x.issues.length} with most hosts of ${fmt(x.issues_total)}: all in Intel gathered › About this report`));
       if (infs.length) {
         const iw = el("div", "svc-infs");
-        iw.append(el("span", "svc-infs-h", "Calling sinkholes"));
+        iw.append(el("span", "svc-infs-h", "Network communications"));
         for (const i of all ? infs : infs.slice(0, 4)) {
           const b = el("button", "dz-pill svc-ip svc-inf", i.name); b.type = "button";
           b.prepend(el("i", "svc-sinkdot", ""));
           b.append(el("em", "svc-n", fmt(i.hosts)));
-          b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"} of this report also call a botnet sinkhole as ${i.name}: open Intel gathered for ${i.name}`;
+          b.title = `${fmt(i.hosts)} host${i.hosts === 1 ? "" : "s"} of this report ${i.hosts === 1 ? "is" : "are"} also in the network communications reports as ${i.name}: open Intel gathered for ${i.name}`;
           b.addEventListener("click", () => window.LGIntel?.open(i.name, "infections")); iw.append(b);
         }
         iss.append(iw);
@@ -204,7 +204,7 @@
       what.append(src);
       const act = el("td", "dz-act");
       const det = el("button", "lg-btn sm primary", "Intel gathered"); det.type = "button"; det.addEventListener("click", () => openDetail(x.name));
-      det.title = "The patterns, combinations and codes of this report, the other reports its hosts are in, and the sinkholes they call";
+      det.title = "The patterns, combinations and codes of this report, and the other reports its hosts are in, the network communications reports too";
       const nb = el("button", "lg-btn sm ghost", "Notes"); nb.type = "button"; nb.hidden = !window.LGNotes;
       nb.addEventListener("click", () => window.LGNotes?.open(x.name, "services", x.title));
       act.append(det, nb);
@@ -286,7 +286,7 @@
     // what the reports show here
     const fig = el("section", "svc-block svc-figs"); fig.append(el("h4", null, "Seen here (the days in memory)"));
     const nums = el("div", "svc-nums"); nums.append(el("div", null, ""), el("div", null, ""));
-    nums.children[0].append(el("b", null, fmt(d.hosts)), el("span", null, "hosts")); nums.children[1].append(el("b", null, fmt(d.records)), el("span", null, "records"));
+    nums.children[0].append(el("b", null, fmt(d.hosts)), el("span", null, d.hosts === 1 ? "host" : "hosts")); nums.children[1].append(el("b", null, fmt(d.records)), el("span", null, d.records === 1 ? "record" : "records"));
     fig.append(nums, el("p", "muted svc-privacy", "Counts only: researchers never see a host's address."));
     right.append(fig);
     const issS = el("section", "svc-block"); issS.append(el("h4", null, `Issues found on these hosts${d.issues_total ? ` (${d.issues_total})` : ""}`));

@@ -14,6 +14,7 @@ ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
 # name: (when not set, the safe side, words for on, words for off); the first word is the one to write
 SWITCHES = {
     # the pipeline's .env
+    # no choice any more (2026-12-22): off, the mailbox is not read (mail_sources.py) and the bell says so
     "IMAP_VERIFY_TLS": (True, True, ("true",) + ON, ("false",) + OFF),
     # the platform's .env
     "MFA_REQUIRED": (True, True, ON, ("0",)),
@@ -83,6 +84,7 @@ def problems(names, env=None):
         is_on, clear = read(name, env.get(name))
         if not clear:
             _, _, on_words, off_words = SWITCHES[name]
-            out.append(f"{name} is neither on nor off, so it counts as {'on' if is_on else 'off'}: "
-                       f"write {name}={on_words[0]} or {name}={off_words[0]}")
+            write = "remove the line or write IMAP_VERIFY_TLS=true" if name == "IMAP_VERIFY_TLS" else (
+                f"write {name}={on_words[0]} or {name}={off_words[0]}")
+            out.append(f"{name} is neither on nor off, so it counts as {'on' if is_on else 'off'}: {write}")
     return out

@@ -118,18 +118,18 @@
   // where these hosts were seen: a row per group, every report with the group's number
   const GROUPS = { more: "lg-btn sm", list: () => el("div", "ax-what"), put: (w, x) => {
     const r = el("div", "ax-src-r"), l = el("div", "ax-set"); r.append(el("b", null, x.label), l); w.append(r);
-    for (const y of x.reports || []) { const c = el("span", "ax-issue"); c.title = y.kind || ""; c.append(document.createTextNode(y.title), el("em", null, fmt(x.n))); l.append(c); }
+    for (const y of x.reports || []) { const c = el("span", "ax-issue"); c.title = window.LGKindName(y.kind); c.append(document.createTextNode(y.title), el("em", null, fmt(x.n))); l.append(c); }
     if (!x.reports) l.append(el(x.sum ? "b" : "span", x.sum ? null : "ax-hint", x.what));
   } };
   // infections from the services side: the hosts calling botnet sinkholes, with the sinkhole code per services report
   function sinkholeRows(sec, x) {
     if (!x.infections.length) { sec.append(empty("None of these hosts is in the network communications reports of the report day.")); return; }
-    sec.append(el("p", "ax-xsum", `${pl(x.infections_hosts, "host")} of the selection call botnet sinkholes:`));
+    sec.append(el("p", "ax-xsum", `${pl(x.infections_hosts, "host")} of the selection ${x.infections_hosts === 1 ? "is" : "are"} in the network communications reports:`));
     const ul = el("ul", "ax-list");
     // one row and one code per infection, its services reports named (the user, 2026-11-19: not one per report)
     for (const i of x.infections) {
       const what = el("div", "ax-what"); what.append(chips([i.name])); if (i.sets) what.append(seenIn(i.sets));
-      ul.append(codeRow(i.code, `Hosts also calling botnet sinkholes as ${i.name}`, what, pl(i.hosts, "host"), true));
+      ul.append(codeRow(i.code, `Hosts also in the network communications reports as ${i.name}`, what, pl(i.hosts, "host"), true));
     }
     sec.append(ul);
   }
@@ -292,11 +292,14 @@
     const x = d.cross || { infections: [], issues: [], services: [], days: [] };
     // could not be counted (cross: null): the sections that need it say so, never "none"
     const counted = (draw, sec) => { if (d.cross) draw(sec, x); else sec.append(empty("Could not be counted just now: open this page again in a moment.")); };
-    const mem = (x.days || []).length ? ` (the report day: ${x.days.join(", ")})` : "";
+    // each platform keeps its own days: the infections are named with theirs
+    const dayOf = (days) => ((days || []).length ? ` (the report day: ${days.join(", ")})` : "");
+    const mem = dayOf(x.days), infMem = dayOf(x.stores?.communications || x.days);
     // where these hosts were seen: one row per exact set of reports, adding up to every device (across-tally.js)
     if (x.tally) {
       const w = el("section", "ax-src");
-      w.append(el("h2", null, `Where these hosts were seen: ${pl(x.tally.devices, "device")}`), window.LGTally.draw(x.tally, GROUPS), window.LGTally.byReport(x.sources, x.tally.devices, SEEN));
+      w.append(el("h2", null, `Where these hosts were seen: ${pl(x.tally.devices, "device")}`), ...(x.stores?.differ ? [el("p", "ax-hint", window.LGTally.days(x.stores))] : []),
+        window.LGTally.draw(x.tally, GROUPS), window.LGTally.byReport(x.sources, x.tally.devices, SEEN));
       main.append(w);
     } else main.append(el("p", "ax-empty", "The other categories could not be counted just now: open this page again in a moment."));
     // the analyst asked about the combinations across reports only: those first, the other categories folded below
@@ -310,7 +313,7 @@
     const rest = acrossOnly ? el("details", "ax-rest") : null;
     if (rest) { rest.append(el("summary", null, "Other categories: infections, CVEs and issues, services")); main.append(rest); }
     // 1. infections
-    const inf = section("inf", "Infections", d.section === "issues" ? `These hosts in the network communications reports${mem}: the infections they call botnet sinkholes as.` : "The infections and categories in exactly the analyst's records, with their combinations.", rest);
+    const inf = section("inf", "Infections", d.section === "issues" ? `These hosts in the network communications reports${infMem}: the infections they have there.` : "The infections and categories in exactly the analyst's records, with their combinations.", rest);
     if (d.section === "issues") counted(sinkholeRows, inf); else nameCards(inf, d);
     // 2. CVEs and issues
     const cve = section("cve", "CVEs and issues", d.section === "issues" ? "The CVEs and issues in exactly the analyst's records, with their combinations." : `What the services scans found on these hosts${mem}.`, rest);
@@ -360,5 +363,5 @@
       main.append(rp);
     }
   }
-  load();
+  window.LGLoader.later(load(), (words) => { window.LGLoader.ready(); main.append(el("p", "ax-empty", `Could not show it: ${words}`)); });
 })();

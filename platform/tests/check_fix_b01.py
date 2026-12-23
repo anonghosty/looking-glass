@@ -21,8 +21,10 @@ Stand-ins for the code book, the findings and the days; temporary folders only; 
 LG_FIX_SRC=<folder> runs the checks against another copy of the platform's modules (the audited tree, to show they
 fail there). Run: .venv/bin/python tests/check_fix_b01.py"""
 import atexit
+import itertools
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -377,6 +379,23 @@ for how in ("rich", "para"):
     every = "".join(t for _, t, _, _ in doc.drawn)
     ok(f"{how}(): nothing drawn past the right margin (was: the URL ran off the page)", worst <= right + 0.5, f"{worst:.0f} > {right}")
     ok(f"{how}(): …and every character of the URL is drawn (never cut)", "".join(URL.split()) in every.replace(" ", ""))
+
+
+def earlier_rich(raw):
+    """What one line of an advisory drew with the patterns before 2026-12-22: (text, bold), the mark first."""
+    mb = re.match(r"^\s*[-*•]\s+(.*)$", raw)
+    mn = re.match(r"^\s*(\d{1,3})[.)]\s+(.*)$", raw)
+    mark, body = ("•", mb.group(1)) if mb else (f"{mn.group(1)}.", mn.group(2)) if mn else ("", raw)
+    return [(mark, True)] * bool(mark) + [(w, i % 2 == 1) for i, seg in enumerate(body.split("**")) for w in seg.split()]
+
+
+wrong = []
+for parts in itertools.product(["", " ", "\t ", "\u00a0", "-", "*", "•", "3.", "1234)", "12)", "word", "**bold**"], repeat=4):
+    doc = FakeDoc()
+    advisory_pdf.Flow(doc, "Advisory").rich("".join(parts))
+    if [(t, b) for _, t, _, b in doc.drawn] != earlier_rich("".join(parts)):
+        wrong.append("".join(parts))
+ok("rich(): bullets, numbers and bold words drawn as with the earlier patterns", not wrong, wrong[:3])
 
 # ====================================================================== the network registry (1-6, 1-7)
 import asn_lookup  # noqa: E402

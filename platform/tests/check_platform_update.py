@@ -11,7 +11,10 @@
 2. The page's API: administrators only, CSRF, a recent sign-in; refused without the helper, on a working copy, while a
    run is busy, and without a release; a good request is written owner-only and recorded in the audit log; installing
    asks for the every-time confirmation (stepup.py), looking for one does not.
+   The page itself (platform-update.js under Node): the last run's result once, only that run's steps under it, the
+   other runs closed with their dates, and what is left to do on the server.
 3. The files: the helper's units run as the installation's user, never root, with the code writable only for the run.
+Without Node the page's part is named as left out and the run exits 77 (a failure with LG_SUITE=all).
 Nothing outside temporary folders is touched. Needs git and ssh-keygen. Run: .venv/bin/python tests/check_platform_update.py"""
 import atexit, importlib.util, json, os, shutil, stat, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +23,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "deploy"))
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -85,7 +89,7 @@ bad_key, _, _ = key("someone-else")
 # ---- the "GitHub": one repository with platform/ (and the run's stand-ins for the backup, libraries and restart)
 src = os.path.join(tmp, "src")
 os.makedirs(os.path.join(src, "platform", "deploy")); os.makedirs(os.path.join(src, "platform", "manage"))
-STUB = "#!/bin/sh\necho \"{0} ran\"\n[ -f \"$(dirname \"$0\")/../data/fail_{0}\" ] && {{ echo \"{0} failed\"; exit 1; }}\nexit 0\n"
+STUB = "#!/bin/sh\necho \"{0} ran\"\n[ -f \"$(dirname \"$0\")/../data/fail_{0}\" ] && {{ echo \"{0} failed\"; grep -q once \"$(dirname \"$0\")/../data/fail_{0}\" && rm \"$(dirname \"$0\")/../data/fail_{0}\"; exit 1; }}\nexit 0\n"
 for rel, name in (("manage/backup.sh", "backup"), ("deploy/update_libraries.sh", "libraries"), ("deploy/reload.sh", "reload")):
     p = os.path.join(src, "platform", rel)
     open(p, "w").write(STUB.format(name)); os.chmod(p, 0o755)
@@ -152,22 +156,100 @@ ok("an unsigned release tag is refused, the code untouched", st.get("state") == 
 rc, st = request("update", "v2026.11.27")
 ok("a tag signed by another key is refused, the code untouched", st.get("state") == "failed" and "NOT good" in st.get("result", "")
    and version() == "1", st.get("result"))
-open(os.path.join(project, "data", "fail_libraries"), "w").write("x")
+open(os.path.join(project, "data", "fail_libraries"), "w").write("once")      # the roll back's own libraries step goes through
 before = head()
 rc, st = request("update", "v2026.11.25")
 ok("the libraries step fails: the previous release is put back", st.get("state") == "rolled_back" and head() == before and version() == "1",
    st.get("result"))
+ok("…and says so: back, restarted and running", st.get("result", "").endswith("The previous release is back. Looking Glass has restarted and is running."), st.get("result"))
+open(os.path.join(project, "data", "fail_libraries"), "w").write("x")
+rc, st = request("update", "v2026.11.25")
+ok("the libraries fail in the roll back too: 'failed', the code back, the command named, never 'is back'", rc == 1 and st.get("state") == "failed"
+   and head() == before and version() == "1" and "deploy/update_libraries.sh, then sudo systemctl restart looking-glass" in st.get("result", "")
+   and "is back" not in st.get("result", ""), st.get("result"))
+real_cmd, ended = UR.Run.cmd, []
+
+
+def bad_reset(how):                             # the roll-back's own reset: it fails, hangs until its limit, or does nothing
+    def cmd(self, args, timeout=300, **k):
+        if args[:1] != ["git"] or "reset" not in args:
+            return real_cmd(self, args, timeout=timeout, **k)
+        return real_cmd(self, ["sleep", "30"], timeout=1, **k) if how == "hangs" else ({"fails": 128, "says 0": 0}[how], "")
+    return cmd
+
+
+import signin_watch  # noqa: E402  (it knows this end by its words)
+UR.audit = lambda event, *a, **k: ended.append(event)
+for how, words in (("fails", "git failed"), ("hangs", "git did not finish in time"), ("says 0", "git shows another commit")):
+    UR.Run.cmd = bad_reset(how)
+    try:
+        rc, st = request("update", "v2026.11.25")
+    finally:
+        UR.Run.cmd = real_cmd
+    said = st.get("result", "")
+    ok(f"the reset {how} and the new code stays: 'failed', could NOT be put back, what to run; never 'is back' or 'answering'",
+       rc == 1 and st.get("state") == "failed" and ended[-1:] == ["update_failed"] and head() != before and words in said
+       and signin_watch.NOT_BACK in said and f"git reset --hard {before}" in said and "is back" not in said
+       and "answering" not in said and said.index("sudo systemctl restart looking-glass") < 460, (st, ended))
+    sh("git", "reset", "-q", "--hard", before, cwd=inst)
+UR.audit = lambda *a, **k: None
 os.remove(os.path.join(project, "data", "fail_libraries"))
 open(os.path.join(project, "VERSION"), "w").write("changed here\n")
 rc, st = request("update", "v2026.11.25")
 ok("a changed shipped file stops the update before anything", st.get("state") == "failed" and "changed here" in st.get("result", "")
    and head() == before, st.get("result"))
 sh("git", "checkout", "-q", "--", "platform/VERSION", cwd=inst)
+# the reference files of an earlier release are kept aside, then the backup fails: the code is as it was, data/ is not
+for n, body in (("fail_backup", "x"), ("issues.json", "{}\n")):
+    with open(os.path.join(project, "data", n), "w") as fh:
+        fh.write(body)
+rc, st = request("update", "v2026.11.25")
+ok("files were kept aside before a step failed: the page says the code was not changed, never that nothing was",
+   st.get("state") == "failed" and (st.get("reference_set_aside") or {}).get("kept") == ["issues.json"]
+   and not os.path.exists(os.path.join(project, "data", "issues.json"))
+   and "The code was not changed" in st.get("result", "") and "Nothing" not in st.get("result", "") and head() == before, st)
+os.remove(os.path.join(project, "data", "fail_backup"))
+real_git, real_tag = VI.git, VI.installed_tag
+
+
+def slow(word):
+    def git(args, cwd=None, timeout=180):
+        if word in args:
+            raise subprocess.TimeoutExpired(["git", *args], timeout)
+        return real_git(args, cwd=cwd, timeout=timeout)
+    return git
+
+
+def slow_after(folder):                         # quick until the code has moved
+    if head() != before:
+        raise subprocess.TimeoutExpired(["git", "describe"], 30)
+    return real_tag(folder)
+
+
+for word, kind, tag_, start in (("status", "update", "v2026.11.25", "Not updated: git did not answer within 300 seconds"),
+                                ("ls-remote", "check", "", "Not checked for a newer release: git did not answer within 300 seconds")):
+    VI.git = slow(word)
+    try:
+        rc, st = request(kind, tag_)
+    finally:
+        VI.git = real_git
+    ok(f"a git {word} that does not answer in time: said in plain words, the code untouched", rc == 1 and st.get("state") == "failed"
+       and st.get("result", "").startswith(start) and "Stopped by an error" not in st.get("result", "") and head() == before, st)
+VI.installed_tag = slow_after
+try:
+    rc, st = request("update", "v2026.11.25")
+finally:
+    VI.installed_tag = real_tag
+ok("git is slow only after the update was done: it still ends done, with the new release", rc == 0 and st.get("state") == "done"
+   and st.get("installed") == "v2026.11.25" and version() == "2", st)
+sh("git", "reset", "-q", "--hard", before, cwd=inst)
 rc, st = request("update", "v2026.11.25")
 log = [json.loads(x) for x in open(UR.LOG)]
 steps = [x["step"] for x in log]
 ok("Update: backup, signature, code, libraries, restart, then done", st.get("state") == "done" and version() == "2"
    and all(s in steps for s in ("backup", "signature", "code", "libraries", "restart")), (st.get("result"), sorted(set(steps))))
+ok("…its result says what deploy/reload.sh proved: a new process, and it answered",
+   st.get("result", "").startswith("Updated to v2026.11.25. Looking Glass has restarted and is running. The backup is in "), st.get("result"))
 ok("…on the branch (a fast-forward: a later git pull still works)", sh("git", "symbolic-ref", "--short", "HEAD", cwd=inst) == "main"
    and head() == at("v2026.11.25"))
 ok("…the installed release is now the new one", st.get("installed") == "v2026.11.25", st.get("installed"))
@@ -277,10 +359,33 @@ open(UR.REQUEST, "w").write(json.dumps({"kind": "check", "at": time.time()}))
 ok("one run at a time (the lock)", UR.main([]) == 2 and os.path.exists(UR.REQUEST))
 lk.close(); os.remove(UR.REQUEST)
 
+
+class Said:                                     # verify() with verify_install.py's exit code and last line given
+    def __init__(self, rc, line):
+        self.rc, self.line, self.ended = rc, line, None
+
+    def cmd(self, args, timeout=None):
+        return self.rc, "  fetching the tag v2026.11.25 ...\n" + self.line
+
+    def finish(self, state, result):
+        self.ended = (state, result)
+
+
+for label, code, line, want in (
+        ("git did not answer", VI.NOT_CHECKED, "  Not checked: git did not answer within 180 seconds.", "Not checked: git did not answer within 180 seconds."),
+        ("all of it took too long", 124, "", "Not checked: it took longer than 10 minutes"),
+        ("a file differs", VI.DIFFERENT, "  Result: differences found.", "Not as the signed release shipped it")):
+    r = Said(code, line)
+    rc = UR.verify(r)
+    ok(f"Verify, {label}: the page says '{want[:32]}...'", rc == 1 and r.ended[0] == "failed" and r.ended[1].startswith(want)
+       and (code == VI.DIFFERENT or "signed release shipped" not in r.ended[1]), r.ended)
+
 print("2. The page's API")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 import flask  # noqa: E402
 import platform_update as PU  # noqa: E402
+import page_harness as H  # noqa: E402
+import unit_check  # noqa: E402
 import stepup  # noqa: E402
 import auth  # noqa: E402
 import secrets  # noqa: E402
@@ -341,6 +446,12 @@ with open(os.path.join(base, "data", "update", "log.jsonl"), "w") as fh:
     fh.write(json.dumps({"t": 1, "step": "code", "level": "info", "msg": "moving the code"}) + "\nnot json\n")
 d = c.get("/api/admin/update").get_json()
 ok("the log is shown (a broken line skipped)", [x["msg"] for x in d["log"]] == ["moving the code"], d["log"])
+ok("nothing left to do on the server: none named", (d.get("left") or {}).get("out_of_date") == [], d.get("left"))
+with open(os.path.join(base, "data", "update", "units_state.json"), "w") as fh:
+    json.dump({"at": 5, "out_of_date": ["looking-glass-unusual.timer"], "missing": [], "units": [{}]}, fh)
+left = c.get("/api/admin/update").get_json().get("left") or {}
+ok("a timer the update could not replace: named, with unit_check.py's sentence and command",
+   left == {"out_of_date": ["looking-glass-unusual.timer"], "not_active": unit_check.TIMERS, "command": unit_check.COMMAND}, left)
 rule = next((x for x in stepup.RULES if x[1] == r"/api/admin/update"), None)
 with app.test_request_context("/api/admin/update", method="POST", json={"kind": "update"}):
     asks_update = bool(rule and rule[2]() and rule[4])
@@ -348,6 +459,71 @@ with app.test_request_context("/api/admin/update", method="POST", json={"kind": 
     asks_check = bool(rule and rule[2]())
 ok("installing asks for the every-time confirmation; looking for one does not", asks_update and not asks_check, rule)
 ok("…in plain words", stepup.WORDS.get("update") == "update Looking Glass")
+
+print("2b. The page")
+DRIVE = r"""
+(async () => { const out = [], box = document.getElementById("upBody"), kids = () => box.children.filter((k) => k.tag !== "#text");
+  const pick = (c) => kids().filter((k) => k.classList.contains(c)).map((k) => k.textContent);
+  for (const c of JSON.parse(process.argv[1])) { const first = kids()[0]; ROUTES.splice(0, ROUTES.length, ["/api/admin/update", 200, c]);
+    tab({ detail: "update" }); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    const det = kids().find((k) => k.tag === "details");
+    out.push({ all: box.textContent, state: pick("up-state"), steps: pick("up-log").join(), left: pick("st-access"), meta: pick("st-meta"),
+      other: det ? det.textContent : "", open: !!(det && det.open), same: first === kids()[0], errs: ERRS });
+    if (det && c.opened) { det.open = true; for (const f of det.on.toggle || []) f(); } }
+  console.log(JSON.stringify(out)); process.exit(0); })();
+"""
+DAY = 86400
+line = lambda t, step, msg, level="info": {"t": t, "step": step, "level": level, "msg": msg}     # noqa: E731
+OLDER = [line(DAY + 1, "start", "Update to v2026.12.20 (asked by an administrator)"), line(DAY + 2, "backup", "the older run's backup"),
+         line(DAY + 9, "restart", "the older run's result", "ok")]
+
+
+def shown(state, kind, result, tag="", left=None, **more):
+    """The page's data: an older run in the log, then a run from 3 January 1970 (made up) that ended with `result`."""
+    t = 2 * DAY
+    log = OLDER + [line(t + 1, "start", "this run starts"), line(t + 5, "code", "this run's step")]
+    if state != "running":
+        log = log + [line(t + 20.1, "code", result, "ok")]
+    return dict({"helper": True, "unit": "looking-glass-update", "command": PU.COMMAND, "release_install": True, "installed": "v2026.12.21",
+                 "built_on": "", "installed_known": "ok", "busy": state == "running", "waiting": False, "left": left or {}, "log": log, "log_lines": 400,
+                 "status": {"state": state, "kind": kind, "tag": tag, "by": "an administrator", "started": t,
+                            "ended": None if state == "running" else t + 20, "step": "code", "result": result}}, **more)
+
+
+ENDS = [("done", "update", "Updated to v2026.12.21. Looking Glass has restarted and is running. The backup is in backups/before-update-made-up.", "v2026.12.21"),
+        ("done", "update", "Updated to v2026.12.21. Looking Glass has restarted and is running. 2 shipped file(s) are missing here (named above).", "v2026.12.21"),
+        ("rolled_back", "update", "Not updated (the libraries failed). The previous release is back. Looking Glass has restarted and is running.", "v2026.12.21"),
+        ("failed", "update", "Not updated, and the previous release could NOT be put back: made up.", "v2026.12.21"),
+        ("checked", "check", "This is the newest release.", ""),
+        ("failed", "check", "GitHub could not be reached: made up.", ""),
+        ("done", "verify", "Verified: every code file is as the signed release shipped it.", ""),
+        ("failed", "verify", "Not checked: made up.", "")]
+TIMER = {"out_of_date": ["looking-glass-unusual.timer"], "not_active": unit_check.TIMERS, "command": unit_check.COMMAND}
+if H.NODE:
+    pages = [shown(*e) for e in ENDS] + [shown("running", "update", "", "v2026.12.21"), shown(*ENDS[0], left=TIMER, opened=True),
+                                         shown(*ENDS[0], left=TIMER, opened=True), shown(*ENDS[0], log_lines=6)]
+    got, raw = H.run("let tab; document.addEventListener = (e, f) => { if (e === 'lg:settings-tab') tab = f; };\n"
+                     + H.page_src("platform-update.js") + DRIVE, pages)
+    ok("the page is drawn for every state, without an error", bool(got) and len(got) == len(pages) and not got[-1]["errs"], raw[-600:])
+    got = got if got and len(got) == len(pages) else [{"all": "", "state": [], "steps": "", "left": [], "meta": [], "other": "", "open": False, "same": False}] * len(pages)
+    for (state, kind, result, _t), p in zip(ENDS, got):
+        ok(f"{kind} ended '{state}': its result alone, said once", p["state"] == [result] and p["all"].count(result) == 1, (p["state"], p["all"].count(result)))
+    p = got[0]
+    ok("two runs in the log: the older run's lines are NOT under the newer run's result", "this run's step" in p["steps"] and "older run" not in p["steps"], p["steps"])
+    ok("…they are in the closed list, with their date", "the older run's backup" in p["other"] and "1970-01-02 00:00:01 UTC" in p["other"]
+       and "this run's step" not in p["other"] and not p["open"], p["other"])
+    ok("the run is named in the buttons' words, with who and when", any(m.startswith("Update to v2026.12.21 · asked by an administrator · started 1970-01-03") for m in p["meta"]), p["meta"])
+    ok("while a run is going: its state and step, and its own steps only", got[8]["state"] == ["Running · code"] and "this run's step" in got[8]["steps"]
+       and "older run" not in got[8]["steps"], got[8])
+    ok("a timer left out of date: beside the result, unit_check.py's sentence, its command once, the unit named; nothing when none is left",
+       len(got[9]["left"]) == 1 and unit_check.TIMERS.replace(unit_check.COMMAND, "this command") + ":" + unit_check.COMMAND
+       + "Out of date: looking-glass-unusual.timer." in got[9]["left"][0] and p["left"] == [], got[9]["left"])
+    ok("the same data again: the page is not drawn again, so what is being read stays", got[10]["same"] and got[10]["open"], (got[10]["same"], got[10]["open"]))
+    ok("new data: drawn again, the opened list stays open; a full log says where the rest is",
+       not got[11]["same"] and got[11]["open"] and any("data/update/log.jsonl" in m for m in got[11]["meta"]) and not any("log.jsonl" in m for m in p["meta"]), got[11]["meta"])
+else:
+    H.no_node(ok, "the Update page's result and steps (node)")
+    NOT_HERE.append("the Update page's result and steps (need Node: a maintainer's part, run by LG_SUITE=all)")
 
 print("3. The files")
 svc = open(os.path.join(ROOT, "deploy", "looking-glass-update.service.template")).read()
@@ -363,8 +539,20 @@ for t in ("unusual_timer.sh", "connectors_timer.sh", "hostpat_timer.sh"):
     src_t = open(os.path.join(ROOT, "deploy", t)).read()
     ok(f"{t}: its service is the folder's owner under sudo too (it was root, as the installer runs it)",
        'user="$(stat -c %U "$project")"' in src_t and 'user="$(id -un)"' not in src_t)
+lib_end = open(os.path.join(ROOT, "deploy", "update_libraries.sh"), encoding="utf-8").read().split('if [[ "$flagged" = 1 ]]; then')[-1]
+end = subprocess.run(["bash", "-c", 'flagged=0; if [[ "$flagged" = 1 ]]; then' + lib_end], capture_output=True, text=True)
+ok("inside an update (no terminal) the libraries step does not ask for a reload the update does itself",
+   end.returncode == 0 and "Done" in end.stdout and "reload.sh" not in end.stdout, end.stdout + end.stderr)
+_m, _s = os.openpty()
+end = subprocess.run(["bash", "-c", 'flagged=0; if [[ "$flagged" = 1 ]]; then' + lib_end], stdout=_s, stderr=_s)
+os.close(_s)
+ok("…a person who runs it in a terminal is told to: deploy/reload.sh", "deploy/reload.sh" in os.read(_m, 4096).decode())
+os.close(_m)
 for f in ("deploy/update_run.py", "deploy/update_helper.sh"):
     ok(f"{f} can be run (mode 755)", stat.S_IMODE(os.stat(os.path.join(ROOT, f)).st_mode) == 0o755)
 
 print(f"\n{checks - len(fails)} of {checks} update checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

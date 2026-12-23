@@ -33,7 +33,7 @@
         body.replaceChildren();
         if (!r.ok) { body.append(el("p", "fp-muted", j.error || `Not opened (the server answered ${r.status}).`)); done = false; return; }
         if (!j.kept) { body.append(el("p", "fp-muted", j.note || "The pattern is no longer in the kept days.")); return; }
-        body.append(el("p", null, `${count(j.total)} hosts over the kept days carry this set of issues`
+        body.append(el("p", null, `${window.LGShare.count(j.total, "host")} over the kept days ${j.total === 1 ? "carries" : "carry"} this set of issues`
           + (j.ticked ? ` (the analyst ticked ${j.ticked} of them for the code)` : "") + (j.lifted ? ". Every count is exact, every network named." : `. Counts under ${j.floor} read "fewer than ${j.floor}".`)));
         const section = (title, obj, fmtKey) => {
           const keys = Object.keys(obj || {});

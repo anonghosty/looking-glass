@@ -122,6 +122,8 @@ COPY_FILES = {
 CLIENT_FILES = {
     "check_auditor_portal.py": "tests auth.Audit.is_selftest: the retest's client name from this computer is hidden, "
                                "from outside it is not (temporary audit log of its platform copy)",
+    "check_signin_watch.py": "tests that tries with names that do not exist, by the retest's client from this computer, "
+                             "are listed only with the self-tests' tick (audit log in its own temporary folder)",
 }
 KINDS = {"Sessions": "sessions", "Audit": "audit", "Users": "users", "Sealer": "seals", "Chain": "chain"}
 

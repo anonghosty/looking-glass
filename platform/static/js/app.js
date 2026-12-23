@@ -181,7 +181,10 @@
     wrap.append(btn); box.append(wrap);
     return wrap;
   }
-  async function loadMalpedia(wrap, field, value) {
+  function loadMalpedia(wrap, field, value) {
+    window.LGLoader.later(readMalpedia(wrap, field, value), (words) => wrap.replaceChildren(el("p", "mp-err", `Look-up failed: ${words}`)));
+  }
+  async function readMalpedia(wrap, field, value) {
     wrap.replaceChildren(el("div", "mp-loading", "Looking up…"));
     let r;
     try { r = await getJSON(`/api/malpedia?field=${encodeURIComponent(field)}&value=${encodeURIComponent(value)}`); }
@@ -657,7 +660,8 @@
       state.geo = g; buildGeoLayers(g);
       if (fit) fitToGeo(g);
       if (state.stats && $("topCity")) drawCities(state.stats);   // the city rows' flags come from these places
-    } catch { /* keep the previous layer */ }
+      sayBack("the map", my);
+    } catch (err) { sayLost("the map", err, my); }      // the previous layer stays
     finally { geoBusy = false; }
   }
   // after a filter change, bring every matching place into view if some are off screen
@@ -796,12 +800,12 @@
       state.autoPaused = false; setPaused(false); state.behind = false; $("btnCatchUp").hidden = true;
       state.anchorReplay = Date.parse(c.replay_now); state.anchorWall = Date.now();
       resetStream(); state.cursor = replayNow();
-      loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false); poll();
+      void loadFacets(); void refreshStats(); void refreshReplayed(); void loadGeo(false); void poll();
       if (c.state === "playing") toast(`Replay of ${c.replay_day} has started from 00:00.`);
     } else if ((state.dataVersion != null && c.data_version !== state.dataVersion)
       || (state.sourcesVersion != null && c.sources_version !== state.sourcesVersion)) {
       // a report for this day was added (or grew) in MongoDB: refresh every figure, list and the map now
-      loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false);
+      void loadFacets(); void refreshStats(); void refreshReplayed(); void loadGeo(false);
     }
     if (!switched && state.speed === 1 && !state.paused && !state.behind) {
       // after a pause the replay deliberately runs behind; only "Catch up" or a speed change jumps it forward
@@ -875,7 +879,7 @@
     const msg = c.state === "waiting"
       ? `Waiting for Shadowserver's reports for ${c.replay_day}. MongoDB is checked every 15 seconds, and the replay starts from 00:00 once they arrive.`
       : c.state === "settling"
-        ? `Reports for ${c.replay_day} are arriving: ${(c.reports || []).length} so far with ${fmt(c.day_total || 0)} events`
+        ? `Reports for ${c.replay_day} are arriving: ${(c.reports || []).length} so far with ${window.LGShare.count(c.day_total || 0, "event")}`
           + `${(c.reports || []).length ? ` (${c.reports.map((r) => `${r.label} ${fmt(r.rows)}`).join(", ")})` : ""}. `
           + `The replay starts from 00:00 at about ${hhmmUtc(c.settle_until)} UTC${LT().also(c.settle_until, false)},${Math.round((c.settle_seconds || 600) / 60)} minutes after the last report arrived; later reports are still added.`
         : (state.emptyMsg || "Waiting for attacks in the replay window…");
@@ -965,9 +969,9 @@
       if (my !== refreshReplayed.seq) return;
       replayedAt = at;
       animateKpi("kpiReplayed", r.replayed, true);
-      $("kpiReplayed").parentElement.title = `${fmt(r.replayed)} of ${fmt(r.total)} events of ${r.day} replayed so far (${pct(r.replayed, r.total)})`;
-      updateStreamEmpty(r, at);
-    } catch { /* keep the last value */ }
+      $("kpiReplayed").parentElement.title = `${fmt(r.replayed)} of ${window.LGShare.count(r.total, "event")} of ${r.day} replayed so far (${pct(r.replayed, r.total)})`;
+      updateStreamEmpty(r, at); sayBack("the replayed count", my);
+    } catch (err) { sayLost("the replayed count", err, my); }      // the last value stays
     finally { replayedBusy = false; }
   }
   // What the empty stream says. The stream only shows what has been replayed so far, while the map, charts and
@@ -1003,7 +1007,7 @@
   }
   async function refreshStats() {
     const day = new Date(replayNow()).toISOString().slice(0, 10);
-    if (state.facets && state.facets.day !== day) loadFacets();
+    if (state.facets && state.facets.day !== day) void loadFacets();
     const my = refreshStats.seq = (refreshStats.seq || 0) + 1;
     try {
       const p = filterParams(); p.set("at", new Date(replayNow()).toISOString());
@@ -1012,9 +1016,9 @@
       state.stats = s; state.liveAdded = 0; state.liveCritical = 0;
       window.LGLoader?.ready();
       setTimeout(fitKpis, 1000);   // after the figures have counted up to their new width
-      renderIntel(s);
-    } catch (err) {   // keep previous; with no figures yet, say so once (review 2026-11-13)
-      if (my === refreshStats.seq && !state.stats && !refreshStats.toasted) { refreshStats.toasted = true; toast(`Could not load figures: ${window.LGLoader.errorText(err)}`); }
+      renderIntel(s); sayBack("figures", my);
+    } catch (err) {   // keep previous, and say so once (review 2026-11-13)
+      sayLost("figures", err, my);
     }
   }
   // the drop-downs' counts follow the other filters (the user, 2026-11-19): asked again whenever a filter changes;
@@ -1314,7 +1318,7 @@
     $("btnCatchUp").hidden = true;
     try { await syncClock(); } catch { /* keep */ }
     state.generation++; state.pending = []; state.cursor = replayNow();
-    poll(); refreshStats();
+    void poll(); void refreshStats();
   });
 
   // pins
@@ -1342,6 +1346,13 @@
   // phone bottom sheet + desktop resize
   function setStreamExpanded(on) { $("stream").classList.toggle("expanded", on); $("btnStreamToggle").setAttribute("aria-expanded", String(on)); }
   $("btnStreamToggle").addEventListener("click", () => setStreamExpanded(!$("stream").classList.contains("expanded")));
+  // the list hidden: the map ends above the title bar and the line of what is still lost, when that stands under it
+  function roomCollapsed() {
+    const s = $("stream"), t = $("toast"); if (!s.classList.contains("collapsed")) return;
+    const line = t.parentElement === s && !t.hidden ? t.offsetHeight + 12 : 0;
+    document.documentElement.style.setProperty("--stream-h", `${Math.ceil(s.querySelector(".stream-head").getBoundingClientRect().height + 14 + line)}px`);
+  }
+  addEventListener("resize", roomCollapsed);
   // Hide / show the list: collapsed, the stream is just its title bar and the map gets the screen.
   // Smart TVs start collapsed (their browsers use small screen sizes); everyone else starts open. Remembered.
   function setStreamCollapsed(on, remember = true) {
@@ -1350,7 +1361,7 @@
     $("btnStreamMin").textContent = on ? "Show list" : "Hide list";
     $("btnStreamMin").setAttribute("aria-expanded", String(!on));
     const root = document.documentElement.style;
-    if (on) root.setProperty("--stream-h", `${Math.ceil(s.querySelector(".stream-head").getBoundingClientRect().height + 14)}px`);
+    if (on) roomCollapsed();
     else {
       const saved = store.get("tm.streamH", null);
       if (saved && !isPhone()) root.setProperty("--stream-h", `${window.innerHeight <= 820 ? Math.min(saved, window.innerHeight * 0.4) : saved}px`);
@@ -1388,7 +1399,10 @@
   })();
 
   // ------------------------------------------------------------------ detail modal
-  async function openModal(ev) {
+  function openModal(ev) {
+    window.LGLoader.later(showEvent(ev), (words) => toast(`Could not show this event: ${words}`));
+  }
+  async function showEvent(ev) {
     hideTip();
     state.modalEv = ev;
     const color = infColor(infName(ev));
@@ -1691,7 +1705,7 @@
   function filtersChanged() {
     clearTimeout(filterTimer);
     renderFilterBar(); renderPins();
-    filterTimer = setTimeout(() => { resetStream(); refreshStats(); refreshReplayed(); loadGeo(true); loadFacets(); }, 250);
+    filterTimer = setTimeout(() => { resetStream(); void refreshStats(); void refreshReplayed(); void loadGeo(true); void loadFacets(); }, 250);
   }
   function resetStream() {
     state.generation++;
@@ -1707,7 +1721,7 @@
     $("btnNew").hidden = true;
     $("rows").replaceChildren(); state.rowsById.clear(); $("streamEmpty").hidden = false;
     for (const p of [...state.popups]) dropPopup(p);
-    backfill().then(poll);
+    void backfill().then(poll);
   }
 
   // ------------------------------------------------------------------ intel
@@ -1827,7 +1841,7 @@
       li.append(btn);
       attachTip(li, () => {
         const name = lbl.textContent;
-        const lines = [tipLine(name), tipLine(null, `${fmt(r.count)} events · ${pct(r.count, sum)} of all events`)];
+        const lines = [tipLine(name), tipLine(null, `${window.LGShare.count(r.count, "event")} · ${pct(r.count, sum)} of all events`)];
         const extra = extraFn && extraFn(r);
         if (extra) lines.push(tipLine(null, extra));
         lines.push(tipLine(null, "Click for analysis"));
@@ -2008,7 +2022,7 @@
         const rows = Object.entries(d.byClass).map(([k, v]) => [k, v[i]]).filter(([, v]) => v);
         const tot = rows.reduce((a, [, v]) => a + v, 0);
         const h0 = (state.dayStart || 0) + i * 3600000;
-        return [tipLine(`${String(i).padStart(2, "0")}:00 to ${String((i + 1) % 24).padStart(2, "0")}:00 UTC${state.dayStart ? LT().slot(h0, h0 + 3600000) : ""}`), tipLine(null, `${fmt(tot)} events${i === d.curHour ? " · the replay is in this hour" : ""}`),
+        return [tipLine(`${String(i).padStart(2, "0")}:00 to ${String((i + 1) % 24).padStart(2, "0")}:00 UTC${state.dayStart ? LT().slot(h0, h0 + 3600000) : ""}`), tipLine(null, `${window.LGShare.count(tot, "event")}${i === d.curHour ? " · the replay is in this hour" : ""}`),
           ...rows.map(([k, v]) => { const dv = el("div"); const sw = el("span", "swatch"); sw.style.cssText = `background:${classColor(k)};margin-right:6px`; dv.append(sw, document.createTextNode(`${k}: ${fmt(v)} (${pct(v, tot)})`)); return dv; }),
           ...(tot ? [tipLine(null, "Click to analyse this hour")] : [])];
       });
@@ -2032,7 +2046,7 @@
         const v = b[i], peak = Math.max(...b.map((x) => x ?? 0));
         const q0 = (state.dayStart || 0) + i * 900000;
         return [tipLine(`${hhmm(i * 15)} to ${hhmm(i * 15 + 15)} UTC${state.dayStart ? LT().slot(q0, q0 + 900000) : ""}`),
-          tipLine(null, `${fmt(v ?? 0)} events${v === peak && v ? " · busiest 15 minutes of the day" : ""}${i === canvas._mark ? " · the replay is here" : ""}`),
+          tipLine(null, `${window.LGShare.count(v ?? 0, "event")}${v === peak && v ? " · busiest 15 minutes of the day" : ""}${i === canvas._mark ? " · the replay is here" : ""}`),
           ...(canvas._clickable && v ? [tipLine(null, "Click to analyse these 15 minutes")] : [])];
       });
     }
@@ -2047,7 +2061,7 @@
     const order = [...rows].sort((a, b) => SEV_ORDER.indexOf(a.value) - SEV_ORDER.indexOf(b.value));
     for (const r of order) {
       const seg = el("i"); seg.style.width = `${(r.count / sum) * 100}%`; seg.style.background = sevColor(r.value);
-      const tip = () => [tipLine(titleCase(r.value)), tipLine(null, `${fmt(r.count)} events · ${pct(r.count, sum)}`), ...(opts.onClick ? [tipLine(null, "Click to analyse")] : [])];
+      const tip = () => [tipLine(titleCase(r.value)), tipLine(null, `${window.LGShare.count(r.count, "event")} · ${pct(r.count, sum)}`), ...(opts.onClick ? [tipLine(null, "Click to analyse")] : [])];
       attachTip(seg, tip);
       if (opts.onClick) seg.addEventListener("click", () => opts.onClick(r.value)); else seg.style.cursor = "default";
       seg.setAttribute("aria-hidden", "true");           // the legend entry is the control; the bar repeats it
@@ -2060,7 +2074,7 @@
     if (rows.length && rest > 0) {                     // after the named severities
       const seg = el("i"); seg.style.width = `${(rest / sum) * 100}%`; seg.style.background = "#3a3f4d"; seg.style.cursor = "default";
       seg.setAttribute("aria-hidden", "true");
-      attachTip(seg, () => [tipLine("Other severities"), tipLine(null, `${fmt(rest)} events · ${pct(rest, sum)}`)]);
+      attachTip(seg, () => [tipLine("Other severities"), tipLine(null, `${window.LGShare.count(rest, "event")} · ${pct(rest, sum)}`)]);
       bar.append(seg);
       const s = el("span"); const d = el("span", "sevdot"); d.style.background = "#3a3f4d";
       s.append(d, document.createTextNode("other"), el("b", null, pct(rest, sum))); leg.append(s);
@@ -2218,7 +2232,14 @@
     return v;
   }
   // opts.drill: open this figure's list straight away (e.g. "hosts" from the top bar's Source hosts)
-  async function openInsight(kind, value, push = true, opts = {}) {
+  // nobody waits for an analysis: one that could be read but not drawn says so where it would stand
+  function openInsight(kind, value, push = true, opts = {}) {
+    const step = readInsight(kind, value, push, opts), top = insightStack[insightStack.length - 1];
+    window.LGLoader.later(step, (words) => {
+      if (top === insightStack[insightStack.length - 1]) $("iBody").replaceChildren(el("div", "i-loading", `Could not show the analysis: ${words}`));
+    });
+  }
+  async function readInsight(kind, value, push, opts) {
     // the beacon is not a stored field: only the filter analysis knows it (app.py matches), from wherever it is opened
     if (kind === "beacon") { value = new URLSearchParams([["beacon", value]]).toString(); kind = "filters"; }
     hideTip();
@@ -2252,7 +2273,7 @@
   // A role the route refuses (or no day counted yet) gets no tile. No address is asked or shown.
   function patternTiles(kpis, drill) {
     fetch("/api/intel/patterns/counts", { cache: "no-store", credentials: "same-origin" })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => { if (r.status === 403) return null; if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`); return r.json(); })
       .then((j) => {
         if (!j || !j.ready || !kpis.isConnected) return;
         // lgolink3d, analysts and administrators (the user: "This is the analyst window ... It's a uniform thing"): the
@@ -2293,7 +2314,7 @@
         tile(j.shared, "Abnormal issue counts", `${j.shared_names || 5} or more infection names on one address, with its services issues and CVEs, kept out of the patterns (${j.day})`, "shared");
         tile(j.cross, "Cross-organisation patterns", `The same exact set in two or more organisations, at any count, each organisation with its own count (${j.day})`, "cross");
       })
-      .catch(() => {});
+      .catch((e) => { if (kpis.isConnected) kpis.after(el("p", "i-kpi-hint", `Could not load the organisational patterns: ${window.LGLoader.errorText(e)}`)); });
   }
   function renderInsight(d) {
     $("iKind").textContent = d.kind === "filters" && !d.value ? "Whole day · all reports" : d.kind_label;
@@ -2325,7 +2346,9 @@
       b.classList.add("click"); b.tabIndex = 0; b.setAttribute("role", "button"); b.dataset.metric = metric;
       b.setAttribute("aria-label", `${k}: ${v}. Show the details`);
       b.append(el("div", "go", "Details ›"));
-      const open = () => toggleDrill(d, metric, b, drill, kpis);
+      const open = () => window.LGLoader.later(toggleDrill(d, metric, b, drill, kpis), (words) => {
+        if (drill.dataset.metric === metric) drill.replaceChildren(el("div", "i-loading", `Could not show the details: ${words}`));
+      });
       b.addEventListener("click", open);
       b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
     };
@@ -2415,7 +2438,7 @@
         if (kc) bi.style.setProperty("--bc", kc);
         bs.append(bi);
         li.append(bl, bs, el("span", "bv", pct(r.share, 1)));
-        attachTip(li, () => [tipLine(lab.textContent), tipLine(null, `${fmt(r.count)} events · ${pct(r.count, d.total)} of this selection`),
+        attachTip(li, () => [tipLine(lab.textContent), tipLine(null, `${window.LGShare.count(r.count, "event")} · ${pct(r.count, d.total)} of this selection`),
           ...(PIVOTS.has(key) ? [tipLine(null, "Click to analyse")] : [])]);
         if (PIVOTS.has(key)) { li.classList.add("click"); li.addEventListener("click", () => drillTo(d, key, r.value, label)); }
         list.append(li);
@@ -2756,7 +2779,7 @@
     renderFilterBar(); renderPins();
     // the filter lists too: their network names become aliases in demo mode, and the real names come back without it
     // (review 2026-11-13: the network filters kept the real operator names until the page was reloaded)
-    resetStream(); refreshStats(); loadFacets();
+    resetStream(); void refreshStats(); void loadFacets();
   }
   $("btnDemo").addEventListener("click", () => { if (!state.demoForced) setDemo(!state.demo); });
   setDemo(state.demo, false);
@@ -2770,7 +2793,7 @@
     state.anchorReplay = r; state.anchorWall = Date.now();
     if (state.speed === 1) { try { await syncClock(); } catch { /* keep */ } }
     state.generation++; state.pending = []; state.cursor = replayNow();
-    poll(); refreshStats();
+    void poll(); void refreshStats();
   });
   // display quality: Auto / Full / Lite buttons are handled by display.js (shared with the intro and services pages)
   renderPerfUi();
@@ -2786,21 +2809,56 @@
   // toast
   // var, not let: the event feed can come back (and read these) before this line has run at start-up
   var toastTimer = null;
-  var toastIsError = false;
+  var toastIsError = false, lostSaid = "", lineHeard = "";
   function toast(msg) {
     const t = $("toast"); t.textContent = msg; t.hidden = false;
     placeToast(t);
     toastIsError = /error|could not|cannot/i.test(msg);
     clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, msg.length > 120 ? 12000 : 8000);
   }
-  function hideToast() { $("toast").hidden = true; }
+  // a notice's time is over: what is still lost is named again, else nothing
+  function hideToast() {
+    clearTimeout(toastTimer); toastTimer = null; toastIsError = false;
+    const t = $("toast"); if (lostSaid) placeLine(t);
+    t.textContent = lostSaid || t.textContent; t.hidden = !lostSaid; lineHeard = lostSaid;
+    roomCollapsed();
+  }
+  // where the stage has no room for the line (a low screen, a small phone) it stands at the top of the stream, like the
+  // word of new reports, above the list, so it is seen with the list hidden too; a turn of the phone moves it at once
+  const noRoom = window.matchMedia("(max-height: 720px), (max-width: 900px) and (max-height: 800px)");
+  noRoom.addEventListener("change", () => { if (lostSaid && !toastTimer) hideToast(); });      // another notice up: its own end places the line
+  // a refresh that runs on its own: what could not be loaded is named for as long as it is old. Another notice has its own
+  // time, then the line is back; the last good answer takes it away. lost: each one's name and why;
+  // good: the number of its newest good answer
+  const lost = new Map(), good = {};
+  function lostChanged() {
+    lostSaid = lost.size ? `Could not load ${[...lost.keys()].join(", ")}: ${[...lost.values()].pop()}` : "";
+    if (!toastTimer) hideToast();      // another notice is up: its own end shows the line
+  }
+  function sayLost(what, err, my) {
+    if (lost.has(what) || my < (good[what] || 0)) return;      // an older request that ends late says nothing
+    lost.set(what, window.LGLoader.errorText(err)); lostChanged();
+  }
+  function sayBack(what, my) {
+    good[what] = my;
+    if (lost.delete(what)) lostChanged();
+  }
   // the toast is fixed at the top centre of the page (app.css .toast, z-index 60): with a window open it was drawn over
   // the window's figure tiles (the replay-paused notice on All events). With a window open it is a line at the top of
   // that window instead (app.css .modal > .toast: in the flow, nothing under it); with none, back on the page.
   function placeToast(t) {
+    t.className = "toast"; t.removeAttribute("role");
     const open = [...document.querySelectorAll("section.modal")].find((m) => !m.hidden);
     if (open) { if (t.parentElement !== open) open.prepend(t); }
     else if (t.parentElement !== document.body) document.body.append(t);
+  }
+  // the line of what is still lost speaks of the page: on the page, under an open window or the drawer (app.css .toast.stays)
+  function placeLine(t) {
+    if (lostSaid === lineHeard) t.removeAttribute("role"); else t.setAttribute("role", "status");      // read aloud once, not at each move
+    const home = noRoom.matches ? $("stream") : document.body;
+    t.className = noRoom.matches ? "stream-notice" : "toast stays";
+    if (t.parentElement === home) return;
+    if (noRoom.matches) home.querySelector(".stream-head").after(t); else home.append(t);
   }
 
   // ------------------------------------------------------------------ the Overview
@@ -2878,28 +2936,30 @@
   const SVC_GROUP = "Publicly accessible / vulnerable services";
   // (the Glossary of both platforms is the Overview's tab, on its own page: overview-platforms.js)
   // every report the platforms detected, defined from Shadowserver's report pages (reference/service_reports.json)
-  let reportGroups = [];
+  // reportsLost: why the reports' terms are not in the glossary
+  let reportGroups = [], reportsLost = "";
   async function loadReportGlossary() {
     try {
       const [a, b] = await Promise.all([getJSON("/api/report_glossary"), getJSON("/api/svc/glossary")]);
       const item = (r) => ({ term: `${r.label}${r.title && r.title !== r.label ? ` (${r.title})` : ""}`, url: r.url,
-        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${fmt(r.rows)} records on the replayed day.` : "No records on the replayed day."}` });
+        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${window.LGShare.count(r.rows, "record")} on the replayed day.` : "No records on the replayed day."}` });
       const byRows = (x, y) => (y.rows || 0) - (x.rows || 0) || x.label.localeCompare(y.label);
+      reportsLost = "";
       reportGroups = [
         { group: `Network communication reports (${a.communications.length}), defined from Shadowserver's report pages`, comms: true, items: a.communications.slice().sort(byRows).map(item) },
         { group: `Publicly accessible / vulnerable services reports (${b.reports.length})`, items: b.reports.map(item) },
         { group: "Publicly accessible / vulnerable services: report families", items: b.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
       ];
-    } catch { /* the static glossary still works */ }
+    } catch (err) { reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said beside the number of terms
   }
-  loadReportGlossary();
+  window.LGLoader.later(loadReportGlossary());
 
   // ---- Glossary button in the top bar: only this platform (network communications terms and reports, with links
   // to Shadowserver); the services platform has its own, and the intro page's Glossary tab has both
   function renderGlossaryDlg() {
     const groups = [...GLOSSARY.filter((g) => g.group !== SVC_GROUP), ...reportGroups.filter((g) => g.comms)];
     const n = drawGlossary($("gdBody"), groups, $("gdSearch").value.trim().toLowerCase());
-    $("gdCount").textContent = `${n} entries`;
+    $("gdCount").textContent = `${window.LGShare.count(n, "entry", "entries")}${reportsLost}`;
   }
   function closeGlossaryDlg() { $("glossaryDlg").hidden = true; if ($("modal").hidden && $("insight").hidden) $("modalScrim").hidden = true; }
   $("btnGlossary").addEventListener("click", async () => {
@@ -2926,13 +2986,13 @@
       pill.title = "Only the networks of your constituency are shown on both platforms (Settings)";
       if (state.scopeVersion != null && st.version !== state.scopeVersion) {
         // new constituency: the server has reloaded the day; everything on screen reloads too
-        resetStream(); loadFacets(); refreshStats(); refreshReplayed(); loadGeo(false);
+        resetStream(); void loadFacets(); void refreshStats(); void refreshReplayed(); void loadGeo(false);
         toast(`Settings updated: ${st.restricted ? `constituency of ${st.networks} AS number${st.networks === 1 ? "" : "s"}${st.cidrs ? ` and ${st.cidrs} address range${st.cidrs === 1 ? "" : "s"}` : ""}` : "whole country"}. The view has been refreshed.`);
       }
       state.scopeVersion = st.version;
-    } catch { /* keep */ }
+    } catch { /* quiet: the constituency shown stays, and the next turn asks again in 10 seconds */ }
   }
-  loadScope(); setInterval(loadScope, 10000);
+  window.LGLoader.later(loadScope()); setInterval(loadScope, 10000);
 
   // ---- smooth hand-over to the services platform (the intro fades out like it does into the map)
   // the logo animates ("Opening …") and the next page appears from it (static/js/loader.js); plain fade as a fallback
@@ -3003,12 +3063,12 @@
     } finally { figuresIn(); }
     if (covering) window.LGLoader.ready();
     await backfill();
-    poll();
+    void poll();
     setInterval(poll, POLL_MS);
     setInterval(refreshStats, 30000);
     const firstGeo = loadGeo(false); setInterval(() => loadGeo(false), 60000);   // whole-day connections (late rows included)
-    firstGeo.then(mapSettled).finally(mapIn);
-    refreshReplayed(); setInterval(refreshReplayed, 2000);
+    window.LGLoader.later(firstGeo.then(mapSettled).finally(mapIn));
+    void refreshReplayed(); setInterval(refreshReplayed, 2000);
     setInterval(loadFacets, 15 * 60000);
     // the server decides which day plays (each day from 00:00 once its report is in); check it often
     setInterval(() => syncClock().catch(() => {}), 15000);   // also how new reports are noticed

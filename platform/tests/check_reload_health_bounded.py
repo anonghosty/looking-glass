@@ -5,7 +5,8 @@
 install is still loading its days used to hold the script open without limit (no curl time limit), past the 180 s
 the constituency check allows. Runs the real shipped reload.sh against a made-up service: systemctl is a stub in a
 temp folder on PATH (no real unit is touched), the "service" is a sleep process this check starts, and its port is a
-local socket that accepts and never answers (then one that answers 200). No sudo, no network beyond 127.0.0.1.
+local socket that accepts and never answers (then one that answers 200). "healthy" is said only of a new process: an old one
+that stays, a stop refused, a service that does not come back end with exit 1 (a stand-in sleep: no row waits). No sudo, no network beyond 127.0.0.1.
 Run: .venv/bin/python -B tests/check_reload_health_bounded.py"""
 import os
 import re
@@ -41,10 +42,11 @@ d="$(dirname "$0")"
 case "$*" in
   *"-p LoadState"*) echo loaded;;
   *"-p MainPID"*) n=$(cat "$d/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$d/n"
-                  if [ "$n" = 0 ]; then cat "$d/pid_a"; else cat "$d/pid_b"; fi;;
+                  if [[ "$n" -lt "$(cat "$d/change")" ]]; then cat "$d/pid_a"; else cat "$d/pid_b"; fi;;
+  *"-p TimeoutStopUSec"*) cat "$d/stop";;
   *"-p ExecStart"*) echo "{ path=/x ; argv[]=/x --bind 127.0.0.1:$(cat "$d/port") ; }";;
   *"-p ConditionResult"*) echo yes;;
-  *"-p ActiveState"*) echo active;;
+  *"-p ActiveState"*) cat "$d/active";;
   *) exit 0;;
 esac
 """
@@ -75,7 +77,9 @@ def serve(answer):
     return s, held
 
 
-def run_reload(answer, wait_s, limit, script=RELOAD):
+def run_reload(answer, wait_s, limit, script=RELOAD, change=1, stop="1min 30s", active="active", fast=False, refused=False, **pids):
+    """change: the question for MainPID from which on the new pid is told; stop, active: the unit's stop limit and state;
+    fast: sleep returns at once; refused: kill fails; pid_a, pid_b: told instead of the two processes'."""
     tmp = tempfile.mkdtemp(prefix="lg-reload-chk.")
     a = subprocess.Popen(["sleep", "300"])
     b = subprocess.Popen(["sleep", "300"])
@@ -85,12 +89,19 @@ def run_reload(answer, wait_s, limit, script=RELOAD):
         with open(stub, "w") as f:
             f.write(STUB)
         os.chmod(stub, 0o700)
-        for name, val in (("pid_a", a.pid), ("pid_b", b.pid), ("port", s.getsockname()[1])):
+        if fast:
+            with open(os.path.join(tmp, "sleep"), "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(os.path.join(tmp, "sleep"), 0o700)
+        with open(os.path.join(tmp, "bash_env"), "w") as f:
+            f.write("kill() { echo 'kill: Operation not permitted' >&2; return 1; }\n" if refused else "")
+        for name, val in (("pid_a", pids.get("pid_a", a.pid)), ("pid_b", pids.get("pid_b", b.pid)), ("port", s.getsockname()[1]),
+                          ("change", change), ("stop", stop), ("active", active)):
             with open(os.path.join(tmp, name), "w") as f:
                 f.write(f"{val}\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("LG_")}
         env.update(PATH=tmp + os.pathsep + env.get("PATH", "/usr/bin:/bin"), LG_SERVICE="lg-reload-check-fake",
-                   LG_RELOAD_WAIT=str(wait_s))
+                   LG_RELOAD_WAIT=str(wait_s), BASH_ENV=os.path.join(tmp, "bash_env"))
         t0 = time.monotonic()
         try:
             r = subprocess.run(["bash", script], env=env, capture_output=True, text=True, timeout=limit)
@@ -144,6 +155,25 @@ with tempfile.TemporaryDirectory(prefix="lg-reload-env.") as plat:
     os.remove(os.path.join(plat, "switches.py"))
     rc, out = reload_with("REGISTRATION=maybe\n")
     ok("the settings cannot be read: healthy and exit 0 all the same", rc == 0 and "healthy" in out and "Traceback" not in out, out)
+
+NEVER, BY_HAND = 10 ** 6, "On the server: sudo systemctl restart lg-reload-check-fake"
+for stop, wait in (("1min 30s", 120), ("infinity", 120), ("", 120), ("made up", 120), ("10s", 60), ("10min", 150)):
+    rc, out, took = run_reload(True, 6, 60, change=NEVER, stop=stop, fast=True)
+    ok(f"the old process stays (the unit's stop limit {stop!r}): exit 1 after {wait} s, never healthy, the command named", rc == 1
+       and "was not restarted" in out and f"within {wait} s" in out and BY_HAND in out and "healthy" not in out, out)
+rc, out, took = run_reload(True, 6, 60, change=40, fast=True)
+ok("a slow stop, the new process after 40 s: waited for, then healthy", rc == 0 and "new pid" in out and "healthy" in out, out)
+rc, out, took = run_reload(True, 6, 60, change=NEVER, refused=True)
+ok("the stop is refused: exit 1 at once, the command named", rc == 1 and "could not be told to stop" in out and "was not restarted" in out
+   and BY_HAND in out and "healthy" not in out and took < 10, (took, out))
+rc, out, took = run_reload(True, 6, 60, pid_b=0, fast=True)
+ok("the service does not come back: exit 1, said as that, though something answers on the port", rc == 1 and "did not start again" in out
+   and "was not restarted" not in out and BY_HAND in out and "healthy" not in out, out)
+rc, out, took = run_reload(True, 6, 60, pid_a=0, change=3, active="activating", fast=True)
+ok("between two starts (a roll back after a release that fails as it starts): the next start is waited for", rc == 0 and "new pid" in out
+   and "healthy" in out, out)
+rc, out, took = run_reload(True, 6, 60, pid_a=0, change=NEVER, active="inactive", fast=True)
+ok("not running at all: exit 1 at once, as before", rc == 1 and "is not running" in out and took < 10, out)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed")
 sys.exit(1 if fails else 0)

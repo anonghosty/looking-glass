@@ -17,7 +17,7 @@ changed, nothing runs as root, nothing connects anywhere.
   r3-5   install.sh env_set: an empty value is written K= (never K='')
   r3-6   install.sh env_set: every line break str.splitlines() knows is refused; other lines written back as they were
   r3-7   make_tls_cert.sh behind an internal Caddy: exit 3 (said why) when Caddy could not be given the certificate
-  r3-8   backup.sh: tar's exit 1 names the files it reported, "may be incomplete for these files", the backup kept
+  r3-8   backup.sh: tar's exit 1 names what it reported, a folder, a file and a removed file each in its own words, the backup kept
 
 LG_FIX_R3_ROOT points the checks at another copy of the platform (the old code, to see them fail); install.sh and
 uninstall.sh are looked for in tools/release_root/ and next to the platform. Run: .venv/bin/python tests/check_fix_r3.py"""
@@ -200,7 +200,7 @@ try:
     m_db = re.search(r'\n(  gauge 10 "Writing database/\.env\.\.\."\n.*?)\n  if declare -F wait_for_apt', INST, re.S)
     m_pf = re.search(r'\n(  gauge 55 "Writing platform/\.env\.\.\."\n.*?)\n  gauge 60 ', INST, re.S)
     ok("…the installer's write steps for both .env files are there", m_db is not None and m_pf is not None)
-    names = ("M_PROVIDER IMAP_SERVER IMAP_USER IMAP_FOLDER IMAP_VERIFY_TLS GMAIL_USER GMAIL_LABEL MS_TENANT_ID MS_CLIENT_ID "
+    names = ("M_PROVIDER IMAP_SERVER IMAP_USER IMAP_FOLDER GMAIL_USER GMAIL_LABEL MS_TENANT_ID MS_CLIENT_ID "
              "MS_MAILBOX MS_FOLDER EMAIL_DAYS MAIL_AUTH REPORT_SOURCE MONGO_HOST MONGO_PORT MONGO_ADMIN_USER MONGO_AUTH_SOURCE "
              "MONGO_DB MONGO_MODE MONGO_BIND MONGO_TLS MONGO_TLS_CA_FILE MONGO_ALLOW_PLAINTEXT IMAP_PASSWORD MS_CLIENT_SECRET "
              "MONGO_ADMIN_PASSWORD SS_API_KEY SS_API_SECRET COUNTRY ACCESS_MODE VIEWER_NETWORKS ALLOWED_HOSTS TRUST_PROXY "
@@ -416,7 +416,7 @@ try:
         t = tmpdir()
         write(os.path.join(t, "admin.env"), "MONGO_USER=shadowserver_admin\nMONGO_PASSWORD=pw\n")
         log = os.path.join(t, "calls.log")
-        env = dict(os.environ, LGU_ENV=os.path.join(t, "admin.env"), LGU_DB="shadowserver", LGU_HOST="127.0.0.1",
+        env = dict(os.environ, LGU_ENV=os.path.join(t, "admin.env"), LGU_SET="", LGU_CODE=ROOT, LGU_DB="shadowserver", LGU_HOST="127.0.0.1",
                    LGU_PORT="27017", FAKE_LOG=log, FAKE_FAIL=json.dumps(fail),
                    PYTHONPATH=FAKE + os.pathsep + os.environ.get("PYTHONPATH", ""))
         r = subprocess.run([sys.executable, "-"], input=drop, capture_output=True, text=True, env=env, timeout=60)
@@ -583,6 +583,8 @@ try:
     os.makedirs(os.path.join(p, "data"))
     stub(os.path.join(t, "bin"), "tar", 'o=""; prev=""; for a in "$@"; do [ "$prev" = -czf ] && o="$a"; prev="$a"; done\n'
          'case " $* " in *" -czf "*) if [ "$o" = - ]; then printf archive; else printf archive > "$o"; fi\n'
+         '  echo "tar: lgp/data: file changed as we read it" >&2\n'
+         '  echo "tar: lgp/data/gone.tmp: File removed before we read it" >&2\n'
          '  echo "tar: lgp/data/audit.log: file changed as we read it" >&2\n'
          '  echo "tar: lgp/data/sessions/s1: File shrank by 12 bytes; padding with zeros" >&2\n  exit 1 ;; esac; exit 0')
     dest = os.path.join(t, "out")
@@ -593,10 +595,16 @@ try:
                        capture_output=True, text=True, timeout=60)
     o = r.stdout + r.stderr
     files = sorted(os.listdir(dest)) if os.path.isdir(dest) else []
-    ok("tar exit 1: 'may be incomplete for these files: lgp/data/audit.log, lgp/data/sessions/s1', the backup kept with its checksum",
-       r.returncode == 0 and "may be incomplete for these files" in o and "lgp/data/audit.log" in o.split("may be incomplete", 1)[-1]
-       and "lgp/data/sessions/s1" in o.split("may be incomplete", 1)[-1] and "The backup is kept" in o
+    notes = [ln for ln in o.splitlines() if ln.startswith("note: ") and "backup" in ln and "lgp/data" in ln]
+    ok("tar exit 1: the two files are named as in the backup, their newest part perhaps not; the backup kept with its checksum",
+       r.returncode == 0 and any("lgp/data/audit.log, lgp/data/sessions/s1." in ln and "newest part of each may be missing or damaged" in ln for ln in notes)
+       and "The backup is kept" in o
        and any(x.endswith(".tar.gz") for x in files) and any(x.endswith(".tar.gz.sha256") for x in files), (r.returncode, files, o[-500:]))
+    ok("…a folder is not called incomplete: files came or went in it, nothing to do",
+       any("came or went in lgp/data while" in ln and "Nothing to do" in ln and "audit.log" not in ln for ln in notes)
+       and "incomplete" not in o, notes)
+    ok("…a file removed before tar came to it is said to be not in the backup",
+       any(ln.endswith("not in this backup: lgp/data/gone.tmp.") for ln in notes), notes)
     ok("…tar's own messages are still shown, and no temporary file of them is left (TMPDIR empty)",
        "file changed as we read it" in o and os.listdir(tmpd) == [], (os.listdir(tmpd), o[-300:]))
 finally:

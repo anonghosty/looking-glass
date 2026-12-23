@@ -190,8 +190,9 @@ with A.app.test_request_context("/api/svc/events?all=1"):
 with A.app.test_request_context("/api/svc/stats"):
     ok("ordinary viewing never asks", stepup.rule_for("GET", "/api/svc/stats") is None)
 every = {k for _, _, _, k, e in stepup.RULES if e}
-ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass",
-   every == {"accounts", "connector", "passkeys", "password", "signin", "update"}, every)
+ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass, "
+   "the mail server's expired certificate",
+   every == {"accounts", "connector", "mailcert", "passkeys", "password", "signin", "update"}, every)
 # a query string never turns an every-time action into a window action (review 2026-12-15, B15-1: POST ...?all=1 was
 # taken by the complete-list rule above the every-time rules): every every-time rule, on every real route it covers,
 # with all=1, reveal=1 and as=pdf added, still gives its own kind, every time

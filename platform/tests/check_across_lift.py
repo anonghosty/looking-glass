@@ -268,9 +268,10 @@ else:
         | users(os.path.join(ROOT, "intel.py"), "item_shown(")
     ok("svc_patterns.across_shows is asked only through services_intel.item_shown (the one place that names Across values)",
        u3 <= {"item_shown", "host_pattern", "ok"} and bool(u3), sorted(u3))
-    # more_values (2026-12-21) counts the values a list outside the Across views does not name: part 5 holds it to a number
-    ok("…and item_shown only by host_pattern (lifted), answer_items (a stored code's answer) and more_values (a count)",
-       u4 <= {"item_shown", "host_pattern", "ok", "answer_items", "more_values"} and "host_pattern" in u4, sorted(u4))
+    # more_values (2026-12-21) counts the values a list outside the Across views does not name: part 5 holds it to a number.
+    # seen_of (2026-12-21) hands a search such a value in a tuple of its own, so that it is counted: part 6 holds it to that
+    ok("…and item_shown only by host_pattern (lifted), answer_items (a stored code's answer), more_values (a count) and seen_of (counted)",
+       u4 <= {"item_shown", "host_pattern", "ok", "answer_items", "more_values", "seen_of"} and "host_pattern" in u4, sorted(u4))
 
 print("5. Outside Across a value few devices carry is counted, never named")
 import services_intel as SI  # noqa: E402
@@ -308,6 +309,79 @@ ok("...the analysts' form too: per device a number, never the values",
    [x["more"] for x in o5a["cross"]] == [COUNTED] and not [w for w in NAMES5 if w in json.dumps(o5a, default=sorted)], o5a["cross"])
 ok("NEGATIVE: the same three values are named inside the Across views, so the rows above look for the right words",
    all(w in txt for w in NAMES5), its)
+
+print("6. A search holds a value few devices carry in a tuple of its own (seen_of): it is counted, and nothing reads it to name it")
+import inspect  # noqa: E402
+import combos as CB  # noqa: E402
+NAMED6 = {"Tag: iot", "Infection: examplebot"}             # the tag is shared here, an infection's name is never held back
+FEW6 = {H[0]: 2, H[1]: 1, H[2]: 0}                         # product and vendor; product; none
+
+
+def searched(seen_of):
+    """({device: the values its reports are compared by}, {device: how many are counted beside them}) of a searched day, read
+    as a search's report reads them; and the day itself."""
+    d = fixture()
+    d["host_items"][H[0]]["scan_http"].add(("Banner", "FINANCE-WS ready"))
+    d["showable"]["scan_http"] = {("Tag", "iot")}
+    seen = seen_of(d, H)
+    names, few = collections.defaultdict(set), collections.Counter({h: 0 for h in H})
+    for e in CB.Around(SI.fold(None, SI.as_day(d, "2026-12-09", seen, {}))):
+        keep, n = CB._shared(CB.marked_items(None, "services", e))
+        names[e["ip"]] |= set(keep)
+        few[e["ip"]] += n
+    return dict(names), dict(few), seen, d
+
+
+names6, few6, seen6, day6 = searched(SI.seen_of)
+ok("by name: only what MIN_HOSTS hosts share, and the infections", names6 == {h: NAMED6 for h in H}, names6)
+ok("...the others are a number, the one more_values() gives", few6 == FEW6 == {h: SI.more_values(day6, h) for h in H}, few6)
+inside6 = {i[0] for per in seen6.values() for its6 in per.values() for i in its6 if isinstance(i, tuple)}
+ok("...and what item_shown refuses is not even in a tuple: no certificate hash, SSH host key or one-network banner",
+   inside6 == {"Server: ExampleSrv 1.2", "Device vendor: ExampleVendor"} and not leaks(repr(list(seen6.values()))), inside6)
+want6 = {r: {i if isinstance(i, str) else i[0] for i in its6} for r, its6 in seen6[H[0]].items()}
+ok("a code compared with a device's values answers with a number or None", (CB._beside(seen6[H[0]], want6), CB._beside(seen6[H[0]], {})) == (0, None))
+source6, planted6 = inspect.getsource(SI.seen_of), dict(vars(SI))
+ok("the line the next row changes is there once", source6.count("(_label(i),)") == 1)
+exec(source6.replace("(_label(i),)", "_label(i)"), planted6)
+names6n, few6n, *_ = searched(planted6["seen_of"])
+ok("NEGATIVE: such a value written as a shared one is named and no longer counted (caught)", "Server: ExampleSrv 1.2" in names6n[H[0]] and few6n != FEW6, names6n)
+SP.ACROSS_SHOW_HOST_FINGERPRINTS = True
+try:
+    few6f = searched(SI.seen_of)[1]
+finally:
+    SP.ACROSS_SHOW_HOST_FINGERPRINTS = False
+ok("NEGATIVE: a refused value in a tuple changes the number (caught)", few6f == dict(FEW6, **{H[0]: 4}), few6f)
+
+# who holds the tuples on their way: every function of the platform that names one of these, by its own name
+WAY6 = {"seen_of": {"services_intel.py:facts"}, "'best'": {"services_intel.py:as_day", "services_intel.py:fold", "services_intel.py:_put", "combos.py:__init__"},
+        "'_marked'": {"combos.py:__iter__", "combos.py:marked_items", "combo_review.py:kept_records"},
+        "marked_items": {"combos.py:across", "combo_review.py:kept_records"}, "_shared": {"combos.py:_beside", "combos.py:across"}, "_beside": {"combos.py:across"}}
+
+
+def on_the_way(sources):
+    """{a name of WAY6: the functions that use it}; quoted: as a key or as a keyword."""
+    out = collections.defaultdict(set)
+
+    def walk(node, where):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            where = f"{where.split(':')[0]}:{node.name}"
+        said = (repr(node.value) if isinstance(node, ast.Constant) and isinstance(node.value, str) else repr(node.arg) if isinstance(node, ast.keyword)
+                else node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None)
+        if said in WAY6:
+            out[said].add(where)
+        for child in ast.iter_child_nodes(node):
+            walk(child, where)
+    for name, text in sources.items():
+        walk(ast.parse(text), name)
+    return dict(out)
+
+
+sources6 = {f: open(os.path.join(ROOT, f), encoding="utf-8").read() for f in sorted(os.listdir(ROOT)) if f.endswith(".py")}
+way6 = on_the_way(sources6)
+ok("the tuples are read only on the way to that count: a new reader is judged here first", way6 == WAY6,
+   {k: sorted(way6.get(k, set()) ^ v) for k, v in WAY6.items() if way6.get(k) != v})
+planted6 = dict(sources6, **{"combo_pdf.py": sources6["combo_pdf.py"] + "\n\ndef planted(e):\n    return [str(i) for i in e['_marked']]\n"})
+ok("NEGATIVE: a PDF that reads them is caught", "combo_pdf.py:planted" in on_the_way(planted6)["'_marked'"])
 
 print(f"\n{checks - len(fails)}/{checks} Across lift checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

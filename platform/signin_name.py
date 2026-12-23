@@ -88,7 +88,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not csrf_ok():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not fresh():
-            return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
         b = reqjson.parsed()
         if not isinstance(b, dict) or "name" not in b:
             return jsonify(error="Give the sign-in page name, or leave it empty for none."), 400

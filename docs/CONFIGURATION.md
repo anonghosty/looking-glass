@@ -200,7 +200,7 @@ Set in the pipeline's `.env` (or Settings → Workers):
 | `MAIL_AUTH_DOMAIN` | `shadowserver.org` | the expected signer |
 | `MAIL_AUTH_DNS_SERVERS` | `1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4` | if this server's resolver does not answer, the DKIM key's TXT record is asked over HTTPS from these in order, certificates checked, only the key's name sent; `none` = off. A missing key is not asked elsewhere |
 | `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged; the record stays, and a held-back report can no longer be released. A release confirmed on the server is never purged first. From Settings → Workers a shorter value needs `./confirm_request.sh <request id>` on the pipeline's account |
-| `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*); nothing is loaded twice |
+| `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*); nothing is loaded twice. 0 is not a value: it counts as 7, and the log and bell say so (`--days 0`, for one run, still reads today's e-mails only) |
 | `REPORT_SUFFIX` | built in | a regular expression for the part after the report name, for other file names; used exactly as written |
 
 What the check quarantines, and what happens when it cannot run:
@@ -266,12 +266,13 @@ a pass or fail: the conclusion is the auditor's.
 | `AUDIT_WORK_HOURS` | `07-19` | working hours in UTC; sign-ins outside them are counted on the dashboard |
 | `AUDIT_FAIL_ALERT` | `10` | LG-06 (NIST AC-7): whether this many failed sign-ins from one address in one day was reached |
 | `AUDIT_REVIEW_DAYS` | `7` | LG-13 (NIST AU-6): the review interval; above 7 (CIS 8.11's figure), 8.11 shows as "related", not backed |
-| `AUDIT_STALL_MINUTES` | `15` | *Suspicious* (Authentication tab): a right password without a recorded finish for this long (11 to 1440: the second step stays open for 10). The defaults here and in the five rows below are starting points, not measured |
+| `AUDIT_STALL_MINUTES` | `15` | *Suspicious* (Authentication tab): a right password without a recorded finish for this long (11 to 1440: the second step stays open for 10). The defaults of these seven rows are not measured |
 | `AUDIT_STALL_REPEAT` | `3` | *look at this first* from this many unfinished sign-ins of one account together |
-| `AUDIT_STALL_ACCOUNTS` | `3` | *look at this first* when this many accounts have one from the same address |
-| `AUDIT_TRIED_COUNT` | `10` | this many wrong or locked tries on one account together are listed, as one line |
+| `AUDIT_STALL_ACCOUNTS` | `3` | the same from this many accounts at one address |
+| `AUDIT_TRIED_COUNT` | `10` | wrong or locked tries on one account together, listed as one line |
+| `AUDIT_UNKNOWN_COUNT` | `3` | tries together with names that do not exist, from one address or IPv4 /24, listed as one line; raise this if the count is never 0 on a public installation |
 | `AUDIT_STALL_WINDOW_MIN` | `60` | "together": no quiet time longer than this many minutes in between |
-| `AUDIT_FAMILIAR_DAYS` | `90` | an address or browser is new when the account's sign-ins of this many days before do not have it (an IPv6 address counts by its /64) |
+| `AUDIT_FAMILIAR_DAYS` | `90` | an address (IPv6: its /64) or browser not in the account's sign-ins of this many days before is new |
 | `FINDING_ACT_DAYS` | `30` | days after its devices were last seen that an unacted finding closes ("Time to act expired"; never one approved, with the advisor or awaiting its advisory); `0` = never |
 | `FINDING_GRACE_DAYS` | `7` | never closed this way sooner than this many days after opening |
 | `DATA_ACCESS_LOG` | `1` | `0` stops logging views of host-level data; downloads are always logged. Off, CIS 3.14 shows as "related", not backed |

@@ -414,8 +414,6 @@ html.ig-open { overflow: hidden; }
 .ig-seenin-l { color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 700px) { .ig-seenin-r { grid-template-columns: 1fr; gap: 0; } }
 .ig-every-kh { margin-top: 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #6fe3cc; }
-.ig-src { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .025); border: 1px solid var(--ig-line); }
-.ig-src-h { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text); }
 .ig-every-iss { display: grid; gap: 4px; }
 .ig-every-ir { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); align-items: center; gap: 10px; }
 .ig-every-ir.dim { opacity: .35; }

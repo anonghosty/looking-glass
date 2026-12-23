@@ -265,7 +265,7 @@ try:
         res[kind] = (r.returncode, files, r.stdout + r.stderr)
     ok("tar exit 1: the unencrypted backup is kept with its checksum, and it says a file changed while read",
        res["plain"][0] == 0 and any(f.endswith(".tar.gz") for f in res["plain"][1]) and any(f.endswith(".tar.gz.sha256") for f in res["plain"][1])
-       and "changed while it was being read" in res["plain"][2], res["plain"])
+       and "something changed while the backup read it" in res["plain"][2], res["plain"])
     ok("…the encrypted backup is kept (not deleted), with its checksum", res["encrypted"][0] == 0
        and any(f.endswith(".tar.gz.age") for f in res["encrypted"][1]) and any(f.endswith(".age.sha256") for f in res["encrypted"][1]), res["encrypted"])
     dest = os.path.join(t, "out-fatal")

@@ -8,7 +8,7 @@
 # check it, fails too, unless --allow-unsigned is given (for backups made before they were signed).
 # The signature and checksum are over the encrypted file: they are checked without any private key.
 # Usage: manage/verify_backup.sh [--allow-unsigned] [--identity YOUR-PRIVATE-KEY] [archive] [public key file]
-#        (default: the newest backup of this project in ~/backups, and this installation's data/audit_signing/signing_key.pub)
+#        (default: the newest backup of this project in BACKUP_DIR of .env, else ~/backups, and this installation's data/audit_signing/signing_key.pub)
 set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC2034  # LG_PYX and LG_PYX_OTHER are set alike in every script (deploy/pycache.sh); not every script uses both
@@ -24,10 +24,9 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-# (ls fails when one of the three kinds has no file yet: that is not an error here)
-newest() { { ls -t "$HOME/backups/$name"-*.tar.gz "$HOME/backups/$name"-*.tar.gz.age "$HOME/backups/$name"-*.tar.gz.gpg 2>/dev/null || true; } | head -1; }
-f="${1:-$(newest)}"
-[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
+f="${1:-}"
+[[ -n "$f" ]] || f="$(bc_newest "$project" "$name")" || exit 2
+[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found$([[ -n "${1:-}" ]] || echo " in $(bc_dir "$project")")." >&2; exit 2; }
 pub="${2:-$project/data/audit_signing/signing_key.pub}"
 py="$project/.venv/bin/python"; [[ -x "$py" ]] || py=python3
 case "$f" in *.age|*.gpg) enc="encrypted (${f##*.})" ;; *) enc="NOT encrypted" ;; esac

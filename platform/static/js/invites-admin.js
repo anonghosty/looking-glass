@@ -15,7 +15,7 @@
     const r = await fetch(url, body === undefined ? { cache: "no-store" }
       : { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || r.statusText);
+    if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status });
     return d;
   }
   function draw(d) {
@@ -29,7 +29,7 @@
       b.setAttribute("aria-label", `Revoke the sign-up link for ${x.name || x.role}`);
       b.addEventListener("click", async () => {
         b.disabled = true;
-        try { await api(`/api/admin/invites/${encodeURIComponent(x.id)}/revoke`, {}); $("invMsg").textContent = "Revoked: that link no longer works."; load(); }
+        try { await api(`/api/admin/invites/${encodeURIComponent(x.id)}/revoke`, {}); $("invMsg").textContent = "Revoked: that link no longer works."; show(); }
         catch (e) { $("invMsg").textContent = `Not revoked: ${window.LGLoader.errorText(e, true)}`; b.disabled = false; }
       });
       act.append(b);
@@ -37,9 +37,16 @@
       tb.append(tr);
     }
   }
+  // a list that could not be read or shown is said after what was just done: the card stays, and a link just made with it
+  const lost = (words) => { box.hidden = false; $("invMsg").textContent = `${$("invMsg").textContent} Could not load the open links: ${words}`.trim(); };
+  const show = (first) => window.LGLoader.later(load(first), lost);
   async function load(first) {
     let d;
-    try { d = await api("/api/admin/invites"); } catch { box.hidden = true; return; }
+    try { d = await api("/api/admin/invites"); } catch (e) {
+      if (e.status === 403) box.hidden = true;                      // not an administrator: the card is not theirs
+      else lost(window.LGLoader.errorText(e));
+      return;
+    }
     box.hidden = false;
     $("invHours").textContent = String(d.hours);
     if (first) {
@@ -56,7 +63,7 @@
       const d = await api("/api/admin/invites", { role: $("invRole").value, name: $("invName").value.trim() });
       link = d.link; $("invLink").textContent = link; $("invDone").hidden = false;
       $("invMsg").textContent = `Made for the role ${d.invite.role}. It is in the audit log (the link itself never is).`;
-      $("invName").value = ""; load();
+      $("invName").value = ""; show();
     } catch (e) { $("invMsg").textContent = `Not made: ${window.LGLoader.errorText(e, true)}`; }
     finally { $("invMake").disabled = false; }
   });
@@ -68,5 +75,5 @@
     if (!r.ok) $("invMsg").textContent = r.message;
     setTimeout(() => { $("invCopy").textContent = "Copy the link"; }, 1500);
   });
-  load(true);
+  show(true);
 })();

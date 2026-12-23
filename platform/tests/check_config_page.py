@@ -20,6 +20,7 @@ import stat
 import sys
 import tempfile
 import time
+import types
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -142,7 +143,7 @@ ok("a setting that is neither on nor off says what it counts as; a clear one say
 print("4. The API")
 from flask import Flask, g  # noqa: E402
 app = Flask("cfg-check")
-who = {"user": ADMIN, "perms": {"settings"}, "csrf": True, "fresh": True}
+who = {"user": ADMIN, "perms": {"settings"}, "csrf": True, "fresh": True, "locked": False}
 audit = []
 
 
@@ -157,7 +158,8 @@ def _u():
 
 
 C.install(app, {"base_dir": tmp, "has_perm": lambda p: p in who["perms"], "csrf_ok": lambda: who["csrf"],
-                "fresh": lambda: who["fresh"], "audit": Audit()})
+                "fresh": lambda: who["fresh"], "audit": Audit(),
+                "throttle": types.SimpleNamespace(address_locked=lambda ip: who["locked"])})
 c = app.test_client()
 os.environ.pop("LG_CONFIG_APPLIED", None)
 r = c.get("/api/admin/config")
@@ -172,6 +174,11 @@ ok("without the CSRF token: refused", c.post("/api/admin/config", json={"values"
 who["csrf"], who["fresh"] = True, False
 r = c.post("/api/admin/config", json={"values": {"HEAVY_WAIT_S": 30}})
 ok("without a recent sign-in: asked to sign in again", r.status_code == 403 and r.get_json().get("reauth"))
+who["locked"] = True
+r = c.post("/api/admin/config", json={"values": {"HEAVY_WAIT_S": 30}})
+ok("... from a locked address: refused too, and told not to sign out", r.status_code == 403 and r.get_json().get("reauth")
+   and "Do not sign out" in r.get_json()["error"], r.get_json())
+who["locked"] = False
 who["fresh"] = True
 for label, values in (("a security switch", {"MFA_REQUIRED": "0"}), ("out of range", {"HEAVY_WAIT_S": 500}),
                       ("an unknown name", {"PATH": "/tmp"}), ("nothing", {}), ("not a list of values", {"values": 3})):

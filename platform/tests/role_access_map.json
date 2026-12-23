@@ -2889,6 +2889,20 @@
    "admin"
   ]
  },
+ "POST /api/pipeline/mail-certificate": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
+ "POST /api/pipeline/mail-certificate/off": {
+  "open_to_any_signed_in": false,
+  "opened_by": [],
+  "roles": [
+   "admin"
+  ]
+ },
  "POST /api/pipeline/release": {
   "open_to_any_signed_in": false,
   "opened_by": [],

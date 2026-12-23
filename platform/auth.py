@@ -429,7 +429,7 @@ def profile_problem(full_name, org, email, country, countries, check_domain=True
 COMMON_WORDS = ("password", "passw0rd", "welcome", "admin", "qwerty", "letmein", "iloveyou", "monkey", "dragon", "master",
                  "login", "abc123", "123456", "shadowserver", "lookingglass", "looking", "glass", "changeme", "secret", "summer",
                  "winter", "football", "baseball", "sunshine", "princess", "trustno1", "csirt", "security")
-PASSWORD_RULES = "At least 12 characters, with upper and lower case letters, a number and a symbol."
+PASSWORD_RULES = f"At least {MIN_PASSWORD} characters, with upper and lower case letters, a number and a symbol."
 
 
 def password_problem(name, pw, pw2=None, avoid=()):
@@ -1842,6 +1842,11 @@ def install(app, base_dir, logger):
         u = getattr(g, "user", None) or {}
         return bool(u.get("automation")) or not u.get("persist") or _now() - u.get("created", 0) < 12 * 3600
 
+    def old_session(plain=None):
+        """What a person whose sign-in is not fresh() is told: `plain`, or what works at a locked address (lockouts.py)."""
+        import lockouts                                 # here: lockouts.py imports this module
+        return lockouts.old_session(throttle, request.remote_addr or "", plain)
+
     def passkeys_public():
         """Passkeys are required here: Settings' sign-in check says passkey (signin_check.py; by default on
         ACCESS_MODE=public), with the passkey store in place."""
@@ -2648,7 +2653,7 @@ def install(app, base_dir, logger):
                 abort(403)
             if not fresh():
                 from flask import make_response
-                abort(make_response(jsonify(error="For your security, sign out and sign in again to make changes (stay-signed-in sessions older than 12 hours can only view).", reauth=True), 403))
+                abort(make_response(jsonify(error=old_session(), reauth=True), 403))
 
     @app.route("/admin")
     def admin_page():
@@ -2878,5 +2883,5 @@ def install(app, base_dir, logger):
     threading.Thread(target=prune_loop, daemon=True, name="session-prune").start()
 
     return {"users": users, "sessions": sessions, "roles": roles, "audit": audit, "has_perm": has_perm, "csrf_ok": csrf_ok,
-            "is_admin": lambda: has_perm("settings"), "fresh": fresh, "throttle": throttle, "password_policy": pw_policy,
+            "is_admin": lambda: has_perm("settings"), "fresh": fresh, "old_session": old_session, "throttle": throttle, "password_policy": pw_policy,
             "setup": setup}      # the first-run code: checks that swap in their own accounts point it elsewhere too

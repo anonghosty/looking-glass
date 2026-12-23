@@ -50,6 +50,11 @@ def signed_by(username):
     return f"{full} ({code})" if code and code != full else full
 
 
+def shown(username):
+    """People.name() for a module that is not handed the app's People: the full name, else the person code."""
+    return _DEFAULT[-1].name(username) if _DEFAULT else person_label(username)
+
+
 class People:
     def __init__(self, users):
         self.users = users              # auth.Users

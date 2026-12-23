@@ -24,6 +24,7 @@ import atexit
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -133,7 +134,7 @@ try:
         act = plan.get((what, calls.count(what)))
         if act == "raise":
             raise OSError(f"made-up error in {what}")
-        return (act if isinstance(act, int) else 0), ""
+        return act if isinstance(act, tuple) else (act if isinstance(act, int) else 0, "")
     UR.Run.cmd = fake_cmd
 
     def update_with(p):
@@ -157,12 +158,68 @@ try:
        "git reset" in cl and cl.count("update_libraries.sh") == 2 and "reload.sh" in cl, cl)
     rc, st, cl = update_with({("reload.sh", 1): "raise"})
     ok("4-1 an error in the restart step: rolled back too", st.get("state") == "rolled_back" and "git reset" in cl, (st.get("result"), cl))
+    import signin_watch
+    with open(os.path.join(ROOT, "deploy", "reload.sh"), encoding="utf-8") as fh:
+        echoed = "\n".join(re.findall(r'echo "([^"]*)"', fh.read()))        # what it says, never its comments
+    lost = [p for who, ps in UR.RELOAD_SAYS.items() for p in ps.split("|") if ("$svc: " if who == "name" else "") + p not in echoed]
+    ok("4-1 deploy/reload.sh still says every phrase by which the update knows whose process is there, and the service's name", not lost, lost)
+    stays = (1, "lg-made-up: old pid 7\nERROR: lg-made-up was not restarted: its old process 7 did not stop within 120 s. On the server: sudo systemctl restart lg-made-up")
+    silent = (1, "lg-made-up: old pid 7\nnew pid 8\nservice did not become healthy within 120 s")
+    gone = (1, "lg-made-up: old pid 7\nERROR: lg-made-up did not start again within 120 s.")
+    OLD, NEW, LIBS = "the old process did not stop, so the new release never ran", "the new release did not answer", "the libraries could not be installed"
+    RUNS, STAYS = "The previous release is back. Looking Glass has restarted and is running.", "Its process did not stop: it may not answer, and may have loaded parts of the new release."
+    SILENT, OVER, MAYBE = "it did NOT answer.", "the new release's process did not stop and still runs over them.", "the new release's process may still run over them."
+    for label, how, state, why, words in (
+            ("the old process never stops", {("reload.sh", 1): stays, ("reload.sh", 2): stays}, "rolled_back", OLD, STAYS),
+            ("the old process stops only in the roll back", {("reload.sh", 1): stays}, "rolled_back", OLD, RUNS),
+            ("the libraries fail, and the old process never stops", {("update_libraries.sh", 1): 1, ("reload.sh", 1): stays}, "rolled_back", LIBS, STAYS),
+            ("the new release does not answer", {("reload.sh", 1): silent}, "rolled_back", NEW, RUNS),
+            ("the new release does not answer and does not stop: new code over old files", {("reload.sh", 1): silent, ("reload.sh", 2): stays}, "failed", NEW, OVER),
+            ("neither release answers", {("reload.sh", 1): silent, ("reload.sh", 2): silent}, "rolled_back", NEW, SILENT),
+            ("neither release starts", {("reload.sh", 1): gone, ("reload.sh", 2): gone}, "rolled_back", NEW, SILENT),
+            ("the first restart stopped by its time limit, then a process that stays", {("reload.sh", 1): 124, ("reload.sh", 2): stays}, "failed", NEW, MAYBE),
+            ("an error in the first restart, then a process that stays", {("reload.sh", 1): "raise", ("reload.sh", 2): stays}, "failed", "stopped by an error", MAYBE)):
+        rc, st, cl = update_with(how)
+        said = str(st.get("result"))
+        ok(f"4-1 {label}: '{state}', the reason, and what is left", st.get("state") == state and said.startswith(f"Not updated ({why}") and words in said
+           and said.count("did not answer") == (why == NEW), said)
+        ok("4-1 …the one command, with the service's own name (none when it runs)", "systemctl" not in said if words == RUNS else
+           said.endswith("sudo systemctl restart lg-made-up."), said)
+        if state == "failed":
+            ok("4-1 …and the sign-in watch knows it as an update that restarted the service", signin_watch.NOT_BACK in said, said)
+    for label, how, why, runs in (
+            ("the libraries fail in the release and in the roll back", {("update_libraries.sh", 1): 1, ("update_libraries.sh", 2): 1}, LIBS, True),
+            ("the libraries stopped by an error in the roll back", {("reload.sh", 1): silent, ("update_libraries.sh", 2): "raise"}, NEW, True),
+            ("the libraries stopped by their time limit in the roll back, and a process that stays",
+             {("reload.sh", 1): silent, ("update_libraries.sh", 2): 124, ("reload.sh", 2): stays}, NEW, False)):
+        rc, st, cl = update_with(how)
+        said = str(st.get("result"))
+        ok(f"4-1 {label}: 'failed', never 'is back'", st.get("state") == "failed" and said.startswith(f"Not updated ({why})")
+           and "its libraries could not be" in said and "is back" not in said and signin_watch.NOT_BACK in said
+           and ("Looking Glass runs meanwhile." in said) == runs, said)
+        ok("4-1 …the libraries' command, then the restart, which was still tried", re.search(r"deploy/update_libraries\.sh, then sudo systemctl restart [\w-]+\.$", said)
+           and cl.count("reload.sh") == (1 if why == LIBS else 2), (said, cl))
+    with open(os.path.join(proj, ".env"), "w") as fh:
+        fh.write('LG_SERVICE="lg-from-env"\n')
+    rc, st, cl = update_with({("reload.sh", 1): "raise", ("reload.sh", 2): "raise"})
+    ok("4-1 no restart said anything: 'may still run', and the service's name from .env", st.get("state") == "failed" and MAYBE in st.get("result", "")
+       and st.get("result", "").endswith("sudo systemctl restart lg-from-env."), st.get("result"))
+    # the command is copied into a shell: of a name with other characters, its allowed start or the usual name
+    for raw, name in (("x; rm -rf y", "x"), ('"x" && id', "x"), ("x$(id)", "x"), ("$(id)", "looking-glass"), ("`id`", "looking-glass"),
+                      ("; id", "looking-glass")):
+        with open(os.path.join(proj, ".env"), "w") as fh:
+            fh.write(f"LG_SERVICE={raw}\n")
+        rc, st, cl = update_with({("reload.sh", 1): "raise", ("reload.sh", 2): "raise"})
+        said = str(st.get("result"))
+        ok(f"4-1 …LG_SERVICE={raw} in .env: the command names {name}, never the raw text", said.endswith(f"sudo systemctl restart {name}.")
+           and raw not in said, said)
+    os.remove(os.path.join(proj, ".env"))
     rc, st, cl = update_with({("git merge", 1): "raise"})
     ok("4-1 an error while moving the code: rolled back (the code may have moved)", st.get("state") == "rolled_back"
        and "git reset" in cl, (st.get("result"), cl))
     rc, st, cl = update_with({("update_libraries.sh", 1): "raise", ("git reset", 1): "raise"})
-    ok("4-1 a roll-back step that errors does not stop the others; the run still ends rolled_back",
-       st.get("state") == "rolled_back" and cl.count("update_libraries.sh") == 2 and "reload.sh" in cl, (st.get("result"), cl))
+    ok("4-1 a roll-back step that errors does not stop the others; the run says the release could not be put back",
+       st.get("state") == "failed" and "could NOT be put back" in st.get("result", "") and cl.count("update_libraries.sh") == 2 and "reload.sh" in cl, (st.get("result"), cl))
     # the gate itself (deploy/update_run.py is_descendant, patch1215g): a tag that does not come after the installed
     # commit is REFUSED before anything moves: no merge, no reset, no libraries, no restart
     for label, gate in (("HEAD is not an ancestor of the tag's commit", {"ancestor_rc": 1, "same_commit": False}),

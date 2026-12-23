@@ -324,6 +324,8 @@ class Day:
 
 
 class DayStore:
+    WHAT = "network communications reports"           # in the bell, when a day does not load (loader_gate.load_failed)
+
     def __init__(self):
         self.days = {}
         self.lock = threading.Lock()
@@ -570,6 +572,7 @@ class DayStore:
             return False
         if same:
             day.checked_at = time.time()
+            _loader_gate.loaded(self.WHAT, start)
         return same
 
     def get(self, dt):
@@ -608,14 +611,16 @@ class DayStore:
                         continue
                     self._record_changes(start, day, new)
                     self.days[start] = new
-                    for k in [k for k in self.days if k < start - timedelta(days=2)]:
+                    _loader_gate.loaded(self.WHAT, start)
+                    for k in [k for k in self.days if k < start - timedelta(days=_loader_gate.KEEP_DAYS)]:
                         del self.days[k]
                     for k in [k for k in self.changes if k not in self.days]:
                         del self.changes[k]      # a day's arrivals go with the day
                 return new
             return new
-        except Exception:
+        except Exception as exc:
             app.logger.exception("Day load failed for %s", start.date())
+            _loader_gate.load_failed(self.WHAT, start, exc)
             return day or Day(start, [])
         finally:
             with self.lock:
@@ -1267,7 +1272,7 @@ NAME_SOURCES = name_sources.NameSources(OFFLINE_NAMES, malpedia, {
     "record": lambda n, f: _record_check(n, f), "explain": lambda n: malpedia_explain(n), "by": lambda e: _by(e)})
 _NAME_SOURCES_API = name_sources.install(app, {
     "base_dir": BASE_DIR, "offline": OFFLINE_NAMES, "allowed": lambda: _kb_allowed(),
-    "can_refresh": lambda: AUTH["has_perm"]("settings"), "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"],
+    "can_refresh": lambda: AUTH["has_perm"]("settings"), "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
     "audit": AUTH["audit"], "python": os.path.join(BASE_DIR, ".venv", "bin", "python")
     if os.path.exists(os.path.join(BASE_DIR, ".venv", "bin", "python")) else sys.executable})
 from lookup_jobs import _ReportDefs  # noqa: E402,F401  (lookup_jobs.py)
@@ -1281,7 +1286,7 @@ ATTACK = attack_map.AttackMap(os.path.join(BASE_DIR, "data"), OFFLINE_NAMES,
 ATTACK.labels = lambda: {x["label"]: x["name"] for x in registry.get()}     # "Seen in" labels -> report keys
 NAME_SOURCES.attack = ATTACK
 attack_map.install(app, {"map": ATTACK, "allowed": lambda: _kb_allowed(), "change_allowed": lambda: _kb_change_allowed(),
-                         "fresh": AUTH["fresh"], "me": lambda: _me(),
+                         "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "me": lambda: _me(),
                          # MITRE's full text of a technique: everyone who reads ATT&CK in Looking Glass
                          "readers": lambda: any(AUTH["has_perm"](p) for p in ("view", "definitions", "advisory", "management")),
                          # admins: the "trust CTID's CVE mappings in advisories" setting (off by default)
@@ -1382,13 +1387,13 @@ def _defined_titles():
 # researchers' notes (new findings) on a name, shown on every card and in the PDF reports (notes.py)
 import notes as _notes  # noqa: E402
 NOTES = _notes.install(app, {"people": people, "audit": AUTH["audit"], "allowed": _kb_allowed, "change_allowed": _kb_change_allowed,
-                             "fresh": AUTH["fresh"], "base_dir": BASE_DIR, "logger": app.logger})
+                             "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "base_dir": BASE_DIR, "logger": app.logger})
 
 INTEL = _intel.install(app, {"store": store, "svc_store": svc["store"], "replay_now": replay_now,   # the report day
                              "allowed": _kb_allowed, "defined": _defined_titles,
                              "services_view": lambda n: SVC_KB["view"](n),     # Services in Intel gathered (services_kb.py)
-                             "cross": lambda hosts: SVC_INTEL.for_hosts(hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"],   # every category
-                                                                        hold_small=True),     # researchers: no code below 5 hosts
+                             "cross": lambda hosts, who=None: SVC_INTEL.for_hosts(hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"],   # every category
+                                                                        hold_small=True, who=who),     # codes below 5 hosts: small_codes.py decides who gets them
                              # a cross-report pattern's devices: the CVEs, issues and infections they carry (names, counts)
                              "carried": lambda hosts: SVC_INTEL.carried(hosts),
                              "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()},
@@ -1423,15 +1428,17 @@ COMBOS = _combos.install(app, {
     "intel": INTEL, "store": store, "svc_store": svc["store"],
     "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}},
     "fetch": _combo_fetch, "network": lambda asn: asn_registry.company(asn, False) if asn else "",
-    "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "is_demo": is_demo, "audit": AUTH["audit"],
+    "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "is_demo": is_demo, "audit": AUTH["audit"],
     "notes": NOTES, "explain": _combo_explain, "build_pdf": _combo_pdf, "scope_text": lambda: _scope_text(), "base_dir": BASE_DIR,
     "can_note": _kb_change_allowed, "shapes": lambda: _adm1_shapes(), "country": lambda: settings.data["country"],
+    # a search counts its days with the services' own counts (services_intel.fold), the reports of a stored day by their collections
+    "svc": lambda: SVC_INTEL, "collections": lambda section: [x["name"] for x in (registry if section == "infections" else svc["registry"]).get()],
     "svc_matcher": lambda entry, scope="memory": SVC_INTEL.matcher(entry, scope), "svc_new_code": lambda r, items: SVC_INTEL.new_code(r, items),
     # each device's infections, issues and CVEs on a day; the report day (report_day.py)
     "host_flags": lambda hosts, scope=None, load=True: SVC_INTEL.host_flags(hosts, scope, load), "replay_now": replay_now,
     "title_of": lambda n: SVC_KB["title_of"](n),
-    "cross": lambda hosts, scope="memory": SVC_INTEL.for_hosts(hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"],   # a search's devices
-                                                              scope=scope),          # across every category, on the search's day(s)
+    "cross": lambda hosts, scope="memory", data=None: SVC_INTEL.for_hosts(hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"],   # a search's
+                                                              scope=scope, data=data),          # devices across every category, on its day(s)
     # the Impact section of the analysts' PDF: the same rule as the advisory's (advisory.Impact.summary)
     "impact_of": lambda names: _IMPACT.of_names(names, lambda n: SVC_KB["title_of"](n)),
     "logger": app.logger})
@@ -1439,7 +1446,7 @@ NOTES.codes = COMBOS            # notes carry combination codes; their meaning i
 
 # findings: notes the team follows up, researcher -> management -> analyst -> advisory (findings.py, /findings)
 import findings as _findings  # noqa: E402
-FINDINGS = _findings.install(app, {"people": people, "audit": AUTH["audit"], "fresh": AUTH["fresh"], "csrf_ok": AUTH["csrf_ok"],
+FINDINGS = _findings.install(app, {"people": people, "audit": AUTH["audit"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "csrf_ok": AUTH["csrf_ok"],
                                    "has_perm": AUTH["has_perm"], "describe": COMBOS.describe, "base_dir": BASE_DIR,
                                    "known": lambda c: bool(COMBOS.resolve_any(c)), "logger": app.logger})
 NOTES.findings = FINDINGS
@@ -1453,7 +1460,7 @@ FINDINGS.title_of = lambda n: SVC_KB["title_of"](n)     # a services report's fi
 import beacon_findings as _beacon_findings  # noqa: E402
 BEACON_FINDINGS_CTX = {"store": store, "labels": INTEL.ctx["labels"], "findings": FINDINGS, "has_perm": AUTH["has_perm"],
                        "book": COMBOS, "defined": INTEL.ctx["defined"], "sees_hosts": lambda: not is_demo(),
-                       "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "audit": AUTH["audit"]}
+                       "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "audit": AUTH["audit"]}
 _beacon_findings.install(app, BEACON_FINDINGS_CTX)      # "acodes" is added below, once the analyst codes exist
 # requests Looking Glass could not decode, as families on the Findings page, to send to its creator (beacon_unknown.py)
 import beacon_unknown as _beacon_unknown  # noqa: E402
@@ -1471,7 +1478,7 @@ from intel_match_api import _day_for  # noqa: E402,F401  (intel_match_api.py)
 
 
 ACODES = _acodes.install(app, {
-    "book": COMBOS, "findings": FINDINGS, "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"],
+    "book": COMBOS, "findings": FINDINGS, "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
     "is_demo": is_demo, "audit": AUTH["audit"], "day": _day_for, "slice": _slice_on, "svc_scope": svc["scope_events"],
     "kinds": INSIGHT_KINDS,                       # the selection kinds _slice_on reads (an unknown one: 400, not 500)
     "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}},
@@ -1490,12 +1497,12 @@ import combo_review as _combo_review  # noqa: E402
 _combo_review.install(app, {"book": COMBOS, "findings": FINDINGS, "notes": NOTES, "describe": COMBOS.describe,
                             "base_dir": BASE_DIR, "day": _day_for, "svc_matcher": lambda entry: SVC_INTEL.matcher(entry),
                             "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
-                            "fresh": AUTH["fresh"], "is_demo": is_demo, "audit": AUTH["audit"],
+                            "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "is_demo": is_demo, "audit": AUTH["audit"],
                             "people_name": lambda u: people.name(u, ""),
                             "network": lambda asn: asn_registry.company(asn, False) if asn else "",
                             "acodes": ACODES,      # the drill-down's own analyst code (management's figures of that selection)
-                            "cross": lambda hosts, with_hosts=False, scope="memory": SVC_INTEL.for_hosts(
-                                hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"], with_hosts=with_hosts, scope=scope)})
+                            "cross": lambda hosts, with_hosts=False, scope="memory", data=None: SVC_INTEL.for_hosts(
+                                hosts, SVC_KB["title_of"], kind_of=SVC_KB["kind_of"], with_hosts=with_hosts, scope=scope, data=data)})
 
 # findings over time: the day their records were reported, their devices in the latest report again, time to act
 import finding_watch as _finding_watch  # noqa: E402
@@ -1503,7 +1510,7 @@ _combo_labels = lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x
 FINDING_WATCH = _finding_watch.install(app, {
     "findings": FINDINGS, "book": COMBOS, "acodes": ACODES, "has_perm": AUTH["has_perm"], "replay_now": replay_now, "audit": AUTH["audit"],
     "stores": {"comms": store, "services": svc["store"]}, "network": lambda asn: asn_registry.company(asn, False) if asn else "",
-    "svc_matcher": lambda entry: SVC_INTEL.matcher(entry), "comms_matcher": lambda entry: _combos.Matcher(entry, _combo_labels()),
+    "svc_matcher": lambda entry, day: SVC_INTEL.matcher(entry, day), "comms_matcher": lambda entry: _combos.Matcher(entry, _combo_labels()),
     "logger": app.logger, "no_loop": not os.path.basename(sys.argv[0] or "").startswith("gunicorn")})
 
 # the organisation (name and logo, set in Settings) and the advisor's advisories on decided findings
@@ -1532,22 +1539,22 @@ _sender_audit.install(app, {"base_dir": BASE_DIR, "has_perm": AUTH["has_perm"], 
                             "report_entry": lambda name: REPORT_MAP.entry(name)})
 PIPELINE_SETTINGS = _pipeline_settings.install(app, {   # it writes requests only into its own data/ (the pipeline applies them)
     "base_dir": BASE_DIR, "data_dir": os.path.join(BASE_DIR, "data"), "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
-    "fresh": AUTH["fresh"], "audit": AUTH["audit"], "users": AUTH["users"], "throttle": AUTH["throttle"],
+    "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "audit": AUTH["audit"], "users": AUTH["users"], "throttle": AUTH["throttle"],
     "client": lambda: (request.remote_addr or "", request.headers.get("User-Agent", "")),
     # readable report names for the held-back files (scan_http -> its title in the report list)
     "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}}})
 # Settings → Password policy (password_policy.py): expiry after N days, and "every account changes its password now"
 import password_policy as _password_policy  # noqa: E402
 _password_policy.install(app, {"policy": AUTH["password_policy"], "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
-                               "fresh": AUTH["fresh"], "audit": AUTH["audit"], "users": AUTH["users"], "throttle": AUTH["throttle"],
+                               "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "audit": AUTH["audit"], "users": AUTH["users"], "throttle": AUTH["throttle"],
                                "client": lambda: (request.remote_addr or "", request.headers.get("User-Agent", ""))})
 _combos.FINDING_STATE["of"] = FINDINGS.all_of_code   # closed findings: verification searches the dates typed (2026-12-02)
 import own_password as _own_password  # noqa: E402  (Your account -> Password: each person's own change, 2026-12-02)
 _own_password.install(app, {"users": AUTH["users"], "sessions": AUTH["sessions"], "audit": AUTH["audit"], "throttle": AUTH["throttle"],
-                            "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "data_dir": os.path.join(BASE_DIR, "data"),
+                            "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "data_dir": os.path.join(BASE_DIR, "data"),
                             "client": lambda: (request.remote_addr or "", request.headers.get("User-Agent", ""))})
 import peace as _peace  # noqa: E402
-PEACE = _peace.install(app, {"base_dir": BASE_DIR, "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "audit": AUTH["audit"],
+PEACE = _peace.install(app, {"base_dir": BASE_DIR, "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "audit": AUTH["audit"],
                              "role_perms": lambda role: AUTH["roles"].perms(role or ""),   # an admin's "Peace of mind"
                              "held_by": lambda user: FINDINGS.held_by(user)})   # refused while findings wait on them
 import greetings as _greetings  # noqa: E402
@@ -1565,9 +1572,9 @@ NOTIFS = _notifications.install(app, {"base_dir": BASE_DIR, "findings": FINDINGS
 import tlp as _tlp  # noqa: E402
 _tlp.install(app)               # the Traffic Light Protocol levels, for the Definitions page's card
 ORG = _organisation.install(app, {"base_dir": BASE_DIR, "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
-                                  "fresh": AUTH["fresh"], "is_demo": _site_demo, "audit": AUTH["audit"]})
+                                  "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "is_demo": _site_demo, "audit": AUTH["audit"]})
 ADVISORIES = _advisory.install(app, {"base_dir": BASE_DIR, "findings": FINDINGS, "book": COMBOS, "org": ORG,
-                                     "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"],
+                                     "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
                                      "is_demo": _site_demo, "audit": AUTH["audit"], "people_name": lambda u: people.name(u, ""),
                                      "title_of": lambda n: SVC_KB["title_of"](n), "describe": COMBOS.describe,
                                      "network": lambda asn: asn_registry.company(asn, False) if asn else "",
@@ -1631,7 +1638,7 @@ def api_networks_lookup():
     if not (_settings_change_allowed() or (AUTH["has_perm"]("networks") and AUTH["csrf_ok"]())):
         return jsonify(error="Only researchers and admins can look networks up."), 403
     if not AUTH["fresh"]():
-        return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        return jsonify(error=AUTH["old_session"]("Sign in again to make changes (your session is older than 12 hours).")), 403
     if _ASN_JOB and _ASN_JOB.running():
         return jsonify(error="Networks are being identified right now (Settings → Identify networks); try again when it has finished."), 409
     b = reqjson.parsed()
@@ -1671,7 +1678,7 @@ def api_networks_types():
     if not (_settings_change_allowed() or (AUTH["has_perm"]("networks") and AUTH["csrf_ok"]())):
         return jsonify(error="Only researchers and admins can add network types."), 403
     if not AUTH["fresh"]():
-        return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        return jsonify(error=AUTH["old_session"]("Sign in again to make changes (your session is older than 12 hours).")), 403
     b = reqjson.obj()
     who = (getattr(g, "user", None) or {}).get("user", "admin")
     try:
@@ -1689,7 +1696,7 @@ def api_networks_entry():
     if not (_settings_change_allowed() or (AUTH["has_perm"]("networks") and AUTH["csrf_ok"]())):
         return jsonify(error="Only researchers and admins can change network names."), 403
     if not AUTH["fresh"]():
-        return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        return jsonify(error=AUTH["old_session"]("Sign in again to make changes (your session is older than 12 hours).")), 403
     if _ASN_JOB and _ASN_JOB.running():
         return jsonify(error="Networks are being identified right now; try again when it has finished."), 409
     b = reqjson.parsed()
@@ -1897,7 +1904,7 @@ def api_asns_identify():
     if not _settings_change_allowed():
         return jsonify(error="Only an admin account can do this (refresh the page if it has been open for long)."), 403
     if not AUTH["fresh"]():
-        return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        return jsonify(error=AUTH["old_session"]("Sign in again to make changes (your session is older than 12 hours).")), 403
     started = _asn_job().start(_networks_in_data)
     AUTH["audit"].add("networks_identify", user=(getattr(g, "user", None) or {}).get("user", "token"),
                       detail="started" if started else "already running")
@@ -1909,7 +1916,7 @@ def api_settings_save():
     if not _settings_change_allowed():
         return jsonify(error="Settings can only be changed by an account with the Settings permission (administrators)."), 403
     if not AUTH["fresh"]():
-        return jsonify(error="For your security, sign out and sign in again to change Settings (stay-signed-in sessions older than 12 hours can only view).", reauth=True), 403
+        return jsonify(error=lockouts.old_session(AUTH["throttle"], request.remote_addr or ""), reauth=True), 403
     # JSON only: a cross-site page can only send text/plain or a form without asking the server first (report #2);
     # an empty or unreadable body is refused instead of meaning "the defaults"
     if request.mimetype != "application/json":
@@ -1947,7 +1954,7 @@ def api_settings_save():
 # Region names as Shadowserver writes them, matched to the map by the administrator (region_matches.py, 2026-11-15)
 import region_matches as _region_matches  # noqa: E402
 _RM_CTX = {"data_dir": DATA_DIR, "adm1_dir": ADM1_DIR, "country_index": lambda: _country_index(), "settings": settings,
-           "settings_writable": lambda: _settings_writable(), "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"],
+           "settings_writable": lambda: _settings_writable(), "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
            "audit": AUTH["audit"],
            "region_raw": lambda: getattr(svc["store"].days.get(day_start(replay_now())), "region_raw", {}) or {}}
 _region_matches.install(app, _RM_CTX)
@@ -2008,7 +2015,8 @@ def _combo_filter(code, section, events, day=None):
     entry = COMBOS.resolve(code)
     if entry and entry["section"] == "services" and section == "issues":     # a services pattern code (services_intel.py)
         # on the day the portal shows: a host calls a sinkhole, and a value may be shown, as on that day (report_day.py)
-        return SVC_INTEL.matcher(entry, day.start.date().isoformat() if day is not None else None).match(events)
+        hit = SVC_INTEL.matcher(entry, day.start.date().isoformat() if day is not None else None).match(events)
+        return [e for e in hit if "_calls" not in e]     # this portal's own records only: a network communications one is not a service
     if not entry or entry["section"] != section:
         return []
     labels = {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}}
@@ -2050,7 +2058,7 @@ SVC_INTEL = _services_intel.ServicesIntel({
     "replay_now": replay_now,                          # Intel gathered counts the report day (report_day.py)
     "on_codes": lambda *a: getattr(INTEL, "on_codes", None) and INTEL.on_codes(*a)})
 SVC_KB = _services_kb.install(app, {
-    "patterns": PATTERNS, "services_intel": SVC_INTEL, "change_allowed": _kb_change_allowed, "fresh": AUTH["fresh"],
+    "patterns": PATTERNS, "services_intel": SVC_INTEL, "change_allowed": _kb_change_allowed, "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
     "audit": AUTH["audit"], "user": lambda: getattr(g, "user", None),
     "report_map": REPORT_MAP, "svc_store": svc["store"], "load_day": lambda: svc["store"].get(replay_now()),
     "report_info": report_info, "notes": NOTES, "allowed": _kb_allowed,
@@ -2104,7 +2112,7 @@ _warm_views = lambda: _warm_views_mod.warm_all(app)   # noqa: E731  (tests/check
 _WARM_JOBS = _warm_views_mod.jobs(app, [
               ("Intel gathered", lambda: INTEL.index()),
               ("services definitions", lambda: _services_kb._stats(svc["store"], lambda: svc["store"].get(replay_now()))),
-              ("sinkholes per report", lambda: SVC_INTEL.index()),
+              ("network communications per report", lambda: SVC_INTEL.index()),
               ("names seen", _name_evidence)])
 WARMUP = _warmup.install({
     "stores": lambda: [store, svc["store"]], "logger": app.logger, "start": _SERVING, "jobs": _WARM_JOBS})

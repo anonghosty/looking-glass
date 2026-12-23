@@ -151,9 +151,10 @@ ok("…never the text: not in the audit entry, not in the seal", "198.51.100" no
 ok("the seals file is owner-only", oct(os.stat(seals).st_mode & 0o777) == "0o600")
 ok("nothing to copy: refused", rec(text="   ", kind="text").status_code == 400)
 n = len(audit)
+kept = open(seals, "rb").read()      # compared whole: a random fingerprint can hold any four letters
 r = rec(kind="recovery", what="own recovery codes", text="abcd-ef01-2345")
 ok("own recovery codes: recorded, never fingerprinted", r.status_code == 200 and len(audit) == n + 1 and "not fingerprinted" in audit[-1][1]["detail"]
-   and "abcd" not in open(seals).read())
+   and open(seals, "rb").read() == kept)
 real = api["sealer"].path
 blocker = os.path.join(tmp, "a-file"); open(blocker, "w").close()
 api["sealer"].path = os.path.join(blocker, "copy_seals.jsonl")        # its folder is a file: cannot be written

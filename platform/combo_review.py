@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from flask import Response, g, jsonify, render_template, request
 
 import across_tally
+from combos import advisory_days, counted, marked_items
 import findings as _findings      # acted_role / role_label: which role an administrator's step played
 
 
@@ -142,7 +143,7 @@ def install(app, ctx):
         hs = hosts_of(job)
         if not hs:
             return
-        job["preview"] = ctx["cross"](hs, True, job.get("flags_day") or "memory")     # the search's own day(s)
+        job["preview"] = ctx["cross"](hs, True, job.get("flags_day") or "memory", **counted(job))     # the search's own day(s)
         # the analyst works with addresses: each pattern's devices, with the network they are on (from the search's records)
         found, section = job["inputs"][1], entry.get("section")
         asn_of = {}
@@ -160,8 +161,9 @@ def install(app, ctx):
         # the infections and CVEs could be seen but not ticked)
         for x in (pv.get("cross") or []) + (pv.get("infections") or []) + (pv.get("issues") or []):
             more = x.pop("more", {})                       # how many values few devices carry a device has beside the pattern
+            named = x.pop("named_in", {})                  # an infection: the network communications reports that named it on each device
             x["devices"] = [{"ip": ip, "asn": str(asn_of.get(ip) or ""), "network": ctx["network"](asn_of.get(ip)) if asn_of.get(ip) else "",
-                             **({"more": more[ip]} if ip in more else {})}
+                             **({"more": more[ip]} if ip in more else {}), **({"named_in": named[ip]} if ip in named else {})}
                             for ip in x.pop("ips", [])]
         job["needs_review"] = not pattern and bool((job["preview"] or {}).get("cross")) and not job.get("verify")
         if job["needs_review"]:
@@ -219,11 +221,16 @@ def install(app, ctx):
         entry, found, per_day, days, around = j["inputs"][:5]
         by_day = collections.defaultdict(lambda: {"found": [], "around": []})
         pattern = entry.get("kind") == "p"
-        for key, evs in (("found", found), ("around", around)):
+        # the devices' other reports: a search that counted its days kept their records' numbers and calls, day by day
+        for d, x in (j.get("_around") or {}).items():
+            if x["around"] or x["calls"]:
+                by_day[d].update(around=x["around"], **({"calls": x["calls"]} if x["calls"] else {}))
+        for key, evs in (("found", found), ("around", () if "_around" in j else around)):
             for e in evs:
                 d = str(e.get("extracted_date") or e.get("timestamp") or "")[:10]
                 if "_calls" in e:                          # a sinkhole report beside a services search: no record of its own
-                    by_day[d].setdefault("calls", []).append(e)
+                    # (or, for a set of network communications reports only, the devices found: services_intel.Matcher._calls)
+                    by_day[d].setdefault("found_calls" if key == "found" else "calls", []).append(e)
                 elif e.get("id") and d:
                     # a pattern search holds both platforms' records: the services ones apart (lgsearch)
                     k_ = "found_svc" if pattern and e.get("_platform") == "services" else key
@@ -236,6 +243,8 @@ def install(app, ctx):
             # device's infections, issues and CVEs, so the advisory says what the search said (2026-11-17)
             json.dump({"code": entry["code"], "section": entry.get("section"), "per_day": per_day, "by_day": by_day,
                        "report_day": j.get("flags_day"), "earlier": j.get("earlier") or {}, "flags": j.get("dev_flags") or {},
+                       "elsewhere": bool(j.get("_elsewhere")),      # a searched day whose own network communications were not looked at
+                       "not_searched": j.get("_not_searched") or [], "days": j.get("_days") or {}, "facts_day": (j.get("summary") or {}).get("facts_day") or "",
                        # a pattern code: what it stood for when sent (no address), so its report is made after the
                        # kept days have moved on (a pattern is known only while a kept day lists it)
                        **({"pattern": {k: entry[k] for k in ("kind", "code", "pattern_kind", "section", "items", "orgs",
@@ -266,11 +275,18 @@ def install(app, ctx):
         n_by_day = collections.Counter(str(e.get("extracted_date") or e.get("timestamp") or "")[:10] for e in flat)
         per_day = [(dd, n_by_day.get(dd, 0)) for dd, _ in (tuple(p) for p in kept["per_day"])]
         return {"entry": entry, "found": flat, "around": [], "per_day": per_day, "m": CP.PMatcher(entry), "plat": "comms",
-                "report_day": kept.get("report_day"), "earlier": kept.get("earlier") or {},
-                "flags": kept.get("flags") if isinstance(kept.get("flags"), dict) else None}, ""
+                "report_day": kept.get("report_day"), "earlier": kept.get("earlier") or {}, "facts_day": kept.get("facts_day") or "",
+                "days": kept.get("days") or {}, "flags": kept.get("flags") if isinstance(kept.get("flags"), dict) else None}, ""
 
     def records_of(fid):
-        """The kept search of a review, loaded again: {entry, found, around, per_day, m, plat}; (None, error)."""
+        """The kept search of a review, loaded again: {entry, found, around, per_day, m, plat}; (None, error). days_line: what
+        an advisory says under its own table, for a search of several days that said its own sentence (facts_day)."""
+        k, err = kept_records(fid)
+        if k and k.get("facts_day"):
+            k["days_line"] = advisory_days(k["entry"])
+        return k, err
+
+    def kept_records(fid):
         x = F.get(fid)
         rv = (x or {}).get("review") or {}
         if not rv:
@@ -287,6 +303,7 @@ def install(app, ctx):
             return None, "The combination is no longer known here."
         plat = "comms" if entry.get("section") == "infections" else "services"
         found, around = [], []
+        m = ctx["svc_matcher"](entry) if entry.get("section") == "services" and ctx.get("svc_matcher") else None
         for iso, ids in kept["by_day"].items():
             day = ctx["day"](plat, iso)
             if day is None:
@@ -295,13 +312,19 @@ def install(app, ctx):
                 # (review 2026-11-13)
                 return None, f"The records of {iso} could not be loaded from the database just now: try again in a moment."
             fi, ai = set(ids["found"]), set(ids["around"])
+            # which values may be named is that day's own, as at the search, never that of the days in memory now
+            md = m.on_day(m.sv.day_values(iso, day)) if m is not None and ai else None
             for e in day.events:
                 if e.get("id") in fi:
                     found.append(e)
                 if e.get("id") in ai:
-                    around.append(e)
+                    around.append(e if md is None else dict(e, _marked=marked_items(md, "services", e)))
+            found += ids.get("found_calls") or []
             around += ids.get("calls") or []               # as they were at the search (combos.sink_calls)
-        m = ctx["svc_matcher"](entry) if entry.get("section") == "services" and ctx.get("svc_matcher") else None
+        # sent by a version before 2026-12-21, which kept no calls: its analyst's view has no "tally" (since then always there)
+        no_calls = entry.get("section") == "services" and "tally" not in (rv.get("analyst") or {})
+        # kept before this was: not known, so its report says it (combos.package) rather than that there was none
+        elsewhere = entry.get("section") == "services" and kept.get("elsewhere", True)
         per_day = [tuple(p) for p in kept["per_day"]]
         if rv.get("decision") == "analyst" or (rv.get("drilled") and rv.get("decision") == "researcher"):
             # the analyst's view only (2026-11-14): exactly the devices behind what the analyst ticked (patterns,
@@ -315,7 +338,8 @@ def install(app, ctx):
             per_day = [(dd, n_by_day.get(dd, 0)) for dd, _ in per_day]
             if not found:
                 return None, "None of the devices the analyst ticked are in the kept records: no report is made."
-        return {"entry": entry, "found": found, "around": around, "per_day": per_day, "m": m, "plat": plat,
+        return {"entry": entry, "found": found, "around": around, "per_day": per_day, "m": m, "plat": plat, "no_calls": no_calls, "elsewhere": elsewhere,
+                "not_searched": kept.get("not_searched") or [], "days": kept.get("days") or {}, "facts_day": kept.get("facts_day") or "",
                 "report_day": kept.get("report_day"), "earlier": kept.get("earlier") or {},
                 "flags": kept.get("flags") if isinstance(kept.get("flags"), dict) else None}, ""
 
@@ -370,7 +394,9 @@ def install(app, ctx):
                 figs["more_codes"] = more
                 figs["by_platform"] = tabs             # review.js: one Executive tab per platform (display only)
             return figs, code_
-        code_ = ctx["acodes"].make_selection("comms" if comms else "services", evs, source, label) if ctx.get("acodes") else None
+        # devices found in network communications reports only have no services record a code could select: figures, no code
+        code_ = (ctx["acodes"].make_selection("comms" if comms else "services", evs, source, label)
+                 if ctx.get("acodes") and any("_calls" not in e for e in evs) else None)
         return figs, code_
 
     def backfill_drill(fid):
@@ -462,7 +488,9 @@ def install(app, ctx):
             return None, (f"None of {network or 'this organisation'}'s devices are in the finding's records any more: "
                           "no report is made (it would not be about them).")
         job = {"id": f"review{fid}", "user": me, "log": [], "state": "done", "advisory": advisory, "file_base": file_base,
-               "flags_day": k.get("report_day"), "earlier": k.get("earlier") or {}, "kept_flags": k.get("flags"), "own_figures": own is not None}
+               "flags_day": k.get("report_day"), "earlier": k.get("earlier") or {}, "kept_flags": k.get("flags"), "own_figures": own is not None,
+               "no_calls": k.get("no_calls"), "_elsewhere": k.get("elsewhere"), "_not_searched": k.get("not_searched"), "_days": k.get("days"),
+               "facts_day": k.get("facts_day") or ""}
         apply(job, x)
         # the days that were searched, never the days in memory when the report is made (a search of the report day has its own)
         days = None if k.get("report_day") else [datetime.fromisoformat(d).replace(tzinfo=timezone.utc) for d, _ in k["per_day"]] or None
@@ -586,7 +614,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         j = book.own_job(jid)
         if not j or not j.get("inputs"):
             return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404

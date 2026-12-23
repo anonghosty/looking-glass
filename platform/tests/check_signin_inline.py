@@ -76,6 +76,8 @@ ok("a style sheet and every script are built", len(css) > 2000 and set(b1["js"])
 ok("…the same key gives the same text", b1 == b1b)
 ok("…another key, other names (two installations share no name)", rn1("lg-enhance") != rn2("lg-enhance")
    and b1["css"] != b2["css"] and rn1("lg-enhance") in b1["css"] + b1["js"]["lg-select"] and rn2("lg-enhance") not in b1["js"]["lg-select"])
+many = 100_000
+ok("100,000 names get 100,000 different ones", len({rn1(f"lg-name-{i}") for i in range(many)}) == many)
 allt = css + "".join(b1["js"].values())
 ok("no \"lg-\" name in the style or the scripts (classes, data- attributes, animation names, globals, properties, "
    "the tab's key): the plain search", not lg_hits(allt), lg_hits(allt)[:6])

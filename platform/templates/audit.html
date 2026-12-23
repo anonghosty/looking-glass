@@ -67,7 +67,8 @@
         <input type="search" class="search" id="logSearch" aria-label="Search this tab" placeholder="Search this tab: people, addresses, details" autocomplete="off">
         <label class="check-row"><input type="checkbox" id="logAlerts"> <span>Alerts only</span></label>
         <label class="check-row" id="logTestsBox" title="The security self-test signs in with temporary lg-selftest accounts, fails on purpose and simulates attacks. Its events are kept, and shown in System and self-test."><input type="checkbox" id="logTests"> <span>Include self-test events</span></label>
-        <button type="button" class="pill-btn" id="logOdd" aria-pressed="false" hidden title="Only what may need a look: a right password whose sign-in has no recorded finish, or many tries on one account, each with its reasons">Suspicious</button>
+        <button type="button" class="pill-btn" id="logOdd" aria-pressed="false" hidden title="Only what may need a look: a right password whose sign-in has no recorded finish, or many tries on one account or with names that do not exist, each with its reasons">Suspicious</button>
+        <span class="muted" id="logSince" hidden></span>
         <span class="muted" id="logCount" role="status"></span>
         <button type="button" class="pill-btn" id="logCsv" title="This tab's events in the period, as CSV (the export is in the audit log)">Export CSV</button>
       </div>

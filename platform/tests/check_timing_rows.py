@@ -8,7 +8,8 @@ beside any other row of any suite on this computer, and the speed checks take th
    in its own throwaway lock (LG_ROW_LOCK in a temporary folder), with a stand-in for Python that notes when it starts
    and ends: a timing row started while another suite's row runs waits for it to end; a row started while a timing row
    runs waits for that; two rows that are not timing rows run side by side.
-2. The list: every name on TIMING_ROWS is a test file here; the speed checks of masking (check_masked_event_fields.py)
+2. The list: every name on TIMING_ROWS is a test file and a row the suite takes for a timing row (also a pipeline row, which
+   is a bash -c text); the speed checks of masking (check_masked_event_fields.py)
    take the median of at least 5 runs (statistics.median, TIMING_RUNS).
 Needs flock(1) (util-linux). Temporary folders only. Run: .venv/bin/python tests/check_timing_rows.py"""
 import os
@@ -44,11 +45,17 @@ j = next((n for n, ln in enumerate(lines) if ln.startswith("# The checks leave n
 FILTER = "\n".join(lines[i:j]) if i is not None and j is not None and j > i else ""
 ok("the row filter, run() and run_row are where this check expects them", "run()" in FILTER and "run_row" in FILTER
    and "TIMING_ROWS=" in FILTER, SUITE)
-m = re.search(r'TIMING_ROWS="([^"]*)"', text)
-timing = m.group(1).split() if m else []
-ok("TIMING_ROWS lists the timing checks", len(timing) >= 5 and "check_masked_event_fields.py" in timing, timing)
-missing = [t for t in timing if not os.path.isfile(os.path.join(HERE, t))]
-ok("...each one a test file here", not missing, missing)
+# every TIMING_ROWS line of the suite: the list and the names added one by one
+timing = [t for part in re.findall(r'^TIMING_ROWS="([^"]*)"', text, re.M) for t in part.split() if t != "$TIMING_ROWS"]
+ok("TIMING_ROWS lists the timing checks", len(timing) >= 57 and "check_masked_event_fields.py" in timing, timing)
+ok("...the workers' check among them (four texts answered within 1 s)", "check_worker_freshness.py" in timing, timing)
+ok("...none twice", len(timing) == len(set(timing)), sorted(t for t in timing if timing.count(t) > 1))
+# the rows as the suite writes them: a pipeline row's file is named in the text of its bash -c
+rows = {t: [m.group(1) for m in re.finditer(r'\brun "[^"]*" +(.*?)(?:; fi)?$', text, re.M)
+            if re.search(r"(^|\s)tests/" + re.escape(t) + r'(?=["\s]|$)', m.group(1))] for t in timing}
+missing = [t for t in timing if not os.path.isfile(os.path.join(HERE, t)) and not any("$DBDIR" in r for r in rows[t])]
+ok("...each one a test file here, or a row of the pipeline's tests", not missing, missing)
+ok("...each one a row of the suite", all(rows.values()), [t for t in timing if not rows[t]])
 mef = open(os.path.join(HERE, "check_masked_event_fields.py"), encoding="utf-8").read()
 ok("the masking speed check takes the median of at least 5 runs", "statistics.median(" in mef
    and re.search(r"TIMING_RUNS = max\(5,", mef) is not None)
@@ -109,6 +116,15 @@ try:
     got, outs = two(NT1, NT2)
     ok("two rows that are not timing rows run side by side (the second starts before the first ends)",
        got.get(NT2, {}).get("start", 1e18) < got.get(NT1, {}).get("end", 0), got)
+    print("2. Each name on the list is the name the suite works out from that row")
+    p = os.path.join(TMP, "names.sh")
+    with open(p, "w") as fh:
+        fh.write("PY=" + stub + "\nDBDIR=/made-up\n" + FILTER + '\nasked() { local rf; rf=$(row_file "$@"); is_timing "$rf" && echo "TIMING $rf"; }\n'
+                 + "".join(f"asked {r}\n" for t in timing for r in rows[t]) + f"asked $PY tests/{NT1}\n")
+    r = subprocess.run(["bash", p], cwd=TMP, env=env, capture_output=True, text=True, timeout=60)
+    said = {ln.split()[1] for ln in r.stdout.split("\n") if ln.startswith("TIMING ")}
+    ok("a timing row for every one of them, the pipeline's too, and for no other row", said == set(timing),
+       (sorted(set(timing) ^ said), r.stderr[-300:]))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 done()

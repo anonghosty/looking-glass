@@ -4,8 +4,10 @@
 """uninstall.sh: removes only what belongs to its own folder, keeps data unless asked, never deletes without a
 confirmation. Runs against a scratch installation with stand-ins for sudo, systemctl and crontab: nothing on this
 computer is touched. No database needed."""
+import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -42,6 +44,7 @@ def setup(tmp, cmd_owner="self", mongo_conf=None):
     shutil.copy(SCRIPT, root / "uninstall.sh")
     (root / "install.sh").write_text("#!/bin/sh\n")
     (root / "database/bin/shadowserver").write_text("#!/bin/sh\n")
+    shutil.copy(HERE / "db_connect.py", root / "database/db_connect.py")       # the same file as the pipeline's
     (root / "database/.env").write_text("MONGO_DB=shadowserver\nMONGO_USER=lookingglass_pipeline\n")
     pf = root / "platform"
     sysd = tmp / "sys/systemd"
@@ -80,7 +83,9 @@ def setup(tmp, cmd_owner="self", mongo_conf=None):
     env = dict(os.environ, PATH=f"{st}:/usr/bin:/bin", HOME=str(tmp),
                LG_UNINSTALL_SYSTEMD_DIR=str(sysd), LG_UNINSTALL_ETC_DIR=str(tmp / "sys/etc-lg"),
                LG_UNINSTALL_BIN=str(tmp / "sys/bin/shadowserver"), LG_UNINSTALL_MAN=str(tmp / "sys/man/shadowserver.1"),
-               LG_UNINSTALL_COMPLETION=str(tmp / "sys/compl/shadowserver"), LG_UNINSTALL_MONGOD_CONF=str(conf))
+               LG_UNINSTALL_COMPLETION=str(tmp / "sys/compl/shadowserver"), LG_UNINSTALL_MONGOD_CONF=str(conf),
+               LG_AUDIT_KEY_DIR=str(tmp / "sys/etc-audit"), LG_UNINSTALL_CADDYFILE=str(tmp / "sys/Caddyfile"),
+               LG_UNINSTALL_CA_COPY_DIR=str(tmp / "sys/etc-ca"), TMPDIR=str(tmp))
     return root, env, cron, log
 
 
@@ -134,7 +139,9 @@ def stand_in_database(tmp, root):
         "    def __init__(self, name): self.name = name\n"
         "    def command(self, *a): _log(self.name, *a)\n"
         "class MongoClient:\n"
-        "    def __init__(self, **kw): self.admin = _Db('admin')\n"
+        "    def __init__(self, **kw):\n"
+        "        self.admin = _Db('admin')\n"
+        "        _log('client', repr(sorted(kw.items())))\n"
         "    def __getitem__(self, name): return _Db(name)\n"
         "    def list_database_names(self): return ['shadowserver']\n"
         "    def drop_database(self, name): _log('drop', name)\n")
@@ -147,15 +154,17 @@ def stand_in_database(tmp, root):
 MANAGED = "# Managed by @DB@/deploy.sh - edit .env\n"
 OURS = MANAGED + "# Installed by deploy.sh: MongoDB came with Looking Glass on this computer\n"
 TAKEN = MANAGED + "# Taken over by deploy.sh (MONGO_TAKE_OVER): MongoDB was installed before Looking Glass\n"
+ELSEWHERE = "# Managed by /srv/elsewhere/database/deploy.sh - edit .env\n"
 
 
 def administrator_cases():
     """--remove-database and the MongoDB administrator account (/etc/looking-glass/mongo-admin.env, its only copy): it
-    stays as long as a MongoDB this folder's deploy.sh manages stays, else it goes with the database."""
+    stays as long as a MongoDB a Looking Glass folder's deploy.sh manages stays, else it goes with the database."""
     for label, conf, orig, keeps in (
             ("installed by Looking Glass", OURS, None, True),
             ("taken over", TAKEN, None, True),
             ("taken over by an older installation (its original configuration kept)", MANAGED, "net:\n  port: 27017\n", True),
+            ("set up by another Looking Glass folder", ELSEWHERE, None, True),
             ("another program's", "# someone else's\nnet:\n  port: 27017\n", None, False),
             ("none on this computer", None, None, False)):
         with tempfile.TemporaryDirectory() as t:
@@ -174,6 +183,8 @@ def administrator_cases():
             check("…and the three Looking Glass accounts, each where it was made", all(f"{where} dropUser {user}\n" in asked.read_text()
                   for where, user in (("admin", "lookingglass_pipeline"), ("shadowserver", "lookingglass_ro"),
                                       ("shadowserver", "lookingglass_backup"))) and "lookingglass_backup" in removed, asked.read_text())
+            check("…the plan says that another Looking Glass folder may use the database only when MongoDB is another folder's",
+                  ("another Looking Glass folder on this computer may use this database" in removed) == (conf == ELSEWHERE), removed)
             check("…and the plan says so", (f"• {etc} (" in kept) == keeps and (f"• {etc} (" in removed) != keeps
                   and (f"{etc} removed" in r.stdout) != keeps, r.stdout[:1500])
     with tempfile.TemporaryDirectory() as t:       # the plan only: never a real removal of MongoDB
@@ -183,24 +194,105 @@ def administrator_cases():
         removed, _, kept = r.stdout.partition("Kept\n")
         etc = tmp / "sys/etc-lg"
         check("MongoDB removed too: its administrator account goes with it", r.returncode == 0 and f"• {etc} (" in removed
-              and str(etc) not in kept, r.stdout[:1500])
-    with tempfile.TemporaryDirectory() as t:       # a taken-over MongoDB stays even when its removal is asked for
+              and str(etc) not in kept.partition("\n\n")[0], r.stdout[:1500])
+        check("…after its packages, not before", -1 < r.stdout.find("apt-get purge") < r.stdout.find(f"sudo rm -rf {etc}\n"),
+              r.stdout[-1500:])
+    with tempfile.TemporaryDirectory() as t:       # MongoDB only (the plan only), in a folder with a space
+        tmp = Path(t) / "my lg"
+        tmp.mkdir()
+        root, env, _, _ = setup(tmp, mongo_conf=OURS)
+        r = run(root, env, "--dry-run", "--remove-mongodb")
+        told = next((ln.partition("account): ")[2] for ln in r.stdout.splitlines() if "kept (the MongoDB administrator account)" in ln), "")
+        check("--remove-mongodb alone: the administrator account is kept, with a command that works pasted",
+              r.returncode == 0 and shlex.split(told.removesuffix(" removes it")) == ["sudo", "rm", "-r", str(tmp / "sys/etc-lg")], told)
+    with tempfile.TemporaryDirectory() as t:       # the packages cannot be removed (a stand-in apt-get): it stops there
         tmp = Path(t)
-        root, env, _, _ = setup(tmp, mongo_conf=TAKEN)
-        r = run(root, env, "--dry-run", "--all")
-        etc = tmp / "sys/etc-lg"
-        check("--all with a MongoDB taken over: it stays, and so does its administrator account", r.returncode == 0
-              and f"• {etc} (" in r.stdout.partition("Kept\n")[2], r.stdout[:1500])
+        root, env, _, _ = setup(tmp, mongo_conf=OURS)
+        asked = stand_in_database(tmp, root)
+        stub(tmp / "stubs", "apt-get", "exit 100")
+        r = run(root, env, "--yes", "--remove-database", "--remove-mongodb", "--i-understand-data-loss")
+        check("MongoDB's packages not removed: said so with the next command, its administrator account stays",
+              r.returncode != 0 and "drop shadowserver" in asked.read_text() and "NOT removed" in r.stderr
+              and "./uninstall.sh --remove-mongodb" in r.stderr and (tmp / "sys/etc-lg/mongo-admin.env").exists()
+              and "/var/lib/mongodb" not in (tmp / "calls.log").read_text(), (r.stdout + r.stderr)[-700:])
+    for label, conf in (("taken over", TAKEN), ("of another Looking Glass folder", ELSEWHERE)):
+        with tempfile.TemporaryDirectory() as t:   # such a MongoDB stays even when its removal is asked for
+            tmp = Path(t)
+            root, env, _, _ = setup(tmp, mongo_conf=conf)
+            r = run(root, env, "--dry-run", "--all")
+            etc = tmp / "sys/etc-lg"
+            check(f"--all with a MongoDB {label}: it stays, and so does its administrator account", r.returncode == 0
+                  and "apt-get purge" not in r.stdout and f"• {etc} (" in r.stdout.partition("Kept\n")[2], r.stdout[:1500])
+
+
+def audit_key_cases():
+    """The audit signing key outside the folder (/etc/looking-glass-audit): never deleted, named in the plan under Kept,
+    with the command that removes it only when it is this folder's and the folder goes too. In a folder with a space."""
+    for label, whose, args, says, command in (
+            ("--all, this folder's", "self", ["--dry-run", "--all"], "this installation's audit signing key", True),
+            ("no option, this folder's", "self", ["--dry-run"], "this installation's audit signing key", False),
+            ("--all, another installation's", "other", ["--dry-run", "--all"], "cannot tell that it is this folder's", False),
+            ("--remove-files, this folder's", "self", ["--yes", "--remove-files", "--i-understand-data-loss"],
+             "this installation's audit signing key", True)):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t) / "my lg"
+            tmp.mkdir()
+            root, env, _, _ = setup(tmp)
+            shutil.copy(HERE / "audit_key_place.py", root / "platform/audit_key_place.py")
+            keys = tmp / "sys/etc-audit"
+            keys.mkdir()
+            (keys / "signing_key").write_text("made up\n")
+            data = os.path.realpath(root / "platform/data") if whose == "self" else "/srv/elsewhere/platform/data"
+            (keys / "meta.json").write_text(json.dumps({"data": data}))
+            r = run(root, env, *args)
+            kept = r.stdout.partition("Kept\n")[2].partition("\n\n")[0]
+            check(f"the audit signing key, {label}: named under Kept" + (", with the command that removes it" if command else ""),
+                  r.returncode == 0 and f"• {keys} (" in kept and says in kept and ("sudo rm -r" in kept) == command, r.stdout[:1800])
+            if command:
+                told = next((ln.partition("none of them: ")[2] for ln in kept.splitlines() if says in ln), "").removesuffix(")")
+                check("…a command that works pasted from a folder with a space", shlex.split(told) == ["sudo", "rm", "-r", str(keys)], told)
+            check("…and still there", (keys / "signing_key").exists() and (keys / "meta.json").exists())
+
+
+def tls_cases():
+    """--remove-database with MongoDB on another server: signed in to as the pipeline is (db_connect.py), so with TLS when
+    it is set, and never unencrypted unless that is allowed for that server. Nothing is connected to."""
+    for label, stored, here, refused in (
+            ("TLS stored with the account", "MONGO_HOST=10.0.0.5\nMONGO_TLS=1\nMONGO_TLS_CA_FILE=@CA@\n", "", ""),
+            ("an account stored without its TLS lines: the ones in .env", "MONGO_HOST=10.0.0.5\n",
+             "MONGO_TLS=1\nMONGO_TLS_CA_FILE=@CA@\n", ""),
+            ("no TLS anywhere", "MONGO_HOST=10.0.0.5\n", "", "MONGO_TLS is off"),
+            ("no TLS, allowed in .env for another server only", "MONGO_HOST=10.0.0.6\n", "MONGO_ALLOW_PLAINTEXT=1\n", "MONGO_TLS is off"),
+            ("a public address, with TLS", "MONGO_HOST=192.0.2.10\nMONGO_TLS=1\n", "", "has a public address"),
+            ("a port that is no number", "MONGO_HOST=10.0.0.5\nMONGO_PORT=abc\nMONGO_TLS=1\n", "", "is not a number")):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            root, env, _, _ = setup(tmp)
+            ca, admin = tmp / "ca.pem", tmp / "sys/etc-lg/mongo-admin.env"
+            ca.write_text("made up\n")
+            admin.write_text("MONGO_USER=admin\n" + stored.replace("@CA@", str(ca)))
+            (root / "database/.env").write_text("MONGO_DB=shadowserver\nMONGO_USER=lookingglass_pipeline\nMONGO_HOST=10.0.0.5\n"
+                                                + here.replace("@CA@", str(ca)))
+            asked = stand_in_database(tmp, root)
+            r = run(root, env, "--yes", "--remove-database", "--i-understand-data-loss")
+            did = asked.read_text() if asked.exists() else ""
+            if not refused:
+                check(f"--remove-database, {label}: over TLS, with its CA file", r.returncode == 0 and "drop shadowserver" in did
+                      and "('tls', True)" in did and f"('tlsCAFile', '{ca}')" in did, (did, (r.stdout + r.stderr)[-500:]))
+            else:
+                check(f"--remove-database, {label}: refused, no connection made, the account file stays", r.returncode != 0
+                      and not did and refused in r.stderr and admin.exists(), (did, (r.stdout + r.stderr)[-500:]))
 
 
 def caddy_cases():
     """Caddy in front: said to be removed only when its tool did it (the exit code); when it did not, --remove-files
-    leaves the folder, which holds that tool. Stand-ins for the tool and for ufw."""
+    leaves the folder, which holds that tool. In a folder with a space; stand-ins for the tool and for ufw."""
     gone, left = "Caddy in front: its Looking Glass configuration and certificate copy removed", "Caddy in front: NOT removed"
     for rc, args in ((0, ["--yes"]), (1, ["--yes"]), (0, ["--yes", "--remove-files"]), (1, ["--yes", "--remove-files"]),
                      (1, ["--dry-run", "--remove-files"])):
         with tempfile.TemporaryDirectory() as t:
-            tmp = Path(t)
+            tmp = Path(t) / "my lg"
+            tmp.mkdir()
             root, env, _, log = setup(tmp)
             caddyfile = tmp / "sys/Caddyfile"
             caddyfile.write_text("# Managed by Looking Glass (deploy/caddy_front.sh)\nhttps://lg.example.org:8443 {\n"
@@ -223,6 +315,9 @@ def caddy_cases():
                 check(f"{what}, Caddy's tool stopped: said to be NOT removed, with the private key copy, never 'uninstalled' alone",
                       r.returncode == 1 and "caddy_front remove" in log.read_text() and left in r.stdout and gone not in r.stdout
                       and "private key" in r.stdout and "Looking Glass is uninstalled." not in r.stdout, detail)
+                told = next((ln.partition(", run: ")[2] for ln in r.stdout.splitlines() if left in ln), "")
+                check("…the command to run is that tool's, also pasted from a folder with a space",
+                      shlex.split(told) == ["sudo", str(tool), "remove"], told)
                 check("…and the folder with that tool stays", tool.exists() and ("NOT deleted" in r.stdout) == files, detail)
 
 
@@ -478,6 +573,8 @@ def main():
               and (tmp / "sys/etc-lg/mongo-admin.env").exists(), (r.stdout + r.stderr)[-300:])
 
     administrator_cases()
+    audit_key_cases()
+    tls_cases()
     caddy_cases()
     real_database_case()
 

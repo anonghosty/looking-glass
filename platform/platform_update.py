@@ -6,11 +6,12 @@ The web service cannot change its own code (its code folders are read-only for i
 So this module only asks: it writes data/update/request.json, and the update helper (deploy/update_helper.sh install,
 once, with sudo) starts deploy/update_run.py as the installation's own user. That run backs up, fetches the release,
 checks its signature, moves the code, installs the libraries from the locks, restarts and checks that Looking Glass
-answers, putting the previous release back if it does not. It writes every step to data/update/log.jsonl, which this
+answers, putting the previous release back if it does not (or saying what to run). It writes every step to data/update/log.jsonl, which this
 module shows, so the page follows it live, also across the restart.
 
   GET  /api/admin/update   whether the helper is installed (and the command when not), whether this is an installation
-                           from a release, the installed release, the last run (state, step, result) and its log
+                           from a release, the installed release, the last run (state, step, result), the log's newest
+                           lines (every run's), and what is left to do on the server (unit_check.py)
   POST /api/admin/update   {kind: "check"} looks for a newer release; {kind: "update", tag} installs that release.
                            'settings' permission, CSRF, a recent sign-in, and for "update" the every-time confirmation
                            (stepup.py, kind "update"). Refused while a run is busy or the helper is missing.
@@ -85,6 +86,7 @@ def _installed(base):
 def install(app, ctx):
     """ctx: base_dir, has_perm, csrf_ok, fresh, audit, people_name (full name of an account)."""
     from flask import g, jsonify, request
+    import unit_check
     base = ctx["base_dir"]
     has_perm, csrf_ok, fresh, audit = ctx["has_perm"], ctx["csrf_ok"], ctx["fresh"], ctx["audit"]
     people_name = ctx.get("people_name") or (lambda u: u)
@@ -106,7 +108,8 @@ def install(app, ctx):
                 "installed": installed, "built_on": built_on, "installed_known": known, "busy": busy(st), "waiting": os.path.exists(request_file),
                 "status": {k: st.get(k) for k in ("state", "kind", "tag", "by", "started", "ended", "step", "result",
                                                    "installed", "newest", "newer")},
-                "log": _log(log_file)}
+                "left": {k: v for k, v in unit_check.view(base).items() if k in ("out_of_date", "not_active", "command")},
+                "log": _log(log_file), "log_lines": LOG_LINES}
 
     @app.route("/api/admin/update", methods=["GET", "POST"])
     def api_admin_update():
@@ -119,7 +122,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not csrf_ok():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not fresh():
-            return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
         b = reqjson.obj()
         kind, tag = str(b.get("kind") or ""), str(b.get("tag") or "").strip()
         if kind not in ("check", "update", "verify"):

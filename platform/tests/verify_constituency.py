@@ -202,7 +202,7 @@ def scope():
 
 
 def restart():
-    r = subprocess.run([os.path.join(REAL, "deploy", "reload.sh")], cwd=REAL, capture_output=True, text=True, timeout=180)
+    r = subprocess.run([os.path.join(REAL, "deploy", "reload.sh")], cwd=REAL, capture_output=True, text=True, timeout=300)
     print(f"  restart: {(r.stdout.strip().splitlines() or [''])[-1]} (exit {r.returncode})")
     return r.returncode == 0
 

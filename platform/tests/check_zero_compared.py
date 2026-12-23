@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A check that compared nothing does not pass:
 1. the suite's row runner (run() in tests/run_all_checks.sh, run as it is written there) counts a row that ends with
-   exit 0 but says it compared 0 of 0 (or 0/0) as FAILED; a row that compared something still passes;
+   exit 0 but says it compared 0 of 0 (or 0/0) as FAILED; a row that compared something still passes; each skipped row
+   is named, one for want of a database too;
 2. the checks whose comparisons all sit in loops over the day's data stop with exit 77, in words, when the data gave
    them nothing to compare (check_past_days, verify_replayed, verify_totals, verify_beacon_decode): with LG_NO_SKIP=1
    the suite counts that as a failure.
@@ -45,6 +46,10 @@ run "made-up row: 10 of 10, 20/20" bash -c 'echo "10 of 10 checks passed (20/20 
 run "made-up row: a 0/0 detail, then 5 of 5" bash -c 'echo "  ok   devices [0/0 . 5/5]"; echo "5 of 5 checks passed"; exit 0'
 run "made-up row: 235/0/0" bash -c 'echo "suite 235/0/0"; exit 0'
 echo "RESULT pass=$pass fail=$fail failed=${failed[*]:-}"
+DB_UP=0
+run "row-without-database" bash -c 'echo "pymongo.errors.ServerSelectionTimeoutError"; exit 1'
+run "row-without-tool" bash -c 'echo "SKIPPED: no such tool"; exit 77'
+echo "NAMED $skip: ${skipped[*]}"
 """)
 p = subprocess.run(["bash", script, RUNNER], cwd=W, capture_output=True, text=True, timeout=120)
 m = re.search(r"RESULT pass=(\d+) fail=(\d+) failed=(.*)", p.stdout)
@@ -55,6 +60,8 @@ if m:
     ok("rows that compared something (3 of 3, 10 of 10, a 0/0 detail above 5 of 5, 235/0/0): passed", m.group(1) == "4",
        p.stdout[-600:])
 ok("…and the runner says why", "compared nothing" in p.stdout, p.stdout[-600:])
+ok("each skipped row is named for the summary, also one that ended for want of a database",
+   "NAMED 2: row-without-database row-without-tool\n" in p.stdout, (p.stdout + p.stderr)[-600:])
 subprocess.run(["rm", "-rf", W])
 
 print("2. The checks over the day's data: nothing compared is exit 77, in words")

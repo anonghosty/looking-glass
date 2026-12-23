@@ -356,8 +356,9 @@ def _save_added(data_dir, rows):
 
 def install(app, ctx):
     """Settings -> Constituency, AS numbers only: GET/POST /api/settings/asn-ranges (the 'settings' permission).
-    ctx: data_dir, settings, has_perm, csrf_ok, fresh, audit."""
+    ctx: data_dir, settings, has_perm, csrf_ok, fresh, audit, throttle (auth.Throttle, optional)."""
     from flask import abort, g, jsonify, make_response, request
+    import lockouts
     import reqjson
     hp, data_dir, st = ctx["has_perm"], ctx["data_dir"], ctx["settings"]
     lock = threading.Lock()
@@ -369,7 +370,7 @@ def install(app, ctx):
         """Who added a range, as pages name people: the full name, else the person code, never the sign-in name (the
         sign-in name stays in the stored file and the audit trail; review 2026-12-15, B13-1)."""
         import people
-        return people._DEFAULT[-1].name(by) if people._DEFAULT else people.person_label(by)
+        return people.shown(by)
 
     def view():
         asns = sorted(getattr(st, "asns", set()) or (), key=lambda x: (len(x), x))
@@ -392,7 +393,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             abort(403)
         if not ctx["fresh"]():
-            abort(make_response(jsonify(error="For your security, sign out and sign in again to make changes.", reauth=True), 403))
+            abort(make_response(jsonify(error=lockouts.old_session(ctx.get("throttle"), request.remote_addr or ""), reauth=True), 403))
         b = reqjson.parsed()
         if not isinstance(b, dict):
             return jsonify(error="Send {\"add\": \"a range\"} or {\"remove\": \"a range\"}."), 400

@@ -51,9 +51,7 @@ def _shown(user):
     """Who made a change, as the page shows it: the full name, else the person code (people.People.name); never the
     sign-in name (the audit log keeps that). "" when nobody is named."""
     import people
-    if not user:
-        return ""
-    return (people._DEFAULT[-1].name if people._DEFAULT else people.person_label)(user)
+    return people.shown(user) if user else ""
 
 
 def _period():

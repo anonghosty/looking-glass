@@ -15,8 +15,8 @@ loaded read-only from its folder: one copy of the rules) and applies it at the s
 minutes with the usual schedule), then writes the result back. The page shows what is waiting and what was applied or
 refused; each result is recorded in the audit log.
 
-A request that makes the pipeline LESS strict (the sender check lowered or another signer, the certificate check off, a
-new API key, a release) is not applied on this page's word alone: the pipeline holds it until someone confirms it on
+A request that makes the pipeline LESS strict (the sender check lowered or another signer, a new
+API key, a release) is not applied on this page's word alone: the pipeline holds it until someone confirms it on
 the server, on the pipeline's account (./confirm_request.sh <id>; worker_settings.weakens decides). This page says so
 and shows the command; a compromised web app can then only make the pipeline stricter.
 
@@ -27,6 +27,10 @@ unlock, request (old → new value), API key, release and result is in the audit
 The Shadowserver API key and secret: write-only. Shadowserver checks them first (test/ping and reports/subscribed,
 signed with the secret as Shadowserver's API requires); only accepted ones become a request. The request file holds them
 (mode 600, in a folder only this account can open) until the pipeline applies it and deletes it; results never hold them.
+
+The mail server's expired certificate, accepted for now: a request too, but outside the lock and without a confirmation
+on the server. A fresh check every time (stepup.py) goes before it; switching it off needs none. Only this page's answer
+holds the whole fingerprint, and no answer the serial number that was typed (it is compared by the pipeline).
 
 The current values come from the pipeline's settings for the web app (web_settings.json, through pipeline_link.settings),
 which hold no password, API key or secret, or database account; the pipeline's .env is never read here. A saved API key
@@ -60,6 +64,9 @@ NOT_HERE = "The database pipeline is not on this computer: its settings are in i
 NOT_WRITTEN = pipeline_link.NOT_WRITTEN
 KEY_HELD_BY_PIPELINE = ("The saved key is not checked from the web app: only the pipeline holds it. The pipeline's next "
                         "run that fetches from the API says in its log whether Shadowserver accepted it.")
+CERT_FILE = "mail_cert_state.json"         # shared/: written by the pipeline's mail_sources.py
+CERT_STATES = ("good", "expired", "on", "other", "old", "record", "own_file", "unsaved", "unused")
+CERT_LATER = "The pipeline says more about the mail server's certificate after its next run."
 UNSAFE = "cannot be released: its attachments use a name the quarantine reserves"
 GONE = "cannot be released: none of its files is in quarantine"
 
@@ -127,19 +134,39 @@ def _named(rows):
     (people.People.name), and "by" their person code: never the sign-in name in the answer (the request files and the
     audit log keep the account)."""
     import people
-    name = people._DEFAULT[-1].name if people._DEFAULT else people.person_label
-    return [dict(r, by=people.person_label(r["by"]) if r.get("by") else "", by_name=name(r["by"]) if r.get("by") else "")
+    return [dict(r, by=people.person_label(r["by"]) if r.get("by") else "", by_name=people.shown(r["by"]) if r.get("by") else "")
             if isinstance(r, dict) else r for r in rows or []]
 
 
 def in_force(ws, env):
-    """{setting: its value now}; the two that can be spelled several ways as the pipeline takes them, not as written: a
-    page that shows "yes" or a value with a comment as off would switch the check off at the next save, and a save
-    compares by this meaning, so that it asks only for what the person changed."""
+    """{setting: its value now}; MAIL_AUTH, which can be spelled several ways, as the pipeline takes it, not as
+    written: a save compares by this meaning, so that it asks only for what the person changed."""
     now = {k: env.get(k, f[4]) for k, f in ws.SPEC.items()}
     now["MAIL_AUTH"] = switches.mail_auth(env.get("MAIL_AUTH"))[0]
-    now["IMAP_VERIFY_TLS"] = "true" if switches.on("IMAP_VERIFY_TLS", env) else "false"
     return now
+
+
+def _text(value, rx):
+    """value when it is a text of this form, else ""."""
+    return value if isinstance(value, str) and re.fullmatch(rx, value) else ""
+
+
+def cert_of(d, ws, waiting):
+    """What the page shows of the mail server's certificate, from the pipeline's shared file; only values of the form they
+    must have. waiting: the requests not handled yet. The whole fingerprint goes to this page's answer and nowhere else."""
+    raw = pipeline_link.shared_json(d, CERT_FILE) or {}
+    state = raw.get("state") if raw.get("state") in CERT_STATES else ""
+    last = raw.get("last") if isinstance(raw.get("last"), dict) else {}
+    day, at = r"\d{4}-\d\d-\d\d", r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+    asked = [r for r in waiting if r.get("kind") == "mailcert"]
+    return {"ready": bool(state) and "mailcert" in getattr(ws, "KINDS", ()), "state": state,
+            "sha256": _text(raw.get("sha256"), r"[0-9a-f]{64}") if state == "expired" else "",
+            "expires": _text(raw.get("expires"), day), "on_since": _text(raw.get("on_since"), at),
+            "off_on": _text(raw.get("off_on"), day), "known_since": _text(raw.get("known_since"), day),
+            "armed": raw.get("armed") is True,
+            "serial": raw.get("serial") if raw.get("serial") in ("confirmed", "not compared") else "",
+            "last": {"word": _text(last.get("word"), r"[a-z_]{1,20}"), "at": _text(last.get("at"), at)},
+            "waiting": {"on": asked[-1].get("on") is True, "serial": asked[-1].get("serial") == "given"} if asked else None}
 
 
 def install(app, ctx):
@@ -171,14 +198,15 @@ def install(app, ctx):
         u = getattr(g, "user", None) or {}
         return u.get("user", ""), (u.get("user", ""), u.get("csrf") or "")
 
-    def guard(change=False):
+    def guard(change=False, any_age=False):
+        """any_age: a change that only makes things stricter, also from a session older than 12 hours."""
         if not hp("settings"):
             return jsonify(error="The Workers settings are for administrators (Settings permission)."), 403
         if change:
             if request.mimetype != "application/json" or not ctx["csrf_ok"]():
                 return jsonify(error="Refused (the request did not come from this page)."), 403
-            if not ctx["fresh"]():
-                return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
+            if not any_age and not ctx["fresh"]():
+                return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours)."), reauth=True), 403
         return None
 
     def is_unlocked():
@@ -290,7 +318,7 @@ def install(app, ctx):
                                 "help": f[7], "value": now[f[0]]}
                                for f in ws.FIELDS if not f[8] or f[8] == provider],
                        pending=_named(waiting), results=_named(ws.results(ddir(), limit=RESULTS_SENT)), pipeline_dir=str(d),
-                       totals={"results": results_total(ws)},
+                       totals={"results": results_total(ws)}, mail_cert=cert_of(d, ws, waiting),
                        api={"key_set": pipeline_link.api_key_set(d), "key_waiting": key_waiting,
                             "checked_at": st.get("checked_at"), "ok": st.get("ok"), "message": st.get("message", "")})
 
@@ -345,6 +373,57 @@ def install(app, ctx):
         return jsonify(ok=True, changed=sorted(changed), request=rid, confirm=bool(why),
                        note=confirm_note(ws, d, rid, why) if why else
                        "Requested and locked: the pipeline checks and applies it at its next run (within about 30 minutes).")
+
+    def ask_cert(ws, payload, detail):
+        rid = ws.make_request(ddir(), "mailcert", payload, me()[0])
+        audit.add("pipeline_change_requested", user=me()[0], target=rid, detail=f"the mail server's expired certificate: {detail}")
+        return rid
+
+    @app.route("/api/pipeline/mail-certificate", methods=["POST"])
+    def api_pipeline_mail_certificate():
+        """Accept the one expired certificate this person verified, for now: a request the pipeline checks against the mail
+        server itself. The fresh check before it is stepup.py's."""
+        bad = guard(change=True)
+        if bad:
+            return bad
+        d, ws = pipe()
+        if not ws:
+            return jsonify(error=NOT_HERE), 404
+        now = cert_of(d, ws, [])
+        if not now["ready"]:
+            return jsonify(error=CERT_LATER), 409
+        b = reqjson.body()
+        sha, serial = _text(b.get("sha256"), r"[0-9a-f]{64}"), ws.cert_serial(b.get("serial"))
+        if not sha:
+            return jsonify(error="No certificate was named: load the page again."), 400
+        if serial is None:
+            return jsonify(error="A serial number has only the digits 0 to 9 and the letters A to F. Leave it empty if you do not have it."), 400
+        if now["state"] != "expired":
+            return jsonify(error="There is no expired certificate to accept now: load the page again."), 409
+        if sha != now["sha256"]:
+            return jsonify(error="The certificate has changed. Load the page again."), 409
+        if serial:
+            said = "serial number given, checked at the next run"
+        elif now["known_since"]:
+            said = "serial number not compared; Looking Glass knows this certificate"
+        else:
+            said = "serial number not compared: confirmed by nobody outside"
+        rid = ask_cert(ws, {"on": True, "sha256": sha, "serial": serial},
+                       f"accept {sha[:8]} for now, {said}" + ("" if now["known_since"] else ", never seen while it was good"))
+        return jsonify(ok=True, request=rid, note="Sent, checked at the next run (within about 30 minutes), or run the pipeline now.")
+
+    @app.route("/api/pipeline/mail-certificate/off", methods=["POST"])
+    def api_pipeline_mail_certificate_off():
+        """No longer accept it: the strict direction, so no fresh check and no question about the state."""
+        bad = guard(change=True, any_age=True)
+        if bad:
+            return bad
+        d, ws = pipe()
+        if not ws:
+            return jsonify(error=NOT_HERE), 404
+        if "mailcert" not in getattr(ws, "KINDS", ()):
+            return jsonify(error=CERT_LATER), 409
+        return jsonify(ok=True, request=ask_cert(ws, {"on": False}, "no longer accepted"), note="Sent: off from the next run.")
 
     @app.route("/api/pipeline/apikey", methods=["POST"])
     def api_pipeline_apikey():

@@ -64,9 +64,11 @@
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   // the line at the foot of the page while reads are being tried again (built with the DOM: no HTML, no inline style
   // attribute; the CSSOM is allowed by the page's Content-Security-Policy)
-  let netBar = null, netWaiting = 0;
-  function netLine(text, retry) {
+  let netBar = null, netWaiting = 0, netKept = false;
+  // keep: words that are not about the connection, so the next answer of the server does not take them away
+  function netLine(text, retry, keep) {
     if (!document.body) return;
+    netKept = keep === true;
     if (!netBar) {
       netBar = document.createElement("div"); netBar.className = "lg-net-bar"; netBar.setAttribute("role", "status");
       Object.assign(netBar.style, { position: "fixed", left: "50%", bottom: "16px", transform: "translateX(-50%)", zIndex: "2147483000",
@@ -84,7 +86,7 @@
     }
     if (!netBar.isConnected) document.body.append(netBar);
   }
-  const netHide = () => { if (netBar && !netWaiting) netBar.remove(); };
+  const netHide = () => { if (netBar && !netWaiting && !netKept) netBar.remove(); };
   window.fetch = async (input, init) => {
     const opts = init || {};
     const method = String(opts.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -274,7 +276,7 @@
       // never longer than 15 s for one card: a request that hangs must not keep the page covered
       const q = Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 15000))]);
       pending.add(q);
-      q.finally(() => pending.delete(q));
+      window.LGLoader.later(q.finally(() => pending.delete(q)));
       return p;
     },
     /** r26: the page's first content (p, a promise settled once it is drawn). While the arrival's cover is up it
@@ -288,7 +290,7 @@
       const q = Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, left))]);
       held.add(q); taken = true;
       // the last of what is held is in: the cover goes then, whether or not the page calls ready() itself
-      q.finally(() => { held.delete(q); if (arriving && !held.size) window.LGLoader.ready(); });
+      window.LGLoader.later(q.finally(() => { held.delete(q); if (arriving && !held.size) window.LGLoader.ready(); }));
       return p;
     },
     /** how long, at most, holdArrival keeps the arrival's cover (ms from arrive()) */
@@ -354,7 +356,7 @@
       if (arriving) {                              // n21: the arrival's cover only fades out, over --motion-out
         // r26: first content still coming (holdArrival): the cover stays until it is in (ARRIVE_MAX at most); nothing
         // held: as before. A busy() meanwhile has taken the cover over: this then does nothing.
-        if (held.size) { Promise.allSettled([...held]).then(() => { if (arriving) window.LGLoader.ready(); }); return; }
+        if (held.size) { window.LGLoader.later(Promise.allSettled([...held]).then(() => { if (arriving) window.LGLoader.ready(); })); return; }
         // a page that declared its hold and has not taken it yet (its script still to run): the cover waits for it
         if (declared && !taken) return;
         arriving = false; arrived = null; clearTimeout(arriveTimer); clearTimeout(arriveMax);
@@ -363,7 +365,7 @@
         return;
       }
       if (fading && pending.size) {                // after signing in: the black stays until the cards are in
-        Promise.allSettled([...pending]).then(() => window.LGLoader.ready());
+        window.LGLoader.later(Promise.allSettled([...pending]).then(() => window.LGLoader.ready()));
         return;
       }
       if (fading) {                                // after signing in: the page is ready, the black fades away
@@ -439,6 +441,17 @@
       if (!to.matches("button, a[href]")) to.tabIndex = -1;
       to.focus({ preventScroll: true });
     },
+    /** A step nobody waits for (an event's own work, a refresh). When it fails, say(words) tells the person, where
+        something of theirs stands still; the error itself is in the console either way, as for any promise nothing caught. */
+    later(step, say) {
+      step.catch((e) => {
+        if (!say) { uncaught({ reason: e, preventDefault() {} }); return; }
+        console.warn("Looking Glass: a step on this page failed, and the page says so. The error:", e);
+        say(window.LGLoader.errorText(e, true));
+      });
+    },
+    /** Words at the foot of the page, for what no part of the page in sight can say; they stay until the page is left. */
+    foot: (text) => netLine(text, false, true),
     /** The words a page shows for a caught error (r90: one shared function, tests/check_error_text.py). The server's
         own message (an Error the page made from its JSON "error") is kept as it is; the browser's own text never
         reaches the page: no answer or no JSON answer gives UNREACHABLE for a read and NOT_DONE for an action
@@ -535,9 +548,9 @@
     /** the file name in a Content-Disposition header: filename* (RFC 6266, UTF-8) first, then filename="…" or filename=… */
     fileName(cd) {
       const h = cd || "";
-      const star = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(h);
+      const star = /filename\*\s*=[^']*'[^']*'([^;]+)/i.exec(h);
       if (star) {
-        try { return decodeURIComponent(star[2].trim().replace(/^"|"$/g, "")); } catch { /* badly encoded: the plain name */ }
+        try { return decodeURIComponent(star[1].trim().replace(/^"|"$/g, "")); } catch { /* badly encoded: the plain name */ }
       }
       const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(h);
       if (quoted) return quoted[1].replace(/\\(.)/g, "$1");
@@ -614,7 +627,7 @@
   const FIELD = "input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea";
   let n = 0;
   const words = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 80);
-  const slug = (s) => words(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "field";
+  const slug = (s) => words(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "field";
   const labelled = (e) => (e.id && document.querySelector(`label[for="${CSS.escape(e.id)}"]`)) || e.closest("label");
   function about(e) {
     const own = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title");
@@ -702,6 +715,7 @@
   //   LGShare.of(part, total, d)  the same for a count of a total (total 0: "0%")
   //   LGShare.cut(shown, total, noun)  "Top 8 of 23 networks" when a list is cut, "" when every one is shown
   //   LGShare.other(rows, total, key)  what the rows leave out of the total (an "Other" row's count), never below 0
+  //   LGShare.count(n, one, many)  "1 host", "2 hosts" (many: a plural that is not one + "s"); n in words stays ("fewer than 5 hosts")
   // rounded half up, the same text as shares.py for the same share (Bend law f compares them)
   const digits = (r, d) => { if (!d) return String(r); const s = String(r).padStart(d + 1, "0"); return `${s.slice(0, -d)}.${s.slice(-d)}`; };
   const words = (r, d, pos, part) => {
@@ -719,6 +733,7 @@
     cut(shown, total, noun = "") {
       return total > shown ? `Top ${shown.toLocaleString()} of ${total.toLocaleString()}${noun ? " " + noun : ""}` : "";
     },
+    count(n, one, many = `${one}s`) { return `${typeof n === "string" ? n : (Number(n) || 0).toLocaleString("en-US")} ${Number(n) === 1 ? one : many}`; },
     other(rows, total, key = "count") {
       return Math.max(0, (Number(total) || 0) - (rows || []).reduce((a, r) => a + (Number(r[key]) || 0), 0));
     },

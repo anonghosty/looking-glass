@@ -109,8 +109,6 @@ LABEL["quarterly_purge"], TAB_OF["quarterly_purge"] = "Quarterly purge", "system
 # the purge's switch in Settings → Quarterly (r88): off until an administrator turns it on with their password
 LABEL["quarterly_purge_on"], TAB_OF["quarterly_purge_on"] = "Quarterly purge turned on", "config"
 LABEL["quarterly_purge_off"], TAB_OF["quarterly_purge_off"] = "Quarterly purge turned off", "config"
-LABEL["quarterly_purge_password_failed"] = "Quarterly purge switch: wrong password"
-TAB_OF["quarterly_purge_password_failed"] = "config"
 # a library file refused at installation: it did not match its lock (library_supply.py, r86)
 LABEL["library_suspected"], TAB_OF["library_suspected"] = "Library file refused (did not match the lock)", "system"
 # the daily code check (code_integrity.py, r91): each changed or added code file once, and what an administrator did
@@ -122,15 +120,10 @@ LABEL["code_integrity_quarantine_undone"] = "Code file's \"not ours\" taken back
 TAB_OF["code_integrity_quarantine_undone"] = "config"
 LABEL["code_integrity_decision_dropped"] = "Code file's \"not ours\" dropped: the file changed since it was marked"
 TAB_OF["code_integrity_decision_dropped"] = "config"
-LABEL["code_integrity_removed"] = "Code file marked not ours has left the code folder"
+LABEL["code_integrity_removed"] = "Code file marked not ours is no longer listed by the code check"
 TAB_OF["code_integrity_removed"] = "system"
 LABEL["update_verify_requested"] = "Asked to verify the installed code against the signed release (Settings → Update)"
 TAB_OF["update_verify_requested"] = "system"
-# Your account -> Password (own_password.py, 2026-12-02)
-LABEL["password_changed_self"] = "Changed own password (Your account)"
-TAB_OF["password_changed_self"] = "accounts"
-LABEL["password_change_failed"] = "Own password change refused (wrong current password)"
-TAB_OF["password_change_failed"] = "auth"
 # keep all changed files at once, and approvals that end (2026-12-02)
 LABEL["code_integrity_approved_batch"] = "Changed code files kept as ours, all at once (one decision)"
 TAB_OF["code_integrity_approved_batch"] = "system"
@@ -203,13 +196,17 @@ for _e, _l in (("pipeline_unlock", "Workers settings unlocked (password)"),
                ("pipeline_request_applied", "Workers change applied by the pipeline"),
                ("pipeline_request_refused", "Workers change refused by the pipeline")):
     LABEL[_e], TAB_OF[_e] = _l, "config"
-# the password policy (password_policy.py) and expired passwords at sign-in (2026-11-12)
+# the password policy (password_policy.py), expired passwords at sign-in (2026-11-12), Your account -> Password
+# (own_password.py) and the password asked for the quarterly purge's switch
 for _e, _l, _t in (("password_policy_changed", "Password policy changed", "config"),
                    ("password_change_forced", "Every account must choose a new password", "config"),
                    ("password_policy_refused", "Password policy: wrong password", "config"),
                    ("password_expired", "Password expired at sign-in", "auth"),
                    ("password_ok", "Password accepted at sign-in", "auth"),
-                   ("password_changed", "New password after expiry", "auth")):
+                   ("password_changed", "New password after expiry", "auth"),
+                   ("password_changed_self", "Changed own password (Your account)", "accounts"),
+                   ("password_change_failed", "Own password change refused (wrong current password)", "auth"),
+                   ("quarterly_purge_password_failed", "Quarterly purge switch: wrong password", "config")):
     LABEL[_e], TAB_OF[_e] = _l, _t
 # The NIST SP 800-53 Rev. 5 controls the checks support, with their official titles (Release 5.2.0, read from NIST's
 # OSCAL catalog, usnistgov/oscal-content, on 2026-11-11). The checks' own ids are LG-01…: they are Looking Glass checks,
@@ -499,7 +496,7 @@ def install(app, ctx):
         finished. One finding is shown once, at its latest entry in the period."""
         odd = {}
         try:
-            for f in signin_watch.judge(records, time.time()):
+            for f in signin_watch.judge(records, time.time(), audit.is_selftest):
                 seen = [i for i in f["rows"] if t0 <= (records[i].get("t") or 0) < t1]
                 if seen:
                     odd[seen[-1]] = {"level": f["level"], "reasons": f["reasons"]}
@@ -510,8 +507,8 @@ def install(app, ctx):
 
     def rows_in(t0, t1, judge=False):
         """The period's entries, oldest first. judge (the tab's list and its CSV only): (entries, whether the suspicious
-        ones among them could be worked out, whether the period reaches before the first entry with a flow id: no
-        unfinished sign-in is known from before it)."""
+        ones among them could be worked out, the time of the first entry with a flow id: no unfinished sign-in is known
+        from before it)."""
         names, records = {}, audit.records()
         odd = judged(records, t0, t1) if judge else {}
         out = []
@@ -524,7 +521,7 @@ def install(app, ctx):
         if not judge:
             return out
         first = next((r.get("t") or 0 for r in records if r.get("flow")), float("inf"))
-        return out, odd is not None, t0 < first
+        return out, odd is not None, first
 
     def tab_rows(rows, worked=True):
         """The rows a tab shows, from the request's tab, selftests, alerts, suspicious and q (one filter for the tab's
@@ -559,7 +556,7 @@ def install(app, ctx):
             return deny()
         t0, t1, fr, to = period()
         show_st = request.args.get("selftests") == "1"
-        rows, worked, before = rows_in(t0, t1, judge=True)
+        rows, worked, first = rows_in(t0, t1, judge=True)
         # the System and self-test tab counts every self-test entry (they are what it shows); the other tabs count them
         # only with the tick
         counts = collections.Counter(r["tab"] for r in rows if (show_st or not r["selftest"]) and r["tab"] != "system")
@@ -575,7 +572,7 @@ def install(app, ctx):
         except ValueError:
             limit, offset = 200, 0
         return jsonify(rows=rows[offset:offset + limit], total=len(rows), counts=dict(counts), suspicious=suspicious,
-                       not_judged_before=before, wait_minutes=signin_watch.config()["wait"] // 60, period={"from": fr, "to": to},
+                       not_judged_before=t0 < first, judged_from=_day(first) if t0 < first < t1 else "", wait_minutes=signin_watch.config()["wait"] // 60, period={"from": fr, "to": to},
                        tabs=[{"key": k, "label": v} for k, v in TABS])
 
     # ------------------------------------------------------------------ the access review

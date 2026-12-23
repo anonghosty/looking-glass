@@ -17,6 +17,7 @@ are read), through the module's own code, and its size checked against the cap:
   request_tracker (per account, Task monitor)       TASK_MONITOR_USERS_MAX; quiet accounts let go
   insider.count_in_window (per person limits)       people with no time in the last day let go
   app.DayStore / services.ServiceStore .changes     a day's arrivals go with the day
+  loader_gate (days that did not load)              only those tried within the last hour (UNTRIED_S)
 Part 2, a day without events: checked again with the same counts in MongoDB it keeps its copy (same serial, no thread
 pool, no place file written); when MongoDB counts more rows it loads (a new serial). For both stores.
 Part 3, the gate: every module-level dict, list, set, deque or Counter of the platform that is filled at run time with
@@ -454,7 +455,45 @@ def t_frozen_days():
         loader_gate._STATE.update(was)
 
 
+def t_failed_loads():
+    """The database is away for 60 days, on a made-up clock: every half hour both stores try the days schedule_loop (app.py)
+    asks for. The replay stands still, so its day and its neighbours stay the same; the day to come moves on each midnight."""
+    import datetime as dt
+    import types
+    from unittest import mock
+    import loader_gate
+    base, clock = dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc), {"t": 1_000_000.0}
+    made_up = types.SimpleNamespace(**dict(vars(time), time=lambda: clock["t"], monotonic=lambda: clock["t"]))
+    kept = {base + dt.timedelta(days=n) for n in (-1, 0, 1)}
+    stores = ("network communications reports", "services reports")
+
+    def outage(**limit):
+        """(the most entries held at once, what the bell is told at the end)."""
+        most, clock["t"] = 0, 1_000_000.0
+        with mock.patch.object(loader_gate, "time", made_up), mock.patch.dict(loader_gate._FAILED, clear=True), \
+                mock.patch.multiple(loader_gate, create=True, **limit):
+            for n in range(60 * 48):
+                for day in kept | {base + dt.timedelta(days=n // 48)}:
+                    for what in stores:
+                        loader_gate.load_failed(what, day, OSError("made up"))
+                most = max(most, len(loader_gate._FAILED))
+                clock["t"] += 1800
+            return most, loader_gate.failed_loads()
+
+    limit = {"UNTRIED_S": getattr(loader_gate, "UNTRIED_S", 3600)}
+    most, told = outage(**limit)
+    ok("60 days without the database: never more than 12 failed days held", most <= 12, most)
+    ok("...the bell names exactly the days still tried", {(w, d) for w, d, *_ in told} == {(w, d) for w in stores for d in kept | {base + dt.timedelta(days=59)}},
+       sorted({f"{d:%Y-%m-%d}" for _, d, *_ in told}))
+    ok("...and each of them since its first failure, so a cleared alert does not come back for the same days",
+       {since for _, d, since, _ in told if d in kept} == {1_000_000.0}, told)
+    ok("NEGATIVE: a day that is never let go is caught", outage(UNTRIED_S=10 ** 9)[0] > 12)
+    ok("NEGATIVE: a day let go between two tries is caught (its failure would begin again)",
+       {since for _, d, since, _ in outage(UNTRIED_S=60)[1] if d in kept} != {1_000_000.0})
+
+
 part("days set aside after a load are still freed when dropped (loader_gate.py)", t_frozen_days)
+part("days that did not load, while the database is away (loader_gate._FAILED)", t_failed_loads)
 part("network look-ups per person (app._LOOKUP_SEEN)", t_lookup_seen)
 
 
@@ -475,6 +514,9 @@ BOUNDS = {
     "comment_strip.py::_CACHE": "one per served JavaScript or CSS file while unchanged; at most CACHE_MAX_FILES files "
                                 "and CACHE_MAX_BYTES bytes, the least recently used let go first (n10p)",
     "combo_pdf.py::_WATERMARKS": "cleared before each new picture: one entry",
+    "loader_gate.py::_FAILED": "the days tried within the last hour (UNTRIED_S, swept at each failure), per store: the replay day, "
+                               "the days beside it and the one to come (app.schedule_loop), 12 entries at most; no request can add "
+                               "another day (app.parse_iso keeps it to the replay day and the day before)",
     "schedule.py::SKEWS": "the newest 50 browser clock differences (del SKEWS[:-50] after each append)",
     "combos_pattern.py::_CACHE": "one per code asked, for a minute; cleared past 500 entries (entry_cached)",
     "system_alerts.py::_DG_SAID": "one per data folder (its key is that folder's data guard report path, "

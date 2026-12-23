@@ -13,6 +13,7 @@ outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	[[
 zip state	database/deploy.sh	<top>	date > "$MIGRATED_MARK"
 backups/	database/deploy.sh	<top>	echo "$SRC_COUNT" > "$DUMP.count"
 sorting_backup/	database/deploy.sh	<top>	mkdir -p attachments_backup unzipped_backup sorting_backup logs backups
+backups/	database/deploy.sh	<top>	if [[ $MONGO_INSTALLED_NOW == 1 ]]; then mkdir -p backups; : > "$MONGO_MARK"; fi
 backups/	database/deploy.sh	<top>	mkdir -p backups
 outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	printf '%s\n' "$conf" | sudo tee /etc/mongod.conf >/dev/null; changed=1
 outside the pipeline's folder and the platform's top	database/deploy.sh	<top>	printf '%s\n' "$dropin" | sudo tee /etc/systemd/system/mongod.service.d/shadowserver.conf >/dev/null; changed=1
@@ -54,6 +55,8 @@ quarantine/	database/mail_auth.py	write_meta	os.replace(tmp, qdir / "meta.json")
 quarantine/	database/mail_auth.py	write_meta	qdir.mkdir(parents=True, exist_ok=True) [names: meta.json, meta.json.tmp]
 quarantine/	database/mail_auth.py	write_meta	tmp.write_text(json.dumps(meta, indent=1), encoding="utf-8") [names: meta.json, meta.json.tmp]
 download state	database/mail_sources.py	MailState.__init__	sqlite3.connect(str(path))
+secrets/mail_certificate.json	database/mail_sources.py	_write_learned	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600) [names: .tmp, mail_certificate.json]
+secrets/mail_certificate.json	database/mail_sources.py	_write_learned	os.replace(tmp, LEARNED) [names: .tmp, mail_certificate.json]
 outside the pipeline's folder and the platform's top	database/mongo_log_rotation.sh	<top>	if logrotate -d "$RULE.new" >/dev/null 2>&1; then mv "$RULE.new" "$RULE"; echo "Written: $RULE"
 outside the pipeline's folder and the platform's top	database/mongo_log_rotation.sh	<top>	printf '%s\n' "$want" > "$RULE.new" && chmod 644 "$RULE.new"
 quarterly_purge_status.json	database/quarterly_purge.py	_write_status	os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600) [names: .tmp]

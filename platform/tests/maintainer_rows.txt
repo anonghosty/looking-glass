@@ -32,6 +32,7 @@ check_phone_fit_browser.py      # phones and tablets: bars, tabs and cards insid
 check_arrive_holds.py           # the map and the Executive keep the loading screen until their first content, in Chromium
 check_arrive_logo_loop.py       # the loading screens' logo keeps moving until it lifts, in Chromium
 check_escape_layers_browser.py  # one Escape closes one layer, in Chromium
+check_outside_text_browser.py   # the page policy and outside text, in Chromium
 check_tour_walk_moment.py       # the browser check's tour walk counts what the tour lists, in Chromium
 pdf_pages_check.py              # every PDF page rendered
 
@@ -115,9 +116,11 @@ check_copy_plain_text.py        # the copy buttons put plain text on the clipboa
 check_csv_list_separators.py    # CSV cells stay text whatever the list separator
 check_held_release_dialog.py    # Settings, Workers: processing held-back reports
 check_page_questions.py         # every question in the platform's own window, never the browser's
+check_page_syntax.py            # every page script read without a syntax error
 check_js_link_schemes.py        # links built from data open only http(s)
 check_map_pins_storage.py       # the map's pinned events in the browser's storage
 check_map_tooltip_text.py       # the map's hover text as text
+check_outside_text.py           # outside text with a script in it stays text: pages, PDFs, downloads (Node, pypdfium2)
 check_settings_tab_storage.py   # Settings tabs and the remembered platform take only known values
 
 # the maintainer's own tools and linters (2026-12-17): not shipped (the release tool), or not installed on an installation (ShellCheck)

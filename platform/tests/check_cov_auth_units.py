@@ -137,6 +137,8 @@ try:
     print("Password rules")
     pw = auth.password_problem
     ok("short: refused with the length", "at least 12" in pw("grace", "Ab1!"))
+    ok("the rules' sentence names the length that is asked", auth.PASSWORD_RULES == f"At least {auth.MIN_PASSWORD} characters, "
+       "with upper and lower case letters, a number and a symbol.", auth.PASSWORD_RULES)
     ok("over 200 characters: refused", pw("grace", "Aa1!" * 60) == "That password is too long.")
     ok("no upper case and no symbol: both named", "an upper-case letter and a symbol" in pw("grace", "lowercase12345"))
     ok("only a number missing: named alone", pw("grace", "Lower-Upper-Only!").startswith("Add a number."))

@@ -79,7 +79,8 @@ print("4. What is said")
 env = {"IMAP_VERIFY_TLS": "true   # secret-words", "MAIL_AUTH": "log   # secret-words", "REGISTRATION": "secret-words", "MFA_REQUIRED": "1"}
 said = S.problems(S.PIPELINE + S.PLATFORM, env)
 ok("one sentence for each unclear setting, with what it counts as and what to write", len(said) == 3
-   and any(x.startswith("IMAP_VERIFY_TLS is neither on nor off, so it counts as on: write IMAP_VERIFY_TLS=true or") for x in said)
+   and any(x.startswith("IMAP_VERIFY_TLS is neither on nor off, so it counts as on: remove the line or write IMAP_VERIFY_TLS=true") for x in said)
+   and "IMAP_VERIFY_TLS=false" not in str(said)
    and any(x.startswith("REGISTRATION is neither on nor off, so it counts as off: write REGISTRATION=1 or") for x in said), said)
 ok("...MAIL_AUTH with the mode it counts as", "MAIL_AUTH is neither log, enforce nor off, so it counts as log: write one of the three" in said, said)
 ok("never the value itself", "secret-words" not in str(said))
@@ -88,7 +89,7 @@ ok("a mailbox read over Google's or Microsoft's API has no certificate setting t
 
 print("5. Nobody reads one of these settings past switches.py")
 rx = re.compile(r"""(?:(?:environ|env|penv)(?:\.get\(|\[)|\b(?:getenv|_env)\()\s*["'](%s)["']""" % "|".join(list(S.SWITCHES) + ["MAIL_AUTH"]))
-# a value handed straight to switches.py, or to worker_settings.eff_auth / eff_tls, which ask it
+# a value handed straight to switches.py, or to worker_settings.eff_auth, which asks it
 through = re.compile(r"""\b(?:switches\.|eff_)\w+\((?:["']\w+["'],\s*)?(?:os\.environ|p?env)\.get\(["']\w+["']\)\)""")
 
 
@@ -99,7 +100,7 @@ def reads_past(ln):
 FOUND = ('if os.environ.get("MFA_REQUIRED") == "1":', 'x = os.environ["TRUST_PROXY"]', "x = penv.get('IMAP_VERIFY_TLS')",
          'if os.getenv("MFA_REQUIRED") == "1":', 'x = _env("IMAP_VERIFY_TLS") == "true"', 'x = env.get("MAIL_AUTH")  # not switches.on',
          'x = eff_auth(env.get("MAIL_AUTH")) or env.get("MAIL_AUTH")')
-LEFT = ('x = switches.on("MFA_REQUIRED")', 'x = switches.mail_auth(env.get("MAIL_AUTH"))[0]', 'x = eff_tls(env.get("IMAP_VERIFY_TLS"))',
+LEFT = ('x = switches.on("MFA_REQUIRED")', 'x = switches.mail_auth(env.get("MAIL_AUTH"))[0]', 'x = eff_auth(env.get("MAIL_AUTH"))',
         'x = switches.read("TRUST_PROXY", os.environ.get("TRUST_PROXY"))', 'x = os.getenv("MFA_REQUIRED_NOTE")', 'x = _env("IMAP_SERVER")')
 ok("planted: each way of reading one past it is found", all(map(reads_past, FOUND)), [ln for ln in FOUND if not reads_past(ln)])
 ok("planted: a reader that goes through it, and another setting, are left alone", not any(map(reads_past, LEFT)),

@@ -43,13 +43,12 @@ SKIP_DIRS = {".venv", ".venvs", ".git", "__pycache__", "node_modules", "data", "
 SYSTEM = "set by the operating system, the terminal or systemd, never in .env"
 WEB = "a request's CGI variable from the web server (WSGI environ), never in .env"
 BUILD = "the maintainer's build and publish tools (tools/), not shipped and of no use on an installation"
-PIPELINE = "the pipeline's own setting, in its .env and documented there (database/.env.example, database/README.md)"
 INSTALLER = "set by the installer or the service unit for its own steps, never by an administrator in .env"
 ALLOWED = {
     "USER": SYSTEM, "COLORTERM": SYSTEM, "INVOCATION_ID": SYSTEM,
     "REMOTE_ADDR": WEB, "PATH_INFO": WEB, "REQUEST_METHOD": WEB, "HTTP_X_FORWARDED_FOR": WEB,
     "HTTP_IF_NONE_MATCH": WEB,      # the browser's If-None-Match (request.environ: response_compress.py, static_cache.py)
-    "IMAP_VERIFY_TLS": PIPELINE,    # shown and judged here from the pipeline's values (pipeline_settings.py, system_alerts.py)
+    "IMAP_VERIFY_TLS": "a former setting of the pipeline, gone since 2026-12-22: system_alerts.py says so where it still stands",
     "LG_PRIVATE_TERMS": BUILD, "LG_PUBLISHED_REPO": BUILD, "LG_PIPELINE_DIR": BUILD, "LG_HELD_DIR": BUILD,
     "LG_RELEASE": INSTALLER, "LG_LIBRARIES_DIR": INSTALLER, "LG_LIBRARIES_URL": INSTALLER, "LG_PYPI_URL": INSTALLER,
     "LG_SYSTEMD_DIR": INSTALLER, "LG_SYSTEMD_USER": INSTALLER, "LG_CA_COPY_DIR": INSTALLER, "LG_CA_BUNDLE": INSTALLER,

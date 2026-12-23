@@ -61,14 +61,15 @@ class BuildError(RuntimeError):
 
 # ---------------------------------------------------------------- names
 def renamer(key):
-    """name -> this installation's name for it: "k" and 7 hex digits of a keyed hash (a valid class and identifier)."""
+    """name -> this installation's name for it: "k" and 12 hex digits of a keyed hash (a valid class and identifier;
+    with 7, two names could get the same one)."""
     memo = {}
 
     def rn(name):
         if name.endswith("-"):                                   # a prefix a script builds classes from
             return rn(name[:-1]) + "-"
         if name not in memo:
-            memo[name] = "k" + hmac.new(key, b"signin-name:" + name.encode(), hashlib.sha256).hexdigest()[:7]
+            memo[name] = "k" + hmac.new(key, b"signin-name:" + name.encode(), hashlib.sha256).hexdigest()[:12]
         return memo[name]
     return rn
 
@@ -211,7 +212,7 @@ def minify_css(css):
         while j < n and css[j] not in "'\"":
             j += 1
         t = re.sub(r"\s+", " ", css[i:j])
-        t = re.sub(r"\s*([{};,])\s*", r"\1", t)
+        t = re.sub(r" ?([{};,]) ?", r"\1", t)               # the line above left single spaces only
         t = re.sub(r":\s+", ":", t)
         t = t.replace(";}", "}")
         out.append(t)

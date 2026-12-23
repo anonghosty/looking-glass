@@ -85,6 +85,21 @@ try:
     s["persist"], s["created"] = True, s["created"] - 13 * 3600
     r = a.post("/api/admin/monitor/cache", json={"action": "clear"}, headers=HC)
     ok("a stay-signed-in session older than 12 h must sign in again", r.status_code == 403 and (r.json or {}).get("reauth"))
+    import stepup
+    throttle = A.AUTH["throttle"]
+    stepup.harness_off()                                       # the fresh check is tested in check_stepup.py
+    try:
+        for locked, words in ((True, "Do not sign out"), (False, "sign out and sign in again")):
+            throttle.address_locked = lambda ip, locked=locked: locked
+            for path, body in (("/api/admin/monitor/cache", {"action": "clear"}), ("/api/settings", {}), ("/api/admin/roles", {}),
+                               # these two get the lock from features.py: the program's own set-up, not a stand-in
+                               ("/api/admin/config", {}), ("/api/settings/asn-ranges", {})):
+                r = a.post(path, json=body, headers=HC)
+                ok(f"{path}: that session at an address that is {'' if locked else 'not '}locked is refused and told \"{words}\"",
+                   r.status_code == 403 and (r.json or {}).get("reauth") and words in r.json["error"], str(r.json))
+    finally:
+        del throttle.address_locked
+        stepup.harness_off(False)
     s["persist"], s["created"] = keep
     rc = A.RESPONSE_CACHE
     rc._put(("x",), (0, rc.gen, 200, [], b"{}"))

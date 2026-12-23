@@ -137,6 +137,10 @@ def main(argv):
             print(f"Not moved: {key} changed since it was marked (look at it again on the page).")
             bad += 1
             continue
+        elif not os.path.islink(path) and verify_install.as_shipped(folder, rel, d["sha256"]):   # said here for --dry-run
+            print(f"Not moved: {key} is exactly the file the release ships.")
+            bad += 1
+            continue
         if dry:
             print(f"Would move: {key}")
             moved += 1

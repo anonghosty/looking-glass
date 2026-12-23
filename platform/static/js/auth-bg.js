@@ -40,7 +40,8 @@
   const fib = (n) => { const out = []; for (let i = 0; i < n; i++) { const y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963229728653; out.push([Math.cos(th) * r, y, Math.sin(th) * r]); } return out; };
   let ocean = fib(900), land = [], landAlpha = 0;
   // land: decode the TopoJSON and keep the dots that fall on land
-  (async () => {
+  // void: only a drawing. Without the land the globe turns with its sea alone; a sign-in page has no loader.js to log it
+  void (async () => {
     try {
       const inl = document.getElementById("lg-land");
       const topo = inl ? JSON.parse(inl.textContent)

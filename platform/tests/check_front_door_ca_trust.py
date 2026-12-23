@@ -171,6 +171,8 @@ try:
     os.makedirs(os.path.join(work, "tests", "certs"))
     for f in ("check_front_door_not_local.py", "db_target.py"):
         shutil.copy2(os.path.join(HERE, f), os.path.join(work, "tests", f))
+    os.makedirs(os.path.join(work, "tools"))
+    shutil.copy2(os.path.join(HERE, "..", "tools", "local_service.py"), os.path.join(work, "tools", "local_service.py"))
     certs = make_certs(os.path.join(work, "tests", "certs"))
     good, good_hits = serve(*certs["good"])
     other, other_hits = serve(*certs["other"])

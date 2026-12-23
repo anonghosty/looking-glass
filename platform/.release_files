@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1583
+# files: 1588
 .env.example
 .gitignore
 README.md
@@ -912,6 +912,7 @@ templates/services.html
 templates/settings.html
 templates/unusual.html
 templates/welcome.html
+tests/_address_views.py
 tests/_constituency.py
 tests/_kept_report.py
 tests/_mongo_tls_certs.py
@@ -1287,6 +1288,8 @@ tests/check_ops_start.py
 tests/check_org_patterns_browser.py
 tests/check_org_patterns_page.py
 tests/check_output_lint.py
+tests/check_outside_text.py
+tests/check_outside_text_browser.py
 tests/check_overview.py
 tests/check_overview_layout.py
 tests/check_own_certificate.py
@@ -1299,6 +1302,7 @@ tests/check_page_cuts_portals.py
 tests/check_page_questions.py
 tests/check_page_routes.py
 tests/check_page_script_guards.py
+tests/check_page_syntax.py
 tests/check_pages_no_store_ready.py
 tests/check_pair_hosts.py
 tests/check_password_policy.py
@@ -1524,6 +1528,7 @@ tests/no_outside/report.py
 tests/no_outside/sitecustomize.py
 tests/output_lint.py
 tests/page_harness.py
+tests/page_render.py
 tests/pdf_pages_check.py
 tests/pipeline_writers.txt
 tests/planted_known_maskfix.json

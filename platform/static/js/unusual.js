@@ -43,7 +43,7 @@
       r.setAttribute("x", (i * w + w * 0.15).toFixed(2)); r.setAttribute("width", (w * 0.7).toFixed(2));
       r.setAttribute("y", (70 - hgt).toFixed(2)); r.setAttribute("height", hgt.toFixed(2));
       r.setAttribute("class", i === history.length - 1 ? "bar today" : "bar");
-      const t = document.createElementNS(ns, "title"); t.textContent = `${h.day}: ${h.value} devices`; r.append(t);
+      const t = document.createElementNS(ns, "title"); t.textContent = `${h.day}: ${window.LGShare.count(h.value, "device")}`; r.append(t);
       svg.append(r);
     });
     if (normal != null) {
@@ -174,5 +174,5 @@
       window.LGLoader?.ready();
     }
   }
-  load();
+  void load();
 })();

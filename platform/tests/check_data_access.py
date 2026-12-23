@@ -9,9 +9,11 @@ Run: .venv/bin/python tests/check_data_access.py"""
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BASE)
 from flask import Flask, g, request  # noqa: E402
 
+import _address_views  # noqa: E402
 import data_access  # noqa: E402
 
 checks, fails = 0, []
@@ -167,6 +169,31 @@ get("/advisory/F-17/preview", user="sarah", network="Example Telecom")
 e = entries[-1] if len(entries) > n else {}
 ok("the advisory's PDF preview is logged too (review 2026-11-13)", e.get("target") == "an organisation's advisory report (preview)"
    and "fid=F-17" in e.get("detail", ""), str(e))
+
+print("The devices behind an unusual activity card and a finding's devices in the latest report (their addresses)")
+for path, part, target in (("/api/unusual/u-7/devices", "tid=u-7", "the devices behind an unusual activity card"),
+                           ("/api/findings/17/again", "fid=17", "a finding's devices in the latest report (finding)")):
+    n = len(entries)
+    get(path, user="rachel")
+    e = entries[-1] if len(entries) > n else {}
+    ok(f"{path}: logged with who and which one", e.get("event") == "data_viewed" and e.get("user") == "rachel"
+       and e.get("target") == target and part in e.get("detail", ""), str(e))
+
+print("Every route that returns a device's address is logged: each route in the source is placed (tests/_address_views.py)")
+SOURCE, PLAIN = _address_views.in_source(BASE), _address_views.no_address()
+unplaced = [r for r in SOURCE if not _address_views.logged(r) and r not in PLAIN]
+gone = sorted((set(PLAIN) | set(_address_views.LOGS_ITSELF)) - set(SOURCE))
+ok(f"every route is logged or named as returning no address ({len(SOURCE)} routes read)",
+   len(SOURCE) > 250 and not unplaced, unplaced)
+ok("no route is in two lists, and none is listed that the source no longer has",
+   len(set(PLAIN)) == len(PLAIN) and not [r for r in PLAIN if _address_views.logged(r)]
+   and not gone, gone)
+silent = []
+for route, event in _address_views.LOGS_ITSELF.items():
+    with open(os.path.join(BASE, SOURCE.get(route, "app.py")), encoding="utf-8") as fh:
+        if f'.add("{event}"' not in fh.read():
+            silent.append(f"{route}: {event}")
+ok("a route said to log itself is in a file that writes that entry", not silent, silent)
 
 print("A view sent in the request body is logged from the body (2026-11-14: nothing sensitive in an address)")
 n = len(entries)

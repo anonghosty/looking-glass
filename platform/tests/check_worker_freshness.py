@@ -157,6 +157,38 @@ try:
 finally:
     os.geteuid = _real
 
+# an update from Settings may write only data/update/: what it found is kept there, and the newer of the two is read
+with tempfile.TemporaryDirectory() as t:
+    data, was = os.path.join(t, "data"), service_unit.STATE_FILE
+    os.makedirs(os.path.join(data, "update"))
+    service_unit.STATE_FILE = os.path.join(data, "units_state.json")
+    row = {"unit": "looking-glass-unusual.timer", "state": "same"}
+    try:
+        service_unit.write_state([row], now=since)
+        os.chmod(data, 0o500)
+        wrote = service_unit.write_state([dict(row, state="old")], now=since + 10)
+        st = unit_check.view(t)
+        ok("data/ read-only but for data/update/: the timer out of date is still written and shown, with its command",
+           wrote and st["out_of_date"] == [row["unit"]] and st["not_active"] == unit_check.TIMERS, (wrote, st))
+        os.chmod(data, 0o700)
+        service_unit.write_state([row], now=since + 20)
+        ok("…and gone once install --all has run by hand (the newer record)", unit_check.view(t)["out_of_date"] == [], unit_check.view(t))
+        service_unit.write_state([dict(row, state="old")], now=since + 30)
+        for name, late in (("tomorrow", time.time() + 86400), ("Infinity", float("inf")), ("NaN", float("nan")), ("400 digits", 10 ** 400)):
+            with open(os.path.join(data, "update", "units_state.json"), "w") as fh:
+                json.dump({"at": late, "out_of_date": [], "units": [{}]}, fh)
+            try:
+                bells = [b["key"].split(":")[0] for b in unit_check.bell(t, now=since)]
+            except (ValueError, OverflowError) as e:
+                bells = repr(e)
+            ok(f"a record dated {name} counts as no check: the other one still rings the bell", bells == ["units-out-of-date"], bells)
+        with open(os.path.join(data, "update", "units_state.json"), "w") as fh:
+            json.dump({"at": time.time() + 60, "out_of_date": [], "units": [{}]}, fh)
+        ok("…a clock a minute ahead is still a check", unit_check.view(t)["present"] and unit_check.view(t)["out_of_date"] == [], unit_check.view(t))
+    finally:
+        os.chmod(data, 0o700)
+        service_unit.STATE_FILE = was
+
 # (e) the patterns worker's daily calendar timer (the lead, 2026-12-09, P2 condition (e)): its deadline is the first
 # 06:00 UTC at or after the later of the restart and the timer's install, plus its RandomizedDelaySec, plus 10 minutes
 import calendar as _cal  # noqa: E402

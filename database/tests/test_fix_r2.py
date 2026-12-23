@@ -134,7 +134,7 @@ class Client:
 
 def settings(base, workers=1):
     return sp.Settings(env_file=Path(base) / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=True, mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base),
+                       mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base),
                        workers=workers, insert_chunk=2, download_threads=1, fetch_batch=5, days=1)
 
 
@@ -283,7 +283,7 @@ def t_r2_3():
     try:
         mode = os.stat(p).st_mode & 0o777
         acc = fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE if fd is not None else None
-        ok("created 0644 (the platform, another Linux user, can open it to see a run is busy), also under umask 077",
+        ok("created 0644 (a platform of another account can open it to see a run is busy), also under umask 077",
            mode == 0o644, oct(mode))
         ok("...opened read-only (flock needs no write access)", acc == os.O_RDONLY, str(acc))
     finally:

@@ -9,9 +9,10 @@ review, findings over time, the summary), every file (each member of the ZIP, th
 fallback) and the advisory with its preview, saved report and JSON are searched as whole texts, whatever their keys are
 called. The same for a finding an earlier version stored, an analyst code, and AS numbers alone. Alpha Net's own
 numbers are above and below 4. NEGATIVE rows: the whole search does hold every marker and figure, and each route does
-name Alpha Net's own. DB-free, made-up people and documentation addresses.
+name Alpha Net's own. And what is said of a device is of the day searched, in memory or not. DB-free, made-up people and documentation addresses.
 Run: tests/check_one_network_outputs.py (its own #! line keeps byte code out of the tree)"""
 import copy
+import csv
 import io
 import ipaddress
 import json
@@ -36,10 +37,13 @@ import advisory  # noqa: E402
 import combo_pdf  # noqa: E402
 import combo_review  # noqa: E402
 import combos  # noqa: E402
+import combos_pattern  # noqa: E402
 import finding_watch  # noqa: E402
 import findings  # noqa: E402
+import intel  # noqa: E402
 import services_intel  # noqa: E402
 
+REAL_PDF = combo_pdf.build                                # the drawing itself: Install puts its own in its place
 checks, fails = 0, []
 
 
@@ -117,11 +121,13 @@ class Store:
 
 
 class Patterns:
+    """One pattern field, Product: the made-up record's "product" (none in most rows)."""
+
     def fields_for(self, base):
-        return []
+        return [{"label": "Product", "kind": "product", "field": "product"}]
 
     def items(self, base, e, fields):
-        return []
+        return [("Product", e["product"])] if e.get("product") else []
 
 
 class People:
@@ -152,6 +158,7 @@ class Install:
         os.symlink(os.path.join(ROOT, "reference"), os.path.join(self.base, "reference"))
         self.names = {"64501": OWN, "64500": OTHER}
         self.who, self.drawn, self.plain, self.pdf_fails = ANA, [], [], False
+        self.flags_by_day = False                          # True: a device's names are of the day asked for, as app.py gives them
         net = lambda a: self.names.get(str(a), "")  # noqa: E731
         self.app = app = Flask("one-network", template_folder=os.path.join(ROOT, "templates"))
         self.stores = stores = {"comms": Store(comms or COMMS), "services": Store(svc or SVC)}
@@ -166,13 +173,13 @@ class Install:
                   "audit": self.audit, "base_dir": self.base, "network": net, "people_name": People().name, "logger": None}
         notes = types.SimpleNamespace(list=lambda *a: [], with_code=lambda c: [])
         self.book = book = combos.install(app, dict(
-            people, intel=types.SimpleNamespace(index=lambda scope=None: {"by": {}, "xcombos": {}}), store=stores["comms"], svc_matcher=sv.matcher,
-            svc_store=stores["services"], labels=lambda: LABELS, fetch=lambda *a: [], notes=notes, scope_text=lambda: "made-up",
+            people, intel=types.SimpleNamespace(index=lambda scope=None: {"by": {}, "xcombos": {}}), store=stores["comms"], svc_matcher=sv.matcher, svc=lambda: sv,
+            collections=lambda section: list(LABELS if section == "infections" else TITLES), svc_store=stores["services"], labels=lambda: {**LABELS, **TITLES}, fetch=self.stored, notes=notes, scope_text=lambda: "made-up",
             explain=lambda s, n: {"name": n}, build_pdf=lambda spec: self.plain.append(copy.deepcopy(spec)) or b"%PDF-plain",
             can_note=lambda: False, shapes=lambda: None, country=lambda: "Kenya", title_of=lambda n: TITLES.get(n, n), replay_now=now,
-            impact_of=lambda reps: [{"label": "made-up impact", "reports": list(reps)}],
-            host_flags=lambda hosts, day=None, load=True: sv.host_flags(hosts, "memory", load),
-            cross=lambda hosts, scope="memory": sv.for_hosts(hosts, scope=scope)))
+            impact_of=advisory.Impact(ROOT).of_names,      # as app.py gives it: 10a really draws the report, with every word of a flag
+            host_flags=lambda hosts, day=None, load=True: sv.host_flags(hosts, day if self.flags_by_day else "memory", load),
+            cross=lambda hosts, scope="memory", data=None: sv.for_hosts(hosts, scope=scope, data=data)))
         self.F = F = findings.install(app, dict(people, people=People(), describe=book.describe, known=lambda c: True))
         F.people_of = lambda kind: [{"user": u, "name": "Check", "role": r} for u, (r, _) in PEOPLE.items() if r == kind]
 
@@ -184,7 +191,7 @@ class Install:
         book.acode_records, book.acode_allowed = self.acodes.records, self.acodes.allowed              # as app.py joins them
         combo_review.install(app, dict(people, book=book, findings=F, notes=notes, describe=book.describe, day=day, acodes=self.acodes,
                                        svc_matcher=sv.matcher,
-                                       cross=lambda hosts, with_hosts=False, scope=None: sv.for_hosts(hosts, with_hosts=with_hosts, scope=scope)))
+                                       cross=lambda hosts, with_hosts=False, scope=None, data=None: sv.for_hosts(hosts, with_hosts=with_hosts, scope=scope, data=data)))
         self.watching = dict(people, findings=F, book=book, acodes=self.acodes, stores=stores, replay_now=now, no_loop=True,
                              svc_matcher=lambda e: None, comms_matcher=lambda e: combos.Matcher(e, LABELS))
         self.watch = finding_watch.install(app, self.watching)
@@ -198,6 +205,12 @@ class Install:
             role, perms = PEOPLE[self.who]
             g.user = {"user": self.who, "role": role, "perms": set(perms), "automation": True}
         self.client = app.test_client()
+
+    def stored(self, section, cols, day):
+        """The records of a day no longer in memory, of the collections asked for only (intel_match_api._combo_fetch)."""
+        comms = section == "infections"
+        kept = getattr(self.stores["comms" if comms else "services"], "kept", {}).get(day)
+        return [e for e in kept.events if e["source" if comms else "report"] in cols] if kept else []
 
     def draw(self, data, meta):
         if self.pdf_fails:
@@ -371,6 +384,50 @@ def as_stored_before(inst, fid="1"):
         F._save()
 
 
+def kept_before(inst, fid="1"):
+    """The review and its kept search as the version before 2026-12-21 kept them: no sinkhole calls, no tally, no word on the
+    days looked at. The calls it had."""
+    kept = os.path.join(inst.book.review_paths["store"], f"{fid}.json")
+    with open(kept, encoding="utf-8") as fh:
+        stored = json.load(fh)
+    had = [c for d in stored["by_day"].values() for c in d.pop("calls", [])]
+    stored.pop("elsewhere", None)
+    with open(kept, "w", encoding="utf-8") as fh:
+        json.dump(stored, fh)
+    with inst.F.lock:
+        inst.F._load()
+        inst.F.data["items"][fid]["review"]["analyst"].pop("tally", None)
+        inst.F._save()
+    return had
+
+
+def drawn_figures(inst):
+    """The really drawn report of the review: ({tile: its number} of page 1, (number, words) of the Across reports page)."""
+    inst.zip(ADV, "/review/1/report")
+    data, meta = inst.drawn[-1]
+    doc, tiles, heroes = combo_pdf.AnalystDoc, [], []
+    kpis, hero = doc.kpis, doc.hero                        # the parent class's: put on this one for the moment, then taken off
+    doc.kpis = lambda self, y, t, *a, **k: tiles.extend(t) or kpis(self, y, t, *a, **k)
+    doc.hero = lambda self, x, y, w, items: heroes.append(items[0][:2]) or hero(self, x, y, w, items)
+    try:
+        REAL_PDF(data, meta)
+    finally:
+        del doc.kpis, doc.hero
+    return {t[1]: t[0] for t in tiles}, heroes[0] if heroes else None
+
+
+def drawn_words(inst, path="/review/1/report"):
+    """Every line the really drawn PDF at this address (the report of the review) writes as text."""
+    inst.zip(ADV, path)
+    doc, said, text = combo_pdf.AnalystDoc, [], combo_pdf.AnalystDoc.text
+    doc.text = lambda self, x, y, t, *a, **k: said.append(str(t)) or text(self, x, y, t, *a, **k)
+    try:
+        REAL_PDF(*inst.drawn[-1])
+    finally:
+        del doc.text
+    return said
+
+
 TODAY = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
 ago = lambda n: TODAY - timedelta(days=n)  # noqa: E731
 iso = lambda n: ago(n).date().isoformat()  # noqa: E731
@@ -401,6 +458,84 @@ def opened(inst, days, **reported):
 
 def new_report(inst, day, events):
     inst.stores["comms"].days[day] = Day(day, events)
+
+
+D10, D19 = D20 - timedelta(days=10), D20 - timedelta(days=1)
+ON10 = {"from": "2026-12-10", "to": "2026-12-10"}
+CALLS = (services_intel.SINK, ["Infection: examplebot"])
+
+
+def service_on(hosts, day, report="scan_ssh", port=22, issues=(), severity=""):
+    """Services records of these devices on one day."""
+    return [{"id": f"{report}{day:%m%d}-{h}", "extracted_date": day.date().isoformat(), "timestamp": (day + timedelta(hours=3)).isoformat(),
+             "_t": day.timestamp(), "ip": h, "report": report, "report_label": TITLES[report], "asn": "64501", "region": "Alphaland",
+             "city": "Town", "geo": "KE", "port": port, "protocol": "tcp", "issues": list(issues), "product": "", "severity": severity} for h in hosts]
+
+
+class NoDatabase(dict):
+    """The days a store's database holds, when it does not answer."""
+
+    def get(self, *a):
+        raise OSError("made up: the database does not answer")
+
+
+def leave(inst, day):
+    """That day is no longer in memory: the database still has it."""
+    for store in inst.stores.values():
+        store.kept = {**getattr(store, "kept", {}), day: store.days.pop(day)}
+
+
+def two_days(in_memory):
+    """Three devices in the codes' own reports on the 10th and the 20th; each day says other things of them in their other reports."""
+    def on(day, name, issue, cve, port, severity):
+        other = [dict(e, id=f"n{e['id']}", source="event4_sinkhole_dns") for e in seen_on(MINE[:3], day, name)]
+        return seen_on(MINE[:3], day) + other, service_on(MINE[:3], day, issues=["open-issue"]) + service_on(MINE[:3], day, "scan_http", port, [issue, cve], severity)
+    (c10, s10), (c20, s20) = on(D10, "daybot", "day-issue", "CVE-2099-0001", 8443, "high"), on(D20, "laterbot", "later-issue", "CVE-2099-0002", 9443, "critical")
+    inst = Install({D10: c10, D20: c20}, {D10: s10, D20: s20})
+    inst.flags_by_day = True
+    if not in_memory:
+        leave(inst, D10)
+    return inst
+
+
+def put_across(inst, code, part):
+    """A code across reports, known here: the devices in SSH that also carry this part."""
+    inst.book.put(code, {"code": code, "kind": "x", "section": "services", "name": "scan_ssh", "parts": [("scan_ssh", []), part]})
+    return code
+
+
+def code_for(inst, kind):
+    if kind == "a services report":
+        return SSH
+    if kind == "an infection":
+        return CODE
+    if kind == "a services code across reports":
+        return put_across(inst, inst.sv.sink_code("scan_ssh", "examplebot"), CALLS)
+    if kind == "an issue":
+        inst.book.record("issues", "open-issue", TITLES["scan_ssh"], [()])
+        return intel.combo_code("issues", "open-issue", TITLES["scan_ssh"], ())
+    if kind == "an analyst's selection":
+        inst.book.acode_allowed = lambda c: True           # whose channel it is, is not asked here
+        return inst.acodes.make_selection("services", service_on(MINE[:3], D10), SSH, "made-up selection")
+    items = ["inf:examplebot", "rep:scan_ssh"]
+    combos_pattern.HOOKS.update(days=lambda: [{"day": "2026-12-10", "items_of": {h: items for h in MINE[:3]}}], find=lambda c, ds, _q: (ds[0], {"items": items}, [], "KP"))
+    return "LG-KP-0A0B0C0D0E"
+
+
+def said_of(label, text, ports=True):
+    """What two_days() says of the devices on the 10th is in the text, and nothing it says of them on the 20th."""
+    lacks = [w for w in ("daybot", "day-issue", "CVE-2099-0001", *(["8443/tcp"] if ports else [])) if w not in text]
+    other = [w for w in ("laterbot", "later-issue", "CVE-2099-0002", "9443") if w in text]
+    ok(label, not lacks and not other, {"not there": lacks, "of the 20th": other})
+
+
+def files_of(label, texts, start):
+    """said_of the devices file (its columns about each device) and of the PDF's devices table, with the severities."""
+    rows_ = list(csv.DictReader(io.StringIO(next(t for n, t in texts.items() if n.startswith(start) and n.endswith("_devices.csv")).split("\n", 1)[1])))
+    said_of(f"{label} devices file (CSV)", json.dumps([[r[c] for c in ("infections", "issues", "cves", "all_ports_and_services")] for r in rows_]))
+    data = json.loads(texts[f"{start}: the PDF's text"])[0][0][0]
+    said_of(f"{label} devices table (PDF), with the severities", json.dumps([[d["flags"] for d in data["devices"]], data["ref_levels"]]))
+    ok(f"{label} severity of that day's issue (PDF)", data["ref_levels"].get("day-issue") == "high", data["ref_levels"])
 
 
 EVERY = MINE + THEIRS + SHARED
@@ -597,7 +732,7 @@ try:
     opened(new, 40)
     x = new.F.get("1")
     ok("a new finding counts from its own days (35 days ago), not from the search's last day (20 days ago)",
-       x["reported"] == {"first": iso(35), "last": iso(35), "seen": iso(35)} and new.watch.act_until(x) == iso(5), (x["reported"], new.watch.act_until(x)))
+       x["reported"] == {"first": iso(35), "last": iso(35), "seen": iso(35), "own": True} and new.watch.act_until(x) == iso(5), (x["reported"], new.watch.act_until(x)))
     upd = earlier().send()
     new_report(upd, ago(1), seen_on(THEIRS[:9], ago(1), "otherbot"))
     opened(upd, 40, first=iso(35), last=iso(20), seen=iso(20))                         # as the version before this one kept it
@@ -630,7 +765,33 @@ try:
     new_report(off, ago(1), seen_on(THEIRS[:9], ago(1)))
     w = json.loads(off.pages("gone")["gone: /api/findings/watch"])
     ok("the first report without its devices after one that had them: last seen does not fall back", had["seen"] == iso(10) and w["latest"] == iso(1)
-       and w["again"] == 0 and off.F.get("1")["reported"] == {"first": iso(35), "last": iso(35), "seen": iso(10)}, (had, w, off.F.get("1")["reported"]))
+       and w["again"] == 0 and off.F.get("1")["reported"] == {"first": iso(35), "last": iso(35), "seen": iso(10), "own": True}, (had, w, off.F.get("1")["reported"]))
+    lost = earlier().send()
+    opened(lost, 40, first=iso(35), last=iso(20), seen=iso(20))                        # as the version before kept it
+    lost.stores["comms"].days = {ago(1): Day(ago(1), [])}                              # and its records are gone since
+    for _ in range(400):
+        w = lost.js(MAN, "/api/findings/watch")["findings"]["1"]
+        if w["state"] != "counting" and not w.get("stale"):
+            break
+        time.sleep(0.02)
+    f = lost.js(MAN, "/api/findings?state=all")["findings"][0]
+    ok("records that can no longer be read: no page is given the kept days, and its act-by date stays", w["state"] == "none"
+       and w["reported_first"] == w["reported_last"] == "" and f["reported"] == {} and w["act_until"] == iso(-10), (w, f["reported"]))
+    lost.F.set_reported("1", iso(35), iso(20), iso(20))                                # days nobody counted from its own devices
+    ok("... days given without that word are not shown either", "own" not in lost.F.get("1")["reported"]
+       and lost.js(MAN, "/api/findings?state=all")["findings"][0]["reported"] == {}, lost.F.get("1")["reported"])
+    gone = earlier().send()
+    both = gone.acodes.make_selection("comms", [e for d in gone.stores["comms"].days.values() for e in d.events], CODE, "the whole selection")
+    os.remove(os.path.join(gone.book.review_paths["store"], "1.json"))                 # its kept search is gone, a code of every network is left
+    with gone.F.lock:
+        gone.F._load()
+        gone.F.data["items"]["1"].update(codes=[CODE, both])
+        gone.F._save()
+    opened(gone, 40, first=iso(35), last=iso(20), seen=iso(20))
+    w = json.loads(gone.pages("gone")["gone: /api/findings/watch"])
+    f = gone.js(MAN, "/api/findings?state=all")["findings"][0]
+    ok("its kept search gone, counted from a code of the whole selection: its own 14 devices and their day, never the kept one", w["devices"] == 14
+       and w["reported_last"] == iso(35) and f["reported"] == {"first": iso(35), "last": iso(35)} and w["act_until"] == iso(-10), (w, f["reported"]))
 
     print("10. A services search: the sinkhole reports beside its devices are kept with the review as they were at the search")
     ssh = Install().send(code=SSH)
@@ -642,10 +803,148 @@ try:
        and "Sinkhole HTTP" in " ".join(data["findings"]), data["findings"])
     clean("... and holds nothing of the other network", t)
 
+    print("10a. A services review an earlier version kept, without its devices' sinkhole calls")
+    only_ssh = {D18: [], D20: [e for e in SVC[D20] if e["report"] == "scan_ssh"]}
+    uncalled = {d: [e for e in evs if e["src_ip"] not in MINE] for d, evs in COMMS.items()}
+    none_said, looked = "None of these devices was seen in another report", "the network communications reports looked at are those of the days that were in memory at the search"
+    for what, comms, svc, n in (("in no other services report", None, only_ssh, 9), ("3 of them in Accessible HTTP too", None, None, 9),
+                                ("NEGATIVE: none of its devices called a sinkhole", uncalled, only_ssh, 0)):
+        inst = Install(comms, svc).send(code=SSH, tick=lambda name: False)
+        had = kept_before(inst)
+        inst.decide()
+        t = inst.report()
+        data = json.loads(t["report: the PDF's text"])[0][0][0]
+        said = " ".join(data["findings"])
+        ok(f"{what}: {n} of 9 devices in other reports, and the words agree", had and data["kpis"]["devices"] == 9 and data["kpis"]["also"] == n
+           and none_said not in said and looked in said and ("9 of these devices were also seen in the network communications reports." in said) == (n == 9) and "sinkhole" not in said, (data["kpis"], said))
+        clean("... and nothing of the other network", t)
+    for what, before, figure in (("an earlier version's review", True, ("3", "devices also in other services reports")),
+                                 ("NEGATIVE: a review of this version", False, ("9", "devices also in other reports"))):
+        inst = Install().send(code=SSH, tick=lambda name: False)
+        if before:
+            kept_before(inst)
+        inst.decide()
+        tiles, across_page = drawn_figures(inst)
+        ok(f"{what}: page 1 says 9 in other reports, and the Across reports page of the same PDF says of what its own number is",
+           tiles.get("In other reports") == "9" and across_page == figure, (tiles, across_page))
+    ssh_on = lambda hosts, day: [dict(e, id=f"{e['id']}-{day:%d}", extracted_date=day.date().isoformat(), _t=day.timestamp(),  # noqa: E731
+                                      timestamp=(day + timedelta(hours=3)).isoformat()) for e in only_ssh[D20] if e["ip"] in hosts]
+    inst = Install({D18: [], D20: seen_on(MINE[:2], D20)}, {D18: ssh_on(MINE[:1], D18), D20: ssh_on(MINE[1:3], D20)})
+    inst.flags_by_day = True
+    inst.send(code=SSH, tick=lambda name: False)
+    new = inst.js(ANA, f"/api/combos/search/{inst.jid}")["summary"]["across"]["multi"]
+    kept_before(inst)
+    inst.decide()
+    data = json.loads(inst.report()["report: the PDF's text"])[0][0][0]
+    ok("a call of the 20th is not counted for a device seen in SSH on the 18th alone, in an earlier version's review as in a new search",
+       data["kpis"]["devices"] == 3 and data["kpis"]["also"] == new == 1
+       and "1 of these devices was also seen in the network communications reports." in data["findings"], (new, data["kpis"], data["findings"]))
+    inst = Install({D18: seen_on(MINE[:1], D18), D20: []}, only_ssh).send(code=SSH, tick=lambda name: False)
+    with open(os.path.join(inst.book.review_paths["store"], "1.json"), encoding="utf-8") as fh:
+        stored = json.load(fh)
+    inst.decide()
+    data = json.loads(inst.report()["report: the PDF's text"])[0][0][0]
+    said = " ".join(data["findings"])
+    ok("a review of this version, no device in a sinkhole report that day and one with an infection of another day: that infection is not said of it",
+       stored["flags"][MINE[0]]["infections"] == [] and not any("calls" in d for d in stored["by_day"].values())
+       and data["kpis"]["also"] == 0 and none_said in said and looked not in said and "also seen in the network communications reports" not in said, (data["kpis"], said))
+    inst = Install({D18: seen_on(THEIRS[:5], D18)}, {D20: only_ssh[D20]}).send(code=SSH, tick=lambda name: False)
+    kept = os.path.join(inst.book.review_paths["store"], "1.json")
+    with open(kept, encoding="utf-8") as fh:
+        stored = json.load(fh)
+    inst.decide()
+    ok("a review of this version keeps that every searched day's own network communications were looked at", stored["elsewhere"] is False, stored["elsewhere"])
+    for what, had in (("an earlier version, which kept that they were not", True), ("a version that did not keep it", False)):
+        stored.pop("elsewhere", None)
+        with open(kept, "w", encoding="utf-8") as fh:
+            json.dump(dict(stored, elsewhere=True) if had else stored, fh)
+        data = json.loads(inst.report()["report: the PDF's text"])[0][0][0]
+        said = " ".join(data["findings"])
+        ok(f"a review of {what}: the searched day's network communications were not in memory and no call was found: it says so, never that there was none",
+           data["kpis"]["also"] == 0 and looked in said and none_said not in said, said)
+
+    for what, where, want in (("the report day, its devices' calls of another day", {"where": "report"}, True), ("that day chosen by its date", {"from": "2026-12-20", "to": "2026-12-20"}, False)):
+        inst = Install({D18: seen_on(MINE[:2], D18)}, {D20: only_ssh[D20]})
+        inst.stores["comms"].kept = {D20: Day(D20, seen_on(THEIRS[200:205], D20))}         # the database has the day, with other devices
+        inst.send(code=SSH, tick=lambda name: False, **where)
+        with open(os.path.join(inst.book.review_paths["store"], "1.json"), encoding="utf-8") as fh:
+            stored = json.load(fh)
+        inst.decide()
+        said = " ".join(json.loads(inst.report()["report: the PDF's text"])[0][0][0]["findings"])
+        ok(f"a review of {what}: it keeps {'that they were not of the searched day' if want else 'that the day itself was looked at'}, and its report {'says it' if want else 'does not say otherwise'}",
+           stored["elsewhere"] is want and (looked in said) is want, (stored["elsewhere"], said))
+    inst = Install({D18: seen_on(MINE[:2], D18)}, {D20: only_ssh[D20]})
+    code = inst.acodes.make_selection("services", only_ssh[D20], SSH, "the report day's selection")
+    for store in inst.stores.values():
+        store.kept = NoDatabase()
+    _, s = inst.search(code)
+    ok("an analyst's selection of the report day, the other platform's report day before it, the database not answering: it is answered from memory",
+       s["state"] == "done" and s["summary"]["devices"] == len(only_ssh[D20]), (s["state"], s["error"]))
+
+    print("10a2. A code for a set of network communications reports only: its devices are kept with the review, and reported")
+    inst = Install({D20: [e for e in COMMS[D20] if e["src_ip"] in MINE[:5]]}, {D18: [], D20: [e for e in SVC[D20] if e["ip"] not in MINE]})
+    of_, made_ = services_intel.set_codes([services_intel.EVERY], (), True)
+    set_ = of_(("Sinkhole DNS", "Sinkhole HTTP"), 5)["code"]
+    services_intel.record_sets(inst.book.record, made_)
+    inst.send(code=set_)
+    inst.decide()
+    got = inst.report()
+    data = json.loads(got["report: the PDF's text"])[0][0][0]
+    ok("its 5 devices are in the report made from the kept review (their records are of the other platform)",
+       data["kpis"]["devices"] == 5 and all(any(h in t for n, t in got.items() if n.endswith("_devices.csv")) for h in MINE[:5]), data["kpis"])
+    ok("... and no day is said to be left out: the day in memory for one platform only was searched too", not any("Not searched" in p for p in data["findings"]), data["findings"])
+
+    print("10aa. The advisory lists the network communications reports that named the infection, each with its own impact, and no other")
+    HONEY, BRUTE = "event4_honeypot_brute_force", "ssh-brute-force"
+    honey = lambda hosts: [dict(e, id=f"h-{e['id']}", source=HONEY) for e in seen_on(hosts, D20, BRUTE)]  # noqa: E731
+
+    def named_reports(inst):
+        """(the keys of its reports that are not services reports, its impact flags) of Alpha Net's advisory."""
+        a = inst.js(ADV, f"/api/advisory/1/net?network={OWN.replace(' ', '%20')}")["advisory"]
+        return sorted(r["key"] for r in a["reports"] if not r["key"].startswith("scan_")), {i["flag"] for r in [a["impact"]] for i in r}
+
+    def stored_sent(inst, change):
+        with inst.F.lock:
+            inst.F._load()
+            change(inst.F.data["items"]["1"]["review"])
+            inst.F._save()
+
+    apart = {D18: [], D20: honey(MINE[:3]) + seen_on(MINE[3:5], D20) + seen_on(THEIRS[:5], D20)}
+    both_on = {D18: [], D20: honey(MINE[:3]) + seen_on(MINE[:5] + THEIRS[:5], D20)}
+    every_sink = sorted(k for k, _ in advisory.Impact(ROOT).sinkhole_reports())
+    # a label the report list does not have is the collection's own name: both ways a search can name the report
+    for how in ("by its collection's name", "by its label"):
+        if how == "by its label":
+            LABELS[HONEY] = "Honeypot Brute Force"
+        inst = Install(apart).send(code=SSH, tick=lambda name: name == BRUTE)
+        inst.decide()
+        got, flags = named_reports(inst)
+        ok(f"a name only a honeypot report gave, {how}: that report and attacking, no sinkhole report and not compromised", got == [HONEY] and "attacking" in flags
+           and not flags & {"infected", "botnet"}, (got, flags))
+    part_of = {"code": "LG-X-0A0B0C0F", "hosts": 3, "parts": [{"report": services_intel.SINK, "title": "", "items": [f"Infection: {BRUTE}"]}], "devices": [{"ip": h} for h in MINE[:3]]}
+    stored_sent(inst, lambda rv: rv.update(sent=[part_of], sent_infections=[]))
+    got, flags = named_reports(inst)
+    ok("... and so for a pattern's part that names it, from the calls kept with the review", got == [HONEY] and "infected" not in flags, (got, flags))
+    inst = Install(apart).send(code=SSH, tick=lambda name: name == "examplebot")
+    inst.decide()
+    got, flags = named_reports(inst)
+    ok("NEGATIVE: a name a sinkhole report gave: that sinkhole report, compromised, no honeypot", got == ["event4_sinkhole_http"] and "infected" in flags and "attacking" not in flags, (got, flags))
+    inst = Install(both_on).send(tick=lambda name: name == BRUTE)
+    inst.decide()
+    got, _ = named_reports(inst)
+    ok("an infection's search with a honeypot's name ticked beside it: its own sinkhole report and the honeypot's, no third", got == [HONEY, "event4_sinkhole_http"], got)
+    inst = Install(apart).send(code=SSH, tick=lambda name: name == BRUTE)
+    kept_before(inst)
+    stored_sent(inst, lambda rv: [d.pop("named_in", None) for i in rv["sent_infections"] for d in i["devices"]])
+    inst.decide()
+    got, _ = named_reports(inst)
+    ok("a finding an earlier version sent, which did not keep the reports: its list is as it was", got == every_sink, got)
+    del LABELS[HONEY]
+
     print("10b. The addresses in those entries stay in the kept file: no answer to a researcher or to management holds one")
     for what, networks in (("one organisation", (OWN,)), ("no single organisation", ())):
         inst = Install().send(code=SSH, networks=networks)
-        entries = combos.sink_calls(inst.sv.matcher(inst.book.get(SSH), "2026-12-20"), {e["ip"] for e in SVC[D20] if e["report"] == "scan_ssh"}, "2026-12-20", True)
+        entries = combos.sink_calls(inst.sv.matcher(inst.book.get(SSH), "2026-12-20"), {e["ip"] for e in SVC[D20] if e["report"] == "scan_ssh"}, "2026-12-20")
         kept = os.path.join(inst.book.review_paths["store"], "1.json")
         with open(kept, encoding="utf-8") as fh:
             stored = json.load(fh)
@@ -690,6 +989,289 @@ try:
         text = out["report: the PDF's text"]
         ok(f"{what}: the period of the report is the searched one, never the days in memory now", "2026-12-18 to 2026-12-20" in json.loads(text)[0][0][0]["headline"]
            and not any(d in t for d in ("2026-12-25", "2026-12-27") for t in out.values()), re.findall(r"[^.\"]*2026-12-2[57][^.\"]*", text)[:3])
+        says = combos.FACTS_DAY.format("with this combination")
+        ok(f"{what}: the report made later says of which day a device's row is, as the search did: its data, and under the drawn table", past.whole and
+           json.loads(text)[0][0][0].get("facts_day") == says == past.js(ANA, f"/api/combos/search/{past.jid}")["summary"].get("facts_day")
+           and says in drawn_words(past), json.loads(text)[0][0][0].get("facts_day"))
+        kept = os.path.join(past.book.review_paths["store"], "1.json")
+        with open(kept, encoding="utf-8") as fh:
+            stored = json.load(fh)
+        stored.pop("facts_day", None)
+        with open(kept, "w", encoding="utf-8") as fh:
+            json.dump(stored, fh)
+        ok(f"{what}: a finding kept without it: its report does not say it", says not in " ".join(past.files("report", past.zip(ADV, "/review/1/report")).values()))
+    print("11a. The advisory's own table has the records of every searched day: it says so, in its own words")
+    analysts, own = combos.FACTS_DAY.format("with this combination"), combos.advisory_days({"kind": "r"})
+    for what, where, several in (("several days", {"from": "2026-12-18", "to": "2026-12-20"}, True), ("one day", {"from": "2026-12-20", "to": "2026-12-20"}, False)):
+        inst = Install().send(code=SSH, **where)
+        inst.decide()
+        q = f"?network={OWN.replace(' ', '%20')}"
+        said = " ".join(drawn_words(inst, f"/advisory/1/preview{q}"))
+        ok(f"a search of {what}: the drawn PDF {'holds' if several else 'does not hold'} the advisory's sentence, and not the analysts'", (own in said) is several and analysts not in said
+           and MINE[0] in said, said[:1500])
+        page = json.loads(inst.zip(ADV, f"/api/advisory/1/net{q}"))["advisory"]
+        ok("... and so does its page", page.get("days_line") == (own if several else "") and analysts not in json.dumps(page), page.get("days_line"))
+    inst = Install({D19: seen_on(MINE[:3], D19), D20: seen_on(MINE[:3], D20)}, {D19: [], D20: []}).send(code=CODE, **{"from": "2026-12-19", "to": "2026-12-20"})
+    inst.decide()
+    said = " ".join(drawn_words(inst, f"/advisory/1/preview{q}"))
+    ok("an infection's code: the same sentence, which keeps the last day apart from what was chosen of any searched day",
+       own in said and own.startswith("Ports, issues, CVEs and infections: of every searched day with this combination, ")
+       and 0 < own.find("other reports showed on its last day") < own.find("chosen for this advisory from any searched day"), said[:1500])
+    r = inst.js(ADV, "/api/advisory/1/net", {"network": OWN, "subject": "Made-up subject", "recipients": ["desk@example.org"], "insights": True})
+    said = " ".join(drawn_words(inst, f"/advisory/1/preview{q}"))
+    at = [said.find(x) for x in ("Affected IP addresses (3)", own, "The IP addresses with the most records", analysts)]
+    ok("with the insights added both sentences are in one document, each once and under its own table", r["_status"] == 200 and -1 not in at and at == sorted(at)
+       and said.count(own) == said.count(analysts) == 1 and all(h in said[a:b] for h in MINE[:3] for a, b in (at[:2], at[2:])), (at, said[:1500]))
+    with open(os.path.join(ROOT, "static", "js", "advisory.js"), encoding="utf-8") as fh:
+        script = fh.read()
+    ok("... which writes it under the table", 0 < script.find('w.append(t); dc.append(w);') < script.find('if (a.days_line) dc.append(el("p", "av-sub", a.days_line));'))
+
+    print("11b. What the advisory names under Affected is on the devices it was ticked for: its page, its PDF and its devices file say the same")
+    KINDS, DAYS = ("cves", "issues", "infections"), {"from": "2026-12-19", "to": "2026-12-20"}
+    FIRST = {"cves": "CVE-2099-0001", "issues": "first-day-issue", "infections": "firstbot"}
+
+    def first_day_only(n, theirs=()):
+        """n of Alpha Net's devices over two days: what FIRST says is of the first two (and of theirs), on the first day only."""
+        hosts, found = MINE[:n], [FIRST["issues"], FIRST["cves"]]
+        other = lambda day, **k: [dict(e, asn="64500", region="Markershire") for e in service_on(theirs, day, **k)]  # noqa: E731
+        inst = Install({D19: seen_on([*MINE[:2], *theirs], D19, FIRST["infections"]), D20: seen_on(MINE[2:4], D20, "lastbot")},
+                       {D19: service_on(hosts, D19, issues=["open-issue"]) + service_on(MINE[:2], D19, "scan_http", 8080, found) + other(D19)
+                        + other(D19, report="scan_http", port=8080, issues=[*found, "marker-issue"]),
+                        D20: service_on(hosts, D20, issues=["open-issue"]) + service_on(MINE[2:4], D20, "scan_http", 80, ["last-day-issue"]) + other(D20)})
+        inst.flags_by_day = True
+        return inst
+
+    def told(inst):
+        """({where: {device: {kind: [names]}}} of the advisory's page, PDF and devices file, what is under Affected, the file's rows, all three as text)."""
+        t = inst.advisory(lists=False)
+        page, pdf = json.loads(t["advisory: page"])["advisory"], json.loads(t["advisory file: the PDF's text"])[0][0][1]["advisory"]
+        text = next(v for k, v in t.items() if k.startswith("advisory file") and k.endswith("_devices.csv")).split("\n", 1)[1]
+        rows_ = list(csv.DictReader(io.StringIO(text)))
+        by = {w: {d["ip"]: {k: d[k] for k in KINDS} for d in ds} for w, ds in (("page", page["devices"]), ("PDF", pdf["devices"]))}
+        by["devices file"] = {r["ip"]: {k: [v for v in r[k].split(", ") if v] for k in KINDS} for r in rows_}
+        return by, {"cves": pdf["cves"], "issues": pdf["issues"], "infections": pdf["categories"]}, rows_, json.dumps([page, pdf]) + text
+
+    on = lambda devices, kind, name: sorted(h for h, d in devices.items() if name in d[kind])  # noqa: E731
+    pattern_of = {"code": "LG-X-0A0B0C0F", "hosts": 2, "devices": [{"ip": h} for h in MINE[:2]],
+                  "parts": [{"report": services_intel.SINK, "title": "Network communications", "items": [f"Infection: {FIRST['infections']}"]},
+                            {"report": services_intel.ISSUE, "title": "Issues found", "items": [f"Issue: {FIRST['issues']}", FIRST["cves"]]}]}
+    for what, n, pattern in (("4 devices", 4, False), ("12 devices, listed in the file only", 12, False), ("ticked through an across-report pattern", 4, True)):
+        inst = first_day_only(n).send(code=SSH, **DAYS)
+        inst.decide()
+        if pattern:
+            stored_sent(inst, lambda rv: rv.update(sent=[pattern_of], sent_infections=[], sent_issues=[]))
+        by, affected, rows_, _ = told(inst)
+        ok(f"{what}: the page, the PDF and the devices file name the same on every device", by["page"] == by["PDF"] == by["devices file"] and len(by["PDF"]) == (2 if pattern else n), by)
+        ok("... what was of the first day only is under Affected and on exactly its two devices",
+           all(FIRST[k] in affected[k] and on(d, k, FIRST[k]) == sorted(MINE[:2]) for k in KINDS for d in by.values()), (affected, by))
+        ok("... every name under Affected is on a device", not [v for k in KINDS for v in affected[k] if not all(on(d, k, v) for d in by.values())], (affected, by))
+        said = " ".join(drawn_words(inst, f"/advisory/1/preview{q}"))
+        ok("... and the days are said in the PDF, once, for the file too: it has no column of one day", said.count(own) == 1 and "facts_day" not in rows_[0]
+           and ("attached CSV file" in said) is (n > 10), (said[:1500], list(rows_[0])))
+        if not pattern:
+            ticks = {("infections" if k == "infections" else "cves" if x["name"].startswith("CVE-") else "issues", x["name"]): x["hosts"]
+                     for k in ("infections", "issues") for x in inst.whole[k]}
+            ok("... as many devices each as the list it was ticked in said", len(ticks) == 6 and all(len(on(by["PDF"], *t_)) == n_ for t_, n_ in ticks.items()), ticks)
+    for what, tick, choice in (("nothing ticked", lambda name: False, "both"), ("ticked, and management took the researcher's view only", lambda name: True, "researcher")):
+        inst = first_day_only(4).send(code=SSH, tick=tick, **DAYS)
+        inst.decide(choice)
+        by, affected, _, text = told(inst)
+        ok(f"NEGATIVE, {what}: nothing of the first day only, under Affected, on a device or in the file; the last day's is there",
+           not [v for v in FIRST.values() if v in text] and all(on(d, "issues", "last-day-issue") == sorted(MINE[2:4]) for d in by.values()), (affected, by))
+    inst = first_day_only(4, THEIRS[:3]).send(code=SSH, networks=(), **DAYS)
+    inst.decide()
+    held = {x["name"]: {d["ip"] for d in x["devices"]} for x in inst.F.get("1")["review"]["sent_issues"]}
+    by, affected, _, text = told(inst)
+    ok("NEGATIVE: the same issue ticked for another organisation's devices too: the finding holds them, this advisory only its own",
+       held[FIRST["issues"]] == {*MINE[:2], *THEIRS[:3]} and all(on(d, "issues", FIRST["issues"]) == sorted(MINE[:2]) for d in by.values())
+       and set(addresses(text)) == set(MINE[:4]) and not [m for m in ("marker-issue", OTHER, "64500") if m in text], (held, addresses(text), affected))
+    inst = first_day_only(4).send(code=SSH, **DAYS)
+    inst.decide()
+    stored_sent(inst, lambda rv: [x.pop("devices") for x in rv["sent_issues"]])
+    by, affected, _, _ = told(inst)
+    ok("an older finding that kept no devices with its ticks: no device is guessed, and the name is not under Affected",
+       not [k for k in ("cves", "issues") if FIRST[k] in affected[k] or any(on(d, k, FIRST[k]) for d in by.values())], (affected, by))
+    # one day, the only one in memory, 4 and 12 devices: written out as v2026.12.21 gives it
+    released = {**{h: ("", "open-issue", "") for h in MINE[:12]}, **{h: ("", "last-day-issue, open-issue", "lastbot") for h in MINE[2:4]}}
+    for n in (4, 12):
+        inst = first_day_only(n)
+        leave(inst, D19)
+        inst.send(code=SSH, **{"from": "2026-12-20", "to": "2026-12-20"}).decide()
+        by, affected, rows_, _ = told(inst)
+        want = {h: released[h] for h in MINE[:n]}
+        ok(f"a search of one day, {n} devices: the advisory's page, PDF and devices file are the released version's",
+           {r["ip"]: tuple(r[k] for k in KINDS) for r in rows_} == want and all({h: tuple(", ".join(d[k]) for k in KINDS) for h, d in by[w].items()} == want for w in ("page", "PDF"))
+           and affected["cves"] == [] and sorted(affected["issues"]) == ["last-day-issue", "open-issue"] and affected["infections"] == ["lastbot"]
+           and list(rows_[0])[:19] == ["ip", "host_name", "ports", "all_ports_and_services", "asn", "network", "country", "region", "city", "records", "days", "first_seen",
+                                       "last_seen", "reports", "also_seen_in", "infections", "issues", "cves", "other_days"], (affected, by, list(rows_[0])))
+        ok("... and its PDF says nothing of several days", "searched day" not in " ".join(drawn_words(inst, f"/advisory/1/preview{q}")))
+
+    print("12. A search of a day that is no longer in memory: what is said of each device is of that day, for every kind of code")
+    for kind in ("a services report", "a services code across reports", "an infection", "an issue"):
+        for where, in_memory in (("in memory", True), ("in the database only", False)):
+            inst = two_days(in_memory)
+            inst.send(code=code_for(inst, kind), tick=lambda name: False, **ON10)
+            with open(os.path.join(inst.book.review_paths["store"], "1.json"), encoding="utf-8") as fh:
+                said_of(f"code of {kind}, the day {where}: kept with the finding", json.dumps(json.load(fh)["flags"]))
+            inst.decide()
+            t = inst.advisory()
+            said_of(f"code of {kind}, the day {where}: the advisory's Affected", t["advisory: page"], ports=False)
+            files_of(f"code of {kind}, the day {where}: the advisory's", t, "advisory file")
+    for kind in ("an analyst's selection", "a known pattern"):
+        for where, in_memory in (("in memory", True), ("in the database only", False)):
+            inst = two_days(in_memory)
+            jid, _ = inst.search(code_for(inst, kind), **ON10)
+            files_of(f"code of {kind}, the day {where}: the search's", inst.files("search", inst.zip(ANA, f"/api/combos/search/{jid}/download")), "search")
+    print("12aa. An analyst's selection of the report day, two days in memory on both platforms: the analysis counts them together, and says so")
+    inst = Install({D10: seen_on(MINE[1:2], D10, "daybot"), D20: seen_on(MINE[:1], D20, "laterbot")},
+                   {D10: service_on(MINE[:3], D10, "scan_http"), D20: service_on(MINE[:3], D20)})
+    inst.book.acode_allowed = lambda c: True               # whose channel it is, is not asked here
+    jid, s = inst.search(inst.acodes.make_selection("services", service_on(MINE[:3], D20), SSH, "made-up selection"))
+    more = inst.js(ANA, f"/api/combos/search/{jid}/enrich", {}).get("enrich") or {}
+    text = inst.files("search", inst.zip(ANA, f"/api/combos/search/{jid}/download"))
+    points = " ".join(json.loads(text["search: the PDF's text"])[0][0][0]["findings"])
+    codes_of = lambda x: sorted(c["code"] for c in x.get("cross") or [])  # noqa: E731
+    both, one = (inst.sv.for_hosts(set(MINE[:3]), scope=scope) for scope in ("memory", "2026-12-20"))
+    ok("the 3 devices of the selection, each in two or more reports over the two days, and the two days are given with them", s["summary"]["devices"] == more.get("multi_hosts") == more.get("cross_total") == 3
+       and more.get("any_of") == ["2026-12-10", "2026-12-20"], {k: more.get(k) for k in ("multi_hosts", "cross_total", "any_of")})
+    ok("... the infections of both days", sorted(x["name"] for x in more.get("infections") or []) == ["daybot", "laterbot"], more.get("infections"))
+    ok("... the LG-X codes are those of the two days together", len(codes_of(both)) == 3 and codes_of(more) == codes_of(both), (codes_of(more), codes_of(both)))
+    ok("NEGATIVE: the report day alone gives other codes, for one device", len(codes_of(one)) == 1 and codes_of(one)[0] not in codes_of(both), (codes_of(one), codes_of(both)))
+    ok("... its report says of which days both sentences are", "Where these devices were seen, on any of these days (2026-12-10, 2026-12-20): " in points
+       and "Across reports: 3 of these devices are in two or more reports on any of these days, in 3 exact patterns; " in points, points)
+    ok("... and so does the file of the other categories", any("in both on any of these days (2026-12-10, 2026-12-20)" in t for n, t in text.items() if n.endswith("_other_categories.csv")), sorted(text))
+    print("12b. A day that one platform does not have: a pattern's search and an analyst's selection say it too, and so does the report made later")
+    none_on10 = "No network communications reports are stored for: 2026-12-10."
+    ssh = lambda day, hosts: service_on(hosts, day)  # noqa: E731
+    late = lambda: Install({D18: seen_on(MINE[:3], D18)}, {D18: ssh(D18, MINE[:3]), D20: ssh(D20, MINE[3:5])})  # noqa: E731
+    inst = late()
+    code = code_for(inst, "a known pattern")
+    have = {"2026-12-18": MINE[:3], "2026-12-20": MINE[3:5], "2026-12-10": []}
+    combos_pattern.HOOKS["days"] = lambda: [{"day": d, "items_of": {h: ["inf:examplebot", "rep:scan_ssh"] for h in hs}} for d, hs in have.items()]
+    _, s = inst.search(code, **{"from": "2026-12-20", "to": "2026-12-20"})
+    ok("a pattern, that day chosen by its date: stopped, not loaded yet", s["state"] == "failed" and "network communications reports of 2026-12-20 are not loaded yet" in s["error"], (s["state"], s["error"]))
+    combos_pattern.HOOKS["days"] = lambda: [{"day": d, "items_of": {h: ["inf:examplebot", "rep:scan_ssh"] for h in have.get(d, [])}} for d in ("2026-12-18", "2026-12-19", "2026-12-20")]
+    _, s = inst.search(code, **{"from": "2026-12-18", "to": "2026-12-20"})
+    # the network communications in memory end on the 18th: the 19th is later than them too
+    ok("... in a range: its other day is searched, the two later than the newest network communications are named", s["state"] == "done" and s["summary"]["devices"] == 3
+       and s["summary"].get("days_said") == ["Not searched: 2026-12-19, 2026-12-20. The network communications reports of these days are not loaded yet."], (s["state"], s["error"], (s["summary"] or {}).get("days_said")))
+
+    class Asked(Install):
+        """An installation that keeps which reports the database was asked for."""
+
+        def stored(self, section, cols, day):
+            self.__dict__.setdefault("asked", []).extend((section, c, day) for c in cols)
+            return super().stored(section, cols, day)
+    none_on20 = none_on10.replace("2026-12-10", "2026-12-20")
+    for where, calls20 in (("the newest day later than the network communications", {}), ("NEGATIVE: both platforms have it", {D20: seen_on(MINE[3:5], D20)})):
+        inst = Asked({D18: seen_on(MINE[:3], D18), **calls20}, {D18: ssh(D18, MINE[:3]), D20: ssh(D20, MINE[3:5])})
+        jid, s = inst.search(code)
+        got = inst.files("search", inst.zip(ANA, f"/api/combos/search/{jid}/download")) if s["state"] == "done" else {}
+        table, pdf = next((t for n, t in got.items() if n.endswith("_devices.csv")), ""), got.get("search: the PDF's text", "")
+        said = (none_on20 in ((s["summary"] or {}).get("days_said") or []), none_on20 in pdf, "days_without_network_communications" in table)
+        ok(f"a pattern on the days in memory, {where}: every day is searched, 5 devices", s["state"] == "done" and s["summary"]["devices"] == 5, (s["state"], s["error"], (s["summary"] or {}).get("devices")))
+        ok(f"... {'nothing is said of a day' if calls20 else 'that day is named on the page, in the PDF and in the devices file'}",
+           said == ((False,) * 3 if calls20 else (True,) * 3) and bool(table and pdf) and (bool(calls20) or "None of these devices was seen in another report" not in pdf), (said, pdf[:600]))
+        ok(f"... {'nothing is read' if calls20 else 'each report that day lacks is read once, and nothing else'}",
+           sorted(getattr(inst, "asked", [])) == ([] if calls20 else sorted(("infections", c, D20) for c in LABELS)), getattr(inst, "asked", []))
+    combos_pattern.HOOKS["days"] = lambda: [{"day": "2026-12-10", "items_of": {}}]
+    inst = Install({D20: seen_on(MINE[:3], D20)}, {D10: ssh(D10, MINE[:3]), D20: ssh(D20, MINE[:3])})
+    leave_services = inst.stores["services"]
+    leave_services.kept = {D10: leave_services.days.pop(D10)}
+    _, s = inst.search(code, **ON10)
+    ok("... a day on which no device has it, without one platform's records: that is said beside the 0", s["state"] == "done" and s["summary"]["devices"] == 0
+       and none_on10 in (s["summary"].get("days_said") or []), (s["state"], s["error"], (s["summary"] or {}).get("days_said")))
+    _, s = inst.search(code_for(inst, "an analyst's selection"))
+    ok("an analyst's selection of that day: the same sentence", s["state"] == "done" and none_on10 in (s["summary"].get("days_said") or []), (s["state"], s["error"], (s["summary"] or {}).get("days_said")))
+    inst.send(code=SSH, **ON10)
+    inst.decide()
+    said = json.loads(inst.report()["report: the PDF's text"])[0][0][0]["findings"]
+    ok("the report made later from the finding says it, and not that no device was seen in another report", none_on10 in said and not any("seen in another report" in t for t in said), said)
+    combos_pattern.HOOKS.update(days=None, find=None)
+
+    print("12a. ... the values it may be named with too: the report made from the kept search, and a value few devices carry in no output")
+    six, two = MINE[:6], MINE[6:8]
+    with_ = lambda hosts, product: [dict(e, product=product) for e in service_on(hosts, D10, "scan_http")]  # noqa: E731
+    for where, in_memory in (("in memory", True), ("in the database only", False)):
+        inst = Install({D10: [], D20: []}, {D10: service_on(six + two, D10) + with_(six, "ExampleServer") + with_(two, "OnlyTwoHaveThis"), D20: service_on(two, D20)})
+        if not in_memory:
+            leave(inst, D10)
+        inst.send(tick=lambda name: False, code=SSH, **ON10)
+        listed = lambda x: sorted((p["devices"], p["code"]) for p in x["patterns"])  # noqa: E731
+        search = inst.js(ANA, f"/api/combos/search/{inst.jid}")
+        own = listed(search["summary"]["across"])
+        with open(os.path.join(inst.book.review_paths["store"], "1.json"), encoding="utf-8") as fh:
+            texts = {"the kept search": fh.read(), "the page": json.dumps(search)}
+        if in_memory:                                      # the day leaves memory before the report is made
+            leave(inst, D10)
+        inst.decide()
+        rep = inst.report()
+        ok(f"the day {where}: the search names the value 6 devices share, and the report made later has the same patterns and codes",
+           "ExampleServer" in json.dumps(search["summary"]["across"]) and listed(json.loads(rep["report: the PDF's text"])[0][0][0]["across"]) == own,
+           (own, json.loads(rep["report: the PDF's text"])[0][0][0]["across"]))
+        texts.update({**rep, **inst.advisory()})
+        ok(f"the day {where}: the value 2 devices carry is in no page, file, kept search, PDF or advisory", len(texts) > 9 and not [k for k, t in texts.items() if "OnlyTwoHaveThis" in t],
+           [k for k, t in texts.items() if "OnlyTwoHaveThis" in t])
+
+    print("13. ... and the lists across every category: what can be ticked for management, and what the analyst adds to the report")
+    ssh10 = service_on(MINE[:3], D10, issues=["day-issue"])
+    for what, others, in_memory in (("in memory, the devices on no other day", MINE[5:8], True), ("in the database only", MINE[5:8], False),
+                                    ("in memory, the devices on the 20th too", MINE[:3], True)):
+        inst = Install({D10: [], D20: []}, {D10: ssh10, D20: service_on(others, D20, issues=["later-issue"])})
+        if not in_memory:
+            leave(inst, D10)
+        jid, s = inst.search(SSH, **ON10)
+        names = [x["name"] for x in (s.get("preview") or {}).get("issues") or []]
+        ok(f"the day {what}: the issue to tick is that day's", names == ["day-issue"], names)
+        r = inst.js(ANA, f"/api/combos/search/{jid}/enrich", {})
+        names = [x["name"] for x in (r.get("enrich") or {}).get("issues") or []]
+        ok(f"the day {what}: the issue added to the report is that day's", names == ["day-issue"], (r["_status"], names))
+
+    print("14. ... and the check of a closed finding: still affected, or dropped out")
+    of_, combos.FINDING_STATE["of"] = combos.FINDING_STATE["of"], lambda c: [{"status": "closed"}]
+    for where, in_memory in (("in memory", True), ("in the database only", False)):
+        inst = Install({D10: [], D18: [], D20: []}, {D10: service_on(MINE[:5], D10), D20: service_on(MINE[5:8], D20),
+                                                     D18: service_on(MINE[:3], D18, issues=["day-issue"]) + service_on(MINE[3:5], D18)})
+        inst.book.acode_allowed = lambda c: True           # whose channel it is, is not asked here
+        chosen = inst.acodes.make_selection("services", inst.stores["services"].days[D10].events, SSH, "made-up selection")
+        if not in_memory:
+            leave(inst, D18)
+        code = put_across(inst, inst.sv.issue_code("scan_ssh", "day-issue"), (services_intel.ISSUE, ["Issue: day-issue"]))
+        _, s = inst.search(code, **{"within": chosen, "from": "2026-12-18", "to": "2026-12-18"})
+        line = next((ln for ln in s["log"] if ln.startswith("Of the selection's")), "")
+        ok(f"the day {where}: 3 of the 5 devices carried it, 2 did not", "5 devices: 3 still affected" in line and ", 2 dropped out" in line, line or s["log"])
+    combos.FINDING_STATE["of"] = of_
+
+    print("15. ... and 'seen again in the latest report': the latest day's calls, not those of another day in memory")
+    for what, calls19, calls20, want in (("no other day in memory", None, [], 0), ("the 19th in memory, when they did call", seen_on(MINE[:3], D19), [], 0),
+                                         ("NEGATIVE: they called on the latest day", None, seen_on(MINE[:3], D20), 3)):
+        inst = Install({D10: seen_on(MINE[:3], D10), D20: calls20, **({D19: calls19} if calls19 else {})},
+                       {D10: service_on(MINE[:3], D10), D20: service_on(MINE[:3], D20)})
+        inst.watching["svc_matcher"] = inst.sv.matcher
+        inst.send(code=put_across(inst, inst.sv.sink_code("scan_ssh", "examplebot"), CALLS), tick=lambda name: False, **ON10)
+        leave(inst, D10)
+        w = json.loads(inst.pages("later")["later: /api/findings/watch"])
+        ok(f"{what}: {want} of the 3 devices again", w.get("state") == "ready" and w.get("again") == want, w)
+
+    print("16. The page's list across reports names each report by its title; its codes, its numbers, the CSV and the PDF are as before")
+    ssh, http = service_on(MINE[:5], D20), service_on(MINE[:3], D20, "scan_http")
+    new = [dict(e, id=f"n{e['id']}", report="scan_made_up", report_label="scan_made_up") for e in service_on(MINE[3:5], D20)]
+    inst = Install({D20: []}, {D20: ssh + http + new})
+    inst.send(tick=lambda name: False, code=SSH, where="memory")
+    x = inst.js(ANA, f"/api/combos/search/{inst.jid}")["summary"]["across"]
+    named = {q["report"]: q.get("title") for p in x["patterns"] for q in p["parts"]}
+    ok("each report has its title beside its name", (named.get("scan_ssh"), named.get("scan_http")) == ("Accessible SSH", "Accessible HTTP"), named)
+    ok("a report without a title is named by its own name", named.get("scan_made_up") == "scan_made_up", named)
+    ok("the codes are made of the reports' names, never of their titles, and the numbers are the devices'",
+       sorted((p["devices"], p["code"] == intel.cross_code("services", "scan_ssh", [(q["report"], tuple(q["items"])) for q in p["parts"]])) for p in x["patterns"])
+       == [(2, True), (3, True)] and (x["multi"], x["patterns_total"]) == (5, 2), x)
+    inst.decide()
+    texts = inst.report()
+    drawn = json.loads(texts["report: the PDF's text"])[0][0][0]["across"]["patterns"]
+    ok("the PDF is given the same codes, numbers and titles", [(p["code"], p["devices"], p["parts"]) for p in drawn] == [(p["code"], p["devices"], p["parts"]) for p in x["patterns"]], drawn)
+    lines = list(csv.DictReader(io.StringIO(next(t for n, t in texts.items() if n.startswith("report:") and n.endswith("_patterns.csv")).split("\n", 1)[1])))
+    ok("the patterns CSV has the same columns, codes and numbers", [(r["cross_report_code"], int(r["devices"]), int(r["reports"])) for r in lines]
+       == [(p["code"], p["devices"], 2) for p in x["patterns"]] and list(lines[0]) == ["cross_report_code", "devices", "reports", "pattern", "ip_addresses", "devices_split"], lines)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 

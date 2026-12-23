@@ -22,6 +22,8 @@
   function say(node, text, kind) { node.textContent = text; node.className = `cb-msg ${kind || ""}`; }
   const iso = (d) => d.toISOString().slice(0, 10);
 
+  // nobody waits for a look-up: what was found but could not be shown is said where its message stands
+  const lookUp = (code) => window.LGLoader.later(look(code), (words) => say($("cbCodeMsg"), `Could not show it: ${words}`, "bad"));
   async function look(code) {
     // a new code: a search still running for the previous one is left behind (its results would be drawn under this
     // code), and only the latest look-up's answer is shown (review 2026-11-13)
@@ -76,21 +78,28 @@
         el("span", "cb-sec", `${d.platform === "services" ? "Publicly accessible services" : "Network communications"} · ${d.day}`));
       box.append(h, el("div", "cb-name cb-name-a", d.label || "Whole day"));
       const facts = [];
-      if (d.records != null) facts.push(`${fmt(d.records)} records on ${fmt(d.hosts)} host${d.hosts === 1 ? "" : "s"} when it was made`);
+      if (d.records != null) facts.push(`${window.LGShare.count(d.records, "record")} on ${fmt(d.hosts)} host${d.hosts === 1 ? "" : "s"} when it was made`);
       if (d.names?.length) facts.push(`names in it: ${d.names.join(", ")}`);
       if (facts.length) box.append(el("p", "cb-hint", facts.join(" · ")));
       return;
     }
     if (d.kind === "p") return drawPattern(d, box);    // a pattern's own code (lgsearch)
+    // a code's card, by its section: the platform and kind, and what "Exactly" compares (as the report says it, combos.py)
+    const WORDS = {
+      infections: ["Network communications · infection / category", "the record carries these indicators and no other C2 domain, DNS lookup, TLS name, user agent or tag."],
+      issues: ["Publicly accessible services · issue", "the record carries these associated tags and CVEs and no other."],
+      services: ["Publicly accessible services · report", "the record carries these indicators and no other of the report's pattern fields (the values 5 or more hosts share)."],
+    };
+    const [platform, exactly] = WORDS[d.section] || WORDS.infections;
     const h = el("div", "cb-entry-h");
     h.append(el("code", "cb-code", d.code), el("span", `cb-kind ${d.kind}`, d.kind === "x" ? "Across reports" : "One report"),
-      el("span", "cb-sec", d.section === "issues" ? "Publicly accessible services · issue" : "Network communications · infection / category"));
+      el("span", "cb-sec", platform));
     box.append(h, el("div", "cb-name", d.name));
     if (d.kind === "r") {
       const p = el("div", "cb-part"); p.append(el("span", "cb-rep", d.report), chips(d.items)); box.append(p);
     } else for (const [rep, items] of d.parts) { const p = el("div", "cb-part"); p.append(el("span", "cb-rep", rep), chips(items)); box.append(p); }
-    box.append(el("p", "cb-hint", "Exactly: " + (d.section === "issues" ? "the record carries these associated tags and CVEs and no other."
-      : "the record carries these indicators and no other C2 domain, DNS lookup, TLS name, user agent or tag.")
+    box.append(el("p", "cb-hint", d.set ? "Exactly these reports: the device was in each of them and in no other report of the day, over both platforms."
+      : "Exactly: " + exactly
       + (d.kind === "x" ? " Across reports: the device carried, in each of these reports, exactly what is listed." : "")
       + (d.first ? ` First shown to a researcher on ${d.first}.` : "")));
     if (d.notes?.length) box.append(notesBox(d, `Researchers' notes on ${d.name} (${fmt(d.notes.length)})`, "points at this combination"));
@@ -170,14 +179,18 @@
     } catch { $("cbLog").append(el("li", "bad", "The connection was interrupted. Try again.")); failed(); return; }
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { $("cbLog").append(el("li", "bad", d.error || `Refused (HTTP ${r.status})`)); failed(); return; }
-    job = d.id; poll();
+    job = d.id; follow();
   }
   function done() { $("cbSearch").disabled = false; $("cbStop").hidden = true; clearTimeout(timer); }
   // a re-run for an expired download that does not finish leaves no download waiting: a later search would otherwise
   // download a ZIP on its own (external review, 2026-11-12)
   // whether a CSV can be downloaded here now: the download button is on the page, shown and enabled
   const csvHere = () => { const d = $("cbDownload"); return !!d && !d.hidden && !d.disabled && d.offsetParent !== null; };
+  // a search that stopped on its own says so, and Search can be pressed again
+  const search = () => window.LGLoader.later(start(), (words) => { $("cbLog").append(el("li", "bad", words)); failed(); });
   function failed() { autoDownload = null; $("cbDownload").textContent = "Download PDF + CSV (ZIP)"; done(); }
+  // a search that was read but could not be shown ends as a failed one, and Search can be pressed again
+  const follow = () => window.LGLoader.later(poll(), (words) => { $("cbLog").append(el("li", "bad", `Could not show the search: ${words}`)); failed(); });
   async function poll() {
     const mine = job;                             // a poll for a search that was left behind stops here
     let r, d;
@@ -192,7 +205,7 @@
     if (!r.ok) { $("cbLog").append(el("li", "bad", d.error || "The search was lost.")); failed(); return; }
     $("cbBar").style.width = `${Math.max(2, Math.round((d.done / Math.max(1, d.total)) * 100))}%`;
     const log = $("cbLog"); log.replaceChildren(); for (const l of d.log.slice(-12)) log.append(el("li", null, l));
-    if (d.state === "running") { timer = setTimeout(poll, 700); return; }
+    if (d.state === "running") { timer = setTimeout(follow, 700); return; }
     done();
     if (d.state === "failed") { log.append(el("li", "bad", d.error)); failed(); return; }
     show(d);
@@ -206,7 +219,7 @@
     bar.replaceChildren();
     const sel = el("select", "cb-filter-sel lg-enhance"); sel.setAttribute("aria-label", "Show the devices of");
     sel.append(new Option(`All networks · ${fmt(s.devices)} device${s.devices === 1 ? "" : "s"} on ${fmt((s.networks_all || []).length)} network${(s.networks_all || []).length === 1 ? "" : "s"}`, ""));
-    for (const n of s.networks_all || []) sel.append(new Option(`${n.label || "Unknown"}${n.asn ? ` (AS${n.asn})` : ""} · ${fmt(n.devices)} device${n.devices === 1 ? "" : "s"}, ${fmt(n.records)} records`, n.label || "Unknown"));
+    for (const n of s.networks_all || []) sel.append(new Option(`${n.label || "Unknown"}${n.asn ? ` (AS${n.asn})` : ""} · ${fmt(n.devices)} device${n.devices === 1 ? "" : "s"}, ${window.LGShare.count(n.records, "record")}`, n.label || "Unknown"));
     const note = el("span", "cb-filter-note", "The whole search.");
     bar.append(el("b", null, "Showing"), sel, note);
     sel.addEventListener("change", async () => {
@@ -221,7 +234,7 @@
         if (!r.ok) { note.textContent = x.error || `Could not filter (HTTP ${r.status})`; return; }
         const xs = x.summary || {};
         figures(xs); bar.classList.add("on");
-        note.textContent = `${fmt(xs.devices)} of ${fmt(full.devices)} devices, ${fmt(xs.records)} of ${fmt(full.records)} records: the figures, the map and the lists are ${n} only; Across every category stays the whole search.`;
+        note.textContent = `${fmt(xs.devices)} of ${window.LGShare.count(full.devices, "device")}, ${fmt(xs.records)} of ${window.LGShare.count(full.records, "record")}: the figures, the map and the lists are ${n} only; Across every category stays the whole search.`;
       } catch { note.textContent = "The connection was interrupted. Pick the network again.";
       } finally { sel.disabled = false; note.classList.remove("lg-loading"); note.querySelector(".lg-logo-wrap")?.remove(); }
     });
@@ -258,18 +271,18 @@
           : !s.devices ? [0, "also in other reports", ""]
           : [s.enrich ? s.enrich.multi_hosts || 0 : "…", "also in other reports", s.enrich ? "see Across every category" : "being worked out below"]]
         : [[(s.across || {}).multi, "also in other reports", "see Across reports"]]),
-      [s.networks, "networks", ""], [known.length, "regions", `${fmt(s.cities)} cities`],
+      [s.networks, "networks", ""], [known.length, "regions", window.LGShare.count(s.cities, "city", "cities")],
       [s.peak_hour == null ? "–" : `${String(s.peak_hour).padStart(2, "0")}:00`, "peak hour (UTC)", ""]]) {
       const t = el("div", "cb-tile"); t.append(el("b", null, typeof v === "number" ? fmt(v) : v ?? "–"), el("span", null, l));
       if (sub) t.append(el("small", null, sub)); tiles.append(t);
     }
-    drawGeo(s);
+    window.LGLoader.later(drawGeo(s), (words) => { const tree = $("cbTree"); tree.querySelector(".cb-undrawn")?.remove(); tree.append(el("p", "cb-hint bad cb-undrawn", `Could not draw the map: ${words}`)); });
     drawGrid(s);
     const days = $("cbDays"); days.replaceChildren();
     const per = s.per_day || [], max = Math.max(1, ...per.map(([, n]) => n));
     if (per.length > 1) {
       const ch = el("div", "cb-chart"); ch.setAttribute("aria-label", "Records per day");
-      for (const [day, n] of per) { const c = el("div", "cb-col"); c.title = `${day}: ${fmt(n)} records`; const b = el("i"); b.style.height = `${Math.max(n ? 4 : 1, (n / max) * 100)}%`; c.append(b, el("small", null, day.slice(5))); ch.append(c); }
+      for (const [day, n] of per) { const c = el("div", "cb-col"); c.title = `${day}: ${window.LGShare.count(n, "record")}`; const b = el("i"); b.style.height = `${Math.max(n ? 4 : 1, (n / max) * 100)}%`; c.append(b, el("small", null, day.slice(5))); ch.append(c); }
       days.append(el("h3", null, "Records per day"), ch);
     }
     if (s.code_split) days.append(el("p", "cb-hint", `${s.code_split}.`));      // who carries one more value (across_tally.exactly)
@@ -280,7 +293,7 @@
       const ul = el("ul", "cb-x");
       for (const p of x.patterns) {
         const li = el("li"); const parts = el("div", "cb-x-parts");
-        for (const part of p.parts) { const b = el("div", "cb-part"); b.append(el("span", "cb-rep", `${part.report} ${fmt(p.devices)}`), chips(part.items)); parts.append(b); }
+        for (const part of p.parts) { const b = el("div", "cb-part"); b.append(el("span", "cb-rep", `${part.title || part.report} ${fmt(p.devices)}`), chips(part.items)); parts.append(b); }
         if (p.split) parts.append(el("p", "cb-hint", `${p.split}.`));
         const side = el("div", "cb-x-side"); side.append(el("b", null, fmt(p.devices)), el("span", null, p.devices === 1 ? "device" : "devices"));
         const a = el("a", "cb-x-code", p.code); a.href = `/combinations?code=${p.code}`; a.title = "Search exactly this cross-report pattern";
@@ -289,7 +302,10 @@
       days.append(ul);
       const left = x.multi - x.patterns.reduce((n, p) => n + p.devices, 0);
       if (x.patterns_total > x.patterns.length) days.append(el("p", "cb-hint", `The ${x.patterns.length} most frequent of ${fmt(x.patterns_total)} patterns; ${window.LGTally.devs(left)} in the others. The devices CSV gives each device's pattern code.`));
-    } else if (s.devices && entry?.kind === "r") days.append(el("p", "cb-hint", "Across reports: none of these devices was seen in another report of this name in this period."));
+    } else if (s.devices && entry?.kind === "r" && !x.elsewhere && !x.unread) days.append(el("p", "cb-hint", "Across reports: none of these devices was seen in another report of this name in this period."));
+    if (s.devices && x.elsewhere) days.append(el("p", "cb-hint", "For a searched day that was not in memory for both platforms, the network communications reports looked at are those of the days that were in memory at the search."));
+    if (s.not_searched) days.append(el("p", "cb-hint", s.not_searched));
+    for (const line of s.days_said || []) days.append(el("p", "cb-hint", line));
     if (!s.devices) days.append(el("p", "cb-hint", `No device carried exactly this ${entry?.kind === "p" ? "pattern" : "combination"} in this period. Try the stored history over a longer range.`));
   }
   function afterShow(s) {
@@ -384,7 +400,7 @@
       tip.replaceChildren(el("b", null, window.LGRegions.shortName(reg.name)));
       if (!r) tip.append(el("p", "muted", "No device with this combination here."));
       else {
-        tip.append(el("p", "big", `${fmt(d.devices)} device${d.devices === 1 ? "" : "s"} · ${fmt(d.records)} records · ${window.LGShare.pct(r.share || 0, 1)}`));
+        tip.append(el("p", "big", `${fmt(d.devices)} device${d.devices === 1 ? "" : "s"} · ${window.LGShare.count(d.records, "record")} · ${window.LGShare.pct(r.share || 0, 1)}`));
         // each list is the region's top few: "and N more" when the server says there are more (region_details totals)
         const list = (label, items, mono, all) => { if (!items?.length) return; tip.append(el("h5", null, label)); const ul = el("ul"); for (const [n, c] of items) { const li = el("li"); li.append(el(mono ? "code" : "span", null, n), el("b", null, fmt(c))); ul.append(li); }
           const more = (Number(all) || 0) - items.length; if (more > 0) ul.append(el("li", "muted", `and ${fmt(more)} more`)); tip.append(ul); };
@@ -407,7 +423,7 @@
       const p = sv("path", { d: dd, class: `rg${r ? "" : " none"}` });
       if (r) p.style.fill = `rgba(${Math.round(91 + 148 * t)}, ${Math.round(141 - 70 * t)}, ${Math.round(239 - 162 * t)}, ${0.28 + 0.65 * t})`;
       p.addEventListener("mousemove", (ev) => showTip(ev, reg, r)); p.addEventListener("mouseleave", () => { tip.hidden = true; });
-      p.setAttribute("aria-label", `${window.LGRegions.shortName(reg.name)}: ${r ? `${fmt(v)} devices` : "none"}`);
+      p.setAttribute("aria-label", `${window.LGRegions.shortName(reg.name)}: ${r ? window.LGShare.count(v, "device") : "none"}`);
       svg.append(p);
       const bb = p.getBBox(), lab = reg.label ? P(reg.label[0], reg.label[1]) : [bb.x + bb.width / 2, bb.y + bb.height / 2];
       labels.push({ x: lab[0], y: lab[1], lines: [window.LGRegions.shortName(reg.name)], size: Object.keys(shapes.regions).length > 12 ? 9 : 10.5,
@@ -439,7 +455,7 @@
     };
     if (s.top_networks?.length) {
       const c = card("Networks", "devices per network · click one for its own report");
-      bars(c, s.top_networks, (x) => x.devices, (x) => x.label, (x) => `AS${x.asn} · ${fmt(x.devices)} devices, ${fmt(x.records)} records · click for this network's report`);
+      bars(c, s.top_networks, (x) => x.devices, (x) => x.label, (x) => `AS${x.asn} · ${window.LGShare.count(x.devices, "device")}, ${window.LGShare.count(x.records, "record")} · click for this network's report`);
       // a network row chooses the report for that provider (the selector by the download button)
       [...c.querySelectorAll(".cb-bar-r")].forEach((row, i) => {
         const n = s.top_networks[i]; row.classList.add("pick"); row.tabIndex = 0; row.setAttribute("role", "button");
@@ -456,7 +472,7 @@
     if (s.hours?.some((n) => n)) {
       const c = card("Activity by hour (UTC)", s.peak_hour == null ? "" : `busiest at ${String(s.peak_hour).padStart(2, "0")}:00`);
       const ch = el("div", "cb-hours"), mx = Math.max(1, ...s.hours);
-      s.hours.forEach((n, h) => { const col = el("div", `cb-hcol${h === s.peak_hour ? " peak" : ""}`); col.title = `${String(h).padStart(2, "0")}:00 · ${fmt(n)} records`;
+      s.hours.forEach((n, h) => { const col = el("div", `cb-hcol${h === s.peak_hour ? " peak" : ""}`); col.title = `${String(h).padStart(2, "0")}:00 · ${window.LGShare.count(n, "record")}`;
         const b = el("i"); b.style.height = `${Math.max(n ? 4 : 1, (100 * n) / mx)}%`; col.append(b); if (h % 6 === 0) col.append(el("small", null, String(h).padStart(2, "0"))); ch.append(col); });
       c.append(ch);
     }
@@ -489,6 +505,7 @@
       const hold = FINDING ? el("p", "cb-again-banner lg-loading", "Checking the latest report…") : null;
       if (hold) c.append(hold);
       c.append(sc);
+      if (s.facts_day) c.append(el("p", "cb-hint", s.facts_day));
       againOf().then((x) => {
         hold?.remove();
         if (!x || x.state !== "ready" || x.again == null) return;
@@ -501,8 +518,8 @@
         const day = new Date(`${x.latest}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
         // the CSV is named only when it can be downloaded here (a closed finding's search has none: the maintainer, 2026-12-02)
         const b = el("p", `cb-again-banner ${x.again ? "hot" : "calm"}`, x.again
-          ? `Finding #${FINDING}: ${fmt(x.again)} of its ${fmt(x.devices)} devices were reported again in the latest report (${day}) for the same combination${n ? `; ${fmt(n)} of them are in this list, marked "again"` : ""}.${csvHere() ? " The CSV has them all." : ""}`
-          : `Finding #${FINDING}: none of its ${fmt(x.devices)} devices was reported again in the latest report (${day}).`);
+          ? `Finding #${FINDING}: ${fmt(x.again)} of its ${window.LGShare.count(x.devices, "device")} ${x.again === 1 ? "was" : "were"} reported again in the latest report (${day}) for the same combination${n ? `; ${fmt(n)} of them ${n === 1 ? "is" : "are"} in this list, marked "again"` : ""}.${csvHere() ? " The CSV has them all." : ""}`
+          : `Finding #${FINDING}: none of its ${window.LGShare.count(x.devices, "device")} was reported again in the latest report (${day}).`);
         c.insertBefore(b, sc);
       });
     }
@@ -522,7 +539,7 @@
       if (res.status === 404 && entry && !again) {
         // the search has expired (kept an hour): run it again with the same settings, once, then download
         a.textContent = "Running the search again…";
-        autoDownload = net; start(); return;
+        autoDownload = net; search(); return;
       }
       if (res.status === 409) {               // across-report data: management decides first (combo_review.py)
         const d = res.data || {};
@@ -557,9 +574,9 @@
       top.append(el("code", null, x.code), el("b", null, x.finding ? `${x.finding.number} ${x.finding.title}` : "No finding"),
         el("span", `cb-ac-st s-${x.finding?.status || "none"}`, x.finding?.status || ""));
       li.append(top, el("div", "cb-ac-sel", x.label),
-        el("div", "cb-ac-meta", `${x.day} · ${x.platform === "services" ? "services" : "network communications"} · ${fmt(x.records)} records on ${fmt(x.hosts)} host${x.hosts === 1 ? "" : "s"}`
+        el("div", "cb-ac-meta", `${x.day} · ${x.platform === "services" ? "services" : "network communications"} · ${window.LGShare.count(x.records, "record")} on ${fmt(x.hosts)} host${x.hosts === 1 ? "" : "s"}`
           + (x.names?.length ? ` · ${x.names.join(", ")}` : "") + (x.finding?.by ? ` · by ${x.finding.by}` : "")));
-      const pick = () => { $("cbAcQ").value = ""; ul.hidden = true; $("cbAcQ").setAttribute("aria-expanded", "false"); look(x.code); };
+      const pick = () => { $("cbAcQ").value = ""; ul.hidden = true; $("cbAcQ").setAttribute("aria-expanded", "false"); lookUp(x.code); };
       li.addEventListener("mousedown", (e) => { e.preventDefault(); pick(); });
       li.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(); });
       ul.append(li);
@@ -586,8 +603,8 @@
   // lgsearch: an LG-AB code is 16 characters (LG-AB- and 10 hex). Page scripts are served at once and the template only
   // after the restart, whose box allowed 13: widened here too (guarded: a missing box never stops the page)
   { const ci = $("cbCode"); if (ci && ci.maxLength > 0 && ci.maxLength < 16) ci.maxLength = 16; }
-  $("cbCodeForm").addEventListener("submit", (e) => { e.preventDefault(); look($("cbCode").value); });
-  $("cbSearch").addEventListener("click", () => { autoDownload = null; start(); });   // a search the analyst starts never downloads on its own
+  $("cbCodeForm").addEventListener("submit", (e) => { e.preventDefault(); lookUp($("cbCode").value); });
+  $("cbSearch").addEventListener("click", () => { autoDownload = null; search(); });   // a search the analyst starts never downloads on its own
   $("cbStop").addEventListener("click", async () => {
     const b = $("cbStop");
     if (!job || b.disabled) return;
@@ -600,7 +617,7 @@
   // opened from a finding (2026-11-14): its own day, so an old finding's records are what is searched
   const qDay = new URLSearchParams(location.search).get("day") || "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(qDay) && qDay <= $("cbTo").max) { $("cbFrom").value = qDay; $("cbTo").value = qDay; span(); }
-  if (q) look(q);
+  if (q) lookUp(q);
   if (WITHIN && $("cbStep2Box")) {                    // say it on the page: only the selection's devices are searched
     const n = el("p", "cb-within"); n.append(el("b", null, `Within the analyst's selection ${WITHIN}`),
       document.createTextNode(": only its devices, on its own days, are searched. The report and the advisory carry exactly these."));

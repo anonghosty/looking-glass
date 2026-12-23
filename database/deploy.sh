@@ -49,6 +49,19 @@ env_get() {
   printf '%s' "${v:-${2-}}"
 }
 
+MONGO_MARK=backups/.mongodb-installing    # there while the MongoDB packages are being installed on a computer that had none (in backups/: git and the code check pass over it)
+mongo_unfinished() {  # a run of this script stopped while it installed those packages: the MongoDB here is that one, still as unpacked (its package's own configuration, no data); anything else is someone's
+  local conf=/etc/mongod.conf data=/var/lib/mongodb
+  [[ -f $MONGO_MARK ]] && command -v mongod >/dev/null || return 1
+  if [[ -e $data ]]; then [[ -r $data && -x $data && -z $(ls -A "$data") ]] || return 1; fi
+  [[ -e $conf ]] || return 0
+  grep -qxE " *$conf $(md5sum "$conf" | cut -d' ' -f1)( .*)?" <<<"$(dpkg-query -W -f='${Conffiles}\n' mongodb-org-server 2>/dev/null)"
+}
+NO_AVX="This computer's processor has no AVX, which MongoDB needs: it would stop as soon as it starts. Have the host enable AVX (a virtual machine: CPU model host-passthrough or x86-64-v3) or choose a plan with it, or use a MongoDB on another server of your network."
+mongo_no_avx() {  # an x86_64 processor whose flags do not name avx; one whose flags cannot be read is not judged
+  [[ $(uname -m) == x86_64 ]] && grep -q '^flags' /proc/cpuinfo 2>/dev/null && ! grep -qw avx /proc/cpuinfo
+}
+
 SCHEDULE=""; UNSCHEDULE=0; REMOVE_CONTAINER=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -60,6 +73,8 @@ while [[ $# -gt 0 ]]; do
       sudo mandb -q >/dev/null 2>&1 || true
       info "Removed the global 'shadowserver' command, man page and completion (project files untouched)"
       exit 0 ;;
+    --mongodb-unfinished) if mongo_unfinished; then exit 0; else exit 1; fi ;;      # asked by install.sh
+    --mongodb-no-avx) if mongo_no_avx; then echo "$NO_AVX"; exit 0; else exit 1; fi ;;      # asked by install.sh
     -h|--help) sed -n '4,/^set -e/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see ./deploy.sh --help)" ;;
   esac
@@ -90,8 +105,10 @@ _local=$(env_get MONGO_LOCAL true)
 # was a MongoDB installed before this script ever ran? (then it may belong to someone else: see step 4)
 MONGO_PREEXISTING=0
 if command -v mongod >/dev/null && ! grep -q 'Managed by .*deploy.sh' /etc/mongod.conf 2>/dev/null; then MONGO_PREEXISTING=1; fi
-# set below only when THIS run installs MongoDB on a computer that had no mongod at all: then it came with Looking Glass
+# 1 only when this run (or the one it finishes) installs MongoDB on a computer that had no mongod at all: then it came with Looking Glass
 MONGO_INSTALLED_NOW=0
+if mongo_unfinished; then MONGO_PREEXISTING=0; MONGO_INSTALLED_NOW=1
+else rm -f "$MONGO_MARK"; fi                # an old mark must never make a later MongoDB of someone else ours
 MONGO_DB=$(env_get MONGO_DB shadowserver)
 AUTH_DB=$(env_get MONGO_AUTH_SOURCE admin)
 PORT=$(env_get MONGO_PORT 27017)
@@ -99,6 +116,8 @@ SERIES=$(env_get MONGO_SERIES 8.0)
 CACHE_GB=$(env_get MONGO_CACHE_GB 1.5)
 MEM=$(env_get MONGO_MEMORY_LIMIT 3g); MEM=${MEM^^}          # systemd wants 3G
 LOCAL=$(env_get MONGO_LOCAL true); LOCAL=${LOCAL,,}
+# before anything is installed; a mongod that runs is left alone
+if [[ $LOCAL != false ]] && mongo_no_avx && ! systemctl is-active --quiet mongod 2>/dev/null; then die "$NO_AVX"; fi
 BIND=$(env_get MONGO_BIND 127.0.0.1)
 # MongoDB listens on this computer and internal addresses only, never a public one (2026-11-14): the database must not
 # be reachable from the internet
@@ -169,7 +188,7 @@ install_mongo_key() {   # SERIES KEYRING: download, check the fingerprint, and o
 
 if [[ $LOCAL == false ]]; then
   info "MongoDB is on an internal server ($(env_get MONGO_HOST):$PORT): nothing to install for it here"
-elif ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! command -v mongorestore >/dev/null; then
+elif [[ $MONGO_INSTALLED_NOW == 1 ]] || ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! command -v mongorestore >/dev/null; then
   # no mongod at all before this run (only missing tools next to one already there do not count)
   [[ $MONGO_PREEXISTING == 0 ]] && ! command -v mongod >/dev/null && MONGO_INSTALLED_NOW=1
   CODENAME=$(. /etc/os-release && echo "${VERSION_CODENAME:-noble}")
@@ -196,7 +215,11 @@ elif ! command -v mongod >/dev/null || ! command -v mongosh >/dev/null || ! comm
     | sudo tee "/etc/apt/sources.list.d/mongodb-org-$SERIES.list" >/dev/null
   if declare -F wait_for_apt >/dev/null; then wait_for_apt || die "Stopped while waiting for the package manager."; fi
   sudo apt-get "${APT_LOCK[@]}" update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" install -y -qq mongodb-org
+  if [[ $MONGO_INSTALLED_NOW == 1 ]]; then mkdir -p backups; : > "$MONGO_MARK"; fi
+  if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" install -y -qq mongodb-org; then
+    command -v mongod >/dev/null || rm -f "$MONGO_MARK"
+    die "The MongoDB packages could not be installed (see above). Run it again when that is solved."
+  fi
 fi
 [[ $LOCAL == false ]] || info "$(mongod --version | head -n1), mongosh $(mongosh --version)"
 
@@ -309,6 +332,7 @@ changed=0
 if [[ "$(sudo cat /etc/mongod.conf 2>/dev/null)" != "$conf" ]]; then
   printf '%s\n' "$conf" | sudo tee /etc/mongod.conf >/dev/null; changed=1
 fi
+rm -f "$MONGO_MARK"     # its configuration says whose it is from here on
 sudo install -d /etc/systemd/system/mongod.service.d
 if [[ "$(cat /etc/systemd/system/mongod.service.d/shadowserver.conf 2>/dev/null)" != "$dropin" ]]; then
   printf '%s\n' "$dropin" | sudo tee /etc/systemd/system/mongod.service.d/shadowserver.conf >/dev/null; changed=1

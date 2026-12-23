@@ -371,7 +371,7 @@ install_caddy() {
 
 package_default() {  # the sample Caddyfile the caddy package ships, unchanged (dpkg's own checksum of it)
   local want; want="$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$CONF" '$1 == f {print $2}')"
-  [[ -n "$want" ]] && [ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]
+  [[ -n "$want" ]] && [[ "$(md5sum < "$CONF" | cut -d' ' -f1)" = "$want" ]]
 }
 
 write_conf() {
@@ -612,7 +612,7 @@ adopt() {
 Caddy in front of this installation ($project, service $svc, ACCESS_MODE=$mode):
   now:    Looking Glass itself answers the network on $bind
   after:  Caddy answers on port $pport, for $site; Looking Glass listens on 127.0.0.1:$bport only
-          ($( [ "$internal" = 1 ] && echo "its own certificate$( [ -f "$project/data/tls/cert.pem" ] || echo ", made now (deploy/make_tls_cert.sh)")" || echo "the certificate for $domain"))
+          ($( [[ "$internal" = 1 ]] && echo "its own certificate$( [[ -f "$project/data/tls/cert.pem" ]] || echo ", made now (deploy/make_tls_cert.sh)")" || echo "the certificate for $domain"))
   .env:   TRUST_PROXY=1 and LG_PORT=$bport; nothing else changes (accounts, settings and data stay)
   kept:   a copy of the service file and .env in backups/; if a step fails, everything is put back
   needs:  Caddy from its signed repository (the internet), and port $pport open in the firewall as today
@@ -645,7 +645,7 @@ EOF
     echo "== making this installation's certificate"
     made_cert=1
     # exit 3: the certificate is made but Caddy could not be handed it yet: this setup hands it over right after
-    (cd "$project" && as_owner deploy/make_tls_cert.sh) || [ $? = 3 ] || rollback "the certificate could not be made"
+    (cd "$project" && as_owner deploy/make_tls_cert.sh) || [[ $? = 3 ]] || rollback "the certificate could not be made"
     name="$(cert_name || true)"
     ( valid ) || rollback "the certificate just made has no usable name"
   fi

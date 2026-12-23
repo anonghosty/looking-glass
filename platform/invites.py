@@ -154,7 +154,7 @@ def install(app, ctx):
         if change and not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if change and not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         return None
 
     def shaped(e):

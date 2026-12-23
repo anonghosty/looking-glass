@@ -8,8 +8,8 @@ folder: no package, lock or service is touched.
 1. fuser ran (with sudo) and found no lock held: NO holder, even while an idle PackageKit runs (a test machine, 2026-12-11:
    the installer waited 8+ minutes on an idle packagekitd);
 2. fuser finds the holder: that process is named;
-3. no fuser: the holders by name are used (packagekitd named);
-4. fuser present but no sudo to run it: the holders by name are used.
+3. no fuser: the holders by name are used (a running apt-get is named, an idle PackageKit is not);
+4. fuser present but no sudo to run it: the same.
 Usage: tests/check_apt_wait_holder.py"""
 import os
 import shutil
@@ -38,11 +38,11 @@ def shim(d, name, body):
     os.chmod(p, 0o755)
 
 
-def holder(fuser=None, sudo_ok=True):
-    """apt_lock_holder with stand-ins: pgrep always finds an (idle) packagekitd, pid 4242; fuser prints FUSER"""
+def holder(fuser=None, sudo_ok=True, runs="/usr/libexec/packagekitd", name="packagekitd"):
+    """apt_lock_holder with stand-ins: one program runs (its command line RUNS, pid 4242), pgrep finds it by the pattern it is given; fuser prints FUSER"""
     with tempfile.TemporaryDirectory() as d:
-        shim(d, "pgrep", "echo 4242")
-        shim(d, "ps", 'case "$*" in *4242*) echo packagekitd ;; *5151*) echo unattended-upgr ;; esac')
+        shim(d, "pgrep", f'for p; do :; done; echo "{runs}" | grep -qE -- "$p" && echo 4242')
+        shim(d, "ps", f'case "$*" in *4242*) echo {name} ;; *5151*) echo unattended-upgr ;; esac')
         shim(d, "sudo", ('[ "$1" = -n ] && shift; exec "$@"' if sudo_ok else "exit 1"))
         if fuser is not None:
             shim(d, "fuser", f'echo "{fuser}"')
@@ -61,9 +61,10 @@ out = holder(fuser="")
 ok("fuser ran and no lock is held: no holder, although an idle packagekitd runs", out == "rc=1", out)
 out = holder(fuser=" 5151")
 ok("fuser finds the lock's holder: it is named", out.splitlines()[0:1] == ["5151 unattended-upgr"] and out.endswith("rc=0"), out)
-out = holder(fuser=None)
-ok("no fuser: the holders by name are used (packagekitd)", out.splitlines()[0:1] == ["4242 packagekitd"], out)
-out = holder(fuser="", sudo_ok=False)
-ok("fuser present but no sudo to run it: the holders by name are used", out.splitlines()[0:1] == ["4242 packagekitd"], out)
+for label, how in (("no fuser", {"fuser": None}), ("fuser present but no sudo to run it", {"fuser": "", "sudo_ok": False})):
+    out = holder(**how)
+    ok(f"{label}: an idle packagekitd is no holder", out == "rc=1", out)
+    out = holder(**how, runs="apt-get install -y example", name="apt-get")
+    ok(f"{label}: a running apt-get is named", out.splitlines()[0:1] == ["4242 apt-get"] and out.endswith("rc=0"), out)
 print(f"{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

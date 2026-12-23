@@ -34,12 +34,7 @@ plain=0; with_db=0; do_prune=0
 while :; do
   case "${1:-}" in --unencrypted) plain=1; shift ;; --with-db) with_db=1; shift ;; --prune) do_prune=1; shift ;; *) break ;; esac
 done
-# a setting of .env (the last line; quotes and spaces taken off at its ends, not inside: a folder's name may hold one), never a secret
-bk_env() { grep -E "^$1=" "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//" || true; }
-dest="${1:-$(bk_env BACKUP_DIR)}"
-# "~" is matched as typed (a literal tilde from the command line or .env), then replaced by $HOME: no expansion wanted
-# shellcheck disable=SC2088
-case "$dest" in "~") dest="$HOME" ;; "~/"*) dest="$HOME/${dest#"~/"}" ;; "") dest="$HOME/backups" ;; esac
+dest="$(bc_dir "$project" "${1:-}")"
 case "$dest" in /*) ;; *) [[ -n "${1:-}" ]] || { echo "NOT BACKED UP: BACKUP_DIR in .env must be a full path, not $dest" >&2; exit 2; } ;; esac
 # the folder's place, links resolved (deploy/service_unit.py backup_dir_refusal: the same rule for the unit file)
 bk_dest_refusal() {  # FOLDER -> why it is refused, or nothing
@@ -47,7 +42,7 @@ bk_dest_refusal() {  # FOLDER -> why it is refused, or nothing
   d="$(realpath -m -- "$1")"; p="$(realpath -m -- "$project")"
   h="${HOME:-}"; [[ -n "$h" ]] || h="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)"
   h="$(realpath -m -- "${h:-/nonexistent-home}")"
-  if [ "$d" = / ]; then echo "the root folder"
+  if [[ "$d" = / ]]; then echo "the root folder"
   elif [[ "$d" = "$h" ]]; then echo "the home folder itself"
   else case "$d/" in
     "$p"/backups/*) ;;                                         # also when the platform is in a dot-folder
@@ -111,7 +106,7 @@ os.replace(tmp, os.path.join(d, name))
 # each one named
 prune() {  # platform|db
   [[ "$do_prune" = 1 ]] || return 0
-  python3 -I -X "$LG_PYX" "$project/backup_files.py" prune "$dest" "$name" "$1" "$(bk_env BACKUP_KEEP)" "$(bk_env BACKUP_KEEP_DAYS)" \
+  python3 -I -X "$LG_PYX" "$project/backup_files.py" prune "$dest" "$name" "$1" "$(bk_env "$project" BACKUP_KEEP)" "$(bk_env "$project" BACKUP_KEEP_DAYS)" \
     || echo "note: older backups not pruned (see above)" >&2
 }
 # --with-db: the report database, mongodump streamed into the encryption; its own status (db_backup_status.json) and
@@ -197,11 +192,11 @@ trap 'if [ -n "$part" ]; then rm -f -- "$part"; fi; case "$bk_tmp" in */lg-backu
 trap 'if [ -n "$part" ]; then write_status FAIL "" "backup stopped: timeout (a signal: the time limit or a stop)"; fi; exit 130' INT TERM HUP
 export TMPDIR="$bk_tmp"
 # the archive, to FILE (or - for stdout). GNU tar's exit code 1 means "a file changed while it was read" (the running
-# service appends to its audit log and sessions): the archive is complete, that file as it was at that moment. Said, and
+# service writes its data): what may be missing is said, a folder and a file each in its own words, and
 # the backup goes on to its checksum and signature; any other failure stops it (audit 2026-11-27: exit 1 deleted the
 # encrypted archive, and left the unencrypted one without its checksum and signature)
 make_tar() {
-  local rc=0 out="$1" errf changed
+  local rc=0 out="$1" errf f folders="" files="" gone
   # tar's messages are kept (only its messages, never file contents) to name the files it reported, then shown as they were
   errf="$(mktemp)"
   tar -C "$(dirname "$project")" --exclude="$name/.venv" --exclude="$name/.venvs" --exclude='__pycache__' \
@@ -210,11 +205,18 @@ make_tar() {
   cat "$errf" >&2
   if [[ "$rc" = 1 ]]; then
     # GNU tar: "tar: FILE: file changed as we read it", "...: File shrank by N bytes; padding with zeros",
-    # "...: File removed before we read it" (review 2026-11-28: name them, never only "a file")
-    changed="$(sed -n -e 's/^tar: \(.*\): file changed as we read it$/\1/p' -e 's/^tar: \(.*\): File shrank by .*$/\1/p' \
-                      -e 's/^tar: \(.*\): File removed before we read it$/\1/p' "$errf" | sort -u | paste -sd, - | sed 's/,/, /g')"
+    # "...: File removed before we read it" (review 2026-11-28: name them, never only "a file"). Of a folder, "changed"
+    # means a file came or went in it: tar took its list of names first
+    while IFS= read -r f; do
+      if [[ -d "$(dirname "$project")/$f" ]]; then folders+="${folders:+, }$f"; else files+="${files:+, }$f"; fi
+    done < <(sed -n -e 's/^tar: \(.*\): file changed as we read it$/\1/p' -e 's/^tar: \(.*\): File shrank by .*$/\1/p' "$errf" | sort -u)
+    gone="$(sed -n 's/^tar: \(.*\): File removed before we read it$/\1/p' "$errf" | sort -u | paste -sd, - | sed 's/,/, /g')"
     rm -f "$errf"
-    echo "note: a file changed while it was being read (the service was writing it): the backup may be incomplete for these files: ${changed:-(tar did not name them; see its messages above)}. The backup is kept." >&2
+    [[ -z "$folders" ]] || echo "note: files came or went in $folders while the backup read it, as they do while Looking Glass runs. One made or removed in that time may not be in this backup. Nothing to do: the next backup takes what is there then." >&2
+    [[ -z "$files" ]] || echo "note: these files changed while the backup read them: $files. They are in this backup, but the newest part of each may be missing or damaged. If one of them matters now, run manage/backup.sh again." >&2
+    [[ -z "$gone" ]] || echo "note: removed before the backup came to it, so not in this backup: $gone." >&2
+    [[ -n "$folders$files$gone" ]] || echo "note: something changed while the backup read it (tar did not name it; see its messages above): it may be missing or not whole in this backup." >&2
+    echo "The backup is kept." >&2
     return 0
   fi
   rm -f "$errf"

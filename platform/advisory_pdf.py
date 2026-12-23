@@ -36,12 +36,14 @@ def draw_impact(f, impact, what):
     if not impact:
         return
     doc = f.doc
-    f.heading("Impact")
-    f.para(f"What the exposures and events in {what} can lead to, by the reports that found them.", 8.8, DIM)
+    blocks = []
     for fl in impact:
         body = simpleSplit(doc.s(fl["text"]), doc.F["r"], 9, W - 2 * M - 70)
         reps = simpleSplit(doc.s("Reports: " + ", ".join(fl["reports"])), doc.F["r"], 8, W - 2 * M - 70)
-        f.need(18 + 12.5 * len(body) + 11 * len(reps))
+        blocks.append((fl, body, reps, 18 + 12.5 * len(body) + 11 * len(reps)))
+    f.heading("Impact", keep=blocks[0][3], intro=[f"What the exposures and events in {what} can lead to, by the reports that found them."])
+    for fl, body, reps, tall in blocks:
+        f.need(tall)
         col = LEVEL.get(fl["level"], SLATE)
         doc.pill(M, f.y - 10, LEVEL_WORD.get(fl["level"], fl["level"]).upper(), col, 7.4)
         doc.text(M + 70, f.y - 10, fl["label"], 10, TXT, True)
@@ -64,15 +66,17 @@ class Flow:
         if self.y - h < BOTTOM:
             self.y = self.doc.new_page(f"{self.title} (continued)")
 
-    def heading(self, text, keep=0):
-        """keep: the height of what must follow on the same page (a table's head and first row): a heading never
-        stands alone at the foot of a page (2026-11-18)."""
-        self.need(52 + keep)
+    def heading(self, text, keep=0, intro=()):
+        """intro: the small lines under it. keep: the height of what must follow them on the same page (a table's head
+        and first row, a section's first block): a heading never stands alone at the foot of a page (2026-11-18)."""
+        self.need(52 + keep + sum(self.height(s, 8.8) for s in intro))
         d = self.doc
         self.y -= 8
         d.c.setFillColor(VIOLET); d.c.rect(M, self.y - 13, 3, 15, stroke=0, fill=1)
         d.text(M + 10, self.y - 10, text, 12.5, TXT, True)
         self.y -= 24
+        for s in intro:
+            self.para(s, 8.8, DIM)
 
     def para(self, text, size=9.6, color=TXT, bold=False, x=M, width=None):
         d = self.doc
@@ -136,8 +140,8 @@ class Flow:
             if not raw.strip():
                 self.y -= lead * .5
                 continue
-            mb = re.match(r"^\s*[-*•]\s+(.*)$", raw)
-            mn = re.match(r"^\s*(\d{1,3})[.)]\s+(.*)$", raw)
+            mb = re.match(r"^\s*[-*•]\s(.*)", raw)
+            mn = re.match(r"^\s*(\d{1,3})[.)]\s(.*)", raw)
             mark, body = ("•", mb.group(1)) if mb else (f"{mn.group(1)}.", mn.group(2)) if mn else ("", raw.strip())
             x0 = M + (16 if mark else 0)
             width = W - M - x0
@@ -511,6 +515,8 @@ def front(doc, a):
             # the heading keeps the table's head and first row with it on one page
             f.heading(f"Affected IP addresses ({len(devs):,})", keep=14 + f.row_height(cols, trows[0]))
             f.table(cols, trows)
+        if a.get("days_line"):                   # of the CSV file too: it has the same cells and no column for the days
+            f.para(a["days_line"], 8.8, DIM)
 
     f.heading("Description")
     if a.get("description"):
@@ -527,15 +533,15 @@ def front(doc, a):
     # generated with (kept with the advisory: a sent one keeps what the recipient got; attack_map.py)
     att = a.get("attack") or {}                   # reviewed mappings only (advisory_attack.for_recipients)
     if att.get("techniques"):
-        f.heading("MITRE ATT&CK techniques")
-        f.para(f"MITRE ATT&CK v{att.get('version') or '?'}. Observed: the report saw it; Possible: an exposure an attacker "
-               "could use. \"What it is\" and \"How to defend\" are MITRE's words; \"Why it is in this advisory\" is ours. "
-               "© The MITRE Corporation, reproduced and distributed with its permission.", 8.8, DIM)
+        intro = [f"MITRE ATT&CK v{att.get('version') or '?'}. Observed: the report saw it; Possible: an exposure an attacker "
+                 "could use. \"What it is\" and \"How to defend\" are MITRE's words; \"Why it is in this advisory\" is ours. "
+                 "© The MITRE Corporation, reproduced and distributed with its permission."]
         if any(t.get("cve") for t in att["techniques"]):
-            f.para("CVE techniques: MITRE Center for Threat-Informed Defense, Mappings Explorer (KEV to ATT&CK). © MITRE, "
-                   "Apache License 2.0.", 8.8, DIM)
+            intro.append("CVE techniques: MITRE Center for Threat-Informed Defense, Mappings Explorer (KEV to ATT&CK). © MITRE, "
+                         "Apache License 2.0.")
         groups = group_techniques(att["techniques"])
         assert_no_duplicates(groups)                  # each technique once; within a technique, each mitigation once
+        blocks = []
         for t in groups:
             cert =(t.get("certainty_label") or "").split(" (")[0] or str(t.get("certainty") or "").capitalize()
             # the technique's lines as (text, size, colour, bold, x), measured first so the whole block is kept on one
@@ -562,8 +568,12 @@ def front(doc, a):
                 rows.append(("How to defend: " + ", ".join(m["id"] for m in t["defend"]) + " (MITRE mitigations, below).",
                              8.8, DIM, False, M + 10))
             rows.append((f"MITRE ATT&CK: {t.get('url') or ''}", 8.4, ACCENT, False, M + 10))
+            blocks.append((head, cert, rows, min(f.height(head + " · " + cert + " xx", 9.6, True)
+                                                 + sum(f.height(s, z, b, x) for s, z, _, b, x in rows), KEEP_MAX)))
+        f.heading("MITRE ATT&CK techniques", keep=4 + blocks[0][3], intro=intro)
+        for head, cert, rows, tall in blocks:
             f.y -= 4
-            f.need(min(f.height(head + " · " + cert + " xx", 9.6, True) + sum(f.height(s, z, b, x) for s, z, _, b, x in rows), KEEP_MAX))
+            f.need(tall)
             f.para_cert(head, 9.6, cert)
             for s, z, c, b, x in rows:
                 f.para(s, z, c, b, x=x)
@@ -572,13 +582,10 @@ def front(doc, a):
         # that technique. A mitigation defending two techniques is under both; within one technique each is once.
         with_defence = [t for t in groups if t.get("defend")]
         if with_defence:
-            f.heading("How to defend: MITRE ATT&CK mitigations")
-            f.para("For each technique above, MITRE's mitigations and its advice for that technique. © The MITRE "
-                   "Corporation, reproduced and distributed with its permission.", 8.8, DIM)
             # prod experimental (Ponytail review, 2026-11-30): MITRE's advice printed in full once; a later technique
             # with the same mitigation and the same advice points to it (reports_pdf.Once's wording) (was: M1031's text
             # printed four times, under T1071, T1071.001, T1071.004 and T1095)
-            first = {}
+            first, blocks = {}, []
             for t in with_defence:
                 head = f"{t['id']} {t['name']}"
                 lines = []
@@ -592,8 +599,13 @@ def front(doc, a):
                     if m.get("text"):
                         first[key] = t["id"]
                         lines.append((m["text"], 8.8, DIM, False, M + 20))
+                blocks.append((head, lines, min(f.height(head, 9.6, True) + sum(f.height(s, z, b, x) for s, z, _, b, x in lines), KEEP_MAX)))
+            f.heading("How to defend: MITRE ATT&CK mitigations", keep=3 + blocks[0][2], intro=[
+                "For each technique above, MITRE's mitigations and its advice for that technique. © The MITRE "
+                "Corporation, reproduced and distributed with its permission."])
+            for head, lines, tall in blocks:
                 f.y -= 3
-                f.need(min(f.height(head, 9.6, True) + sum(f.height(s, z, b, x) for s, z, _, b, x in lines), KEEP_MAX))
+                f.need(tall)
                 f.para(head, 9.6, TXT, True)
                 for s, z, c, b, x in lines:
                     f.para(s, z, c, b, x=x)

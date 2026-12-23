@@ -219,7 +219,7 @@ _STATUS_BEFORE = re.compile(
     r"(?<![\w-])(?:(?:nt)?status|error|err|errno|errorcode|exception|hresult|hr|result|returned|return|ret|rc|exit"
     r"|failed|failure|fault|bugcheck|stop|win32|lasterror)(?:[ \t]+(?:code|with|value|status))?[ \t]*[:=#]?[ \t]*\(?$",
     re.I)
-_STATUS_AFTER = re.compile(r"[ \t]*[(\[]?[ \t]*(?:STATUS_|E_[A-Z]|ERROR_|NTE_|RPC_[SE]_|SEC_E_|CO_E_|DISP_E_)")
+_STATUS_AFTER = re.compile(r"[ \t]*(?:[(\[][ \t]*)?(?:STATUS_|E_[A-Z]|ERROR_|NTE_|RPC_[SE]_|SEC_E_|CO_E_|DISP_E_)")
 
 
 def _status_code(text, start, end):

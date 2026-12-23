@@ -34,7 +34,7 @@ import privacy
 import reqjson
 from report_map import sibling
 from services import banner_mask
-from services_intel import ISSUE, SINK
+from services_intel import ISSUE, MARK, ORGS, SINK
 from small_codes import viewer_sees_hosts
 from svc_patterns import MIN_HOSTS
 
@@ -443,7 +443,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can choose pattern fields."), 403
         if ctx.get("fresh") and not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}               # a list or a number as the body: a 400 below, not an error 500
         base = _base_or_404(str(b.get("name") or "").strip()[:80])
@@ -492,7 +492,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can add product rules."), 403
         if ctx.get("fresh") and not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.parsed()
         b = b if isinstance(b, dict) else {}
         user = (ctx["user"]() or {}).get("user", "") if ctx.get("user") else ""
@@ -508,7 +508,7 @@ def install(app, ctx):
     # ---------------- for Intel gathered (intel.py, section=services) and the combination codes (combos.py)
     def title_of(name):
         """A services report's readable title (its IPv6 twin's too); the name itself when it is not a services report."""
-        if name in (SINK, ISSUE):
+        if name in (SINK, ISSUE, MARK, ORGS):
             return name
         g = services_reports().get(name) or services_reports().get(sibling(name or ""))
         if not g:                                          # a report of another section (e.g. compromised devices)

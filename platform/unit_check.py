@@ -6,7 +6,8 @@ step in Security → Service files.
 
 The service cannot compare them itself (it does not see the pipeline's folder, which a unit file names), so
 deploy/service_unit.py check --all, run by every update (deploy/update_libraries.sh) and by an administrator, writes what
-it found to data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command}. While any unit is out of
+it found to data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command}; in an update from the page,
+which may write only data/update/, to the same name there: the newer of the two is read. While any unit is out of
 date: one alert in the bell (Settings permission) naming them and the one command, deploy/service_unit.py install --all,
 which shows each change, asks once for sudo, keeps the old files, reloads systemd and restarts what changed. That run
 writes the file again, so the alert goes once the units are current. Nothing here runs a command or changes a unit.
@@ -17,6 +18,8 @@ import json
 import os
 import time
 
+from backup_fresh import FUTURE_SLACK_S
+
 STATE = "units_state.json"               # data/: written by deploy/service_unit.py check --all / install --all
 COMMAND = "deploy/service_unit.py install --all"
 # the one sentence the go-live, the alarm, the test plan, this bell and Security → Service files all say (the lead,
@@ -24,7 +27,7 @@ COMMAND = "deploy/service_unit.py install --all"
 NOT_ACTIVE = ("This release's sandbox, start-up link check and new units are not active on this server until you run "
               f"{COMMAND} (it asks for your sudo password once)")
 # only timer files differ: nothing protects less, so the sentence above would be wrong
-TIMERS = f"Only the timers' schedule changed; it applies on this server once you run {COMMAND} (it asks for your sudo password once)"
+TIMERS = f"Only the timers' schedule changed; the timers keep the one they have until you run {COMMAND} (it asks for your sudo password once)"
 CHANGES = ("the start check that runs before every start (deploy/verify_install.py --links-only)",
            "the home folder hidden from the services except the installation (~/.ssh and the rest)",
            "the database pipeline's .env, env_backups/ and secrets/ out of the services' reach")
@@ -32,10 +35,16 @@ _UNIT_RE_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 
 
 def state(base):
-    """The last check's facts: {at, out_of_date: [unit names], timers_only, units: n, present}. timers_only: every unit
+    """The last check's facts, from the newer of its two places (_read)."""
+    return max((_read(os.path.join(base, "data", *sub, STATE)) for sub in ((), ("update",))),
+               key=lambda st: (st["present"], st["at"]))
+
+
+def _read(path):
+    """One state file: {at, out_of_date: [unit names], timers_only, units: n, present}. timers_only: every unit
     out of date is a .timer that is installed here (a missing one is more than a changed schedule). A file that is a
-    link, too large or not of the expected shape counts as no check."""
-    path = os.path.join(base, "data", STATE)
+    link, too large, not of the expected shape or dated later than now (FUTURE_SLACK_S of grace) counts as no check: a
+    future date would outlast every later check, and keep the bell silent."""
     empty = {"at": 0, "out_of_date": [], "timers_only": False, "units": 0, "present": False}
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -53,6 +62,10 @@ def state(base):
         at = float(d.get("at") or 0)
     except (TypeError, ValueError):
         at = 0.0
+    except OverflowError:                    # a number too large for a date
+        return empty
+    if not at <= time.time() + FUTURE_SLACK_S:     # "not <=": NaN is no date either
+        return empty
     units = d.get("units") if isinstance(d.get("units"), list) else []
     timers_only = bool(old) and not d.get("missing") and all(u.endswith(".timer") for u in old)
     return {"at": at, "out_of_date": old[:20], "timers_only": timers_only, "units": len(units), "present": True}

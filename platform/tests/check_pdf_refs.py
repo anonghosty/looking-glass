@@ -18,6 +18,7 @@ import atexit
 import json
 import os
 import shutil
+import stat
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -144,6 +145,14 @@ ok("a name whose days have left memory keeps its level (remembered: names and le
    g_r[0]["level"] == "critical" and known.get("m0yv") == "critical" and all(isinstance(v, str) for v in known.values()), str(known)[:120])
 R.remember({"m0yv": "low"})
 ok("…the most severe ever seen is kept (a later 'low' does not lower it)", json.load(open(R.KNOWN["path"])).get("m0yv") == "critical")
+mode_file = os.path.join(_tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-")), "name_levels.json")
+usual = os.umask(0o022)
+try:
+    R._write_json(mode_file, {"m0yv": "critical"})
+finally:
+    os.umask(usual)
+ok("the names file is its owner's alone (600) under the usual umask", stat.S_IMODE(os.stat(mode_file).st_mode) == 0o600,
+   oct(os.stat(mode_file).st_mode))
 tmp = _tmp(tempfile.mkdtemp(prefix="lg-pdf-refs-")); os.makedirs(os.path.join(tmp, "data")); os.makedirs(os.path.join(tmp, "reference"))
 json.dump({"reports": {"event4_sinkhole": {"title": "Sinkhole Events", "url": "https://www.shadowserver.org/x/sinkhole-events-report/",
                                            "severity": "critical"}}}, open(os.path.join(tmp, "reference", "report_map_snapshot.json"), "w"))

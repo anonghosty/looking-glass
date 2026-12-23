@@ -38,23 +38,23 @@
       if (s === base) return;
       base = s;
       if (opts.refresh && !(opts.busy && opts.busy())) opts.refresh(); else notice();
-    } catch { /* the connection dropped: the next turn asks again */ }
+    } catch { /* quiet: until the next turn asks again, the person is not told that someone else changed a finding */ }
     finally {
       asking = false;
       // the person's own change came while a check was on its way: that check may have read the fingerprint from
       // before it, so take the fingerprint again (2026-11-27 audit: their own change could come back as a notice)
-      if (again) { again = false; base = null; check(); }
+      if (again) { again = false; base = null; window.LGLoader.later(check()); }
     }
   }
 
   window.LGFindingsLive = {
     watch(o) {
       opts = o || {};
-      base = null; check();                                // the fingerprint of what the page opened with
+      base = null; window.LGLoader.later(check());   // the fingerprint of what the page opened with
       clearInterval(timer); timer = setInterval(check, EVERY);
-      document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) window.LGLoader.later(check()); });
     },
     // after this person's own change: take the new fingerprint as known, so their own action does not ask them to reload
-    mine() { base = null; if (asking) again = true; else check(); },
+    mine() { base = null; if (asking) again = true; else window.LGLoader.later(check()); },
   };
 })();

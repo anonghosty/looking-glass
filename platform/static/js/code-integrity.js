@@ -180,7 +180,7 @@
         const before = V;
         if (res.e) { V = res.e.view; keepFocus(draw, all); say(window.LGLoader.errorText(res.e, true), true); return; }
         V = res.d; keepFocus(draw, all);
-        say(`Recorded in the audit log: ${res.d.count} files not ours. Run the commands shown under each file on the server, or all at once:\n${res.d.command}` + newer(before, res.d));
+        say(`Recorded in the audit log: ${window.LGShare.count(res.d.count, "file")} not ours. Run the commands shown under each file on the server, or all at once:\n${res.d.command}` + newer(before, res.d));
       });
       body.append(all);
     }

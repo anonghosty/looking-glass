@@ -110,7 +110,7 @@
       : data.unchecked.length ? `${data.unchecked.length} new name${data.unchecked.length === 1 ? "" : "s"} from the reports not checked yet.` : "Every name in the loaded reports has been checked.",
       data.unchecked.length ? "warn" : "ok");
     renderInf(); renderIss();
-    await sourcesPanel().catch(() => {});      // inside the card: part of its first load, so it never pops in after
+    await sourcesPanel().catch((e) => sourcesLost(window.LGLoader.errorText(e)));      // inside the card: part of its first load, so it never pops in after
   }
 
   const notLoaded = (e) => {
@@ -119,13 +119,19 @@
   };
 
   // ---------------- the local copies of MISP Galaxy and MITRE ATT&CK: last refresh, entries; "Refresh sources" for admins
+  function sourcesLost(words, note) {
+    const line = (x) => el("p", `dz-sources-line ${x.kind || ""}`, x.text), box = $("infSources");
+    box.hidden = false; box.replaceChildren(...(note ? [line(note)] : []), line({ kind: "bad", text: `Could not show the offline sources: ${words}` }));
+  }
+  const showSources = (note) => window.LGLoader.later(sourcesPanel(note), (words) => sourcesLost(words, note));
   async function sourcesPanel(note) {
     const box = $("infSources"); if (!box) return;
     let s;
-    // the sources could not be read: no panel, but what was just asked for is still answered
-    const unread = () => { box.hidden = !note; if (note) box.replaceChildren(el("p", `dz-sources-line ${note.kind || ""}`, note.text)); };
-    try { const r = await fetch("/api/name-sources", { cache: "no-store", headers: hdr(false) }); if (!r.ok) { unread(); return; } s = await r.json(); }
-    catch { unread(); return; }
+    // not this person's to see: no panel, but what was just asked for is still answered
+    const refused = () => { box.hidden = !note; if (note) box.replaceChildren(el("p", `dz-sources-line ${note.kind || ""}`, note.text)); };
+    try { const r = await fetch("/api/name-sources", { cache: "no-store", headers: hdr(false) }); if (r.status === 403) { refused(); return; }
+      if (!r.ok) throw new Error(`Looking Glass answered ${r.status}`); s = await r.json(); }
+    catch (e) { sourcesLost(window.LGLoader.errorText(e), note); return; }      // no answer: said, so the person knows
     box.replaceChildren();
     const line = el("p", "dz-sources-line");
     line.append(el("b", null, "Offline sources: "));
@@ -144,9 +150,9 @@
         try {
           const r = await fetch("/api/name-sources/refresh", { method: "POST", headers: hdr(true), body: "{}" });
           const j = await r.json().catch(() => ({}));
-          if (!r.ok) { sourcesPanel({ text: j.error || `Refused (${r.status})`, kind: "bad" }); return; }
-          sourcesPanel({ text: "Refresh started: it takes about a minute. Reload this page to see the new counts.", kind: "ok" });
-        } catch (e) { sourcesPanel({ text: `Not started: ${window.LGLoader.errorText(e, true)}`, kind: "bad" }); }
+          if (!r.ok) { showSources({ text: j.error || `Refused (${r.status})`, kind: "bad" }); return; }
+          showSources({ text: "Refresh started: it takes about a minute. Reload this page to see the new counts.", kind: "ok" });
+        } catch (e) { showSources({ text: `Not started: ${window.LGLoader.errorText(e, true)}`, kind: "bad" }); }
       });
       box.append(b);
     }
@@ -409,7 +415,7 @@
     finally { busy(btn, false); }
   }
   $("kbMpFind").addEventListener("click", mpFind);
-  $("kbMpQ").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); mpFind(); } });
+  $("kbMpQ").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void mpFind(); } });
   $("kbRefAdd").addEventListener("click", () => refRow(""));
   $("kbClose").addEventListener("click", () => show(false));
   $("kbBack").addEventListener("click", () => show(false));

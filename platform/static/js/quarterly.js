@@ -53,7 +53,7 @@
     net.replaceChildren(el("span", null, text));
     if (retry) {
       const b = el("button", "pill-btn", "Retry"); b.type = "button";
-      b.addEventListener("click", () => { net.replaceChildren(el("span", "lg-loading", WAITING)); net.focus(); poll(); });
+      b.addEventListener("click", () => { net.replaceChildren(el("span", "lg-loading", WAITING)); net.focus(); void poll(); });
       net.append(b);
     }
     net.hidden = false;
@@ -155,7 +155,7 @@
           msg.className = "q-msg bad"; msg.textContent = j.error || `Looking Glass answered ${r.status}.`;
           btn.disabled = false; btn.textContent = "Make it again"; return;
         }
-        poll();
+        void poll();
       } catch (e) { msg.className = "q-msg bad"; msg.textContent = plain(e); btn.disabled = false; btn.textContent = "Make it again"; }
     });
     if (none) {
@@ -182,7 +182,7 @@
 
   // ---------------- the purge's switch (Settings → Quarterly, r88): off until an administrator turns it on, once, after
   // seeing what it deletes; the Settings permission, CSRF and their own password again (checked on the server)
-  const num = (n) => (typeof n === "number" ? `${n.toLocaleString("en-US")} rows` : "an unknown number of rows");
+  const num = (n) => (typeof n === "number" ? window.LGShare.count(n, "row") : "an unknown number of rows");
   function whatItDeletes(pv, on) {
     const nx = pv.next || {};
     if (pv.quarter && !pv.passed) {

@@ -17,7 +17,7 @@
   <link href="{{ url_for('static', filename='css/auth.css') }}" rel="stylesheet">
 </head>
 <body class="auth-page lg-welcome" data-next="{{ next }}">
-  <canvas id="authBg" class="auth-bg" role="img" aria-label="Signing in"></canvas>
+  <canvas id="authBg" class="auth-bg" aria-hidden="true"></canvas>
   <div class="lg-black" aria-hidden="true"></div>
   <p class="st-sr" role="status">Signed in. Opening Looking Glass.</p>
   <noscript><p style="color:#fff;padding:24px">Signed in. <a href="{{ next }}" style="color:#9db5ff">Continue</a></p></noscript>

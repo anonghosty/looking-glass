@@ -3,8 +3,8 @@
 """Lets the check scripts on this computer call the Looking Glass API now that every page needs a login.
 
 `import lgauth` (first, before other urllib use):
-* adds the automation key from data/automation.key to every request (X-LG-Automation). The server accepts it from
-  this computer only (auth.py).
+* adds the automation key from data/automation.key to every request to 127.0.0.1 (X-LG-Automation), which is asked
+  directly, never through a proxy (tools/local_service.py own_opener).
 * requests written as http://127.0.0.1:5000 or http://localhost:5000 go to this installation's port (LG_PORT in
   the environment or .env: never a default; not set, no service is asked and require_server() skips; the live ports
   5000 and 5001 are refused, exit 3, unless LG_TEST_SYSTEM=1: tests/db_target.py), and to https:// when HTTPS is on
@@ -22,13 +22,14 @@ try:
         KEY = _f.read().strip()
 except OSError:
     KEY = ""
-HEADERS = {"X-LG-Automation": KEY} if KEY else {}
 _CERT = os.path.join(_D, "tls", "cert.pem")
 
 
 import sys as _sys  # noqa: E402
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_target  # noqa: E402  (tests/db_target.py: LG_PORT, never a default; the live ports 5000/5001 refused)
+_sys.path.append(os.path.join(_D, "..", "tools"))
+import local_service  # noqa: E402
 
 
 def _port():
@@ -47,10 +48,10 @@ if TLS:
     # the self-signed case worked, a domain certificate failed "unable to get issuer certificate")
     _ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
 
-_opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_ctx)) if _ctx else urllib.request.build_opener()
+_opener = local_service.own_opener(*([urllib.request.HTTPSHandler(context=_ctx)] if _ctx else []), key=KEY)
 # X-Forwarded-For: behind a reverse proxy (TRUST_PROXY=1) the app refuses direct requests that do not say who the
 # visitor is (proxy_guard.py); these checks run on this computer. Without TRUST_PROXY the header is ignored.
-_opener.addheaders = [(k, v) for k, v in HEADERS.items()] + [("User-Agent", "LookingGlass-checks"), ("X-Forwarded-For", "127.0.0.1")]
+_opener.addheaders = [("User-Agent", "LookingGlass-checks"), ("X-Forwarded-For", "127.0.0.1")]
 urllib.request.install_opener(_opener)
 
 _orig = urllib.request.urlopen

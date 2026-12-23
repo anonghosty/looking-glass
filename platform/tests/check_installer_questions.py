@@ -15,6 +15,7 @@ is installed, no package or service is touched.
 5. waiting for the package manager (database/apt_wait.sh): shown, never "systemctl stop" (it hangs on a stalled update).
 Usage: tests/check_installer_questions.py"""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,16 @@ if APT:
        "Waiting for $words to finish" in a and "systemctl stop" not in a.replace('never "systemctl stop', ""), "")
     r = subprocess.run(["bash", "-c", f". '{APT}'; apt_lock_holder >/dev/null || wait_for_apt; echo rc=$?"], capture_output=True, text=True, timeout=30)
     ok("…when nothing holds the package manager, it goes on at once", "rc=0" in r.stdout, r.stdout + r.stderr)
+    # the lock can be taken again between the wait and apt-get (deploy.sh had the option, install.sh's own two calls not)
+    lock = re.search(r"(?m)^APT_LOCK=\((.+?)\)", open(os.path.join(os.path.dirname(APT), "deploy.sh"), encoding="utf-8").read())
+    block = re.search(r"(?ms)^APT_LOCK=.*?^fi$", src)
+    r = subprocess.run(["bash", "-c", "set -euo pipefail; B=; R=; MISSING=(example-a example-b)\nrun() { shift; \"$@\"; }\n"
+                        "sudo() { echo \"asked: $*\"; }\nrequirements() { MISSING=(); }\nfail() { exit 1; }\n"
+                        + (block.group(0) if block else "")], capture_output=True, text=True, timeout=30)
+    want = [f"asked: DEBIAN_FRONTEND=noninteractive apt-get {lock.group(1) if lock else '?'} {what}"
+            for what in ("update -qq", "install -y -qq example-a example-b")]
+    ok("…and its own two apt-get calls wait for the lock as deploy.sh's do",
+       r.returncode == 0 and [ln for ln in r.stdout.splitlines() if ln.startswith("asked: ")] == want, r.stdout + r.stderr)
 else:
     ok("database/apt_wait.sh is next to this platform (the installer sources it)", False)
 

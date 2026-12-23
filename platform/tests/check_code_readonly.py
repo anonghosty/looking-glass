@@ -183,7 +183,7 @@ INVENTORY = {
     "organisation.py::Organisation.save": (3, "data: data/organisation.json"),
     "password_policy.py::Policy._save": (2, "data: data/password_policy.json"),
     "pdf_refs.py::_writing": (2, "data: the lock beside data/name_levels.json and data/name_kinds.json"),
-    "pdf_refs.py::_write_json": (4, "data: data/name_levels.json and data/name_kinds.json (a temporary file of its own beside each, then replaced)"),
+    "pdf_refs.py::_write_json": (3, "data: data/name_levels.json and data/name_kinds.json (a temporary file of its own beside each, then replaced)"),
     "peace.py::Peace.set": (3, "data: data/peace_of_mind.json"),
     "pipeline_settings.py::install.log_results": (3, "data: data/pipeline_requests.logged.json"),
     "pipeline_settings.py::install.save_api_state": (2, "data: data/pipeline_api.json"),

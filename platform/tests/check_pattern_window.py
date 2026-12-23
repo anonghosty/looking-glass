@@ -35,6 +35,7 @@ import hostpat_detect as hp  # noqa: E402
 import hostpat_intel  # noqa: E402
 import privacy  # noqa: E402
 import services_intel as SI  # noqa: E402
+import small_codes  # noqa: E402
 import unusual_detect as ud  # noqa: E402
 
 IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
@@ -247,6 +248,33 @@ try:
     ok("measured: the exact base alone can still bring a combination without the set (an index entry of another day), so the window filters",
        any(not set(SET) <= n for n in raw_names), raw_names)
 
+    print("1a. the codes of its sets of reports: the row's number is what the code finds, in every organisation or in one")
+    import combos
+    made, day_data = [], dict(svc_data, infected={}, host_issues={}, comms_days=[NEW])
+    of_day = type("OfDay", (), {"ctx": {}, "index": lambda self, scope=None: day_data, "_slot": lambda self, scope: ([], [], None, "report", None)})()
+    sv.ctx["on_codes"] = lambda section, name, report, rows: made.extend({"kind": "x", "section": section, "name": name, "parts": p} for p in rows
+                                                                                    if SI.is_set({"parts": p}))     # the window's other cards record theirs too
+    codes_ = {}
+    for org, want in (("", A_EX + B_EX + C_EX), (ASN["A"], A_EX)):
+        made.clear()
+        code, j, t = get("researcher", f"/api/intel/patterns/{XO}/across" + (f"?org={org}" if org else ""))
+        groups = ((j.get("across") or {}).get("tally") or {}).get("groups") or []
+        found = [SI.Matcher(of_day, e, None).devices for e in made]
+        ok(f"{'AS' + org if org else 'every organisation'}: one set of two reports, {len(want)} devices, and its code finds exactly those",
+           code == 200 and [x_["devices"] for x_ in groups] == [len(want)] and found == [set(want)] and groups[0]["code"], (groups, found))
+        ok("... no address in the code or its words", not IPV4.findall(json.dumps(made) + t), made)
+        codes_[org] = (groups[0]["code"] if groups else "", combos.describe(made[0]) if made else "", groups[0].get("note") if groups else None)
+    ok("NEGATIVE: one organisation's code is not the whole match's", codes_[""][0] != codes_[ASN["A"]][0], codes_)
+    ok("the words say one organisation, or all three, by AS number", f"in one organisation only: AS{ASN['A']}" in codes_[ASN["A"]][1]
+       and "in 3 organisations: " in codes_[""][1], codes_)
+    ok("the pattern's day is the report day: no sentence about days", [c_[2] for c_ in codes_.values()] == ["", ""], codes_)
+    svc_data["days"] = ["2026-12-09"]
+    code, j, _t = get("researcher", f"/api/intel/patterns/{XO}/across")
+    svc_data["days"] = [NEW]
+    said = [x_.get("note") for x_ in ((j.get("across") or {}).get("tally") or {}).get("groups") or []]
+    ok("the reports of another day: the row names both days", said == [f"The pattern's devices are those of {NEW}, their reports those of 2026-12-09."], said)
+    del sv.ctx["on_codes"]
+
     print("1b. an LG-O window with the row's organisation")
     orow = next((x for x in hp.org_rows(new) if x["organisation"] == ASN["O"]), None)
     ok("the fixture: an Organisational row of 7 hosts in 64604", orow is not None and orow["hosts"] == 7, orow)
@@ -254,6 +282,10 @@ try:
         for role in ("analyst", "researcher"):
             code, j, _t = get(role, f"/api/intel/patterns/{orow['code']}/intel?item=inf:zeus&org={ASN['O']}")
             ok(f"{role}: LG-O, inf:zeus: the row's own hosts (7), on the row's day", code == 200 and j.get("total") == 7 and j.get("day") == NEW, (code, j.get("total"), j.get("day")))
+
+    p_id = next(p["id"] for p in new["patterns"] if sorted(p["items"]) == sorted("inf:" + n for n in SET))
+    held_ = {k: ((get("researcher", f"/api/intel/patterns/{k}/across")[1].get("across") or {}).get("held")) for k in (XO, (orow or {}).get("code"), p_id)}
+    ok("a match, an organisation's pattern and an older P- link: each sends the sentence for a row without a code", set(held_.values()) == {small_codes.HELD}, held_)
 
     print("2. kind names are not values")
     code, j, t = get("researcher", "/api/intel/patterns")
@@ -416,7 +448,8 @@ try:
             ok(f"{role}: the A- window answers {it} as its own item, on the row's 1 address, exact (no \"fewer\")",
                ci == 200 and ji.get("total") == 1 and ji.get("state") != "fewer" and not IPV4.findall(ti), (ci, ji.get("state"), ji.get("total")))
         ca, ja, ta = get(role, f"/api/intel/patterns/{ak}/across")
-        ok(f"{role}: the A- window's Across reports answers (200), no address", ca == 200 and not IPV4.findall(ta), ca)
+        ok(f"{role}: the A- window's Across reports answers (200), no address, with the sentence for a row without a code",
+           ca == 200 and not IPV4.findall(ta) and ja["across"].get("held") == small_codes.HELD, ca)
         ok(f"{role}: an item outside the set is refused (400)", get(role, f"/api/intel/patterns/{ak}/intel?item=rep:scan_rdp")[0] == 400)
     open(day_file, "w", encoding="utf-8").write(keep_day)
 

@@ -381,7 +381,7 @@ def s_update():
             if name in ("backup.sh", "reload.sh"):
                 return 0, ""
             if name == "update_libraries.sh":
-                if mode["v"] == "finish-raises":
+                if mode["v"] == "finish-raises" and U.LOG != U.STATE:       # the release's; the roll back's go through
                     U.LOG = U.STATE                         # a folder: every log line from here on fails to be written
                     return 1, ""
                 return 0, ""

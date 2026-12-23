@@ -130,6 +130,8 @@ def status(base_dir, ok, stats, min_gb, now=None, problems=None):
           "email_failed": int(stats.get("email_failed", 0)),
           # why, in a few words with no account or password (mail_sources.MailSourceError.reason): bell + Task monitor
           "email_error": str(stats.get("email_error") or "")[:120] if stats.get("email_failed") else "",
+          # "good_set": the mail server's certificate is good and IMAP_ACCEPT_EXPIRED_CERT still stands (ImapSource.cert_note)
+          "mail_cert": str(stats.get("mail_cert") or "")[:20],
           "rows_inserted": int(stats.get("rows_inserted", 0)),
           "rows_failed": int(stats.get("rows_failed", 0)), "files_rows_failed": int(stats.get("files_rows_failed", 0)),
           "pruned_files": int(stats.get("retention_files", 0)), "pruned_mb": round(stats.get("retention_bytes", 0) / 1048576, 1),

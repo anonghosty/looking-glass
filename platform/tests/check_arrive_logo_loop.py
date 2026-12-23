@@ -17,8 +17,8 @@ Rows per page (NEW = must FAIL with live's files from before r26b, LG_LOGO_SERVE
  L0 NEW  at ~4.6 s (6.8 s at most) the logo's wrapper runs an endless animation of transform only, marked will-change: transform
  L1 NEW  then: the wrapper's computed transform differs between two reads ~0.6 s apart, the loading screen up at both
          (both reads later, by 6.8 s at most, when the sway began late: 2.6 s after its beginning at the earliest, so a
-         logo that sways one round only, 2.4 s, stands still at both. It begins with the page's first picture, which on the
-         map waits for a style sheet from an outside site)
+         logo that sways one round only, 2.4 s, stands still at both. It begins with the page's first picture; the map's
+         style sheet from an outside site, which that picture would wait for, is refused here)
  L2 NEW  inside the unbroken busy stretch (8.0 to 9.7 s): the browser's own screencast (Page.startScreencast, frames
          from the compositor) sends two or more different pictures: it moves while the page's thread is blocked
  L3 SAME the loading screen still up after the stretch (the rows above mean something)
@@ -26,6 +26,7 @@ And: L4 SAME on the map, once the cover has gone nothing runs on its logo; L5 SA
 loading logo does not move; no script error.
 Negatives, a changed app.css served (each must make its row FAIL): the loop made one round -> the map's L1; the loop
 taken off the cover (the sway, the records and the ring: the drawn logo still again, as before r26b) -> the map's L2.
+A round still going at the first read (it began after 4.2 s) shows nothing about L1: that page is opened again, three times at most.
 LG_LOGO_SERVE_DIR=<folder> serves the app.css, loader.js and arrive-fade.js found there instead of this platform's (the
 negatives then mean nothing). Needs Playwright with Chromium and the test database, as tests/check_arrive_holds.py
 (exit 77 without them). Run: .venv/bin/python tests/check_arrive_logo_loop.py"""
@@ -78,6 +79,8 @@ def tab(b, tok, ua, files, reduced=False):
     css = files["app.css"]
     t.ctx.route("**/static/css/app.css*", lambda route: route.fulfill(
         status=200, body=css, content_type="text/css; charset=utf-8", headers={"Cache-Control": "no-store"}))
+    # the map library's style sheet holds back the first picture for as long as its site takes; the logo needs none of it
+    t.ctx.route("https://api.mapbox.com/**/*.css*", lambda route: route.abort())
     return t
 
 
@@ -117,6 +120,8 @@ def page_run(b, tok, ua, origin, files, page, say=True):
                 and x["props"] and set(x["props"]) <= {"transform", "opacity"}]
         res["L0"] = bool(a.get("up") and loop and "transform" in (a.get("will") or ""))
         res["L1"] = bool(a.get("up") and c.get("up") and a.get("transform") != c.get("transform"))
+        if any(x["iterations"] != "Infinity" for x in a.get("an") or []):      # one that has ended is not listed
+            res["a round still going at"] = a["now"]
         wait_to(7500)
         t.cdp.on("Page.screencastFrame", frame)
         t.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 1400, "maxHeight": 900, "everyNthFrame": 1})
@@ -197,7 +202,10 @@ def driver(origin, ck, ua):
                 ok(f"negative: {name}: its anchor is in app.css", False, "anchor not found")
                 continue
             try:
-                r = page_run(b, tok, ua, origin, dict(files, **{"app.css": src}), PAGES[0], say=False)
+                for _ in range(3):
+                    r = page_run(b, tok, ua, origin, dict(files, **{"app.css": src}), PAGES[0], say=False)
+                    if "a round still going at" not in r:
+                        break
             except Exception as e:                # noqa: BLE001 (a run that broke shows nothing about the change: not caught)
                 r = {"error": str(e)[:200]}
             ok(f"negative: {name}: the map's {row} fails", H.negative_caught(r, row), r)

@@ -50,5 +50,5 @@
   }
   window.LGSignupConflicts = { load };
   box.hidden = false;
-  load();                                                           // the list and the badge, whichever tab is open
+  window.LGLoader.later(load(), (words) => box.append(el("p", "fd-empty", `Could not show the conflicts: ${words}`)));                                                           // the list and the badge, whichever tab is open
 })();

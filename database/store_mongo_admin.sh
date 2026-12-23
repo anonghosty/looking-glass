@@ -112,7 +112,7 @@ for f in ./env_backups/.env.before-* ../platform/env_backups/.env.before-* ../th
          ./data/.env.before-* ../platform/data/.env.before-* ../threatmap/data/.env.before-*; do
   [[ -f "$f" ]] && [[ ! -L "$f" ]] || continue
   u=$(grep -E '^[[:space:]]*(export[[:space:]]+)?MONGO_USER[[:space:]]*=' "$f" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)
-  [ "$u" = "$user" ] && grep -qE '^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
+  [[ "$u" = "$user" ]] && grep -qE '^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]' "$f" || continue
   sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?MONGO_PASSWORD[[:space:]]*=.*|# the administrator password was moved to $DEST (sudo cat it)\nMONGO_PASSWORD=|" "$f"
   echo "Blanked the administrator password in the backup $f"
 done

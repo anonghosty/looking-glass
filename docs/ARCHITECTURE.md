@@ -44,7 +44,7 @@ flowchart TD
 |---|---|---|---|
 | **Pipeline** (`database/`) | Fetches, checks, unzips and loads the reports (every 30 minutes recommended; mailbox read-only, or the report API) | the installer's cron, outside the sandbox | its folders; its database through `lookingglass_pipeline` |
 | **MongoDB** | One document per report row | `mongod` on 127.0.0.1, or an internal server | n/a |
-| **Platform** (`platform/`) | The web app and its portals | systemd with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (only the Looking Glass folder and the added-files list brought back, read-only); nothing in `data/` can be run | only `data/`; the database through the read-only `lookingglass_ro` |
+| **Platform** (`platform/`) | The web app and its portals | systemd with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (only its folder, `shared/` and named files, read-only); nothing in `data/` can be run | only `data/`; the database through the read-only `lookingglass_ro` |
 | **Unusual activity counter** (`unusual_worker.py`) | Hourly counts against each network's own normal; no address | own timer, same sandbox | only `data/` |
 | **Connector sender** (`connectors_worker.py`) | Every 15 minutes, to targets an administrator turned on | own timer, same sandbox | only `data/` |
 | **Update helper** (`deploy/update_run.py`) | Installs a release tag signed with the maintainer's key, on request in Settings | own systemd path unit, started by a request in `data/update/` | the Looking Glass folder; `data/` read-only except `data/update/` |
@@ -80,7 +80,7 @@ a **less strict** one waits for confirmation on the server
 | B3 | Database → platform | report rows | read-only account; every value untrusted text |
 | B4 | Network → platform | HTTP requests | `ACCESS_MODE` and allow list; host-name check; HTTPS for remote sign-in; 64 KB limit; Caddy in front, Looking Glass on 127.0.0.1 |
 | B5 | Signed-in user → data | API calls | permissions and masking on the server; CSRF token and same-origin checks |
-| B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256 |
+| B6 | Platform → pipeline | setting requests | re-checked by the pipeline; loosening needs a server-side confirmation bound to the request's SHA-256, except the mail server's expired certificate (A4) |
 | B7 | Platform and pipeline → outside services | look-ups | only AS numbers, CVE IDs, malware hashes and families, place names, and Shadowserver's DKIM key name (over HTTPS from Cloudflare or Google when DNS TXT is dropped, `MAIL_AUTH_DNS_SERVERS`); no constituent IP address |
 | B8 | Server → auditor | the proof package | verified off the server against an earlier head and signed daily checkpoints (copies: `AUDIT_CHECKPOINT_COPY_DIR`) |
 | B9 | Analyst → the Looking Glass creator | a decoding request | by hand only: up to 5 request lines, values as `<value>`, addresses as `<address>`, path segments as `<seg>`, `<n>`, `<long>` or `<email>` (best effort: the administrator checks the lines); no host, user agent or count; TLP confirmed; logged as an export; a private report on [HTTP Requests Decoding](https://github.com/anonghosty/http-requests-decoding) |
@@ -127,7 +127,7 @@ a **less strict** one waits for confirmation on the server
 | A forged "Shadowserver" report | DKIM on the message as downloaded, From bound to the signer; a parser mismatch is `permerror`; `MAIL_AUTH=enforce` holds back failures |
 | Mail signed by their own domain | Quarantined, nothing loaded, counted apart (Not from Shadowserver); files purged after `QUARANTINE_KEEP_DAYS`, records kept |
 | An extra header above a genuine signed report | More From, Content-Type, Content-Transfer-Encoding or MIME-Version headers than signed: not a pass |
-| Zip bomb or path climbing | Limits on real bytes (size, ratio, files, free disk); bombs and password-protected zips quarantined |
+| Zip bomb or path climbing | Limits on real bytes (size, ratio, files, free disk) and name length; bombs and password-protected zips quarantined |
 | A report that stops loading for good | Bad rows counted, the rest loads; a file that kills its loader twice goes to `quarantine/loader/`; one run at a time (`shared/.pipeline.lock`) |
 | Wipe every report through code in the pipeline | Its account cannot drop or rename; older installations: `create_pipeline_db_user.py --update-rights` |
 | Other links or huge downloads | Only `https://dl.shadowserver.org/` links (`LINK_RE`), capped at the unzip limit |
@@ -164,6 +164,7 @@ a **less strict** one waits for confirmation on the server
 | Threat | Control |
 |---|---|
 | Loosen the pipeline (sender check, unzip limits, API key, quarantine time) | See B6; request files untrusted (no symlinks, fixed fields) |
+| Have an expired mail certificate accepted | A forged request gains only the one certificate it names, within limits ([MAIL_SETUP.md](MAIL_SETUP.md), D); every administrator is told. **Left:** whoever also holds that certificate's key and sits between the servers |
 | A held-back e-mail releases itself | A reserved name (`RELEASE`, `meta.json`) blocks release, attachments kept in `files/`; only an administrator's confirmed release |
 | Write to the database | Read-only account, verified by `deploy/create_readonly_db_user.py` |
 | Read the database administrator's password | Root-only `/etc/looking-glass/mongo-admin.env` |
@@ -207,7 +208,7 @@ Known and accepted risks, or left to the operator:
 - **Without DBSC** a session is bound to address and browser only.
 - **Cloudflare builds and serves the documentation site:** a break-in there changes no installation by itself, but could show false instructions; the signed release holds the same guides.
 - **The report feed is signed with one key** (public half in `report_map.py`); a new key comes only with a release.
-- **Changed code files can be kept on the Code check** (own password) while unchanged, until the next release; `live_edits/ADDED` files are never moved.
+- **Changed code files can be kept on the Code check** (own password) while unchanged, until the next release; what `live_edits/ADDED` lists is trusted and never moved.
 - **Pattern counts from 5 up can be compared** to learn differences (`HOSTPAT_FLOOR`).
 - **Whoever holds both factors can change the password** (the current one and a fresh check needed; the last five refused).
 
@@ -243,5 +244,6 @@ Static analysis (Bandit, CodeQL, Ruff, ShellCheck) and the full test suite run b
 ## 8. Keeping this page true
 
 A feature crossing a boundary or touching an asset adds its section 5 row in the same release; a fixed risk moves from
-section 6 to 5. `platform/security_testing/security_retest.py` and `platform/tests/run_all_checks.sh` (test system)
-pass before a release; then this page and Security are checked against the CHANGELOG.
+section 6 to 5. `platform/tests/run_all_checks.sh` (test system) runs before a release,
+`platform/security_testing/security_retest.py` before some ([which](REVIEWERS.md#6-how-a-release-is-checked)); this page
+and Security are checked against the CHANGELOG.

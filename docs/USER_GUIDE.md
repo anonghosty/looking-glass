@@ -484,8 +484,8 @@ The researcher names what was found, management decides it matters, the analyst 
 advisor writes the approved advisory. Who does what: [Use case scenarios: Who does what](USE_CASES.md#3-who-does-what);
 two walk-throughs: [Use case scenarios: a needle through the haystack](USE_CASES.md).
 
-**Combination codes.** Every combination in Intel gathered carries a code: **`LG-C-…`** (one exact combination in one
-report), **`LG-X-…`** (a cross-report pattern) or **`LG-B-…`** (decoded beacons under a name). A code carries no
+**Combination codes.** Each combination carries a code: **`LG-C-…`** (one combination in one
+report), **`LG-X-…`** (a cross-report pattern or set of reports) or **`LG-B-…`** (decoded beacons under a name). A code carries no
 address; click it to copy. A beacon code is worked on in *Findings*, not on the Combinations page.
 
 **Ticking a CVE.** On an analyst code's page, a CVE or issue under *CVEs and issues* can be ticked like a combination: it becomes a code of exactly this selection's devices that carry it.
@@ -523,21 +523,20 @@ may export:
 1. Paste the code and **Look up**: what it stands for, the name, the report(s) and the researchers' notes.
 2. Choose where to look: **the report day** (default: exactly the devices the researcher counted), **the days in
    memory**, or **a date range of the stored history** (up to 31 days). A device counts on a day when it carried the
-   whole combination that day.
-3. The result: key figures, a regions **map**, breakdowns, **the busiest devices** (with that day's **infections**,
-   **issues**, **CVEs**, other reports and **Other days**) and **across reports**, each pattern with its own `LG-X`
-   code. A **pattern code**
-   (`LG-O`, `LG-XO`, `LG-AB`, `LG-KP`) runs the analysis **across every category**, with the organisations to tick; a
-   **Known pattern** (`LG-KP`) counts every device carrying every item of its set, in any network. Each infection, CVE
-   or issue and across-report pattern has a **Send this one** tick: tick what the report should carry, then the
-   organisations (none ticked: the whole pattern).
+   whole combination that day. The report day is answered from memory: the network communications reports beside a
+   services code can be another day's. Other days not in memory are read whole, which takes longer; a date range leaves
+   out a day one platform has not loaded. The result says all this.
+3. The result: key figures, a regions **map**, **the busiest devices** (**infections**, **issues** and **CVEs** of
+   the last day with the code) and **across reports**, each pattern with its `LG-X` code. A **pattern code** (`LG-O`,
+   `LG-XO`, `LG-AB`, `LG-KP`) runs the analysis **across every category**, with the organisations to tick; a **Known
+   pattern** (`LG-KP`) counts every device carrying every item of its set, in any network. **Send this one**: tick
+   what the report should carry, then the organisations (none ticked: the whole pattern).
 4. **Download PDF + CSV (ZIP)**: a PDF (overview, devices with addresses, explanations, the researchers' notes, an
    **Impact** section) and two CSVs, one row per record and one per device (`ports` the selection's ports,
-   `all_ports_and_services` every port open that day, plus the values the pattern analysis groups by). Across-report
-   patterns add `_patterns.csv`: its last column, `devices_split`, says how a code's devices divide. A search older
-   than an hour is run again before download.
-5. **A report for one network provider**: choose it in **Report for** beside the download, or click the network in the
-   *Networks* card; the PDF and CSVs then cover only that provider.
+   `all_ports_and_services` every port open that last day, `facts_day` its date, plus the values the pattern analysis
+   groups by). Across-report patterns add `_patterns.csv`: its last column, `devices_split`, says how a code's devices
+   divide. A search older than an hour is run again before download.
+5. **A report for one network provider**: choose it in **Report for**, or click it in the *Networks* card.
 6. **Send to management** (when the devices turn up in other reports, the download waits for this): tick the
    across-report patterns, write a title and comment, name the manager, **pick the networks**. None: an overview, and
    the advisor picks the organisations later. One: a finding for that organisation. Several: a **case** with one
@@ -553,8 +552,8 @@ may export:
    lists the researchers' finding and notes. The review's Executive view keeps its **Infections & attacks** /
    **Exposure & vulnerabilities** switch; a platform without the drill-down's devices is greyed out.
 
-"Exactly" means the record carries these indicators and no other of the kinds compared (C2 domain, DNS lookup, TLS
-name, user agent and tags; for services, the associated tags and CVEs). The search is off in Demo mode, downloadable
+"Exactly" means these indicators and no other of the kinds compared (C2 domain, DNS lookup, TLS name, user agent and
+tags; for issues, the tags and CVEs; for a services report, its pattern fields). The search is off in Demo mode, downloadable
 for an hour by the analyst who ran it, and audited.
 
 ![Issues on the services platform](media/screens/32-services-insight.png)
@@ -887,7 +886,8 @@ everyone is told when a passkey is added to or removed from their account.
 
 Administrators also get platform alerts: a report run with problems, in the pipeline's words (a report refused,
 failed, quarantined or not downloaded, or the mailbox unreadable); **The last report run has something to check**;
-daily, while the mail server's certificate is not checked; and:
+daily, while the mailbox is not read because `IMAP_VERIFY_TLS` still stands switched off, or while the mail server's
+certificate has expired or an expired one is accepted for now (**Settings → Workers**); and:
 
 - **A sign-up used a name or e-mail address that already has an account**: leads to **Admin → Sign-up conflicts**
   ([Administration](#8-administration)).
@@ -1019,10 +1019,8 @@ run (within about 30 minutes: [CONFIGURATION.md](CONFIGURATION.md#the-database-p
 shows what is waiting, **applied** or **refused**. Everything is audited. Mailbox and database **passwords are never
 shown or changed here**. Values must be one line, without control characters.
 
-**Changes that make the pipeline less strict also need the server**: turning the sender check down, changing the
-expected signer, turning the mail server's certificate check off, going back from the API to e-mail, loosening an
-unzip limit, keeping quarantined files fewer days, a new API key and releasing a held-back report. Someone with server
-access runs, on the pipeline's account in its folder:
+**[Changes that make the pipeline less strict](SECURITY.md#pipeline-settings-from-the-web-app-settings--workers) also need
+the server.** Someone with server access runs, on the pipeline's account in its folder:
 
 ```bash
 ./confirm_request.sh <id>
@@ -1032,6 +1030,8 @@ Unconfirmed, a request is refused after 7 days.
 
 - **Getting the reports:** *By e-mail* or *Shadowserver report API* (save the API key first); if your choice cannot be
   used, a run uses the other way when it is set up. *Days back per run* defaults to 7.
+- **The mail server's certificate**: grey while it is good. Expired, and a renewal cannot wait:
+  [MAIL_SETUP.md](MAIL_SETUP.md), D.
 - **Sender check (DKIM)**: *Check the sender of every report* verifies each e-mail's signature (Audit portal → Sender
   check). *Block reports that do not pass* also holds back a report not validly signed by the *Expected signer*
   (`shadowserver.org`) until an administrator releases it; start with blocking off, as a footer or forwarding rule
@@ -1041,9 +1041,7 @@ Unconfirmed, a request is refused after 7 days.
 - **Sender check, last 7 days:** per day, passed, not passed and not checkable, with what each failure usually means.
   After 7 clean days with blocking off, a button ticks blocking. **The check is not working** means neither this
   server's DNS nor the HTTPS resolvers (`MAIL_AUTH_DNS_SERVERS`) answered for Shadowserver's signing key.
-- **E-mail settings:** mailbox folder (or Gmail label), messages per fetch, the timeout and **Check the mail server's
-  certificate**. Keep that on: without it, someone on the network could pose as the mail server. A mail server with its
-  own certificate: `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](MAIL_SETUP.md)).
+- **E-mail settings:** mailbox folder (or Gmail label), messages per fetch and the timeout.
 - **Loading performance:** loader processes, records per insert, download threads.
 - **Unzip limits:** the largest unpacked size, compression ratio and file count, and the disk space kept free.
 - **Shadowserver report API:** paste the key and secret; **Check with Shadowserver and save** saves them only if
@@ -1061,9 +1059,8 @@ own `.env`.
 
 ### Quarterly (reports and the purge)
 
-**The quarterly purge** is **off** until an administrator turns it on ("The quarterly purge is off on this
-installation: no report rows are deleted."); the card shows what it would delete and when. **Turn on the quarterly
-purge** asks for your sign-in password; **Turn off the quarterly purge** stops it. While it is off and a VALID report
+**The quarterly purge** is **off** until an administrator turns it on; the card shows what it would delete and when.
+**Turn on the quarterly purge** asks for your sign-in password; **Turn off the quarterly purge** stops it. While it is off and a VALID report
 exists, administrators get one bell alert per quarter. Below: every kept quarter with its purge CSV, **VALID** or **NOT
 VALID**, its checks and its purge. **Make it again** (click twice) recounts an ended quarter of the last four that was
 not purged. The cycle, and what to do with a NOT VALID report:
@@ -1072,9 +1069,9 @@ not purged. The cycle, and what to do with a NOT VALID report:
 ### Update
 
 **Settings → Update** shows the installed release. **Check for an update** looks on GitHub and offers **Update to
-v…**: it backs up, fetches the release, checks the maintainer's signature, installs, restarts and checks that Looking
-Glass answers; if a later step fails, the previous release is put back. Only a signed, newer release is installed;
-each run is audited.
+v…**: it backs up, checks the maintainer's signature, installs, restarts and checks that Looking Glass is up. If a step
+fails, the release you have now is kept or put back, or the result says what to do. What is left to do on the server
+stands under it. Only a signed, newer release is installed; each run is audited.
 
 **Verify against the signed release** shows files changed or added on this server. It changes nothing, and is no proof
 for a server someone else already controls.
@@ -1126,20 +1123,19 @@ days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
   ![Control checks: NIST controls, CIS's safeguards as published, and Looking Glass's own reading beside each](media/screens/57-audit-cis.png)
 - **One tab per kind of event:** Authentication, Accounts and access, Sessions, Configuration changes, Data access and
   exports, Workflow, and System and self-test, each with a search, *Alerts only*, *Include self-test events* and
-  **Export CSV**. **Suspicious** (Authentication) lists only what may need a look, each with its reasons in words: a
-  right password whose sign-in has no recorded finish (someone may know it, or the person gave up: ask them, and have the
-  password changed if it was not them), and many wrong tries on one account, which anyone can make. Repeats are one line
-  with a count, *look at this first* on top. An unfinished sign-in is listed after 15 minutes (`AUDIT_STALL_MINUTES`). It
-  is worked out as you read the log, blocks nobody, and the CSV carries the reasons. Unfinished sign-ins
-  are known only from this release on; earlier entries are not judged.
+  **Export CSV**. **Suspicious** (Authentication) lists what may need a look, with the reasons: a
+  right password whose sign-in has no recorded finish after 15 minutes (someone may know it, or the person gave up: ask
+  them, and have the password changed if it was not them), and many wrong tries on one account or with names that do not
+  exist, which anyone can make. Those names are never kept: people type passwords into the name field.
+  Repeats are one line, *look at this first* on top. It blocks nobody, and the CSV carries the reasons.
   **Data access and exports** holds every export and every **view of host-level data** (who, when, from
   where, every filter; hosts by reference). The same view within 10 minutes is logged once; `DATA_ACCESS_LOG=0` in
-  `.env` turns view logging off, downloads are always logged.
+  `.env` stops this for views, never for downloads.
 - **Copies:** every copy made with a copy button (who, what, how many lines and addresses, page, time, seal reference
   S-…; never the text), and every leak traced.
-- **Trace a leak:** text or a file found outside (a list, a CSV, a ZIP, even renamed) is matched against the seals of
-  every copy and download: who, when, what, how closely. A match is exact, or at least half of the lines or addresses
-  (partial matches up to 1,000 lines and 1,000 addresses). The input is not kept; at most 5 traces a minute and 100 a
+- **Trace a leak:** text or a file found outside (even renamed) is matched against the seals of
+  every copy and download: who, when, what, how closely. A match is exact, or at least half the lines or addresses
+  (partial: up to 1,000 lines and 1,000 addresses). The input is not kept; at most 5 traces a minute and 100 a
   day per person. 20 small traces by one person within 24 hours (`SMALL_TRACE_ALERT`) alert the administrators.
 - **Access review:** every account with its role and permissions, authenticator, last sign-in, who approved it and
   flags (no authenticator, dormant, pending too long, every permission), and the roles matrix.

@@ -148,7 +148,7 @@ ok("a side that is not known: nothing is said to differ", report_day.stores(["20
 
 import page_harness as H  # noqa: E402
 if H.NODE:
-    JS = H.extract(H.page_src("intel.js"), ["el", "fmt", "plural", "acrossNote", "repCount"]) + r"""
+    JS = H.page_src("across-tally.js") + H.extract(H.page_src("intel.js"), ["el", "fmt", "plural", "acrossNote", "repCount"]) + r"""
 const D = JSON.parse(process.argv[1]);
 console.log(JSON.stringify({ same: lines(acrossNote(D.same)), late: lines(acrossNote(D.late)), none: lines(acrossNote({})),
   one: repCount("Sinkhole HTTP", 1, "device").textContent, rec: repCount("Sinkhole HTTP", 1200, "record").textContent }));
@@ -158,8 +158,8 @@ console.log(JSON.stringify({ same: lines(acrossNote(D.same)), late: lines(across
     ok("the page: the units and the matching by exact IP address are said", any("records" in x and "devices" in x for x in o.get("none", []))
        and any("matched by exact IP address" in x for x in o.get("none", [])), "" if o else str(err))
     ok("... the day of each side; a difference only when there is one",
-       any("services 2026-11-16, infections 2026-11-16" in x for x in o.get("same", [])) and not any("differ" in x for x in o.get("same", []))
-       and any("services 2026-11-16, infections 2026-11-15" in x and "The two days differ" in x for x in o.get("late", [])), str(o))
+       any("services 2026-11-16, network communications 2026-11-16" in x for x in o.get("same", [])) and not any("differ" in x for x in o.get("same", []))
+       and any("services 2026-11-16, network communications 2026-11-15" in x and "The two days differ" in x for x in o.get("late", [])), str(o))
     ok("... every count beside a report carries its unit", o.get("one") == "Sinkhole HTTP1 device" and o.get("rec") == "Sinkhole HTTP1,200 records", str(o))
 else:
     H.no_node(ok, "the Across view's opening lines (node)")

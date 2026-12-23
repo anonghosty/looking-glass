@@ -101,7 +101,7 @@ try:
     import combos  # noqa: E402
     combos._TITLE["of"] = lambda n: {REP: "Example Service", OTHER: "Other Service"}.get(n, n)
     ok("the code's description names its reports", combos.describe(entry) == f"Other Service or Example Service: hosts carrying {CVE} there", combos.describe(entry))
-    ok("…an infection code's too", combos.describe(sink_entry) == "Other Service or Example Service: hosts also calling botnet sinkholes as example-bot", combos.describe(sink_entry))
+    ok("…an infection code's too", combos.describe(sink_entry) == "Other Service or Example Service: hosts also in the network communications reports as example-bot", combos.describe(sink_entry))
     one = {"kind": "x", "section": "services", "name": REP, "parts": [[REP, []], [SI.ISSUE, [f"Issue: {CVE}"]]]}
     ok("a code made before this (one report) still reads as it did", combos.describe(one) == f"Example Service: hosts carrying {CVE} there", combos.describe(one))
 except ImportError as exc:

@@ -100,7 +100,7 @@ def setup_mfa(name, entry=None):
         sys.exit("Authenticator not confirmed; nothing changed.")
     codes, hashes = new_recovery_codes()
     with users.lock:
-        users._load()
+        users._load(); need(name)                           # deleted while the code was typed: said in words
         u = users.data["users"][name]
         u.update(totp=secret, totp_last=None, recovery=hashes, changed=int(time.time()))
         users.save()
@@ -342,8 +342,12 @@ def main(a):
         if role == "admin" and not first_administrator.name_of(users.data):
             print(f"No first administrator is marked yet. To protect this account: first {name}")
     elif cmd == "passwd":
-        need(name); users.set_password(name, ask_password(name))
-        now = users.data["users"][name]["hash"]
+        need(name)
+        pw = ask_password(name)
+        with users.lock:
+            users._load(); need(name)                       # deleted while it was typed: never made again
+            users.set_password(name, pw)
+            now = users.data["users"][name]["hash"]
         audit("password_reset", name, "password set on the server (manage_users.py)")
         settled((name, lambda u: u.get("hash") == now, lambda words: audit("password_reset", name, words)))
         print("Password changed; the account's sessions have ended.")

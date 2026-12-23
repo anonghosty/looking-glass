@@ -61,8 +61,8 @@ FP=$(.venv/bin/python -I served_build.py fingerprint 2>/dev/null); RES=()
 for t in tests/test_new_collections.py tests/test_new_service_collections.py tests/check_quarterly.py tests/check_quarterly_purge_e2e.py tests/check_count_keys.py; do
   printf '%-45s ' "$t"; out=$(LG_THROWAWAY_SLOT=$slot .venv/bin/python "$t" 2>&1); rc=$?; slot=$((slot + 1))
   # 77 is a skip: WE DO NOT SKIP, so it fails here like any other exit code that is not 0
-  if [ $rc = 0 ]; then echo passed; RES+=("$t=passed")
-  elif [ $rc = 77 ]; then echo "FAILED (skipped, exit 77)"; echo "$out" | tail -5; fail=1; RES+=("$t=failed")
+  if [[ $rc = 0 ]]; then echo passed; RES+=("$t=passed")
+  elif [[ $rc = 77 ]]; then echo "FAILED (skipped, exit 77)"; echo "$out" | tail -5; fail=1; RES+=("$t=failed")
   else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("$t=failed"); fi
 done
 # the pipeline's own database tests: a skipped part, or no pipeline found to run them in, is a failure too (WE DO NOT
@@ -75,13 +75,13 @@ if [[ -z "$DB" ]]; then
   RES+=("pipeline:tests/test_report_names.py=failed")
 else
   printf '%-45s ' "pipeline: tests/test_report_names.py"; out=$(cd "$DB" && LG_THROWAWAY_MONGO="$MONGO_HOST:$MONGO_PORT" LG_THROWAWAY_SLOT=$slot .venv/bin/python tests/test_report_names.py 2>&1); rc=$?; slot=$((slot + 1))
-  if [ $rc = 0 ] && ! echo "$out" | grep -q skipped; then echo passed; RES+=("pipeline:tests/test_report_names.py=passed")
-  elif [ $rc = 0 ] || [ $rc = 77 ]; then echo "FAILED (some tests skipped):"; echo "$out" | grep -i skip | head -3; fail=1; RES+=("pipeline:tests/test_report_names.py=failed")
+  if [[ $rc = 0 ]] && ! echo "$out" | grep -q skipped; then echo passed; RES+=("pipeline:tests/test_report_names.py=passed")
+  elif [[ $rc = 0 ]] || [[ $rc = 77 ]]; then echo "FAILED (some tests skipped):"; echo "$out" | grep -i skip | head -3; fail=1; RES+=("pipeline:tests/test_report_names.py=failed")
   else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:tests/test_report_names.py=failed"); fi
   if [[ -f "$DB/tests/test_quarterly_purge.py" ]]; then
     printf '%-45s ' "pipeline: tests/test_quarterly_purge.py"; out=$(cd "$DB" && LG_THROWAWAY_MONGO="$MONGO_HOST:$MONGO_PORT" LG_THROWAWAY_SLOT=$slot .venv/bin/python tests/test_quarterly_purge.py 2>&1); rc=$?; slot=$((slot + 1))
-    if [ $rc = 0 ] && ! echo "$out" | grep -q SKIPPED; then echo passed; RES+=("pipeline:tests/test_quarterly_purge.py=passed")
-    elif [ $rc = 0 ] || [ $rc = 77 ]; then echo "FAILED (the database part was skipped)"; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed")
+    if [[ $rc = 0 ]] && ! echo "$out" | grep -q SKIPPED; then echo passed; RES+=("pipeline:tests/test_quarterly_purge.py=passed")
+    elif [[ $rc = 0 ]] || [[ $rc = 77 ]]; then echo "FAILED (the database part was skipped)"; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed")
     else echo "FAILED ($rc)"; echo "$out" | tail -5; fail=1; RES+=("pipeline:tests/test_quarterly_purge.py=failed"); fi
   fi
 fi

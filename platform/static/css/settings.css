@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Settings page: same look as the platforms (app.css), but a normal scrolling page. */
-html, body.settings-page { overflow: auto; height: auto; min-height: 100%; }
+html { overflow: auto; height: auto; min-height: 100%; }
+/* the page scrolls, never the body: as a scroll box of its own the body was only as tall as its content, so an open list
+   was cut at its end and the rest of the window stayed black (2026-12-22) */
+body.settings-page { overflow: visible; height: auto; min-height: 100vh; min-height: 100dvh; }
 body.settings-page { background: radial-gradient(ellipse at 50% 0%, #121624 0%, var(--bg) 60%) fixed; }
-body.settings-page .hud { position: sticky; top: 0; }
-/* a phone: the sticky bar took the gutter as an offset and its right edge sat 8 px past the screen (2026-12-17) */
-@media (max-width: 700px) { body.settings-page .hud { left: auto; right: auto; margin: 0 var(--gutter); } }
+/* the bar goes with the page, as it always has (nothing could stick inside the body while it was a scroll box) */
+body.settings-page .hud { position: relative; inset: auto; }
+/* a phone: the bar keeps the gutter on both sides (2026-12-17) */
+@media (max-width: 700px) { body.settings-page .hud { margin: 0 var(--gutter); } }
+/* its menus open under the whole bar there: as wide as the button's right edge allows, a list ran out of the window on the left */
+@media (max-width: 700px) { body.settings-page .nav-menu { position: static; } body.settings-page .nav-menu-list { left: 0; } }
 .st-main { max-width: 1180px; margin: 0 auto; padding: 22px 16px 60px; display: grid; gap: 16px; }
 /* a grid column grows to its widest content (a wide table made the page 940 px wide on a phone): the cards may shrink,
    and a wide table scrolls inside its own box */
@@ -70,7 +76,7 @@ body.settings-page .hud { position: sticky; top: 0; }
 .st-apply-btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; transform: none; }
 .st-banner { padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(48,164,108,.55); background: rgba(48,164,108,.1); font-size: 13.5px; color: #c8f2dc; }
 .st-banner.err { border-color: rgba(229,72,77,.6); background: rgba(229,72,77,.1); color: #ffc9cb; }
-@media (max-width: 860px) { .st-country { grid-template-columns: 1fr; } .hud-right .demo-btn:not(:first-child) { display: none; } }
+@media (max-width: 860px) { .st-country { grid-template-columns: 1fr; } }
 
 /* Identify networks: button and progress window */
 .st-identify { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; }
@@ -360,7 +366,7 @@ body.settings-page .hud { position: sticky; top: 0; }
 .up-pane .up-state { font-weight: 600; margin: 8px 0 2px; overflow-wrap: anywhere; }
 .up-pane .up-done { color: #7fd99a; }
 .up-pane .up-failed, .up-pane .up-rolled_back { color: #ff8a8f; }
-.up-pane .up-log { list-style: none; margin: 10px 0 0; padding: 8px 10px; max-height: 420px; overflow: auto; border: 1px solid var(--border-strong);
+.up-pane .up-log { list-style: none; margin: 10px 0 12px; padding: 8px 10px; max-height: 420px; overflow: auto; border: 1px solid var(--border-strong);
   border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .up-pane .up-l { display: grid; grid-template-columns: 64px 92px 1fr; gap: 8px; }
 .up-pane .up-l .up-m { white-space: pre-wrap; overflow-wrap: anywhere; }

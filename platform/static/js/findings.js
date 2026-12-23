@@ -11,6 +11,8 @@
   let state = "open", data = { findings: [], statuses: [] };
 
   let loadSeq = 0;      // only the newest load draws: Open then All quickly, the reload after "Mark as sent" (review 2026-11-13)
+  // nobody waits for the list: one that was read but could not be shown says so in its place
+  const showList = () => window.LGLoader.later(load(), (words) => { window.LGLoader.ready(); $("fdList").replaceChildren(el("p", "fd-empty", `Could not show the findings: ${words}`)); });
   async function load(quiet) {
     const seq = ++loadSeq;
     // the searching logo whenever the list is read (first open, Open / All, after an action), not only the first time;
@@ -177,7 +179,7 @@
               body: JSON.stringify({ network: a.network, recipients: rec.value }) });
             const d = await rr.json().catch(() => ({}));
             if (!rr.ok) { m.textContent = d.error || `Not saved (HTTP ${rr.status})`; m.className = "fd-msg bad"; return; }
-            drafts.delete(rec.dataset.draft); window.LGFindingsLive?.mine(); load();
+            drafts.delete(rec.dataset.draft); window.LGFindingsLive?.mine(); showList();
           } catch { m.textContent = "The connection was interrupted. Try again."; m.className = "fd-msg bad"; }
           finally { go.disabled = false; }
         });
@@ -281,9 +283,10 @@
         parts.push(s);
       } else if (x.state === "ready" && x.devices) {
         parts.push(el("span", "fd-w-again", `${n0(x.devices)} device${x.devices === 1 ? "" : "s"}, reported in the latest report (${dayTxt(x.latest)})`));
-      } else if (x.state === "counting") {
-        parts.push(el("span", "fd-w-again lg-loading", "Comparing with the latest report…"));
-        clearTimeout(watchT);                           // one refresh for every card still counting
+      } else if (x.state === "counting" || x.state === "not_loaded") {
+        parts.push(x.state === "counting" ? el("span", "fd-w-again lg-loading", "Comparing with the latest report…")
+          : el("span", "fd-w-again", `The ${x.missing} of ${dayTxt(x.latest)} are not loaded yet: not compared`));
+        clearTimeout(watchT);                           // one refresh for every card still waiting
         watchT = setTimeout(() => { watchP = null; document.querySelectorAll(".fd-watch").forEach((n) => n.dispatchEvent(new Event("lg-refresh"))); }, 15000);
       }
       if (f.expired) parts.push(el("span", "fd-w-exp", "Time to act expired"));
@@ -339,106 +342,7 @@
   }
   // ---------------- an analyst's across-report views: the researcher's view and the analyst's, side by side, with the
   // figures management weighs (counts only), and management's decision; then the analyst generates the report
-  function bars(items, key) {
-    const w = el("div", "fd-bars"), mx = Math.max(1, ...items.map((x) => x[key]));
-    for (const x of items) {
-      const r = el("div", "fd-hbar"), t = el("span", "t"), i = el("i"); i.style.width = `${(100 * x[key]) / mx}%`; t.append(i);
-      r.append(el("span", "l", x.label), t, el("b", null, Number(x[key]).toLocaleString("en-US"))); w.append(r);
-    }
-    return w;
-  }
-  function reviewPanel(f, c) {
-    const rv = f.review, R = rv.researcher || {}, A = rv.analyst || {};
-    const p = el("section", "fd-review");
-    p.append(el("h3", null, "Which views does the report carry?"));
-    // "Devices per network / region" are the top 8 (combo_review.py): a heading with "Top 8 of 23 networks" when there are
-    // more (the view's totals; for networks the view's own network count when the server does not say)
-    const perList = (box, title, rows, all, noun) => {
-      box.append(el("h4", null, title));
-      const t = window.LGShare.cut(rows.length, Math.max(rows.length, Number(all) || 0), noun);
-      if (t) box.append(el("p", "hint", `${t}.`));
-      box.append(bars(rows, "devices"));
-    };
-    const cols = el("div", "fd-views");
-    // the drill-down first (2026-11-14): the figures of exactly the devices the analyst selected, which the report covers
-    const ticked = [A.patterns, A.infections, A.issues].some((x) => (x || []).length);
-    if (rv.drill && (ticked || !f.network || !R.regions)) {            // one organisation, nothing ticked: the same devices as beside it
-      const D = rv.drill, dc = el("article", "fd-view d");
-      dc.append(el("div", "fd-view-k", `${ticked || !f.network ? "What the analyst drilled down to" : "This organisation's devices"} (what the report covers)`));
-      const kd = el("div", "fd-kpis");
-      for (const [v, l] of [[D.devices, "devices"], [D.records, "records"], [D.networks, "networks"]]) {
-        const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); kd.append(t);
-      }
-      dc.append(kd);
-      if ((D.top_networks || []).length) perList(dc, "Devices per network", D.top_networks, (D.totals || {}).top_networks ?? (D.totals || {}).networks ?? D.networks, "networks");
-      if ((D.regions || []).length) perList(dc, "Devices per region", D.regions, (D.totals || {}).regions, "regions");
-      if ((D.per_day || []).length) dc.append(el("h4", null, "Records per day"), bars(D.per_day.map(([d, n]) => ({ label: d, n })), "n"));
-      p.append(dc);
-    }
-    // the researcher's view (with a drill-down: the whole combination, as context; one organisation's finding: its own)
-    const rc = el("article", "fd-view r"), whole = f.network ? "All of this organisation's devices" : `The whole ${kindWord(f)}`;
-    rc.append(el("div", "fd-view-k", rv.drill && (ticked || !f.network) ? `${whole} (context)` : "The researcher's view"), el("code", "fd-view-code", R.code || rv.source), el("p", "fd-view-what", R.what || ""));
-    const k = el("div", "fd-kpis");
-    for (const [v, l] of [[R.devices, "devices"], [R.records, "records"], [R.networks, "networks"], [R.repeat, "repeating (more than one day)"], [R.same_day, "several records, one day"]]) {
-      if (v == null) continue;                           // not known for this organisation alone: left out, never 0
-      const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k.append(t);
-    }
-    rc.append(k);
-    if (f.network && R.repeat == null) rc.append(el("p", "hint", "Repeats, regions and records per day are not shown: this finding was sent before they were counted for one organisation."));
-    if ((R.top_networks || []).length) perList(rc, "Devices per network", R.top_networks, (R.totals || {}).top_networks ?? (R.totals || {}).networks ?? R.networks, "networks");
-    if ((R.regions || []).length) perList(rc, "Devices per region", R.regions, (R.totals || {}).regions, "regions");
-    if ((R.per_day || []).length) rc.append(el("h4", null, "Records per day"), bars(R.per_day.map(([d, n]) => ({ label: d, n })), "n"));
-    // the analyst's view
-    const ac = el("article", "fd-view a");
-    ac.append(el("div", "fd-view-k", "The analyst's view: the same devices across reports"));
-    const k2 = el("div", "fd-kpis");
-    for (const [v, l] of [[A.multi_hosts, "devices in 2+ reports"], [(A.patterns || []).length, "patterns sent"],
-      ...(f.network || A.patterns_total == null ? [] : [[A.patterns_total, "patterns in all"]])]) {       // the whole search's: not one organisation's
-      const t = el("div"); t.append(el("b", null, Number(v || 0).toLocaleString("en-US")), el("span", null, l)); k2.append(t);
-    }
-    ac.append(k2);
-    for (const x of A.patterns || []) {
-      const b = el("div", "fd-pat");
-      b.append(el("div", "fd-pat-h", `${x.split || `${Number(x.hosts).toLocaleString("en-US")} host${x.hosts === 1 ? " shares" : "s share"} this exact infrastructure`} · across ${x.parts.length} reports`));
-      for (const pt of x.parts) { const r = el("div", "fd-pat-r"); r.append(el("b", null, `${pt.title} ${Number(x.hosts).toLocaleString("en-US")}`), el("span", null, pt.items.join(" + ") || "the report only")); b.append(r); }
-      b.append(el("code", "fd-view-code", x.code)); ac.append(b);
-    }
-    if (A.tally) {                                       // one row per exact set of reports, adding up to every device
-      const o = { more: "lg-btn sm", list: () => el("div"), put: (w, l) => { const r = el("div", "fd-pat-r"); r.append(el("b", null, l.label), el("span", null, window.LGTally.say(l))); w.append(r); } };
-      ac.append(el("h4", null, `Where these devices were seen${(A.any_of || []).length ? `, on any of these days (${A.any_of.join(", ")})` : ""}`), window.LGTally.draw(A.tally, o), window.LGTally.byReport(A.sources, A.tally.devices, o));
-    } else if ((A.sources || []).length && !f.network) { // sent before the groups were kept: the whole search's totals
-      ac.append(el("h4", null, "Where these devices were seen"));
-      for (const s of A.sources) ac.append(el("p", "fd-src", `${s.kind} ${s.reports.length}: ${s.reports.map((y) => `${y.title} (${y.hosts})`).join(" · ")}`));
-    }
-    cols.append(rc, ac); p.append(cols);
-    // the decision
-    if (rv.decision) {
-      p.append(el("p", `fd-rv-done ${rv.decision}`, `${rv.decision === "both" ? "Added the analyst's views" : rv.decision === "analyst" ? "The analyst's view (drilled down)" : rv.drilled ? "The researcher's view (drilled down)" : "The researcher's view"} · ${rv.by}${rv.comment ? `: ${rv.comment}` : ""}`));
-      if (data.can_search) { const a = el("a", "lg-btn sm primary", "Generate the report"); a.href = `/combinations?code=${encodeURIComponent(rv.source)}${dayQ(f)}`; a.title = "Open the code again, on the day it was reported: the report follows management's decision"; p.append(a); }
-    } else if (data.can_decide && f.open) {
-      const ta = el("textarea", "fd-in"); ta.rows = 2; ta.maxLength = 1000; ta.placeholder = "Your comment: the directive for the report";
-      keep(f, "review", ta);
-      const both = el("button", "lg-btn sm primary", "Add the analyst's views"); both.type = "button";
-      const only = el("button", "lg-btn sm", "Use the researcher's view only"); only.type = "button";
-      const m = el("span", "fd-msg");
-      const go = async (choice) => {
-        if (!ta.value.trim()) { m.textContent = "Write your comment (the directive) first."; m.className = "fd-msg bad"; ta.focus(); return; }
-        both.disabled = only.disabled = true;
-        try {
-          const r = await fetch(`/api/findings/${encodeURIComponent(f.id)}/review-decision`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
-            body: JSON.stringify({ choice, text: ta.value.trim() }) });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok) { m.textContent = d.error || `Not saved (HTTP ${r.status})`; m.className = "fd-msg bad"; return; }
-          done(f); Object.assign(f, d.finding); const n = card(f); c.replaceWith(n); n.classList.add("flash");
-        } catch { m.textContent = "The connection was interrupted. Try again."; m.className = "fd-msg bad"; }
-        finally { both.disabled = only.disabled = false; }
-      };
-      both.addEventListener("click", () => go("both")); only.addEventListener("click", () => go("researcher"));
-      const row = el("div", "fd-decide-row"); row.append(m, only, both);
-      p.append(el("small", "fd-rv-hint", "Your decision goes back to the analyst who asked; they then generate the report with the views you chose."), ta, row);
-    } else p.append(el("p", "fd-rv-done wait", "Waiting for management's decision."));
-    return p;
-  }
+  // (drawn by the review page: /review/<id>, review.js)
   function card(f) {
     const c = el("article", `fd-card s-${f.status}`); c.id = `f${f.id}`;
     const h = el("header", "fd-h");
@@ -583,13 +487,13 @@
         const cancel = el("button", "lg-btn sm ghost", "Cancel"); cancel.type = "button";
         ok.addEventListener("click", () => {
           if (!p.check()) { dmsg.textContent = `Choose ${window.LGPeople.label("analyst")}.`; dmsg.className = "fd-msg bad"; return; }
-          ok.disabled = true; send("accept", p.value(), ok);
+          ok.disabled = true; void send("accept", p.value(), ok);
         });
         cancel.addEventListener("click", () => { toBox.hidden = true; toBox.replaceChildren(); });
         const r2 = el("div", "fd-decide-row"); r2.append(cancel, ok);
         toBox.replaceChildren(h, p.el, r2); toBox.hidden = false; p.el.querySelector("select")?.focus();
       });
-      rej.addEventListener("click", () => { dmsg.textContent = ""; if (need(false)) send("reject"); });
+      rej.addEventListener("click", () => { dmsg.textContent = ""; if (need(false)) void send("reject"); });
       const row = el("div", "fd-decide-row"); row.append(dmsg, rej, acc);
       dec.append(dta, row, toBox);
       c.append(dec);
@@ -623,7 +527,7 @@
       const h = el("div", "fd-ask"); h.append(el("b", null, "Looking Glass asks:"), document.createTextNode(` to whom does it go? (${window.LGPeople.label(k)})`));
       const ok = el("button", "lg-btn sm primary", "Send it"); ok.type = "button";
       const cancel = el("button", "lg-btn sm ghost", "Cancel"); cancel.type = "button";
-      ok.addEventListener("click", () => { if (!toP.check()) { msg.textContent = `Choose ${window.LGPeople.label(k)}.`; msg.className = "fd-msg bad"; return; } ok.disabled = true; send(toP.value(), ok); });
+      ok.addEventListener("click", () => { if (!toP.check()) { msg.textContent = `Choose ${window.LGPeople.label(k)}.`; msg.className = "fd-msg bad"; return; } ok.disabled = true; void send(toP.value(), ok); });
       cancel.addEventListener("click", () => { toBox.hidden = true; toP = null; });
       const row = el("div", "fd-decide-row"); row.append(cancel, ok);
       toBox.append(h, toP.el, row); toBox.hidden = false; toP.el.querySelector("select")?.focus();
@@ -632,7 +536,7 @@
     go.addEventListener("click", () => {
       msg.textContent = "";
       if (KIND[sel.value] && window.LGPeople) ask();       // a hand-over: ask first
-      else send("");
+      else void send("");
     });
     mv.append(sel, com, go, msg);
     // no free "Move it on": the flow moves a finding by its own steps (sent to a manager, management's decision to the
@@ -644,7 +548,7 @@
     return c;
   }
   for (const b of document.querySelectorAll(".fd-tabs button")) b.addEventListener("click", () => {
-    state = b.dataset.state; for (const x of document.querySelectorAll(".fd-tabs button")) x.setAttribute("aria-selected", String(x === b)); load();
+    state = b.dataset.state; for (const x of document.querySelectorAll(".fd-tabs button")) x.setAttribute("aria-selected", String(x === b)); showList();
   });
   $("fdQ").addEventListener("input", draw);
   // someone else moves a finding on (sends it to this person, decides, replies): the list keeps up on its own
@@ -661,5 +565,5 @@
     return [...document.querySelectorAll("#fdList .fd-to")].some((t) => !t.hidden);
   };
   window.LGFindingsLive?.watch({ refresh: () => load(true), busy });
-  load();
+  showList();
 })();

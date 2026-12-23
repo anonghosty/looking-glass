@@ -79,7 +79,7 @@
         copy.textContent = r.ok ? "Copied" : "Not copied"; if (!r.ok) window.LGCopy.tell(r.message);
       });
       const open = el("a", "pill-btn", `Open finding ${d.finding}`); open.href = `/findings#f${d.finding.slice(1)}`;
-      msg.append(el("div", null, `Finding ${d.finding} sent to ${d.to || "the researcher"}: ${fmt(d.records)} records on ${fmt(d.hosts)} host${d.hosts === 1 ? "" : "s"}.`), code,
+      msg.append(el("div", null, `Finding ${d.finding} sent to ${d.to || "the researcher"}: ${window.LGShare.count(d.records, "record")} on ${fmt(d.hosts)} host${d.hosts === 1 ? "" : "s"}.`), code,
         el("div", "ac-sub", `Researchers and management see it as: ${d.label}`), copy, open);
       go.hidden = true;
     } catch { msg.textContent = "The connection was interrupted. Try again."; msg.className = "ac-msg bad"; go.disabled = false; }

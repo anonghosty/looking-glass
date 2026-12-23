@@ -147,9 +147,48 @@ ok("T8 200 locked tries on a real name: one finding, about whoever tried, with t
    and "Someone tried this account 200 times" in words(f[0]) and "wrong password or code, or locked out" in words(f[0]) and B1 in words(f[0]) and "Password accepted" not in words(f[0]), f)
 ok("T8 ... never the first level, however many (anyone can write these)", f[0]["level"] == "look"
    and judge([ev("login_failed", i, ip=f"192.0.2.{i % 250}") for i in range(3000)])[0]["level"] == "look")
-ok("T8 ... a few wrong tries, or an unknown name: nothing", not judge(flood[:9]) and not judge([dict(r, user="") for r in flood]))
+ok("T8 ... a few wrong tries: nothing", not judge(flood[:9]))
 many = judge([ev("login_failed", i, ip=f"192.0.2.{i % 20 + 1}") for i in range(40)])
 ok("T8 ... many addresses: three named, the rest counted", "and 17 more" in words(many[0]), many)
+
+
+def nobody(t, ip, event="login_failed", **k):
+    return ev(event, t, user="", ip=ip, detail="typed-by-example", **k)
+
+
+def sizes(found):
+    return sorted(len(x["rows"]) for x in found)
+
+
+KINDS = ("login_failed", "login_locked", "reset_requested", "reset_failed")
+eight = [nobody(i * 40, B1, KINDS[i % 4]) for i in range(8)]
+four = [nobody(i * 60, f"198.51.100.{i + 20}") for i in range(4)]
+f = judge(eight + four)
+ok("T22 names that do not exist: 8 tries from one address, 4 from four addresses of one /24: two findings", sizes(f) == [4, 8], f)
+said = {len(x["rows"]): words(x) for x in f}
+ok("T22 ... the number and the address are said, sign-ins and resets alike", "8 times within 5 minutes" in said.get(8, "")
+   and said.get(8, "").endswith(f"from {B1}") and "do not exist" in said.get(8, "") and "/24" not in said.get(8, ""), said)
+ok("T22 ... several addresses of one /24: said as such, with their number and no wider", "4 times" in said.get(4, "")
+   and "from 4 addresses of one network (198.51.100.0/24)" in said.get(4, ""), said)
+ok("T22 ... never the first level, however many", len(f) == 2 and all(x["level"] == "look" for x in f)
+   and [x["level"] for x in judge([nobody(i, f"192.0.2.{i % 250}") for i in range(3000)])] == ["look"])
+ok("T22 ... nothing typed is said", len(f) == 2 and not any("typed" in w for w in said.values()), said)
+ok("T22 ... mistyped twice, then right: nothing", not judge(eight[:2] + [ev("login", 90, ip=B1, flow="m")]))
+ok("T22 ... two addresses of different /24, two tries each: not added up", not judge([nobody(i, ip) for i in (0, 60) for ip in (A1, A2)]))
+ok("T22 ... IPv6 by its /64: one /64 is added up, the next one is not", sizes(judge([nobody(i, f"2001:db8:0:1::{i + 1}") for i in range(3)]
+   + [nobody(i, f"2001:db8:0:2::{i + 1}") for i in range(2)])) == [3])
+ok("T22 ... a text that is no address: such entries are not put together, and the others are still judged",
+   sizes(judge([nobody(i, ip) for i in range(3) for ip in ("not-an-address", "300.1.2.3")] + eight)) == [8])
+ok("T22 ... apart by more than the quiet time: not together", not judge([nobody(i * 3700, B1) for i in range(9)]))
+f = judge(eight + [ev("login_failed", 100 + i, ip=B1) for i in range(4)])
+ok("T23 four tries on an account from that address too: one finding, both numbers", sizes(f) == [12] and "8 times" in words(f[0])
+   and "Accounts that exist were tried 4 times" in words(f[0]), f)
+f = judge(eight + [ev("login_failed", 100 + i, ip=B1) for i in range(12)])
+ok("T23 ... twelve, so the account has its own line: still one finding, told there", sizes(f) == [20] and f[0]["level"] == "look"
+   and "Someone tried this account 12 times" in words(f[0]) and "Names that do not exist were tried too, 8 times" in words(f[0]), f)
+f = judge(eight + [ev("login_failed", 100 + i, ip=A1) for i in range(12)])
+ok("T23 ... the account tried from another address: two findings", sizes(f) == [8, 12], f)
+ok("T23 ... nine tries on an account alone stay under its own threshold", not judge([ev("login_failed", i, ip=B1) for i in range(9)] + eight[:2]))
 f = judge([start(i, f"n{i}") for i in range(500)])
 ok("T9 500 starts on one account: one finding, count 500", len(f) == 1 and "500 times" in words(f[0]) and len(f[0]["rows"]) == 500)
 planted = [start(0, "same"), start(5, "same", user="example-second", ip=A2, ua=FF), ev("login", 9, user="example-second", ip=A2, ua=FF, flow="same")]
@@ -169,6 +208,11 @@ ok("T13 entries from before the step was written, and a finish without a start: 
 for e_ in ("update_done", "update_rolled_back"):
     f = judge([start(i, f"g{i}") for i in range(5)] + [ev(e_, 60, user="example-admin")])
     ok(f"T12 ... {e_}: said, and never the first level", len(f) == 1 and "An update restarted" in words(f[0]) and f[0]["level"] == "look", f)
+for detail, restarted in (("Not updated, and the previous release could NOT be put back: git failed.", True),
+                          ("Not updated: the backup failed. The code was not changed.", False)):
+    f = judge([start(i, f"g{i}") for i in range(5)] + [ev("update_failed", 60, user="example-admin", detail=detail)])
+    ok(f"T12 ... update_failed, {'after' if restarted else 'before'} the restart: {'said' if restarted else 'not said'}",
+       len(f) == 1 and ("An update restarted" in words(f[0])) == restarted, f)
 ok("T14 the expired-password step is a finish", not judge([start(0, "a"), ev("password_expired", 30, flow="a")]))
 f = judge([start(0, "a", step="again"), start(0.3, "b", step="none"), ev("password_expired", 0.4, flow="b")])
 ok("T14 ... also without a second step, where the page sends the form again: never 'nothing was sent after it'", not f, f)
@@ -221,7 +265,7 @@ ok("T20 reasons are fixed words: nothing of the browser text in them", len(f) ==
 spray = [start(i * 60, f"s{i}", user=f"example-{i}", ip=B1) for i in range(3)]
 ok("three accounts from one address: first, with the number", all(x["level"] == "first" and "3 accounts from the same address" in words(x)
    for x in judge(spray)) and len(judge(spray)) == 3)
-for k, lo in (("AUDIT_STALL_REPEAT", "repeat"), ("AUDIT_TRIED_COUNT", "tried"), ("AUDIT_FAMILIAR_DAYS", "familiar")):
+for k, lo in (("AUDIT_STALL_REPEAT", "repeat"), ("AUDIT_TRIED_COUNT", "tried"), ("AUDIT_UNKNOWN_COUNT", "unknown"), ("AUDIT_FAMILIAR_DAYS", "familiar")):
     was = W.config()[lo]
     os.environ[k] = "not a number"
     ok(f"{k} not a number: the default", W.config()[lo] == was)
@@ -258,7 +302,7 @@ const getJSON = async (u) => { asked.push(u); if (answer instanceof Error) throw
   const D = JSON.parse(process.argv[1]), out = {};
   const wait = async () => { for (let i = 0; i < 20; i++) await null; };
   const see = () => ({ list: $("logTable").children[0].textContent, button: $("logOdd").textContent, on: $("logOdd").getAttribute("aria-pressed"),
-    alerts: !!$("logAlerts").checked, banner: $("banner").hidden ? "" : $("banner").textContent, asked: asked[asked.length - 1] });
+    alerts: !!$("logAlerts").checked, since: $("logSince").hidden ? "" : $("logSince").textContent, banner: $("banner").hidden ? "" : $("banner").textContent, asked: asked[asked.length - 1] });
   $("logAlerts").checked = true; answer = D.none; $("logOdd").click(); await wait(); out.none = see();
   answer = D.older; $("logOdd").click(); $("logOdd").click(); await wait(); out.older = see();
   answer = D.hidden; $("logOdd").click(); $("logOdd").click(); await wait(); out.hidden = see();
@@ -273,7 +317,7 @@ const getJSON = async (u) => { asked.push(u); if (answer instanceof Error) throw
 """
     row = {"t": 1, "label": "Password accepted at sign-in", "user": WHO, "detail": "", "alert": False}
     base_ = {"rows": [], "total": 0, "counts": {"auth": 3}, "suspicious": 0, "wait_minutes": 20}
-    o, err = H.run(JS, {"none": base_, "older": dict(base_, not_judged_before=True), "hidden": dict(base_, suspicious=4), "broken": dict(base_, suspicious=None, rows=[row], total=1),
+    o, err = H.run(JS, {"none": base_, "older": dict(base_, not_judged_before=True, judged_from="2026-01-02"), "hidden": dict(base_, suspicious=4), "broken": dict(base_, suspicious=None, rows=[row], total=1),
                         "found": dict(base_, suspicious=1, total=1, rows=[dict(row, suspicious={"level": "look", "reasons": ["made-up reason"]})])})
     o = o or {}
     s = lambda k, w: (o.get(k) or {}).get(w)  # noqa: E731
@@ -283,10 +327,12 @@ const getJSON = async (u) => { asked.push(u); if (answer instanceof Error) throw
        and "suspicious=0" in (s("alerts", "asked") or ""), o.get("alerts") or err)
     ok("nothing suspicious in the period: said, with the waiting time in use", "No suspicious sign-ins in the period" in (s("none", "list") or "")
        and "after 20 minutes" in (s("none", "list") or "") and s("none", "button") == "Suspicious (0)", o.get("none") or err)
-    NOTE = "Unfinished sign-ins are known only from this release on; earlier entries are not judged."
+    NOTE = "Unfinished sign-ins are judged from 2026-01-02 on; earlier ones are not."
     ok("... a period from before the first flow id: said that those days are not judged, and only then",
        NOTE in (s("older", "list") or "") and "No suspicious sign-ins" in (s("older", "list") or "") and s("none", "list")
        and NOTE not in s("none", "list"), o.get("older") or err)
+    ok("... said beside the count too, and only then", s("older", "since") == NOTE and s("none", "since") == ""
+       and s("found", "since") == "", o.get("older") or err)
     ok("only the search hides them: said, with their number", "None of the 4 suspicious sign-ins" in (s("hidden", "list") or ""), o.get("hidden") or err)
     ok("could not be worked out: the list is there, said in words, never (0)", "Password accepted" in (s("broken", "list") or "")
        and s("broken", "button") == "Suspicious" and "could not be worked out" in (s("broken", "banner") or ""), o.get("broken") or err)
@@ -332,6 +378,8 @@ try:
             start(base - 3 * 86400 - 39000, "secretflow02", user=MARK, ip=B1, ua=EVIL),
             start(base - 3 * 86400 - 30000, "st1", user="lg-selftest-example"),
             start(base - 3 * 86400 - 30000, "st2", user="lg-test-example", ip=A2),
+            *[nobody(base - 5 * 86400 + 60 * i, f"203.0.113.{i + 30}", KINDS[i]) for i in range(4)],      # 5 days ago, nobody's
+            *[nobody(base - 5 * 86400 + 60 * i, "127.0.0.1", ua="LookingGlass-retest") for i in range(5)],
             # a person's entry that names a check's account (the client's name from outside: check_auditor_portal.py)
             start(base - 3 * 86400 - 20000, "imit", user="example-imitated", target=auth.CHECK_PREFIX + "example", ip=B1.replace("9", "8"))],
             key=lambda r: r["t"]):
@@ -348,6 +396,11 @@ try:
        and get("auditor", f"/api/audit/events?tab=auth&suspicious=1&selftests=1&{P}").json["total"] == 4)
     j2 = get("auditor", f"/api/audit/events?tab=auth&{P}").json
     ok("without the filter every entry is there, two of them marked", j2["total"] == 4 and sum(1 for r in j2["rows"] if r.get("suspicious")) == 2, j2["total"])
+    d5 = f"tab=auth&suspicious=1&from={D(5)}&to={D(5)}"
+    j5 = get("auditor", f"/api/audit/events?{d5}").json
+    ok("names that do not exist: listed and counted, the self-test's own only with the tick", j5["suspicious"] == j5["total"] == 1
+       and "4 addresses of one network (203.0.113.0/24)" in " ".join(j5["rows"][0]["suspicious"]["reasons"]) and j5["rows"][0]["user"] == ""
+       and get("auditor", f"/api/audit/events?{d5}&selftests=1").json["total"] == 2, j5)
     first = [r["suspicious"]["level"] for r in j["rows"]]
     ok("the filter: look at this first comes first, although it is the older one", first == ["first", "look"], [(r["user"], r["t"]) for r in j["rows"]])
     pg1 = get("auditor", f"/api/audit/events?tab=auth&suspicious=1&limit=1&{P}").json["rows"]
@@ -355,6 +408,8 @@ try:
     ok("a period that reaches before the first entry with a flow id is marked, one that starts with it is not",
        get("auditor", f"/api/audit/events?tab=auth&suspicious=1&from={D(7)}&to={D(4)}").json["not_judged_before"] is True
        and get("auditor", f"/api/audit/events?tab=auth&suspicious=1&from={D(6)}&to={D(4)}").json["not_judged_before"] is False)
+    ok("... with the day they are judged from", get("auditor", f"/api/audit/events?tab=auth&from={D(7)}&to={D(4)}").json["judged_from"] == D(6)
+       and get("auditor", f"/api/audit/events?tab=auth&from={D(7)}&to={D(7)}").json["judged_from"] == "")
     ok("the older audit list's search does not look inside the flow id", get("auditor", "/api/admin/audit?q=secretflow").json["total"] == 0)
     ok("with a search the pairs are still judged first", get("auditor", f"/api/audit/events?tab=auth&suspicious=1&q=midnight&{P}").json["total"] == 0)
     ok("nothing is written by looking", os.path.getsize(audit.path) == size)

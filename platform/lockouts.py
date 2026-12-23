@@ -41,13 +41,17 @@ def audit_entry(throttle, ip, name, cleared, codes=False):
     return (ip if (unknown or not name) else name), f"{what} · {cleared} counter(s) cleared"
 
 
-def old_session(throttle, ip):
+def old_session(throttle, ip, plain=None):
     """What a session too old for changes is told (auth.py fresh). Where the address is locked, signing in again is stopped
-    too: what works instead."""
-    if throttle.address_locked(ip):
+    too: what works instead, the server's command only to who may unlock ('users'). plain: the text elsewhere (none: the
+    one below). throttle: None where a page was not given it."""
+    if throttle and throttle.address_locked(ip):
+        unlocks = "users" in (getattr(g, "user", None) or {}).get("perms", ())
         return ("This sign-in is older than 12 hours, and this address is locked: signing in again does not work from here. Do "
-                "not sign out: ask another administrator, or use manage/unlock_signin.py on the server.")
-    return "For your security, sign out and sign in again to make changes."
+                "not sign out: " + ("ask another administrator, or use manage/unlock_signin.py on the server." if unlocks
+                                    else "ask an administrator."))
+    return plain or ("For your security, sign out and sign in again to make changes (stay-signed-in sessions older than 12 hours can "
+                     "only view).")
 
 
 def lift(throttle, ip, name):

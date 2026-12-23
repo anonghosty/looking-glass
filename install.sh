@@ -85,6 +85,9 @@ if [[ -n "$ANSWERS" ]]; then
     if [[ ${#v} -ge 2 && ( ( $v == \"*\" ) || ( $v == \'*\' ) ) ]]; then v="${v:1:${#v}-2}"; fi
     ANS["$k"]="$v"
   done < "$ANSWERS"
+  case "${ANS[IMAP_VERIFY_TLS]:-}" in [Nn]|[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|[Oo][Ff][Ff]|0)
+    echo "$ANSWERS: IMAP_VERIFY_TLS is gone, the mail server's certificate is always checked. Remove that line; a mail server's own certificate is named in IMAP_TLS_CA_FILE there. Nothing was changed." >&2; exit 1 ;;
+  esac
 fi
 
 # ---------------------------------------------------------------------------------------------------------- look
@@ -137,15 +140,15 @@ say() { log "$*"; [[ "$UI" = text ]] && printf '%s\n' "$*"; return 0; }
 H=20; W=76
 fit_windows() {  # wider windows on wide terminals (text wraps less), never wider than the terminal
   local cols; cols=$(tput cols 2>/dev/null || echo 80)
-  W=$(( cols >= 104 ? 96 : cols - 6 )); [ "$W" -lt 60 ] && W=60
+  W=$(( cols >= 104 ? 96 : cols - 6 )); [[ "$W" -lt 60 ]] && W=60
   local rows; rows=$(tput lines 2>/dev/null || echo 24)
-  H=$(( rows >= 30 ? 24 : rows - 4 )); [ "$H" -lt 16 ] && H=16
+  H=$(( rows >= 30 ? 24 : rows - 4 )); [[ "$H" -lt 16 ]] && H=16
   return 0
 }
 LAST="$ROOT/install-logs/last.answers"
 declare -A PREV=() MEM=()
 if [[ -r "$LAST" ]]; then
-  while IFS= read -r line || [ -n "$line" ]; do [[ $line == *=* ]] && PREV["${line%%=*}"]="${line#*=}"; done < "$LAST"
+  while IFS= read -r line || [[ -n "$line" ]]; do [[ $line == *=* ]] && PREV["${line%%=*}"]="${line#*=}"; done < "$LAST"
 fi
 # never saved for next time: passwords, tokens, secrets and API keys (external review, 2026-11-12: the Shadowserver API
 # key went into last.answers and the install log)
@@ -174,7 +177,7 @@ _pre() {  # KEY DEFAULT -> sets REPLY and returns 0 when answered without asking
 # their order, not their name: a check that failed and was retried asks the same question twice. If the questions no
 # longer match (something changed meanwhile), replaying stops and the questions are asked from there on.
 QN=0; declare -a STEPS=() SHOWN=() REPLAY_K=() REPLAY_V=(); REPLAY_TO=0
-if [ -n "${LG_BACK_TO:-}" ] && [[ $LG_BACK_TO =~ ^[0-9]+$ ]]; then
+if [[ -n "${LG_BACK_TO:-}" ]] && [[ $LG_BACK_TO =~ ^[0-9]+$ ]]; then
   REPLAY_TO="$LG_BACK_TO"
   for ((i = 1; i <= ${LG_BACK_N:-0}; i++)); do
     v="LG_BACK_$i"; d="$(printf '%s' "${!v:-}" | base64 -d 2>/dev/null || true)"
@@ -199,7 +202,7 @@ record() { STEPS[QN]="$1"$'\t'"$2"; }      # KEY VALUE: in memory only
 shown() { SHOWN+=("$QN"); }
 go_back() {  # back to the question before this one
   local i t=0
-  for ((i = ${#SHOWN[@]} - 1; i >= 0; i--)); do [ "${SHOWN[i]}" -lt "$QN" ] && { t="${SHOWN[i]}"; break; }; done
+  for ((i = ${#SHOWN[@]} - 1; i >= 0; i--)); do [[ "${SHOWN[i]}" -lt "$QN" ]] && { t="${SHOWN[i]}"; break; }; done
   if [[ "$t" = 0 ]]; then msg "Back" "This is the first question."; return 1; fi
   log "back: from question $QN to question $t"
   export LG_BACK_TO="$t" LG_BACK_N="$t" LG_BACK_LOG="$LOG"
@@ -240,7 +243,7 @@ ask_yesno() {  # KEY TITLE TEXT DEFAULT(yes|no) -> REPLY=yes|no
     else
       printf '\n%s%s%s\n%s\n' "$B" "$t" "$R" "$x"
       read -rp "  [${def}] yes/no (< back): " a; a="${a:-$def}"
-      if [ "$a" = "<" ]; then go_back || true; continue; fi
+      if [[ "$a" = "<" ]]; then go_back || true; continue; fi
       [[ ${a,,} == y* ]] && REPLY=yes || REPLY=no
     fi
     break
@@ -263,7 +266,7 @@ ask_input() {  # KEY TITLE TEXT DEFAULT [validator]
         if [[ "$rc" = 1 ]]; then go_back || true; continue; elif [[ "$rc" != 0 ]]; then cancelled; fi
       else
         printf '\n%s%s%s\n%s\n' "$B" "$t" "$R" "$x"; read -rp "  [${def}] (< back): " REPLY
-        if [ "$REPLY" = "<" ]; then go_back || true; continue; fi
+        if [[ "$REPLY" = "<" ]]; then go_back || true; continue; fi
         REPLY="${REPLY:-$def}"
       fi
     fi
@@ -272,7 +275,7 @@ ask_input() {  # KEY TITLE TEXT DEFAULT [validator]
       if [[ -n "${ANS[$k]+x}" ]] || [[ "$INTERACTIVE" = 0 ]]; then echo "Answer for $k is not valid: $err" >&2; exit 1; fi
       msg "Please check" "$err"; continue
     fi
-    if is_private "$k"; then log "answer $k ($([ -n "$REPLY" ] && echo given || echo empty))"; else log "answer $k = ${REPLY:0:60}"; remember "$k" "$REPLY"; fi
+    if is_private "$k"; then log "answer $k ($([[ -n "$REPLY" ]] && echo given || echo empty))"; else log "answer $k = ${REPLY:0:60}"; remember "$k" "$REPLY"; fi
     record "$k" "$REPLY"
     return 0
   done
@@ -357,7 +360,7 @@ ask_secret() {  # KEY TITLE TEXT [allow-empty]  -> REPLY (never logged)
       if [[ "$rc" = 1 ]]; then go_back || true; continue; elif [[ "$rc" != 0 ]]; then cancelled; fi
     else
       printf '\n%s%s%s\n%s\n' "$B" "$t" "$R" "$x"; read -rsp "  (hidden; < back): " a; echo
-      if [ "$a" = "<" ]; then go_back || true; continue; fi
+      if [[ "$a" = "<" ]]; then go_back || true; continue; fi
     fi
     if [[ -z "$a" ]]; then [[ "$empty" = yes ]] && { REPLY=""; log "answer $k (secret, empty)"; record "$k" ""; return 0; }; msg "Please check" "This cannot be empty."; continue; fi
     # asked again here, before anything is installed: never refused half way through the installation (audit 2026-11-27)
@@ -378,12 +381,12 @@ ask_menu() {  # KEY TITLE TEXT DEFAULT tag item [tag item...]
   [[ -n "$STEP_DEF" ]] && def="$STEP_DEF"
   if _pre "$k" "$def"; then
     local ok=0 i; for ((i = 1; i <= $#; i += 2)); do [[ "${!i}" = "$REPLY" ]] && ok=1; done
-    [ $ok = 1 ] || { echo "Answer for $k must be one of the menu choices, not '$REPLY'." >&2; exit 1; }
+    [[ $ok = 1 ]] || { echo "Answer for $k must be one of the menu choices, not '$REPLY'." >&2; exit 1; }
     remember "$k" "$REPLY"; record "$k" "$REPLY"; return 0
   fi
   shown
   if [[ "$UI" = dialog ]]; then
-    local n=$(( $# / 2 )) rc=0; [ $n -gt 12 ] && n=12
+    local n=$(( $# / 2 )) rc=0; [[ $n -gt 12 ]] && n=12
     while :; do
       rc=0
       REPLY=$(whiptail --title " $t " --backtitle "$TITLE" --cancel-button Back --default-item "$def" --menu "$x\n\n$BACK_HINT" $(( n + 13 )) $W $n "$@" 3>&1 1>&2 2>&3) || rc=$?
@@ -397,7 +400,7 @@ ask_menu() {  # KEY TITLE TEXT DEFAULT tag item [tag item...]
     local d=1 j; for j in "${!tags[@]}"; do [[ "${tags[$j]}" = "$def" ]] && d=$((j + 1)); done
     while :; do
       read -rp "  choice [$d] (< back): " a; a="${a:-$d}"
-      if [ "$a" = "<" ]; then go_back || true; continue; fi
+      if [[ "$a" = "<" ]]; then go_back || true; continue; fi
       if [[ $a =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le ${#tags[@]} ]; then REPLY="${tags[$((a - 1))]}"; break; fi
       for j in "${!tags[@]}"; do [[ "${tags[$j],,}" = "${a,,}" ]] && { REPLY="${tags[$j]}"; break 2; }; done
     done
@@ -445,13 +448,13 @@ gauge_ask() {  # MESSAGE -> APT_CHOICE = wait | stop-update | cancel (the progre
 }
 gauge() {  # PERCENT MESSAGE
   PCT="$1"; GAUGE_MSG="$2"; log "== [$1%] $2"
-  if [ $GAUGE_OPEN = 1 ]; then printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&3
-  elif [ $GAUGE_OPEN = 2 ]; then gauge_status "$1" "$2"
+  if [[ $GAUGE_OPEN = 1 ]]; then printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&3
+  elif [[ $GAUGE_OPEN = 2 ]]; then gauge_status "$1" "$2"
   else printf '\n%s[%3s%%]%s %s%s%s\n' "$CYN" "$1" "$R" "$B" "$2" "$R"; fi
 }
 gauge_close() {
-  if [ $GAUGE_OPEN = 1 ]; then exec 3>&-; GAUGE_OPEN=0; sleep 0.3
-  elif [ $GAUGE_OPEN = 2 ]; then          # the progress screen ends and gives the terminal back as it was
+  if [[ $GAUGE_OPEN = 1 ]]; then exec 3>&-; GAUGE_OPEN=0; sleep 0.3
+  elif [[ $GAUGE_OPEN = 2 ]]; then          # the progress screen ends and gives the terminal back as it was
     echo STOP > "$GAUGE_STATUS"; GAUGE_OPEN=0
     for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$GAUGE_PID" 2>/dev/null || break; sleep 0.1; done
     kill "$GAUGE_PID" 2>/dev/null || true; wait "$GAUGE_PID" 2>/dev/null || true; rm -f "$GAUGE_STATUS"
@@ -459,7 +462,7 @@ gauge_close() {
 }
 # the terminal was resized: draw the progress window again at the new size, same percentage and step
 gauge_redraw() {
-  [ $GAUGE_OPEN = 1 ] || return 0           # (the progress screen redraws itself at the new size)
+  [[ $GAUGE_OPEN = 1 ]] || return 0           # (the progress screen redraws itself at the new size)
   exec 3>&-; GAUGE_OPEN=0
   [[ -n "$GAUGE_PID" ]] && { wait "$GAUGE_PID" 2>/dev/null || true; }
   clear; gauge_open
@@ -473,7 +476,7 @@ bg_wait() {
   # while it runs, what it is doing (item 5b, 2026-12-08: a download on a slow line looked stuck): every second
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1 & wait $! 2>/dev/null || true          # (a resize interrupts this wait, to redraw)
-    n=$((n + 1)); [ $((n % 2)) = 0 ] && live_line "$t0"
+    n=$((n + 1)); [[ $((n % 2)) = 0 ]] && live_line "$t0"
   done
   live_end
   while :; do
@@ -494,23 +497,23 @@ live_line() {  # T0: the step's start ($SECONDS)
   local line el; el=$(( SECONDS - $1 ))
   el="$(printf '%d:%02d' $((el / 60)) $((el % 60)))"
   line="$(log_now)"
-  if [ $GAUGE_OPEN = 1 ]; then
+  if [[ $GAUGE_OPEN = 1 ]]; then
     printf 'XXX\n%s\n%s\n\n%s  %s\nXXX\n' "$PCT" "$GAUGE_MSG" "$el" "${line:0:$((W - 16))}" >&3 2>/dev/null || true
-  elif [ $GAUGE_OPEN = 0 ] && [[ "$UI" = text ]]; then
+  elif [[ $GAUGE_OPEN = 0 ]] && [[ "$UI" = text ]]; then
     if [[ -t 1 ]]; then
       local cols; cols=$(tput cols 2>/dev/null || echo 80)
       printf '\r\033[K       %s  %s' "$el" "${line:0:$((cols - 16))}"; LIVE_OPEN=1
-    elif [[ "$line" != "$LIVE_LAST" ]] && [ $((SECONDS - LIVE_T)) -ge 10 ]; then
+    elif [[ "$line" != "$LIVE_LAST" ]] && [[ $((SECONDS - LIVE_T)) -ge 10 ]]; then
       printf '       %s  %s\n' "$el" "$line"; LIVE_LAST="$line"; LIVE_T=$SECONDS
     fi
   fi
   return 0
 }
-live_end() { [ $LIVE_OPEN = 1 ] && printf '\r\033[K'; LIVE_OPEN=0; LIVE_LAST=""; LIVE_T=-100; return 0; }
+live_end() { [[ $LIVE_OPEN = 1 ]] && printf '\r\033[K'; LIVE_OPEN=0; LIVE_LAST=""; LIVE_T=-100; return 0; }
 run() {  # LABEL command...   output to the log; on failure show the end of the log and stop
   local label="$1"; shift
   log "\$ $label"
-  if bg_wait "$@"; then [ $GAUGE_OPEN != 0 ] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
+  if bg_wait "$@"; then [[ $GAUGE_OPEN != 0 ]] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
   local rc=$?
   gauge_close
   fail "$label failed (exit code $rc)."
@@ -585,11 +588,17 @@ print(", ".join(k for k in old if k not in sys.argv[3:] and old[k] != example.ge
 EOF
 }
 imap_ca() {  # the mail server's own certificate, named in database/.env before a re-install: used by the login check and kept, but only for the same mail server; for another one it is not used, and said (IMAP_CA_NOTE)
+  [[ -z "${CERT_FOR:-}" ]] || [[ "$CERT_FOR" != "$IMAP_SERVER" ]] || return 0      # answered in this run for this server: the answer stands
   local f; f="$(env_get "$DB_DIR/.env" IMAP_TLS_CA_FILE)"
   IMAP_TLS_CA_FILE=""; IMAP_CA_NOTE=""
   [[ -n "$f" ]] || return 0
   if [[ -n "$IMAP_SERVER" ]] && [[ "${IMAP_SERVER,,}" = "$(env_get "$DB_DIR/.env" IMAP_SERVER | tr '[:upper:]' '[:lower:]')" ]]; then IMAP_TLS_CA_FILE="$f"
   else IMAP_CA_NOTE="the certificate file of the earlier mail server (IMAP_TLS_CA_FILE) is not used"; fi
+}
+imap_off_note() {  # what to say of a kept database/.env that still switches the certificate check off (database/switches.py), else nothing
+  case "$(env_get "$DB_DIR/.env" MAIL_PROVIDER | tr -d '[:space:]')" in ""|[Ii][Mm][Aa][Pp]) ;; *) return 0;; esac
+  case "$(env_get "$DB_DIR/.env" IMAP_VERIFY_TLS | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+    false|no|off|0) echo "; NO E-MAIL IS READ while IMAP_VERIFY_TLS stands switched off in it: docs/MAIL_SETUP.md, D";; esac
 }
 mail_auth_word() {  # MAIL_AUTH as the pipeline reads it (database/switches.py mail_auth): log when not set, also with a comment behind it; a word that is none of its own ("off" with a comment too) counts as enforce
   local w="${1,,}"
@@ -696,7 +705,7 @@ v_mongo_port() {  # free, or already our own MongoDB (a re-run)
   v_port "$1" || return 1
   in_use "$1" || return 0
   if systemctl is-active --quiet mongod 2>/dev/null && grep -qE "^[[:space:]]*port:[[:space:]]*$1[[:space:]]*$" /etc/mongod.conf 2>/dev/null; then return 0; fi
-  echo "Port $1 is already used by another program$([ $IS_WSL = 1 ] && echo ' (on WSL this can be another Linux distribution or Windows)'). Choose a free port, for example 27018."
+  echo "Port $1 is already used by another program$([[ $IS_WSL = 1 ]] && echo ' (on WSL this can be another Linux distribution or Windows)'). Choose a free port, for example 27018."
   return 1
 }
 # ports that Chrome, Edge and Firefox refuse to open ("ERR_UNSAFE_PORT"; their shared list, 2026)
@@ -718,6 +727,32 @@ lg_service() {
   fi
   printf '%s\n' "${s:-looking-glass}"
 }
+one_service() {  # NAME: stopped, before anything is changed, when this folder's web service is installed under another name and in use: two would claim the same port
+  local dir=/etc/systemd/system f u wd list units=()
+  for f in "$dir"/*.service; do
+    u="${f##*/}"; u="${u%.service}"
+    [[ -f "$f" && ! -L "$f" && "$u" != "$1" ]] && grep -q '^ExecStart=.*gunicorn' "$f" 2>/dev/null || continue
+    wd="$(sed -n 's/^WorkingDirectory=//p' "$f" | head -n1)"
+    [[ -n "$wd" ]] && [[ "$(realpath -m "$wd")" = "$(realpath -m "$PF_DIR")" ]] || continue
+    systemctl is-active --quiet "$u" 2>/dev/null || systemctl is-enabled --quiet "$u" 2>/dev/null || continue
+    mapfile -t units < <(python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import os, sys
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/deploy"]
+import service_unit
+print(*(x for x in sorted(service_unit.own_units(sys.argv[2])) if os.path.lexists(os.path.join(sys.argv[3], x))), sep="\n")' "$PF_DIR" "$u" "$dir" 2>/dev/null || true)
+    [[ -n "${units[0]:-}" ]] || units=("$u.service")
+    printf -v list ' %q' "${units[@]}"      # to be pasted into a shell: a unit name may hold a backslash
+    MEM[SERVICE_NAME]="$u"      # what the next run offers
+    fail "This Looking Glass already runs as the service $u, so a second one named $1 was not set up. Nothing of Looking Glass was changed.
+
+Run ./install.sh again and give $u as the service name (SERVICE_NAME=$u in an answers file).
+To rename it instead, take the old units away first, then run ./install.sh again with the new name:
+  sudo systemctl disable --now --$list
+  (cd $dir && sudo rm --$list)
+  sudo systemctl daemon-reload
+Connectors in use: run sudo platform/deploy/connectors_timer.sh install after that."
+  done
+  return 0
+}
 lg_binds() {  # PORT [ADDRESS-PATTERN]: that service listens on it (--bind A:P, --bind=A:P, as deploy/service_unit.py writes it)
   local a="${2:-[^ ;]*}"
   systemctl show -p ExecStart --value "$(lg_service)" 2>/dev/null | grep -qE -- "--bind[= ]$a:$1( |;|$)"
@@ -729,12 +764,12 @@ v_lg_port() {  # free, or already a Looking Glass service (a re-run); never one 
   # Caddy in front of an earlier installation (deploy/caddy_front.sh) listens on the public port: a re-run keeps it
   head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass' && grep -qE "^https://[^ ]*:$1 \{|^https://:$1 \{" /etc/caddy/Caddyfile && return 0
   # Looking Glass itself on that port (any address: behind Caddy it listens on 127.0.0.1), under its own service name
-  [ "$(stat -c %U "$PF_DIR" 2>/dev/null)" = "$(id -un)" ] && lg_binds "$1" && return 0
-  echo "Port $1 is already used by another program$([ $IS_WSL = 1 ] && echo ' (on WSL this can be another Linux distribution or Windows)'). Choose a free port, for example 5088."
+  [[ "$(stat -c %U "$PF_DIR" 2>/dev/null)" = "$(id -un)" ]] && lg_binds "$1" && return 0
+  echo "Port $1 is already used by another program$([[ $IS_WSL = 1 ]] && echo ' (on WSL this can be another Linux distribution or Windows)'). Choose a free port, for example 5088."
   return 1
 }
 v_time() { [[ $1 == off || $1 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "Use HH:MM on the 24-hour clock (for example 06:30), or off."; return 1; }; }
-v_agekey() { [ -z "$1" ] || [[ $1 =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "Paste the one public line that starts with age1 (age-keygen -y looking-glass-backup-key.txt on your own computer), never the key file. For another kind of key, copy the file instead. Or leave it empty."; return 1; }; }
+v_agekey() { [[ -z "$1" ]] || [[ $1 =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "Paste the one public line that starts with age1 (age-keygen -y looking-glass-backup-key.txt on your own computer), never the key file. For another kind of key, copy the file instead. Or leave it empty."; return 1; }; }
 v_guid() { [[ $1 =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || { echo "The client ID looks like 1a2b3c4d-1234-5678-9abc-0123456789ab (Overview page of the app)."; return 1; }; }
 v_keyfile() {
   local p="${1/#\~/$HOME}"
@@ -767,6 +802,23 @@ v_internal_host() {
   return 1
 }
 v_ca_file() { [[ -z "$1" ]] || [[ -f "$1" ]] || { echo "No such file: $1"; return 1; }; }
+v_imap_ca() {  # empty, or a file with a certificate in it, found and read as the pipeline does (mail_sources.py _tls_context)
+  [[ -z "$1" ]] || python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$1" "$DB_DIR" <<'EOF' || return 1
+import os, ssl, sys
+p = os.path.join(sys.argv[2], os.path.expanduser(sys.argv[1]))
+why = "" if os.path.isfile(p) else f"No such file: {p}"
+try:
+    if not why and not ssl.create_default_context(cafile=p).cert_store_stats()["x509"]:
+        why = f"No certificate (PEM) in {p}"
+except ssl.SSLError:
+    why = f"No certificate (PEM) in {p}"
+except OSError:
+    why = f"{p} cannot be read by this account, which the pipeline runs as."
+if why:
+    print(why)
+    sys.exit(1)
+EOF
+}
 v_file() { [[ -n "$1" ]] && [[ -f "$1" ]] && [[ -r "$1" ]] || { echo "No readable file at: ${1:-(empty)}"; return 1; }; }
 v_domain() {  # a domain name people type: letters, digits, dashes, dots, a top-level name; no scheme, port or path
   [[ $1 == *://* || $1 == */* || $1 == *:* ]] && { echo "Type only the domain (for example lookingglass.example.org), without https://, a port or a path."; return 1; }
@@ -895,6 +947,67 @@ trust_kept() {  # Caddy in front of a kept platform/.env: without TRUST_PROXY=1 
   run "TRUST_PROXY=1 in the kept platform/.env" sudo bash "$PF_DIR/deploy/caddy_front.sh" trust-proxy --project "$PF_DIR"
   TRUST_NOTE="TRUST_PROXY=1 was set in the kept platform/.env, because Caddy is in front now."
 }
+tls_names() {  # CERTIFICATE -> the names, then the addresses it is for, one per line, without localhost's (the order of caddy_front.sh cert_name)
+  local san
+  san="$(openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')" || return 0
+  printf '%s\n' "$san" | sed -n 's/^DNS://p' | grep -vx 'localhost' || true
+  printf '%s\n' "$san" | sed -n 's/^IP Address://p' | grep -vxE '127\..*|::1|0:0:0:0:0:0:0:1' || true
+}
+tls_self() {  # CERTIFICATE: signed by itself
+  [[ "$(openssl x509 -in "$1" -noout -subject 2>/dev/null | cut -d= -f2-)" = "$(openssl x509 -in "$1" -noout -issuer 2>/dev/null | cut -d= -f2-)" ]]
+}
+tls_good() {  # CERTIFICATE KEY: they belong together, the date is good, Caddy can ask for its name (caddy_front.sh cert_name), and a self-signed one still names an address of this computer (net_drift.py, as the bell asks it)
+  local pub
+  openssl x509 -in "$1" -noout -checkend 0 >/dev/null 2>&1 || return 1
+  pub="$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null)" || return 1
+  [[ -n "$pub" ]] && [[ "$pub" = "$(openssl pkey -in "$2" -passin pass: -pubout 2>/dev/null)" ]] || return 1
+  [[ ${#TLS_NAMES[@]} -gt 0 ]] && [[ "${TLS_NAMES[0]}" != \** ]] || return 1
+  python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import net_drift
+sys.exit(1 if any(d["key"].startswith("cert:") for d in net_drift.drift(sys.argv[1], env={"ACCESS_MODE": "private"})) else 0)' "$PF_DIR" 2>/dev/null
+}
+tls_bought() {  # CERTIFICATE: this very one was put there by install_cert.py (the domain answer, manage/install_cert.sh), which notes its fingerprint; one copied in by hand has no such note, and a note that cannot be read counts as none
+  local fp
+  fp="$(openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 | tr -d ':')" || return 1
+  [[ -n "$fp" ]] && python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    note = json.load(fh)
+sys.exit(0 if isinstance(note, dict) and note.get("fingerprint") == "SHA256:" + sys.argv[2] else 1)' "${1%/*}/meta.json" "$fp" 2>/dev/null
+}
+tls_plan() {  # the self-signed choice with a certificate already in data/tls: a good one stays (every screen trusts it) unless it was bought for a domain, else a new one is made (make_tls_cert.sh keeps a self-signed one's names); sets TLS_KEEP, TLS_NAMES and TLS_SAY (the summary's line)
+  local crt="$PF_DIR/data/tls/cert.pem"
+  TLS_KEEP=no; TLS_NAMES=(); TLS_SAY=""
+  [[ "$HTTPS" = selfsigned ]] && [[ -f "$crt" ]] || return 0
+  mapfile -t TLS_NAMES < <(tls_names "$crt")
+  if tls_good "$crt" "$PF_DIR/data/tls/key.pem"; then
+    if ! tls_self "$crt" && tls_bought "$crt"; then
+      TLS_SAY="replaced: the one from a certificate authority (for ${TLS_NAMES[*]}) gives way to a self-signed one made here; a copy stays in platform/data/tls/previous-<time>/; every screen must trust the new one"
+    else TLS_KEEP=yes; TLS_SAY="the one in platform/data/tls is kept (for ${TLS_NAMES[*]}); a new one: platform/deploy/make_tls_cert.sh"; fi
+  else TLS_SAY="made new, the earlier one no longer fits (a copy stays in platform/data/tls/); every screen must trust the new one"; fi
+}
+host_kept() {  # a certificate for a domain that the kept platform/.env does not answer to (security.py: 400): stopped before the certificate and Caddy change; when it cannot be told (no .venv yet), asked again once it is there
+  local hosts
+  [[ "${KEEP_PF_ENV:-no}" = yes ]] && [[ "$HTTPS" = domain ]] || return 0
+  hosts="$("$PF_DIR/.venv/bin/python" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - "$PF_DIR" "$TLS_DOMAIN" 2>/dev/null <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import security
+from dotenv import dotenv_values
+spec = dotenv_values(sys.argv[1] + "/.env").get("ALLOWED_HOSTS") or ""
+kept = [h for h in security._csv(spec) if h != "*"]
+if spec.strip() != "*" and sys.argv[2] not in security.LOCAL_HOSTS | security._own_names() | {h.lower() for h in kept}:
+    print(",".join(kept + [sys.argv[2]]))
+EOF
+)" || return 0
+  [[ -n "$hosts" ]] || return 0
+  gauge_close
+  fail "platform/.env was kept, and its ALLOWED_HOSTS does not name $TLS_DOMAIN: Looking Glass would refuse everyone who opens that address. The certificate and Caddy were not changed.
+
+Either set this line in platform/.env and run ./install.sh again:
+  ALLOWED_HOSTS=$hosts
+or run ./install.sh again and let it replace platform/.env."
+}
 fw_set() {  # PORT   the rule for what fw_access found; sets FW_NOTE to what was really done
   local kept="" other
   [[ "${KEEP_PF_ENV:-no}" = yes ]] && kept="platform/.env was kept, so the firewall follows it, not the answers given now. "
@@ -962,7 +1075,7 @@ export LG_SUPPLY_REPORT_DIR="$ROOT"
 SUSPECT_BEFORE="$(stat -c %Y "$ROOT/suspected-packages.json" 2>/dev/null || echo 0)"
 IS_WSL=0; grep -qi microsoft /proc/version 2>/dev/null && IS_WSL=1
 if [[ ! -d /run/systemd/system ]]; then
-  if [ $IS_WSL = 1 ]; then
+  if [[ $IS_WSL = 1 ]]; then
     echo "systemd is not running in this WSL distribution. Turn it on, then run ./install.sh again:"
     echo "  1. sudo tee /etc/wsl.conf <<< \$'[boot]\nsystemd=true'"
     echo "  2. in Windows PowerShell:  wsl --shutdown     then open Ubuntu again"
@@ -989,16 +1102,16 @@ openssh_ok() {  # prints the version; 0 when /usr/bin/ssh-keygen is there and Op
 pkg_ok() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 row() {  # MARK LABEL VALUE: a long value wraps at the terminal's width, under the value column (never a stray line)
   local w line first=1
-  w=$(( $(tput cols 2>/dev/null || echo 100) - 41 )); [ "$w" -ge 30 ] || w=30
+  w=$(( $(tput cols 2>/dev/null || echo 100) - 41 )); [[ "$w" -ge 30 ]] || w=30
   while IFS= read -r line; do
-    if [ $first = 1 ]; then printf '  %b  %-34s %s\n' "$1" "$2" "$line"; first=0; else printf '%41s%s\n' "" "$line"; fi
+    if [[ $first = 1 ]]; then printf '  %b  %-34s %s\n' "$1" "$2" "$line"; first=0; else printf '%41s%s\n' "" "$line"; fi
   done < <(printf '%s\n' "$3" | fold -s -w "$w")
 }
 OKM="${GRN}✔${R}"; NOM="${RED}✘${R}"; WRN="${YEL}!${R}"; INF="${CYN}•${R}"
 requirements() {  # prints the checklist; sets MISSING
   MISSING=()
   printf '\n%sRequirements%s\n' "$B" "$R"
-  row "$OKM" "Operating system" "${PRETTY_NAME:-?}$([ $IS_WSL = 1 ] && echo ' (WSL)')"
+  row "$OKM" "Operating system" "${PRETTY_NAME:-?}$([[ $IS_WSL = 1 ]] && echo ' (WSL)')"
   row "$OKM" "systemd" "running"
   local i
   for i in "${!REQ_PKGS[@]}"; do
@@ -1017,14 +1130,14 @@ requirements() {  # prints the checklist; sets MISSING
   fi
   detect_mongo
   if [[ "$MDB_INSTALLED" = 1 ]]; then
-    row "$OKM" "MongoDB" "$MDB_VERSION installed, $([ "$MDB_ACTIVE" = 1 ] && echo "running on port $MDB_PORT" || echo "NOT running (port $MDB_PORT)")$([ "$MDB_AUTH" = 1 ] && echo ', login required' || echo ', NO login required')$([ "$MDB_MANAGED" = 1 ] && echo ' (set up by Looking Glass)')"
+    row "$OKM" "MongoDB" "$MDB_VERSION installed, $([[ "$MDB_ACTIVE" = 1 ]] && echo "running on port $MDB_PORT" || echo "NOT running (port $MDB_PORT)")$([[ "$MDB_AUTH" = 1 ]] && echo ', login required' || echo ', NO login required')$([[ "$MDB_MANAGED" = 1 ]] && echo ' (set up by Looking Glass)')"
   elif [[ -n "$MDB_OTHER" ]]; then
     row "$INF" "MongoDB" "not installed as a service, but port${MDB_OTHER} answers (Docker? another system?)"
   else
     row "$INF" "MongoDB" "not installed: installed later, if you choose 'MongoDB on this computer'"
   fi
   local free; free=$(df -Pk "$ROOT" | awk 'NR==2 {print int($4/1048576)}')
-  if [ "$free" -ge 5 ]; then row "$OKM" "Free disk space" "${free} GB"; else row "$WRN" "Free disk space" "${free} GB (5 GB or more recommended)"; fi
+  if [[ "$free" -ge 5 ]]; then row "$OKM" "Free disk space" "${free} GB"; else row "$WRN" "Free disk space" "${free} GB (5 GB or more recommended)"; fi
   mem_row /proc/meminfo
 
   if curl -fsS --max-time 10 -o /dev/null https://pypi.org/simple/ 2>/dev/null \
@@ -1035,14 +1148,15 @@ requirements() {  # prints the checklist; sets MISSING
 # memory: a warning only, never a refusal (existing installations and updates on a smaller server go on as before)
 mem_row() {  # $1: a meminfo file
   local mem; mem=$(awk '/MemTotal/ {print int($2/1048576 + 0.5)}' "$1")
-  if [ "${mem:-0}" -ge 6 ]; then row "$OKM" "Memory" "${mem} GB"
+  if [[ "${mem:-0}" -ge 6 ]]; then row "$OKM" "Memory" "${mem} GB"
   else row "$WRN" "Memory" "${mem:-?} GB: 6 GB or more recommended (about 50,000 records a day need about 2.4 GB for Looking Glass, 1 GB for MongoDB and 1 GB for Ubuntu). The installation goes on; on a small server pages may be slower or the service may restart when memory runs out. To use less, lower MGMT_PAST_RECORDS in .env (see How much memory in docs/INSTALLATION.md)"; fi
   return 0
 }
 # MongoDB already here? (installed service, its port, login, who set it up; or a MongoDB answering on a usual port)
 detect_mongo() {
   MDB_INSTALLED=0; MDB_ACTIVE=0; MDB_PORT=27017; MDB_AUTH=0; MDB_MANAGED=0; MDB_VERSION=""; MDB_OTHER=""
-  if command -v mongod >/dev/null; then
+  # one whose packages an earlier run of database/deploy.sh was still installing counts as not installed: deploy.sh finishes it
+  if command -v mongod >/dev/null && ! bash "$DB_DIR/deploy.sh" --mongodb-unfinished >/dev/null 2>&1; then
     MDB_INSTALLED=1
     MDB_VERSION=$(mongod --version 2>/dev/null | head -n1 | sed 's/db version v\{0,1\}//')
     systemctl is-active --quiet mongod 2>/dev/null && MDB_ACTIVE=1
@@ -1073,12 +1187,13 @@ fi
 if [[ ${#MISSING[@]} -gt 0 ]] && declare -F wait_for_apt >/dev/null; then
   wait_for_apt || { echo "Stopped while waiting for the package manager. Run ./install.sh again later."; exit 1; }
 fi
+APT_LOCK=(-o DPkg::Lock::Timeout=300)      # if the lock is taken again: apt itself waits up to 5 minutes (as database/deploy.sh)
 APT_UPDATED=0
 if [[ ${#MISSING[@]} -gt 0 ]]; then
   printf '%sInstalling the missing packages:%s %s\n' "$B" "$R" "${MISSING[*]}"
-  run "apt-get update" sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  run "apt-get update" sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" update -qq
   APT_UPDATED=1
-  run "missing packages" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${MISSING[@]}"
+  run "missing packages" sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK[@]}" install -y -qq "${MISSING[@]}"
   requirements
   [[ ${#MISSING[@]} -eq 0 ]] || fail "These packages could not be installed: ${MISSING[*]} (see the log)."
 fi
@@ -1128,7 +1243,7 @@ safe_libs() {  # LABEL safe_libraries.py install arguments...: 10 = installed, b
   local label="$1" rc=0; shift
   log "\$ $label"
   bg_wait python3 "$SAFE_LIBS" install "$@" || rc=$?      # (its lines go to the log)
-  if [[ "$rc" = 0 ]] || [[ "$rc" = 10 ]]; then [ $GAUGE_OPEN != 0 ] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
+  if [[ "$rc" = 0 ]] || [[ "$rc" = 10 ]]; then [[ $GAUGE_OPEN != 0 ]] || printf '       %s✔%s %s\n' "$GRN" "$R" "$label"; return 0; fi
   gauge_close
   fail "$label: the libraries were not installed (exit code $rc). Nothing was changed. A refused file is listed in $ROOT/suspected-packages.txt."
 }
@@ -1170,7 +1285,7 @@ check_mail() {  # uses the M_* variables; writes a temporary env file (mode 600)
   local kv kvs=("MAIL_PROVIDER=$M_PROVIDER" "MAIL_TIMEOUT=20")
   case "$M_PROVIDER" in
     imap) kvs+=("IMAP_SERVER=$IMAP_SERVER" "IMAP_USER=$IMAP_USER" "IMAP_PASSWORD=$IMAP_PASSWORD" "IMAP_FOLDER=$IMAP_FOLDER"
-                "IMAP_VERIFY_TLS=$IMAP_VERIFY_TLS" "IMAP_TLS_CA_FILE=${IMAP_TLS_CA_FILE:-}") ;;
+                "IMAP_TLS_CA_FILE=${IMAP_TLS_CA_FILE:-}") ;;
     gmail_api) kvs+=("GMAIL_SERVICE_ACCOUNT_FILE=$GMAIL_KEY_SRC" "GMAIL_USER=$GMAIL_USER" "GMAIL_LABEL=$GMAIL_LABEL") ;;
     microsoft_graph) kvs+=("MS_TENANT_ID=$MS_TENANT_ID" "MS_CLIENT_ID=$MS_CLIENT_ID" "MS_CLIENT_SECRET=$MS_CLIENT_SECRET"
                            "MS_MAILBOX=$MS_MAILBOX" "MS_FOLDER=$MS_FOLDER") ;;
@@ -1446,14 +1561,14 @@ COMPONENTS="$REPLY"; WANT_DB=0; WANT_PF=0
 # existing a MongoDB already on this computer (installed by someone else, or in Docker): used as it is, never reconfigured
 # remote   an internal MongoDB on another server of this network (loopback or private address only, never public)
 MONGO_BIND=127.0.0.1; READONLY=yes; MONGO_TLS=0; MONGO_TLS_CA_FILE=""; MONGO_TLS_CERT_KEY_FILE=""; MONGO_ALLOW_PLAINTEXT=0; SWITCH_LOCAL=0
-if [ $WANT_DB = 1 ]; then
+if [[ $WANT_DB = 1 ]]; then
   if [[ "$MDB_INSTALLED" = 1 ]] && [[ "$MDB_MANAGED" = 1 ]]; then
     ask_menu MONGO_MODE "MongoDB" "MongoDB $MDB_VERSION is installed here, set up by Looking Glass before (port $MDB_PORT).
 Where should the reports be stored?" local \
       local  "Keep using this MongoDB (port $MDB_PORT; recommended for a re-install)" \
       remote "Use an internal MongoDB on another server of your network instead"
   elif [[ "$MDB_INSTALLED" = 1 ]]; then
-    ask_menu MONGO_MODE "MongoDB" "MongoDB $MDB_VERSION is already installed on this computer ($([ "$MDB_ACTIVE" = 1 ] && echo "running on port $MDB_PORT" || echo "not running; port $MDB_PORT")$([ "$MDB_AUTH" = 1 ] && echo ', login required' || echo ', no login required')).
+    ask_menu MONGO_MODE "MongoDB" "MongoDB $MDB_VERSION is already installed on this computer ($([[ "$MDB_ACTIVE" = 1 ]] && echo "running on port $MDB_PORT" || echo "not running; port $MDB_PORT")$([[ "$MDB_AUTH" = 1 ]] && echo ', login required' || echo ', no login required')).
 Looking Glass can use it as it is: its configuration is not changed. Where should the reports be stored?" existing \
       existing "Use the MongoDB on this computer (recommended)" \
       remote   "Use an internal MongoDB on another server of your network"
@@ -1478,7 +1593,13 @@ Best is an administrator account: the installer then creates a separate
 read-only account for the platform and stores only that one here."
 fi
 MONGO_MODE="$REPLY"
+mongo_avx() {  # MongoDB on this computer, on a processor it cannot start on: stopped before anything is changed; one that runs is left alone
+  local why
+  [[ "$MDB_ACTIVE" != 1 ]] && why="$(bash "$DB_DIR/deploy.sh" --mongodb-no-avx 2>/dev/null)" || return 0
+  fail "MongoDB cannot run on this computer, and nothing of Looking Glass was changed. $why"
+}
 mongo_local_questions() {
+  mongo_avx
   MONGO_HOST=127.0.0.1
   if [[ "$MDB_MANAGED" = 1 ]]; then
     MONGO_PORT="$MDB_PORT"; passed "Re-install: MongoDB keeps port $MONGO_PORT and its data."
@@ -1527,7 +1648,7 @@ mongo_local_questions() {
 Leave it empty to generate a strong random one (stored in database/.env)." yes
     MONGO_ADMIN_PASSWORD="$REPLY"; [[ -n "$MONGO_ADMIN_PASSWORD" ]] || MONGO_ADMIN_PASSWORD="$(gen_password)"
   fi
-  if [ $WANT_PF = 0 ]; then
+  if [[ $WANT_PF = 0 ]]; then
     ask_input MONGO_BIND_ADDR "MongoDB network access" "The platform will run on another computer, so MongoDB must listen on this
 server's network address too. Which address should it listen on?
 (Only that computer should be allowed through the firewall to port $MONGO_PORT. It must be an
@@ -1545,7 +1666,7 @@ matching, and says how to fix it."
   if [[ "$MDB_MANAGED" = 1 ]] && [[ "$MDB_ACTIVE" = 1 ]]; then   # a re-install: the account must still work
     while :; do
       checking "the MongoDB login on 127.0.0.1:$MONGO_PORT"
-      if reason="$(check_mongo 127.0.0.1 "$MONGO_PORT" "$MONGO_ADMIN_USER" "$MONGO_AUTH_SOURCE" "$MONGO_DB" "$([ $WANT_PF = 1 ] && echo yes || echo no)" yes)"; then
+      if reason="$(check_mongo 127.0.0.1 "$MONGO_PORT" "$MONGO_ADMIN_USER" "$MONGO_AUTH_SOURCE" "$MONGO_DB" "$([[ $WANT_PF = 1 ]] && echo yes || echo no)" yes)"; then
         passed "MongoDB login succeeded.\n\n$reason"; break
       fi
       after_failure MONGO_ADMIN_USER "MongoDB" "$reason" MONGO_ADMIN_USER MONGO_ADMIN_PASSWORD MONGO_AUTH_SOURCE || break
@@ -1582,7 +1703,7 @@ else
   while :; do
     if [[ "$MONGO_MODE" = existing ]]; then
       MONGO_HOST=127.0.0.1
-      ask_input MONGO_PORT "MongoDB port" "Port of the MongoDB on this computer:" "$([ "$MDB_INSTALLED" = 1 ] && echo "$MDB_PORT" || echo "${MDB_OTHER# }" | awk '{print $1}')" v_port; MONGO_PORT="$REPLY"
+      ask_input MONGO_PORT "MongoDB port" "Port of the MongoDB on this computer:" "$([[ "$MDB_INSTALLED" = 1 ]] && echo "$MDB_PORT" || echo "${MDB_OTHER# }" | awk '{print $1}')" v_port; MONGO_PORT="$REPLY"
       ask_input MONGO_ADMIN_USER "MongoDB account" "Administrator account of that MongoDB (empty only if it requires no login):" "" ""; MONGO_ADMIN_USER="$REPLY"
       if [[ -n "$MONGO_ADMIN_USER" ]]; then ask_secret MONGO_ADMIN_PASSWORD "MongoDB password" "Password of '$MONGO_ADMIN_USER':"; MONGO_ADMIN_PASSWORD="$REPLY"
       else MONGO_ADMIN_PASSWORD=""; fi
@@ -1615,7 +1736,7 @@ the two servers). Continue without encryption?" no
     ask_input MONGO_AUTH_SOURCE "MongoDB account database" "Database the account is defined in (almost always admin):" admin v_nonempty; MONGO_AUTH_SOURCE="$REPLY"
     ask_input MONGO_DB "Report database" "Name of the database holding the reports:" shadowserver v_user; MONGO_DB="$REPLY"
     READONLY=yes
-    if [ $WANT_PF = 1 ] && [[ -n "$MONGO_ADMIN_USER" ]]; then
+    if [[ $WANT_PF = 1 ]] && [[ -n "$MONGO_ADMIN_USER" ]]; then
       ask_yesno READONLY_DB "Database account" "Is '$MONGO_ADMIN_USER' an administrator account on $MONGO_HOST?
 Yes: the installer creates a read-only account for the platform and keeps only that.
 No: the platform uses '$MONGO_ADMIN_USER' as it is (it should be read-only)." yes; READONLY="$REPLY"
@@ -1624,8 +1745,8 @@ No: the platform uses '$MONGO_ADMIN_USER' as it is (it should be read-only)." ye
     checking "the MongoDB login on $MONGO_HOST:$MONGO_PORT"
     # (set -e: a failed check must not end the installer, so its code is taken inside the if)
     if reason="$(check_mongo "$MONGO_HOST" "$MONGO_PORT" "$MONGO_ADMIN_USER" "$MONGO_AUTH_SOURCE" "$MONGO_DB" \
-                 "$([ $WANT_PF = 1 ] && echo "$READONLY" || echo no)" "$([ $WANT_DB = 1 ] && echo yes || echo no)")"; then rc=0; else rc=$?; fi
-    if [ $rc = 0 ] && [[ "$MONGO_MODE" = remote ]]; then
+                 "$([[ $WANT_PF = 1 ]] && echo "$READONLY" || echo no)" "$([[ $WANT_DB = 1 ]] && echo yes || echo no)")"; then rc=0; else rc=$?; fi
+    if [[ $rc = 0 ]] && [[ "$MONGO_MODE" = remote ]]; then
       # the certificate rules for a MongoDB on another computer (platform/deploy/mongo_tls_check.py; also before every
       # update and in the daily check): a rule not met is refused here, with its fix
       checking "the certificate rules of the MongoDB on $MONGO_HOST"
@@ -1639,8 +1760,8 @@ No: the platform uses '$MONGO_ADMIN_USER' as it is (it should be read-only)." ye
 $tls_reason"
       fi
     fi
-    if [ $rc = 0 ]; then passed "MongoDB login succeeded.\n\n$reason"; break; fi
-    if [ $rc = 3 ]; then
+    if [[ $rc = 0 ]]; then passed "MongoDB login succeeded.\n\n$reason"; break; fi
+    if [[ $rc = 3 ]]; then
       # it answers, but '$MONGO_DB' holds something else: a database of its own for Looking Glass there, or this computer.
       # Without a person to answer (an answers file, --yes, no terminal) the same answers come back every time: the same
       # database refused twice stops the installer, never a loop that runs for ever (2026-11-26 production check)
@@ -1675,7 +1796,7 @@ fi
 
 # ---- how the reports are fetched (e-mail or Shadowserver's report API), the mailbox, and the schedule
 REPORT_SOURCE=email; SS_API_KEY=""; SS_API_SECRET=""; WANT_MAIL=yes
-if [ $WANT_DB = 1 ]; then
+if [[ $WANT_DB = 1 ]]; then
   ask_menu REPORT_SOURCE "Getting the reports" "How should the pipeline get your Shadowserver reports? Either way it runs on the
 schedule you choose next, fetches only what is new, and the platform shows the same data.
 (This can be changed later in Settings → Workers.)" email \
@@ -1699,13 +1820,13 @@ Then a run that cannot reach Shadowserver's API reads the mailbox instead (and s
     WANT_MAIL="$REPLY"
   fi
 fi
-if [ $WANT_DB = 1 ]; then
-  IMAP_TLS_CA_FILE=""; IMAP_CA_NOTE=""      # imap_ca, once the mail server is known
-  IMAP_SERVER=""; IMAP_USER=""; IMAP_PASSWORD=""; IMAP_FOLDER=inbox; IMAP_VERIFY_TLS=true; M_PROVIDER=imap
+if [[ $WANT_DB = 1 ]]; then
+  IMAP_TLS_CA_FILE=""; IMAP_CA_NOTE=""; CERT_FOR=""      # imap_ca, once the mail server is known; CERT_FOR: the server it was answered for
+  IMAP_SERVER=""; IMAP_USER=""; IMAP_PASSWORD=""; IMAP_FOLDER=inbox; M_PROVIDER=imap
   GMAIL_KEY_SRC=""; GMAIL_USER=""; GMAIL_LABEL=INBOX
   MS_TENANT_ID=""; MS_CLIENT_ID=""; MS_CLIENT_SECRET=""; MS_MAILBOX=""; MS_FOLDER=inbox
 fi
-if [ $WANT_DB = 1 ] && [[ "$WANT_MAIL" = yes ]]; then
+if [[ $WANT_DB = 1 ]] && [[ "$WANT_MAIL" = yes ]]; then
   msg "Shadowserver mailbox" "Shadowserver sends your reports by e-mail throughout the day. The pipeline
 reads that mailbox read-only: messages stay unread and are never deleted.
 
@@ -1715,7 +1836,7 @@ A dedicated mailbox (e.g. shadowserver@your-csirt.org) keeps them apart.
 
 Next: how your mailbox is reached. Each choice shows how to create its
 credentials (full guide: docs/MAIL_SETUP.md)."
-  IMAP_SERVER=""; IMAP_USER=""; IMAP_PASSWORD=""; IMAP_FOLDER=inbox; IMAP_VERIFY_TLS=true
+  IMAP_SERVER=""; IMAP_USER=""; IMAP_PASSWORD=""; IMAP_FOLDER=inbox
   GMAIL_KEY_SRC=""; GMAIL_USER=""; GMAIL_LABEL=INBOX
   MS_TENANT_ID=""; MS_CLIENT_ID=""; MS_CLIENT_SECRET=""; MS_MAILBOX=""; MS_FOLDER=inbox
   ask_menu MAIL_PROVIDER "Mailbox" "How should the pipeline read the mailbox that receives the reports?" imap \
@@ -1801,21 +1922,20 @@ Ask your mail administrator, or look in your webmail's settings:" "" v_host; IMA
         ask_secret IMAP_PASSWORD "Mailbox password" "Password of $IMAP_USER:"; IMAP_PASSWORD="$REPLY"
         ask_input IMAP_FOLDER "Mailbox folder" "Folder holding the reports.
 $FOLDER_TIP" inbox v_nonempty; IMAP_FOLDER="$REPLY"
-        ca_text="A mail server with its own certificate or authority fails the check now: then choose
-to continue anyway, and name that certificate's file (PEM) in IMAP_TLS_CA_FILE in
-database/.env after the installation (docs/MAIL_SETUP.md, D)."
-        [[ -z "$IMAP_TLS_CA_FILE" ]] || ca_text="It is checked against the certificate file database/.env names already, which is kept:
-$IMAP_TLS_CA_FILE (IMAP_TLS_CA_FILE)."
-        ask_yesno IMAP_VERIFY_TLS "Mail server certificate" "Check the mail server's certificate?
-Keep Yes. $ca_text
-Without the check, someone on the network path could read the mailbox password." yes; IMAP_VERIFY_TLS=$([[ "$REPLY" = yes ]] && echo true || echo false)
+        if { [[ "$INTERACTIVE" = 1 ]] && [[ "$ASSUME_YES" = 0 ]]; } || [[ -n "${ANS[IMAP_TLS_CA_FILE]+x}" ]]; then
+          PREV[IMAP_TLS_CA_FILE]="$IMAP_TLS_CA_FILE"      # offered: this mail server's file, never last.answers' (another server's)
+          ask_input IMAP_TLS_CA_FILE "Mail server's certificate" "Only when $IMAP_SERVER has a certificate of its own: the path of that file (PEM).
+Leave it empty when a public authority signed it." "" v_imap_ca; IMAP_TLS_CA_FILE="$REPLY"; CERT_FOR="$IMAP_SERVER"
+          [[ -z "$REPLY" ]] || IMAP_CA_NOTE=""
+        fi
         checking "the login of $IMAP_USER on $IMAP_SERVER"
         if reason="$(check_mail)"; then passed "Mailbox login succeeded.\n\n   $reason"; break; fi
-        after_failure IMAP_SERVER "Mailbox login" "$reason" IMAP_SERVER IMAP_USER IMAP_PASSWORD IMAP_FOLDER IMAP_VERIFY_TLS || break
+        [[ "$reason" != *IMAP_TLS_CA_FILE* ]] || reason+=". Change the answer and name that file (in an answers file: IMAP_TLS_CA_FILE=); docs/MAIL_SETUP.md, D"
+        after_failure IMAP_SERVER "Mailbox login" "$reason" IMAP_SERVER IMAP_USER IMAP_PASSWORD IMAP_FOLDER IMAP_TLS_CA_FILE || break
       done ;;
   esac
 fi
-if [ $WANT_DB = 1 ]; then
+if [[ $WANT_DB = 1 ]]; then
   ask_menu SCHEDULE "How often" "How often should the pipeline fetch new reports? Shadowserver sends them
 throughout the day; each run only fetches what is new." "every 30m" \
     "every 30m" "Every 30 minutes (recommended)" \
@@ -1854,7 +1974,7 @@ e-mail altogether (asked earlier: report source)." no && MAIL_AUTH=$([[ "$REPLY"
 fi
 
 # ---- platform
-if [ $WANT_PF = 1 ]; then
+if [[ $WANT_PF = 1 ]]; then
   # every country in the world (2026-11-15): the continent first, then its countries (one list of ~250 is too long)
   IDX="$PF_DIR/static/data/adm1/index.json"
   CONT_OF() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["countries"].get(sys.argv[2].upper(), {}).get("continent", ""))' "$IDX" "$1" 2>/dev/null; }
@@ -2012,9 +2132,9 @@ Leave empty if the certificate file already holds them:" "" v_ca_file; TLS_CHAIN
     ask_input ALLOWED_HOSTS "Host names" "Extra names people will type to reach it (comma separated), for example
 lookingglass.example.org. This computer's addresses, name and /etc/hosts name always work.
 Leave empty if none." "" ""; ALLOWED_HOSTS="$REPLY"
-    if [ -n "$TLS_DOMAIN" ] && [[ ",$ALLOWED_HOSTS," != *",$TLS_DOMAIN,"* ]]; then ALLOWED_HOSTS="$TLS_DOMAIN${ALLOWED_HOSTS:+,$ALLOWED_HOSTS}"; fi
+    if [[ -n "$TLS_DOMAIN" ]] && [[ ",$ALLOWED_HOSTS," != *",$TLS_DOMAIN,"* ]]; then ALLOWED_HOSTS="$TLS_DOMAIN${ALLOWED_HOSTS:+,$ALLOWED_HOSTS}"; fi
   fi
-  ask_input LG_PORT "Port" "Port for Looking Glass ($PORT_DEFAULT unless something else uses it$([ "$HTTPS" = domain ] && echo '; 443 is what browsers use for https://')):" "$PORT_DEFAULT" v_lg_port; LG_PORT="$REPLY"
+  ask_input LG_PORT "Port" "Port for Looking Glass ($PORT_DEFAULT unless something else uses it$([[ "$HTTPS" = domain ]] && echo '; 443 is what browsers use for https://')):" "$PORT_DEFAULT" v_lg_port; LG_PORT="$REPLY"
   in_use "$LG_PORT" && passed "Port $LG_PORT is used by Looking Glass itself (a re-install): it will be kept." \
                     || passed "Port $LG_PORT is free for Looking Glass."
   PUBLIC_PORT=""
@@ -2060,29 +2180,31 @@ If you choose No:
 You can do it later: platform/manage/fetch_offline_names.py --force --schedule" yes
   OFFLINE_NAMES="$REPLY"
   [[ "$MONGO_MODE" = local ]] && READONLY=yes   # (remote: asked with the MongoDB login above)
-  ask_input SERVICE_NAME "Service name" "Name of the systemd service:" looking-glass v_service; SERVICE_NAME="$REPLY"
+  ask_input SERVICE_NAME "Service name" "Name of the systemd service:" "$(lg_service)" v_service; SERVICE_NAME="$REPLY"
+  one_service "$SERVICE_NAME"
 fi
 ask_yesno RUN_CHECKS "Checks" "Check the installation at the end: the pipeline's setup, the platform's environment and libraries, every security protection, and the installed code against the release? (about 10 minutes)" yes; RUN_CHECKS="$REPLY"
 
 # ---- existing configuration
 KEEP_DB_ENV=no; KEEP_PF_ENV=no
-if [ $WANT_DB = 1 ] && [[ -f "$DB_DIR/.env" ]]; then
+if [[ $WANT_DB = 1 ]] && [[ -f "$DB_DIR/.env" ]]; then
   ask_yesno KEEP_DB_ENV "Existing settings" "database/.env already exists. Keep a copy and replace it with the answers you just gave?
 (No = keep the existing file unchanged.)" yes
   [[ "$REPLY" = no ]] && KEEP_DB_ENV=yes
 fi
-if [ $WANT_PF = 1 ] && [[ -f "$PF_DIR/.env" ]]; then
+if [[ $WANT_PF = 1 ]] && [[ -f "$PF_DIR/.env" ]]; then
   ask_yesno KEEP_PF_ENV "Existing settings" "platform/.env already exists. Keep a copy and replace it with the answers you just gave?
 (No = keep the existing file unchanged.)" yes
   [[ "$REPLY" = no ]] && KEEP_PF_ENV=yes
 fi
 KEPT_LOCAL=""; TRUST_NOTE=""
 if [[ $WANT_PF = 1 ]]; then kept_local; fi
+if [[ $WANT_PF = 1 ]]; then host_kept; tls_plan; fi
 
 # ---- summary
 if [[ $WANT_DB = 1 ]] && [[ "$KEEP_DB_ENV" = no ]]; then imap_ca; fi      # also when no IMAP mailbox was asked for
 case "${M_PROVIDER:-}" in
-  imap) MAIL_DESC="IMAP $IMAP_USER on $IMAP_SERVER ($IMAP_FOLDER)$([ "$IMAP_VERIFY_TLS" = true ] || echo ', certificate not checked')${IMAP_TLS_CA_FILE:+, IMAP_TLS_CA_FILE kept: $IMAP_TLS_CA_FILE}" ;;
+  imap) MAIL_DESC="IMAP $IMAP_USER on $IMAP_SERVER ($IMAP_FOLDER)${IMAP_TLS_CA_FILE:+, its certificate file: $IMAP_TLS_CA_FILE}" ;;
   gmail_api) MAIL_DESC="Gmail API $GMAIL_USER ($GMAIL_LABEL), service account key $(basename "$GMAIL_KEY_SRC")" ;;
   microsoft_graph) MAIL_DESC="Microsoft Graph $MS_MAILBOX ($MS_FOLDER)" ;;
   *) MAIL_DESC="-" ;;
@@ -2090,7 +2212,7 @@ esac
 [[ "${WANT_MAIL:-yes}" = yes ]] || MAIL_DESC="none (API only)"
 MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}"
 case "${REPORT_SOURCE:-email}" in
-  api) SOURCE_DESC="Shadowserver report API$([ "${WANT_MAIL:-yes}" = yes ] && echo ', the mailbox as a fallback' || echo ' only')" ;;
+  api) SOURCE_DESC="Shadowserver report API$([[ "${WANT_MAIL:-yes}" = yes ]] && echo ', the mailbox as a fallback' || echo ' only')" ;;
   *)   SOURCE_DESC="e-mail (the mailbox)" ;;
 esac
 case "${SCHEDULE:-off}" in
@@ -2107,17 +2229,17 @@ yesno() { [[ "$1" = yes ]] && echo yes || echo no; }
 DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=()
 env_lists() {
   DB_PLAIN=(); DB_SECRET=(); PF_PLAIN=(); PF_SECRET=()
-  if [ $WANT_DB = 1 ]; then
+  if [[ $WANT_DB = 1 ]]; then
     if [[ "$KEEP_DB_ENV" = no ]]; then
       # GMAIL_SERVICE_ACCOUNT_FILE: where the installation copies the key (database/secrets/, private), always this name
       DB_PLAIN=("MAIL_PROVIDER=$M_PROVIDER" "IMAP_SERVER=$IMAP_SERVER" "IMAP_USER=$IMAP_USER" "IMAP_FOLDER=$IMAP_FOLDER"
-                "IMAP_VERIFY_TLS=$IMAP_VERIFY_TLS" "IMAP_TLS_CA_FILE=${IMAP_TLS_CA_FILE:-}"
+                "IMAP_TLS_CA_FILE=${IMAP_TLS_CA_FILE:-}"
                 "GMAIL_SERVICE_ACCOUNT_FILE=secrets/gmail-service-account.json"
                 "GMAIL_USER=$GMAIL_USER" "GMAIL_LABEL=$GMAIL_LABEL" "MS_TENANT_ID=$MS_TENANT_ID" "MS_CLIENT_ID=$MS_CLIENT_ID"
                 "MS_MAILBOX=$MS_MAILBOX" "MS_FOLDER=$MS_FOLDER" "EMAIL_DAYS=$EMAIL_DAYS" "MAIL_AUTH=${MAIL_AUTH:-log}"
                 "REPORT_SOURCE=${REPORT_SOURCE:-email}" "MONGO_HOST=$MONGO_HOST" "MONGO_PORT=$MONGO_PORT"
                 "MONGO_USER=$MONGO_ADMIN_USER" "MONGO_AUTH_SOURCE=$MONGO_AUTH_SOURCE" "MONGO_DB=$MONGO_DB"
-                "MONGO_LOCAL=$([ "$MONGO_MODE" = local ] && echo true || echo false)" "MONGO_BIND=$MONGO_BIND"
+                "MONGO_LOCAL=$([[ "$MONGO_MODE" = local ]] && echo true || echo false)" "MONGO_BIND=$MONGO_BIND"
                 "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"
                 "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT")
       DB_SECRET=("IMAP_PASSWORD=$IMAP_PASSWORD" "MS_CLIENT_SECRET=$MS_CLIENT_SECRET" "MONGO_PASSWORD=$MONGO_ADMIN_PASSWORD")
@@ -2127,7 +2249,7 @@ env_lists() {
     fi
     if [[ -n "$SS_API_KEY" ]]; then DB_SECRET+=("SHADOWSERVER_API_KEY=$SS_API_KEY" "SHADOWSERVER_API_SECRET=$SS_API_SECRET"); fi
   fi
-  if [ $WANT_PF = 1 ] && [[ "$KEEP_PF_ENV" = no ]]; then
+  if [[ $WANT_PF = 1 ]] && [[ "$KEEP_PF_ENV" = no ]]; then
     PF_PLAIN=("MONGO_HOST=$MONGO_HOST" "MONGO_PORT=$MONGO_PORT" "MONGO_USER=$MONGO_ADMIN_USER" "MONGO_AUTH_SOURCE=$MONGO_AUTH_SOURCE"
               "MONGO_TLS=$MONGO_TLS" "MONGO_TLS_CA_FILE=$MONGO_TLS_CA_FILE" "MONGO_TLS_CERT_KEY_FILE=${MONGO_TLS_CERT_KEY_FILE:-}"
               "MONGO_ALLOW_PLAINTEXT=$MONGO_ALLOW_PLAINTEXT" "MONGO_DB=$MONGO_DB" "COUNTRY=$COUNTRY" "ACCESS_MODE=$ACCESS_MODE" "VIEWER_NETWORKS=$VIEWER_NETWORKS"
@@ -2156,24 +2278,25 @@ ${bad}Change them and run the installer again."
   fi
 }
 env_precheck
-S="Install:          $([ $WANT_DB = 1 ] && echo -n 'database pipeline ')$([ $WANT_PF = 1 ] && echo -n 'platform')
-MongoDB:          $(case "$MONGO_MODE" in local) [ "$MDB_MANAGED" = 1 ] && echo "keep the one set up before, port $MONGO_PORT" || echo "install here, port $MONGO_PORT$([ "$MONGO_BIND" != 127.0.0.1 ] && echo ", also on ${MONGO_BIND#127.0.0.1,}")" ;; existing) echo "the one already on this computer, port $MONGO_PORT (not reconfigured)" ;; *) echo "internal, $MONGO_HOST:$MONGO_PORT, $([ "$MONGO_TLS" = 1 ] && echo 'TLS' || echo 'NOT encrypted (trusted link)')" ;; esac) · database $MONGO_DB · account ${MONGO_ADMIN_USER:-(none)}"
-if [ $WANT_DB = 1 ]; then S+="
+S="Install:          $([[ $WANT_DB = 1 ]] && echo -n 'database pipeline ')$([[ $WANT_PF = 1 ]] && echo -n 'platform')
+MongoDB:          $(case "$MONGO_MODE" in local) [[ "$MDB_MANAGED" = 1 ]] && echo "keep the one set up before, port $MONGO_PORT" || echo "install here, port $MONGO_PORT$([[ "$MONGO_BIND" != 127.0.0.1 ]] && echo ", also on ${MONGO_BIND#127.0.0.1,}")" ;; existing) echo "the one already on this computer, port $MONGO_PORT (not reconfigured)" ;; *) echo "internal, $MONGO_HOST:$MONGO_PORT, $([[ "$MONGO_TLS" = 1 ]] && echo 'TLS' || echo 'NOT encrypted (trusted link)')" ;; esac) · database $MONGO_DB · account ${MONGO_ADMIN_USER:-(none)}"
+if [[ $WANT_DB = 1 ]]; then S+="
 Reports from:     $SOURCE_DESC
 Mailbox:          $MAIL_DESC
-Fetching:         $SCHED_DESC, each run looks back $EMAIL_DAYS day(s) · first run: $([ "$RUN_PIPELINE_NOW" = yes ] && echo "now, $FIRST_DAYS days" || echo later)
+Fetching:         $SCHED_DESC, each run looks back $EMAIL_DAYS day(s) · first run: $([[ "$RUN_PIPELINE_NOW" = yes ]] && echo "now, $FIRST_DAYS days" || echo later)
 Sender check:     $(case "${MAIL_AUTH:-log}" in enforce) echo "DKIM signature of every report checked; reports that do not pass are HELD BACK";; off) echo "OFF (MAIL_AUTH=off in database/.env): signatures are not checked";; *) echo "DKIM signature of every report checked; recorded only, nothing held back";; esac)$(mail_auth_note "${MAIL_AUTH_NOW:-}")"; fi
-if [ $WANT_PF = 1 ]; then S+="
-Country:          $COUNTRY · start of work: $([ -n "${OPS_START:-}" ] && echo "$OPS_START (the day ready an hour before)" || echo "off (replay starts when the reports arrive)") · map token $([ -n "$MAPBOX_TOKEN" ] && echo given || echo 'NOT given (add later)') · Malpedia token $([ -n "$MALPEDIA_TOKEN" ] && echo given || echo 'not given (add later)')
-Access:           $ACCESS_MODE$([ -n "$VIEWER_NETWORKS" ] && echo " ($VIEWER_NETWORKS)") · HTTPS: $HTTPS$([ -n "$TLS_DOMAIN" ] && echo " ($TLS_DOMAIN, certificate checked)")$([ -n "${PUBLIC_PORT:-}" ] && echo " · Caddy in front on port $PUBLIC_PORT, Looking Glass on 127.0.0.1:$LG_PORT" || echo " · port $LG_PORT") · service $SERVICE_NAME
-Accounts:         sign-up on the sign-in page: $([ "$REGISTRATION" = 1 ] && echo on || echo off) · MFA for everyone
-Database account: $([ "$READONLY" = yes ] && echo "a read-only account for the platform$([ $WANT_DB = 1 ] && echo ", and the pipeline's own (its database only)")" || echo "'$MONGO_ADMIN_USER' used as it is")"; fi
+if [[ $WANT_PF = 1 ]]; then S+="
+Country:          $COUNTRY · start of work: $([[ -n "${OPS_START:-}" ]] && echo "$OPS_START (the day ready an hour before)" || echo "off (replay starts when the reports arrive)") · map token $([[ -n "$MAPBOX_TOKEN" ]] && echo given || echo 'NOT given (add later)') · Malpedia token $([[ -n "$MALPEDIA_TOKEN" ]] && echo given || echo 'not given (add later)')
+Access:           $ACCESS_MODE$([[ -n "$VIEWER_NETWORKS" ]] && echo " ($VIEWER_NETWORKS)") · HTTPS: $HTTPS$([[ -n "$TLS_DOMAIN" ]] && echo " ($TLS_DOMAIN, certificate checked)")$([[ -n "${PUBLIC_PORT:-}" ]] && echo " · Caddy in front on port $PUBLIC_PORT, Looking Glass on 127.0.0.1:$LG_PORT" || echo " · port $LG_PORT") · service $SERVICE_NAME${TLS_SAY:+
+Certificate:      $TLS_SAY}
+Accounts:         sign-up on the sign-in page: $([[ "$REGISTRATION" = 1 ]] && echo on || echo off) · MFA for everyone
+Database account: $([[ "$READONLY" = yes ]] && echo "a read-only account for the platform$([[ $WANT_DB = 1 ]] && echo ", and the pipeline's own (its database only)")" || echo "'$MONGO_ADMIN_USER' used as it is")"; fi
 S+="
 Checks at the end: $(yesno "$RUN_CHECKS")"
 [[ "$KEEP_DB_ENV" = yes ]] && S+="
-database/.env:    kept unchanged"
+database/.env:    kept unchanged$(imap_off_note)"
 if [[ $WANT_DB = 1 ]] && [[ "$KEEP_DB_ENV" = no ]] && [[ -f "$DB_DIR/.env" ]]; then
-  back="$(names=("${DB_PLAIN[@]%%=*}" "${DB_SECRET[@]%%=*}"); env_back "$DB_DIR/.env" "$DB_DIR/.env.example" DATA_DIR "${names[@]}")"
+  back="$(names=("${DB_PLAIN[@]%%=*}" "${DB_SECRET[@]%%=*}"); env_back "$DB_DIR/.env" "$DB_DIR/.env.example" DATA_DIR IMAP_VERIFY_TLS "${names[@]}")"
   S+="
 database/.env:    replaced (a copy stays in database/env_backups/); DATA_DIR is kept${back:+
                   back to the value in the example: $back}"
@@ -2214,7 +2337,7 @@ run "cron service" sudo systemctl enable --now cron
 
 # ---- database pipeline
 DB_WARN=""
-if [ $WANT_DB = 1 ]; then
+if [[ $WANT_DB = 1 ]]; then
   gauge 10 "Writing database/.env..."
   # the installer's copies of an earlier database/.env: in database/env_backups/ (owner only; the web service's unit
   # gives it no access to the pipeline's folder beyond the files it reads: deploy/service_unit.py)
@@ -2243,7 +2366,7 @@ if [ $WANT_DB = 1 ]; then
     # shown in the progress window; after 10 minutes without progress the person chooses (gauge_ask)
     APT_ASK=gauge_ask wait_for_apt gauge_wait || { gauge_close; fail "Stopped while waiting for the package manager (nothing was installed after that point)."; }
   fi
-  gauge 14 "Installing $([ "$MONGO_MODE" = local ] && [ "$MDB_MANAGED" != 1 ] && echo "MongoDB and ")the database pipeline (several minutes)..."
+  gauge 14 "Installing $([[ "$MONGO_MODE" = local ]] && [[ "$MDB_MANAGED" != 1 ]] && echo "MongoDB and ")the database pipeline (several minutes)..."
   sargs=(); [[ "$SCHEDULE" != off ]] && sargs=(--schedule "$SCHEDULE")
   log "\$ database/deploy.sh ${sargs[*]}"
   if ! bg_wait bash -c 'cd "$1" && shift && ./deploy.sh "$@"' _ "$DB_DIR" "${sargs[@]}"; then
@@ -2275,7 +2398,7 @@ fi
 
 # ---- platform
 PF_URL=""; PF_WARN=""
-if [ $WANT_PF = 1 ]; then
+if [[ $WANT_PF = 1 ]]; then
   gauge 55 "Writing platform/.env..."
   if [[ "$KEEP_PF_ENV" = no ]]; then
     # the copy in platform/env_backups/ (owner only), which the web service's unit hides from it
@@ -2312,6 +2435,7 @@ if [ $WANT_PF = 1 ]; then
   # the folder and the arguments as arguments, never pasted into the command (a folder name with a quote; audit 2026-11-27)
   run "platform install (deploy/install.sh)" bash -c 'cd "$1" && shift && deploy/install.sh "$@"' _ "$PF_DIR" "${iargs[@]}"
   kept_local late
+  host_kept
   if [[ "$KEEP_PF_ENV" = yes ]] && [[ -n "$PUBLIC_PORT" ]]; then trust_kept; fi
   # MISP Galaxy and MITRE ATT&CK (public files from GitHub): what explains malware names Malpedia and the researchers do
   # not, and the ATT&CK techniques of reports, advisories and CVEs. Refreshed weekly by cron (deploy/install.sh step 5).
@@ -2341,7 +2465,7 @@ if [ $WANT_PF = 1 ]; then
     ro_copy="$PF_DIR/env_backups/.env.before-readonly"
     if [[ -f "$ro_copy" ]]; then shred -u "$ro_copy" 2>/dev/null || rm -f "$ro_copy"; fi
   fi
-  if [[ "$HTTPS" = selfsigned ]]; then
+  if [[ "$HTTPS" = selfsigned ]] && [[ "$TLS_KEEP" = no ]]; then
     gauge 74 "Making the HTTPS certificate..."
     if [[ -n "$PUBLIC_PORT" ]]; then
       # Caddy is set up below (caddy_front.sh setup) and given this certificate then: make_tls_cert.sh's exit 3 (made,
@@ -2366,11 +2490,11 @@ if [ $WANT_PF = 1 ]; then
   run "start service" sudo systemctl restart "$SERVICE_NAME"
   scheme=http; [[ -f "$PF_DIR/data/tls/cert.pem" ]] && scheme=https
   ok=0; for _ in $(seq 1 60); do curl -sfk "$scheme://127.0.0.1:$LG_PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
-  if [ $ok = 0 ]; then
+  if [[ $ok = 0 ]]; then
     # shellcheck disable=SC2024  # the installer's log is this user's own file: only reading the journal needs root
     sudo journalctl -u "$SERVICE_NAME" -n 40 --no-pager >> "$LOG" 2>&1 || true
     # its start check refused it (ConditionResult=no): an ERROR with the check's own line (docs/TROUBLESHOOTING.md)
-    if [ "$(systemctl show -p ConditionResult --value "$SERVICE_NAME" 2>/dev/null)" = no ]; then
+    if [[ "$(systemctl show -p ConditionResult --value "$SERVICE_NAME" 2>/dev/null)" = no ]]; then
       why="$(sudo journalctl -u "$SERVICE_NAME" -n 50 --no-pager -o cat 2>/dev/null | grep '^Looking Glass not started' | tail -1)"
       gauge_close; fail "ERROR: the $SERVICE_NAME service was skipped due to exec condition (its start check refused it). ${why:-See journalctl -u $SERVICE_NAME.} docs/TROUBLESHOOTING.md, 'skipped due to exec condition'."
     fi
@@ -2396,7 +2520,7 @@ if [ $WANT_PF = 1 ]; then
     if command -v ufw >/dev/null 2>&1 && fw_status | grep "^Status: active" >/dev/null; then
       fw_set "$PUBLIC_PORT"
     else
-      FW_NOTE="No active ufw firewall here: make sure only port $PUBLIC_PORT (HTTPS) of this server is open$([ "$FW_MODE" = public ] && echo " to the internet" || echo " on your network")."
+      FW_NOTE="No active ufw firewall here: make sure only port $PUBLIC_PORT (HTTPS) of this server is open$([[ "$FW_MODE" = public ]] && echo " to the internet" || echo " on your network")."
     fi
     FW_NOTE="$FW_NOTE${TRUST_NOTE:+${FW_NOTE:+ }$TRUST_NOTE}"
   fi
@@ -2411,12 +2535,12 @@ if [ $WANT_PF = 1 ]; then
     else
       gauge_close; fail "Looking Glass runs, but https://$TLS_DOMAIN:$PUBLIC_PORT does not answer with a certificate a browser would accept. The log says why."
     fi
-    PF_URL="https://$TLS_DOMAIN$([ "$PUBLIC_PORT" = 443 ] || echo ":$PUBLIC_PORT")"
+    PF_URL="https://$TLS_DOMAIN$([[ "$PUBLIC_PORT" = 443 ]] || echo ":$PUBLIC_PORT")"
   elif [[ -n "$PUBLIC_PORT" ]]; then
     # an internal installation through Caddy, by the name its certificate is for (caddy_front.sh checked it answers)
     iname="$(sudo sed -n 's/^# internal: //p' /etc/caddy/Caddyfile 2>/dev/null | head -1)"
     [[ "$iname" == *:* ]] && iname="[$iname]"
-    PF_URL="https://${iname:-localhost}$([ "$PUBLIC_PORT" = 443 ] || echo ":$PUBLIC_PORT")"
+    PF_URL="https://${iname:-localhost}$([[ "$PUBLIC_PORT" = 443 ]] || echo ":$PUBLIC_PORT")"
   fi
   # unusual activity (unusual_worker.py): its own timer, every hour; counts only, the platform's read-only account
   gauge 81 "Setting up unusual activity (an hourly count of the report days)..."
@@ -2478,15 +2602,15 @@ check_signature() {  # command...   verify_install.py --fetch: exit 2 is "not ch
     *) RESULTS+=("FAIL  $label");;
   esac
 }
-if [ $WANT_PF = 1 ] && [[ "${NAMES_LOOKUP:-no}" = yes ]]; then
+if [[ $WANT_PF = 1 ]] && [[ "${NAMES_LOOKUP:-no}" = yes ]]; then
   gauge 82 "Looking up the names of the networks in the reports (only AS numbers are sent)..."
   log "\$ platform/manage/asn_registry.py 7"
   bg_wait bash -c 'cd "$1" && .venv/bin/python manage/asn_registry.py 7' _ "$PF_DIR" \
     || PF_WARN="${PF_WARN:+$PF_WARN }The network names could not be looked up now (see the log): run platform/manage/asn_registry.py 7 later."
 fi
 if [[ "$RUN_CHECKS" = yes ]]; then
-  if [ $WANT_DB = 1 ]; then gauge 84 "Checking the database pipeline..."; check "database pipeline setup (shadowserver check)" bash -c 'cd "$1" && ./check.sh' _ "$DB_DIR"; fi
-  if [ $WANT_PF = 1 ]; then
+  if [[ $WANT_DB = 1 ]]; then gauge 84 "Checking the database pipeline..."; check "database pipeline setup (shadowserver check)" bash -c 'cd "$1" && ./check.sh' _ "$DB_DIR"; fi
+  if [[ $WANT_PF = 1 ]]; then
     gauge 86 "Checking the platform's libraries..."
     check "platform libraries (tests/check_libraries.py)" bash -c 'cd "$1" && .venv/bin/python tests/check_libraries.py' _ "$PF_DIR"
     gauge 88 "Checking the platform's security protections (about 10 minutes)..."
@@ -2529,10 +2653,10 @@ kill "$SUDO_KEEPALIVE" 2>/dev/null || true; SUDO_KEEPALIVE=""
 mins=$(( ($(date +%s) - T0 + 59) / 60 ))
 OUT="Finished in about $mins minute(s).
 "
-[ $WANT_DB = 1 ] && OUT+="
+[[ $WANT_DB = 1 ]] && OUT+="
 Database pipeline   database/   ·  command: shadowserver (help, status, run, logs)
   Fetching: $SCHED_DESC   ·   settings: database/.env"
-[ $WANT_PF = 1 ] && OUT+="
+[[ $WANT_PF = 1 ]] && OUT+="
 Platform            $PF_URL   ·   service: $SERVICE_NAME
   Settings: platform/.env   ·   restart: platform/deploy/reload.sh"
 if [[ ${#RESULTS[@]} -gt 0 ]]; then OUT+="
@@ -2544,11 +2668,24 @@ Checks:"; for r in "${RESULTS[@]}"; do OUT+="
 Note: $DB_WARN"
 [[ -n "$PF_WARN" ]] && OUT+="
 Note: $PF_WARN"
-if [ "$(stat -c %Y "$ROOT/suspected-packages.json" 2>/dev/null || echo 0)" != "$SUSPECT_BEFORE" ]; then OUT+="
+if [[ "$(stat -c %Y "$ROOT/suspected-packages.json" 2>/dev/null || echo 0)" != "$SUSPECT_BEFORE" ]]; then OUT+="
 
 WARNING: a library file from one source did not match the lock (suspected tampering). It was refused and a
       matching copy from another source was installed. Details: suspected-packages.txt in this folder.
       Please report it: docs/INSTALLATION.md, \"When a library file does not match\"."; fi
+# the self-test's last line says whether a protection failed, or only could not be tried yet (security_retest.py verdict:
+# no reports loaded, as on every first installation); the row stays a FAIL either way, for both mean "not all passed"
+if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*security_retest'; then
+  sec="$(grep -E '^[0-9]+ (FAILED|NOT CHECKED \(a skipped check fails the run\))' "$LOG" | tail -n 1 || true)"
+  if [[ "$sec" =~ ^([0-9]+)\ NOT\ CHECKED ]]; then OUT+="
+Note: FAIL beside the security protections: none of them failed; ${BASH_REMATCH[1]} could not be checked because there are no
+      reports yet, so once your reports are loaded, run the check again (it must end with ALL PASSED):"
+  else OUT+="
+Note: FAIL beside the security protections: at least one did not pass, or the check stopped; the log names it. Solve
+      it before others use this installation, then run the check again (it must end with ALL PASSED):"; fi
+  OUT+="
+      cd platform && LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py"
+fi
 if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*envcheck'; then OUT+="
 Note: the platform's environment check found something (Python, its libraries' folder, or the database
       connection). See the log, or run it again: platform/tools/envcheck.sh"; fi
@@ -2559,24 +2696,24 @@ if printf '%s\n' "${RESULTS[@]}" | grep -q '^NOT CHECKED  release signature'; th
 Note: the release's signature could not be checked, so nothing says yet that this code is the signed release.
       Install from a release tag, or run platform/deploy/verify_install.py --fetch again when GitHub can be reached
       (docs/INSTALLATION.md, \"Checking a release's signature\")."; fi
-[ $WANT_PF = 1 ] && OUT+="
+[[ $WANT_PF = 1 ]] && OUT+="
 Note: the full test suite (platform/tests/run_all_checks.sh) runs on a test system with made-up data,
       never on a live server (docs/OPERATIONS.md, \"Checking your installation\")."
 if printf '%s\n' "${RESULTS[@]}" | grep -q '^FAIL.*check_libraries'; then OUT+="
 Note: a library the platform uses is missing, outside the versions it supports, or behaves
       differently. This does not depend on reports. See the log, or run: platform/.venv/bin/python
       platform/tests/check_libraries.py"; fi
-[ $WANT_PF = 1 ] && [[ "${NAMES_LOOKUP:-no}" != yes ]] && OUT+="
+[[ $WANT_PF = 1 ]] && [[ "${NAMES_LOOKUP:-no}" != yes ]] && OUT+="
 Note: network names were not looked up, so demo mode shows \"Unlisted network\" for every network (the demo
       masking check checks that). Later: platform/manage/asn_registry.py 7 (only AS numbers are sent)."
-[ $WANT_PF = 1 ] && OUT+="
+[[ $WANT_PF = 1 ]] && OUT+="
 
 Next: open $PF_URL on this computer and choose \"Let's get started\" to create the
 first administrator (with an authenticator app). It asks for the one-time setup code; read it with:
   cat platform/data/setup_code
 Guides: docs/USER_GUIDE.md"
 if [[ "${HTTPS:-none}" = domain ]]; then OUT+="
-HTTPS:   https://$TLS_DOMAIN$([ "${PUBLIC_PORT:-443}" = 443 ] || echo ":$PUBLIC_PORT") answers with its certificate (checked here), through
+HTTPS:   https://$TLS_DOMAIN$([[ "${PUBLIC_PORT:-443}" = 443 ]] || echo ":$PUBLIC_PORT") answers with its certificate (checked here), through
          Caddy in front; Looking Glass itself listens on this computer only (port $LG_PORT). Point the domain's DNS
          record at this server's public address if it does not yet. The bell warns 30, 14 and 3 days before the
          certificate expires; install the renewed one with platform/manage/install_cert.sh (it updates Caddy too).${FW_NOTE:+
@@ -2587,7 +2724,7 @@ elif [[ "${ACCESS_MODE:-local}" != local ]]; then OUT+="
 Other computers: allow port $LG_PORT in the firewall for them only (docs/INSTALLATION.md)."
 fi
 # a self-signed certificate: each screen trusts it once, after checking its fingerprint; nobody clicks past a warning
-if [[ "${HTTPS:-none}" = selfsigned ]] && [[ -f "$PF_DIR/data/tls/cert.pem" ]]; then
+if [[ "${HTTPS:-none}" = selfsigned ]] && [[ -f "$PF_DIR/data/tls/cert.pem" ]] && tls_self "$PF_DIR/data/tls/cert.pem"; then
   TLS_FP="$(openssl x509 -in "$PF_DIR/data/tls/cert.pem" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
   OUT+="
 Certificate: self-signed, SHA-256 fingerprint

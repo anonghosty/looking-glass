@@ -30,6 +30,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -50,9 +51,31 @@ MAX_AGE = 15 * 60
 KEEP_LOG_LINES = 2000
 MAX_REQUEST = 64 * 1024
 TIMEOUTS = {"backup": 1800, "libraries": 2400, "reload": 300, "git": 300}
+# what deploy/reload.sh says: whose process is there after it failed (runs_now), and the words after the service's name (by_hand)
+RELOAD_SAYS = {"new": "new pid", "old": "was not restarted", "none": "did not start again|is not running|was skipped due|no Looking Glass service",
+               "name": "old pid|between two starts"}
 VERSION_RE = re.compile(r"\Av(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,3}))?\Z")
 # the name of the person who asked, as the log and the page show it: letters, digits, spaces and . ' - only
 BY_DROP = re.compile(r"[^\w .'-]|_")
+
+
+def by_hand(said):
+    """The one command that ends a process that does not stop (systemd does, on a restart), with the service's own name:
+    as deploy/reload.sh said it, else LG_SERVICE from .env, else looking-glass."""
+    found = re.findall(rf"(?m)^([\w@.:-]+): (?:{RELOAD_SAYS['name']})", said)
+    if not found:
+        try:
+            import mongo_tls_check as MT
+            found = re.findall(r"""\A["' ]*([\w@.:-]+)""", MT.read_env(os.path.join(PROJECT, ".env")).get("LG_SERVICE", ""))
+        except Exception:  # noqa: BLE001  the name cannot be read: the command is said with the usual one
+            pass
+    return f"sudo systemctl restart {found[-1] if found else 'looking-glass'}"
+
+
+def runs_now(said):
+    """After a deploy/reload.sh that failed, from what it said: the process there is a "new" one or still the "old" one,
+    there is "none", or it is "unknown" (stopped by its time limit, or by an error)."""
+    return next((who for who in ("new", "old", "none") if re.search(RELOAD_SAYS[who], said)), "unknown")
 
 
 class StateRefused(Exception):
@@ -506,10 +529,10 @@ def incoming_refusals(top, ref):
 def refusal_text(bad, tag):
     """The one message for an update refused by incoming_refusals(): each entry and the command that moves it aside."""
     tool = os.path.join(HERE, "verify_install.py")
-    lines = [f"{part}/{rel}: {why}. Move it aside with: python3 {tool} --folder {folder} --part {part} --quarantine {rel}"
+    lines = [f"{part}/{rel}: {why}. Move it aside with: python3 {shlex.quote(tool)} --folder {shlex.quote(folder)} --part {part} --quarantine {shlex.quote(rel)}"
              for part, folder, rel, why in bad]
     return (f"Not updated: {tag} would not start here, because of what Python would import from the top of the code "
-            f"folders: " + " | ".join(lines) + ". Nothing was changed; move each aside (or out of the folder), then "
+            f"folders: " + " | ".join(lines) + ". The code was not changed; move each aside (or out of the folder), then "
             "update again.")
 
 
@@ -803,7 +826,7 @@ def name_missing(run, top, tag):
     r = VI.git(["-C", top, "ls-files", "-z", "--deleted"], timeout=TIMEOUTS["git"])
     gone = sorted({p for p in r.stdout.split("\0") if p}) if r.returncode == 0 else []
     for p in gone:
-        run.say(f"missing here: {p} (put it back: git -C {top} checkout {tag} -- {p})", step="code", level="bad")
+        run.say(f"missing here: {p} (put it back: git -C {shlex.quote(top)} checkout {tag} -- {shlex.quote(p)})", step="code", level="bad")
     run.status["missing_shipped"] = gone
     return gone
 
@@ -842,7 +865,7 @@ def update(run):
         import errno
         if e.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             run.finish("failed", f"Not updated: the reference files in data/ could not be kept aside ({type(e).__name__}: "
-                                 f"{str(e)[:160]}). Nothing was changed.")
+                                 f"{str(e)[:160]}). The code was not changed.")
             return 1
         # data/ is read-only for this unit (it may write data/update/ only): the old copies stay where they are; they
         # are never read (the release ships them in reference/)
@@ -851,7 +874,7 @@ def update(run):
                 level="bad")
     except StateRefused as e:
         run.finish("failed", f"Not updated: the reference files in data/ could not be kept aside ({type(e).__name__}: "
-                             f"{str(e)[:160]}). Nothing was changed.")
+                             f"{str(e)[:160]}). The code was not changed.")
         return 1
     st = shipped_changes(top)
     if st is None or st[1]:
@@ -861,7 +884,7 @@ def update(run):
     if st[0]:      # only deletions (2026-12-15, 10.0.0.220): each named with how to put it back; never restored here
         name_missing(run, top, "HEAD")
         run.finish("failed", f"Not updated: {len(st[0])} shipped file(s) are missing here (named above, each with how to "
-                             f"put it back): {', '.join(st[0][:10])}. Put them back, then update. Nothing was changed.")
+                             f"put it back): {', '.join(st[0][:10])}. Put them back, then update. The code was not changed.")
         return 1
 
     run.say("a backup first (manage/backup.sh)", step="backup")
@@ -869,7 +892,7 @@ def update(run):
     os.makedirs(dest, mode=0o700, exist_ok=True)
     rc, _ = run.cmd([os.path.join(PROJECT, "manage", "backup.sh"), dest], timeout=TIMEOUTS["backup"])
     if rc:
-        run.finish("failed", "Not updated: the backup did not finish (above). Nothing was changed.")
+        run.finish("failed", "Not updated: the backup did not finish (above). The code was not changed.")
         return 1
 
     run.say(f"fetching {tag} and checking its signature", step="signature")
@@ -877,16 +900,16 @@ def update(run):
                       timeout=TIMEOUTS["git"])
     if rc and needs_login(out):
         run.status["needs_login"] = True
-        run.finish("failed", NEEDS_LOGIN + " Nothing was changed.")
+        run.finish("failed", NEEDS_LOGIN + " The code was not changed.")
         return 1
     if rc:
-        run.finish("failed", f"Not updated: {tag} could not be fetched. Nothing was changed.")
+        run.finish("failed", f"Not updated: {tag} could not be fetched. The code was not changed.")
         return 1
     # the rule Check uses (newer_tags): only a release that comes after the installed code, whatever its name; a tag
     # asked for by name (deploy/update.sh <tag>, a request file) that is not a descendant is refused here
     if not is_descendant(top, tag):
         run.finish("failed", f"Not updated: {tag} does not come after the installed code (it is not a descendant of "
-                             "this commit). Nothing was changed.")
+                             "this commit). The code was not changed.")
         return 1
     with tempfile.TemporaryDirectory(prefix="lg-update-") as tmp:
         allowed = os.path.join(tmp, "allowed_signers")
@@ -894,7 +917,7 @@ def update(run):
             n = VI.signers_file(VI.github_keys(), VI.KEY_FINGERPRINT, allowed)
         except (OSError, ValueError) as e:
             run.finish("failed", f"Not updated: the maintainer's signing keys could not be read ({type(e).__name__}). "
-                                 "Nothing was changed.")
+                                 "The code was not changed.")
             return 1
         if not n:
             run.finish("failed", f"Not updated: no published signing key has the fingerprint {VI.KEY_FINGERPRINT}.")
@@ -903,14 +926,14 @@ def update(run):
         r = VI.git(["-C", top, "-c", f"gpg.ssh.allowedSignersFile={allowed}", "verify-tag", f"refs/tags/{tag}"])
         said = (r.stderr + r.stdout).strip()
         if kind != "tag" or r.returncode or 'Good "git" signature' not in said or VI.KEY_FINGERPRINT not in said:
-            run.finish("failed", f"Not updated: the signature of {tag} is NOT good. Nothing was changed. "
+            run.finish("failed", f"Not updated: the signature of {tag} is NOT good. The code was not changed. "
                                  "Tell the maintainer (SECURITY.md).")
             return 1
         # the signature covers the name inside the tag object: it must be the release asked for (a signed tag of an
         # older release under a new name is not that release)
         if not VI.tag_name_ok(top, tag):
             run.finish("failed", f"Not updated: the signed tag behind {tag} names another release "
-                                 f"({VI.tag_object_name(top, tag)[:60] or 'none'}). Nothing was changed. "
+                                 f"({VI.tag_object_name(top, tag)[:60] or 'none'}). The code was not changed. "
                                  "Tell the maintainer (SECURITY.md).")
             return 1
     run.say(f"signature: good, made with the key {VI.KEY_FINGERPRINT}")
@@ -922,7 +945,7 @@ def update(run):
         bad = incoming_refusals(top, f"refs/tags/{tag}")
     except Exception as e:                      # noqa: BLE001  (the lists of the release could not be read: no update)
         run.finish("failed", f"Not updated: the release's file lists could not be read ({type(e).__name__}: "
-                             f"{str(e)[:160]}). Nothing was changed.")
+                             f"{str(e)[:160]}). The code was not changed.")
         return 1
     if bad:
         run.finish("failed", refusal_text(bad, tag))
@@ -932,34 +955,41 @@ def update(run):
     a = VI.git(["-C", top, "diff", "-z", "--name-only", "--diff-filter=A", "HEAD", f"refs/tags/{tag}"],
                timeout=TIMEOUTS["git"])
     if a.returncode:
-        run.finish("failed", f"Not updated: the files {tag} adds could not be listed. Nothing was changed.")
+        run.finish("failed", f"Not updated: the files {tag} adds could not be listed. The code was not changed.")
         return 1
     clash = [p for p in a.stdout.split("\0") if p and os.path.lexists(os.path.join(top, p))]
     if clash:
         run.finish("failed", f"Not updated: {tag} adds files that are already here and are not part of the installed "
                              "release: " + ", ".join(clash[:10]) + (" and more" if len(clash) > 10 else "")
-                             + ". Move them out of the folder, then update again. Nothing was changed.")
+                             + ". Move them out of the folder, then update again. The code was not changed.")
         return 1
 
     # the tree checked clean again just before the code moves: the backup can take up to 30 minutes, and an edit made
     # meanwhile must never be thrown away by a roll back's reset --hard (re-review of r1-2, 2026-11-28)
     if dirty(top):
-        run.finish("failed", "Not updated: shipped files were changed here while the backup ran (git status). Nothing "
-                             "was changed; Security → Code check shows which.")
+        run.finish("failed", "Not updated: shipped files were changed here while the backup ran (git status). The code "
+                             "was not moved; Security → Code check shows which.")
         return 1
     prev = VI.git(["-C", top, "rev-parse", "HEAD"]).stdout.strip()
     branch = VI.git(["-C", top, "symbolic-ref", "-q", "--short", "HEAD"]).stdout.strip()
-    def back(why, interrupted=False, killed=False):
+    def back(why, interrupted=False, killed=False, runs="old", first=""):
         """The previous release back: code, libraries, restart. Each step is tried even when one before it fails or
-        stops with an error, and the run always ends "rolled_back" with what happened. interrupted: moving the code was
+        stops with an error. It ends "rolled_back" only when git put the code back and HEAD is the previous commit; else
+        "failed", saying that the code may be the new release, and what to run. interrupted: moving the code was
         stopped part way (killed by its time limit, or failed with the tree changed): the tracked files are put back by
         force (the tree was checked clean just before the move; audit 2026-11-28, r1-2), and files the release ADDS
         that the stopped step already wrote, untracked now, are removed (only those: never git clean), or every later
         update would refuse to overwrite them. killed: a git step this run started was killed, so the
-        .git/index.lock it left is stale (its process group is gone) and removed; a lock not ours is never touched."""
+        .git/index.lock it left is stale (its process group is gone) and removed; a lock not ours is never touched.
+        runs: whose process is there (runs_now), first: what the first restart said. The old release's process that still
+        does not stop is over its own files again; the new release's would be over the old files: "failed"."""
+        said = [""]                             # the last step's output
+
         def step(args, timeout):
+            said[0] = ""
             try:
-                return run.cmd(args, timeout=timeout)[0]
+                rc, said[0] = run.cmd(args, timeout=timeout)
+                return rc
             except Exception as e:              # noqa: BLE001 (said in the log; the next step is still tried)
                 try:
                     run.say(f"{' '.join(os.path.basename(a) for a in args[:1])} stopped by an error: {type(e).__name__}",
@@ -981,11 +1011,15 @@ def update(run):
             except Exception:                   # noqa: BLE001, S110 (the reset below says what it could not do)
                 pass
         if branch:
-            step(["git", "-C", top, "reset", "-q", "--hard" if interrupted else "--keep", prev], TIMEOUTS["git"])
+            moves = [step(["git", "-C", top, "reset", "-q", "--hard" if interrupted else "--keep", prev], TIMEOUTS["git"])]
             if interrupted:                     # the checkout fallback may have left HEAD detached: the branch again
-                step(["git", "-C", top, "checkout", "-q", branch], TIMEOUTS["git"])
+                moves.append(step(["git", "-C", top, "checkout", "-q", branch], TIMEOUTS["git"]))
         else:
-            step(["git", "-C", top, "checkout", "-q", *(["-f"] if interrupted else []), "--detach", prev], TIMEOUTS["git"])
+            moves = [step(["git", "-C", top, "checkout", "-q", *(["-f"] if interrupted else []), "--detach", prev], TIMEOUTS["git"])]
+        try:
+            there = VI.git(["-C", top, "rev-parse", "HEAD"], timeout=30).stdout.strip() == prev
+        except Exception:                       # noqa: BLE001 (git cannot say where the code is: never said to be back)
+            there = False
         if interrupted:
             try:
                 n = remove_added_untracked(top, prev, f"refs/tags/{tag}")
@@ -993,15 +1027,37 @@ def update(run):
                     run.say(f"removed {n} file(s) of {tag} the stopped step had already written")
             except Exception:                   # noqa: BLE001, S110 (the next update's git status says what is left)
                 pass
-        step([os.path.join(PROJECT, "deploy", "update_libraries.sh")], TIMEOUTS["libraries"])
+        no_libraries = step([os.path.join(PROJECT, "deploy", "update_libraries.sh")], TIMEOUTS["libraries"])
         rc2 = step([os.path.join(PROJECT, "deploy", "reload.sh")], TIMEOUTS["reload"])
+        state, now, restart = "rolled_back", runs_now(said[0]), by_hand(f"{first}\n{said[0]}")
         result = (f"Not updated ({why}). The previous release is back"
-                  + (" and answering." if rc2 == 0 else ": it did NOT answer, look at the log and journalctl."))
+                  + (". Looking Glass has restarted and is running." if rc2 == 0 else
+                     f": it did NOT answer. The log below says why; then, on the server: {restart}."))
+        if rc2 and runs == "old" and now == "old":
+            result = (f"Not updated ({why}). The previous release is back. Its process did not stop: it may not answer, and may have "
+                      f"loaded parts of the new release. To be sure, on the server: {restart}.")
+        elif rc2 and runs != "old" and now in ("old", "unknown"):     # the new release's process may still be there
+            state = "failed"
+            result = (f"Not updated ({why}), and the previous release could NOT be put back in use: its files are back, but the new release's "
+                      f"process {'did not stop and still runs' if (runs, now) == ('new', 'old') else 'may still run'} over them. "
+                      f"On the server, now: {restart}.")
+        if no_libraries:                        # the restart command ends every process above too, once the libraries are right
+            state = "failed"
+            result = (f"Not updated ({why}), and the previous release could NOT be put back whole: its files are back, but its libraries could "
+                      f"not be, and may be the new release's. {'Looking Glass runs meanwhile. ' if rc2 == 0 else ''}"
+                      f"On the server, in the platform folder: deploy/update_libraries.sh, then {restart}.")
+        if any(moves) or not there:             # the reason comes last: the audit log keeps the first 460 characters
+            state = "failed"
+            result = ("Not updated, and the previous release could NOT be put back: "
+                      + ("git did not finish in time" if 124 in moves else "git failed" if any(moves) else "git shows another commit")
+                      + ". The code may be the new release or part of it. On the server, in the platform folder: git status, "
+                      + ("remove .git/index.lock if it is still there, " if 124 in moves else "")
+                      + f"git reset --hard {prev}, deploy/update_libraries.sh, {restart}. First: {why}.")
         try:
-            run.finish("rolled_back", result)
+            run.finish(state, result)
         except Exception:                       # noqa: BLE001 (the page must never stay "running": audit 2026-11-28, r1-7)
             try:
-                run.status.update(state="rolled_back", result=result, ended=round(time.time(), 3))
+                run.status.update(state=state, result=result, ended=round(time.time(), 3))
                 run.save()
             except Exception:                   # noqa: BLE001, S110 (nothing more can be written)
                 pass
@@ -1027,21 +1083,28 @@ def update(run):
         return back("moving the code was stopped before it finished" if rc == 124 else "the code moved only part of the way",
                     interrupted=True, killed=run.killed)
     if rc:
-        run.finish("failed", "Not updated: the code could not be moved to the release. Nothing else was changed.")
+        run.finish("failed", "Not updated: the code could not be moved to the release and is as it was.")
         return 1
 
+    said, restarting = "", False
     try:
         run.say("the libraries from the release's locks (deploy/update_libraries.sh)", step="libraries")
         rc, _ = run.cmd([os.path.join(PROJECT, "deploy", "update_libraries.sh")], timeout=TIMEOUTS["libraries"])
         if rc:
             return back("the libraries could not be installed")
         run.say("restarting Looking Glass (deploy/reload.sh)", step="restart")
-        rc, _ = run.cmd([os.path.join(PROJECT, "deploy", "reload.sh")], timeout=TIMEOUTS["reload"])
+        restarting = True
+        rc, said = run.cmd([os.path.join(PROJECT, "deploy", "reload.sh")], timeout=TIMEOUTS["reload"])
     except Exception as e:                      # noqa: BLE001
-        return back(f"stopped by an error: {type(e).__name__}: {str(e)[:200]}")
+        return back(f"stopped by an error: {type(e).__name__}: {str(e)[:200]}", runs="unknown" if restarting else "old")
     if rc:
-        return back("the new release did not answer")
-    now = VI.installed_tag(PROJECT)
+        runs = runs_now(said)
+        return back("the old process did not stop, so the new release never ran" if runs == "old" else "the new release did not answer",
+                    runs=runs, first=said)
+    try:
+        now = VI.installed_tag(PROJECT)
+    except subprocess.TimeoutExpired:           # the update is done: the code was moved to this tag above
+        now = tag
     run.status["installed"] = now
     write_installed(now, now or tag)
     try:      # the update is done: naming missing files is a report only and never turns it into "failed" (Ponytail P2)
@@ -1051,10 +1114,10 @@ def update(run):
                 step="code", level="bad")
         missing = []
     if missing:
-        run.finish("done", f"Updated to {now or tag}; Looking Glass answers. {len(missing)} shipped file(s) are missing here "
+        run.finish("done", f"Updated to {now or tag}. Looking Glass has restarted and is running. {len(missing)} shipped file(s) are missing here "
                            f"(named above, each with how to put it back): {', '.join(missing[:10])}.")
         return 0
-    run.finish("done", f"Updated to {now or tag}; Looking Glass answers. The backup is in {os.path.relpath(dest, PROJECT)}.")
+    run.finish("done", f"Updated to {now or tag}. Looking Glass has restarted and is running. The backup is in {os.path.relpath(dest, PROJECT)}.")
     return 0
 
 
@@ -1185,8 +1248,22 @@ def verify(run):
     if rc == 0:
         run.finish("done", "Verified: every code file is as the signed release shipped it.")
         return 0
-    run.finish("failed", f"Not as the signed release shipped it, or not checked: {last[0][:300]}")
+    if rc == 124:                       # run.cmd's own time limit, over all of it
+        run.finish("failed", "Not checked: it took longer than 10 minutes and was stopped. Try again when the server and its "
+                             "connection are less busy.")
+    elif rc == VI.NOT_CHECKED:          # nothing was compared: never said as if a file differed
+        run.finish("failed", "Not checked: " + last[0].strip().removeprefix("Not checked: ")[:300])
+    else:
+        run.finish("failed", f"Not as the signed release shipped it, or not checked: {last[0][:300]}")
     return 1
+
+
+def too_slow(run, e):
+    """What the page says when git did not answer within its time limit. Only before the code moves (update() puts the
+    previous release back itself from there on), so the code is as it was."""
+    what = {"check": "Not checked for a newer release", "update": "Not updated"}.get(run.kind, "Not finished")
+    return (f"{what}: git did not answer within {round(e.timeout)} seconds and was stopped. The code was not changed. "
+            "Try again when the server and its connection are less busy.")
 
 
 def main(argv=None):
@@ -1250,7 +1327,8 @@ def main(argv=None):
             return 3
         except Exception as e:                  # noqa: BLE001 (said on the page, never a silent stop)
             try:
-                run.finish("failed", f"Stopped by an error: {type(e).__name__}: {str(e)[:300]}")
+                run.finish("failed", too_slow(run, e) if isinstance(e, subprocess.TimeoutExpired)
+                           else f"Stopped by an error: {type(e).__name__}: {str(e)[:300]}")
             except StateRefused as e2:
                 print(f"Stopped: {e2}")
                 return 3

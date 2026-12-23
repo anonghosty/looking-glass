@@ -8,6 +8,8 @@ everything, every grain of sand: nothing gets missing on the whole platform"; a 
   2. the browser's LGShare (static/js/loader.js) gives the same words as shares.py for the same share (node)
   3. no module or page works out a share's words by itself any more (the old ways that read "0%" or "100%"):
      `:.0%}`, `:.1%}`, `round(100 * x)` + "%", `Math.round(100 * x)` + "%", `(100 * x).toFixed(d)` + "%"
+  4. a count and its word agree: "1 host", never "1 hosts" (shares.count, LGShare.count); no page, PDF or CSV text
+     writes a fixed plural after a number that can be 1
 LG_HELD_DIR: the held page files of the next release (default: static/js)."""
 import glob
 import json
@@ -45,6 +47,11 @@ check(shares.cut(8, 23, "networks") == "Top 8 of 23 networks" and shares.cut(8, 
 
 held = os.environ.get("LG_HELD_DIR")
 loader = os.path.join(held, "loader.js.new") if held and os.path.exists(os.path.join(held, "loader.js.new")) else os.path.join(ROOT, "static/js/loader.js")
+COUNTS = [(1, "host", "", "1 host"), (2, "host", "", "2 hosts"), (0, "record", "", "0 records"), (None, "record", "", "0 records"), (1234, "record", "", "1,234 records"),
+          (1, "person", "people", "1 person"), (3, "person", "people", "3 people"), (1, "entry", "entries", "1 entry")]
+words = getattr(shares, "count", lambda *a, **k: None)
+wrong = [(c, words(*c[:3])) for c in COUNTS if words(*c[:3]) != c[3]]
+check(not wrong and words(1234, "record", sep="") == "1234 records", f"count(): '1 host', '2 hosts', '3 people'; without the comma for a CSV {wrong[:3]}")
 print("== 2. the browser's LGShare agrees (" + os.path.basename(loader) + ")")
 # found as every page check finds it (tests/page_harness.py): LG_NODE, then PATH, then the project's own ~/lg-node copy
 # (2026-11-26: the local suite has no LG_NODE, and this check alone did not look in ~/lg-node)
@@ -64,6 +71,10 @@ else:
     b = src.index("\n  };", src.index("window.LGShare = {")) + 5
     prog = ("const window = {};\n" + src[a:b] + "\nconst q = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
             "process.stdout.write(JSON.stringify(q.map(([k, x, y, d]) => k === 'of' ? window.LGShare.of(x, y, d) : window.LGShare.pct(x, d))));")
+    said = subprocess.run([node, "-e", "const window = {};\n" + src[a:b] + "\nprocess.stdout.write(JSON.stringify(JSON.parse(require('fs').readFileSync(0, 'utf8'))"
+                           ".map(([n, one, many]) => window.LGShare.count?.(n, one, many || undefined))));"],
+                          input=json.dumps([c[:3] for c in COUNTS] + [["fewer than 5", "host", ""]]), capture_output=True, text=True).stdout
+    check(json.loads(said or "null") == [c[3] for c in COUNTS] + ["fewer than 5 hosts"], f"LGShare.count: the same words, a number in words kept ({said[:160]})")
     import random
     rng = random.Random(26)
     qs = [["of", p, t, d] for p, t, d, _ in CASES] + [["of", p, t, d] for t in (rng.randint(1, 90000) for _ in range(400))
@@ -98,5 +109,27 @@ for f in js_files:
 check(not found, f"every share through shares.py / LGShare ({len(found)} places work it out themselves)")
 for x in found[:40]:
     print(f"         {x}")
+
+print("== 4. a count and its word")
+NOUNS = r"(?:events|records|hosts|rows|devices|cities|networks|people|entries)\b"
+JS_COUNT = re.compile(r'\$\{((?:[^{}`"]|"[^"]*")*)\} ' + NOUNS)
+PY_COUNT = re.compile(r"\{([^{}\"]*)\} " + NOUNS)
+# never 1: the text is chosen for more than one, or the number is a limit or a whole catalogue
+MANY = {("combos-enrich.js", "nets.length"), ("intel.js", "st.d.min_hosts || 5"), ("kb-settings.js", "fmt(x.entries)"),
+        ("pattern-acode.js", "fmt(d.max)"), ("connectors-admin.js", "total.toLocaleString()")}
+AUDIT = re.compile(r'audit"?\]?\.add\(|\bdetail ?=|"audit": ')           # the audit log's details stay as they are: people search them
+fixed = []
+for f in js_files:
+    name = os.path.basename(f).removesuffix(".new")
+    for n, line in enumerate(open(f, encoding="utf-8"), 1):
+        fixed += [f"{name}:{n}: {m.group(0)}" for m in JS_COUNT.finditer(line) if ".join(" not in m.group(1) and (name, m.group(1)) not in MANY]
+for name in ("analytics_api.py", "beacon_stats.py", "combos.py", "combos_pattern.py", "executive_pdf.py", "hostpat_table.py", "management.py", "quarterly_pdf.py",
+             "report_downloads.py", "services_api.py", "unusual.py", "unusual_detect.py"):
+    for n, line in enumerate(open(os.path.join(ROOT, name), encoding="utf-8"), 1):
+        fixed += [f"{name}:{n}: {m.group(0)}" for m in PY_COUNT.finditer(line) if not AUDIT.search(line)]
+check(not fixed, f"every count that can be 1 takes its word from count() ({len(fixed)} fixed plurals)")
+for x in fixed[:40]:
+    print(f"         {x}")
+
 print(f"\n{ok}/{ok + bad} checks passed")
 sys.exit(1 if bad else 0)

@@ -11,7 +11,7 @@ strip_js(text) and strip_css(text) return the text without its comments: every c
 it was (strings, template literals, regular expressions untouched), a comment on a line of its own goes with its line,
 a block comment that spans lines inside a line becomes one line break (so a line break that ended a statement still
 does), else a space; spaces before a comment go with it. Never raises on odd input:
-an unclosed string or comment keeps the rest of the text as it is. tests/check_comment_strip.py proves the result
+an unclosed string keeps the rest of the text as it is, an unclosed comment drops it. tests/check_comment_strip.py proves the result
 tokenises exactly as the original (acorn, on the test machine) for every file in static/js."""
 import threading
 

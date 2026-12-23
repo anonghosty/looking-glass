@@ -107,7 +107,7 @@ class Client:
 
 def settings(base):
     return sp.Settings(env_file=Path(base) / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=True, mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base), workers=1,
+                       mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base), workers=1,
                        insert_chunk=3, download_threads=1, fetch_batch=5, days=1)
 
 

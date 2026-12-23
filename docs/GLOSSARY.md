@@ -417,7 +417,7 @@ A match the platform found in the reports and asks a researcher to look into: th
 A new finding a researcher records on a name (the C2 moved, seen together with another family…), dated and signed. It appears on every card of that name and in the PDF reports as Notes shared by Researcher/TI: full name (date). Notes are kept apart from the definitions and are never replaced by an update.
 
 **Combination code (LG-C, LG-X)**  
-A short code for one exact combination Intel gathered shows: LG-C-… for one report (the records that carry exactly these indicators), LG-X-… for a cross-report pattern (what a device carried in each of several reports). The same combination always has the same code, and a code carries no address, so researchers and management can pass it on in notes and reports; an analyst pastes it on the Combinations page to get exactly those devices.
+A short code for one exact combination Intel gathered shows: LG-C-… for one report (the records that carry exactly these indicators), LG-X-… for a cross-report pattern (what a device carried in each of several reports) or one row of Reports seeing the same devices. The same combination always has the same code, without an address, so it can go in notes; an analyst pastes it on the Combinations page to get exactly those devices.
 
 **Combination search**  
 The analysts' page (/combinations) that turns a combination code into the devices behind it, over the days in memory or up to 31 days of stored history, with a PDF summary (region map, across reports, each name and CVE explained with its references, and the researchers' notes on every name) and CSV files of the devices and records. A chart with nothing to show is left out of the PDF. It lists real addresses, so it is only for roles that see them and may export, and is off in Demo mode.
@@ -581,7 +581,7 @@ On the Security page: how people sign in and confirm high-value actions after th
 On the Security page: the one name the sign-in pages show, in the browser tab and above the sign-in card, to everyone who opens them. Empty by default: the sign-in pages then show no name at all, only "Sign in", so an internet scanner has nothing to recognise. It is separate from the organisation's name, which only the advisories carry. Only administrators set it; saving it asks you to confirm it's you, and every change is in the audit log.
 
 **Update (Settings)**  
-Settings → Update: Check for an update looks for a newer release; Update makes a backup, checks that the maintainer signed the release, installs it with its libraries, restarts Looking Glass and checks that it answers, putting the previous release back if a step fails. Verify against the signed release compares every code file with the release the maintainer signed and changes nothing. Every step shows as it happens. Only a signed, newer release is ever installed, and each run is in the audit log.
+Settings → Update: Check for an update looks for a newer release; Update backs up, checks the maintainer's signature, installs with its libraries, restarts and checks that Looking Glass is up. If a step fails, the release you have now is kept or put back, or the result says what to do. Verify against the signed release compares every code file with it and changes nothing. Only a signed, newer release is installed; each run is in the audit log.
 
 **People codes**  
 What pages carry instead of sign-in names: an opaque code per account, made with this installation's own key, kept on the server. A saved page or a screenshot of the browser's developer tools then gives away no half of a sign-in. Nobody can change the key from the website; if it is made again, the administrators' bell and the audit log say so.
@@ -650,7 +650,7 @@ The auditor's page (/audit), read only: the audit log by tab (sign-ins, accounts
 A daily comparison of the installed code files with the list of fingerprints the release shipped. It names files that were changed or added, so an administrator can keep them or move them to quarantine.
 
 **Sign-in without a recorded finish**  
-A right password after which the audit log holds no finished sign-in. The person may have given up, or someone else may know the password: the log cannot tell which. On the Audit portal, Authentication, Suspicious lists them with the reasons.
+A right password after which the audit log holds no finished sign-in. The person may have given up, or someone else may know the password: the log cannot tell which. Listed on the Audit portal, Authentication, Suspicious, beside tries on one account or with names that do not exist.
 
 **Audit log (hash chain)**  
 The record of who did what, when and from where on Looking Glass. Each entry holds the hash of the entry before it, so changing, inserting or removing any entry breaks the chain from that point; archives and removals by the retention period are recorded in the chain too. The Audit portal checks it, and anyone can check it independently with the proof package.
@@ -692,10 +692,10 @@ For reports that arrive by e-mail: the pipeline checks each message's DKIM signa
 A report e-mail the sender check stopped: kept apart and not loaded. An administrator who knows it is genuine releases it in Settings → Workers, and it is loaded at the pipeline's next run. Released reports stay on record. One not released within the quarantine keep time (10 days unless set otherwise) has its files purged and can no longer be released; its record stays.
 
 **Workers (Settings)**  
-The Settings tab for the pipeline's own settings: how reports are fetched, the sender check, mailbox folder and certificate check, loading performance, unzip limits, the Shadowserver API key, held-back reports and the reports not loaded. It is locked behind the administrator's own password; a change is a request the pipeline checks again and applies at its next run. Passwords are never shown or changed there.
+The Settings tab for the pipeline's own settings: how reports are fetched, the sender check, mailbox folder, loading performance, unzip limits, the Shadowserver API key, held-back reports and the reports not loaded. It is locked behind the administrator's own password; a change is a request the pipeline checks again and applies at its next run. Passwords are never shown or changed there.
 
 **Confirmation on the server**  
-A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the certificate check off, the API given up for e-mail, a looser unzip limit, a shorter quarantine keep time, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. So a fault in, or break-in to, the web app cannot switch the pipeline's protections off by itself.
+A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the API given up for e-mail, a looser unzip limit, a shorter quarantine keep time, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. So a fault in, or break-in to, the web app cannot switch the pipeline's protections off by itself. One request is the exception: to accept the mail server's expired certificate for now, which the pipeline does only for the certificate it sees itself.
 
 **New report type**  
 A Shadowserver report arriving for the first time. The pipeline notices it however it arrives and logs it, and the Audit portal's sender check lists it with whether Looking Glass's report definitions know it yet.

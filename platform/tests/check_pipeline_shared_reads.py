@@ -100,6 +100,19 @@ try:
     res = SH.export(p, p, {})
     (p / "shared" / ".pipeline.lock").write_text("")      # as run.sh makes it
     ok("the stand-in pipeline's shared/ is written (shared_files.export)", not [k for k, v in res.items() if v == "error"], res)
+    # as an older release left it (755, 644), then closed by one run: every reader below reads the closed folder
+    beside = W / "beside"
+    (beside / "deploy").mkdir(parents=True)
+    (beside / "data").mkdir()
+    for n in ("app.py", "deploy/stale_files.py"):
+        (beside / n).write_text("# stand-in\n")
+    s = p / "shared"
+    for x in [s, *s.rglob("*")]:
+        os.chmod(x, 0o755 if x.is_dir() else 0o644)
+    closed = SH.settle(p, {"PLATFORM_DIR": str(beside)})
+    modes = {str(x.relative_to(p)): oct(x.stat().st_mode & 0o777) for x in [s, *s.rglob("*")]}
+    ok("one run closes a 755/644 folder of an older release: 700 and 600 (one account)", closed is True
+       and all(m == ("0o700" if n in ("shared", "shared/lib") else "0o600") for n, m in modes.items()), modes)
     # the old places now say something else, and every file but shared/ is out of reach, as in the units
     (p / "web_settings.json").write_text(json.dumps({"values": {"MAIL_AUTH": "decoy"}, "api_key_set": True}))
     (p / "pipeline_status.json").write_text(json.dumps({"finished": 1, "ok": True, "decoy": True}))

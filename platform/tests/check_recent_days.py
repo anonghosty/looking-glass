@@ -7,7 +7,7 @@ in 13 s for one analyst code's page and counts). Made-up days, no database:
 2. two requests for the same day at once load it once
 3. a new constituency or new stored data (another version): loaded again, never the old copy
 4. after its time: loaded again
-5. at most ANALYST_DAY_KEEP days kept, the oldest dropped; 0 keeps none (as before)
+5. at most ANALYST_DAY_KEEP days kept, the one used longest ago dropped; 0 keeps none (as before)
 6. a day that could not be loaded is not kept (asked again later)
 7. keep 1: never two days in memory together
 8. the default (3): a code's day stays while a services day and another code's day are read; memory stays bounded
@@ -119,6 +119,8 @@ r.get(("comms", "2026-12-02"), (1, 0), ld)
 ok("a code's day stays while a services day and another code's day are read (was loaded again: 7.1 s)", ld.n == 3, f"{ld.n} loads")
 r.get(("services", "2026-12-02"), (1, 0), ld)
 ok("…the same date on the other platform is its own day", ld.n == 4, f"{ld.n} loads")
+r.get(("comms", "2026-12-02"), (1, 0), ld)
+ok("the day still in use stays, the one used longest ago went (not the one loaded first)", ld.n == 4 and len(r.days) == 3, f"{ld.n} loads")
 held[0] = peak[0] = 0
 r = RecentDays()
 for i in range(9):

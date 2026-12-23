@@ -39,6 +39,8 @@
   if (!card) return;
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+  // texts by character: the order a sort has without a function
+  const byText = (a, b) => { if (a < b) return -1; return a > b ? 1 : 0; };
   // a count as the server sent it: a number, or the server's own words ("fewer than 5", "10 or more")
   const count = (v) => (typeof v === "number" ? fmt(v) : String(v == null ? "" : v));
   const num = (v) => (typeof v === "number" ? v : Number.parseInt(String(v), 10) || 0);
@@ -327,14 +329,14 @@
     const b = el("button", "op-code op-codelink mono", r.xo || r.code); b.type = "button";   // a cross match: its LG-XO
     b.title = r.xo ? "Open the cross-organisation match: the same exact set in the same organisations" : "Open the pattern: the same code on every day and in every report";
     b.setAttribute("aria-label", `Open the pattern ${r.xo || r.code}`);
-    b.addEventListener("click", () => openPattern(r));
+    b.addEventListener("click", () => showPattern(r));
     return b;
   }
   function openCell(r, label, why) {
     const act = el("td", "dz-act");
     const b = el("button", "lg-btn sm ghost op-openbtn", "Open the pattern"); b.type = "button";
     b.setAttribute("aria-label", r ? `Open the pattern ${r.code || label}` : `Open the pattern (${label}): not available`);
-    if (r) b.addEventListener("click", () => openPattern(r)); else { b.disabled = true; b.title = why || NO_ROUTE; }
+    if (r) b.addEventListener("click", () => showPattern(r)); else { b.disabled = true; b.title = why || NO_ROUTE; }
     act.append(b);
     // "Hosts" beside it: analysts on Unusual activity only (the user, 2026-12-09), never on Definitions for any role
     if (r && analyst && HOSTS_PAGE && !window.LGPatternTable) {   // lgolink3d: the analysis window replaces it
@@ -349,7 +351,7 @@
   function rowOpens(tr, r) {                              // a click on the row, not on one of its controls
     if (!r) return;
     tr.classList.add("op-click");
-    tr.addEventListener("click", (e) => { if (!e.target.closest("input, button, a, select, label")) openPattern(r); });
+    tr.addEventListener("click", (e) => { if (!e.target.closest("input, button, a, select, label")) showPattern(r); });
   }
   const shortItem = (k) => itemText(k).replace(/^In report /, "");          // the column says it already (the user)
   const shortLabel = (l) => labelText(l).replace(/^In report /, "");
@@ -497,7 +499,7 @@
       t.append(el("span", `dz-pill ${w[1]}`.trim(), w[0]));
     }
     if (a.kind === "indicator") t.append(el("span", "dz-pill info", "Indicator"));
-    tr.append(t, el("td", null, a.reason || ""), el("td", "num", a.kind === "indicator" ? `${count(a.records)} records` : count(a.hosts)));
+    tr.append(t, el("td", null, a.reason || ""), el("td", "num", a.kind === "indicator" ? window.LGShare.count(a.records, "record") : count(a.hosts)));
     tr.append(openCell(r, name, why));
     rowOpens(tr, r);
     return tr;
@@ -648,6 +650,9 @@
   // pattern"): the Intel gathered window (intel.js LGIntel.openPattern) on this pattern, from every tab, on Definitions
   // and on Unusual activity, for every role; no host table in it. This card's own reading of the routes goes in as o.
   // start "pattern": the window opens on its Organisational pattern item (the selection bar's Make analyst code).
+  // nobody waits for these: what was read but could not be shown is said
+  const showPattern = (r) => window.LGLoader.later(openPattern(r), (words) => { $g("patStatus").textContent = `Could not open the pattern: ${words}`; });
+  const readDrill = (then) => window.LGLoader.later(fetchDrill(false).then(then), (words) => $g("patDrill").append(el("p", "dz-status bad", `Could not show the pattern: ${words}`)));
   async function openPattern(r, start) {
     // a pair from Looking Glass asks has no pattern code: Open is its host table, as before (pairroute part 1); for an
     // analyst the analysis window (the lead, 2026-12-09: "analysts' asks pair rows open this window too. Only the click
@@ -691,7 +696,7 @@
       });
     }
     const base = { row: r, ticks: [] };
-    const latest = (j) => Object.keys(j.days || {}).sort().pop() || "";
+    const latest = (j) => Object.keys(j.days || {}).sort(byText).pop() || "";
     // lgolink3c (the user: "the amount that matches in every organisation"): a row of the spec tabs (Organisational,
     // Cross-organisation) opens on the row's own figures, so every figure of the window tallies with the row: its
     // count, its day, its organisation(s); each issue's count is the server's on the same base (intel answer's total).
@@ -827,7 +832,7 @@
   function tickNow() {
     if (!open) return;
     open.narrowed = true; drawDrill();
-    clearTimeout(tickT); tickT = setTimeout(() => { if (open) fetchDrill(false).then(() => { if (open) { open.narrowed = false; drawDrill(); } }); }, 350);
+    clearTimeout(tickT); tickT = setTimeout(() => { if (open) readDrill(() => { if (open) { open.narrowed = false; drawDrill(); } }); }, 350);
   }
   const carriesAll = (row, ticks) => ticks.every((k) => (row.issues || []).includes(k) || (row.issues || []).includes(serverLabel(k)) || (row.own || []).includes(k));
   function section(title) { const s = el("div", "op-sec"); s.append(el("h3", null, title)); return s; }
@@ -855,7 +860,7 @@
     const nets = j.networks || {};
     const netN = Object.keys(nets).length;
     const line = analyst ? `${count(j.total)} ${num(j.total) === 1 ? "host" : "hosts"}, ${fmt(netN)} ${netN === 1 ? "network" : "networks"}, over every kept day`
-      : `${count(j.total)} hosts over every kept day`;
+      : `${window.LGShare.count(j.total, "host")} over every kept day`;
     box.append(el("p", "op-count", (o.ticks.length ? "With every ticked issue: " : "The whole pattern: ") + line
       + (o.narrowed ? " (the counts follow in a moment; the host table below is narrowed already)" : "")));
     const under = !analyst && j.per_day == null && j.items == null;
@@ -877,7 +882,7 @@
       const lb = el("label"); lb.htmlFor = id;
       lb.append(el("span", "op-iname", itemText(k)));
       const c = n(k);
-      lb.append(el("span", "op-n", c == null ? "" : `${count(c)} hosts`));
+      lb.append(el("span", "op-n", c == null ? "" : window.LGShare.count(c, "host")));
       li.append(cb, lb); ul.append(li);
     }
     if (!keys.length) ul.append(el("li", "op-muted", "No issue that 5 or more of its hosts carry."));
@@ -898,7 +903,7 @@
     const s3 = section("Days seen");
     const dl3 = el("ul", "op-list");
     const per = perDay(j);
-    for (const d of Object.keys(per).sort()) { const li = el("li"); li.append(el("span", null, dayText(d)), el("span", "op-n", `${count(per[d])} hosts`)); dl3.append(li); }
+    for (const d of Object.keys(per).sort((a, b) => (a < b ? -1 : 1))) { const li = el("li"); li.append(el("span", null, dayText(d)), el("span", "op-n", window.LGShare.count(per[d], "host"))); dl3.append(li); }
     if (!dl3.children.length) dl3.append(el("li", "op-muted", "Not in the kept days."));
     s3.append(dl3); box.append(s3);
 
@@ -906,7 +911,7 @@
     if (analyst && j.finding) {
       const f = j.finding, s4 = section("Its finding");
       s4.append(el("p", null, `${f.status === "closed" ? "Closed" : "Open"} · seen on ${fmt((f.days || []).length)} ${(f.days || []).length === 1 ? "day" : "days"}, first ${dayText(f.first)}, last ${dayText(f.last)}`));
-      if (f.hosts_note) s4.append(el("p", "op-muted", `${count(f.hosts_count)} hosts: ${f.hosts_note}.`));
+      if (f.hosts_note) s4.append(el("p", "op-muted", `${window.LGShare.count(f.hosts_count, "host")}: ${f.hosts_note}.`));
       box.append(s4);
     }
     if (analyst && HOSTS_PAGE) box.append(hostTable(o));
@@ -935,7 +940,7 @@
     sel.append(new Option("Every network", ""));
     for (const [a, v] of Object.entries(h.networks || {}).sort((x, y) => y[1].hosts - x[1].hosts)) sel.append(new Option(`${netText(a, v.name)} · ${fmt(v.hosts)}`, a));
     sel.value = o.asn;
-    sel.addEventListener("change", () => { o.asn = sel.value; fetchDrill(false); });
+    sel.addEventListener("change", () => { o.asn = sel.value; readDrill(); });
     const st = el("span", "dz-status"); st.setAttribute("role", "status");
     const dl = el("button", "lg-btn sm ghost", "Download the hosts (CSV)"); dl.type = "button";
     dl.addEventListener("click", () => download(hostsUrl(o), o.row.pair ? "looking-glass-asks-pair-hosts.csv" : `looking-glass-pattern-${o.row.code}-hosts.csv`, hostsCsv, st));
@@ -947,7 +952,7 @@
       card.dispatchEvent(new CustomEvent("lg:pattern-hosts", { detail: { slot, code: h.acode.pattern || "", pair: h.acode.pair || "",
         ticks: [...(h.acode.ticks || [])], asn: h.acode.asn, day: h.acode.day, total: h.acode.hosts, max: h.acode.max } }));
     }
-    s.append(el("p", "op-count", `${fmt(h.total)} ${h.total === 1 ? "host" : "hosts"}, ${fmt(Object.keys(h.networks || {}).length)} networks on ${dayText(h.day)}`
+    s.append(el("p", "op-count", `${fmt(h.total)} ${h.total === 1 ? "host" : "hosts"}, ${window.LGShare.count(Object.keys(h.networks || {}).length, "network")} on ${dayText(h.day)}`
       + (o.asn ? ` (this network: ${fmt(h.total)} of ${fmt(h.all_total)})` : "")));
     const wrap = el("div", "table-wrap dz-table"), tbl = el("table", "op-hosts"), thead = el("thead"), hr = el("tr");
     for (const c of ["Host IP", "Events", "Infections / categories", "City", "ASN", "First seen", "Last seen"]) hr.append(el("th", null, c));
@@ -958,7 +963,7 @@
     for (const r of shownRows) (groups[r.asn] = groups[r.asn] || []).push(r);
     const many = Object.keys(groups).length > 1;
     for (const [a, list] of Object.entries(groups).sort((x, y) => y[1].length - x[1].length)) {
-      if (many) { const gr = el("tr", "op-group"), td = el("td", null, `${netText(a, list[0].network)} · ${fmt(list.length)} hosts`); td.colSpan = 7; gr.append(td); tb.append(gr); }
+      if (many) { const gr = el("tr", "op-group"), td = el("td", null, `${netText(a, list[0].network)} · ${window.LGShare.count(list.length, "host")}`); td.colSpan = 7; gr.append(td); tb.append(gr); }
       for (const r of list) {
         const tr = el("tr");
         const ipc = el("td", "mono nw", r.ip);
@@ -1026,7 +1031,7 @@
   }
   $g("patDownload").addEventListener("click", () => {
     const url = pv(tab === "asks" || tab === "known" ? "/api/intel/patterns/asks" : "/api/intel/patterns");
-    download(url, `looking-glass-${tab === "cross" ? "cross-organisation-patterns" : tab === "patterns" ? "organisational-patterns" : tab === "shared" ? "abnormal-issue-counts" : tab === "asks" ? "asks" : "known-patterns"}.csv`, listCsv, $g("patStatus"));
+    window.LGLoader.later(download(url, `looking-glass-${tab === "cross" ? "cross-organisation-patterns" : tab === "patterns" ? "organisational-patterns" : tab === "shared" ? "abnormal-issue-counts" : tab === "asks" ? "asks" : "known-patterns"}.csv`, listCsv, $g("patStatus")), (words) => { $g("patStatus").textContent = `The list could not be saved: ${words}`; });
   });
 
   // ---------------------------------------------------------------- events
@@ -1039,7 +1044,7 @@
     syncBar();
   });
   $g("patSelClear").addEventListener("click", () => { picked.clear(); render(false); });
-  $g("patSelOpen").addEventListener("click", () => { const x = [...picked.values()].find((y) => y.r); if (x) openPattern(x.r); });
+  $g("patSelOpen").addEventListener("click", () => { const x = [...picked.values()].find((y) => y.r); if (x) showPattern(x.r); });
   $g("patSelAcode").addEventListener("click", async () => {
     const x = [...picked.values()][0];
     if (!x || !x.r) return;

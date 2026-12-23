@@ -99,6 +99,13 @@ UNSTORABLE = "The text holds a character that cannot be stored (an unpaired surr
 NOT_SAVED = "The change could not be saved, so it was not made: try again, or tell an administrator."
 
 
+def reported_shown(x):
+    """The reported days as the pages get them: never "seen" (for time to act only), and for one organisation only days
+    counted from its own devices: those kept before 2026-12-22 can be the whole search's (finding_watch.py counts again)."""
+    rp = x.get("reported") or {}
+    return {k: rp[k] for k in ("first", "last") if k in rp and (rp.get("own") or not x.get("network"))}
+
+
 def review_shown(x):
     """A finding's review as the pages get it: without "sent" (the devices' addresses, kept for the report only). One
     organisation's finding of an earlier version (no "tally") holds figures and report names of the whole search beside
@@ -842,10 +849,11 @@ class Findings:
             self._load()
             return [dict(x) for x in self.data["items"].values() if self.sees(x, user, admin, strict)]
 
-    def set_reported(self, fid, first, last, seen=None):
+    def set_reported(self, fid, first, last, seen=None, own=False):
         """The days its records were reported, and the last day its devices were seen (the latest report while it shows
-        them again): kept, so the page and the expiry need no database."""
-        new = {"first": first, "last": last, "seen": seen or last}
+        them again): kept, so the page and the expiry need no database. own: the caller counted first and last from one
+        organisation's own devices (without it the pages of its finding show no day: reported_shown)."""
+        new = {"first": first, "last": last, "seen": seen or last, **({"own": True} if own else {})}
         with self.lock:
             self._load()
             item = self.data["items"].get(str(fid))
@@ -960,8 +968,7 @@ class Findings:
                 "kind": x.get("kind") or "", "parent": x.get("parent") or "", "network": x.get("network") or "",
                 "children": list(x.get("children") or []),
                 # when its records were reported (finding_watch.py), and whether it closed because time to act ran out
-                # (never "seen": it is for time to act only, and for one organisation it can be the whole search's last day)
-                "reported": {k: v for k, v in (x.get("reported") or {}).items() if k != "seen"}, "expired": bool(x.get("expired")),
+                "reported": reported_shown(x), "expired": bool(x.get("expired")),
                 # a decoded beacon handed over (beacon_findings.py): which beacons, never a device; the page asks for them
                 # at the viewer's level (/api/beacon/finding/<id>)
                 "beacon": bool(x.get("beacon")),
@@ -1121,7 +1128,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
         b = reqjson.obj()
@@ -1152,7 +1159,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         accept = b.get("decision") == "accept"
         if b.get("decision") not in ("accept", "reject"):
@@ -1185,7 +1192,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         if not in_channel(fid):
             return jsonify(error="No such finding."), 404
         b = reqjson.obj()
@@ -1218,7 +1225,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         text = str(b.get("text") or "").replace("\r", "").strip()[:MAX_COMMENT]
         codes = list(dict.fromkeys(str(c).strip().upper() for c in (b.get("codes") or []) if str(c).strip()))[:10]

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """A definition written on this site and the names the reports carry, per viewer. Made-up values only (documentation
-addresses, example.org names); the app runs in-process on a temporary copy, no database.
+addresses, example.org names); the app runs in-process on a temporary copy. Part 6 needs MongoDB: without one it is not
+run and the check ends as skipped (77).
 
 1. /api/infections: a site definition's own words (description, text, note) are staff-written text
    (findings.staff_text): as written for an analyst and for an advisor (the maintainer, 2026-12-02; an advisor may
@@ -33,6 +34,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
 import lg_inproc  # noqa: E402
+import needs_db  # noqa: E402
 PLAT = lg_inproc.platform_copy("lg-test-definition-text")   # before app is imported: every write lands in a temporary copy
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
@@ -46,6 +48,7 @@ import auth  # noqa: E402
 import privacy  # noqa: E402
 
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -286,35 +289,41 @@ try:
         ok(f"{label}: through {needle.rstrip('(')}", needle in part, part[:120])
 
     print("6. The Definitions editor (/api/kb/entry): masked for a researcher; saved back unchanged keeps the stored text")
-
-    def stored():
-        with open(A.LOCAL_DEFS_PATH, encoding="utf-8") as fh:
-            return (json.load(fh).get("infections") or {}).get(SITE) or {}
-    A._kb["mtime"] = A._ikb["mtime"] = None
-    c, h = client("dt-researcher")
-    r = c.get(f"/api/kb/entry?name={SITE}", headers=h)
-    d = r.get_json(silent=True) or {}
-    ok("researcher: the definition is served", r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:200]))
-    judge("researcher: the editor's description", "masked", d.get("description") or "")
-    body = {"name": SITE, "title": d.get("title"), "type": d.get("type"), "description": d.get("description"),
-            "references": d.get("references") or ["https://www.example.org/made-up"], "malpedia": ""}
-    r = c.post("/api/kb/entry", json=body, headers=h)
-    ok("researcher: saved", r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:200]))
-    ok("saved back unchanged: the stored description is still as written", stored().get("description") == PLANT,
-       stored().get("description"))
-    A._kb["mtime"] = A._ikb["mtime"] = None
-    new_text = "Changed by the researcher: a bot seen calling c2.gullwing.example"
-    r = c.post("/api/kb/entry", json=dict(body, description=new_text), headers=h)
-    ok("a changed description is saved as written", r.status_code == 200 and stored().get("description") == new_text,
-       (r.status_code, stored().get("description")))
-    c, h = client("dt-admin")
-    A._kb["mtime"] = A._ikb["mtime"] = None
-    d = c.get(f"/api/kb/entry?name={SITE}", headers=h).get_json(silent=True) or {}
-    ok("admin: the editor gets the text as written", d.get("description") == new_text, d.get("description"))
+    db_up, db_why = needs_db.reachable()         # the editor asks the stored reports where the name appears
+    if not db_up:
+        NOT_HERE.append(f"6, the Definitions editor (it needs MongoDB, which is not reachable: {db_why})")
+    else:
+        def stored():
+            with open(A.LOCAL_DEFS_PATH, encoding="utf-8") as fh:
+                return (json.load(fh).get("infections") or {}).get(SITE) or {}
+        A._kb["mtime"] = A._ikb["mtime"] = None
+        c, h = client("dt-researcher")
+        r = c.get(f"/api/kb/entry?name={SITE}", headers=h)
+        d = r.get_json(silent=True) or {}
+        ok("researcher: the definition is served", r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:200]))
+        judge("researcher: the editor's description", "masked", d.get("description") or "")
+        body = {"name": SITE, "title": d.get("title"), "type": d.get("type"), "description": d.get("description"),
+                "references": d.get("references") or ["https://www.example.org/made-up"], "malpedia": ""}
+        r = c.post("/api/kb/entry", json=body, headers=h)
+        ok("researcher: saved", r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:200]))
+        ok("saved back unchanged: the stored description is still as written", stored().get("description") == PLANT,
+           stored().get("description"))
+        A._kb["mtime"] = A._ikb["mtime"] = None
+        new_text = "Changed by the researcher: a bot seen calling c2.gullwing.example"
+        r = c.post("/api/kb/entry", json=dict(body, description=new_text), headers=h)
+        ok("a changed description is saved as written", r.status_code == 200 and stored().get("description") == new_text,
+           (r.status_code, stored().get("description")))
+        c, h = client("dt-admin")
+        A._kb["mtime"] = A._ikb["mtime"] = None
+        d = c.get(f"/api/kb/entry?name={SITE}", headers=h).get_json(silent=True) or {}
+        ok("admin: the editor gets the text as written", d.get("description") == new_text, d.get("description"))
 finally:
     users.get = real_get
     for t in MADE:
         sessions.end(token=t)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

@@ -9,7 +9,7 @@
     const p = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
     return Uint8Array.from(atob(p + "===".slice((p.length + 3) % 4)), (c) => c.charCodeAt(0)).buffer;
   };
-  const fromBuf = (b) => { let s = ""; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+  const fromBuf = (b) => { let s = ""; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""); };
   document.addEventListener("click", async (e) => {
     const go = e.target.closest && e.target.closest("#pkGo");
     const form = document.getElementById("pkForm"), err = document.getElementById("pkErr");

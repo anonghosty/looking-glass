@@ -305,6 +305,8 @@ class Day:
 class ServiceStore:
     """One replay day of single-host records in memory (same model as the communications DayStore)."""
 
+    WHAT = "services reports"           # in the bell, when a day does not load (loader_gate.load_failed)
+
     def __init__(self, db, registry, refs, logger, reload_seconds=600, fallback_scan=False, settings=None):
         self.db, self.registry, self.refs, self.log = db, registry, refs, logger
         self.settings = settings          # constituency (settings.Settings): applied while loading a day
@@ -475,6 +477,7 @@ class ServiceStore:
             return False
         if same:
             day.checked_at = time.time()
+            loader_gate.loaded(self.WHAT, start)
         return same
 
     def get(self, dt):
@@ -511,7 +514,8 @@ class ServiceStore:
                         continue
                     self._record_changes(start, day, new)
                     self.days[start] = new
-                    for k in [k for k in self.days if k < start - timedelta(days=2)]:
+                    loader_gate.loaded(self.WHAT, start)
+                    for k in [k for k in self.days if k < start - timedelta(days=loader_gate.KEEP_DAYS)]:
                         del self.days[k]
                     for k in [k for k in self.changes if k not in self.days]:
                         del self.changes[k]      # a day's arrivals go with the day
@@ -521,9 +525,10 @@ class ServiceStore:
             if self.log:
                 self.log.warning("Services: the constituency changed during three loads of %s; loading again at the next request", start.date())
             return Day(start, [])
-        except Exception:
+        except Exception as exc:
             if self.log:
                 self.log.exception("Services: day load failed for %s", start.date())
+            loader_gate.load_failed(self.WHAT, start, exc)
             return day or Day(start, [])
         finally:
             with self.lock:

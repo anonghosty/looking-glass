@@ -122,6 +122,16 @@ ok("no file of the release names how the feed is made (code, comments, docs, cha
 print("2. An installation made from it, run briefly")
 W = tempfile.mkdtemp(prefix="lg-no-feed-tool-")
 try:
+    # the rule itself, on made-up files: a line with one of the words is found, a line without them is not
+    planted = os.path.join(W, "planted")
+    os.makedirs(planted)
+    for name, line in (("comment.py", f"# as the {B} draws it"), ("name.md", f"feed_{B}"), ("tool.sh", "build-" + "feed"),
+                       ("clean.py", "# as the PDF draws it")):
+        with open(os.path.join(planted, name), "w") as fh:
+            fh.write(line + "\n")
+    found = sorted(scan(planted, planted))
+    ok("the rule catches it: a made-up comment, name and command with the words, never a line without them",
+       found == ["comment.py", "name.md", "tool.sh"], found)
     top = os.path.join(W, "lg")
     # never the installation's secrets: platform/.env and database/.env, their copies, env_backups/, secrets/, keys
     # (tests/_secret_names.py, review 2026-12-15); the platform gets the made-up .env below, the pipeline none (not run)

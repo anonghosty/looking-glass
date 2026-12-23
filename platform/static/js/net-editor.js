@@ -53,7 +53,7 @@
     // nothing left to review: open on every network, each still editable (a company renames, rebrands, merges…)
     if (view === "todo" && !rows.some((x) => !x.reviewed)) view = "all";
     flash($("netStatus"), identifying ? "Networks are being identified right now (Settings → Identify networks): changes can be saved when it has finished."
-      : `${fmt(rows.length)} networks · ${fmt(rows.filter((x) => !x.reviewed).length)} to review`, identifying ? "warn" : "");
+      : `${window.LGShare.count(rows.length, "network")} · ${fmt(rows.filter((x) => !x.reviewed).length)} to review`, identifying ? "warn" : "");
     lookAllButton();
     rowInputs.clear();
     render();

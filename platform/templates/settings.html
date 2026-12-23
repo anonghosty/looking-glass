@@ -156,6 +156,7 @@
       <h2>Workers <span class="st-for">the database pipeline</span></h2>
       <p class="st-hint">How the pipeline fetches, checks and loads the Shadowserver reports. Locked: changing anything needs your own password,
         and every change is in the audit log.</p>
+      <div class="wk-card" id="wkMailCert"></div>
       <div id="wkBody"><div class="st-loading">Opening the pipeline's settings…</div></div>
       <p class="wk-msg muted" id="wkMsg" role="status"></p>
       <div class="wk-card" id="wkApi"></div>
@@ -215,10 +216,9 @@
     {# Update: a signed release, with a backup and a way back (platform_update.py, deploy/update_run.py, platform-update.js) #}
     <section class="st-card up-pane" id="tabUpdate" hidden>
       <h2>Update <span class="st-for">Looking Glass on this server</span></h2>
-      <p class="st-hint">Check for an update looks for a newer release on GitHub. Update makes a backup, fetches the release,
-        checks that the maintainer signed it, installs it with its libraries, restarts Looking Glass and checks that it
-        answers. If any step after that fails, the release you have now is put back. Every step shows below as it
-        happens, also while Looking Glass restarts.</p>
+      <p class="st-hint">Check for an update looks for a newer release on GitHub. Update backs up, checks that the maintainer
+        signed the release, installs it with its libraries, restarts and checks that Looking Glass is up. If a step fails,
+        the release you have now is kept or put back, or the result says what to do.</p>
       <div id="upBody" class="st-loading">Loading the update status…</div>
     </section>
 

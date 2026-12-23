@@ -96,6 +96,9 @@ try:
     ok("mode 644 under the pipeline's umask 077, a regular file", stat.S_IMODE(st.st_mode) == 0o644 and stat.S_ISREG(st.st_mode),
        oct(st.st_mode))
     ok("no temporary file left behind", not [x.name for x in SH.iterdir() if x.name.startswith(".web_settings.")])
+    os.chmod(SH, 0o700)
+    ok("in a closed shared/ (700) it is 600", stat.S_IMODE(os.stat(W.write(env)).st_mode) == 0o600)
+    os.chmod(SH, 0o755)
     target = tmp / "elsewhere.txt"
     target.write_text("untouched\n")
     (SH / "web_settings.json").unlink()

@@ -40,7 +40,7 @@ FINGERPRINTS = ".release_fingerprints"
 READ_MAX = 8 * 1024 * 1024                               # bytes of one file looked at (the rest is said to be unread)
 SHARED_NAMES = ("web_settings.json", "pipeline_status.json", "quarterly_purge_status.json", "mail_state.sqlite",
                 "held.json", "confirmed_requests.json", "report_files.json", "storage.json", "code_check.json",
-                "secrets_check.json", "suspected-packages.json", ".pipeline.lock", "lib/mail_auth.py",
+                "secrets_check.json", "suspected-packages.json", "mail_cert_state.json", ".pipeline.lock", "lib/mail_auth.py",
                 "lib/worker_settings.py", "lib/secrets_gate.py", "lib/switches.py")    # shared_files.NAMES (tests/test_shared_files.py)
 
 NAME_RX = re.compile(r"(?i)(^\.env(\.|$)|\.(pem|key|p12|pfx|jks|kdbx|keystore|ovpn)$|^id_(rsa|dsa|ecdsa|ed25519)"

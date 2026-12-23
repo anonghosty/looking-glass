@@ -67,9 +67,9 @@ for arg in "$@"; do
 done
 
 mkdir -p logs
-# the run lock, opened read-only (flock needs no write access) and readable by others (0644): the platform, another
-# Linux user, opens it to see that a run is busy, and a lock file left by a run as root (sudo ./run.sh) does not stop
-# the next runs. The pipeline uses this descriptor (LG_RUN_LOCK_FD) instead of taking the lock a second time.
+# the run lock, opened read-only (flock needs no write access) and 0644 here: a platform of another account opens it to
+# see that a run is busy, and one left by a run as root (sudo ./run.sh) does not stop the next runs. With one account the
+# pipeline closes it (shared_files.settle). It uses this descriptor (LG_RUN_LOCK_FD) instead of taking the lock again.
 # The lock is shared/.pipeline.lock: shared/ is the one folder of the pipeline the platform's units see (shared_files.py)
 [[ -L shared ]] && { echo "shared is a symbolic link: refused (remove it; the next run makes the folder again)."; exit 1; }
 (umask 022; mkdir -p shared)
