@@ -20,6 +20,18 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
     <img src="https://www.bestpractices.dev/projects/16699/baseline"
          alt="OpenSSF Baseline">
   </a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/anonghosty/looking-glass">
+    <img src="https://api.scorecard.dev/projects/github.com/anonghosty/looking-glass/badge"
+         alt="OpenSSF Scorecard">
+  </a>
+  <a href="https://sonarcloud.io/summary/overall?id=anonghosty_looking-glass">
+    <img src="https://sonarcloud.io/api/project_badges/measure?project=anonghosty_looking-glass&amp;metric=alert_status"
+         alt="SonarCloud quality gate">
+  </a>
+  <a href="https://insights.linuxfoundation.org/project/anonghosty-looking-glass">
+    <img src="https://insights.linuxfoundation.org/api/badge/health-score?project=anonghosty-looking-glass"
+         alt="LFX Insights health score">
+  </a>
 </p>
 
 <p align="center"><a href="https://phosvista.org"><img src="docs/assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
