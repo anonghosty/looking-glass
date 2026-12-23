@@ -37,9 +37,9 @@ Free and open source (AGPL-3.0) · built in Africa, for CSIRTs in every country<
 <p align="center"><a href="https://phosvista.org"><img src="docs/assets/phosvista-community-badge.svg" alt="PhosVista Community: an enlightened perspective on cyber threats" height="64"></a></p>
 
 > [!NOTE]
-> **prod stable is out:** the first production release, tested in full. Install it with `git clone`
-> ([Installing](docs/INSTALLATION.md)): a clone gets every patch, the matching libraries bundle and new features through
-> [Updating](docs/INSTALLATION.md#updating). **prod experimental** releases carry features still being tried out.
+> **prod stable is the release to install.** Get it with `git clone` ([Installing](docs/INSTALLATION.md)):
+> [Updating](docs/INSTALLATION.md#updating) then brings every fix, new feature and the matching libraries bundle.
+> **prod experimental** releases carry features still being tried out.
 
 > [!IMPORTANT]
 > **For reviewers, in one minute.** Looking Glass turns a national CSIRT's free daily
