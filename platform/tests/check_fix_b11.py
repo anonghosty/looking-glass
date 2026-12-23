@@ -125,7 +125,7 @@ ok("focusSpot / refocus find the control again by its id or its place in the nea
 
 print("11-4 periodic redraws keep the focus; the resize redraw is debounced")
 ok("services.js: the Intel redraws (every 30 s, every 60 s, the lists' counts, on resize) go through keepIntelFocus",
-   "const redrawIntel = (s) => keepIntelFocus(() => renderIntel(s));" in SV and "redrawIntel(s); stage.setData(s); loadRegions();" in SV
+   "const redrawIntel = (s) => keepIntelFocus(() => renderIntel(s));" in SV and "redrawIntel(s); stage.setData(s); void loadRegions();" in SV
    and "setInterval(() => { if (state.stats) redrawIntel(state.stats); }, 60000);" in SV
    and "if (state.stats) { stage.setData(state.stats); redrawIntel(state.stats); }" in SV)
 ok("services.js: the resize redraw waits until resizing settles (150 ms)",

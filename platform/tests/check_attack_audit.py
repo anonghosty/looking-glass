@@ -7,7 +7,7 @@ reaches mappings already made. No database, no network; temporary folders only.
   says where it was checked (source = a shadowserver.org report page), lists each technique once, uses only current
   techniques of the local ATT&CK copy (when present), and a "no technique fits" rule suggests none
 - corrected general rules: databases are not "data from cloud storage" (T1530), the non-HTTP sinkhole is not web/DNS
-- report_impact.json: every per-report flag is in the flag vocabulary
+- report_impact.json: every flag of a report or a group is in the flag vocabulary, and every flag has its label, level and text
 - sync(): a revised suggestion replaces a suggestion, a reviewed mapping goes to "please check" with the new offer and
   the reviewed one kept, a mapping already equal to the new rule is left alone, and confirming a "no technique fits"
   suggestion keeps it that way
@@ -21,6 +21,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+import advisory  # noqa: E402
 import attack_map  # noqa: E402
 
 checks, fails, not_run = 0, [], []
@@ -72,8 +73,28 @@ ok("blocklist (third-party lists of possibly malicious addresses) gets no techni
 
 print("Impact flags")
 imp = json.load(open(os.path.join(REF, "report_impact.json"), encoding="utf-8"))
-badf = {k: v for k, v in imp["reports"].items() if not v or any(f not in imp["flags"] for f in v)}
-ok("every per-report flag is in the vocabulary", not badf, badf)
+
+
+def unknown(named):
+    """The reports or groups without a flag, or with one the vocabulary does not have: that impact would be left out unsaid."""
+    return {k: v for k, v in named.items() if not v or any(f not in imp["flags"] for f in v)}
+
+
+for of in ("reports", "groups"):
+    ok(f"every flag of the {of} is in the vocabulary", imp[of] and not unknown(imp[of]), unknown(imp[of]))
+ok("NEGATIVE: a group with a mistyped flag is found, one with its flags right is not",
+   list(unknown({"Made-up/mistyped": ["infected", "botnett"], "Made-up/right": ["infected", "botnet"]})) == ["Made-up/mistyped"])
+
+
+def unfit(flags):
+    """The flags the Impact section of a PDF cannot be drawn with: no label, no text, or a level it does not know."""
+    return [k for k, f in flags.items() if not str(f.get("label") or "").strip() or not str(f.get("text") or "").strip() or f.get("level") not in advisory.LEVELS]
+
+
+ok("every flag has a label, a level the advisory knows and a text, none empty", imp["flags"] and not unfit(imp["flags"]), unfit(imp["flags"]))
+whole = {"label": "Made-up", "level": "high", "text": "Made-up words."}
+broken = {"no label": dict(whole, label=""), "no text": {k: v for k, v in whole.items() if k != "text"}, "blank text": dict(whole, text=" "), "level": dict(whole, level="severe")}
+ok("NEGATIVE: a flag without one of them is found, a whole one is not", unfit(dict(broken, whole=whole)) == list(broken), unfit(dict(broken, whole=whole)))
 
 print("A revised suggestion reaches mappings already made (sync)")
 tmp = tempfile.mkdtemp(prefix="lg-attack-audit-")

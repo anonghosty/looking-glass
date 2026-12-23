@@ -23,7 +23,7 @@ searchable site, with the films.
 cd platform
 deploy/install.sh            # Python environment, .env, data folder, service file
 nano .env                    # MongoDB account, MAPBOX_TOKEN, COUNTRY
-sudo cp deploy/looking-glass.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now looking-glass
+sudo install -m 644 deploy/looking-glass.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now looking-glass
 ```
 Open `http://localhost:<your port>` (the port you selected; `deploy/install.sh --port`, `LG_PORT` in `.env`) and choose **Let's get started** to create the first administrator. Full instructions,
 including Windows (WSL) and Linux servers, HTTPS and firewalls: [docs/INSTALLATION.md](../docs/INSTALLATION.md).

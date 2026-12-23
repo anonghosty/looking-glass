@@ -32,6 +32,7 @@ import counting_keys as _ck      # one rule for sectors, regions and networks on
 import intel as _intel           # INBOUND: the reports whose URL host is the constituent's own
 from security import public_error
 import timezones
+from shares import count as count_text
 from shares import pct as share_text
 
 SIG_TTL = 600                      # a day's rows per report (sig_of) are counted again after 10 minutes
@@ -653,20 +654,20 @@ def register(app, ctx):
         peak = max(range(24), key=lambda x: hours[x]) if n_ev else None
         findings = []
         if n_ev:
-            findings.append(f"{n_hosts:,} devices in the constituency were seen infected or attacking on {day.start.date()}, "
-                            f"in {n_ev:,} events across {len(rep)} report{'s' if len(rep) != 1 else ''}.")
+            findings.append(f"{count_text(n_hosts, 'device')} in the constituency {'was' if n_hosts == 1 else 'were'} seen infected or attacking on {day.start.date()}, "
+                            f"in {count_text(n_ev, 'event')} across {len(rep)} report{'s' if len(rep) != 1 else ''}.")
             if infections:
                 t = infections[0]
-                findings.append(f"The most common infection is {t['title'] or t['value']} ({t['hosts']:,} devices, "
+                findings.append(f"The most common infection is {t['title'] or t['value']} ({count_text(t['hosts'], 'device')}, "
                                 f"{share_text(t['hosts'] / max(1, n_hosts))} of the affected devices).")
             if reg:
                 r0, c0 = reg.most_common(1)[0]
                 findings.append(f"{r0} accounts for {share_text(c0 / n_ev)} of the activity.")
             if net:
                 n0 = top(net, net_h, 1, n_ev)[0]
-                findings.append(f"Most affected network: {n0['label']} ({n0['hosts']:,} devices).")
+                findings.append(f"Most affected network: {n0['label']} ({count_text(n0['hosts'], 'device')}).")
             if multi_inf:
-                findings.append(f"{multi_inf:,} devices carry more than one infection: they are the priority for clean-up.")
+                findings.append(f"{count_text(multi_inf, 'device')} {'carries' if multi_inf == 1 else 'carry'} more than one infection: {'it is' if multi_inf == 1 else 'they are'} the priority for clean-up.")
             if peak is not None:
                 lp = local_hours(peak, day)
                 findings.append(f"Activity peaked between {peak:02d}:00 and {(peak + 1) % 24:02d}:00 UTC" + (f" ({lp})." if lp else "."))
@@ -846,18 +847,18 @@ def register(app, ctx):
         peak = max(range(24), key=lambda x: hours[x]) if n_ev else None
         findings = []
         if n_ev:
-            findings.append(f"{n_hosts:,} internet-facing hosts in the constituency were reported on {day.start.date()}; "
+            findings.append(f"{count_text(n_hosts, 'internet-facing host')} in the constituency {'was' if n_hosts == 1 else 'were'} reported on {day.start.date()}; "
                             f"{vuln:,} of them ({share_text(vuln / max(1, n_hosts))}) have a concrete issue.")
             if kev_hosts:
-                findings.append(f"{kev_hosts:,} hosts run software with vulnerabilities that attackers are actively exploiting "
+                findings.append(f"{count_text(kev_hosts, 'host')} {'runs' if kev_hosts == 1 else 'run'} software with vulnerabilities that attackers are actively exploiting "
                                 f"(CISA KEV: {len(kev_list)} CVE{'s' if len(kev_list) != 1 else ''}). These come first.")
             if crit:
                 findings.append(f"{len(crit)} critical CVE{'s' if len(crit) != 1 else ''} (CVSS 9 or more) were found.")
             if multi:
-                findings.append(f"{multi:,} hosts carry more than one issue: the largest attack surface.")
+                findings.append(f"{count_text(multi, 'host')} {'carries' if multi == 1 else 'carry'} more than one issue: the largest attack surface.")
             if svc:
                 s0 = top(svc, svc_h, 1, n_ev)[0]["value"]          # by hosts, the figure the sentence gives
-                findings.append(f"Most visible: {s0} ({len(svc_h[s0]):,} hosts).")
+                findings.append(f"Most visible: {s0} ({count_text(len(svc_h[s0]), 'host')}).")
             if reg:
                 r0, c0 = reg.most_common(1)[0]
                 findings.append(f"{r0} accounts for {share_text(c0 / n_ev)} of the records.")
@@ -1331,7 +1332,7 @@ def register(app, ctx):
                     enr[n] = ctx["mp_resolve"](n)[0]
                 except (ValueError, RuntimeError):
                     pass
-            stats = {r["value"]: f"{r['hosts']:,} devices, {r['count']:,} events ({share_text(r['share'], 1)})" for r in d["infections"][:15]}
+            stats = {r["value"]: f"{count_text(r['hosts'], 'device')}, {count_text(r['count'], 'event')} ({share_text(r['share'], 1)})" for r in d["infections"][:15]}
             bds = [("Infections / categories", ["Infection / category", "Devices", "Events", "Share"],
                     [[(r["title"] + f" ({r['value']})") if r["title"] else r["value"], f"{r['hosts']:,}", f"{r['count']:,}", pct(r)] for r in d["infections"]]),
                    ("Regions", ["Region", "Devices", "Events", "Share"], [[r["label"], f"{r['hosts']:,}", f"{r['count']:,}", pct(r)] for r in d["regions"]]),
@@ -1357,7 +1358,7 @@ def register(app, ctx):
                     (f"{k['records']:,}", "records")]
             names = [r["value"] for r in sorted(d["issues"], key=lambda r: (not r["exploited"], -(r["cvss"] or 0)))[:20]]
             enr = ctx["issues_resolve"](names)
-            stats = {r["value"]: f"{r['hosts']:,} hosts, {r['count']:,} records" for r in d["issues"]}
+            stats = {r["value"]: f"{count_text(r['hosts'], 'host')}, {count_text(r['count'], 'record')}" for r in d["issues"]}
             bds = [("Issues", ["Issue", "Hosts", "Actively exploited", "CVSS", "Share"],
                     [[r["value"] + (f": {r['title']}" if r["title"] else ""), f"{r['hosts']:,}", "YES" if r["exploited"] else "", r["cvss"] or "", pct(r)] for r in d["issues"]]),
                    ("Exposed services", ["Service", "Hosts", "Records", "Share"], [[r["label"], f"{r['hosts']:,}", f"{r['count']:,}", pct(r)] for r in d["services"]]),

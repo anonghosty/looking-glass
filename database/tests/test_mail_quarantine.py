@@ -101,7 +101,7 @@ sp.mail_auth.Checker = lambda domain="shadowserver.org": real_checker(domain, re
 
 def settings(base):
     return sp.Settings(env_file=base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=True, mongo={}, mongo_db="t", mongo_cache_gb=1.0, base_dir=base, workers=1,
+                       mongo={}, mongo_db="t", mongo_cache_gb=1.0, base_dir=base, workers=1,
                        insert_chunk=100, download_threads=1, fetch_batch=10, days=3)
 
 
@@ -279,6 +279,7 @@ with tempfile.TemporaryDirectory(prefix="lg-test-quarantine-api-") as d:
     real_pull = sp.report_api.pull
     sp.report_api.pull = lambda *a, **k: (_ for _ in ()).throw(OSError("no API in this test"))
     os.environ["REPORT_SOURCE"] = "api"
+    sp.mail_sources.LEARNED = b4 / "secrets" / sp.mail_sources.LEARNED_NAME        # and shared/ beside it: never the pipeline's own
     try:
         sp.fetch_reports(settings(b4), Counter())
     finally:

@@ -161,6 +161,8 @@ def run(base, box, mode="log", load=None):
                 mock.patch.object(sp, "prune_sorted_backup", lambda *a, **k: None), \
                 mock.patch.object(sp, "run_problems", problems), \
                 mock.patch.object(sp.mail_auth, "Checker", Checker), \
+                mock.patch.object(sp.mail_sources, "LEARNED", base / "secrets" / sp.mail_sources.LEARNED_NAME), \
+                mock.patch.object(sp.mail_sources, "publish_state", lambda src=None: True), \
                 mock.patch.object(sp.mail_sources, "make_source", lambda env=None: box):
             try:
                 out["rc"] = sp.main(["--env-file", str(base / ".env")])
@@ -501,12 +503,22 @@ ok("…every name that was clean before gives the same result", other == 0 and s
 ok("dots and spaces before a name are removed in any order",
    [sp.safe_filename(s) for s in (". .a", ".. . .. a.zip", " . ", "/. ./. .b.csv", ".\u00a0.c")] == ["a", "a.zip", "", "b.csv", "c"])
 ok("only characters that cannot be written: a plain name", re.fullmatch(r"_+", sp.safe_filename("\ud800" * 500) if not raised else ""))
-t0 = time.perf_counter()
-long = sp.safe_filename("x" * 100000 + ".csv")
-took = time.perf_counter() - t0
+
+
+def best_of_five(name):
+    """(the cleaned name, the shortest time): a slow pattern is slow every time, a pause of a busy computer is not"""
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        cleaned = sp.safe_filename(name)
+        times.append(time.perf_counter() - t0)
+    return cleaned, min(times)
+
+
+long, took = best_of_five("x" * 100000 + ".csv")
 ok("a very long name is cut at once, its extension kept", long == "x" * 196 + ".csv" and took < 0.05, f"{took:.3f} s")
-t0 = time.perf_counter()
-ok("…also one of dots and spaces only", sp.safe_filename(". " * 100000 + "a") == "a" and time.perf_counter() - t0 < 0.2)
+short, took = best_of_five(". " * 100000 + "a")
+ok("…also one of dots and spaces only", short == "a" and took < 0.2, f"{took:.3f} s")
 
 print("Gmail and Microsoft: a message the service does not hand over never stops the others")
 
@@ -1288,6 +1300,115 @@ def imap_listing():
 attempt("imap_listing", imap_listing)
 
 
+class Leaves(ImapServer):
+    """It answers OK, but for one message with NIL or {0} in place of its headers or its content, or with nothing."""
+
+    def __init__(self, raws, uid, where, answer):
+        super().__init__(raws, set(), "NO")
+        self.uid_, self.where, self.answer = uid, where, answer
+
+    def left(self, data, there):
+        out = []
+        for item in data:
+            if b"UID %d" % self.uid_ not in (item[0] if isinstance(item, tuple) else item) or not there:
+                out.append(item)
+            elif self.answer == "NIL":
+                out.append(b"4 (UID %d BODY[] NIL)" % self.uid_)
+            elif self.answer == "{0}":
+                out.append((b"4 (UID %d BODY[] {0}" % self.uid_, b""))
+        return out
+
+    def fetch(self, ids, what):
+        typ, data = super().fetch(ids, what)
+        return typ, self.left(data, self.where == "headers" and ("HEADER" in what or self.answer == "nothing at all")) if typ == "OK" else data
+
+    def uid(self, cmd, ids, what):
+        typ, data = super().uid(cmd, ids, what)
+        return typ, self.left(data, self.where == "content")
+
+
+def imap_left_out():
+    """An answer the server calls OK leaves one message out: it was dropped without a word, or called deleted."""
+    raws = {100 + i: mail(numbered(i)) for i in range(12)}
+    for answer in ("NIL", "nothing"):
+        with folder() as d:
+            r = imap_run(Path(d), Leaves(raws, 103, "headers", answer))
+            ok(f"IMAP, {answer} in place of one message's headers: it is listed by its number and loaded with the others, each once",
+               set(r["loaded"] or []) == csvs(*range(12)) and r["stats"]["emails"] == 12 and not r["errors"] and not r["warnings"]
+               and "1 e-mail(s) are listed by their number alone" in r["log"], f"{r['raised']} {r['loaded']} {r['errors']} {r['warnings']}")
+    others = csvs(0, 1, 2, *range(4, 12))
+    with folder() as d:
+        r = imap_run(Path(d), Leaves(raws, 103, "headers", "nothing at all"))
+        ok("IMAP, one message the server lists no more: the others are loaded, it is said as deleted", set(r["loaded"] or []) == others
+           and not r["errors"] and r["warnings"]["emails_gone"]["count"] == 1, f"{r['raised']} {r['loaded']} {r['errors']} {r['warnings']}")
+    with folder() as d:
+        server = Leaves(raws, 103, "headers", "NIL")
+        server.no_number = {103}
+        r = imap_run(Path(d), server)
+        ok("IMAP, its number refused too: the others are loaded, it is counted", set(r["loaded"] or []) == others
+           and r["errors"]["emails_not_fetched"]["count"] == 1, f"{r['raised']} {r['loaded']} {r['errors']}")
+    for answer in ("NIL", "{0}"):
+        with folder() as d:
+            base, server, said, asked = Path(d), Leaves(raws, 103, "content", answer), [], []
+            for _ in range(3):
+                before = server.fetches
+                r = imap_run(base, server)
+                asked.append(server.fetches - before)
+                said.append((r["errors"].get("emails_not_fetched", {}).get("count"), "emails_gone" in r["warnings"], r["stats"]["sender_quarantined"]))
+            ok(f"IMAP, {answer} in place of one message's content: the others are loaded, it is neither called deleted nor held",
+               set(r["loaded"] or []) == others and said[0] == (1, False, 0), str(said))
+            ok("…asked for once more by every run while it is in the days looked back, and each of the 3 runs says it was not fetched",
+               asked == [3, 1, 1] and said == [(1, False, 0)] * 3, f"{asked} {said}")
+            r = imap_run(base, ImapServer(raws, set(), ""))
+            ok("…handed over at last, that one only is read", set(r["loaded"]) == csvs(*range(12)) and r["stats"]["emails"] == 1 and not r["errors"], str(r["errors"]))
+
+    class NoUid:
+        """A server that sends no UID: its messages are asked for by their sequence number."""
+
+        def fetch(self, _ids, _what):
+            return "OK", [(b"1 (BODY[] {0}", b""), b")", (b"2 (BODY[] {9}", b"Subject: x"), b")"]
+    src = ms.ImapSource({"IMAP_SERVER": "mail.example.org", "IMAP_USER": "u", "IMAP_PASSWORD": "p"})
+    src.imap = NoUid()
+    got = [k for k, _ in src.fetch([("imap:one", b"1"), ("imap:two", b"2")])]
+    ok("IMAP, asked for by sequence number: the empty one is counted as not fetched, the other is read", (got, src.failed, src.gone)
+       == (["imap:two"], 1, 0), f"{got} {src.failed} {src.gone}")
+    for kind in ("gmail", "microsoft"):
+        r = fetched(source(kind, {"a": b"", "b": b"B"}), "ab")
+        ok(f"{kind}: the same", r == (["b"], 1, 0), str(r))
+
+    class LeavesTwo(Leaves):
+        """107 is left out too, and its number is refused."""
+
+        def fetch(self, ids, what):
+            typ, data = super().fetch(ids, what)
+            return typ, [x for x in data if not (typ == "OK" and "HEADER" in what and b"UID 107" in x[0])]
+    with folder() as d:
+        server = LeavesTwo(raws, 103, "headers", "nothing")
+        server.no_number = {107}
+        r = imap_run(Path(d), server)
+        ok("IMAP, two left out and the number of one refused: the other is listed and loaded, only that one is counted",
+           set(r["loaded"] or []) == csvs(*range(7), *range(8, 12)) and r["errors"]["emails_not_fetched"]["count"] == 1
+           and not r["warnings"], f"{r['raised']} {r['loaded']} {r['errors']} {r['warnings']}")
+    # the connection breaks over their numbers and is not made again at once: while they are asked for one by one, then
+    # also at the next batch. A guard: the code before counted the same
+    for batch, numbering, there, count in ((200, ["7", None, "7"], (0, 1, 2, 4, 5, 6, 8, 9, 10, 11), 2), (5, ["7", None, None, "7"], (0, 1, 2, 4), 8)):
+        with folder() as d:
+            base, server = Path(d), LeavesTwo(raws, 103, "headers", "nothing")
+            server.how, server.no_number, server.numbering = "closed", {103, 107}, numbering
+            with mock.patch.object(ms.ImapSource, "LIST_BATCH", batch):
+                r = imap_run(base, server)
+            ok(f"IMAP, some headers found, then the connection is lost one by one ({batch} a batch): those are loaded, the {count} others "
+               "counted as not fetched, never as deleted", set(r["loaded"] or []) == csvs(*there) and server.signins == len(numbering)
+               and r["errors"].get("emails_not_fetched", {}).get("count") == count and "email_failed" not in r["errors"]
+               and not r["warnings"], f"{r['raised']} {r['loaded']} {r['errors']} {r['warnings']} {server.signins}")
+            r = imap_run(base, ImapServer(raws, set(), ""))
+            ok("…the next run reads the others only", set(r["loaded"] or []) == csvs(*range(12)) and r["stats"]["emails"] == count
+               and not r["errors"], f"{r['stats']['emails']} {r['errors']}")
+
+
+attempt("imap_left_out", imap_left_out)
+
+
 def forged(n):
     return link_mail(n).replace(SIGNED.encode(), FORGED.encode())
 
@@ -1861,9 +1982,90 @@ def imap_numbered_anew():
             server.numbering = ["8"]
             r = imap_run(base, server)
             ok("…and all are loaded on the next run", set(r["loaded"]) == csvs(*range(12)) and not r["errors"], str(r["errors"]))
+    with folder() as d:
+        server = ImapServer(raws, set(), "closed")
+        server.no_headers, server.no_number, server.numbering = {106}, {108}, ["7", "7", "7", "8"]
+        with mock.patch.object(ms.ImapSource, "LIST_BATCH", 5):
+            r = imap_run(Path(d), server)
+        ok("IMAP, numbered anew while a batch is listed one by one: the same", "email_failed" in r["errors"] and server.fetches == 0
+           and not r["loaded"], f"{r['raised']} {server.fetches} {r['loaded']} {r['errors']}")
 
 
 attempt("imap_numbered_anew", imap_numbered_anew)
+
+
+class SignIns(ImapServer):
+    """The same server behind the real _connect(): sign-in number 2 is refused, or its folder is not there."""
+
+    def __init__(self, raws, second):
+        super().__init__(raws, set(), "closed")
+        self.second, self.no_headers = second, {106}
+
+    def login(self, *_a):
+        self.signins += 1
+        if self.signins == 2 and self.second == "sign-in":
+            raise imaplib.IMAP4.error("made up")
+
+    def select(self, *_a, **_k):
+        self.there = self.signins != 2 or self.second != "folder"
+        return ("OK" if self.there else "NO"), [b"made up"]
+
+    def response(self, _what):
+        return "OK", [b"7" if self.there else None]
+
+
+def imap_sign_in_refused_once():
+    """The connection breaks during the listing and the next sign-in does not go through: what is listed is read all the same."""
+    raws = {100 + i: mail(numbered(i)) for i in range(12)}
+    for second in ("sign-in", "folder"):
+        with folder() as d:
+            base, server = Path(d), SignIns(raws, second)
+            settings = {"IMAP_SERVER": "mail.example.org", "IMAP_USER": "u", "IMAP_PASSWORD": "p"}
+            with mock.patch.object(ms.ImapSource, "LIST_BATCH", 5), mock.patch("imaplib.IMAP4_SSL", lambda *_a, **_k: server):
+                r = run(base, ms.ImapSource(settings))
+            ok(f"IMAP, the second {second} is refused during the listing: the five listed are loaded, the rest is counted",
+               set(r["loaded"] or []) == csvs(*range(5)) and "email_failed" not in r["errors"]
+               and r["errors"]["emails_not_fetched"]["count"] == 7 and server.signins == 3, f"{r['raised']} {r['loaded']} {r['errors']} {server.signins}")
+            r = imap_run(base, ImapServer(raws, set(), ""))
+            ok("…the next run reads the seven others only", set(r["loaded"]) == csvs(*range(12)) and r["stats"]["emails"] == 7
+               and not r["errors"], f"{r['stats']['emails']} {r['errors']}")
+    with folder() as d:
+        base = Path(d)
+        with failing_for(10):
+            imap_run(base, ImapServer(raws, set(), ""))
+        again(base, LONG_AGO)
+        server = SignIns(raws, "sign-in")
+        with mock.patch.object(ms.ImapSource, "LIST_BATCH", 5), mock.patch("imaplib.IMAP4_SSL", lambda *_a, **_k: server):
+            r = run(base, ms.ImapSource(settings))
+        text = r["warnings"].get("emails_again_missing", {}).get("text", "")
+        ok("IMAP, a held e-mail asked for again was not listed because the listing broke off: said so, not called older or gone",
+           "7 e-mail(s) could not be listed" in text and "older" not in text and "no longer" not in text, f"{text} {r['errors']}")
+        r = imap_run(base, ImapServer(raws, set(), ""))
+        ok("…its request stays: the next run reads it", numbered(10).replace(".zip", ".csv") in r["loaded"] and not r["errors"]
+           and "emails_again_missing" not in r["warnings"], f"{r['errors']} {r['warnings']}")
+
+
+attempt("imap_sign_in_refused_once", imap_sign_in_refused_once)
+
+
+def numbers_that_are_none():
+    """A number of .env with a comment behind it, or 0: before, most of these ended the run with no status, none was named."""
+    for name in sp.worker_settings.NUMBERS:
+        for value in ("7 # made-up-words", "0", ""):
+            # WORKERS 0: as many as the processor cores; MONGO_CACHE_GB: read as mongod.conf reads it, the comment left out
+            named = bool(value) and (name, value) not in (("WORKERS", "0"), ("MONGO_CACHE_GB", "7 # made-up-words"))
+            with folder() as d, mock.patch.dict(os.environ, {name: value, "MAIL_PROVIDER": "imap"}):
+                r = run(Path(d), Box([("k-good", mail(GOOD))]))
+                said = r["warnings"].get("bad_numbers", {"count": 0, "text": ""})
+                ok(f"{name}={value}: the report is loaded, {'the log and the status name the setting, never its value' if named else 'nothing to say'}",
+                   r["raised"] is None and r["loaded"] == [GOOD_CSV] and not r["errors"] and said["count"] == named
+                   and (name in said["text"]) == named and (f"[SETTINGS] {name}" in r["log"]) == named and "made-up-words" not in r["log"],
+                   f"{r['raised']} {r['loaded']} {r['errors']} {said}")
+                status = Path(d) / "pipeline_status.json"
+                ok("…the run's status is written, and says so", status.is_file() and ("bad_numbers" in status.read_text()) == named)
+
+
+attempt("numbers_that_are_none", numbers_that_are_none)
 
 
 class Killed(BaseException):

@@ -46,6 +46,8 @@ SENSITIVE = {
     "/api/intelligence/report": ("data_viewed", "a report's records (Abused or Compromised)"),
     # the devices behind decoded beacons handed over as a finding (beacon_findings.py): their addresses for analysts
     "/api/beacon/finding/<fid>": ("data_viewed", "the devices behind decoded beacons (finding)"),
+    "/api/findings/<fid>/again": ("data_viewed", "a finding's devices in the latest report (finding)"),
+    "/api/unusual/<tid>/devices": ("data_viewed", "the devices behind an unusual activity card"),
     # organisational patterns (hostpat.py): an analyst sees abnormal issue counts and a pattern's hosts (the Architect,
     # 2026-12-08); a researcher's answer there is counts only and is not logged (g.data_access_skip)
     "/api/intel/patterns": ("data_viewed", "abnormal issue counts and patterns (organisational patterns)"),

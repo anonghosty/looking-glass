@@ -8,7 +8,7 @@ app.py reaches this code too. app.py calls install() where this code was, which 
 same order, and keeps every name defined here under its old name.
 """
 _A = None          # the app module (app.py), set by install()
-from shares import pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
+from shares import count, pct  # noqa: E402  (shares that never read "0%" for a part with records, nor "100%" for a part)
 import counting_keys as _ck  # noqa: E402  (the one counting rule: what reads as no network)
 import followup_signs  # noqa: E402  (the follow-up signs: the ONE function this window and the pattern window call)
 
@@ -343,7 +343,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
         rows = ranked([ip for ip in hosts if len(day_src.get(ip, ())) > 1])
         mixed = sum(1 for r in rows if len(r["kinds"]) > 1)
         out.update(title="Hosts seen in more than one report", row_kind="src_ip",
-                   intro=f"{len(rows):,} hosts appear in several Shadowserver reports on the same day. "
+                   intro=f"{count(len(rows), 'host')} {'appears' if len(rows) == 1 else 'appear'} in several Shadowserver reports on the same day. "
                          f"{mixed:,} of them show more than one kind of activity (for example botnet C2 traffic and attacks) "
                          "and should be followed up first.",
                    columns=cols("ip", "reports", "kinds", "followup", "events", "infections", "city", "network", "first", "last"),
@@ -351,7 +351,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
     elif metric == "multi":
         rows = ranked([ip for ip in hosts if len(day_inf.get(ip, ())) > 1])
         out.update(title="Hosts with more than one infection / category", row_kind="src_ip",
-                   intro=f"{len(rows):,} hosts carry more than one infection or category on the same day. "
+                   intro=f"{count(len(rows), 'host')} {'carries' if len(rows) == 1 else 'carry'} more than one infection or category on the same day. "
                          "This suggests several infections on one device, or proxy software bundled with malware.",
                    columns=cols("ip", "infections", "followup", "events", "reports", "city", "network", "first", "last"),
                    rows=rows, empty="No host in this selection shows more than one infection / category yet.")
@@ -360,7 +360,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
         rows.sort(key=lambda r: (r["rhythm"] != "Regular", -r["events"]))
         reg = sum(1 for r in rows if r["rhythm"] == "Regular")
         out.update(title="Repeat behaviour of hosts", row_kind="src_ip",
-                   intro=f"{len(rows):,} hosts were seen at least three times. {reg:,} repeat at a regular rhythm, "
+                   intro=f"{count(len(rows), 'host')} {'was' if len(rows) == 1 else 'were'} seen at least three times. {reg:,} repeat at a regular rhythm, "
                          "which points to automated beaconing or scripted attacks; they are listed first.",
                    columns=cols("ip", "interval", "rhythm", "events", "infections", "followup", "city", "network", "first", "last"),
                    rows=rows, empty="No host has been seen often enough (three times or more) to measure a rhythm yet.")
@@ -376,7 +376,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
                      "hosts": len(x["hosts"]), "critical": x["crit"], "share": pct(x["events"] / max(1, n), 1)}
                     for (inf, src), x in sorted(g.items(), key=lambda kv: -kv[1]["events"])]
             out.update(title="Events by infection / category and report", row_kind="infection",
-                       intro=f"{n:,} events, split by what Shadowserver reported and in which report.",
+                       intro=f"{count(n, 'event')}, split by what Shadowserver reported and in which report.",
                        columns=[["infection", "Infection / category"], ["report", "Report"], ["events", "Events"],
                                 ["hosts", "Source hosts"], ["critical", "Critical"], ["share", "Share of selection"]],
                        rows=rows)
@@ -397,7 +397,7 @@ def _drill_core(day, kind, value, metric, demo, onepass=True, beacons=None):
                  "share_all": pct(k / tot, 1), "mine": mine.get(src, 0),
                  "mine_share": pct(mine.get(src, 0) / k, 1) if k else ""} for src, k in allc.most_common()]
         out.update(title="How this selection compares with all events", row_kind="source",
-                   intro=f"This selection has {n:,} of the {len(sofar):,} events Shadowserver reported for the day ({pct(n / tot, 1)}). "
+                   intro=f"This selection has {n:,} of the {count(len(sofar), 'event')} Shadowserver reported for the day ({pct(n / tot, 1)}). "
                          "Each report below shows its size and how much of it belongs to this selection.",
                    columns=[["report", "Report"], ["kind", "Attack type"], ["all", "All events"], ["share_all", "Share of all events"],
                             ["mine", "In this selection"], ["mine_share", "Selection's part of the report"]],

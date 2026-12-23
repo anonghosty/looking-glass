@@ -18,7 +18,7 @@
     // showed 0 everywhere)
     // alt: a drill-down's own code on each platform ("comms:LG-A-…,services:LG-A-…"): the portal's switch shows that
     // platform's code, not this one's (the user's screenshot 2026-12-11: the services LG-A on Infections read 0)
-    const u = `/management?embed=1&plat=${encodeURIComponent(plat)}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${day}` : "")
+    const u = `/management?embed=1&plat=${encodeURIComponent(plat)}&code=${encodeURIComponent(codes.join(","))}` + (/^\d{4}-\d{2}-\d{2}$/.test(day || "") ? `&day=${encodeURIComponent(day)}` : "")
       + (alt ? `&alt=${encodeURIComponent(alt)}` : "");
     const f = el("iframe", "rv-frame"); f.src = u; f.title = "The Executive portal for this view"; f.setAttribute("scrolling", "no");
     // the portal at its full height, so the page scrolls as one (no scroll bar inside, nothing cut off)
@@ -140,7 +140,7 @@
       // these open the portal on every device of a code; for one organisation's finding each says that it is context
       ["r", rv.drill_code || f.network ? `The whole ${word} (context)` : "The researcher's view", `the ${word} ${rv.source}${everyone}`, [rv.source], d.plat_researcher],
       ...(!rv.codes.length ? [] : [
-        ["a", f.network ? "The patterns ticked (context)" : "The analyst's view", `${rv.codes.length} across-report pattern${rv.codes.length === 1 ? "" : "s"}${everyone || `: ${fmt((A.patterns || []).reduce((s, x) => s + x.hosts, 0))} devices`}`, rv.codes, d.plat_analyst],
+        ["a", f.network ? "The patterns ticked (context)" : "The analyst's view", `${rv.codes.length} across-report pattern${rv.codes.length === 1 ? "" : "s"}${everyone || `: ${window.LGShare.count((A.patterns || []).reduce((s, x) => s + x.hosts, 0), "device")}`}`, rv.codes, d.plat_analyst],
         ...(both ? [["b", f.network ? "Both together (context)" : "Both together", `the combination and the patterns${everyone}`, [rv.source, ...rv.codes], d.plat_researcher]] : [])]),
     ];
     // nothing ticked is not "in no other report" (walkthrough 2026-12-11: said of LG-XO-45BE00C7, 4 of whose devices
@@ -150,7 +150,7 @@
     if ((A.infections || []).length || (A.issues || []).length) {
       const box = el("div", "rv-names"); box.append(el("b", null, "The analyst also ticked, for the report"));
       const ul = el("ul");
-      for (const x of A.infections || []) ul.append(el("li", null, `Infection ${x.name}: ${fmt(x.hosts)} device${x.hosts === 1 ? "" : "s"} calling botnet sinkholes${(x.reports || []).length ? ` (in ${x.reports.join(", ")})` : ""}`));
+      for (const x of A.infections || []) ul.append(el("li", null, `Infection ${x.name}: ${fmt(x.hosts)} device${x.hosts === 1 ? "" : "s"} in the network communications reports${(x.reports || []).length ? ` (in ${x.reports.join(", ")})` : ""}`));
       for (const x of A.issues || []) ul.append(el("li", null, `${/^CVE-/i.test(x.name) ? "" : "Issue "}${x.name}: ${fmt(x.hosts)} device${x.hosts === 1 ? "" : "s"}${(x.reports || []).length ? ` (in ${x.reports.join(", ")})` : ""}`));
       box.append(ul); vs.append(box);
     }
@@ -222,5 +222,5 @@
   // another manager decides, or the finding moves on, while this page is open: a notice offers the changes (a reload:
   // the embedded portal views are too heavy to redraw under someone's eyes; findings-live.js)
   window.LGFindingsLive?.watch({});
-  load();
+  window.LGLoader.later(load(), (words) => { window.LGLoader.ready(); main.append(el("p", "fd-empty", `Could not show it: ${words}`)); });
 })();

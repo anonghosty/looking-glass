@@ -18,6 +18,7 @@ Run: .venv/bin/python tests/check_units_install_all.py"""
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -74,9 +75,12 @@ try:
     su = os.path.join(plat, "deploy", "service_unit.py")
     user = os.environ.get("USER") or "nobody"
 
-    def su_run(*args):
+    def modes(folder, names):
+        return {n: oct(stat.S_IMODE(os.stat(os.path.join(folder, n)).st_mode)) for n in names}
+
+    def su_run(*args, umask=-1):
         p = subprocess.run([sys.executable, su, *args], capture_output=True, text=True, env=env,
-                           stdin=subprocess.DEVNULL, timeout=120)
+                           stdin=subprocess.DEVNULL, timeout=120, umask=umask)
         return p.returncode, p.stdout + p.stderr
 
     # the units as an older release wrote them: this release's, each with one difference
@@ -183,6 +187,24 @@ try:
     os.remove(log)
     rc, out = su_run("install", "--all", "--yes")
     ok("run again: 'up to date', exit 0, no sudo", rc == 0 and "up to date" in out and not os.path.exists(log), (rc, out[-300:]))
+
+    # the file made in deploy/ keeps the user's own mode; the installed unit is 644 all the same
+    staged = os.path.join(plat, "deploy")
+    for args, names in ((("install", "--all", "--yes"), sorted(old_ones)), (("install", "--yes"), ["looking-glass.service"])):
+        for n in names:
+            os.remove(os.path.join(staged, n))
+            with open(os.path.join(sysd, n), "w", encoding="utf-8") as fh:
+                fh.write(olds[n])
+        rc, out = su_run(*args, umask=0o077)
+        got = modes(staged, names), modes(sysd, names)
+        ok(f"{' '.join(args)} with umask 077: 600 in deploy/, 644 where systemd reads it",
+           rc == 0 and got == (dict.fromkeys(names, "0o600"), dict.fromkeys(names, "0o644")), (rc, got, out[-400:]))
+    made = ["web.service", "unusual.timer"]
+    who = ("--user", user, "--project", plat)
+    rcs = [su_run("render", *who, "--bind", "127.0.0.1:8443", "--out", os.path.join(W, made[0]), umask=0o077),
+           su_run("render-unit", "--kind", "unusual", "--part", "timer", *who, "--out", os.path.join(W, made[1]), umask=0o077)]
+    ok("render and render-unit with umask 077: the file is its owner's alone (600)",
+       [r[0] for r in rcs] == [0, 0] and modes(W, made) == dict.fromkeys(made, "0o600"), rcs)
 
     print("\nD. health: a unit its start check refused is an ERROR")
     rc, out = su_run("health")

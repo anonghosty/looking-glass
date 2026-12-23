@@ -23,6 +23,7 @@ import weakref
 from collections import Counter
 
 import beacon_decode
+import shares
 
 _done = weakref.WeakKeyDictionary()       # day -> True when every record is labelled
 _busy = weakref.WeakKeyDictionary()       # day -> True while its labelling runs
@@ -184,7 +185,7 @@ def drill(events, mt=lambda s: s):
     devs = len({e["src_ip"] for e in events if e.get("src_ip") and decoded(e)})
     return dict(
         title="Decoded beacons", row_kind="beacon",
-        intro=(f"{n_dec:,} records in this selection carry a beacon Looking Glass decoded, from {devs:,} devices. "
+        intro=(f"{shares.count(n_dec, 'record')} in this selection {'carries' if n_dec == 1 else 'carry'} a beacon Looking Glass decoded, from {shares.count(devs, 'device')}. "
                "Each row is one kind of beacon and the system it reports; open a row to show only those beacons on the map. "
                "Status says what each value is: decoded, encoded but not decodable (and why), or not encoded at all."),
         columns=[["beacon", "Beacon"], ["status", "Status"], ["operators", "Operators"], ["versions", "Versions"],

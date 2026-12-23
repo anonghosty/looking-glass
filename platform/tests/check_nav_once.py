@@ -218,6 +218,9 @@ ok("admin.html: the tab carries the badge (#scBadge)", re.search(r'data-tab="sig
 ajs = read(os.path.join(JDIR, "admin.js"))
 ok("admin.js: /admin#signup-conflicts opens the tab (no longer mapped to Users)", '"signup-conflicts":' in ajs
    and "LGSignupConflicts" in ajs and '"#signup-conflicts"' not in ajs)
+ok("admin.html: the roles table has its first heading before the roles are read, the word admin.js puts there",
+   '<table class="hosts adm-table adm-matrix" id="rolesTable"><thead><tr><th>Permission</th></tr></thead>' in adm
+   and 'th.append(el("th", null, "Permission"))' in ajs and '$("rolesTable").querySelector("thead").replaceChildren(th)' in ajs)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

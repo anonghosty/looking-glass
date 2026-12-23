@@ -29,14 +29,9 @@ TEXT = (".py", ".sh", ".js", ".html", ".css", ".md", ".yml", ".yaml", ".json", "
 
 # kind: (how many stay, why). Lower the number when one goes; never raise it.
 ALLOWED = {
-    "[ ]: inside a quoted \"$(...)\" or another test": (42, "left by the change of 2026-12-21, which touched brackets only"),
-    "[ ]: a value without quotes": (88, "the same: quotes first, one by one ([[ ]] does not split words)"),
-    "[ ]: on a line that has [[ ]] too": (28, "the same: these lines were left whole"),
-    "[ ]: with < or > in it": (14, "the same: a redirection inside $(...)"),
-    "[ ]: a pattern character on the right": (1, "the same: a bare / after ="),
-    "check_hostname = False": (5, "the mailbox when IMAP_VERIFY_TLS is off, two tools that only look at a certificate or at this "
-                                  "computer, two test helpers on this computer"),
-    ".sort() without a compare function": (14, "all sort plain text or dates written year first"),
+    "check_hostname = False": (4, "two tools that only look at a certificate or at this computer, two test helpers on this "
+                                  "computer"),
+    ".sort() without a compare function": (1, "dates written year first, the last one is the latest day"),
     "autofocus": (1, "the enrolment page has one field to fill in"),
 }
 passed = failed = 0
@@ -349,7 +344,7 @@ def smells(name, text):
         code = text
         if name.endswith(".html"):                 # its own scripts only
             out += [("autofocus", m.start()) for m in FOCUS.finditer(text)]
-            keep = [m.span(1) for m in re.finditer(r"<script\b[^>]*>(.*?)</script>", text, re.S)]
+            keep = [m.span(1) for m in re.finditer(r"<script\b[^>]*>(.*?)</script\b[^>]*>", text, re.S | re.I)]
             code, end = "", 0
             for a, b in keep:
                 code += re.sub(r"[^\n]", " ", text[end:a]) + text[a:b]
@@ -383,6 +378,7 @@ BAD = (
     ("x.py", "a = list" + "(d.values())[0]\n", "list(x)[0]"),
     ("x.js", 'var a = parseInt("1", 10);\n', "parseInt and the like without Number."),
     ("x.html", '<p>\n<script nonce="n">var a = isNaN(b);</script>\n', "parseInt and the like without Number."),
+    ("x.html", '<p>\n<SCRIPT>var a = isNaN(b);</SCRIPT >\n', "parseInt and the like without Number."),
     ("x.js", "var a = (b / 2) | 0;\n", "| 0 or ~~"),
     ("x.js", "var a = Object.keys(b).sort();\n", ".sort() without a compare function"),
     ("x.html", '<input name="a" autofocus>\n', "autofocus"),

@@ -13,8 +13,6 @@ longer shipped:
 | `mongo_added_json.py` (step 2) | `shadowserver run --stage load` |
 | both, one after the other | `shadowserver run` |
 
-No script holds a password; every setting comes from `.env`.
-
 ---
 
 ## 1. Quick start
@@ -40,9 +38,8 @@ systemd (on WSL: `/etc/wsl.conf` → `[boot] systemd=true`), Python 3.12, 3.13 o
 internet access, sudo rights for `deploy`, and a mailbox that receives your Shadowserver reports (sign up for free at
 https://www.shadowserver.org/what-we-do/network-reporting/). `deploy.sh` refuses anything else before installing.
 
-Python libraries come only from `requirements.lock`, each file checked against its sha256; a new `.venv` is used only
-when every file matched (`safe_libraries.py`). A mismatch is refused and recorded in `suspected-packages.txt` (the
-platform's docs/INSTALLATION.md, "When a library file does not match").
+Python libraries come only from `requirements.lock`, each file checked against its sha256 (`safe_libraries.py`; the
+platform's docs/INSTALLATION.md, "The libraries").
 
 ---
 
@@ -94,26 +91,11 @@ them in a day's totals or the Executive 7-day comparison; it lists them apart on
 rows in a file are dropped, and the unique index rejects rows already stored. If the e-mail step fails, the run still sorts and loads what is on disk.
 
 **Step 4, the quarterly purge.** After loading, every run checks whether a purge is due (`quarterly_purge.py`). It is
-**off** until an administrator turns it on in Looking Glass (Settings → Quarterly, with their password), which keeps
-`data/quarterly/purge_confirmed.json`. After a quarter ends, Looking Glass makes its quarterly reports and, when every
-accuracy check passed (VALID) and the purge is on, writes `data/quarterly/<YYYYQn>/purge_permit.json`. The pipeline
-reads both read-only (never through a symbolic link) and checks everything again:
-
-- **Turned on:** without `"enabled": true` (missing or malformed counts as off) nothing is deleted: "refused: the
-  purge is not turned on in Settings → Quarterly", logged once per quarter.
-- **When:** the *purge day* is the next working day after 15 working days (Monday to Friday; public holidays are not counted)
-  from the quarter's last day. Once per quarter.
-- **What:** report rows whose file name starts with a day before the *cutoff* (purge day minus 31 days), older
-  quarters included. Only report collections (with the row index starting with `filename`), one at a time; never
-  `files_*`, `discovered_fields_*` or the platform's findings, cases, advisories and quarterly reports.
-- **Refused** (deleting nothing, saying why): no permit, not VALID, made after its purge day, a quarter, purge day or
-  cutoff that differs from the rule here, or a cutoff within 31 days of today.
-- **Recorded** in `quarterly_purge_status.json` in `DATA_DIR` (owner-only: rows deleted per collection, cutoff,
-  time), shown in Settings → Quarterly and the administrators' bell, and audited. A purge that cannot run is logged
-  (`[PURGE]`) and never stops the run.
-- **Afterwards:** files dated before the cutoff are not loaded again; `SORTED_KEEP_DAYS` removes their sorted copies.
-
-The timing has no setting; a forged permit can only start the purge the rules allow, on their day.
+**off** until an administrator turns it on (Settings → Quarterly). When it runs, what it deletes, refuses and records, and
+confirming it here each quarter: [OPERATIONS.md](../docs/OPERATIONS.md#the-quarterly-report-and-the-purge). Only
+collections with the row index starting with `filename` are touched. Files dated before the cutoff are not loaded again;
+`SORTED_KEEP_DAYS` removes their sorted copies. The pipeline's `quarterly_purge_status.json` is
+owner-only. A forged permit can only start the purge the rules allow, on their day.
 
 ---
 
@@ -137,8 +119,7 @@ After `./deploy.sh`, `shadowserver` works from any folder, with tab completion. 
 | `--env-file PATH` | use another settings file | `./.env` |
 | `-h`, `--help` / `--man` | short help / full manual | |
 
-Options alone mean `run`. Only one run at a time: a second prints `Another pipeline run is in progress - exiting.`
-and stops.
+Options alone mean `run`.
 
 **Exit codes:** `0` success · `1` a file failed to load, the e-mail step or a check failed, or another run was active
 · `130` stopped with Ctrl-C.
@@ -244,8 +225,8 @@ All settings are in `.env` in the project folder, mode `600` (it holds the passw
 | `IMAP_SERVER` | mail server | none |
 | `IMAP_USER` / `IMAP_PASSWORD` | mailbox login | none |
 | `IMAP_FOLDER` | folder to read (every message in it is read; best one for Shadowserver only) | `inbox` |
-| `IMAP_VERIFY_TLS` | verify the mail server certificate; keep it `true` | `true` in `.env.example` |
 | `IMAP_TLS_CA_FILE` | the certificate file (PEM) of a mail server with its own certificate or authority: that file alone is trusted, name and dates still checked | none |
+| `IMAP_ACCEPT_EXPIRED_CERT` | `yes` accepts the mail server's expired certificate; only for a pipeline on another computer, not recommended ([docs/MAIL_SETUP.md](../docs/MAIL_SETUP.md), D) | off |
 | `MAIL_AUTH` | sender check (section 13): `log` records DKIM results; `enforce` also holds back reports that fail; `off` | `log` |
 | `SHADOWSERVER_API_KEY` / `SHADOWSERVER_API_SECRET` | report API key and secret, saved from Settings → Workers | none |
 | `SHADOWSERVER_API_URL` | report API address, `https://` only; redirects never followed | `https://transform.shadowserver.org/api2/` |
@@ -384,7 +365,7 @@ database/
 ├── backups/                      database exports made by deploy
 ├── .pipeline_state.sqlite        interrupted loads (resumed next run)
 └── shared/                       the files the platform reads
-    └── .pipeline.lock            one run at a time (mode 0644)
+    └── .pipeline.lock            one run at a time
 ```
 
 Installed outside the project by `deploy`: the links `/usr/local/bin/shadowserver`,
@@ -424,8 +405,8 @@ the `discovered_fields_` / `files_` documents, service names from file names, du
 `timestamp` rows skipped, files already stored not reloaded, the download-link fallback, corrupt zips deleted, a
 newer copy replacing the older.
 
-**Deliberate changes:** the mailbox is read-only and its certificate verified by default (`IMAP_VERIFY_TLS=true`,
-also when missing); one `files_<service>` entry per file, not one more every run; a row with more values than headers
+**Deliberate changes:** the mailbox is read-only and its certificate always verified;
+one `files_<service>` entry per file, not one more every run; a row with more values than headers
 keeps its header columns, and non-UTF-8 bytes are replaced, each with a warning (both used to fail); interrupted loads
 finish next run (they used to count as loaded); downloads use a temporary name until complete, and nameless link files
 get a stable name from the URL; attachment names are cleaned (a `/` could write outside the folder); an unreachable mail server is logged and files on disk are still loaded.
@@ -438,8 +419,8 @@ get a stable name from the URL; attachment names are cleaned (a `/` could write 
 
 - **No overlapping runs:** `run.sh` and the pipeline both take `shared/.pipeline.lock` (`run.sh` passes it on as
   `LG_RUN_LOCK_FD=9`), so a second run, also from your own cron line, stops with exit code 1. The lock ends with the
-  process, even after a crash. The file is mode 0644 and opened read-only, so the platform (another Linux user) can
-  see a run, and one left by `sudo ./run.sh` blocks nothing. A symbolic link in its place is refused.
+  process, even after a crash. It is opened read-only: one left by `sudo ./run.sh` blocks nothing. A symbolic link in its
+  place is refused.
 - **One e-mail does not stop the others:** one that cannot be processed is held whole in `quarantine/mail_auth/`, counted on
   the bell and named in the log ([TROUBLESHOOTING](../docs/TROUBLESHOOTING.md)).
 - **A message the mailbox does not hand over** is counted, the others are read; the next run asks for it after the newer ones.
@@ -450,17 +431,15 @@ get a stable name from the URL; attachment names are cleaned (a `/` could write 
   (`rows_bad_csv`, "To check" on the platform) and the rest loads. A file whose loader stops (out of memory, a crash)
   is retried alone after the others, and next run. One with over 2,000 columns, or one that stops its loader alone on 2 runs, goes to
   `quarantine/loader/<service>/` with a `.reason.txt`, is named on the bell and not tried again (some rows may be
-  stored). To retry it (say with fewer `WORKERS`), move it back to `sorting_backup/<service>/<its own name>`, as the
-  `.reason.txt` says; a file kept under another name than its own must get its own name back, or its rows
-  are stored twice: the `.reason.txt` names it (`<start of the name>-<time>.csv`; up to v2026.12.18.2 the number was in front). `SORTED_KEEP_DAYS` keeps its sorted copy until it loads whole.
+  stored). It may be kept as `<start of the name>-<time>.csv` (up to v2026.12.18.2 the number was in front). To retry it:
+  [OPERATIONS.md](../docs/OPERATIONS.md#the-report-pipelines-runs). `SORTED_KEEP_DAYS` keeps its sorted copy until it
+  loads whole.
 - **Empty files are read once:** a report with a header and no rows is noted in `.pipeline_state.sqlite` and skipped
   unless it changes.
 - **A message deleted or moved while the mailbox is read** is a warning (`emails_gone`); a batch the server refuses to
   hand over is an error (`emails_not_fetched`), retried next run.
-- **A report column named `_id`** is stored as `csv_id`, never replacing MongoDB's own row id.
 - **Resume:** loads in progress are recorded in `.pipeline_state.sqlite` and completed by the next run after Ctrl-C, a
   crash or a WSL shutdown. Link downloads are retried 3 times, a dropped MongoDB connection with back-off.
-- **No half-written files:** downloads go to `.part` files and zips to `.partial` folders until complete.
 
 ---
 
@@ -473,9 +452,9 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
 
 ## 13. Security notes
 
-- `.env` (mode `600`, in `.gitignore`) holds the passwords; never share or commit it. Scripts never put passwords on
+- Never share or commit `.env` (it is in `.gitignore`). Scripts never put passwords on
   the command line (`deploy` uses environment variables and mode-600 temporary files), so `ps` does not show them.
-- MongoDB listens on `127.0.0.1` only and requires a login. The mailbox is never changed, moved or deleted from.
+- The mailbox is never changed, moved or deleted from.
 - **Reports by API** (`REPORT_SOURCE=api`): each run lists the last `EMAIL_DAYS` days (`reports/list`, signed with the
   secret in the `HMAC2` header) and downloads new files from `dl.shadowserver.org` over HTTPS into
   `attachments_backup/`. Shadowserver publishes no checksum, so each file is checked here (safe CSV name, not empty, a
@@ -487,20 +466,16 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
   to its own `.env` (or releases a held-back report), writes the result to `data/pipeline_requests/done/` and deletes
   the request. A failing request changes nothing; its result says why.
 - **A less strict request waits for a person here**, on the pipeline's account, since the web app could be buggy or
-  taken over: sender check lowered (Block → Record only → Off), another expected signer, mail certificate check off,
-  `REPORT_SOURCE` api → email, an unzip limit loosened, a new Shadowserver API key, a held-back report released. A
-  malformed request cannot be confirmed; control characters are removed from every field shown.
+  taken over ([which ones, and how they are refused](../docs/SECURITY.md#pipeline-settings-from-the-web-app-settings--workers)):
 
   ```bash
   ./confirm_request.sh              # what waits, who asked, and why it waits
   ./confirm_request.sh <id>         # show one and confirm it (type yes)
   ```
 
-  The confirmation goes to `confirmed_requests/` (mode 600; the web service cannot write it) with the request's
-  SHA-256, so a request changed afterwards is refused; unconfirmed ones are refused after 7 days. Tightening, folders
-  and performance apply at the next run. Nothing in the requests folder is trusted: no symlinks (one stops the step),
-  plain small files only, fixed result fields, and a change is judged by its meaning (`MAIL_AUTH=block` is Block, a `0`
-  unzip limit is its default).
+  The confirmation goes to `confirmed_requests/` (mode 600) with the request's SHA-256. Tightening, folders and
+  performance apply at the next run. A symlink in the requests folder stops the step, and a change is judged by its
+  meaning (`MAIL_AUTH=block` is Block, a `0` unzip limit is its default).
 - **New report types** (`report_types.py`): a type never seen before (`.mail_state.sqlite`, table `report_types`) is
   logged as `NEW REPORT TYPE`, and the Audit portal (Sender check) lists it with whether the definitions know it. The
   first run records the starting point.
@@ -515,32 +490,24 @@ For details on any run: `shadowserver logs 200`, or open `logs/pipeline-YYYY-MM-
     including headers Python's e-mail parser would read differently from the check.
   - `MAIL_AUTH=log` only records, since a footer or forwarding rule also breaks a genuine signature. Results:
     `python3 mail_auth.py 7` (last 7 days).
-- **Blocking** (`MAIL_AUTH=enforce`, asked by the installer, or Settings → Workers): a report not validly signed by
-  `MAIL_AUTH_DOMAIN` (`fail`, `none`, `other`, `permerror`) is held in `quarantine/mail_auth/` (attachments there, links
-  only noted) and not loaded; `temperror` is retried next run. An administrator releases a genuine one in Settings →
-  Workers, or here (`python3 mail_auth.py held`, then `release <id>`); the next run loads it. Released folders stay in
-  `quarantine/mail_auth/released/`, until the same e-mail is released again: the earlier folder is then removed, with any file
-  left in it.
-- **Mail neither validly signed by nor From `MAIL_AUTH_DOMAIN`** (spam, unsigned mail, a failing signature) is not a
-  report: with `log` or `enforce` it is quarantined in `quarantine/mail_auth/` whatever the blocking setting; links are
-  noted and never fetched, attachments recorded by name, size and SHA-256 (kept in the folder's `files/`). Mail From
-  `MAIL_AUTH_DOMAIN` re-signed by a gateway or forwarder is an ordinary `other`: loaded with blocking off, held with it
-  on, and the bell names the re-signing domains. A weak algorithm or key (rsa-sha1, or RSA under 1024 bits) is noted. A
-  held-back e-mail with an attachment named `RELEASE`, `meta.json`, `meta.json.tmp`, `held-message.eml` or `READ_AGAIN` is never released.
+- **Blocking** (`MAIL_AUTH=enforce`, asked by the installer, or Settings → Workers) holds back `fail`, `none`, `other` and
+  `permerror` (attachments kept, links only noted, nothing loaded); `temperror` is retried next run. What is quarantined
+  whatever the setting: [SECURITY.md, Report intake](../docs/SECURITY.md#service-hardening); where it is kept and for how long:
+  [OPERATIONS.md](../docs/OPERATIONS.md#the-report-pipelines-runs). An administrator releases a genuine report in
+  Settings → Workers, or here (`python3 mail_auth.py held`, then `release <id>`); the next run loads it.
+- The bell names the domains that re-sign mail From `MAIL_AUTH_DOMAIN`. A weak algorithm or key (rsa-sha1, or RSA under
+  1024 bits) is noted. A held-back e-mail with an attachment named `RELEASE`, `meta.json`, `meta.json.tmp`,
+  `held-message.eml` or `READ_AGAIN` is never released.
 - **Quarantine keep time** (`QUARANTINE_KEEP_DAYS`): every run, even if the mailbox cannot be read, purges older
-  quarantined files and keeps the record (`quarantine/mail_auth/purged/`, the mail state). If blocking is on and the
-  check cannot run, no e-mail is read that run: the bell and Task monitor say why, files on disk are loaded, and the API
-  is used when a key is saved. **Recommended for production:** switch to blocking once the
-  record shows every genuine report passes, or use `REPORT_SOURCE=api`.
+  quarantined files and keeps the record (`quarantine/mail_auth/purged/`, the mail state).
 - **The pipeline's own MongoDB account**, `lookingglass_pipeline`, has the role `lookingglass_pipeline_on_<MONGO_DB>`
   (read, add, change and delete rows, create and list collections and indexes) and read-only server status. It cannot
   drop or rename a collection or index (MongoDB's `readWrite` could, letting code run through a hostile e-mail wipe
   every report; the purge only deletes rows), touch another database, create accounts or change the server.
   `deploy.sh` creates the administrator (`root`) account the first time; `./create_pipeline_db_user.py` (run by the
   installer) makes the pipeline's account, checks its rights from MongoDB's own answer and switches `.env` to it.
-- **An earlier version's account has `readWrite`:** if `.env` uses `MONGO_USER=lookingglass_pipeline`, run once here
-  `sudo cat /etc/looking-glass/mongo-admin.env | ./create_pipeline_db_user.py --update-rights`. It keeps the password,
-  reads the administrator account from standard input and checks the new rights. The pipeline works until then.
+- **An earlier version's account has `readWrite`:** set its rights again once
+  ([INSTALLATION.md](../docs/INSTALLATION.md#the-pipelines-own-database-account)). The pipeline works until then.
 - **The administrator account is readable by root only** (`/etc/looking-glass/mongo-admin.env`, mode 600).
   `create_pipeline_db_user.py` moves it there with `./store_mongo_admin.sh` (sudo), checks it signs in (over TLS when
   `MONGO_TLS=1`; a remote MongoDB without TLS is refused unless `MONGO_ALLOW_PLAINTEXT=1`), removes the copy here and

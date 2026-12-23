@@ -4,7 +4,10 @@
 """The guided installer and the mail settings of an earlier database/.env (2026-12-21).
 - IMAP_TLS_CA_FILE named there is used by the installer's own login check, and written again when a re-install replaces
   database/.env (the summary names it), for the same mail server only; for another one it is not used, and the summary
-  says so; without one the question says what to choose for such a server;
+  says so. It is asked after the mail folder, or named in the answers file: the file must be there, be readable and hold
+  a certificate, or nothing goes on; a refused certificate stops and says to name the file;
+- IMAP_VERIFY_TLS is gone: never asked nor written, an answers file with "no" stops before anything is changed, and a
+  kept database/.env that still has it switched off is named in the summary;
 - MAIL_AUTH is read by the pipeline's rule (database/switches.py mail_auth): "on" and "block" hold back, "off", "no",
   "0" and "false" are off, "log" with a comment behind it stays log, a word that is none of its own (and "off" with a
   comment) holds back; the summary says when it was none of the clear words, never the value.
@@ -74,10 +77,9 @@ def run(body, env_text, **env):
         return r.stdout + r.stderr, r.returncode
 
 
-FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "mail_auth_word", "mail_auth_note", "env_lists")))
+FN = (cut(r"(?m)^env_get\(\) \{.*\}$", "env_get") + "".join(fn(n) for n in ("_env_py", "env_set", "check_mail", "imap_ca", "imap_off_note", "mail_auth_word", "mail_auth_note", "env_lists")))
 START = "IMAP_SERVER=Mail.example.org; imap_ca\n"          # the capital: a name's letters may be typed either way
-ANSWERS = ("M_PROVIDER=imap; IMAP_SERVER=mail.example.org; IMAP_USER=reports; IMAP_PASSWORD=not-a-real-one; IMAP_FOLDER=inbox; "
-           "IMAP_VERIFY_TLS=true\n")
+ANSWERS = ("M_PROVIDER=imap; IMAP_SERVER=mail.example.org; IMAP_USER=reports; IMAP_PASSWORD=not-a-real-one; IMAP_FOLDER=inbox\n")
 
 print("The certificate file of the mail server")
 CA = "IMAP_SERVER=mail.example.org\nIMAP_TLS_CA_FILE=/etc/ssl/mail/our mail.pem\n"
@@ -104,16 +106,110 @@ ok("it is asked wherever the mail server is known: Google's, the one typed, and 
    and 'MAIL_DESC+="${IMAP_CA_NOTE:+; $IMAP_CA_NOTE}"' in inst)
 out, rc = run(START + LISTS + "KEEP_DB_ENV=yes\n" + SHOW, CA)
 ok("database/.env kept: that line is not touched", rc == 0 and "EMAIL_DAYS=x" in out and "IMAP_TLS_CA_FILE" not in out, (rc, out))
-TEXT = cut(r'(?ms)^        ca_text="A mail server.*?^\$IMAP_TLS_CA_FILE \(IMAP_TLS_CA_FILE\)\."$', "the question's words on the certificate")
-out, rc = run(START + TEXT + 'echo "$ca_text"\n', CA)
-ok("the question names the file and says it is kept", rc == 0 and "/etc/ssl/mail/our mail.pem" in out and "kept" in out
-   and "continue anyway" not in out, (rc, out))
-out, rc = run(START + TEXT + 'echo "$ca_text"\n', None)
-ok("without one it says what to choose now and where to name the file afterwards", rc == 0 and "continue anyway" in out
-   and "IMAP_TLS_CA_FILE in" in out and "docs/MAIL_SETUP.md" in out, (rc, out))
+TEXT = cut(r'(?m)^        \[\[ "\$reason" != \*IMAP_TLS_CA_FILE\* \]\] \|\| [^\n]*$', "what a refused certificate adds to the reason")
+out, rc = run("reason='it is self-signed: name it in IMAP_TLS_CA_FILE'\n" + TEXT + 'echo "$reason"\n', None)
+ok("a refused certificate says to name the file, here or in the answers file", rc == 0 and "name that file" in out
+   and "answers file: IMAP_TLS_CA_FILE=" in out and "continue anyway" not in out, (rc, out))
+out, rc = run("reason='login refused'\n" + TEXT + 'echo "$reason"\n', None)
+ok("…another failure adds nothing", rc == 0 and out == "login refused\n", (rc, out))
+
+print("The mail server's certificate file, asked and in the answers file")
+QUESTIONS = "".join(cut(rf"(?m)^{n}\(\) \{{.*\}}(?: *#.*)?$", n) for n in ("remember", "is_private", "prev", "replaying", "record", "shown", "v_env_secret", "v_nonempty")) \
+    + "".join(fn(n) for n in ("msg", "_pre", "step", "ask_input", "ask_secret", "v_host", "v_imap_ca", "after_failure"))
+ASKED = cut(r"(?ms)^    imap\)\n      M_PROVIDER=imap\n.*?^      done ;;$", "the questions of an IMAP mailbox")
+AGAIN = cut(r'(?m)^if \[\[ \$WANT_DB = 1 \]\] && \[\[ "\$KEEP_DB_ENV" = no \]\]; then imap_ca; fi', "the look before the summary")
+HEAD = ('ANSWERS=x; UI=text; ASSUME_YES=0; B=; R=; D=; RED=; YEL=; MAG=; TITLE=; QN=0; REPLAY_TO=0\n'
+        "declare -a STEPS=() SHOWN=() REPLAY_K=() REPLAY_V=(); declare -A ANS=() PREV=([IMAP_TLS_CA_FILE]=/of/another/server.pem) MEM=()\n"
+        'checking() { :; }\npassed() { echo "PASSED $1"; }\nFOLDER_TIP=; IMAP_CA_NOTE=; CERT_FOR=; IMAP_TLS_CA_FILE=; KEEP_DB_ENV=no\n')
+GIVEN = "ANS=([IMAP_SERVER]=mail.example.org [IMAP_USER]=reports [IMAP_PASSWORD]=not-a-real-one [IMAP_FOLDER]=inbox)\n"
+OLD_FILE = "IMAP_SERVER=mail.example.org\nIMAP_TLS_CA_FILE={}\n"
+
+
+def asked(more, env_text=None, typed=None, answers=GIVEN):
+    """The mailbox questions run as they are, then the look before the summary and what is written; typed: at a terminal."""
+    with tempfile.TemporaryDirectory(prefix="lg-test-typed-") as t:
+        stdin = os.path.join(t, "typed")
+        with open(stdin, "w", encoding="utf-8") as fh:
+            fh.write(typed or "")
+        body = (QUESTIONS + HEAD + LISTS + answers + f"INTERACTIVE={0 if typed is None else 1}\n" + more + f"exec < '{stdin}'\n"
+                + "case imap in\n" + ASKED + "esac\n" + AGAIN + SHOW + 'echo "NOTE $IMAP_CA_NOTE."\n')
+        return run(body, env_text)
+
+
+with tempfile.TemporaryDirectory(prefix="lg-test-cert-") as t:
+    pem, key, empty, shut, folder = (os.path.join(t, n) for n in ("our mail.pem", "key.pem", "text.pem", "shut.pem", "folder"))
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+                    "-subj", "/CN=mail.example.org", "-keyout", key, "-out", pem], capture_output=True, timeout=60)
+    ok("a made-up certificate is there to name", os.path.isfile(pem) and os.path.isfile(key))
+    os.mkdir(folder)
+    for p, mode in ((empty, 0o600), (shut, 0o000)):
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("no certificate\n")
+        os.chmod(p, mode)
+    used, written = f"IMAP_TLS_CA_FILE='{pem}'|", f"IMAP_TLS_CA_FILE={pem}\n"
+    named = "ANS[IMAP_TLS_CA_FILE]='{}'\n".format
+    # by the answers file, no terminal
+    out, rc = asked(named(pem))
+    ok("answers file, a good file: the login check gets it and it is written", rc == 0 and used in out and written in out, (rc, out))
+    out, rc = asked('mkdir "$DB_DIR/secrets"; cp "' + pem + '" "$DB_DIR/secrets/mail.pem"\n' + named("secrets/mail.pem"))
+    ok("…a path inside the pipeline's folder counts from there, as the pipeline reads it",
+       rc == 0 and "IMAP_TLS_CA_FILE=secrets/mail.pem|" in out and "IMAP_TLS_CA_FILE=secrets/mail.pem\n" in out, (rc, out))
+    for label, p, why in (("not there", os.path.join(t, "none.pem"), "No such file"), ("a folder", folder, "No such file"),
+                          ("a key, no certificate", key, "No certificate (PEM)"), ("other text", empty, "No certificate (PEM)"),
+                          ("not readable", shut, "cannot be read by this account")):
+        out, rc = asked(named(p) + "ANS[SKIP_FAILED_CHECKS]=yes\n")
+        ok(f"answers file, {label}: stops before the login check, with the reason", rc == 1 and why in out
+           and "IMAP_TLS_CA_FILE is not valid" in out and "PASSED" not in out, (rc, out))
+        out, rc = asked("", typed=f"{p}\n\n{pem}\n")
+        ok(f"typed, {label}: the reason, and asked again", rc == 0 and why in out and used in out and written in out, (rc, out))
+    for label, more in (("an empty line", named("")), ("no line", "")):
+        out, rc = asked(more)
+        ok(f"answers file, {label}: goes on without a file", rc == 0 and "PASSED" in out and "IMAP_TLS_CA_FILE=|" in out
+           and "IMAP_TLS_CA_FILE=\n" in out, (rc, out))
+    out, rc = asked("", OLD_FILE.format(pem))
+    ok("…no line and a file in database/.env for this server: that one is used and kept", rc == 0 and used in out and written in out, (rc, out))
+    out, rc = asked(named(""), OLD_FILE.format(pem))
+    ok("…an empty line there: it is dropped", rc == 0 and "IMAP_TLS_CA_FILE=|" in out and "IMAP_TLS_CA_FILE=\n" in out, (rc, out))
+    # at a terminal
+    out, rc = asked("", typed="\n")
+    ok("asked, empty: a public authority; last.answers' file of another server is not offered", rc == 0
+       and "Leave it empty when a public authority signed it" in out and "IMAP_TLS_CA_FILE=\n" in out and "/of/another" not in out, (rc, out))
+    out, rc = asked("", OLD_FILE.format(pem), typed="\n")
+    ok("asked, with a file in database/.env for this server: that one is offered", rc == 0 and used in out and written in out, (rc, out))
+    out, rc = asked("", "IMAP_SERVER=old.example.org\nIMAP_TLS_CA_FILE=/etc/ssl/old.pem\n", typed=f"{pem}\n")
+    ok("asked, another mail server than before: the file typed is written, the old one is not", rc == 0 and written in out
+       and "old.pem" not in out and "NOTE ." in out, (rc, out))
+    # the login check refuses the certificate
+    REFUSED = "check_mail() { echo 'it is self-signed: name its file in IMAP_TLS_CA_FILE'; return 1; }\n"
+    out, rc = asked(REFUSED)
+    ok("a refused certificate stops, and says to name the file", rc == 1 and "Check failed" in out and "name that file" in out
+       and "MAIL_PROVIDER=" not in out, (rc, out))
+    NAMED_OK = "check_mail() { [ -n \"$IMAP_TLS_CA_FILE\" ] || { echo 'name its file in IMAP_TLS_CA_FILE'; return 1; }; echo fine; }\n"
+    out, rc = asked("ANS=()\n" + NAMED_OK, typed="mail.example.org\nreports\nnot-a-real-one\nnot-a-real-one\ninbox\n\nr\n"
+                    f"mail.example.org\nreports\nnot-a-real-one\nnot-a-real-one\ninbox\n{pem}\n")
+    ok("…at a terminal: change the answer, name the file, and it goes on", rc == 0 and "PASSED" in out and written in out, (rc, out))
+
+print("IMAP_VERIFY_TLS is gone")
+out, rc = run(START + ANSWERS + "check_mail\nKEEP_DB_ENV=no\n" + LISTS + SHOW, "MAIL_PROVIDER=imap\nIMAP_VERIFY_TLS=false\n" + CA)
+ok("neither the login check nor the new database/.env gets it", rc == 0 and "IMAP_SERVER=" in out and "IMAP_VERIFY_TLS" not in out, (rc, out))
+ok("it is not asked", "ask_yesno IMAP_VERIFY_TLS" not in inst and "\nIMAP_VERIFY_TLS" not in read("tools/release_root/install.answers.example"))
+STOP = cut(r'(?ms)^  case "\$\{ANS\[IMAP_VERIFY_TLS\]:-\}" in .*?^  esac$', "the answers file's old line")
+for word, stops in (("no", True), ("No", True), ("false", True), ("off", True), ("0", True), ("yes", False), ("true", False), (None, False)):
+    given = "" if word is None else f"ANS[IMAP_VERIFY_TLS]='{word}'\n"
+    out, rc = run("declare -A ANS=(); ANSWERS=made-up.answers\n" + given + STOP + "echo went on\n", None)
+    ok(f"an answers file with {'no such line' if word is None else word}: {'stops, saying what to do' if stops else 'goes on'}",
+       (rc == 1 and "IMAP_TLS_CA_FILE" in out and "Nothing was changed" in out and "went on" not in out) if stops
+       else (rc == 0 and out == "went on\n"), (rc, out))
+for text, named in (("IMAP_VERIFY_TLS=false\n", True), ("IMAP_VERIFY_TLS=Off\n", True), ("MAIL_PROVIDER=imap\nIMAP_VERIFY_TLS='no'\n", True),
+                    ("IMAP_VERIFY_TLS=true\n", False), ("IMAP_VERIFY_TLS=false # x\n", False), ("OTHER=1\n", False),
+                    ("MAIL_PROVIDER=gmail_api\nIMAP_VERIFY_TLS=false\n", False)):
+    out, rc = run("echo \"kept unchanged$(imap_off_note)\"\n", text)
+    ok(f"database/.env kept with {text.strip()!r}: {'the summary says no e-mail is read' if named else 'nothing to say'}",
+       rc == 0 and (("NO E-MAIL IS READ" in out and "docs/MAIL_SETUP.md" in out) if named else out == "kept unchanged\n"), (rc, out))
+ok("the summary says it", "database/.env:    kept unchanged$(imap_off_note)\"" in inst)
 DESC = cut(r"(?m)^  imap\) MAIL_DESC=.*$", "the summary's mailbox line")
 out, rc = run(START + ANSWERS + 'case imap in\n' + DESC + 'esac\necho "$MAIL_DESC"\n', CA)
-ok("the summary says the file is kept", rc == 0 and "IMAP_TLS_CA_FILE kept: /etc/ssl/mail/our mail.pem" in out, (rc, out))
+ok("the summary names the file", rc == 0 and "its certificate file: /etc/ssl/mail/our mail.pem" in out, (rc, out))
 
 print("MAIL_AUTH, read as the pipeline reads it")
 WORDS = {"": "log", "log": "log", "LOG": "log", "enforce": "enforce", "Block": "enforce", "on": "enforce", "off": "off", "0": "off",

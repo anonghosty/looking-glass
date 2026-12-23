@@ -249,7 +249,8 @@ def tick_role(name, role, perms_, code, demo=False):
 # one rule for both paths (the user's decision, 2026-12-15): the cached code of SRCB's CVE (2 devices, the analyst's
 # tick above) and a fresh tick of the same CVE on a copy of the selection with nothing cached give each role the same
 # answer: held (409) for every role that does not see hosts, the code (200) for one who does
-from small_codes import HELD as _HELD  # noqa: E402
+# the sentence of decoded beacons, not small_codes.HELD: a researcher is refused here, so it must not name them (12-22)
+_HELD = "Fewer than 5 devices: a selection from decoded beacons is not narrowed further for this role. An analyst can drill into it."
 perms["management"] = {"management"}                       # the fixed management role (auth.py FIXED_ROLES), here only
 try:
     for i, (kind, role, perms_, demo, want) in enumerate((

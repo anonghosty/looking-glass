@@ -199,7 +199,6 @@ class Settings:
     imap_user: str
     imap_password: str
     imap_folder: str
-    imap_verify_tls: bool
     mongo: dict
     mongo_db: str
     mongo_cache_gb: float
@@ -240,24 +239,27 @@ def load_settings(args: argparse.Namespace) -> Settings:
         mongo.update(username=_env("MONGO_USER"), password=_env("MONGO_PASSWORD"),
                      authSource=_env("MONGO_AUTH_SOURCE", "admin"))
     base_dir = Path(_env("DATA_DIR") or PROJECT_DIR).expanduser().resolve()
-    workers = args.workers or int(_env("WORKERS", "0") or 0) or min(6, os.cpu_count() or 2)
+
+    def number(name):                  # one that is no number never ends the run: it counts as its default, and main names it
+        return worker_settings.number(name, _env(name))[0]
+
+    workers = args.workers or number("WORKERS") or min(6, os.cpu_count() or 2)
     return Settings(
         env_file=env_file,
         imap_server=_env("IMAP_SERVER"),
         imap_user=_env("IMAP_USER"),
         imap_password=_env("IMAP_PASSWORD"),
         imap_folder=_env("IMAP_FOLDER", "inbox"),
-        imap_verify_tls=switches.on("IMAP_VERIFY_TLS"),
         mongo=mongo,
         mongo_db=_env("MONGO_DB", "shadowserver"),
-        mongo_cache_gb=float(_env("MONGO_CACHE_GB", "1.5")),
+        mongo_cache_gb=number("MONGO_CACHE_GB"),
         base_dir=base_dir,
         workers=max(1, workers),
-        insert_chunk=int(_env("INSERT_CHUNK", "2000")),
-        download_threads=int(_env("DOWNLOAD_THREADS", "4")),
-        fetch_batch=int(_env("IMAP_FETCH_BATCH", "25")),
+        insert_chunk=number("INSERT_CHUNK"),
+        download_threads=number("DOWNLOAD_THREADS"),
+        fetch_batch=number("IMAP_FETCH_BATCH"),
         # 7 when unset: the default Settings → Workers shows (worker_settings.FIELDS), .env.example and the installer
-        days=args.days if args.days is not None else int(_env("EMAIL_DAYS", "7")),
+        days=args.days if args.days is not None else number("EMAIL_DAYS"),
         zip_limits=zip_limits.Limits.from_env(_env),
     )
 
@@ -276,6 +278,7 @@ _FILENAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\
 _NOT_TEXT = re.compile(r"[\ud800-\udfff]")      # half a character: a str may hold one, UTF-8 cannot write it
 _LEADING = re.compile(r"^[\s.]+")                 # dots and spaces in any order: ". .a" kept a dot (2026-12-21)
 FILENAME_MAX = 200
+DISK_NAME_MAX = 255          # bytes: no file on disk has a longer name; one inside a zip may (up to 65,535)
 
 
 def safe_filename(name: str) -> str:
@@ -772,12 +775,14 @@ def _asked_again(s: Settings) -> dict:
         return {}
 
 
-def _say_again(again: dict, listed: set, days: int, stats: Counter) -> None:
-    """How many held e-mails are read again, who asked, and how many the mailbox did not list."""
+def _say_again(again: dict, listed: set, days: int, stats: Counter, unlisted: int) -> None:
+    """How many held e-mails are read again, who asked, and how many the mailbox did not list. unlisted: how many e-mails
+    of those days it could not list this run (the listing broke off, or one was refused)."""
     if not again:
         return
     stats["emails_again_missing"] = len(again.keys() - listed)
-    log.warning("%d held e-mail(s) are read again, asked by %s; %d of them are not among the e-mails of the last %d day(s)",
+    stats["emails_unlisted"] = unlisted
+    log.warning("%d held e-mail(s) are read again, asked by %s; %d of them were not listed among the e-mails of the last %d day(s)",
                 len(again), ", ".join(sorted(set(again.values())))[:200], stats["emails_again_missing"], days)
 
 
@@ -822,6 +827,29 @@ def _listed(src, days: int) -> list:
         raise _mailbox_failed(exc) from exc
 
 
+def _note_certificate(src, stats: Counter) -> None:
+    """The mail server's certificate for the bell (retention.status), and a line in the log while an expired one is accepted."""
+    note = getattr(src, "cert_note", None)               # an IMAP mailbox only
+    word = note() if note else ""
+    if word:
+        stats["mail_cert"] = word
+    if not isinstance(src, mail_sources.ImapSource):
+        return
+    how = src.accepted_how()
+    if how:
+        log.warning("The mail server's certificate has expired and is accepted for now (%s): everything about it is checked "
+                    "but its dates. Have it renewed", how)
+    if src.changed:
+        log.info("The mail server's certificate is good and remembered: fingerprint %s...%s", src.changed[1],
+                 f", before it {src.changed[0]}..." if src.changed[0] else "")
+    if src.unsaved:
+        log.warning("What the pipeline knows of the mail server's certificate could not be kept in secrets/%s: the next run "
+                    "tries again", mail_sources.LEARNED_NAME)
+    if not mail_sources.publish_state(src):
+        log.warning("shared/%s could not be written: Settings and the bell show the mail server's certificate as it was before",
+                    mail_sources.STATE_NAME)
+
+
 def _take_releases(s: Settings, state, auth, stats: Counter, per_message: dict) -> list:
     """The held-back messages an administrator released since the last run: their attachments join the others, their links are
     kept as wanted before anything moves. [(file, key)] of the attachments. Never stops a run; what could not be taken stays
@@ -857,6 +885,8 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     on an earlier run are skipped (.mail_state.sqlite), so frequent runs only fetch what is new."""
     s.attachments_dir.mkdir(parents=True, exist_ok=True)
     src = mail_sources.make_source(os.environ)
+    if isinstance(src, mail_sources.ImapSource):
+        src.learns = True                                # its certificate: a run remembers it, a check never does
     state = mail_sources.MailState(s.base_dir / ".mail_state.sqlite")
     t0 = time.monotonic()
     links: set[str] = set()
@@ -891,7 +921,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     links |= state.wanted()
     try:
         items = _listed(src, s.days)
-        unlisted = getattr(src, "failed", 0)                 # not among the items: apart from the e-mails left unread
+        unlisted = getattr(src, "failed", 0) + getattr(src, "gone", 0)      # not among the items: apart from the e-mails left unread
         if getattr(src, "headers_refused", 0):
             log.warning("%d e-mail(s) are listed by their number alone: the mail server did not hand over their headers",
                         src.headers_refused)
@@ -904,7 +934,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
         only_refused = all(it[0] in refused for it in todo)
         total = len(todo)
         stats["emails_known"] = len(items) - total
-        _say_again(again, {it[0] for it in items}, s.days, stats)
+        _say_again(again, {it[0] for it in items}, s.days, stats, getattr(src, "failed", 0))
         log.info("%s: %d message(s) since %s, %d new, %d already handled earlier", src.describe(), len(items),
                  mail_sources.since_date(s.days).isoformat(), total, stats["emails_known"])
         for key, raw in _handed_over(src, todo, lost):
@@ -984,6 +1014,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                 stopped = True
                 break
     finally:
+        _note_certificate(src, stats)
         # messages the mailbox did not hand over (a refused batch): counted, tried again next run. Those deleted from the
         # mailbox between the listing and the fetch are gone, nothing to try again: a warning, not an error (review r2)
         not_fetched = getattr(src, "failed", 0)
@@ -1068,9 +1099,10 @@ def _extract_zip(zip_path: Path, unzipped_dir: Path, sorting_dir: Path,
                 if info.is_dir():
                     continue
                 base = os.path.basename(info.filename)
-                m = SERVICE_RE.match(base)
+                fits = len(os.fsencode(base)) <= DISK_NAME_MAX       # a longer one is no report: no pattern is run over it
+                m = SERVICE_RE.match(base) if fits else None
                 fb = None
-                if not m and not TLD_NAME.search(base):    # a name the pattern does not take (report_names.fallback_name)
+                if fits and not m and not TLD_NAME.search(base):    # a name the pattern does not take (report_names.fallback_name)
                     known = report_names.known_types(sorting_dir) if known is None else known
                     fb = report_names.fallback_name(base, None, known)
                 if not m and not fb:
@@ -2300,6 +2332,8 @@ def fetch_reports(s: Settings, stats: Counter, refetch: bool = False) -> None:
     first, second = (by_api, by_mail) if chosen == "api" else (by_mail, by_api)
     second_ok = have_mail if chosen == "api" else have_api
     names = ("Shadowserver API", "e-mail") if chosen == "api" else ("e-mail", "Shadowserver API")
+    if chosen == "api" or (env.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap":
+        mail_sources.publish_state()                  # no mail server's certificate to show in Settings
     log.info("Reports: %s (REPORT_SOURCE=%s)%s", names[0], chosen,
              f"; {names[1]} is the fallback" if second_ok else "")
     try:
@@ -2361,9 +2395,9 @@ def hold_run_lock(path) -> int | None:
     open file is this run's own lock). Audit 2026-11-27: only run.sh took it, so the script started by itself (cron, by
     hand) could run beside another run.
     run.sh says which descriptor it is (LG_RUN_LOCK_FD=9); without that, the open descriptors are looked through
-    (/proc/self/fd). The lock file is opened read-only and is readable by others (0644, as run.sh's own; review r2):
-    flock needs no write access, so the platform (another Linux user) can open it to see that a run is busy, and a lock
-    file left by a run as root (sudo ./run.sh) no longer makes every later run fail."""
+    (/proc/self/fd). The lock file is opened read-only and made 0644, as run.sh does (review r2): flock needs no write
+    access, so a lock file left by a run as root (sudo ./run.sh) no longer makes every later run fail. With one
+    account for the pipeline and the platform, shared_files.settle closes it right after."""
     path = str(path)
     try:
         want = os.stat(path, follow_symlinks=False)
@@ -2399,7 +2433,7 @@ def hold_run_lock(path) -> int | None:
     try:
         st = os.fstat(fd)
         if st.st_uid == os.geteuid() and st.st_mode & 0o777 != 0o644:
-            os.fchmod(fd, 0o644)            # the run's umask (077) left it 0600: readable by the platform again
+            os.fchmod(fd, 0o644)            # the run's umask (077) left it 0600: a platform of another account reads it
     except OSError:
         pass
     if not take(fd):
@@ -2455,24 +2489,28 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001  (never stops the run)
             log.warning("Settings → Workers requests could not be applied this run: %s", exc)
     s = load_settings(args)
+    if not (args.check or args.test_mail):
+        shared_files.settle(PROJECT_DIR, os.environ, log)       # here: .env names the platform, and the run lock is held
     # the pipeline's settings for the web app, without passwords, keys or accounts (web_settings.py): every run,
     # after the requests were applied
     web_settings.write_safely(Path(args.env_file).expanduser().resolve(), PROJECT_DIR / shared_files.SHARED, log)
 
-    for x in switches.problems(switches.PIPELINE):
+    bad_numbers = worker_settings.number_problems(os.environ)
+    for x in [*switches.problems(switches.PIPELINE), *mail_sources.setting_problems(os.environ), *bad_numbers]:
         log.warning("[SETTINGS] %s, with nothing behind it (a comment goes on its own line): %s", x, s.env_file)
 
     if args.check:
         return run_checks(s)
     if args.test_mail:
         try:
-            print("OK: " + mail_sources.test_source(os.environ, args.days or 1))
+            print("OK: " + mail_sources.test_source(os.environ, args.days or 1, say=print))    # OK or FAIL stays the last line
             return 0
         except Exception as exc:  # noqa: BLE001
             print(f"FAIL: {exc}")
             return 1
 
     stats: Counter = Counter()
+    stats["bad_numbers"] = bad_numbers
     t0 = time.monotonic()
     failed = False
     try:
@@ -2640,9 +2678,14 @@ def run_problems(stats) -> tuple[list, list]:
     if n("api_unusable") and n("fallback_used"):
         add(warnings, "api_fallback", n("api_unusable"),
             "the Shadowserver API could not be used, so this run read the mailbox instead")
+    bad = stats.get("bad_numbers") or []
+    add(warnings, "bad_numbers", len(bad),
+        f"the pipeline's .env: {'; '.join(bad)}, with nothing behind it (a comment goes on its own line)")
     add(warnings, "emails_again_missing", n("emails_again_missing"),
-        f"{n('emails_again_missing'):,} held e-mail(s) asked to be read again were not among the e-mails of the days this run "
-        "looked back: older (shadowserver run --days N), or no longer in the reports folder")
+        f"{n('emails_again_missing'):,} held e-mail(s) asked to be read again were not among the e-mails " + (
+            f"listed this run, and {n('emails_unlisted'):,} e-mail(s) could not be listed: they may be among those, which are "
+            "asked for again next run" if n("emails_unlisted") else
+            "of the days this run looked back: older (shadowserver run --days N), or no longer in the reports folder"))
     add(warnings, "emails_gone", n("emails_gone"),
         f"{n('emails_gone'):,} e-mail(s) were deleted or moved out of the reports folder after it was listed and before "
         "they were fetched: not read (they are no longer there to fetch)")

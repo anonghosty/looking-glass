@@ -69,7 +69,8 @@ rows first and refuse anything else, naming what failed (on its own: `python3 pl
 |---|---|
 | Operating system | **Ubuntu 24.04 or later** only (`/etc/os-release`), Desktop or Server, with systemd, on the computer, in a virtual machine or on WSL 2 (Windows 10/11). Debian and Ubuntu-based systems are refused |
 | Python | **3.12, 3.13 or 3.14**, with `venv` (Ubuntu's `python3`) |
-| Processor | **x86_64** (Intel, AMD) or **aarch64** (64-bit ARM) |
+| Processor | **x86_64** (Intel, AMD; with AVX when MongoDB runs on this computer) or **aarch64** (64-bit ARM) |
+| A computer of its own | with no other users |
 | Countries | every country and territory (ISO 3166-1); regions maps for about 200, the rest drawn as one area |
 | MongoDB | 6 or newer, authentication on, filled by the pipeline |
 | Shadowserver | your CSIRT's free reports (https://www.shadowserver.org/what-we-do/network-reporting/) by mail, or with your Shadowserver API key |
@@ -339,7 +340,8 @@ sudo -u lookingglass -H git clone https://github.com/anonghosty/looking-glass.gi
 ```
 Install MongoDB and the pipeline from `/opt/looking-glass/src/database` ([../../database/README.md](../database/README.md)),
 with `net.bindIp: 127.0.0.1` and `security.authorization: enabled` in `/etc/mongod.conf`. A MongoDB on another server
-accepts only this server, over TLS.
+accepts only this server, over TLS. With the pipeline under another account than `lookingglass`, every account on the
+server can read report file names, sender domains and mail subjects in `database/shared/`.
 
 ### B2. Platform
 ```bash
@@ -439,7 +441,10 @@ The change or a failed attempt is in the audit log. To undo: copy the two backup
 `./install.sh` run again: *Only this computer* stops before any change while Caddy is in front (run `remove` first). With
 `platform/.env` kept, that file decides: `local` gets no Caddy; otherwise `TRUST_PROXY=1` is set in it. Replaced,
 `REF_SECRET`, `CONNECTOR_KEY_SECRET`, `BACKUP_DIR` and `BACKUP_PUBLIC_KEY` stay (pipeline: `DATA_DIR`); the summary names
-every other setting that goes back to the example's value.
+every other setting that goes back to the example's value. With the self-signed answer, a certificate in `data/tls/` that still
+fits stays when it is self-signed or was copied in by hand; a new one covers an earlier self-signed one's names too. One
+installed with the domain answer or `manage/install_cert.sh`, your own authority's too, is replaced: the summary says so, a
+copy stays in `data/tls/previous-<time>/`.
 
 ### B5. HTTPS with a reverse proxy **(security)**
 **Caddy** gets and renews certificates by itself for a name reachable from the internet (internally: your CA or `tls
@@ -591,11 +596,16 @@ Problems after an update: [TROUBLESHOOTING.md, Install and update](TROUBLESHOOTI
 
 ### Before updating
 
+**`IMAP_VERIFY_TLS` is gone:** with `false`, `no`, `off` or `0` in the pipeline's `.env`, no e-mail is read until the
+line is removed. A mail server's own certificate goes in `IMAP_TLS_CA_FILE` first ([MAIL_SETUP.md](MAIL_SETUP.md), D).
+
+**`database/shared/`** is closed to other accounts at the pipeline's next run. With two accounts (B1), also after a later
+split, others on that server can read its report file names, sender domains and mail subjects. A second platform under
+another account that reads this pipeline, while a platform of the pipeline's own account stands beside it, loses its view,
+and there is no switch: it must run under the pipeline's account.
+
 From v2026.12.18.2 or earlier, look for these lines in the two `.env` files; they count differently now:
 
-- **`IMAP_VERIFY_TLS=true   # ...`, `=false   # ...`, empty** or an unknown word: the check was off, now it is on. A mail
-  server with its own certificate needs its file in `IMAP_TLS_CA_FILE`
-  ([MAIL_SETUP.md](MAIL_SETUP.md), D) before the update.
 - **`MAIL_AUTH`:** `enforce   # ...`, `off   # ...` or an unknown word was `log`, now `enforce`; `log   # ...` stays `log`.
 - **`REGISTRATION=false`, `no`, `off`** or an unknown word: was open, now closed.
 - **`PUBLIC_DEMO=true`, `yes`, `on`** or an unknown word: was off, now masks everything for everyone.
@@ -609,8 +619,8 @@ to one; a code naming an IPv6 sinkhole report can find more devices, those of it
 ### Updating from Settings
 
 **Settings → Update** (administrators): backup, the release checked against the maintainer's signature, libraries,
-restart and health check, the previous release put back if a step fails ([USER_GUIDE.md](USER_GUIDE.md#update)). It
-needs the update helper, installed once in the platform folder as the installation's user:
+restart and health check ([USER_GUIDE.md](USER_GUIDE.md#update)). It needs the update helper,
+installed once in the platform folder as the installation's user:
 
 ```bash
 deploy/update_helper.sh install       # asks for sudo; installs <service>-update.path and <service>-update.service
@@ -805,14 +815,15 @@ and asks first.
 | Command | Removes | Keeps |
 |---|---|---|
 | `./uninstall.sh` | platform service, helper services, timers, update path unit, pipeline schedule, the installer's firewall rule for Caddy ("Looking Glass HTTPS"), the `shadowserver` command | reports database, MongoDB, this folder |
-| `./uninstall.sh --remove-database` | also the reports database, accounts `lookingglass_pipeline`, `lookingglass_ro` and `lookingglass_backup`, role `lookingglass_pipeline_on_<database>`; `/etc/looking-glass` (the MongoDB administrator account) unless a MongoDB Looking Glass set up or took over stays | other databases, accounts, roles; that administrator account while such a MongoDB stays |
+| `./uninstall.sh --remove-database` | also the reports database, accounts `lookingglass_pipeline`, `lookingglass_ro` and `lookingglass_backup`, role `lookingglass_pipeline_on_<database>`; `/etc/looking-glass` (the MongoDB administrator account) unless a MongoDB Looking Glass set up or took over stays | other databases, accounts, roles |
 | `./uninstall.sh --remove-mongodb` | also MongoDB and **all** its data, only if Looking Glass installed it | a MongoDB that was there before Looking Glass (never touched) |
-| `./uninstall.sh --remove-files` | also this folder | nothing |
-| `./uninstall.sh --all` | everything above | system packages |
+| `./uninstall.sh --remove-files` | also this folder | `/etc/looking-glass-audit` (the audit signing key: older audit logs and backups are checked with it) |
+| `./uninstall.sh --all` | everything above | system packages, that key |
 
 - `--dry-run` (with any option) changes nothing.
 - With `whiptail`, windows: **Go ahead** or **Cancel** (default), then the word for each kind of data (**Keep it**
   keeps it); else text questions.
+- The database is reached by the pipeline's own rules (an internal address, TLS); where they refuse, no data is deleted.
 - Deleting data needs the typed database name, `remove-mongodb` or folder name, never a button; a wrong word keeps the
   data and stops. Unattended: `--yes --i-understand-data-loss`.
 - Only what belongs to **this** folder goes; other installations, cron jobs and a MongoDB it did not install stay.

@@ -88,6 +88,29 @@ try:
     ok("…a mark that is not a record is said and skipped; the run goes on and moves the proper mark; exit 2",
        "Not moved: platform/odd.py" in r.stdout and not os.path.exists(os.path.join(plat, "planted3.py"))
        and r.returncode == 2, (r.returncode, r.stdout + r.stderr))
+    print("== a file exactly as the release ships it")
+    sys.path.insert(0, os.path.join(PLAT, "deploy"))
+    import stale_files as SF
+    import verify_install as VI
+    SF.write_fingerprints(plat, ["shipped.py"])
+    with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
+        json.dump({"decided": {"platform/shipped.py": {"sha256": sha(os.path.join(plat, "shipped.py")), "kind": "changed"}}}, fh)
+    for a in (("--dry-run",), ()):
+        r = run(*a)
+        ok(f"marked not ours: not moved, said, exit 2 ({'a dry run' if a else 'the run'})",
+           os.path.exists(os.path.join(plat, "shipped.py")) and "is exactly the file the release ships" in r.stdout
+           and "ould move: platform/shipped.py" not in r.stdout and r.returncode == 2, (r.returncode, r.stdout + r.stderr))
+    said = []
+    ok("verify_install.py --quarantine by hand: refused too, the file stays",
+       VI.quarantine(plat, "platform", "shipped.py", out=said.append) == VI.NOT_CHECKED
+       and os.path.exists(os.path.join(plat, "shipped.py")), said)
+    with open(os.path.join(plat, "shipped.py"), "a") as fh:
+        fh.write("S = 2\n")
+    ok("...the same file once changed: moved", VI.quarantine(plat, "platform", "shipped.py", out=said.append) == VI.OK
+       and not os.path.exists(os.path.join(plat, "shipped.py")), said)
+    with open(os.path.join(plat, "shipped.py"), "w") as fh:
+        fh.write("S = 1\n")
+    os.remove(os.path.join(plat, SF.FINGERPRINTS_NAME))
     with open(os.path.join(plat, "data", "code_integrity.json"), "w") as fh:
         json.dump({"decided": ["platform/shipped.py"]}, fh)
     r = run()

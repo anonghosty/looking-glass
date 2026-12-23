@@ -7,7 +7,9 @@ the running one and does NOT switch; `switch` makes the running name use it with
 folders; the environment's making and pip are stood in for (nothing is downloaded or installed).
 Run: .venv/bin/python tests/check_safe_libraries_split.py"""
 import argparse
+import itertools
 import os
+import re
 import sys
 import tempfile
 import types
@@ -131,6 +133,25 @@ with tempfile.TemporaryDirectory() as t:
         rc = SL.install(args(t3, "prepare"))
         ok("prepare with the lock already in use: exit 0, nothing prepared, --out empty",
            rc == SL.OK and open(os.path.join(t3, "prepared.txt")).read() == "" and not os.path.exists(os.path.join(t3, ".venvs")))
+
+
+def earlier_line(raw):
+    """(name, limits) of one line of requirements.txt with the pattern before 2026-12-22; None when it names nothing."""
+    m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(.*)$", raw.split("#", 1)[0].strip())
+    return m and (m.group(1), m.group(3).split(";", 1)[0].strip())
+
+
+with tempfile.TemporaryDirectory() as t5:
+    # each line has a name of its own (p0, p1, ...), so none takes the place of another
+    ends = itertools.product(["", " ", " \t ", "[x]", "[x", ">=1.0", ",<2", ";", "# note", "-a", ".", "\u00a0"], repeat=3)
+    lines = [f"p{i}" + "".join(e) for i, e in enumerate(ends)] + ["", "# note", "-r other.txt", "==1", "[x]", "long" + " " * 3000 + ">=1"]
+    req = os.path.join(t5, "requirements.txt")
+    with open(req, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    want = [found for found in map(earlier_line, lines) if found]
+    got = list(SL.read_requirements(req).values())
+    ok("requirements.txt: the same names and limits as with the earlier pattern", len(got) > 1700 and got == want,
+       [pair for pair in zip(got, want) if pair[0] != pair[1]][:3])
 
 pipe = os.path.join(os.path.dirname(PF), "database", "safe_libraries.py")
 if os.path.isfile(pipe):

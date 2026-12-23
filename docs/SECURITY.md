@@ -79,7 +79,7 @@ Nothing under /static/ before sign-in: styles, scripts and globe are in the page
   and changing the check asks for confirmation, so a stolen session cannot switch back to codes. Passkeys are bound to
   the real site, so a relaying look-alike fails; only public keys and counters are kept (`data/passkeys.json`); user verification is required.
 - **A fresh check before high-value actions** (a passkey where in force, else a code), valid 10 minutes; changes to
-  accounts, roles, sign-up links, connectors, passkeys, the sign-in check and updating ask every time. Checked on the
+  accounts, roles, sign-up links, connectors, passkeys, the sign-in check, updating and accepting an expired mail certificate ask every time. Checked on the
   server before every request (`stepup.py`), audited; wrong codes count towards the lock. A locked
   address stops it too, except for a signed-in administrator lifting a sign-in lock: that one request only, the
   account's own locks still count, audited, and the administrators' bell rings.
@@ -227,11 +227,14 @@ sign-in lock: for administrators only (password and code), only while the servic
 
 ### Pipeline settings from the web app (Settings → Workers)
 The web app never writes the pipeline's files: a change is a request in `data/pipeline_requests/`, re-checked by the
-pipeline at its next run. Only **stricter** changes apply on their own. A weakening one (sender check lowered or its signer changed, mail
-certificate check off, API given up for the mailbox, an unzip limit loosened, a shorter quarantine, a new API key, a
+pipeline at its next run. Only **stricter** changes apply on their own. A weakening one (sender check lowered or its signer changed,
+API given up for the mailbox, an unzip limit loosened, a shorter quarantine, a new API key, a
 held-back report released) waits for `./confirm_request.sh <id>` on the pipeline's account, in a folder the web service cannot write, bound to
-the request's SHA-256, and is refused after 7 days. The request folder is untrusted: plain files, no symlinks, one-line values, control
-characters removed; a malformed request cannot be confirmed, and what is shown is exactly what is hashed.
+the request's SHA-256, and is refused after 7 days. One exception: accepting the mail server's expired certificate for now
+asks for a fresh sign-in check, not for the server: only the certificate the request names, when the mail server itself
+shows it, at most 90 days past its date; void after 6 hours ([MAIL_SETUP.md](MAIL_SETUP.md), D). The request folder is untrusted:
+plain files, no symlinks, one-line values, control characters removed; a malformed request cannot be confirmed, and what is
+shown is exactly what is hashed.
 
 ### Connectors (Settings → Connectors)
 Outbound only, to your own OpenCTI or MISP: administrators only, a fresh check for every change, HTTPS with the
@@ -259,16 +262,17 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
   login page and Settings.
 
 ### Service hardening
-- **systemd sandbox:** `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, writable only `data/`,
-  `PrivateTmp`, `UMask=0077` (check: `systemd-analyze security looking-glass`). At every start the services check that
-  the sandbox refuses `~/.ssh`, a home file, the pipeline's `.env`, `env_backups/` and `secrets/`, and writing the code
-  folder (The sandbox self-check, `data/sandbox_selfcheck.json`); a failure shows in the bell.
+- **systemd sandbox, web service:** `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` (in the home folders
+  only its folder, the pipeline's `shared/` and files named in the unit, read-only), writable only `data/`, `PrivateTmp`,
+  `UMask=0077` (check: `systemd-analyze security looking-glass`). At every start it checks that the sandbox refuses
+  `~/.ssh`, a home file, the pipeline's `.env`, `env_backups/` and `secrets/`, and writing the code folder
+  (The sandbox self-check, `data/sandbox_selfcheck.json`); a failure shows in the bell.
 - **Limits:** request line, headers (gunicorn), 64 KB body. Caddy in front on `private` and `public` (headers within 10
   seconds, 100 connections per address); Looking Glass listens on `127.0.0.1` only. Error answers show only words written for the reader.
 - **Database accounts:** the platform's is read-only. The pipeline's role (`lookingglass_pipeline_on_<database>`) can
-  read, add, change and delete rows and create collections and indexes, never drop or rename them (older installations, in the database
-  folder: `sudo cat /etc/looking-glass/mongo-admin.env | ./create_pipeline_db_user.py --update-rights`). The
-  administrator account is root-only in `/etc/looking-glass/` (`store_mongo_admin.sh --check`).
+  read, add, change and delete rows and create collections and indexes, never drop or rename them
+  ([older installations](INSTALLATION.md#the-pipelines-own-database-account)). The administrator account is root-only in
+  `/etc/looking-glass/` (`store_mongo_admin.sh --check`).
 - **Report intake:** unzip limits (a password-protected zip is quarantined); report names checked; one run at a time.
   With the DKIM check (`MAIL_AUTH`) on, mail neither validly signed by the expected signer nor From its domain (or a subdomain)
   is quarantined: nothing loaded, links never fetched, attachments recorded by name, size and SHA-256, weak algorithms or
@@ -294,8 +298,8 @@ Details: [INSTALLATION.md](INSTALLATION.md).
 - [ ] Use the read-only MongoDB account for the platform and the pipeline's own account (the installer does both;
       `deploy/create_readonly_db_user.py` and `database/create_pipeline_db_user.py` by hand).
 - [ ] Keep MongoDB internal: on 127.0.0.1, or on your own network over TLS (`MONGO_TLS=1`); never a public address.
-- [ ] Check the mail server's certificate (`IMAP_VERIFY_TLS=true`, the default) and, once genuine Shadowserver mail
-      passes the sender check, block what fails it (`MAIL_AUTH=enforce`), or use Shadowserver's API.
+- [ ] Once genuine Shadowserver mail passes the sender check, block what fails it (`MAIL_AUTH=enforce`), or use
+      Shadowserver's API.
 - [ ] Harden the server's SSH access: [SSH hardening guide](https://github.com/anonghosty/ssh-hardening-guide).
 - [ ] Other screens: choose `ACCESS_MODE` (`private` with `VIEWER_NETWORKS`, or `public`), switch on HTTPS, open the
       firewall to match (WSL: remove Windows firewall rules no screen needs).

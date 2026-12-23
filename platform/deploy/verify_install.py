@@ -225,6 +225,12 @@ def git(args, cwd=None, timeout=180):
     return subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
 
 
+def no_answer(e):
+    """The line for a git call that ran into its time limit: nothing is said about the files."""
+    return (f"  Not checked: git did not answer within {round(e.timeout)} seconds. Try again when the server and its "
+            "connection are less busy.")
+
+
 def tag_object_name(repo, tag):
     """The name written inside the tag object refs/tags/<tag> points at (its own "tag <name>" header line, which the
     signature covers), or '' when it has none. A signed tag is only taken for the name it was signed under."""
@@ -363,6 +369,14 @@ def quarantine_entry(folder, part, rel, src, out=print, now=None):
     return OK
 
 
+def as_shipped(folder, rel, sha):
+    """True when sha is what the release ships for this file (.release_fingerprints); False without a list to trust."""
+    try:
+        return (SF.read_fingerprints(folder) or {}).get(rel) == sha
+    except (SF.ListRefused, OSError):
+        return False
+
+
 def quarantine(folder, part, rel, out=print, now=None):
     """Move one code file out of the code folders, never deleting it: <folder>/backups/quarantine-<time>/<rel>, with
     moved.log there (the file's SHA-256, when). Run by an administrator, as themselves (Security → Code check gives the
@@ -403,6 +417,10 @@ def quarantine(folder, part, rel, out=print, now=None):
             return NOT_CHECKED
         out(f"Moved to quarantine: {part}/{rel} ({found[rel]['special']}) is now {dst}. Start Looking Glass again.")
         return OK
+    if not (why or link or named_twice) and os.path.isfile(src) and not os.path.islink(src) \
+            and as_shipped(folder, rel, SF.sha256_of(src)):
+        out(f"Not moved: {part}/{rel} is exactly the file the release ships. Nothing was changed.")
+        return NOT_CHECKED
     # an entry the release does not ship at the top of the folder (a whole folder: json/, evilpkg/, .hidden/; a file:
     # x.so, x.pth) or one SF.unlisted_entries reports (static/x.html, docs/x.py): moved as it is, folders whole
     if not why and not (link or named_twice) and not os.path.islink(src) and movable_unlisted(folder, part, rel):
@@ -572,7 +590,11 @@ def run(folder, part, fetch=False, tag="", repo=REPO, signers=None, want_fp=KEY_
     else:
         local_err = ""
     if fetch:
-        tag = tag or installed_tag(folder)
+        try:
+            tag = tag or installed_tag(folder)
+        except subprocess.TimeoutExpired as e:
+            out(no_answer(e))
+            return NOT_CHECKED
         if not tag:
             out("  Not checked: which release is installed could not be told (no release tag on the installed commit). "
                 "Give it with --tag, for example --tag v2026.11.21 (the tags are listed on GitHub).")
@@ -593,6 +615,9 @@ def run(folder, part, fetch=False, tag="", repo=REPO, signers=None, want_fp=KEY_
             return BAD_SIGNATURE
         except NotChecked as e:
             out(f"  Not checked: {e}.")
+            return NOT_CHECKED
+        except subprocess.TimeoutExpired as e:
+            out(no_answer(e))
             return NOT_CHECKED
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             out(f"  Not checked: the signing keys or the release could not be read ({type(e).__name__}: {str(e)[:200]}).")

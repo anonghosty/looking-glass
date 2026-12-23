@@ -44,6 +44,7 @@ import reqjson
 import tlp
 from organisation import BRANDS, LOOKS      # the advisory PDF's looks and page names (the advisor chooses per advisory)
 import filesig  # noqa: E402
+import sources  # noqa: E402  (a report's label, as the searches name it)
 import reference_data  # noqa: E402  (the shipped reference files: platform/reference/)
 
 SCHEMA, VERSION = "looking-glass/advisory", 2
@@ -52,6 +53,7 @@ MAX_DEVICES_SHOWN = 500
 CVE_RX = re.compile(r"CVE-\d{4}-\d{4,7}", re.I)
 SINK = "Botnet sinkholes"                 # services_intel.SINK: the part of a code where the host calls a sinkhole
 ISSUE = "Issues found"                    # services_intel.ISSUE: the part where the host carries a CVE / issue
+MARK, ORGS = "In exactly these reports", "Only in these organisations"      # services_intel's: whose exact set of reports a code is
 LEVELS = ["critical", "high", "medium", "low"]
 ALL = ""                                  # the network of an advisory on a finding without a kept search: everything
 # a pattern advisory (patterns_spec.md :24-32, QUESTIONS.md 11, taken): hostpat_more.install sets
@@ -127,6 +129,29 @@ def sent_day(adv):
 def slug(text, n=60):
     """A file-name part: words joined by hyphens, letters and digits only."""
     return re.sub(r"[^A-Za-z0-9]+", "-", str(text or "")).strip("-")[:n].strip("-") or "x"
+
+
+def tick_of(name):
+    """(kind, name) of a ticked CVE or issue."""
+    m = CVE_RX.fullmatch(str(name))
+    return ("cves", m.group(0).upper()) if m else ("issues", str(name))
+
+
+def carried(pattern):
+    """[(kind, name)]: what the parts of a ticked across-report pattern say of each of its devices."""
+    out = []
+    for it in (str(i) for q in pattern.get("parts") or [] for i in q.get("items") or []):
+        m = CVE_RX.search(it)
+        if m:
+            out.append(("cves", m.group(0).upper()))
+        elif it.startswith("Infection:"):
+            out.append(("infections", it.split(":", 1)[1].strip()))
+        elif it.startswith("Issue:"):           # an issue code's part (a CVE is matched above)
+            out.append(("issues", it.split(":", 1)[1].strip()))
+        elif it.lower().startswith("tag:"):
+            issue = issue_tags.issue_of(it)
+            out.append(("issues", issue) if issue else ("labels", it.split(":", 1)[1].strip().lower()))
+    return out
 
 
 def _list(v):
@@ -457,7 +482,7 @@ def install(app, ctx):
                 continue
             h = k["host"](e)
             d = devs.setdefault(h, {"ip": h, "network": network or k["net"](e), "asn": str(k["asn"](e) or ""), "ports": set(), "reports": set(),
-                                    "cves": set(), "issues": set(), "labels": set(), "categories": set(), "hostname": "", "records": 0, "last": "",
+                                    "cves": set(), "issues": set(), "labels": set(), "categories": set(), "infections": set(), "hostname": "", "records": 0, "last": "",
                                     "days": set()})
             d["records"] += 1
             d["days"].add(str(e.get("extracted_date") or "")[:10])
@@ -488,13 +513,18 @@ def install(app, ctx):
             if "End of life" in iss and any(i.startswith("End of life (") for i in iss):
                 iss.remove("End of life")
             return iss
-        # the infections each device calls botnet sinkholes as (2026-11-14: a column of their own): from its own sinkhole
-        # records, and the infections the analyst ticked for it (services findings carry them only there); both kept
-        # with the finding, so the advisory does not change from one day to the next
-        ticked = {}
-        for inf in ((x.get("review") or {}).get("sent_infections") or []):
-            for dv in inf.get("devices") or []:
-                ticked.setdefault(dv.get("ip"), set()).add(str(inf.get("name") or ""))
+        # what the analyst ticked and management approved, on this organisation's devices it was ticked for: the ticks are
+        # of every searched day, a device's other names below of its last one. Kept with the finding, so the advisory does
+        # not change from one day to the next
+        rv = x.get("review") or {}
+        if rv.get("decision") in ("both", "analyst"):
+            for item, names in [*((p, carried(p)) for p in rv.get("sent") or []),
+                                *((i, [("infections", str(i.get("name") or ""))]) for i in rv.get("sent_infections") or []),
+                                *((i, [tick_of(i.get("name") or "")]) for i in rv.get("sent_issues") or [])]:
+                for d in (devs[dv["ip"]] for dv in item.get("devices") or [] if dv.get("ip") in devs):
+                    for kind, name in names:
+                        if name and kind != "labels":          # what a device is stays its own records'
+                            d[kind].add(name)
         # what the search said about each device on its report day (kept with the review, combos.py): its infections,
         # issues and CVEs that day, and whether it carried the same combination on the other days, or changed
         # The same lookup as the devices table (combos.device_flags), so Affected names everything the table names
@@ -506,14 +536,27 @@ def install(app, ctx):
             f_ = flags.get(h) or {}
             d["cves"].update(str(c).upper() for c in f_.get("cves") or [])
             d["issues"].update(str(i) for i in f_.get("issues") or [] if not CVE_RX.search(str(i)))
-            ticked.setdefault(h, set()).update(str(n) for n in f_.get("infections") or [])
+            d["infections"].update(str(n) for n in f_.get("infections") or [])
         report_day = k.get("report_day") or ""
         return sorted(({**{kk: v for kk, v in d.items() if kk != "days"}, "ports": sorted(d["ports"], key=lambda p: (len(p), p)), "reports": sorted(d["reports"]), "cves": sorted(d["cves"]),
                         "issues": clean(d), "labels": sorted(d["labels"]), "categories": sorted(d["categories"]),
-                        "infections": sorted((d["categories"] | ticked.get(d["ip"], set())) - {""}),
+                        "infections": sorted((d["categories"] | d["infections"]) - {""}),
                         "last": d["last"][:16].replace("T", " "), "report_day": report_day,
                         "earlier": [str(n.get("text") or "") for n in earlier.get(d["ip"]) or []]} for d in devs.values()),
                       key=lambda d: (-d["records"], d["ip"]))
+
+    def naming(name, devices, k):
+        """[(report key, entry)]: the network communications reports that named this infection on these devices, as the search
+        kept them (named_in) or as its kept records say; every sinkhole report for a finding that kept neither (sent before)."""
+        hs = {d.get("ip") for d in devices}
+        got = {r for d in devices for r in d.get("named_in") or ()}
+        for e in [*k["found"], *k["around"]] if k else ():
+            if k["host"](e) in hs and name in (e.get("_calls") or [e.get("infection")]):
+                got.add(e["report"] if "_calls" in e else str(e.get("_report_key") or e.get("source") or ""))
+        if not got:
+            return imp.sinkhole_reports()
+        key_of = {sources.label_for(r): r for r in imp.reports()}
+        return [(rk, re_) for rk, re_ in (imp.entry(key_of.get(r.removesuffix(" (legacy)"), r)) for r in sorted(got)) if re_]
 
     # ---------------- what fills in on its own, for one organisation
     def auto_of(x, network):
@@ -560,26 +603,20 @@ def install(app, ctx):
                     elif str(it).lower().startswith("tag:"):
                         add(issues, issue_tags.issue_of(it)) if issue_tags.issue_of(it) else add(labels, str(it).split(":", 1)[1].strip().lower())
         if rv.get("decision") in ("both", "analyst"):   # the analyst's views management added (or chose alone): this organisation's devices in them
+            lists = {"cves": cves, "issues": issues, "infections": cats, "labels": labels}
             for p in rv.get("sent") or []:
                 if network != ALL and not any(dv.get("ip") in ips for dv in p.get("devices") or []):
                     continue
+                for kind, name in carried(p):
+                    add(lists[kind], name)
                 for q in p.get("parts") or []:
-                    for it in q.get("items") or []:
-                        it = str(it)
-                        m = CVE_RX.search(it)
-                        if m:
-                            add(cves, m.group(0).upper())
-                        elif it.startswith("Infection:"):
-                            add(cats, it.split(":", 1)[1].strip())
-                        elif it.startswith("Issue:"):           # an issue code's part (a CVE is matched above)
-                            add(issues, it.split(":", 1)[1].strip())
-                        elif it.lower().startswith("tag:"):
-                            add(issues, issue_tags.issue_of(it)) if issue_tags.issue_of(it) else add(labels, it.split(":", 1)[1].strip().lower())
                     if q.get("report") == SINK:
-                        for sk, se in imp.sinkhole_reports():
-                            reps.setdefault(sk, (se, "the devices were seen calling a sinkhole in one of these reports"))
+                        on = [dv for dv in p.get("devices") or [] if network == ALL or dv.get("ip") in ips]
+                        named = [str(it).split(":", 1)[1].strip() for it in q.get("items") or [] if str(it).startswith("Infection:")]
+                        for sk, se in [r for n in named for r in naming(n, on, k)]:
+                            reps.setdefault(sk, (se, "the devices were seen in the network communications reports"))
                         continue
-                    if q.get("report") == ISSUE:               # not a report: the issue code's other part names the report
+                    if q.get("report") in (ISSUE, MARK, ORGS):      # not a report: the code's other parts name the reports
                         continue
                     rk, re_ = imp.entry(q.get("report") or q.get("title"))
                     if re_:
@@ -592,11 +629,11 @@ def install(app, ctx):
                 return across_tally.part(items, ips if k else {dv.get("ip") for i in items or [] for dv in i.get("devices") or []})
             for i in mine(rv.get("sent_infections")):
                 add(cats, i["name"])
-                for sk, se in imp.sinkhole_reports():
-                    reps.setdefault(sk, (se, "the devices were seen calling a sinkhole in one of these reports"))
+                for sk, se in naming(i["name"], i.get("devices") or [], k):
+                    reps.setdefault(sk, (se, "the devices were seen in the network communications reports"))
             for i in mine(rv.get("sent_issues")):
-                m = CVE_RX.fullmatch(str(i["name"]))
-                add(cves, m.group(0).upper()) if m else add(issues, i["name"])
+                kind, name = tick_of(i["name"])
+                add(lists[kind], name)
                 for r in i.get("reports") or []:
                     rk, re_ = imp.entry(r.get("report") or r.get("title"))
                     if re_:
@@ -609,7 +646,8 @@ def install(app, ctx):
         line = ("See Technical Details for the definitions of the highlighted "
                 + (kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]) + ".") if kinds else ""
         return {"cves": cves, "issues": issues, "categories": cats, "labels": labels, "reports": reports, "impact": impact, "kinds_line": line,
-                "devices": devs, "entry_name": entry.get("name") or "", "across": rv.get("decision") in ("both", "analyst") or entry.get("kind") == "x"}
+                "devices": devs, "entry_name": entry.get("name") or "", "across": rv.get("decision") in ("both", "analyst") or entry.get("kind") == "x",
+                "days_line": (k or {}).get("days_line") or ""}      # of which days its table is, for a search of several
 
     def org():
         return ctx["org"].get()["name"] or "Looking Glass"
@@ -732,7 +770,7 @@ def install(app, ctx):
                            for h in adv.get("history") or []]}
         out["attack"] = attack_of(adv, auto)
         if with_devices:
-            out["devices"] = auto["devices"][:MAX_DEVICES_SHOWN]
+            out["devices"], out["days_line"] = auto["devices"][:MAX_DEVICES_SHOWN], auto["days_line"]
         return out
 
     def attack_of(adv, auto):
@@ -752,7 +790,7 @@ def install(app, ctx):
                 "brand": {"looking-glass": "Looking Glass", "organisation": v["organisation"], "none": ""}[v["brand"]],
                 "network": v["network"], "date": v["updated"], "status_label": v["status_label"], "by": v["organisation"],    # signed by the CSIRT
                 "finding": v["finding"], "cves": v["affected"]["cves"], "issues": v["affected"]["issues"],
-                "categories": v["affected"]["categories"], "labels": v["affected"]["labels"], "devices": auto["devices"], "reports": v["reports"], "impact": v["impact"],
+                "categories": v["affected"]["categories"], "labels": v["affected"]["labels"], "devices": auto["devices"], "days_line": auto["days_line"], "reports": v["reports"], "impact": v["impact"],
                 "kinds_line": v["kinds_line"], "description": v["description"], "actions": v["recommended_actions"],
                 "recipients": v["recipients"], "has_report": has_report, "insights": v["insights"],
                 "attack": advisory_attack.for_recipients(v.get("attack")),     # only reviewed mappings go to recipients
@@ -781,7 +819,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return "Refused (the request did not come from this page)."
         if not ctx["fresh"]():
-            return "Sign in again to make changes (your session is older than 12 hours)."
+            return ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")
         return ""
 
     def closed_by_advisories(x):
@@ -792,7 +830,7 @@ def install(app, ctx):
             if h.get("status") != "closed":
                 break
             run = h
-        return bool(run) and run.get("kind") == "advisory_sent"
+        return run is not None and run.get("kind") == "advisory_sent"
 
     def open_finding(fid, write=False, resend=False):
         """(finding, None) when this advisor may write its advisories; else (None, (response, status)). write: the

@@ -10,6 +10,7 @@ made-up names), no database:
 1b. Add insights: the advisory alone, or with the analysis pages;
 2. the pipeline's confirmation command has a Copy button that records the copy (Settings → Workers);
 3. the advisory PDF's look (designed or plain white) and the name at the top of its pages (Settings → Organisation).
+Reading the PDFs' own text needs pypdfium2: without it the run says so and exits 77 (a failure with LG_SUITE=all).
 Usage: tests/check_advisory_options.py"""
 import os
 import sys
@@ -39,11 +40,13 @@ def pdf_text(data):
     return "\n".join(pdf[i].get_textpage().get_text_range() for i in range(len(pdf)))
 
 
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 if test_tools.find_pypdfium2() is None:   # the PDF text parts need pypdfium2: the maintainer's (a failure in LG_SUITE=all)
     if os.environ.get("LG_SUITE") == "all":
         ok("pypdfium2 is there to read the PDFs' own text", False)
     else:
-        print("  (its PDF-text part needs pypdfium2: a maintainer's check, run by LG_SUITE=all; not part of an installation's checks)")
+        NOT_HERE.append("the References page and the name at the top, read in the PDFs' own text (needs pypdfium2: "
+                        "a maintainer's part, run by LG_SUITE=all)")
 print("1. References: every report the advisory names")
 import advisory_pdf as APDF  # noqa: E402
 MT = "https://www.shadowserver.org/what-we-do/network-reporting/accessible-mikrotik-report/"
@@ -224,4 +227,7 @@ lines = AM.attack_lines({"version": "18.1", "techniques": [dict(techs[0], certai
 ok("the plain-text lines (Technical Details, CSV) list a technique once", lines and lines[0].count("T1190") == 1, str(lines))
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

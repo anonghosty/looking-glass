@@ -34,16 +34,35 @@ bad = [v for v in SPELLINGS if WS.eff_auth(v) != mail_auth.mode({} if v is None 
 ok("MAIL_AUTH: eff_auth agrees with mail_auth.mode", not bad, str(bad))
 MBOX = {"IMAP_SERVER": "mail.example.org", "IMAP_USER": "u", "IMAP_PASSWORD": "made-up"}
 SPELLINGS += ["true   # only for a lab", "false   # only for a lab", "enforce   # after a week", "log   # for a week"]
-bad = [v for v in SPELLINGS if WS.eff_tls(v) != mail_sources.ImapSource(dict(MBOX, **({} if v is None else {"IMAP_VERIFY_TLS": v}))).verify]
-ok("IMAP_VERIFY_TLS: eff_tls agrees with mail_sources (unset means on)", not bad, str(bad))
-ok("…only false, 0, no or off switches the check off; a comment behind the value, a typo or nothing never does",
-   [v for v in SPELLINGS if not WS.eff_tls(v)] == ["off", "0", "false", "no", "0"], [v for v in SPELLINGS if not WS.eff_tls(v)])
+
+
+def refused(v):
+    try:
+        mail_sources.ImapSource(dict(MBOX, **({} if v is None else {"IMAP_VERIFY_TLS": v})))
+    except mail_sources.MailSourceError:
+        return True
+    return False
+
+
+ok("IMAP_VERIFY_TLS: only false, 0, no or off refuses the mailbox; a comment behind the value, a typo or nothing never does",
+   [v for v in SPELLINGS if refused(v)] == ["off", "0", "false", "no", "0"], [v for v in SPELLINGS if refused(v)])
 ok("MAIL_AUTH: a value that is none of its words counts as enforce, never as a weaker mode",
    all(WS.eff_auth(v) == "enforce" for v in ("enforce   # after a week", "off   # for a week", "maybe", "true"))
    and WS.eff_auth(None) == WS.eff_auth("") == WS.eff_auth(" LOG ") == "log")
 ok("…log with a comment behind it stays log", WS.eff_auth("log   # for a week") == WS.eff_auth("Log # x") == "log")
 bad = [v for v in SPELLINGS if WS.eff_source(v) != report_api.source({} if v is None else {"REPORT_SOURCE": v})]
 ok("REPORT_SOURCE: eff_source agrees with report_api.source", not bad, str(bad))
+# fails on the code before 2026-12-22: ImapSource raised ValueError for these, and the rule was not there
+bad = [(k, v) for k, attr in (("IMAP_FETCH_BATCH", "batch"), ("MAIL_TIMEOUT", "timeout")) for v in ("7 # one week", "0", "-3", "x", "", None)
+       if getattr(mail_sources.ImapSource(dict(MBOX, **({} if v is None else {k: v}))), attr) != int(WS.SPEC[k][4])]
+ok("IMAP_FETCH_BATCH, MAIL_TIMEOUT: a value that is no number above 0 counts as the default Settings shows", not bad, str(bad))
+ok("…a number is taken as written, also one Settings would not offer", WS.number("EMAIL_DAYS", " 90 ") == (90, True)
+   and WS.number("MONGO_CACHE_GB", "0.25") == (0.25, True) and WS.number("WORKERS", "0") == (0, True))
+ok("…nan, inf and 0 are no size", all(WS.number("MONGO_CACHE_GB", v) == (1.5, False) for v in ("nan", "inf", "0", "4# GB", "# GB")))
+ok("…MONGO_CACHE_GB with a comment behind it is the size mongod.conf gets from the same line", WS.number("MONGO_CACHE_GB", "4 # GB") == (4, True)
+   and WS.number_problems({"MONGO_CACHE_GB": "4 # GB"}) == [])
+ok("…the two of IMAP are not named for another kind of mailbox, nor is one not set",
+   WS.number_problems({"MAIL_PROVIDER": "gmail_api", "MAIL_TIMEOUT": "x", "IMAP_FETCH_BATCH": "x", "EMAIL_DAYS": ""}) == [])
 lim_attr = {"ZIP_MAX_UNPACKED_MB": ("max_unpacked", zip_limits.MB), "ZIP_MAX_RATIO": ("max_ratio", 1),
             "ZIP_MAX_FILES": ("max_files", 1), "ZIP_KEEP_FREE_MB": ("keep_free", zip_limits.MB)}
 for name, (attr, unit) in lim_attr.items():
@@ -208,5 +227,169 @@ with tempfile.TemporaryDirectory(prefix="lg-test-4242-ws-write-") as t3:
     ok("write_env: the new .env is flushed and synced to disk (not empty) before it replaces the old one",
        "fsync" in kinds and "replace" in kinds and kinds.index("fsync") < kinds.index("replace")
        and calls[kinds.index("fsync")][1] > 0 and "MAIL_AUTH=enforce" in env3.read_text(), str(calls))
+print("The mail server's expired certificate accepted for now: a request, forged or not, is checked by the pipeline (2026-12-23)")
+import datetime as dt, re, types  # noqa: E401,E402
+FP, FP2, SER = "ab12" * 16, "cd34" * 16, "0a1b2c3d4e"
+ok("a serial number in three spellings is one", {WS.cert_serial(x) for x in ("0a1b2c3d4e", "0A:1B:2C:3D:4E", " 0a 1B 2c 3D 4e ")} == {SER})
+ok("…none given is \"\", and what is not hexadecimal is no serial number", WS.cert_serial("") == WS.cert_serial(None) == ""
+   and WS.cert_serial("12xy") is None and WS.cert_serial("a" * 65) is None)
+SHAPES = [{}, {"on": "yes"}, {"on": 1}, {"on": True}, {"on": True, "sha256": FP.upper()}, {"on": True, "sha256": FP[:8]}, {"on": True, "sha256": [FP]},
+          {"on": True, "sha256": FP, "serial": "not hex"}, {"on": True, "sha256": FP, "server": "mail.example.org"}]
+bad = [x for x in SHAPES if not WS.problems(dict(x, kind="mailcert"), {})]
+ok("a request that is not of its form is refused (the fingerprint whole, no other field)", not bad, str(bad))
+ok("…one that is needs nobody on the server", not WS.problems({"kind": "mailcert", "on": True, "sha256": FP, "serial": SER}, {})
+   and WS.weakens({"kind": "mailcert", "on": True, "sha256": FP}, {}) == [])
+said = json.dumps(WS.public({"kind": "mailcert", "on": True, "sha256": FP, "serial": SER}))
+ok("what is shown or kept of it: eight letters of the fingerprint, never the serial number", FP[:8] in said and FP[:9] not in said and SER not in said, said)
+
+
+class Mail(types.ModuleType):
+    """A stand-in for mail_sources: answers `word`, and says what it was asked. (its own checks: test_mail_sources.py)"""
+    def __init__(self):
+        super().__init__("mail_sources")
+        self.word, self.note, self.asked, self.off, self.last, self.can_write = "on", "not compared", [], 0, [], True
+
+    def arm_certificate(self, env, sha256, serial=""):
+        self.asked.append((sha256, serial))
+        if self.word == "breaks":
+            raise OSError("mail.example.org did not answer")
+        return self.word, self.note if self.word == "on" else ""
+
+    def disarm_certificate(self, env):
+        self.off += 1
+        return self.can_write
+
+    def note_request(self, word, at):
+        self.last.append((word, at))
+        return True
+
+    @staticmethod
+    def accepts_expired(env):
+        return (env.get("IMAP_ACCEPT_EXPIRED_CERT") or "").strip().lower() in ("yes", "true", "on", "1"), True
+
+
+class Said(logging.Handler):
+    lines = []
+
+    def emit(self, rec):
+        self.lines.append(rec.getMessage())
+
+
+said_log = logging.getLogger("lg-test-4242-cert")
+said_log.addHandler(Said())
+said_log.setLevel(logging.INFO)
+said_log.propagate = False
+real_ms = sys.modules.get("mail_sources")
+kept_env = {k: os.environ.pop(k) for k in ("MAIL_PROVIDER", "REPORT_SOURCE") if k in os.environ}
+with tempfile.TemporaryDirectory(prefix="lg-test-4242-cert-") as t4:
+    base4, pd4 = pathlib.Path(t4) / "pipe", pathlib.Path(t4) / "data"
+    base4.mkdir()
+    env4, rd4 = base4 / ".env", pd4 / "pipeline_requests"
+    rd4.mkdir(parents=True)
+
+    def forge(ago=0, tail="0123456789ab", **more):
+        """A request file written without the web app's route, `ago` seconds old by its number."""
+        made = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=ago)
+        rid = f"{made:%Y%m%dT%H%M%SZ}-{tail}"
+        (rd4 / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": "mailcert", "by": "someone", "at": "", "on": True, "sha256": FP, **more}))
+        return rid
+
+    def run(word="on", settings="MAIL_PROVIDER=imap\n", keep=False, **more):
+        """(the stand-in, {id: result}) after a run; done/ and what waits are emptied first unless keep."""
+        ms4 = sys.modules["mail_sources"] = Mail()
+        ms4.word = word
+        for k, v in more.items():
+            setattr(ms4, k, v)
+        env4.write_text(settings)
+        if not keep:
+            shutil.rmtree(rd4 / "done", ignore_errors=True)
+        WS.apply_requests(pd4, env4, base4, said_log)
+        return ms4, {p.stem: json.loads(p.read_text()) for p in (rd4 / "done").glob("*.json")}
+
+    def left():
+        return sorted(p.stem for p in rd4.glob("*.json"))
+
+    try:
+        r = forge(serial="0A:1B:2C:3D:4E")
+        m, res = run(note="serial number confirmed")
+        ok("the pipeline itself is asked, with the whole fingerprint and the serial number as hex", m.asked == [(FP, SER)], str(m.asked))
+        ok("…accepted: applied, said with eight letters and what the serial number showed, the request deleted",
+           res.get(r, {}).get("status") == "applied" and FP[:8] in str(res[r]["changed"]) and "serial number confirmed" in str(res[r]["changed"])
+           and not left(), str(res))
+        ok("…and noted for the page, with the time", len(m.last) == 1 and m.last[0][0] == "on" and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", m.last[0][1]), str(m.last))
+        r = forge()
+        m, res = run()
+        ok("no serial number: \"confirmed by nobody outside\"", m.asked == [(FP, "")] and "confirmed by nobody outside" in str(res.get(r, {}).get("changed")), str(res))
+        r = forge()
+        m, res = run(note="known while good")
+        ok("…known while it was good: said so, never \"nobody outside\"", "serial number not compared; Looking Glass knows this certificate" in str(res.get(r, {}).get("changed"))
+           and "nobody outside" not in str(res), str(res))
+        wrong = []
+        for word in ("good", "changed", "serial", "old", "other", "record", "own_file", "unsaved"):
+            r = forge(serial=SER)
+            m, res = run(word)
+            if res.get(r, {}).get("status") != "refused" or res[r]["reason"] != WS.CERT_REFUSED[word] or left() or [x[0] for x in m.last] != [word]:
+                wrong.append((word, res.get(r), left(), m.last))
+        ok("a good certificate, another one, beyond 90 days, a wrong serial number...: refused with the reason, noted, the request deleted", not wrong, str(wrong)[:400])
+        r = forge()
+        m, res = run("breaks")
+        ok("a check that breaks off: refused and deleted, without the mail server's name", res.get(r, {}).get("status") == "refused"
+           and "example.org" not in json.dumps(res) + "".join(Said.lines) and not left(), str(res))
+        r = forge(ago=3600)
+        m, res = run("away")
+        ok("the mail server cannot be reached: the request waits, nothing noted", left() == [r] and not res and not m.last, (left(), res))
+        (rd4 / f"{r}.json").unlink()
+        r = forge(ago=WS.MAIL_CERT_HOURS * 3600 + 60)
+        m, res = run("away")
+        ok("…until it is 6 hours old: refused and deleted, the mail server not asked", res.get(r, {}).get("status") == "refused" and "older than 6 hours" in res[r]["reason"]
+           and not m.asked and not left() and [x[0] for x in m.last] == ["stale"], (res, m.asked))
+        r = forge(ago=-7200)
+        m, res = run()
+        ok("a number of a time to come: refused, the mail server not asked", res.get(r, {}).get("status") == "refused" and not m.asked and not left(), str(res))
+        r = forge()
+        kept_file = (rd4 / f"{r}.json").read_text()
+        run()
+        (rd4 / f"{r}.json").write_text(kept_file)
+        m, res = run(keep=True)
+        again = [x for i, x in res.items() if i != r]
+        ok("the same request put back: refused as handled before, the mail server not asked, the first result as it was",
+           not m.asked and res.get(r, {}).get("status") == "applied" and len(again) == 1 and again[0]["status"] == "refused"
+           and "handled before" in again[0]["reason"] and not left(), str(res)[:400])
+        a, b = forge(ago=60), forge(ago=30, sha256=FP2)
+        m, res = run()
+        ok("two at once: the last one asked counts, the other is refused; both deleted", m.asked == [(FP2, "")] and res.get(b, {}).get("status") == "applied"
+           and res.get(a, {}).get("status") == "refused" and "newer request" in res[a]["reason"] and not left(), str(res)[:400])
+        a, b = forge(ago=60), forge(ago=30, on=False)
+        m, res = run()
+        ok("on, then off: off", not m.asked and m.off == 1 and res.get(b, {}).get("status") == "applied" and res.get(a, {}).get("status") == "refused", str(res)[:400])
+        for _ in range(5):                               # until the clock did not move on between the two
+            a, b = forge(ago=30, tail="ffffffffffff"), forge(ago=30, tail="000000000000", on=False)
+            m, res = run()
+            if a[:16] == b[:16]:
+                break
+        ok("…in one second: off too", a[:16] == b[:16] and not m.asked and m.off == 1, (a, b, m.asked, m.off))
+        run()
+        r = forge(ago=WS.MAIL_CERT_HOURS * 3600 * 9, on=False)
+        m, res = run(settings="# mine\nIMAP_ACCEPT_EXPIRED_CERT=yes\nIMAP_USER=x@example.org\n")
+        ok("off is never too old, and takes the yes in .env back", res.get(r, {}).get("status") == "applied" and m.off == 1
+           and "IMAP_ACCEPT_EXPIRED_CERT=no" in env4.read_text() and "IMAP_USER=x@example.org" in env4.read_text() and not left(), (res, env4.read_text()))
+        r = forge(on=False)
+        m, res = run(can_write=False)
+        ok("…when it could not be kept: refused, never said to be off", res.get(r, {}).get("status") == "refused" and [x[0] for x in m.last] == ["unsaved"], str(res))
+        wrong = []
+        for settings in ("MAIL_PROVIDER=gmail_api\n", "MAIL_PROVIDER=microsoft_graph\n", "REPORT_SOURCE=api\n"):
+            r = forge()
+            m, res = run(settings=settings)
+            if m.asked or res.get(r, {}).get("status") != "refused" or left():
+                wrong.append((settings, res))
+        ok("the reports do not come over IMAP: refused, nobody asked", not wrong, str(wrong)[:300])
+        forge(serial=SER)
+        m, res = run()
+        ok("no whole fingerprint and no serial number in a result or the run's log", not any(x in json.dumps(res) + "\n".join(Said.lines) for x in (FP, FP2, SER)))
+    finally:
+        sys.modules.pop("mail_sources", None)
+        if real_ms is not None:
+            sys.modules["mail_sources"] = real_ms
+        os.environ.update(kept_env)
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

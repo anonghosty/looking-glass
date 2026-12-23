@@ -17,8 +17,8 @@ report shows again, and closing a finding whose time to act has passed.
                 review, 2026-11-14.
 
 Everything heavy (loading past days from MongoDB) runs in one background worker, one finding at a time; the pages
-read what is ready and say "counting" until then. Nothing here is written but the finding's reported days and its
-closing.
+read what is ready and say "counting" until then, or that the latest day is not loaded yet. Nothing here is written but
+the finding's reported days and its closing.
 """
 import os
 import queue
@@ -29,9 +29,18 @@ from datetime import datetime, timedelta, timezone
 from flask import g, jsonify
 
 import across_tally
+import report_day
+from combos import asks_calls, calls_of_day
 
 SYSTEM_USER = "looking-glass"
 EXPIRED = "Time to act expired"
+
+
+class NotLoaded(Exception):
+    """The latest day cannot be compared yet. missing: whose records of it are not in memory; "": it is being counted again."""
+    def __init__(self, missing=""):
+        super().__init__(missing)
+        self.missing = missing
 
 
 def act_days():
@@ -72,7 +81,7 @@ def keep_result(cache, fid, value, cap=None):
 
 
 def install(app, ctx):
-    """ctx: findings (Findings), book (combination codes), acodes, labels(), svc_matcher(entry), comms_matcher(entry),
+    """ctx: findings (Findings), book (combination codes), acodes, labels(), svc_matcher(entry, day), comms_matcher(entry),
     stores {"comms","services"}, replay_now(), network(asn), has_perm(p), logger."""
     F, book, hp = ctx["findings"], ctx["book"], ctx["has_perm"]
     log = ctx.get("logger")
@@ -84,6 +93,13 @@ def install(app, ctx):
         """The latest report day: the day the platform replays, the same day latest_hosts() reads (sweep 2026-11-14: the
         newest day in memory could be a later, partly loaded one, so a finding of the replay day was "seen again")."""
         return ctx["stores"][platform].get(ctx["replay_now"]()).start.date().isoformat()
+
+    def own_part(x, k, evs, comms):
+        """One organisation's finding: (the records of its own devices, the days they were reported on, not the whole
+        search's). By AS number (combo_review.org_asns): a network renamed since is still found."""
+        asn, own = "src_asn" if comms else "asn", book.review_org_asns(x, k)
+        evs = [e for e in evs if str(e.get(asn) or "") in own]
+        return evs, sorted({across_tally.day_of(e) for e in evs} - {""})
 
     def subject(x):
         """(platform, hosts, reported days, how to match the latest day) of a finding, or None (a finding from a name)."""
@@ -98,11 +114,7 @@ def install(app, ctx):
             host = m.host if m is not None else ((lambda e: e.get("src_ip") or "") if comms else (lambda e: e.get("ip") or ""))
             evs = k["found"]
             if x.get("network"):                       # one organisation's sub-finding: its own devices only
-                asn = (lambda e: e.get("src_asn")) if comms else (lambda e: e.get("asn"))
-                own = book.review_org_asns(x, k)       # by AS number (combo_review.org_asns): a network renamed since is still found
-                evs = [e for e in evs if str(asn(e) or "") in own]
-                # …and the days they were reported on, not the whole search's
-                days = sorted({across_tally.day_of(e) for e in evs} - {""})
+                evs, days = own_part(x, k, evs, comms)
             else:
                 days = sorted(d for d, n in k["per_day"] if n)
             return {"platform": plat, "hosts": {host(e) for e in evs if host(e)}, "days": days, "entry": entry,
@@ -114,8 +126,11 @@ def install(app, ctx):
             evs = ctx["acodes"].records(entry)
             comms = entry["platform"] == "comms"
             host = (lambda e: e.get("src_ip") or "") if comms else (lambda e: e.get("ip") or "")
+            days = sorted(entry.get("days") or [entry["day"]])
+            if x.get("network"):                       # its kept search is gone: the code can be of the whole selection
+                evs, days = own_part(x, {"entry": {"section": "infections" if comms else "services"}, "found": evs}, evs, comms)
             return {"platform": entry["platform"], "hosts": {host(e) for e in evs if host(e)},
-                    "days": sorted(entry.get("days") or [entry["day"]]), "entry": entry,
+                    "days": days, "entry": entry,
                     "reports": {e.get("source") if comms else e.get("report") for e in evs}}
         return None
 
@@ -123,13 +138,22 @@ def install(app, ctx):
         """The hosts of the latest day that match what the finding is about."""
         st = ctx["stores"][s["platform"]]
         day = st.get(ctx["replay_now"]())
-        comms = s["platform"] == "comms"
+        comms, iso = s["platform"] == "comms", day.start.date().isoformat()
+        if day.start not in st.days:                       # an empty stand-in: the day could not be loaded
+            raise NotLoaded("network communications" if comms else "services reports")
         if s["entry"].get("kind") in ("r", "x"):
-            m = ctx["comms_matcher"](s["entry"]) if comms else ctx["svc_matcher"](s["entry"])
-            return {m.host(e) for e in m.match(day.events) if m.host(e)}, day.start.date().isoformat()
+            # the calls and the shared values of that day, never those of the other days in memory
+            m = ctx["comms_matcher"](s["entry"]) if comms else ctx["svc_matcher"](s["entry"], iso)
+            if getattr(m, "data", None):
+                _svc, _comms, key, _scope, slot = m.sv._slot(iso)
+                if slot["key"] != key or slot["data"] is not m.data:      # the earlier counts, answered while a changed day is counted again
+                    raise NotLoaded()
+                if asks_calls(s["entry"]) and not calls_of_day(m, iso):
+                    raise NotLoaded("network communications")
+            return {m.host(e) for e in m.match(day.events) if m.host(e)}, iso
         rep = (lambda e: e.get("source")) if comms else (lambda e: e.get("report"))
         host = (lambda e: e.get("src_ip") or "") if comms else (lambda e: e.get("ip") or "")
-        return {host(e) for e in day.events if rep(e) in s["reports"] and host(e)}, day.start.date().isoformat()
+        return {host(e) for e in day.events if rep(e) in s["reports"] and host(e)}, iso
 
     def compute(x):
         s = subject(x)
@@ -141,13 +165,20 @@ def install(app, ctx):
         if s["days"] and s["days"][-1] >= latest:
             out.update(again=None, again_ips=[])        # reported in the latest report itself: nothing to compare yet
             return out
-        now, latest = latest_hosts(s)
+        try:
+            now, latest = latest_hosts(s)
+        except NotLoaded as exc:
+            out.update(state="not_loaded" if exc.missing else "counting", missing=exc.missing)
+            return out
         again = sorted(s["hosts"] & now)
         out.update(latest=latest, again=len(again), again_ips=again)
         return out
 
     def key_of(x):
-        return (x["history"][-1]["at"], tuple(x.get("codes") or []), latest_iso_quick())
+        # version: the latest day's rows per report, so a report that comes in later is counted too
+        copies = [d for st in ctx["stores"].values() for d in report_day.select(list(st.days.values()), None, ctx["replay_now"])]
+        return (x["history"][-1]["at"], tuple(x.get("codes") or []), x.get("network") or "", latest_iso_quick(),
+                tuple((d.start, getattr(d, "version", "")) for d in copies))
 
     def latest_iso_quick():
         try:
@@ -155,22 +186,30 @@ def install(app, ctx):
         except ValueError:
             return ""
 
+    said = set()                                           # (whose records, day): said once in the service log
+
     def worker():
         while True:
             fid = work.get()
             try:
                 x = F.get(fid)
                 if x:
-                    res = compute(x)
-                    with lock:
-                        keep_result(cache, fid, {"key": key_of(x), "at": time.time(), "result": res})
+                    key, res = key_of(x), compute(x)       # the key first: a day that changes meanwhile is counted again
+                    waits = res["state"] == "not_loaded"
+                    if waits and log and (res["missing"], res["latest"]) not in said:
+                        said.add((res["missing"], res["latest"]))
+                        log.warning("Findings: the %s of %s are not loaded yet: not compared, tried again at each look", res["missing"], res["latest"])
+                    if res["state"] != "counting":         # else the earlier answer stays until the next look
+                        with lock:
+                            keep_result(cache, fid, {"key": None if waits else key, "at": time.time(), "result": res})
                     if res.get("reported_last"):
                         # last seen: the latest report while it still shows the devices, else the last reported day. A day
                         # already kept never goes back, so time to act never gets shorter: for one organisation it can be
                         # the whole search's last day (kept before 2026-12-21), and is then for act_until only, never shown
                         seen = res["latest"] if res.get("again") else res["reported_last"]
                         F.set_reported(fid, res["reported_first"], res["reported_last"],
-                                       max(seen, res["reported_last"], (x.get("reported") or {}).get("seen") or ""))
+                                       max(seen, res["reported_last"], (x.get("reported") or {}).get("seen") or ""),
+                                       own=bool(x.get("network")))      # as counted here: subject() narrowed the days to it
             except Exception:                              # noqa: BLE001  (one finding never stops the others)
                 if log:
                     log.exception("finding %s: reported days / repeats not worked out", fid)
@@ -295,6 +334,7 @@ def install(app, ctx):
         """For each finding this user sees: reported days, time to act, and how many devices are in the latest report
         again (counts only: no address)."""
         import finding_rules
+        from findings import reported_shown
         if not me()[0]:
             return jsonify(error="Sign in first."), 403
         if not finding_rules.is_team(hp):                  # findings are the team's only (r90)
@@ -302,12 +342,13 @@ def install(app, ctx):
         out = {}
         for x in F.visible(me()[0], hp("settings"), strict=False):
             fid = str(x["id"])
+            days = reported_shown(x)
             r = result(fid) if x["status"] in F.OPEN or (x.get("reported") or {}).get("last") else {"state": "none"}
             out[fid] = {k: v for k, v in (r or {}).items() if k != "again_ips"} | {
                 "act_days": act_days(),
                 "act_until": act_until(x) if x["status"] in EXPIRABLE and x.get("kind") != "case" and not waiting_advisory(x) else "",
-                "reported_first": (x.get("reported") or {}).get("first", "") or (r or {}).get("reported_first", ""),
-                "reported_last": (x.get("reported") or {}).get("last", "") or (r or {}).get("reported_last", "")}
+                "reported_first": days.get("first", "") or (r or {}).get("reported_first", ""),
+                "reported_last": days.get("last", "") or (r or {}).get("reported_last", "")}
         return jsonify(findings=out)
 
     @app.route("/api/findings/<fid>/again")

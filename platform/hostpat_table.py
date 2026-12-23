@@ -46,6 +46,7 @@ import re
 from flask import abort, g, jsonify, request
 
 import hostpat_detect as hp
+import shares
 
 CODE_RX = re.compile(r"^(?:LG-(?:O|XO)-[0-9A-F]{8}|LG-AB-[0-9A-F]{10})$")
 SECTION_RX = re.compile(r"^(?:all|across|across:[0-9a-f]{12}|org:\d{1,10}|item:(?:inf|rep|cve):[^\x00-\x1f]{1,200})$")
@@ -607,7 +608,7 @@ def install(app, ctx):
         spec = {"platform_label": "Organisational patterns", "csv_name": None if alone else f"{base}.csv", "title": title,
                 "selection": label, "day": sel["res"]["day"], "generated_by": (ctx.get("signed_by") or (lambda u: u))(me()),
                 "scope": (ctx.get("scope_text") or (lambda: ""))(), "demo": False,
-                "intro": f"{len(rows):,} hosts of {label} on {sel['res']['day']}.", "summary_points": [],
+                "intro": f"{shares.count(len(rows), 'host')} of {label} on {sel['res']['day']}.", "summary_points": [],
                 "kpis": [(f"{len(rows):,}", "hosts"), (f"{sum(r['events'] for r in rows):,}", "events"),
                          (f"{len({x for r in rows for x in r['reports']}):,}", "reports"),
                          (f"{len({r['asn'] for r in rows}):,}", "networks"), (f"{sum(1 for r in rows if len(r['reports']) > 1):,}", "hosts in several reports")],

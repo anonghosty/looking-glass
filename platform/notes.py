@@ -214,7 +214,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can add notes."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         section = _section(b.get("section"))
         name = str(b.get("name") or "").strip()[:120]
@@ -276,7 +276,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can remove notes."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         user, _, admin = me()
         hit, err = notes.delete(str(b.get("id") or ""), user, admin)

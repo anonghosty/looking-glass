@@ -153,7 +153,7 @@
       finally { addBtn.disabled = false; addIn.focus(); }
     }
     addBtn.addEventListener("click", addBlock);
-    addIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addBlock(); } });
+    addIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void addBlock(); } });
 
     // a network asked for the first time: the page's loading animation while its list comes (LGLoader.busy)
     const k = String(o.asn), L = window.LGLoader, slow = !done.has(k);

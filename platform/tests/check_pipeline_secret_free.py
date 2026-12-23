@@ -92,7 +92,8 @@ if not src_dir or not (src_dir / "web_settings.py").exists():
 tmp = Path(tempfile.mkdtemp(prefix="lg-secret-free-"))
 PIPE = tmp / "database"
 PIPE.mkdir()
-for f in ("mail_auth.py", "worker_settings.py", "web_settings.py"):
+os.chmod(PIPE, 0o755)                             # open whatever the umask, as with two accounts: the copy's mode follows its folder
+for f in ("mail_auth.py", "worker_settings.py", "web_settings.py", "shared_files.py"):
     shutil.copy(src_dir / f, PIPE / f)
 (PIPE / "shadowserver_pipeline.py").write_text("# stand-in\n")
 DATA = tmp / "pipeline-data"                      # DATA_DIR: only the copy says where it is
@@ -202,7 +203,7 @@ try:
     print("2. The pipeline's copy for the web app holds no secret")
     raw = (PIPE / "web_settings.json").read_text()
     ok("web_settings.json: none of the made-up secrets (names or values)", not any(s in raw for s in list(SECRETS) + SECRET_VALUES))
-    ok("…mode 644, so the web service reads it with .env out of its reach", oct(os.stat(PIPE / "web_settings.json").st_mode & 0o777) == "0o644")
+    ok("…mode 644 in an open folder, so the web service reads it with .env out of its reach", oct(os.stat(PIPE / "web_settings.json").st_mode & 0o777) == "0o644")
 
     print("3. Every value shown comes from the copy; the pipeline's .env is never opened")
     builtins.open, io.open, os.open = _open, _io_open, _os_open
@@ -215,8 +216,8 @@ try:
     r = dict(got)
     s = r["Settings → Workers"].json or {}
     vals = {f["key"]: f["value"] for f in s.get("fields", [])}
-    ok("Settings → Workers: the values of the copy (EMAIL_DAYS 5, MAIL_AUTH enforce, IMAP_VERIFY_TLS false, WORKERS 3), not .env's",
-       s.get("found") and vals.get("EMAIL_DAYS") == "5" and vals.get("MAIL_AUTH") == "enforce" and vals.get("IMAP_VERIFY_TLS") == "false"
+    ok("Settings → Workers: the values of the copy (EMAIL_DAYS 5, MAIL_AUTH enforce, WORKERS 3), not .env's",
+       s.get("found") and vals.get("EMAIL_DAYS") == "5" and vals.get("MAIL_AUTH") == "enforce"
        and vals.get("WORKERS") == "3" and vals.get("QUARANTINE_KEEP_DAYS") == "12", str(vals)[:200])
     ok("…the API key is known as set, from the copy's yes/no", (s.get("api") or {}).get("key_set") is True, str(s.get("api")))
     h = r["held-back reports"].json or {}

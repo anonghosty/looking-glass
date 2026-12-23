@@ -99,11 +99,11 @@
         <div class="mg-bars" id="chNets"></div>
       </article>
       <article class="mg-card" id="cExtra1">
-        <header><h2 id="tX1Title"></h2><p id="tX1"></p></header>
+        <header><h2 id="tX1Title">Devices in two reports</h2><p id="tX1"></p></header>
         <div class="mg-bars" id="chX1"></div>
       </article>
       <article class="mg-card" id="cExtra2">
-        <header><h2 id="tX2Title"></h2><p id="tX2"></p></header>
+        <header><h2 id="tX2Title">Where infected devices connect to</h2><p id="tX2"></p></header>
         <div class="mg-bars" id="chX2"></div>
       </article>
       {# every report of the selection, none left out (2026-11-13) #}
@@ -116,17 +116,17 @@
     <h2 class="mg-section">Deeper insight</h2>
     <section class="mg-grid mg-grid-insight">
       <article class="mg-card" id="cMulti">
-        <header><h2 id="tMultiTitle"></h2><p id="tMulti"></p></header>
+        <header><h2 id="tMultiTitle">Devices with several infections</h2><p id="tMulti"></p></header>
         <div class="mg-stat-hero" id="sMulti"></div>
         <div class="mg-steps" id="chMultiCount"></div>
-        <h3 class="mg-sub" id="tCombos"></h3>
+        <h3 class="mg-sub" id="tCombos">Top findings: infections on the same device</h3>
         <div class="mg-bars" id="chCombos"></div>
       </article>
       <article class="mg-card" id="cCross">
         <header><h2>Cross-report analysis</h2><p id="tCross"></p></header>
         <div class="mg-stat-hero" id="sCross"></div>
         <div class="mg-steps" id="chCrossCount"></div>
-        <h3 class="mg-sub" id="tPairs"></h3>
+        <h3 class="mg-sub" id="tPairs">Top findings: reports seeing the same device</h3>
         <div class="mg-bars" id="chPairs"></div>
       </article>
       <div class="mg-stack">
@@ -139,13 +139,13 @@
           <div class="mg-donut" id="chMix"></div>
         </article>
         <article class="mg-card" id="cX3">
-          <header><h2 id="tX3Title"></h2><p id="tX3"></p></header>
+          <header><h2 id="tX3Title">Repeat behaviour</h2><p id="tX3"></p></header>
           <div class="mg-stat-hero" id="sX3"></div>
           <div class="mg-bars" id="chX3"></div>
         </article>
       </div>
       <article class="mg-card mg-span2" id="cX4">
-        <header><h2 id="tX4Title"></h2><p id="tX4"></p></header>
+        <header><h2 id="tX4Title">C2 / sinkhole domains</h2><p id="tX4"></p></header>
         <div class="mg-bars" id="chX4"></div>
       </article>
     </section>
@@ -167,14 +167,6 @@
       <span id="mgTook"></span></p>
   </main>
 
-  {# Explain: what an infection or a vulnerability is #}
-  <div class="mg-scrim" id="mgScrim" hidden></div>
-  <aside class="mg-drawer" id="mgDrawer" aria-hidden="true" aria-labelledby="mgDrawerTitle" role="dialog">
-    <div class="mg-drawer-head"><div><p class="mg-eyebrow" id="mgDrawerKind">Explained</p><h2 id="mgDrawerTitle"></h2></div>
-      <button class="mg-close" id="mgDrawerClose" type="button" aria-label="Close">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
-    <div class="mg-drawer-body" id="mgDrawerBody"></div>
-  </aside>
   <div class="mg-toast" id="mgToast" role="status" hidden></div>
 
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>

@@ -58,7 +58,7 @@ done_() { if [[ "${DRY:-0}" = 1 ]]; then printf '  (would be) %s\n' "$*"; else p
 skip() { printf '  %s-%s %s\n' "$YEL" "$R" "$*"; }
 die()  { printf '%sStopped:%s %s\n' "$RED$B" "$R" "$*" >&2; exit 1; }
 # run a command, or only show it with --dry-run
-do_() { if [ $DRY = 1 ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
+do_() { if [[ $DRY = 1 ]]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
 
 # ------------------------------------------------------------------------------------------------ dialogs (item 10)
 # The questions in whiptail windows, as ./install.sh asks them (the same colours, title line and window sizes), when
@@ -67,7 +67,7 @@ do_() { if [ $DRY = 1 ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
 # prompt) unless --i-understand-data-loss is given too.
 TITLE="Looking Glass uninstaller"
 UI=text
-if [ $DRY = 0 ] && command -v whiptail >/dev/null 2>&1 && [[ -t 0 ]] && [[ -t 1 ]] && [[ "${TERM:-dumb}" != dumb ]]; then UI=dialog; fi
+if [[ $DRY = 0 ]] && command -v whiptail >/dev/null 2>&1 && [[ -t 0 ]] && [[ -t 1 ]] && [[ "${TERM:-dumb}" != dumb ]]; then UI=dialog; fi
 # whiptail colours: install.sh's (dark, with the platform's violet accent)
 export NEWT_COLORS='
 root=white,black
@@ -96,9 +96,9 @@ roottext=brightmagenta,black
 H=20; W=76
 fit_windows() {  # as install.sh: wider windows on wide terminals, never wider than the terminal
   local cols; cols=$(tput cols 2>/dev/null || echo 80)
-  W=$(( cols >= 104 ? 96 : cols - 6 )); [ "$W" -lt 60 ] && W=60
+  W=$(( cols >= 104 ? 96 : cols - 6 )); [[ "$W" -lt 60 ]] && W=60
   local rows; rows=$(tput lines 2>/dev/null || echo 24)
-  H=$(( rows >= 30 ? 24 : rows - 4 )); [ "$H" -lt 16 ] && H=16
+  H=$(( rows >= 30 ? 24 : rows - 4 )); [[ "$H" -lt 16 ]] && H=16
   return 0
 }
 
@@ -123,7 +123,7 @@ if [[ -d "$SYSTEMD_DIR" ]]; then
     [[ -f "$f" ]] || continue
     wd=$(sed -n 's/^WorkingDirectory=//p' "$f" 2>/dev/null | head -n1)
     [[ -n "$wd" ]] || continue
-    [ "$(readlink -f "$wd" 2>/dev/null || printf '%s' "${wd%/}")" = "$PF_REAL" ] && UNITS+=("$(basename "$f")")
+    [[ "$(readlink -f "$wd" 2>/dev/null || printf '%s' "${wd%/}")" = "$PF_REAL" ]] && UNITS+=("$(basename "$f")")
   done
   # what starts those services: the hourly and 15-minute timers (deploy/unusual_timer.sh, connectors_timer.sh) and the
   # path unit of Settings -> Update (deploy/update_helper.sh) have the service's own name. They are stopped and removed
@@ -145,7 +145,7 @@ if head -1 "$CADDYFILE" 2>/dev/null | grep -q 'Managed by Looking Glass'; then
     UFW_PORT="$(sed -n 's#^https://[^ ]*:\([0-9][0-9]*\) {$#\1#p' "$CADDYFILE" 2>/dev/null | head -1)"
   elif [[ -z "$CADDY_MINE" ]] || [[ -z "$CADDY_BACK" ]]; then
     # nothing to compare: kept (the safe choice), and said how to remove it when it is this installation's
-    CADDY_NOTE="Caddy in front ($CADDYFILE): cannot tell whose Caddy it is ($([ -z "$CADDY_MINE" ] && echo "no LG_PORT in platform/.env" || echo "no reverse_proxy port in it")), so its configuration and its firewall rule are left as they are: run sudo platform/deploy/caddy_front.sh remove if it belongs to this installation"
+    CADDY_NOTE="Caddy in front ($CADDYFILE): cannot tell whose Caddy it is ($([[ -z "$CADDY_MINE" ]] && echo "no LG_PORT in platform/.env" || echo "no reverse_proxy port in it")), so its configuration and its firewall rule are left as they are: run sudo platform/deploy/caddy_front.sh remove if it belongs to this installation"
   else
     CADDY_NOTE="Caddy in front ($CADDYFILE) hands visitors to port $CADDY_BACK, this folder's platform listens on $CADDY_MINE: it is another installation's, so its configuration and its firewall rule are left as they are"
   fi
@@ -161,7 +161,7 @@ NAMES_CRON=$(crontab -l 2>/dev/null | grep -F -- "# looking-glass-name-sources" 
 # the global command: only when it runs this folder's pipeline
 CMD_HERE=0
 if [[ -e "$BIN_LINK" ]] || [[ -L "$BIN_LINK" ]]; then
-  if [ "$(readlink -f "$BIN_LINK" 2>/dev/null)" = "$DB_DIR/bin/shadowserver" ] || grep -qF "\"$DB_DIR/bin/shadowserver\"" "$BIN_LINK" 2>/dev/null; then CMD_HERE=1; fi
+  if [[ "$(readlink -f "$BIN_LINK" 2>/dev/null)" = "$DB_DIR/bin/shadowserver" ]] || grep -qF "\"$DB_DIR/bin/shadowserver\"" "$BIN_LINK" 2>/dev/null; then CMD_HERE=1; fi
 fi
 # MongoDB: installed by this folder's deploy.sh?
 MONGO_OURS=0
@@ -173,16 +173,16 @@ MONGO_TAKEN=0
 # deploy.sh marks a MongoDB it installed itself (2026-11-26): then it is ours, whatever mongod.conf.orig holds (that file is
 # the package's own default when deploy.sh installed it). Without the mark, the older rules below decide, and keep it
 # whenever they cannot tell.
-if [ $MONGO_OURS = 1 ] && grep -q '^# Installed by deploy.sh' "$MONGOD_CONF" 2>/dev/null && ! grep -q '^# Taken over by' "$MONGOD_CONF" 2>/dev/null; then
+if [[ $MONGO_OURS = 1 ]] && grep -q '^# Installed by deploy.sh' "$MONGOD_CONF" 2>/dev/null && ! grep -q '^# Taken over by' "$MONGOD_CONF" 2>/dev/null; then
   :
-elif [ $MONGO_OURS = 1 ]; then
+elif [[ $MONGO_OURS = 1 ]]; then
   if grep -q '^# Taken over by' "$MONGOD_CONF" 2>/dev/null \
      || { [[ -f "$MONGOD_CONF.orig" ]] && ! grep -q 'Managed by .*deploy.sh' "$MONGOD_CONF.orig" 2>/dev/null; }; then
     MONGO_OURS=0; MONGO_TAKEN=1
   fi
 fi
 MONGO_OTHER=0
-[ $MONGO_OURS = 0 ] && command -v mongod >/dev/null 2>&1 && MONGO_OTHER=1
+[[ $MONGO_OURS = 0 ]] && command -v mongod >/dev/null 2>&1 && MONGO_OTHER=1
 ENVF="$DB_DIR/.env"; [[ -f "$ENVF" ]] || ENVF="$PF_DIR/.env"
 MONGO_DB=$(env_get "$ENVF" MONGO_DB shadowserver)
 MONGO_HOST=$(env_get "$ENVF" MONGO_HOST 127.0.0.1)
@@ -196,16 +196,27 @@ MONGO_LOCAL=$(env_get "$DB_DIR/.env" MONGO_LOCAL false); MONGO_LOCAL=${MONGO_LOC
 # ------------------------------------------------------------------------------------------------ the plan
 # MongoDB: what --remove-mongodb will do here, settled before the plan is shown (the plan only prints)
 MONGO_LINE=""
-if [ $RM_MONGO = 1 ]; then
-  if [ $MONGO_OURS = 1 ]; then MONGO_LINE="RED"
-  elif [ $MONGO_TAKEN = 1 ]; then MONGO_LINE="  • MongoDB: NOT removed. It was on this computer before Looking Glass (taken over with MONGO_TAKE_OVER); its original configuration is $MONGOD_CONF.orig."; RM_MONGO=0
-  elif [ $MONGO_OTHER = 1 ]; then MONGO_LINE="  • MongoDB: NOT removed. It was not installed by Looking Glass (another program may use it)."; RM_MONGO=0
+if [[ $RM_MONGO = 1 ]]; then
+  if [[ $MONGO_OURS = 1 ]]; then MONGO_LINE="RED"
+  elif [[ $MONGO_TAKEN = 1 ]]; then MONGO_LINE="  • MongoDB: NOT removed. It was on this computer before Looking Glass (taken over with MONGO_TAKE_OVER); its original configuration is $MONGOD_CONF.orig."; RM_MONGO=0
+  elif [[ $MONGO_OTHER = 1 ]]; then MONGO_LINE="  • MongoDB: NOT removed. It was not installed by Looking Glass (another program may use it)."; RM_MONGO=0
   else MONGO_LINE="  • MongoDB: not installed on this computer"; RM_MONGO=0; fi
 fi
-# the MongoDB administrator account stays as long as a MongoDB this folder's deploy.sh manages stays (one it installed or
-# one it took over): that is the only copy of its password, and the next ./install.sh asks for it
+# the MongoDB administrator account stays as long as a MongoDB that a Looking Glass folder's deploy.sh manages stays (this
+# folder's or another's, install.sh's rule; also when the file cannot be read): that is the only copy of its password, and
+# the next ./install.sh asks for it
 KEEP_ADMIN=0
-if [[ $RM_DB = 1 && $RM_MONGO = 0 && -d "$ETC_LG" ]] && [[ $MONGO_OURS = 1 || $MONGO_TAKEN = 1 ]]; then KEEP_ADMIN=1; fi
+if [[ $RM_DB = 1 && $RM_MONGO = 0 && -d "$ETC_LG" ]] \
+   && { grep -q 'Managed by .*deploy.sh' "$MONGOD_CONF" 2>/dev/null || [[ -e "$MONGOD_CONF" && ! -r "$MONGOD_CONF" ]]; }; then KEEP_ADMIN=1; fi
+# the audit signing key the installer moved out of data/ (audit_key_place.py, which says whose it is): never deleted here,
+# only said, as older audit logs and backups are checked with it
+AUDIT_DIR="${LG_AUDIT_KEY_DIR:-/etc/looking-glass-audit}"; AUDIT_NOTE=""
+if [[ -d "$AUDIT_DIR" ]]; then
+  case "$(python3 -I -X "$LG_PYX" "$PF_DIR/audit_key_place.py" status "$PF_DIR/data" 2>/dev/null || true)" in
+    system*) AUDIT_NOTE="$AUDIT_DIR (this installation's audit signing key: the audit logs and backups you still have are checked with it$([[ $RM_FILES = 0 ]] || echo "; once you need none of them: sudo rm -r $(printf '%q' "$AUDIT_DIR")"))" ;;
+    *) AUDIT_NOTE="$AUDIT_DIR (an audit signing key; cannot tell that it is this folder's)" ;;
+  esac
+fi
 plan() {  # what will be removed and what is kept (printed, and shown in the "Go ahead" window without colours)
 say "${B}Will be removed${R}"
 if [[ ${#UNITS[@]} -gt 0 ]]; then say "  • platform service(s): ${UNITS[*]} (stopped, disabled, unit file deleted)"; else say "  • platform service: none found for this folder"; fi
@@ -213,18 +224,21 @@ if [[ ${#UNITS[@]} -gt 0 ]]; then say "  • platform service(s): ${UNITS[*]} (s
 [[ -n "$UFW_PORT" ]] && say "  • the firewall rule the installer opened for port $UFW_PORT/tcp (\"Looking Glass HTTPS\"), if it is there"
 if [[ -n "$CRON_HERE" ]]; then say "  • the pipeline schedule (cron line of this folder)"; else say "  • pipeline schedule: none found for this folder"; fi
 if [[ -n "$NAMES_CRON" ]]; then say "  • the weekly refresh of MISP Galaxy and MITRE ATT&CK (cron line of this folder)"; fi
-if [ $CMD_HERE = 1 ]; then say "  • the global 'shadowserver' command, its man page and tab completion"; else say "  • global 'shadowserver' command: not this folder's (left alone)"; fi
-[ $RM_DB = 1 ] && say "  • ${RED}the reports database '$MONGO_DB' on $MONGO_HOST:$MONGO_PORT, the accounts lookingglass_pipeline, lookingglass_ro, lookingglass_backup and the role lookingglass_pipeline_on_$MONGO_DB${R}"
+if [[ $CMD_HERE = 1 ]]; then say "  • the global 'shadowserver' command, its man page and tab completion"; else say "  • global 'shadowserver' command: not this folder's (left alone)"; fi
+[[ $RM_DB = 1 ]] && say "  • ${RED}the reports database '$MONGO_DB' on $MONGO_HOST:$MONGO_PORT, the accounts lookingglass_pipeline, lookingglass_ro, lookingglass_backup and the role lookingglass_pipeline_on_$MONGO_DB${R}"
+if [[ $RM_DB = 1 && $MONGO_OURS = 0 && $MONGO_TAKEN = 0 ]] && grep -q 'Managed by .*deploy.sh' "$MONGOD_CONF" 2>/dev/null; then
+  say "    ${RED}another Looking Glass folder on this computer may use this database${R}"; fi
 [[ $RM_DB = 1 && $KEEP_ADMIN = 0 && -d "$ETC_LG" ]] && say "  • $ETC_LG (the MongoDB administrator account kept by the installer)"
 if [[ "$MONGO_LINE" = RED ]]; then say "  • ${RED}MongoDB itself (packages, /etc/mongod.conf, /var/lib/mongodb: ALL its databases)${R}"
 elif [[ -n "$MONGO_LINE" ]]; then say "$MONGO_LINE"; fi
-[ $RM_FILES = 1 ] && say "  • ${RED}this folder: $ROOT (settings, sign-in accounts, findings, advisories, audit log, report files)${R}"
+[[ $RM_FILES = 1 ]] && say "  • ${RED}this folder: $ROOT (settings, sign-in accounts, findings, advisories, audit log, report files)${R}"
 say ""
 say "${B}Kept${R}"
-[ $RM_DB = 0 ] && say "  • the reports database '$MONGO_DB' (add --remove-database to delete it)"
-[ $RM_MONGO = 0 ] && [ $MONGO_OURS = 1 ] && say "  • MongoDB (add --remove-mongodb to remove it)"
+[[ $RM_DB = 0 ]] && say "  • the reports database '$MONGO_DB' (add --remove-database to delete it)"
+[[ $RM_MONGO = 0 ]] && [[ $MONGO_OURS = 1 ]] && say "  • MongoDB (add --remove-mongodb to remove it)"
 [[ $KEEP_ADMIN = 1 ]] && say "  • $ETC_LG (the administrator account of the MongoDB that stays: a later ./install.sh needs it)"
-[ $RM_FILES = 0 ] && say "  • this folder with its settings and data (add --remove-files to delete it)"
+[[ $RM_FILES = 0 ]] && say "  • this folder with its settings and data (add --remove-files to delete it)"
+[[ -n "$AUDIT_NOTE" ]] && say "  • $AUDIT_NOTE"
 say "  • system packages (python3, cron, curl...): other programs may use them"
 say "  • firewall rules you added yourself for the platform's port: remove them yourself if you made any"
 [[ -n "$CADDY_NOTE" ]] && say "  • $CADDY_NOTE"
@@ -232,14 +246,14 @@ return 0
 }
 show_plan() {
   say ""
-  say "${B}Looking Glass uninstaller$([ $DRY = 1 ] && echo ' (dry run: nothing is changed)')${R}"
+  say "${B}Looking Glass uninstaller$([[ $DRY = 1 ]] && echo ' (dry run: nothing is changed)')${R}"
   say "Folder: $ROOT"
   say ""
   plan
   say ""
 }
 
-if [ $DRY = 0 ] && [ $YES = 0 ] && [ $UI = dialog ]; then
+if [[ $DRY = 0 ]] && [[ $YES = 0 ]] && [[ $UI = dialog ]]; then
   # the plan in a window (no colours there), "Go ahead" or Cancel; Cancel and Esc change nothing
   fit_windows
   if ! whiptail --title " Uninstall Looking Glass " --backtitle "$TITLE" --scrolltext --defaultno \
@@ -253,17 +267,17 @@ Go ahead?" $H $W; then
   show_plan                                   # the plan stays on the screen and in a copied log too
 else
   show_plan
-  if [ $DRY = 0 ] && [ $YES = 0 ]; then
+  if [[ $DRY = 0 ]] && [[ $YES = 0 ]]; then
     [[ -t 0 ]] || die "no terminal to ask in: run with --yes (and see --help)."
     read -rp "Go ahead? [no] yes/no: " a; [[ ${a,,} == y* ]] || { say "Nothing was changed."; exit 0; }
   fi
 fi
 # deleting data: type it, unless explicitly waived (in a window, never a yes/no button; else at the prompt)
 confirm_typed() {  # WORD WHAT
-  [ $DRY = 1 ] && return 0
-  [ $FORCE_DATA = 1 ] && return 0
+  [[ $DRY = 1 ]] && return 0
+  [[ $FORCE_DATA = 1 ]] && return 0
   local a=""
-  if [ $UI = dialog ]; then
+  if [[ $UI = dialog ]]; then
     fit_windows
     a=$(whiptail --title " Delete for good " --backtitle "$TITLE" --ok-button "Delete" --cancel-button "Keep it" \
           --inputbox "This deletes $2 for good. It cannot be undone.\n\nType  $1  to confirm. Anything else, or Keep it, keeps it and stops here." \
@@ -274,11 +288,11 @@ confirm_typed() {  # WORD WHAT
   fi
   [[ "$a" = "$1" ]] || die "not confirmed: $2 kept. Nothing after this point was changed."
 }
-[ $RM_DB = 1 ] && confirm_typed "$MONGO_DB" "the reports database '$MONGO_DB'"
-[ $RM_MONGO = 1 ] && confirm_typed "remove-mongodb" "MongoDB and all its databases"
-[ $RM_FILES = 1 ] && confirm_typed "$(basename "$ROOT")" "the folder $ROOT"
+[[ $RM_DB = 1 ]] && confirm_typed "$MONGO_DB" "the reports database '$MONGO_DB'"
+[[ $RM_MONGO = 1 ]] && confirm_typed "remove-mongodb" "MongoDB and all its databases"
+[[ $RM_FILES = 1 ]] && confirm_typed "$(basename "$ROOT")" "the folder $ROOT"
 
-if [ $DRY = 0 ]; then
+if [[ $DRY = 0 ]]; then
   sudo -n true 2>/dev/null || { say "Your sudo password is needed for the services and system files."; sudo -v || die "sudo is required."; }
 fi
 
@@ -307,19 +321,19 @@ if [[ -d "$CA_OWN" ]]; then
 fi
 # Caddy in front (deploy/caddy_front.sh): only the configuration and certificate copy Looking Glass wrote
 CADDY_LEFT=0
-if [ $CADDY_OURS = 1 ] && [[ -f "$ROOT/platform/deploy/caddy_front.sh" ]]; then
+if [[ $CADDY_OURS = 1 ]] && [[ -f "$ROOT/platform/deploy/caddy_front.sh" ]]; then
   # said to be removed only when the tool did it (its exit code); it stops, changing nothing, when another installation
   # holds the firewall table
   if do_ sudo bash "$ROOT/platform/deploy/caddy_front.sh" remove; then
     done_ "Caddy in front: its Looking Glass configuration and certificate copy removed (the caddy package stays)"
   else
     CADDY_LEFT=1
-    skip "Caddy in front: NOT removed (the reason is above). It may still answer visitors, and $CADDYFILE and ${CADDYFILE%/*}/looking-glass/ (with a copy of the site's private key) may still be there. Once the reason is dealt with, run: sudo $ROOT/platform/deploy/caddy_front.sh remove"
+    skip "Caddy in front: NOT removed (the reason is above). It may still answer visitors, and $CADDYFILE and ${CADDYFILE%/*}/looking-glass/ (with a copy of the site's private key) may still be there. Once the reason is dealt with, run: sudo $(printf '%q' "$ROOT/platform/deploy/caddy_front.sh") remove"
   fi
 elif [[ -n "$CADDY_NOTE" ]]; then skip "$CADDY_NOTE"; fi
 # the installer's own firewall rule for Caddy's port (audit 2026-11-27: it was left open); ufw matches the rule itself
 if [[ -n "$UFW_PORT" ]] && command -v ufw >/dev/null 2>&1; then
-  if [ $DRY = 1 ]; then say "  would remove the firewall rule for port $UFW_PORT/tcp (\"Looking Glass HTTPS\"), if it is there"
+  if [[ $DRY = 1 ]]; then say "  would remove the firewall rule for port $UFW_PORT/tcp (\"Looking Glass HTTPS\"), if it is there"
   elif ! fw_rules="$(LANGUAGE=C LC_ALL=C sudo ufw status 2>/dev/null)"; then   # in English whatever the server's language (install.sh fw_status)
     skip "firewall: ufw's rules could not be read, so one for port $UFW_PORT/tcp (\"Looking Glass HTTPS\") may be left: look with sudo ufw status"
   elif [[ "$fw_rules" = *"Status: inactive"* ]]; then
@@ -345,7 +359,7 @@ fi
 # ------------------------------------------------------------------------------------------------ 2. schedule
 say "${B}2. Pipeline schedule${R}"
 if [[ -n "$CRON_HERE" ]]; then
-  if [ $DRY = 1 ]; then say "  would remove the cron line: $CRON_HERE"
+  if [[ $DRY = 1 ]]; then say "  would remove the cron line: $CRON_HERE"
   else
     others=$(crontab -l 2>/dev/null | grep -vxF -- "$CRON_HERE" || true)
     if [[ -z "$(printf '%s' "$others" | tr -d '[:space:]')" ]]; then crontab -r 2>/dev/null || true
@@ -354,7 +368,7 @@ if [[ -n "$CRON_HERE" ]]; then
   done_ "schedule removed (other cron jobs kept)"
 else skip "none for this folder"; fi
 if [[ -n "$NAMES_CRON" ]]; then
-  if [ $DRY = 1 ]; then say "  would remove the cron line: $NAMES_CRON"
+  if [[ $DRY = 1 ]]; then say "  would remove the cron line: $NAMES_CRON"
   else
     others=$(crontab -l 2>/dev/null | grep -vxF -- "$NAMES_CRON" || true)
     if [[ -z "$(printf '%s' "$others" | tr -d '[:space:]')" ]]; then crontab -r 2>/dev/null || true
@@ -371,10 +385,10 @@ pipeline_running() { local l; for l in "$DB_DIR/shared/.pipeline.lock" "$DB_DIR/
 pipeline_pids() {
   local p
   for p in $(pgrep -f "shadowserver_pipeline.py" 2>/dev/null); do
-    [ "$(readlink -f "/proc/$p/cwd" 2>/dev/null)" = "$(readlink -f "$DB_DIR")" ] && echo "$p"
+    [[ "$(readlink -f "/proc/$p/cwd" 2>/dev/null)" = "$(readlink -f "$DB_DIR")" ]] && echo "$p"
   done
 }
-if [ $DRY = 0 ] && { pipeline_running || [[ -n "$(pipeline_pids)" ]]; }; then
+if [[ $DRY = 0 ]] && { pipeline_running || [[ -n "$(pipeline_pids)" ]]; }; then
   say "  a pipeline run is in progress: waiting up to 5 minutes for it to finish..."
   for _ in $(seq 1 60); do { pipeline_running || [[ -n "$(pipeline_pids)" ]]; } || break; sleep 5; done
   if pipeline_running || [[ -n "$(pipeline_pids)" ]]; then
@@ -389,42 +403,62 @@ fi
 
 # ------------------------------------------------------------------------------------------------ 3. command
 say "${B}3. Global command${R}"
-if [ $CMD_HERE = 1 ]; then
+if [[ $CMD_HERE = 1 ]]; then
   do_ sudo rm -f "$BIN_LINK" "$MAN_PAGE" "$COMPLETION"
-  [ $DRY = 1 ] || sudo mandb -q >/dev/null 2>&1 || true
+  [[ $DRY = 1 ]] || sudo mandb -q >/dev/null 2>&1 || true
   done_ "'shadowserver' command, man page and completion removed"
 else skip "not this folder's"; fi
 
 # ------------------------------------------------------------------------------------------------ 4. database
 say "${B}4. Reports database${R}"
-if [ $RM_DB = 1 ]; then
+if [[ $RM_DB = 1 ]]; then
   PY=""; for p in "$DB_DIR/.venv/bin/python" "$PF_DIR/.venv/bin/python" "$ROOT/.installer-venv/bin/python"; do [[ -x "$p" ]] && { PY="$p"; break; }; done
-  [[ -n "$PY" ]] || [ $DRY = 1 ] || die "no Python environment with pymongo here (database/.venv, platform/.venv): the database was NOT deleted."
+  [[ -n "$PY" ]] || [[ $DRY = 1 ]] || die "no Python environment with pymongo here (database/.venv, platform/.venv): the database was NOT deleted."
+  # how the database is reached (TLS, and never unencrypted to another computer unless allowed): the pipeline's own rules
+  CODE="$DB_DIR"; [[ -f "$CODE/db_connect.py" ]] || CODE="$PF_DIR"
+  [[ -f "$CODE/db_connect.py" ]] || [[ $DRY = 1 ]] || die "no db_connect.py here (database/, platform/): the database was NOT deleted."
   # the administrator account: where the installer keeps it (root only), else database/.env when it is not one of ours
   ADMIN_ENV=$(mktemp); chmod 600 "$ADMIN_ENV"; trap 'rm -f "$ADMIN_ENV"' EXIT
   # shellcheck disable=SC2024  # only reading needs root; the copy goes to this user's own temporary file
-  if [ $DRY = 0 ] && sudo -n test -f "$ETC_LG/mongo-admin.env" 2>/dev/null; then sudo -n cat "$ETC_LG/mongo-admin.env" > "$ADMIN_ENV"
-  elif [ -f "$DB_DIR/.env" ] && ! [[ $(env_get "$DB_DIR/.env" MONGO_USER) =~ ^(lookingglass_pipeline|lookingglass_ro)?$ ]]; then cp "$DB_DIR/.env" "$ADMIN_ENV"
+  if [[ $DRY = 0 ]] && sudo -n test -f "$ETC_LG/mongo-admin.env" 2>/dev/null; then sudo -n cat "$ETC_LG/mongo-admin.env" > "$ADMIN_ENV"
+  elif [[ -f "$DB_DIR/.env" ]] && ! [[ $(env_get "$DB_DIR/.env" MONGO_USER) =~ ^(lookingglass_pipeline|lookingglass_ro)?$ ]]; then cp "$DB_DIR/.env" "$ADMIN_ENV"
   fi
-  if [ $DRY = 1 ]; then say "  would delete the database '$MONGO_DB', the accounts lookingglass_pipeline (admin), lookingglass_ro and lookingglass_backup ($MONGO_DB) and the role lookingglass_pipeline_on_$MONGO_DB (admin)"
+  if [[ $DRY = 1 ]]; then say "  would delete the database '$MONGO_DB', the accounts lookingglass_pipeline (admin), lookingglass_ro and lookingglass_backup ($MONGO_DB) and the role lookingglass_pipeline_on_$MONGO_DB (admin)"
   else
     [[ -s "$ADMIN_ENV" ]] || die "no MongoDB administrator account found ($ETC_LG/mongo-admin.env or database/.env): the database was NOT deleted."
-    LGU_ENV="$ADMIN_ENV" LGU_DB="$MONGO_DB" LGU_HOST="$MONGO_HOST" LGU_PORT="$MONGO_PORT" "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - <<'EOF' || die "deleting the database failed (see above); nothing else was removed after this point."
+    LGU_ENV="$ADMIN_ENV" LGU_SET="$ENVF" LGU_CODE="$CODE" LGU_DB="$MONGO_DB" LGU_HOST="$MONGO_HOST" LGU_PORT="$MONGO_PORT" "$PY" -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" - <<'EOF' || die "deleting the database failed (see above); nothing else was removed after this point."
 import os
+import sys
 from pymongo import MongoClient
 from pymongo.errors import OperationFailure
-env = {}
-for line in open(os.environ["LGU_ENV"], encoding="utf-8"):
-    line = line.strip()
-    if line and not line.startswith("#") and "=" in line:
-        k, v = line.split("=", 1)
-        v = v.strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-            v = v[1:-1]
-        env[k.strip()] = v
+sys.path.append(os.environ["LGU_CODE"])
+import db_connect
+def read_env(path):
+    env = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                    v = v[1:-1]
+                env[k.strip()] = v
+    return env
+env = read_env(os.environ["LGU_ENV"])
+for k in ("HOST", "PORT"):
+    env[f"MONGO_{k}"] = env.get(f"MONGO_{k}") or os.environ[f"LGU_{k}"]
+# an account stored before its TLS settings were kept with it: this installation's, only when they are for the same server
+if os.path.isfile(os.environ["LGU_SET"]) and all(env[f"MONGO_{k}"] == os.environ[f"LGU_{k}"] for k in ("HOST", "PORT")):
+    here = read_env(os.environ["LGU_SET"])
+    for k in ("MONGO_TLS", "MONGO_TLS_CA_FILE", "MONGO_TLS_CERT_KEY_FILE", "MONGO_ALLOW_PLAINTEXT"):
+        env[k] = env.get(k) or here.get(k, "")
 db = os.environ["LGU_DB"]
-c = MongoClient(host=env.get("MONGO_HOST") or os.environ["LGU_HOST"], port=int(env.get("MONGO_PORT") or os.environ["LGU_PORT"]),
-                username=env.get("MONGO_USER") or None, password=env.get("MONGO_PASSWORD") or None,
+try:
+    where = db_connect.kwargs(env.get)
+except db_connect.Refused as why:
+    sys.exit(f"  not signed in: {why}")
+c = MongoClient(**where, username=env.get("MONGO_USER") or None, password=env.get("MONGO_PASSWORD") or None,
                 authSource=env.get("MONGO_AUTH_SOURCE") or "admin", serverSelectionTimeoutMS=8000)
 c.admin.command("ping")
 # dropping a database does not drop its accounts: each by name (lookingglass_backup: deploy/create_backup_db_user.py)
@@ -449,6 +483,8 @@ EOF
     if [[ $KEEP_ADMIN = 1 ]]; then
       done_ "reports database, Looking Glass accounts and role deleted"
       skip "$ETC_LG kept: the administrator account of the MongoDB that stays"
+    elif [[ $RM_MONGO = 1 ]]; then             # its administrator account goes in step 5, once MongoDB itself is gone
+      done_ "reports database, Looking Glass accounts and role deleted"
     else
       do_ sudo rm -rf "$ETC_LG"
       done_ "reports database, Looking Glass accounts and role deleted; $ETC_LG removed"
@@ -458,22 +494,27 @@ else skip "kept ('$MONGO_DB')"; fi
 
 # ------------------------------------------------------------------------------------------------ 5. MongoDB
 say "${B}5. MongoDB${R}"
-if [ $RM_MONGO = 1 ]; then
+if [[ $RM_MONGO = 1 ]]; then
   do_ sudo systemctl disable --now mongod || true
-  do_ sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq 'mongodb-org*' 'mongodb-mongosh*' 'mongodb-database-tools'
+  do_ sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq 'mongodb-org*' 'mongodb-mongosh*' 'mongodb-database-tools' \
+    || die "MongoDB's packages were NOT removed, or not all (see above). MongoDB is stopped; its administrator account ($ETC_LG) is kept. Once the reason is dealt with: ./uninstall.sh --remove-mongodb$([[ $RM_FILES = 0 ]] || echo " --remove-files")"
   do_ sudo rm -rf /etc/systemd/system/mongod.service.d/shadowserver.conf /var/lib/mongodb /var/log/mongodb \
     /etc/logrotate.d/looking-glass-mongod "$MONGOD_CONF" "$MONGOD_CONF.orig"
-  if [ $DRY = 1 ]; then say "  would remove /etc/apt/sources.list.d/mongodb-org-*.list and /usr/share/keyrings/mongodb-server-*.gpg"
+  if [[ $DRY = 1 ]]; then say "  would remove /etc/apt/sources.list.d/mongodb-org-*.list and /usr/share/keyrings/mongodb-server-*.gpg"
   else sudo bash -c 'rm -f /etc/apt/sources.list.d/mongodb-org-*.list /usr/share/keyrings/mongodb-server-*.gpg'; fi
   do_ sudo systemctl daemon-reload || true
   done_ "MongoDB removed"
+  if [[ $RM_DB = 1 ]]; then
+    do_ sudo rm -rf "$ETC_LG"
+    done_ "$ETC_LG (its administrator account) removed"
+  elif [[ -d "$ETC_LG" ]]; then skip "$ETC_LG kept (the MongoDB administrator account): sudo rm -r $(printf '%q' "$ETC_LG") removes it"; fi
 else skip "kept"; fi
 
 # ------------------------------------------------------------------------------------------------ 6. files
 say "${B}6. Folder${R}"
 if [[ $RM_FILES = 1 && $CADDY_LEFT = 1 ]]; then
   skip "NOT deleted: $ROOT holds what removes Caddy in front, which is still there (step 1). Once it is removed: ./uninstall.sh --remove-files"
-elif [ $RM_FILES = 1 ]; then
+elif [[ $RM_FILES = 1 ]]; then
   case "$ROOT" in /|/home|/root|/usr|/etc|/var|/opt|"$HOME") die "refusing to delete $ROOT." ;; esac
   [[ -f "$ROOT/install.sh" ]] || die "$ROOT has no install.sh: it does not look like a Looking Glass folder, not deleted."
   cd /
@@ -483,12 +524,12 @@ elif [ $RM_FILES = 1 ]; then
 else skip "kept: $ROOT"; fi
 
 say ""
-if [ $DRY = 1 ]; then say "${B}Dry run finished:${R} nothing was changed."
+if [[ $DRY = 1 ]]; then say "${B}Dry run finished:${R} nothing was changed."
 elif [[ $CADDY_LEFT = 1 ]]; then
   say "${YEL}${B}Looking Glass is uninstalled, except Caddy in front$([[ $RM_FILES = 0 ]] || echo " and this folder") (see above).${R}"
   exit 1
 else
   say "${GRN}${B}Looking Glass is uninstalled.${R}"
-  if [ $RM_FILES = 0 ]; then say "To install again later: ./install.sh in $ROOT (it finds the kept settings and data)."; fi
+  if [[ $RM_FILES = 0 ]]; then say "To install again later: ./install.sh in $ROOT (it finds the kept settings and data)."; fi
 fi
 exit 0

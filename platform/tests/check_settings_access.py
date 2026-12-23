@@ -121,7 +121,7 @@ try:
     ok("…a chosen block stays chosen in its row until it is unticked, and saving still sends only AS numbers and ranges",
        "toggleBlock(asn, blk, on, inf)" in sj and "C.toggleBlock(x.asn, blk, on, inf)" in nj
        and "for (const s of picks.values()) s.delete(blk)" in sj and "body: JSON.stringify({ ...w, block_networks: blockNetworks() })" in sj
-       and 'networks: mode === "some" ? [...chosen].sort() : [],' in sj)
+       and 'networks: mode === "some" ? [...chosen].sort(byText) : [],' in sj)
     ok("…Other address ranges: only an administrator gets the remove buttons and the Add box",
        "const can = !!(data && data.writable);" in sj and '$("cidrsAdd").hidden = !data.writable;' in sj)
 finally:

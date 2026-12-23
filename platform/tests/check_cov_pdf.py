@@ -11,7 +11,8 @@ explanations' facts and warnings, and never a cut-off "…" in place of text:
 - long lists continue on their own pages (key findings, every report, the explanations, Across reports patterns)
 - the region map: matched regions, a region too small to see (a dot), zoomed to the records, the whole country as one
 - an advisory: its TLP label, the preview's watermark and who/when, the plain look, IP addresses in place of codes
-With pypdfium2 installed the PDF's own text is checked for "…" too. No database needed.
+With pypdfium2 installed the PDF's own text is checked for "…" too; without it the run says so and exits 77 (a
+failure with LG_SUITE=all). No database needed.
 Run: .venv/bin/python tests/check_cov_pdf.py"""
 import os
 import sys
@@ -39,11 +40,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_tools  # noqa: E402
 
 pdfium = test_tools.find_pypdfium2()
+NOT_HERE = []               # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 if pdfium is None:          # reading the PDFs' own text is the maintainer's part (a failure in LG_SUITE=all)
     if os.environ.get("LG_SUITE") == "all":
         ok("pypdfium2 is there to read the PDFs' own text", False)
     else:
-        print("  (its PDF-text part needs pypdfium2: a maintainer's check, run by LG_SUITE=all; not part of an installation's checks)")
+        NOT_HERE.append("no '…' in the PDFs' own text (needs pypdfium2: a maintainer's part, run by LG_SUITE=all)")
 
 
 def pdf_cut(data):
@@ -257,7 +259,7 @@ d2["baseline"]["available"] = 1
 pdf, txt = drawn(lambda: EXP.build(d2, {k: ENR[k] for k in ("CVE-2099-0001", "CVE-2099-0002", "samplerat")}, m2))
 ok("services: renders, the map left out when its regions are not on it", pdf[:4] == b"%PDF" and "Map left out" in txt)
 ok("…pills: actively exploited, CVSS, EPSS, an infection on the hosts, a configuration issue", all(s in txt for s in (
-    "Actively exploited", "CVSS 9.8", "EPSS 97%", "Infection / category · calling botnet sinkholes", "Configuration / exposure")))
+    "Actively exploited", "CVSS 9.8", "EPSS 97%", "Infection / category · network communications", "Configuration / exposure")))
 ok("…fewer than 3 days: 'not enough days yet' in place of a grade", "not enough days yet" in txt)
 ok("…kinds of issue and exposed services", "Kinds of issue" in txt and "Exposed services" in txt)
 doc = EXP.Doc(dict(META, day="2026-11-17"))
@@ -403,4 +405,7 @@ ok("context: an update without an author is still dated", CP.AnalystDoc.context_
 
 EXP.Doc.text, RP.P = _text, _P
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

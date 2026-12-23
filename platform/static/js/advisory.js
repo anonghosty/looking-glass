@@ -285,12 +285,12 @@
     sel.append(new Option("Choose the organisation (network)…", ""));
     for (const n of IDX.networks) {
       const st = n.status === "sent" ? " · sent" : n.status === "drafted" ? " · drafted" : n.ref ? " · draft" : "";
-      sel.append(new Option(`${n.network || "All networks"} · ${fmt(n.devices)} IP address${n.devices === 1 ? "" : "es"}, ${fmt(n.records)} records${st}`, optVal(n.network)));
+      sel.append(new Option(`${n.network || "All networks"} · ${fmt(n.devices)} IP address${n.devices === 1 ? "" : "es"}, ${window.LGShare.count(n.records, "record")}${st}`, optVal(n.network)));
     }
     sel.value = optVal(NET);
     sel.addEventListener("change", () => {
       if (BUSY || sel.value === "") { sel.value = optVal(NET); return; }
-      openNet(sel.value === ALL ? "" : sel.value);
+      showNet(sel.value === ALL ? "" : sel.value);
     });
     const done = IDX.networks.filter((n) => n.status === "sent").length;
     row.append(sel, el("span", "muted", `${done} of ${IDX.networks.length} sent`));
@@ -300,7 +300,7 @@
     for (const n of IDX.networks) {
       const b = el("button", `av-net ${n.status || "todo"}${n.network === NET ? " on" : ""}`); b.type = "button"; b.dataset.fk = `net|${n.network}`;
       b.append(el("b", null, n.network || "All networks"), el("small", null, `${fmt(n.devices)} IP · ${n.status === "sent" ? `sent ${n.sent}` : n.status === "drafted" ? `drafted ${n.ref}` : n.ref ? `draft ${n.ref}` : "not started"}`));
-      b.addEventListener("click", () => openNet(n.network)); list.append(b);
+      b.addEventListener("click", () => showNet(n.network)); list.append(b);
     }
     c.append(list);
     return c;
@@ -380,7 +380,7 @@
     main.dataset.formFor = String(NET);         // whose form this is (typedNow / typedBack: unsaved words kept on a redraw)
     const a = D.advisory, edit = IDX.can_edit && !a.locked;     // sent: read-only, the record of what went out
     // step 2: the organisation's data, as the PDF carries it
-    const dc = card(`2 · ${a.network || "All networks"}: its data`, `${fmt(a.affected.devices)} IP address${a.affected.devices === 1 ? "" : "es"} and ${fmt(a.affected.records)} records in ${a.data_title}. This is what the advisory and its report carry.`);
+    const dc = card(`2 · ${a.network || "All networks"}: its data`, `${fmt(a.affected.devices)} IP address${a.affected.devices === 1 ? "" : "es"} and ${window.LGShare.count(a.affected.records, "record")} in ${a.data_title}. This is what the advisory and its report carry.`);
     const g = el("div", "av-aff");
     [["CVEs", a.affected.cves, "cve"], ["Issues", a.affected.issues, "iss"], ["Categories", a.affected.categories, "cat"],
      ["Seen as", a.affected.labels || [], "lbl"]].forEach(([k, v, cls]) => {
@@ -452,11 +452,12 @@
         const all = Math.max(a.devices.length, Number((D || {}).devices_total) || 0);
         const hits = Math.max(n, typeof x.again === "number" ? x.again : set.size);
         const cut = all > a.devices.length;
-        again.textContent = hits ? `${fmt(hits)} of these ${fmt(all)} devices were reported again in the latest report (${day}) for the same combination` +
+        again.textContent = hits ? `${fmt(hits)} of these ${window.LGShare.count(all, "device")} ${hits === 1 ? "was" : "were"} reported again in the latest report (${day}) for the same combination` +
             (cut ? `; ${fmt(n)} of them ${n === 1 ? "is" : "are"} among the ${fmt(a.devices.length)} listed below, marked "again".` : `: marked "again" below.`)
           : `None of these devices was reported again in the latest report (${day}) for the same combination.`;
       }).catch(() => { again.hidden = true; });
       const w = el("div", "table-wrap av-ipwrap"); w.append(t); dc.append(w);
+      if (a.days_line) dc.append(el("p", "av-sub", a.days_line));
       if (D.devices_total > a.devices.length) dc.append(el("p", "av-sub", `The first ${fmt(a.devices.length)} of ${fmt(D.devices_total)} here; the report has all of them.`));
     }
     if (a.impact.length) {
@@ -547,6 +548,8 @@
                           look: look.value, brand: brand.value,
                           ...(D.has_report ? { insights: ins.checked } : {}) });
     const save = async () => { const d = await post(`/api/advisory/${encodeURIComponent(fid)}/net`, body()); here.advisory = d.advisory; here.saved = true; return d; };
+    // the action went through but the page could not be drawn again: said, never taken for "not saved"
+    const start = (button, work) => window.LGLoader.later(run(button, work), (words) => main.append(el("p", "fd-empty", `It was done, but could not be shown: ${words} Reload the page.`)));
     // one action at a time; the page is drawn again only if this organisation is still the one shown
     const run = async (button, work) => {
       if (BUSY) return;
@@ -568,7 +571,7 @@
     };
     if (edit) {
       const sv = el("button", "lg-btn primary", "Save the advisory"); sv.type = "button"; sv.dataset.fk = "save";
-      sv.addEventListener("click", () => { say("Saving…"); run(sv, async () => { await save(); return `Saved as ${here.advisory.ref}.`; }); });
+      sv.addEventListener("click", () => { say("Saving…"); start(sv, async () => { await save(); return `Saved as ${here.advisory.ref}.`; }); });
       bar.append(sv);
     }
     const prev = el("a", "pill-btn", "Preview the PDF"); prev.dataset.fk = "preview"; prev.href = `/advisory/${fid}/preview?${q(NET)}`; prev.target = "_blank"; prev.rel = "noopener";
@@ -579,7 +582,7 @@
       gen.title = `Saves, then makes ${D.file_base}${D.has_report ? ".zip: the PDF and the devices CSV, what goes to the organisation" : ".pdf"} and keeps it with this advisory`;
       gen.addEventListener("click", () => {
         say("Saving and generating the report…");
-        run(gen, async () => {
+        start(gen, async () => {
           window.LGLoader?.busy(`Generating the report for ${net || "all networks"}`);
           try { await save(); const d = await post(`/api/advisory/${encodeURIComponent(fid)}/generate`, { network: net }); here.advisory = d.advisory; return `Generated ${d.file.name}.`; }
           finally { window.LGLoader?.ready(); }
@@ -635,14 +638,14 @@
       dr.title = !a.generated.length ? "Generate the report first: it is what goes out"
         : a.report_stale ? "Generate the report again first: the advisory was changed after it was generated"
         : "The advisory is finished: its text and its report. It is then marked as sent on the Findings page.";
-      dr.addEventListener("click", () => run(dr, async () => {
+      dr.addEventListener("click", () => start(dr, async () => {
         await save(); const d = await post(`/api/advisory/${encodeURIComponent(fid)}/drafted`, { network: net }); here.advisory = d.advisory;
         return "Marked as drafted: mark it as sent on the Findings page once it has gone out.";
       }));
       sb.append(dr);
     }
     const next = IDX.networks.find((n) => n.network !== NET && n.status !== "sent");
-    if (next) { const nb = el("button", "pill-btn", `Next organisation: ${next.network || "All networks"}`); nb.type = "button"; nb.addEventListener("click", () => openNet(next.network)); sb.append(nb); }
+    if (next) { const nb = el("button", "pill-btn", `Next organisation: ${next.network || "All networks"}`); nb.type = "button"; nb.addEventListener("click", () => showNet(next.network)); sb.append(nb); }
     r.append(sb);
     if (a.sends.length || a.history.length) {
       const ul = el("ul", "av-trail");
@@ -662,6 +665,8 @@
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
     IDX = d;
   }
+  const notShown = (words) => { window.LGLoader.ready(); main.append(el("p", "fd-empty", `Could not show the advisory: ${words}`)); };
+  const showNet = (n) => window.LGLoader.later(openNet(n), notShown);
   async function openNet(n) {
     if (BUSY) return;                            // a save or generation is under way: it finishes first
     const my = ++SEQ;
@@ -689,7 +694,7 @@
   // the finding changes under the advisor (management, an expiry): a notice offers the changes, never a reload under
   // their hands while they write (findings-live.js); their own saves do not count (post() above)
   window.LGFindingsLive?.watch({});
-  (async () => {
+  window.LGLoader.later((async () => {
     try { await reloadIndex(); } catch (e) { $("avLoading")?.remove(); main.append(el("p", "fd-empty", window.LGLoader.errorText(e))); return; }
     $("avLoading")?.remove();
     window.LGLoader?.ready();
@@ -699,5 +704,5 @@
     if (IDX.networks.length === 1) return openNet(IDX.networks[0].network);
     if (want && IDX.networks.some((n) => n.network === want)) return openNet(want);
     draw();
-  })();
+  })(), notShown);
 })();

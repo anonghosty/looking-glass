@@ -170,5 +170,24 @@ ok("…and the closing words say nothing proves yet that the code is the signed 
              r"so nothing says yet that this code is the signed release\.", src) is not None)
 ok("the closing words say the full suite runs on a test system, never on a live server",
    "runs on a test system with made-up data" in src and "never on a live server" in src)
+print("FAIL beside the security protections: the closing words say what it means")
+sec_note = block(r"^if printf .*FAIL\.\*security_retest'; then$", r"^fi$")
+ending = "\n".join(ln for ln in lines if ln.startswith("printf '%s\\n' \"${RESULTS[@]}\" | grep -q '^FAIL' && exit 2"))
+retest = open(os.path.join(PLAT, "security_testing", "security_retest.py"), encoding="utf-8").read()
+ok("the self-test's last line still reads as install.sh reads it", 'f"{fails} FAILED"' in retest and "NOT CHECKED (a skipped check fails the run): " in retest)
+ROW = "FAIL  platform security protections (security_testing/security_retest.py)"
+for label, last, row, says, never in (
+        ("only checks that need reports", "5 NOT CHECKED (a skipped check fails the run): a; b. Load reports", ROW, "none of them failed; 5 could not be checked", "did not pass"),
+        ("one failed, and some need reports", "1 FAILED, 5 NOT CHECKED (a skipped check fails the run): a", ROW, "at least one did not pass", "none of them failed"),
+        ("it stopped without its last line", "Traceback (most recent call last):", ROW, "at least one did not pass, or the check stopped", "none of them failed"),
+        ("all passed", "ALL PASSED", ROW.replace("FAIL", "PASS"), "", "security protections:")):
+    with tempfile.TemporaryDirectory(prefix="lg-installer-note-") as t:
+        with open(os.path.join(t, "log"), "w", encoding="utf-8") as fh:
+            fh.write(f"$ check: platform security protections\n  ok   one\n\n{last}\n$ check: the next\nPASS\n")
+        p = subprocess.run(["bash", "-c", f'set -Eeuo pipefail\nLOG="{t}/log"; OUT=""; RESULTS=("PASS  another" "$1")\n{sec_note}\nprintf \'%s\\n\' "$OUT"\n{ending}\nexit 0', "_", row],
+                           capture_output=True, text=True, timeout=60)
+    ok(f"{label}: said, " + ("with the command to run again, and the installer still ends with 2" if says else "nothing, and it ends with 0"),
+       bool(ending) and p.returncode == (2 if says else 0) and says in p.stdout and never not in p.stdout
+       and ("LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py" in p.stdout) == bool(says), (p.returncode, p.stdout, p.stderr[-200:]))
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

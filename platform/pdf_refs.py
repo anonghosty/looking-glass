@@ -88,12 +88,17 @@ def levels_from_records(records, levels=None, kinds=None):
     return levels
 
 
+def web_address(u):
+    """Is this an http(s) address? Only such an address is a reference, and only it becomes a link in a PDF."""
+    return isinstance(u, str) and u.startswith(("http://", "https://"))
+
+
 def refs_of(x_):
     """A name's sources: its own page first (Malpedia, NVD), then its references, each once (as the cards had them)."""
     seen, out = set(), []
     for u in [x_.get("url"), x_.get("nvd_url"), x_.get("cveorg_url"), x_.get("kev_url")] + list(x_.get("references") or []) \
             + list(x_.get("curated_references") or []):
-        if isinstance(u, str) and u.startswith(("http://", "https://")) and u not in seen:
+        if web_address(u) and u not in seen:
             seen.add(u); out.append(u)
     return out
 
@@ -272,10 +277,12 @@ def draw(doc, gs, intro, title="References"):
         for i, u in enumerate(refs, 1):
             lines = wrap(f"{i}. {u}", W - 2 * M - indent, 8.2) or [u]
             need(11 * len(lines) + 2)
+            linked = web_address(u)                       # any other address is printed as text
             for ln in lines:                              # every line of the address is the link
-                doc.text(M + indent, y - 9, ln, 8.2, link)
-                w = doc.c.stringWidth(ln, doc.F["r"], 8.2)
-                doc.c.linkURL(u, (M + indent, y - 11, M + indent + w, y - 1), relative=0)
+                doc.text(M + indent, y - 9, ln, 8.2, link if linked else MUTE)
+                if linked:
+                    w = doc.c.stringWidth(ln, doc.F["r"], 8.2)
+                    doc.c.linkURL(u, (M + indent, y - 11, M + indent + w, y - 1), relative=0)
                 y -= 11
 
     for g in gs:
@@ -410,8 +417,7 @@ def _write_json(path, d):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(d, fh, sort_keys=True)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+        os.replace(tmp, path)          # 600, as mkstemp made it: only the owner of data/ reads it
     except BaseException:
         try:
             os.unlink(tmp)

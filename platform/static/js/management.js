@@ -152,28 +152,28 @@
       const r = await fetch("/api/day/updates", { cache: "no-store", credentials: "same-origin" });
       if (!r.ok) return;
       j = await r.json();
-    } catch { return; }
+    } catch { return; }          // quiet: until the next minute asks again, the person is not told that a report was added
     const keys = (j.updates || []).map((u) => `${j.replay_day}|${u.label}|${u.seen_at}`);
     if (upd.day === null) { upd.day = j.replay_day; keys.forEach((k) => upd.seen.add(k)); return; }   // already in the figures
     if (j.replay_day !== upd.day) {
       upd.day = j.replay_day; keys.forEach((k) => upd.seen.add(k));
       said(`The new report day ${j.replay_day} is ready: the figures are being updated.`);
-      load(false, true); return;
+      void load(false, true); return;
     }
     const fresh = (j.updates || []).filter((u, i) => !upd.seen.has(keys[i]));
     keys.forEach((k) => upd.seen.add(k));
     if (!fresh.length) return;
     const at = fresh[fresh.length - 1].arrived_at || fresh[fresh.length - 1].seen_at || "";
     said(`Updated${at ? ` at ${String(at).slice(11, 16)} UTC` : ""}: ${fresh.map((u) => u.label).join(", ")} ${fresh.length > 1 ? "were" : "was"} added to ${j.replay_day}. The figures now include ${fresh.length > 1 ? "them" : "it"}.`);
-    load(false, true);
+    void load(false, true);
   }
-  checkUpdates();
+  window.LGLoader.later(checkUpdates());
   setInterval(checkUpdates, 60000);
 
   function setFilter(k, v) {
     const f = state.filters[state.plat];
     if (f[k] === v || !v) delete f[k]; else f[k] = v;
-    load();
+    void load();
   }
   const empty = (box, text = "Nothing for this selection.") => box.replaceChildren(el("p", "mg-empty", text));
 
@@ -312,7 +312,7 @@
         if (r.exploited) tags.append(el("span", "mg-tag bad", "Actively exploited"));
         if (r.cvss != null) tags.append(el("span", `mg-tag ${r.cvss >= 9 ? "bad" : r.cvss >= 7 ? "warn" : ""}`, `CVSS ${r.cvss}`));
         if (r.epss != null && r.epss >= 0.1) tags.append(el("span", "mg-tag warn", `EPSS ${pct(r.epss)}`));
-        if (r.infection) tags.append(el("span", "mg-tag bad", "Infection / category · calling botnet sinkholes"));
+        if (r.infection) tags.append(el("span", "mg-tag bad", "Infection / category · network communications"));
         else if (!r.cve) tags.append(el("span", "mg-tag", "Configuration / exposure"));
       } else if (r.family) tags.append(el("span", "mg-tag info", r.family.startsWith("actor:") ? "Threat actor" : "Malpedia"));
       else if (r.title) tags.append(el("span", "mg-tag ok", "Looking Glass definition"));
@@ -342,7 +342,8 @@
       }
       // the explanation opens under this row (and stays open while the selection changes)
       const openSet = state.open[plat], cache = state.explained[plat];
-      const show = async (on) => {
+      const show = (on) => window.LGLoader.later(unfold(on), (words) => inline.replaceChildren(el("p", "mg-empty", `Could not explain it: ${words}`)));
+      const unfold = async (on) => {
         on ? openSet.add(r.value) : openSet.delete(r.value);
         x.textContent = on ? "Hide" : "Explain"; x.setAttribute("aria-expanded", String(on)); item.classList.toggle("open", on);
         if (!on) { inline.replaceChildren(); return; }
@@ -396,6 +397,8 @@
   }
 
   // regions on the country's map (shapes from geoBoundaries, the same as Settings)
+  // a map nobody waits for: when it could not be drawn, that is said
+  const drawMap = (svg, rows, country) => window.LGLoader.later(regionMap(svg, rows, country), (words) => toast(`Could not draw the map: ${words}`, "bad"));
   async function regionMap(svg, rows, country) {
     // this drawing's own number: a drawing that waited for the shapes stops when a newer one started on this map
     // (audit 2026-11-27, 11-2: it compared the map's number with the newest, always equal, so both drew: a doubled map)
@@ -525,7 +528,7 @@
     if (fb.zoomed || state.mapWhole) {
       const a = sv("text", { x: 8, y: H - 8, class: "rn mg-frame", role: "button", tabindex: "0" }); a.style.fontSize = "10px";
       a.textContent = state.mapWhole ? "Whole country · show where the records are" : "Zoomed to the regions with records · show the whole country";
-      const flip = () => { state.mapWhole = !state.mapWhole; regionMap(svg, rows, country); };
+      const flip = () => { state.mapWhole = !state.mapWhole; drawMap(svg, rows, country); };
       a.addEventListener("click", flip); a.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
       svg.append(a);
     }
@@ -553,7 +556,7 @@
     c.append(top);
     const title = x.kind === "cve" ? (x.kev?.name || "") : (x.name || x.title || "");
     if (title && title !== name) c.append(el("h3", null, title));
-    if (row) c.append(el("p", "mg-ex-impact", state.plat === "comms" ? `${fmt(row.hosts)} devices · ${fmt(row.count)} events in this selection` : `${fmt(row.hosts)} hosts · ${fmt(row.count)} records in this selection`));
+    if (row) c.append(el("p", "mg-ex-impact", state.plat === "comms" ? `${window.LGShare.count(row.hosts, "device")} · ${window.LGShare.count(row.count, "event")} in this selection` : `${window.LGShare.count(row.hosts, "host")} · ${window.LGShare.count(row.count, "record")} in this selection`));
     const desc = x.description || x.text || x.reason;
     if (desc) c.append(el("p", "mg-ex-desc", desc));
     if (x.kind === "cve" && x.kev) {
@@ -624,12 +627,6 @@
     }
     return c;
   }
-  function closeDrawer() { $("mgDrawer").classList.remove("open"); $("mgDrawer").setAttribute("aria-hidden", "true"); $("mgScrim").hidden = true; }
-  $("mgDrawerClose").addEventListener("click", closeDrawer); $("mgScrim").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (e) => {        // only an open drawer, one layer per Escape (n20d)
-    if (e.key !== "Escape" || e.defaultPrevented || !$("mgDrawer").classList.contains("open")) return;
-    e.preventDefault(); closeDrawer();
-  });
 
   // ---------------- 7-day baseline
   // b.kpis[key] / b.items[name]: values of the 7 days before the report day (null = no report that day)
@@ -709,7 +706,7 @@
   let baseTimer;
   function pollBaseline(d) {
     clearTimeout(baseTimer);
-    if (d.baseline && d.baseline.building) baseTimer = setTimeout(() => { if (state.data === d) load(false, true); }, 6000);
+    if (d.baseline && d.baseline.building) baseTimer = setTimeout(() => { if (state.data === d) void load(false, true); }, 6000);
   }
 
   // ---------------- render everything
@@ -720,7 +717,7 @@
       ["infections", k.infections, "Infections", "malware families and categories", "violet"],
       ["multi_infected", k.multi_infected, "Several infections", "devices to clean up first", "amber"],
       ["cross_report", k.cross_report, "In several reports", "devices seen by more than one report", "red"],
-      ["regions", k.regions, "Regions affected", `${fmt(k.networks)} networks`, "teal"],
+      ["regions", k.regions, "Regions affected", window.LGShare.count(k.networks, "network"), "teal"],
       ["events", k.events, "Events", `${pct(k.share_of_day, 1)} of the day`, "slate"],
     ] : [
       ["hosts", k.hosts, "Internet-facing hosts", `${fmt(k.services)} services exposed`, "blue"],
@@ -760,7 +757,7 @@
       const s = el("select", "lg-enhance mg-dd"); s.setAttribute("aria-label", label); s.dataset.caption = label;
       s.append(new Option(`All ${label === "Severity" ? "severities" : "of them"}`, ""));
       for (const o of opts) { const v = typeof o === "object" ? o.value : o, l = typeof o === "object" ? o.label : o; s.append(new Option(l, v)); }
-      s.value = f[k] || ""; s.addEventListener("change", () => { if (s.value) f[k] = s.value; else delete f[k]; load(); });
+      s.value = f[k] || ""; s.addEventListener("change", () => { if (s.value) f[k] = s.value; else delete f[k]; void load(); });
       row.append(s); window.LGSelect?.enhance(s);
     }
     const act = $("mgActive"); act.replaceChildren();
@@ -771,9 +768,9 @@
         const lbl = (FILTERS[state.plat].find((x) => x[0] === k) || [k, k])[1];
         const facet = (d.facets[k] || []).find((o) => (typeof o === "object" ? o.value : o) === f[k]);
         const chip = el("button", "mg-chip"); chip.type = "button"; chip.append(el("span", null, `${lbl}: ${typeof facet === "object" ? facet.label : f[k]}`), el("b", null, "×"));
-        chip.title = "Remove this filter"; chip.addEventListener("click", () => { delete f[k]; load(); }); act.append(chip);
+        chip.title = "Remove this filter"; chip.addEventListener("click", () => { delete f[k]; void load(); }); act.append(chip);
       }
-      const reset = el("button", "mg-reset", "Reset all"); reset.type = "button"; reset.addEventListener("click", () => { state.filters[state.plat] = {}; load(); }); act.append(reset);
+      const reset = el("button", "mg-reset", "Reset all"); reset.type = "button"; reset.addEventListener("click", () => { state.filters[state.plat] = {}; void load(); }); act.append(reset);
     }
   }
   // Unusual this week (unusual.py): per day, how many network-and-report threads were well above their normal, and the
@@ -832,7 +829,7 @@
   }
   function render() {
     const d = state.data, comms = d.platform === "comms";
-    unusualCard();
+    void unusualCard();
     window.LGTime?.set(d.tz);              // the CSIRT's time zone that day (Settings > Country)
     document.body.dataset.plat = d.platform;
     for (const b of document.querySelectorAll("button[data-plat]")) b.setAttribute("aria-selected", String(b.dataset.plat === d.platform));
@@ -856,7 +853,7 @@
     baselineCard(d); pollBaseline(d);
     const pk = d.peak_hour != null ? Date.parse(`${d.day}T00:00:00Z`) + d.peak_hour * 3600000 : null;
     $("tTrend").textContent = `${comms ? "Events" : "Records"} per hour (UTC)${d.peak_hour != null ? ` · peak ${String(d.peak_hour).padStart(2, "0")}:00 UTC${window.LGTime ? window.LGTime.also(pk, false) : ""}` : ""}`;
-    regionMap($("chMap"), d.regions, d.country);
+    drawMap($("chMap"), d.regions, d.country);
     regionTree($("chRegions"), d);
     const T = d.totals || {}, whole = comms ? d.kpis.events : d.kpis.records;     // every donut's share is of the whole
     donut($("chSectors"), d.sectors, "sector", comms ? "events" : "records", whole);
@@ -1005,7 +1002,7 @@
       const code = hasAlt ? ALT[b.dataset.plat] : (state.filters[state.plat] || {}).code;
       state.plat = b.dataset.plat;
       if (code) state.filters[state.plat] = { ...(state.filters[state.plat] || {}), code };
-      load(!EMBED);
+      void load(!EMBED);
     });
   }
   // an analyst code of one platform, shown alone in a review (an older finding, no ?alt=): the other platform has none
@@ -1017,15 +1014,15 @@
       b.title = `This drill-down has no devices on ${b.dataset.plat === "comms" ? "network communications" : "services"}.`;
     }
   }
-  $("mgDay").addEventListener("change", () => { state.day = $("mgDay").value; load(); });
+  $("mgDay").addEventListener("change", () => { state.day = $("mgDay").value; void load(); });
   // back on the page after midnight (UTC): the days have moved on, so the list and the figures are fetched again,
   // quietly (review 2026-11-13: the day picker stayed on the old days until the page was reloaded)
   let openedOn = new Date().toISOString().slice(0, 10);
   document.addEventListener("visibilitychange", () => {
     const today = new Date().toISOString().slice(0, 10);
-    if (document.visibilityState === "visible" && today !== openedOn && state.data) { openedOn = today; load(false, true); }
+    if (document.visibilityState === "visible" && today !== openedOn && state.data) { openedOn = today; void load(false, true); }
   });
-  $("mgDemo").addEventListener("click", () => { state.demo = !state.demo; $("mgDemo").setAttribute("aria-pressed", String(state.demo)); state.filters[state.plat] = {}; load(state.demo ? "Opening the demonstration data" : true); });
+  $("mgDemo").addEventListener("click", () => { state.demo = !state.demo; $("mgDemo").setAttribute("aria-pressed", String(state.demo)); state.filters[state.plat] = {}; void load(state.demo ? "Opening the demonstration data" : true); });
   // the reports' regions are on none of the selected country's regions: ask before the report (without the map,
   // or fix the country first: admins in Settings, management users through their administrator)
   function mapWarning() {
@@ -1105,7 +1102,7 @@
     main.replaceChildren(box);
   }
   // opened from a finding (/management?code=LG-C-…): the portal shows exactly that combination, on its platform
-  (async () => {
+  window.LGLoader.later((async () => {
     const qs = new URLSearchParams(location.search);
     const code = (qs.get("code") || "").trim().toUpperCase();
     // embedded in a review page (review.html): the portal's own figures, without its header
@@ -1152,10 +1149,10 @@
     }
     // a day given in the address (a review's drill-down opens on its own last reported day)
     if (/^\d{4}-\d{2}-\d{2}$/.test(qs.get("day") || "")) state.day = qs.get("day");
-    load(true);
+    void load(true);
     // its cards at the bottom used to appear after the page: the page's logo now waits for them (2026-11-15)
     if (qs.get("embed") !== "1" && !code) (window.LGLoader?.wait || ((p) => p))(intelligence());
-  })();
+  })(), (words) => { window.LGLoader.ready(); toast(`Could not open the portal: ${words}`, "bad"); });
   // Shadowserver's Intelligence reports: each group's total today against the usual, and its 7 days (counts only, never a
   // host: /api/intelligence/totals, intelligence.py)
   async function intelligence() {

@@ -37,7 +37,8 @@
   // where these devices were seen: one row per exact set of reports, adding up to every device
   function seenCard(e) {
     const w = el("article", "ce-src");
-    w.append(el("b", null, `Where these devices were seen${(e.any_of || []).length ? ", on any of these days" : ""}: ${pl(e.tally.devices, "device")}`), window.LGTally.draw(e.tally, GROUPS), window.LGTally.byReport(e.sources, e.tally.devices, GROUPS));
+    w.append(el("b", null, `Where these devices were seen${(e.any_of || []).length ? ", on any of these days" : ""}: ${pl(e.tally.devices, "device")}`), ...(e.stores?.differ ? [el("p", "cb-hint", window.LGTally.days(e.stores))] : []),
+      window.LGTally.draw(e.tally, GROUPS), window.LGTally.byReport(e.sources, e.tally.devices, GROUPS));
     return w;
   }
   function draw(out, e, tick, names) {
@@ -45,8 +46,8 @@
     if (e.tally) out.append(seenCard(e));
     const sec =(title, n, cls) => { const c = el("article", `ce-sec ${cls}`); const h = el("header"); h.append(el("i"), el("b", null, title), el("span", null, n)); c.append(h); out.append(c); return c; };
     // infections
-    const inf = sec("Infections", e.infections.length ? `${pl(e.infections_hosts, "device")} calling botnet sinkholes` : "none", "inf");
-    if (!e.infections.length) inf.append(el("p", "cb-hint", "None of these devices calls a botnet sinkhole in the days in memory."));
+    const inf = sec("Infections", e.infections.length ? `${pl(e.infections_hosts, "device")} in the network communications reports` : "none", "inf");
+    if (!e.infections.length) inf.append(el("p", "cb-hint", "None of these devices is in the network communications reports of the days in memory."));
     for (const i of e.infections) {
       const r = el("div", "ce-row"); r.append(el("code", "ce-name", i.name), el("span", "ce-n", pl(i.hosts, "device")));
       r.append(setsOf(i));
@@ -111,7 +112,7 @@
     const inf = rv.sent_infections || [], iss = rv.sent_issues || [];
     if (!inf.length && !iss.length) return;
     const w = el("article", "ce-sec cve"); const h = el("header"); h.append(el("i"), el("b", null, "Infections and CVEs/issues added"), el("span", null, `${inf.length + iss.length} ticked`)); w.append(h);
-    for (const x of inf) { const r = el("div", "ce-row"); r.append(el("code", "ce-name", x.name), el("span", "ce-n", pl(x.hosts, "device")), el("span", "ce-sub", "infection (calling botnet sinkholes)")); w.append(r); }
+    for (const x of inf) { const r = el("div", "ce-row"); r.append(el("code", "ce-name", x.name), el("span", "ce-n", pl(x.hosts, "device")), el("span", "ce-sub", "infection (network communications)")); w.append(r); }
     for (const x of iss) { const r = el("div", "ce-row"); const c = el("span", `ce-chip${/^CVE-/i.test(x.name) ? " cve" : ""}`, x.name); r.append(c, el("span", "ce-n", pl(x.hosts, "device"))); w.append(r); }
     out.append(w);
   }
@@ -292,7 +293,7 @@
       const lab = el("label", "ce-net"), cb = el("input"); cb.type = "checkbox"; cb.value = n.network;
       const what = el("span", "ce-net-seen");
       // a pattern code's organisations count devices (the lead on point 8: "Yes: "devices".")
-      lab.append(cb, el("span", null, n.network), el("small", null, `${word === "pattern" ? pl(n.devices, "device") : `${fmt(n.devices)} IP`} · ${fmt(n.records)} records`), what);
+      lab.append(cb, el("span", null, n.network), el("small", null, `${word === "pattern" ? pl(n.devices, "device") : `${fmt(n.devices)} IP`} · ${window.LGShare.count(n.records, "record")}`), what);
       cb.addEventListener("change", () => { lab.classList.toggle("on", cb.checked); onChange(); });
       boxes.push([cb, lab, what, n.network]); list.append(lab);
     }
@@ -350,7 +351,7 @@
     }
     const word = isPattern(entry) ? "pattern" : "combination";     // a pattern code's search (lgsearch): its own words
     w.append(el("p", "cb-hint", pat ? "Tick above the infections, CVEs/issues and across-report patterns the report should carry (none: the whole pattern), and below the organisations it is for: one sends only that organisation's devices, several open a case with one sub-finding each. A manager approves it and names the advisor who writes the advisory and generates the report from exactly this search, or rejects it."
-      : "These devices turn up in no other report, so there are no across-report views to tick. Send the combination to a manager: they approve it and name the advisor who writes the advisory and generates the report from exactly this search, or reject it."));
+      : `${st.summary?.across?.unread ? "There" : "These devices turn up in no other report, so there"} are no across-report views to tick. ` + "Send the combination to a manager: they approve it and name the advisor who writes the advisory and generates the report from exactly this search, or reject it."));
     // the infections and CVEs/issues on these devices: tick those the report should carry (management decides); a
     // pattern's are ticked in its analysis above, not listed twice
     const pv = st.preview || {};
@@ -410,7 +411,7 @@
     // the box under its loading line until the search's state is known: it used to be drawn, then replaced (2026-11-15)
     window.LGLoader?.pane?.(c, "Reading this search's state…", () => stP);
     c.append(el("h3", null, "Across every category"),
-      el("p", "cb-hint", `What these ${pl(s.devices, "device")} show in the other categories: the services reports they are in (with their pattern codes), the CVEs and issues on them, the infections they call sinkholes as. Added to this report for its generation.`));
+      el("p", "cb-hint", `What these ${pl(s.devices, "device")} show in the other categories: the services reports they are in (with their pattern codes), the CVEs and issues on them, the infections they have in the network communications reports. Added to this report for its generation.`));
     const out = el("div", "ce-out");
     const go = el("button", "lg-btn primary", "Add the analysis across every category to this report"); go.type = "button";
     const msg = el("span", "cb-hint");
@@ -438,7 +439,7 @@
     // a pattern code (LG-O, LG-XO, LG-AB, LG-KP): the analysis is its drill-down (infections, CVEs and issues, the
     // across-report patterns, the organisations), so it runs on its own when the search is shown, as an LG-X code's
     // across-report view does (the user, 2026-12-11: "no deep drill down capabilities like the other codes")
-    if (!s.enrich && isPattern(entry)) enrich();
+    if (!s.enrich && isPattern(entry)) void enrich();
     // the request to management: an analyst code of exactly these devices, as a finding
     const req = el("details", "ce-req");
     req.append(el("summary", null, "Send to management as a finding, for the researchers' analysis"));

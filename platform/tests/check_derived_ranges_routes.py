@@ -242,6 +242,14 @@ ok("…audited the same way: 'address range removed', the count and the same fin
 ok("…its number is shown again; the derived range stays masked",
    not masked(INSIDE) and (masked(str(int(__import__("ipaddress").ip_address("192.0.2.130")))) != OFF))
 stepup.harness_off(False)
+from flask import Flask  # noqa: E402
+import types  # noqa: E402
+bare = Flask("asn-ranges-old-session")
+AP.install(bare, {"data_dir": D, "settings": None, "has_perm": lambda p: True, "csrf_ok": lambda: True, "fresh": lambda: False,
+                  "audit": None, "throttle": types.SimpleNamespace(address_locked=lambda ip: True)})
+r = bare.test_client().post("/api/settings/asn-ranges", json={"add": NEW})
+ok("a session older than 12 hours at a locked address: refused, and told not to sign out", r.status_code == 403
+   and r.get_json().get("reauth") and "Do not sign out" in r.get_json()["error"], r.get_json(silent=True))
 
 print("4. No range of the table in a log file")
 logged = []

@@ -38,7 +38,7 @@
     for (const [k, p] of Object.entries(PANES)) if (p) p.hidden = which !== k;
     const bar = $("applyBar"); if (bar) bar.classList.toggle("st-tab-off", which !== "general");
     try { history.replaceState(null, "", which === "general" ? location.pathname : `#${which}`); } catch { /* */ }
-    if (which === "workers" && !loaded) { loaded = true; load(); }
+    if (which === "workers" && !loaded) { loaded = true; showPane(); }
     document.dispatchEvent(new CustomEvent("lg:settings-tab", { detail: which }));
   }
   for (const b of tabs) b.addEventListener("click", () => show(b.dataset.stTab));
@@ -48,24 +48,21 @@
   const body = $("wkBody"), msg = $("wkMsg");
   const say = (t, bad) => { msg.textContent = t || ""; msg.classList.toggle("bad", !!bad); };
 
+  // steps nobody waits for: what was read but could not be shown is said, for a card in the card
+  const showPane = (keepMsg) => window.LGLoader.later(load(keepMsg), (words) => say(words, true));
+  const notShown = (id) => (words) => $(id)?.append(el("p", "fd-empty", `Could not show it: ${words}`));
+  const showWeek = () => window.LGLoader.later(loadWeek(), notShown("wkWeek")), showHeld = () => window.LGLoader.later(loadHeld(), notShown("wkHeld"));
   async function load(keepMsg) {
     try { S = await api("/api/pipeline/settings"); } catch (e) { body.replaceChildren(el("p", "fd-empty", window.LGLoader.errorText(e))); return; }
     if (!keepMsg) say("");
     draw();
-    loadWeek();
-    loadHeld();
+    showWeek();
+    showHeld();
   }
 
   function field(f, locked) {
     const w = el("label", "st-field wk-field");
     let inp;
-    if (f.kind === "bool") {           // the box first, its label beside it, the help underneath (like the sender check)
-      inp = el("input"); inp.type = "checkbox"; inp.checked = String(f.value).toLowerCase() === "true";
-      inp.dataset.key = f.key; inp.dataset.kind = f.kind; inp.disabled = locked;
-      const row = el("span", "check-row wk-check"); row.append(inp, el("span", null, f.label)); w.append(row);
-      if (f.help) w.append(el("small", "muted", f.help));
-      return w;
-    }
     if (f.kind === "choice") {          // one of a few: radio buttons, the value read back by values()
       const box = el("div", "wk-field wk-choice"); box.append(el("span", null, f.label));
       const grp = el("div", "wk-radios"); grp.dataset.key = f.key; grp.dataset.kind = "choice"; grp.setAttribute("role", "radiogroup");
@@ -108,6 +105,7 @@
     // the unlock countdown belongs to the drawing it counts on: stopped at every redraw, and once it reaches zero it
     // asks again only once (audit 2026-11-27, 11-10: drawn locked, the old countdown went on calling load() every second)
     clearInterval(timer); timer = null;
+    drawCert();
     body.replaceChildren();
     if (!S.found) { body.append(el("p", "fd-empty", S.message)); return; }
     const locked = !S.unlocked;
@@ -130,7 +128,7 @@
           if (!lk.isConnected) return;               // the bar was drawn again meanwhile, from the server: it says how it is
           lk.disabled = false; say(`These settings may still be unlocked. ${window.LGLoader.errorText(e, true)}`, true); return;
         }
-        say(""); S._until = 0; clearInterval(timer); load();
+        say(""); S._until = 0; clearInterval(timer); window.LGLoader.later(load(), (words) => say(words, true));
       });
       lockBar.append(lk);
     }
@@ -154,7 +152,7 @@
         box.append(el("h4", null, `Waiting for the pipeline's next run (${pend.length})`));
         const ul = el("ul");
         pend.forEach((r) => {
-          const li = el("li", null, `${r.at.replace("T", " ").slice(0, 16)} UTC · ${r.by_name || "an administrator"} · ${r.kind === "settings" ? Object.entries(r.values || {}).map(([k, v]) => `${k} → ${v}`).join(", ") : r.kind === "release" ? `release ${r.qid}` : r.values}`);
+          const li = el("li", null, `${r.at.replace("T", " ").slice(0, 16)} UTC · ${r.by_name || "an administrator"} · ${r.kind === "settings" ? Object.entries(r.values || {}).map(([k, v]) => `${k} → ${v}`).join(", ") : r.kind === "release" ? `release ${r.qid}` : r.kind === "mailcert" ? certAsked(r) : r.values}`);
           // a change that makes the pipeline less strict waits for someone on the server (worker_settings.weakens)
           if ((r.weakens || []).length) {
             const w = el("div", "wk-confirm");
@@ -217,8 +215,7 @@
   function values() {
     const out = {};
     for (const inp of body.querySelectorAll(".wk-groups [data-key]")) {
-      out[inp.dataset.key] = inp.dataset.kind === "bool" ? String(inp.checked)
-        : inp.dataset.kind === "choice" ? (inp.querySelector("input:checked")?.value ?? "") : inp.value;
+      out[inp.dataset.key] = inp.dataset.kind === "choice" ? (inp.querySelector("input:checked")?.value ?? "") : inp.value;
     }
     const on = $("wkAuthOn"), blk = $("wkAuthBlock");
     if (on) out.MAIL_AUTH = !on.checked ? "off" : blk.checked ? "enforce" : "log";
@@ -237,7 +234,7 @@
       S._until = 0; clearInterval(timer);
       await load(true);
       say(d.changed.length ? `${d.changed.join(", ")}: ${d.note}` : d.note);
-    } catch (e) { say(window.LGLoader.errorText(e, true), true); btn.disabled = false; if (e.locked) load(true); }
+    } catch (e) { say(window.LGLoader.errorText(e, true), true); btn.disabled = false; if (e.locked) showPane(true); }
   }
 
   // ---------------- the password, to unlock
@@ -258,6 +255,105 @@
       catch (e) { out.textContent = window.LGLoader.errorText(e, true); go.disabled = false; inp.select(); }
     });
     document.body.append(back, m); inp.focus();
+  }
+
+  // ---------------- the mail server's expired certificate, accepted for now: outside the lock, a fresh check instead
+  const CERT_GREY = {
+    good: "The certificate is good. There is nothing to accept.",
+    unused: "Not used: the reports are not fetched over IMAP.",
+    old: "It expired more than 90 days ago. It must be renewed.",
+    other: "The mail server shows another expired certificate than the one the pipeline knew while it was good. Ask whoever runs the mail server.",
+    record: "What the pipeline knew of the certificate cannot be used, so no expired one is accepted. The bell says what to do on the server.",
+    unsaved: "The pipeline could not keep what it knows of the certificate. The bell says what to do on the server.",
+    own_file: "The mail server has a certificate file of its own: put the new certificate in the file that IMAP_TLS_CA_FILE names.",
+  };
+  const CERT_LAST = {
+    serial: "the serial number is not this certificate's", changed: "the mail server showed another certificate",
+    other: "it is not the one the pipeline knew while it was good", old: "it expired more than 90 days ago",
+    stale: "the request was older than 6 hours", unsaved: "the pipeline could not keep it",
+  };
+  const CERT_KNOWN = "Serial number not compared; Looking Glass knows this certificate.";
+  const CERT_NEVER = "Looking Glass never saw this certificate while it was good.";
+  const certTime = (t) => `${t.replace("T", " ").slice(0, 16)} UTC`;
+  const certAsked = (r) => `the mail server's expired certificate: ${r.on ? `accept ${r.certificate} for now, serial number ${r.serial}` : "no longer accepted"}`;
+  let certForm = "";                       // the certificate whose form is open: a redraw keeps what is being typed
+
+  /** what the serial number showed, once it is accepted */
+  function certSerial(m) {
+    if (m.serial === "confirmed") return "Serial number confirmed.";
+    return m.known_since ? CERT_KNOWN : "The serial number was not compared: confirmed by nobody outside.";
+  }
+
+  function certWords(m) {
+    if (m.waiting) {
+      if (!m.waiting.on) return "Sent: off from the next run.";
+      const none = m.known_since ? CERT_KNOWN : "Serial number not compared.";
+      return `Sent, checked at the next run (within about 30 minutes), or run the pipeline now. ${m.waiting.serial ? "Serial number given." : none}`;
+    }
+    if (m.state === "on") {
+      return `On${m.on_since ? ` since ${certTime(m.on_since)}` : ""}. E-mail is read, but this is not recommended: still have the certificate renewed. It turns itself off once it is good. ${certSerial(m)}${m.known_since ? "" : ` ${CERT_NEVER}`}`;
+    }
+    if (m.state === "expired") {
+      const last = Object.hasOwn(CERT_LAST, m.last.word) ? `Not accepted${m.last.at ? ` (${certTime(m.last.at)})` : ""}: ${CERT_LAST[m.last.word]}. ` : "";
+      return `${last}It expired${m.expires ? ` on ${m.expires}` : ""}. No e-mail is read; the reports wait in the mailbox. Ask whoever runs the mail server to renew it.`;
+    }
+    if (m.state === "good" && m.off_on) return `The certificate is good again. This turned itself off on ${m.off_on}.`;
+    return CERT_GREY[m.state] || "";
+  }
+
+  function drawCert() {
+    const c = $("wkMailCert"); if (!c) return;
+    const m = S.mail_cert;
+    if (!S.found || !m) { c.replaceChildren(); certForm = ""; return; }
+    if (certForm && !m.armed && m.state === "expired" && !m.waiting && m.sha256 === certForm) return;
+    certForm = "";
+    const w = el("div", "wk-sender"), line = el("div"), l = el("label", "check-row wk-check"), box = el("input");
+    const words = el("small", "muted", m.ready ? certWords(m) : "The pipeline says more after its next run.");
+    const on = m.waiting ? m.waiting.on : m.armed || m.state === "on";
+    box.type = "checkbox"; box.checked = on;
+    // it can always be switched off, whatever the state; on only while there is an expired certificate that may be accepted
+    box.disabled = !(on || (m.ready && m.state === "expired" && m.sha256 && !m.waiting));
+    l.append(box, el("span", null, "Accept the expired certificate for now")); line.append(l, words); w.append(line);
+    const err = el("p", "wk-err"); err.setAttribute("role", "alert");
+    c.replaceChildren(el("h3", null, "The mail server's certificate"), w, err);
+    let form = null;
+    box.addEventListener("change", async () => {
+      err.textContent = "";
+      if (on) {
+        box.disabled = true;
+        try { const d = await api("/api/pipeline/mail-certificate/off", {}); await load(true); say(d.note); }
+        catch (e) { box.checked = true; box.disabled = false; err.textContent = window.LGLoader.errorText(e, true); }
+      } else if (box.checked) {
+        certForm = m.sha256; form = certAsk(m, box, err); w.append(form);
+      } else {
+        certForm = ""; form.remove();
+      }
+    });
+  }
+
+  /** the certificate's fingerprint to compare, the serial number if they gave one, and Verify */
+  function certAsk(m, box, err) {
+    const f = el("form", "wk-confirm"); f.autocomplete = "off";
+    f.append(el("span", null, "Ask whoever runs the mail server for the certificate's SHA-256 fingerprint and compare it with this one:"),
+      el("code", null, m.sha256.toUpperCase().match(/../g).join(":")),
+      el("p", null, m.known_since ? `Looking Glass has known this certificate since ${m.known_since}, while it was good.` : CERT_NEVER));
+    const l = el("label", "wk-field"), serial = el("input", "wk-in mono");
+    serial.type = "text"; serial.maxLength = 130; serial.autocomplete = "off"; serial.spellcheck = false;
+    l.append(el("span", null, "Serial number, as they gave it to you (optional)"), serial,
+      el("small", "muted", m.known_since ? "Not needed: Looking Glass has compared it with the one it knew while it was good."
+        : "The pipeline compares it at its next run. It only shows that somebody asked them, no more. Left empty, it is not compared: the certificate is then confirmed by nobody outside."));
+    const acts = el("div", "wk-acts"), go = el("button", "lg-btn primary", "Verify"), no = el("button", "pill-btn", "Cancel");
+    go.type = "submit"; no.type = "button"; acts.append(go, no);
+    f.append(l, el("p", null, "Not recommended: whoever holds this certificate's key and sits between the two servers can read the mailbox's sign-in."), acts);
+    no.addEventListener("click", () => { certForm = ""; box.checked = false; err.textContent = ""; f.remove(); box.focus(); });
+    f.addEventListener("submit", async (ev) => {
+      ev.preventDefault(); go.disabled = true; err.textContent = "";
+      try {
+        const d = await api("/api/pipeline/mail-certificate", { sha256: m.sha256, serial: serial.value });
+        certForm = ""; await load(true); say(d.note);
+      } catch (e) { err.textContent = window.LGLoader.errorText(e, true); go.disabled = false; }
+    });
+    return f;
   }
 
   // ---------------- the Shadowserver report API key
@@ -455,7 +551,7 @@
       });
       if (!yes) return;
       go.disabled = true;
-      try { const r = await api("/api/pipeline/release", { ids: chosen.map((h) => h.id) }); say(r.note); loadHeld(); }
+      try { const r = await api("/api/pipeline/release", { ids: chosen.map((h) => h.id) }); say(r.note); showHeld(); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); sync(); }
     });
     t.append(tb); const wrap = el("div", "table-wrap"); wrap.append(t); c.append(wrap);

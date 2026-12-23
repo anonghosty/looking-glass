@@ -139,11 +139,12 @@
 
   function openView(name, day) {
     Object.assign(view, { name, day, filters: {}, q: "", reveal: false });
-    fetchView(true);
+    showView(true);
   }
 
   // only the newest read draws: a slower, older answer (another day, a chip removed) never draws over a newer one
   let viewSeq = 0;
+  const showView = (scroll) => window.LGLoader.later(fetchView(scroll), (words) => $("itView").replaceChildren(el("p", "fd-empty", `Could not show it: ${words}`)));
   async function fetchView(scroll) {
     const seq = ++viewSeq;
     const pane = $("itView"); pane.hidden = false;
@@ -170,7 +171,7 @@
     const right = el("div", "it-vh-acts");
     const sel = el("select", "it-dayselect lg-enhance"); sel.setAttribute("aria-label", "Day");
     for (const dd of [...d.days].reverse()) { const o = new Option(dayLabel(dd), dd); if (dd === d.day) o.selected = true; sel.append(o); }
-    sel.addEventListener("change", () => { view.day = sel.value; fetchView(false); });
+    sel.addEventListener("change", () => { view.day = sel.value; showView(false); });
     const close = el("button", "pill-btn", "Close"); close.type = "button";
     close.addEventListener("click", () => { pane.hidden = true; pane.replaceChildren(); });
     right.append(sel, close); head.append(t, right); pane.append(head);
@@ -188,17 +189,17 @@
         const [kl, vl] = label(k, v);
         const chip = el("span", "fchip part"); const b = el("b", null, `${kl}:`); const s = el("span", "mono", vl);
         const x = el("button", null, "×"); x.type = "button"; x.title = "Remove this part (widen the selection)";
-        x.addEventListener("click", () => { const rest = (view.filters[k] || []).filter((y) => y !== v); if (rest.length) view.filters[k] = rest; else delete view.filters[k]; fetchView(false); });
+        x.addEventListener("click", () => { const rest = (view.filters[k] || []).filter((y) => y !== v); if (rest.length) view.filters[k] = rest; else delete view.filters[k]; showView(false); });
         chip.append(b, s, x); parts.append(chip);
       }
-      if (view.q) { const chip = el("span", "fchip part"); const x = el("button", null, "×"); x.type = "button"; x.addEventListener("click", () => { view.q = ""; fetchView(false); }); chip.append(el("b", null, "Search:"), el("span", "mono", view.q), x); parts.append(chip); }
-      const clr = el("button", "pill-btn", "Clear"); clr.type = "button"; clr.addEventListener("click", () => { view.filters = {}; view.q = ""; fetchView(false); }); parts.append(clr);
+      if (view.q) { const chip = el("span", "fchip part"); const x = el("button", null, "×"); x.type = "button"; x.addEventListener("click", () => { view.q = ""; showView(false); }); chip.append(el("b", null, "Search:"), el("span", "mono", view.q), x); parts.append(chip); }
+      const clr = el("button", "pill-btn", "Clear"); clr.type = "button"; clr.addEventListener("click", () => { view.filters = {}; view.q = ""; showView(false); }); parts.append(clr);
     }
     const sf = el("form", "it-search");
     const inp = el("input", "fd-in"); inp.type = "search"; inp.placeholder = "Search every field (an address, a domain, a word)"; inp.value = d.q || ""; inp.maxLength = 120;
     inp.setAttribute("aria-label", "Search the records");
     const go = el("button", "pill-btn", "Search"); go.type = "submit";
-    sf.append(inp, go); sf.addEventListener("submit", (e) => { e.preventDefault(); view.q = inp.value.trim(); fetchView(false); });
+    sf.append(inp, go); sf.addEventListener("submit", (e) => { e.preventDefault(); view.q = inp.value.trim(); showView(false); });
     pane.append(parts, sf);
     // the figures
     const st = d.stats || {};
@@ -252,7 +253,7 @@
           const on = (view.filters[fc.key] || []).includes(v.value);
           if (!on) {
             li.classList.add("click"); li.tabIndex = 0; li.setAttribute("role", "button");
-            const add = () => { view.filters[fc.key] = [...(view.filters[fc.key] || []), v.value]; fetchView(false); };
+            const add = () => { view.filters[fc.key] = [...(view.filters[fc.key] || []), v.value]; showView(false); };
             li.addEventListener("click", add); li.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
           } else li.classList.add("on");
           list.append(li);
@@ -270,7 +271,7 @@
     if (d.can_reveal) {
       const rv = el("button", "pill-btn", view.reveal ? "Mask the accounts again" : "Show the accounts"); rv.type = "button";
       rv.title = view.reveal ? "" : "Leaked accounts are masked. Showing them is written to the audit log.";
-      rv.addEventListener("click", () => { view.reveal = !view.reveal; fetchView(false); }); acts.append(rv);
+      rv.addEventListener("click", () => { view.reveal = !view.reveal; showView(false); }); acts.append(rv);
     }
     if (d.total && !d.masked_view) {             // the masked view (external accounts) downloads nothing
       // the view goes in the request body, never the address; the file comes back and is saved from the page
@@ -401,7 +402,7 @@
     if (!svc.length && !(d.issues || []).length && !(d.infections || []).length) body.append(el("p", "fd-empty", "Nothing else known for this host on those days."));
     if (svc.length) body.append(el("p", null, `Services reports: ${svc.map((s) => s.title || s.report).join(", ")}`));
     if ((d.issues || []).length) body.append(el("p", null, `CVEs and issues: ${d.issues.map((i) => i.name).join(", ")}`));
-    if ((d.infections || []).length) body.append(el("p", null, `Calling sinkholes as: ${d.infections.map((i) => i.name).join(", ")}`));
+    if ((d.infections || []).length) body.append(el("p", null, `In the network communications reports as: ${d.infections.map((i) => i.name).join(", ")}`));
     box.lastChild.replaceWith(body);
   }
 
@@ -441,5 +442,5 @@
     return box;
   }
 
-  load();
+  window.LGLoader.later(load(), (words) => main.append(el("p", "fd-empty", `Could not show it: ${words}`)));
 })();

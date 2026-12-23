@@ -109,7 +109,7 @@
     } catch { failed = true; paint(); /* offline for a moment: said in the panel; the next refresh catches up */ }
     finally {
       inFlight = false;
-      if (again) { again = false; refresh(); }
+      if (again) { again = false; void refresh(); }
     }
   }
   async function clear(body) {
@@ -213,14 +213,15 @@
     openFor = b; panel.hidden = false; fill(false);
     const r = b.getBoundingClientRect();
     panel.style.top = `${Math.round(r.bottom + 8 + window.scrollY)}px`;
-    panel.style.right = `${Math.max(8, Math.round(document.documentElement.clientWidth - r.right))}px`;
+    const width = document.documentElement.clientWidth;      // on a phone the bell stands far from the right edge: the panel stays inside the window
+    panel.style.right = `${Math.max(8, Math.min(Math.round(width - r.right), width - panel.offsetWidth - 8))}px`;
     b.setAttribute("aria-expanded", "true");
     clearTimeout(openTimer); panel.classList.remove("opening");
     if (!calm()) {
       void panel.offsetWidth; panel.classList.add("opening");
       openTimer = setTimeout(() => panel && panel.classList.remove("opening"), 400);
     }
-    refresh();
+    void refresh();
     // focus into the list, so Tab from the bell reaches it (it sits at the end of the page; review 2026-11-13)
     setTimeout(() => panel.querySelector("a, button")?.focus({ preventScroll: true }), 0);
   }
@@ -252,7 +253,7 @@
     close();
     b?.focus({ preventScroll: true });
   }, true);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-  const start = () => { place(); refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 60000); };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
+  const start = () => { place(); void refresh(); setInterval(() => { if (!document.hidden) void refresh(); }, 60000); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

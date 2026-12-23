@@ -252,7 +252,7 @@ ok("the live summary: N networks, M address blocks, K other ranges (singular and
 # what Apply settings sends: wanted() (settings.js), whose object since 2026-12-11 also carries ops_start / ops_missing
 wanted = sj.split("function wanted() {", 1)[1].split("\n  }\n", 1)[0] if "function wanted() {" in sj else ""
 ok("the settings saved as before: country, time zone, whole networks as AS numbers, chosen blocks and other ranges as address ranges",
-   'return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort() : [],' in wanted
+   'return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort(byText) : [],' in wanted
    and 'cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [],' in wanted
    and "body: JSON.stringify({ ...w, block_networks: blockNetworks() })" in sj and "const w = wanted();" in sj
    and "const cidrList = () => others.slice();" in sj and "const blockList = () => [...allPicked()];" in sj

@@ -17,7 +17,8 @@ data folder's bell item. Static: the source is read (ast for Python), nothing is
    just now" messages (app.py, api_errors.py), and for the data folder's bell title (data_mode_check.py); the journal
    words and the command named exist in the code; both people-codes key titles of the bell (short, unreadable) are
    named as person_code.py has them.
-5. CHANGELOG.md: the auditor's line and the two Fixed lines are under Unreleased.
+5. CHANGELOG.md: the auditor's line and the two Fixed lines are in it, wherever their release's part stands; one taken
+   out is found.
 Negative mode: HELD_DOCS_ROOT=<a tree without heldfix> must FAIL.
 Run: .venv/bin/python -I -B tests/check_held_docs_truth.py"""
 import ast
@@ -219,18 +220,20 @@ ok("TECHNICAL_REFERENCE (both copies) names the damaged-key bell titles, the log
    "code has the minute (LOG_EVERY = 60) and logs at error", not tr_key and "LOG_EVERY = 60" in pc
    and ".error(" in pc and "The key for the people codes is damaged" in pc, tr_key)
 
-print("5. CHANGELOG.md, Unreleased")
-cl = src(os.path.join(REL, "CHANGELOG.md"))
-# under Unreleased, or (once the release is stamped: the stamp of 2026-12-11 renamed Unreleased to its dated headings)
-# under the current releases above "## Older releases"; never in Older releases
-if "## Unreleased" in cl:
-    un = flat(cl[cl.find("## Unreleased"):cl.find("\n## ", cl.find("## Unreleased") + 5)])
-else:
-    un = flat(cl[cl.find("\n## "):cl.find("\n## Older releases")]) if "\n## Older releases" in cl else ""
-ok("the auditor's line, and the two Fixed lines",
-   "**The auditor sees what was typed at sign-ups that made no account.**" in un
-   and "**Settings read from `.env` in every start mode:**" in un
-   and "**Settings → Configuration says when its values are not in use**" in un, un[:200])
+print("5. CHANGELOG.md")
+cl = flat(src(os.path.join(REL, "CHANGELOG.md")))
+LINES = ("**The auditor sees what was typed at sign-ups that made no account.**",
+         "**Settings read from `.env` in every start mode:**", "**Settings → Configuration says when its values are not in use**")
+
+
+def lacking(text):
+    """The sentences the changelog does not have. The whole file: the part they stand in moves down with each release."""
+    return [w for w in LINES if w not in text]
+
+
+ok("the auditor's line, and the two Fixed lines", not lacking(cl), lacking(cl))
+ok("...found also under Older releases; each one taken out is missed", lacking("## Older releases " + " ".join(LINES)) == []
+   and all(lacking(" ".join(LINES).replace(w, "")) == [w] for w in LINES))
 
 print(f"\n{checks - len(fails)} of {checks} held-docs checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

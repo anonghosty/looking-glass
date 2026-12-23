@@ -209,7 +209,7 @@ def found():
 # ---------------------------------------------------------------------------------------------------- the named list
 # what may be written in the pipeline's folder (and the platform's top), none of it a secret
 NON_SECRET = {
-    "shared/": "the files the platform reads (shared_files.NAMES; secret-free, 644)",
+    "shared/": "the files the platform reads (shared_files.NAMES; secret-free)",
     "logs/": "the pipeline's logs", "sorting_backup/": "report files, sorted", "attachments_backup/": "report files received",
     "unzipped_backup/": "report files unpacked", "quarantine/": "report files held back", "data/": "report data folders",
     ".mail_state.sqlite": "the sender check's results", "pipeline_status.json": "the last run",
@@ -222,6 +222,8 @@ NON_SECRET = {
     "install-logs/": "the installer's log (no secret)", "install.answers": "the installer's answers (no secret)",
     "data/ (platform)": "the platform's data folder", "the code": "the code itself (an update)",
     "deploy/*.service": "rendered unit files", "backup_public_key": "the backup's public key",
+    "secrets/mail_certificate.json": "what the pipeline knows of the mail server's certificate: fingerprints (public), dates, and "
+                                     "whether an expired one was switched on; no secret, there so that no other program reads it",
     "a temporary file": "a temporary file, renamed over a listed file or removed",
 }
 ENV = ".env (the settings, hidden by name)"

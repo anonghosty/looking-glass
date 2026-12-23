@@ -24,8 +24,9 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-f="${1:-$(ls -t "$HOME/backups/$name"-*.tar.gz "$HOME/backups/$name"-*.tar.gz.age "$HOME/backups/$name"-*.tar.gz.gpg 2>/dev/null | head -1)}"
-[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found in ~/backups." >&2; exit 2; }
+f="${1:-}"
+[[ -n "$f" ]] || f="$(bc_newest "$project" "$name")" || exit 2
+[[ -n "$f" ]] && [[ -f "$f" ]] || { echo "No backup archive given or found$([[ -n "${1:-}" ]] || echo " in $(bc_dir "$project")")." >&2; exit 2; }
 pub="${2:-$project/data/audit_signing/signing_key.pub}"
 py="$project/.venv/bin/python"; [[ -x "$py" ]] || py=python3
 fails=0

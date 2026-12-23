@@ -191,14 +191,14 @@ try:
         ok("…with the other categories file", bool(oc), ", ".join(zf.namelist()))
         rows = list(csv.reader(io.StringIO(zf.read(oc).decode("utf-8-sig")))) if oc else []
         names_iss = sorted(r[2] for r in rows[1:] if r[0] == "cve / issue")
-        names_inf = sorted(r[2] for r in rows[1:] if r[0] == "infection (calling sinkholes)")
+        names_inf = sorted(r[2] for r in rows[1:] if r[0] == "infection (network communications)")
         ok("…exactly the ticked CVEs/issues and infections", names_iss == sorted(t_iss) and names_inf == sorted(t_inf), f"{names_iss} · {names_inf}")
         dv_iss = [r for r in rows[1:] if r[0] == "cve / issue device"]
         dv_inf = [r for r in rows[1:] if r[0] == "infection device"]
         n_iss = sum(want[n] for n in t_iss); n_inf = sum(want[n] for n in t_inf)
         ok("…each with exactly its devices and their addresses", len(dv_iss) == n_iss and len(dv_inf) == n_inf
            and all(IP_RX.match(r[2]) or ":" in r[2].split(" ")[0] for r in dv_iss + dv_inf), f"{len(dv_iss)}/{n_iss} · {len(dv_inf)}/{n_inf}")
-        ok("…and nothing that was not ticked", not any(r[0] in ("cve / issue", "infection (calling sinkholes)") and r[2] not in t_iss + t_inf for r in rows[1:]))
+        ok("…and nothing that was not ticked", not any(r[0] in ("cve / issue", "infection (network communications)") and r[2] not in t_iss + t_inf for r in rows[1:]))
 
     print("Each organisation's advisory names only what its own devices carry")
     st, a = call("/api/advisory/1", ADVISOR, **ADV)

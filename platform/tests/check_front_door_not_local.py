@@ -36,6 +36,8 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_target  # noqa: E402  (LG_PORT: never a default; the live ports by the rule of tests/db_target.py)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import local_service  # noqa: E402  (127.0.0.1 is asked directly, also with a proxy set)
 
 checks, fails = 0, []
 NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
@@ -90,7 +92,7 @@ WRONG_KEY = "made-up-wrong-key-" + secrets.token_hex(8)                     # ne
 def ask(url, method="GET", headers=None, data=None, ctx=None):
     req = urllib.request.Request(url, method=method, data=data, headers=dict({"User-Agent": UA}, **(headers or {})))
     try:
-        with urllib.request.urlopen(req, timeout=20, context=ctx or CTX) as r:          # nosec B310  the URL given
+        with local_service.own_opener(urllib.request.HTTPSHandler(context=ctx or CTX)).open(req, timeout=20) as r:
             return r.status, r.read(4000).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read(4000).decode("utf-8", "replace")

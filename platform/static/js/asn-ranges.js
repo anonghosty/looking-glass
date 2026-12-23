@@ -51,7 +51,7 @@
     say("");
     try { draw(await api(body)); say(done); return true; } catch (e) { say(window.LGLoader.errorText(e, true), true); return false; }
   }
-  add.addEventListener("click", () => { const v = input.value.trim(); if (v) send({ add: v }, `Added ${v}.`).then((added) => { if (added) input.value = ""; }); });
+  add.addEventListener("click", () => { const v = input.value.trim(); if (v) void send({ add: v }, `Added ${v}.`).then((added) => { if (added) input.value = ""; }); });
   box.append(list, label, document.createTextNode(" "), input, document.createTextNode(" "), add, msg);
   api().then(draw).catch((e) => say(window.LGLoader.errorText(e), true));
 })();

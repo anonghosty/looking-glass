@@ -23,6 +23,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import simpleSplit
 
 import executive_pdf as xp
+import shares
 
 M, Wd, H = xp.M, xp.W, xp.H
 fmt = xp.fmt
@@ -291,14 +292,14 @@ def _read_me(R, X, W, running):
              "sector column is listed apart as Industry (Shadowserver).",
              "The quarter holds the reports sent in it (by the date in the file name)"
              + (f"; their events are dated {X['event_span'][0]} to {X['event_span'][1]}" if X.get("event_span") else "")
-             + (f"; {fmt(X['undated'])} rows have no time and are counted by their file's date" if X.get("undated") else "")
+             + (f"; {shares.count(X['undated'], 'row')} {'has no time and is counted by its' if X['undated'] == 1 else 'have no time and are counted by their'} file's date" if X.get("undated") else "")
              + "."]
     if X.get("duplicates"):
-        notes.append(f"{fmt(X['duplicates'])} rows were also in another file of the same day (a country file and a "
+        notes.append(f"{shares.count(X['duplicates'], 'row')} {'was' if X['duplicates'] == 1 else 'were'} also in another file of the same day (a country file and a "
                      "network file): each is counted once.")
     if X.get("not_on_portal"):
         notes.append("Counted here but not shown on the portal (reports its pages cannot read in full): "
-                     + ", ".join(f"{r['label']} ({fmt(r['records'])} records)" for r in X["not_on_portal"]) + ".")
+                     + ", ".join(f"{r['label']} ({shares.count(r['records'], 'record')})" for r in X["not_on_portal"]) + ".")
     # the findings note stays the last one (the advisor's report leaves it out: _read_me(...)[:-1])
     notes.append(f"Findings count each finding or case once ({fmt(W['opened'])} opened, {fmt(W['cases'])} of them cases). "
                  f"Management decides once per organisation of a case, so there can be more decisions ({fmt(W['reviews'])}) "
@@ -377,7 +378,7 @@ def write_management(path, R, X, W, A, status, made):
     d.bars(M + 14, top, cw - 28, X["infections"], metric="unique", n=7, bottom=y2 - hgt + 8)
     cut = _shown(X["kev"]["top"], 6)
     top = d.card(x2, y2, cw, hgt, "Actively exploited (CISA KEV)",
-                 f"{fmt(X['kev']['hosts'])} addresses, {fmt(X['kev']['records'])} records"
+                 f"{shares.count(X['kev']['hosts'], 'address', 'addresses')}, {shares.count(X['kev']['records'], 'record')}"
                  + (f" with a KEV CVE{cut}" if cut else " with a CVE in the KEV catalogue"))
     if X["kev"]["top"]:
         d.bars(x2 + 14, top, cw - 28, X["kev"]["top"], metric="unique", n=6, bottom=y2 - hgt + 8)
@@ -517,7 +518,7 @@ def write_advisor(path, R, X, W, A, status, made):
                          X["cve_label"](r["issue"]) if r["issue"].upper().startswith("CVE-") else r["issue"],
                          "yes" if r["kev"] else "no", fmt(r["unique"])])
     if rows:
-        nets = (f"the {len(top_nets)} largest of {len(all_nets):,} networks" if len(all_nets) > len(top_nets)
+        nets = (f"the {len(top_nets)} largest of {shares.count(len(all_nets), 'network')}" if len(all_nets) > len(top_nets)
                 else f"every network ({len(all_nets):,})")
         d.table(y, sec, f"Top issues and CVEs of {nets}",
                 "Up to five per network; every issue of every network, with each CVE's full description, is in the "

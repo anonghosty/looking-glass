@@ -11,6 +11,7 @@ like them so the bell shows them as they are:
     words for each error; and its warnings (CSV files not loaded because their name is not a report file name, rows
     without a timestamp, files loaded again because they changed...), one alert that comes back when they change;
     report files not loaded lead to Settings → Workers → Reports not loaded (reports_not_loaded.py)
+  - a report day could not be loaded into memory, while it lasts (loader_gate.failed_loads)
   - the weekly MISP Galaxy / ATT&CK refresh failed (data/names_refresh.json)
   - the HTTPS certificate (data/tls) expires within 30 days: again at 14 and at 3 days, and once it has expired
   - the audit log cannot be written (a full disk...), and for 7 days after, that entries were lost (auth.Audit)
@@ -338,6 +339,22 @@ def count_alerts(now=None):
     return out
 
 
+def load_alerts():
+    """The report days whose last load into memory failed (app.DayStore, services.ServiceStore): one alert while it lasts,
+    gone at the next good load. Its key follows the newest of them, so a cleared alert comes back for another day."""
+    import loader_gate
+    bad = loader_gate.failed_loads()
+    if not bad:
+        return []
+    at = max(since for _, _, since, _ in bad)
+    days = "; ".join(f"{day:%Y-%m-%d}, {what}, since {_when(since)} ({why})" for what, day, since, why in bad)
+    return [{"key": f"day-load:{round(at)}", "problem": True,
+             "title": "A report day could not be loaded" if len({day for _, day, _, _ in bad}) == 1 else "Report days could not be loaded",
+             "text": (f"{days}. Pages may show nothing, or an earlier copy, of it meanwhile. It is tried again by itself; this "
+                      "alert goes once it works. Details in the service log: journalctl -u looking-glass."),
+             "at": at, "link": "/settings#monitor"}]
+
+
 class Alerts:
     def __init__(self, base_dir, env=os.environ):
         self.base_dir, self.data = base_dir, os.path.join(base_dir, "data")
@@ -482,6 +499,7 @@ class Alerts:
         out += self._no_caddy_internal(now)
         out += self._config_not_applied(now)
         out += self._mail_tls_off(now)
+        out += self._mail_cert(st, now)
         out += self._unclear_switches(now)
         out += self._report_feed(now)
         out += self._connectors_paused(now)
@@ -489,6 +507,7 @@ class Alerts:
         out += self._lock_lifts(now)
         out += self._addresses(now)
         out += count_alerts(now)
+        out += load_alerts()
         out += self._quarterly(now)
         out += self._suspected_packages(now)
         out += self._code_check(now)
@@ -980,8 +999,8 @@ class Alerts:
                  "at": day_start(now), "link": "/settings#monitor"}]
 
     def mail_tls_off(self):
-        """True when the pipeline reads an IMAP mailbox with the mail server's certificate NOT checked
-        (IMAP_VERIFY_TLS off in the pipeline's .env), by the pipeline's own rule (switches.py). Gmail API and Microsoft Graph always check: never off for them."""
+        """True when the pipeline does not read its IMAP mailbox because IMAP_VERIFY_TLS still stands switched off in its
+        .env (gone since 2026-12-22), by the pipeline's own rule (switches.py). Gmail API and Microsoft Graph never had it."""
         pdir = pipeline_link.find_dir(self.base_dir)
         if not pdir:
             return False
@@ -1007,20 +1026,92 @@ class Alerts:
         return out
 
     def _mail_tls_off(self, now):
-        """The mail server's certificate is not checked (the user, 2026-11-26: set off for a while when a mail server's
-        certificate expired): said every day until it is on again, so it is not left off. Administrators only."""
+        """The certificate check is still switched off in the pipeline's .env, so the mailbox is not read: said every day
+        until the line is gone. Administrators only."""
         if not self.mail_tls_off():
             return []
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         return [{"key": f"mail-tls-off:{day}", "problem": True,
-                 "title": "The mail server's certificate is not checked",
-                 "text": ("The pipeline reads the mailbox with certificate checking switched off (IMAP_VERIFY_TLS=false), so "
-                          "someone on the network path could pretend to be the mail server: read the mailbox password and "
-                          "hand over forged reports. Switch it on again: Settings → Workers → Check the mail server's "
-                          "certificate (it applies on the next run). For a mail server with its own certificate, first "
-                          "name that certificate's file in IMAP_TLS_CA_FILE in the pipeline's .env, on the server "
-                          "(docs/MAIL_SETUP.md). This reminder comes every day until then."),
-                 "at": day_start(now), "link": "/settings#workers"}]
+                 "title": "The mailbox is not read: IMAP_VERIFY_TLS is gone",
+                 "text": ("The pipeline's .env still has IMAP_VERIFY_TLS switched off. That setting is gone: the mail server's "
+                          "certificate is always checked, so no e-mail is read and nothing is sent to the mail server while "
+                          "the line stands there. On the server, if the mail server has its own certificate, name its file "
+                          "in IMAP_TLS_CA_FILE in the pipeline's .env, then remove the line (docs/MAIL_SETUP.md, D). It "
+                          "applies on the next run. This reminder comes every day until then."),
+                 "at": day_start(now), "link": "/settings#monitor"}]
+
+    CERT_COST = ("whoever holds that certificate's key and sits between the two servers can read the mailbox's sign-in. ")
+    CERT_LIMIT = "It ends 90 days after the certificate's last day: no e-mail is read from then on until it is renewed. "
+    CERT_FILE = "secrets/mail_certificate.json in the pipeline's folder"
+    # by the state in shared/mail_cert_state.json (the pipeline's mail_sources.py): (key, title, text). Said every day while it
+    # is so, but for "again" and "serial", which are said once. {since}, {known}: _mail_cert
+    MAIL_CERT = {
+        "expired": ("mail-cert-expired", "The mail server's certificate has expired: no e-mail is read",
+                    "The reports wait in the mailbox. Ask whoever runs that mail server to renew it. If that cannot wait: Settings → "
+                    "Workers → The mail server's certificate. "),
+        "own_file": ("mail-cert-expired", "The mail server's certificate has expired: no e-mail is read",
+                     "The reports wait in the mailbox. Ask whoever runs that mail server to renew it, then put the new certificate in "
+                     "the file IMAP_TLS_CA_FILE names. "),
+        "on": ("mail-cert-on", "The mail server's expired certificate is accepted for now",
+               "It was switched on at {since}. {known}E-mail is read, but this is not recommended: " + CERT_COST
+               + CERT_LIMIT + "Still have it renewed. It then turns itself off. "),
+        "on_line": ("mail-cert-on", "The mail server's expired certificate is accepted for now",
+                    "IMAP_ACCEPT_EXPIRED_CERT in the pipeline's .env accepts it. E-mail is read, but this is not recommended: "
+                    + CERT_COST + CERT_LIMIT + "Have it renewed, then remove that line. "),
+        "other": ("mail-cert-other", "The mail server shows another expired certificate: no e-mail is read",
+                  "It is not the one the pipeline knew, so it is not accepted. Ask whoever runs that mail server whether it is "
+                  "theirs, and to renew it. "),
+        "old": ("mail-cert-old", "The mail server's certificate expired over 90 days ago: no e-mail is read",
+                "It can no longer be accepted. Ask whoever runs that mail server to renew it. "),
+        "record": ("mail-cert-record", "What the pipeline knew of the mail server's certificate cannot be used",
+                   "No expired certificate is accepted meanwhile. On the server, look at " + CERT_FILE + ", then remove it: the next "
+                   "good run writes it again. "),
+        "unsaved": ("mail-cert-unsaved", "What the pipeline knows of the mail server's certificate could not be kept",
+                    "On the server, check that the pipeline can write in secrets/ in its folder, and that the disk is not full. "),
+        "line": ("mail-cert-line", "The mail server's certificate is good: remove IMAP_ACCEPT_EXPIRED_CERT",
+                 "That line in the pipeline's .env is no longer needed. Remove it. Nothing stops working meanwhile. "),
+        "again": ("mail-cert-good", "The mail server's certificate is good again",
+                  "Accepting the expired one turned itself off. There is nothing to do."),
+        "serial": ("mail-cert-serial", "The mail server's expired certificate was not accepted",
+                   "The serial number that was typed is not this certificate's. Ask whoever runs that mail server again before you "
+                   "retry in Settings → Workers."),
+    }
+
+    def _mail_cert(self, status, now):
+        """The mail server's certificate as the pipeline last saw it: its state and dates, never the fingerprint.
+        Administrators only."""
+        pdir = pipeline_link.find_dir(self.base_dir)
+        st = (pipeline_link.shared_json(pdir, "mail_cert_state.json") if pdir else None) or {}
+        state, last = str(st.get("state") or ""), st.get("last") if isinstance(st.get("last"), dict) else {}
+        since, day, out = _iso_ts(st.get("on_since")), time.strftime("%Y-%m-%d", time.gmtime(now)), []
+
+        def said(which, suffix, at, daily=True):
+            key, title, text = self.MAIL_CERT[which]
+            out.append({"key": f"{key}:{suffix}", "problem": which != "again", "title": title,
+                        "text": text.format(since=_when(since), known=self._cert_known(st))
+                        + ("This reminder comes every day until then." if daily else ""), "at": at, "link": "/settings#workers"})
+        if state == "on" and since:
+            said("on", f"{round(since)}:{day}", max(since, day_start(now)))      # the first one at once
+        elif state == "on":
+            said("on_line", day, day_start(now))
+        elif state in ("expired", "own_file", "other", "old", "record", "unsaved"):
+            said(state, day, day_start(now))
+        if (status or {}).get("mail_cert") == "good_set":
+            said("line", day, day_start(now))
+        off, asked = _iso_ts(f"{st.get('off_on')}T00:00:00Z"), _iso_ts(last.get("at"))
+        if state == "good" and off and now - off < 8 * 86400:
+            said("again", st["off_on"], off, daily=False)
+        if last.get("word") == "serial" and asked and now - asked < 7 * 86400:
+            said("serial", round(asked), asked, daily=False)
+        return out
+
+    @staticmethod
+    def _cert_known(st):
+        """What stands behind an expired certificate the pipeline never saw while it was good."""
+        if st.get("seen_good") is True:
+            return ""
+        return "The pipeline never saw it while it was good; " + (
+            "its serial number was confirmed. " if st.get("serial") == "confirmed" else "nobody outside confirmed it. ")
 
     FEED_READ_LATE_S = 2 * 86400          # the installation reads the feed once a day after 06:30 GMT
 

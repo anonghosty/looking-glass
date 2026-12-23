@@ -228,7 +228,7 @@ ok("A3: the bell is marked when system_ok is false", 'b.classList.toggle("sys-fa
    and 'data.system_ok === false' in js and ".lg-bell.sys-fail" in css)
 ok("A5: no request while hidden, never two at once", "if (document.hidden) return;" in js
    and "if (inFlight) { again = true; return; }" in js and "inFlight = false;" in js)
-ok("A5: the minute timer skips a hidden page", "setInterval(() => { if (!document.hidden) refresh(); }, 60000)" in js)
+ok("A5: the minute timer skips a hidden page", "setInterval(() => { if (!document.hidden) void refresh(); }, 60000)" in js)
 ok("no list before a good answer: 'Checking' (data starts empty, never a made-up zero)",
    "let data = null" in js and "Checking for notifications…" in js)
 ok("'up to date' only after a good answer with the system's alerts read",

@@ -185,7 +185,7 @@ def api_kb_entry():
     if not _A._kb_change_allowed():
         return _A.jsonify(error="Only researchers and admins can change definitions."), 403
     if not _A.AUTH["fresh"]():
-        return _A.jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+        return _A.jsonify(error=_A.AUTH["old_session"]("Sign in again to make changes (your session is older than 12 hours).")), 403
     import json as _json, re as _re
     b = __import__("reqjson").parsed()
     if not isinstance(b, dict):

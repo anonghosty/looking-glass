@@ -152,8 +152,7 @@ One run at a time: run.sh and the pipeline itself take
 the lock file
 .IR shared/.pipeline.lock ,
 so a second run, also one started by hand or from another cron line, exits
-at once with exit code 1. The lock file has mode 0644 (run.sh sets a lock
-file of its own left 0600 by an older version back to 0644) and is opened
+at once with exit code 1. The lock file is opened
 read-only; run.sh passes its lock to the pipeline as LG_RUN_LOCK_FD=9. A
 symbolic link in its place is refused. A row that cannot be read as CSV (a
 field larger than 16 MB, or a broken line) is counted (rows_bad_csv) and the
@@ -321,12 +320,6 @@ Values are taken literally, so passwords may contain $, # or @.
 .BR IMAP_SERVER ", " IMAP_USER ", " IMAP_PASSWORD ", " IMAP_FOLDER
 Mailbox to read (folder default
 .BR inbox ).
-.TP
-.B IMAP_VERIFY_TLS
-.B true
-(default) verifies the mail server's certificate;
-.B false
-skips it: the password could then be read on the way.
 .TP
 .B IMAP_TLS_CA_FILE
 A certificate file (PEM) to trust instead of the public authorities, for a mail server with its own certificate or

@@ -115,12 +115,12 @@
     const top = el("div", "au-kpis");
     // the checks carry evidence, not a verdict: the auditor decides
     top.append(kpi("Control checks", fmt(d.checks.length), `evidence for ${nistN} NIST controls · ${cisBacked.size} CIS safeguards backed by a check (${cisAll.size - cisBacked.size} more related by CIS's mapping)`),
-      kpi("Audit log", d.integrity.ok ? "Unbroken" : "Broken", `${fmt(d.integrity.entries)} entries kept`, d.integrity.ok ? "good" : "bad"),
+      kpi("Audit log", d.integrity.ok ? "Unbroken" : "Broken", `${window.LGShare.count(d.integrity.entries, "entry", "entries")} kept`, d.integrity.ok ? "good" : "bad"),
       // the share from the counts (LGShare): 1 failure in 43,281 attempts is "<0.1%", never "0.0 %" (2026-11-26)
-      kpi("Sign-ins", fmt(k.signins), `${fmt(k.people)} people`), kpi("Failed sign-ins", fmt(k.failed), `${window.LGShare.of(k.failed || 0, (k.signins || 0) + (k.failed || 0), 1)} of attempts`, k.failed ? "warn" : ""),
+      kpi("Sign-ins", fmt(k.signins), window.LGShare.count(k.people, "person", "people")), kpi("Failed sign-ins", fmt(k.failed), `${window.LGShare.of(k.failed || 0, (k.signins || 0) + (k.failed || 0), 1)} of attempts`, k.failed ? "warn" : ""),
       kpi("Lockouts", fmt(k.lockouts), null, k.lockouts ? "warn" : ""), kpi("Privileged changes", fmt(k.privileged), "roles, accounts, settings"),
       kpi("Exports", fmt(k.exports), "reports, CSV, evidence"), kpi("Outside working hours", fmt(k.after_hours), `sign-ins outside ${String(d.work_hours[0]).padStart(2, "0")}:00–${String(d.work_hours[1]).padStart(2, "0")}:00 UTC`, k.after_hours ? "warn" : ""));
-    body.append(el("p", "au-sub", `${d.period.from} to ${d.period.to} (UTC) · ${fmt(k.events)} events, self-test left out · access mode: ${d.access_mode}`
+    body.append(el("p", "au-sub", `${d.period.from} to ${d.period.to} (UTC) · ${window.LGShare.count(k.events, "event")}, self-test left out · access mode: ${d.access_mode}`
       + (d.started ? ` · system started ${d.started} (running ${fmt(d.running_days)} day${d.running_days === 1 ? "" : "s"})` : "")), top);
 
     // the control checks, by area
@@ -218,13 +218,16 @@
     for (const w of s.reasons || []) box.append(el("div", null, w));
     return box;
   }
+  // from when unfinished sign-ins are judged: said beside the count and in the empty list, so an old period is not read as clean
+  const sinceText = (d) => (d.judged_from ? `Unfinished sign-ins are judged from ${d.judged_from} on; earlier ones are not.`
+    : "Unfinished sign-ins are not judged in this period.");
   // an empty list says whether the period has none, or the search or a filter hides them
   function noneText(d) {
     if (oddOnly() && d.suspicious != null) {
       if (d.suspicious === 1) return "The 1 suspicious sign-in in the period does not match the search.";
       if (d.suspicious) return `None of the ${fmt(d.suspicious)} suspicious sign-ins in the period matches the search.`;
       return `No suspicious sign-ins in the period. An unfinished one is listed after ${fmt(d.wait_minutes)} minutes.`
-        + (d.not_judged_before ? " Unfinished sign-ins are known only from this release on; earlier entries are not judged." : "");
+        + (d.not_judged_before ? ` ${sinceText(d)}` : "");
     }
     return (d.counts || {})[logTab] ? "No event of this kind in the period matches the search or filter." : "No events of this kind in the period.";
   }
@@ -244,7 +247,7 @@
       d = await getJSON(`/api/audit/events?tab=${logTab}&${per()}&q=${q}&limit=200&offset=${logOffset}&alerts=${$("logAlerts").checked ? 1 : 0}&selftests=${$("logTests").checked ? 1 : 0}&suspicious=${oddOnly() ? 1 : 0}`);
     } catch (e) {
       if (seq !== logSeq) return;                          // a newer load is running: it says how it went
-      if (reset) { logLine("muted", "Could not load."); $("logOdd").textContent = "Suspicious"; $("logCount").textContent = ""; more.hidden = true; }
+      if (reset) { logLine("muted", "Could not load."); $("logOdd").textContent = "Suspicious"; $("logSince").hidden = true; $("logCount").textContent = ""; more.hidden = true; }
       throw e;
     } finally { if (seq === logSeq) more.disabled = false; }
     if (seq !== logSeq) return;
@@ -254,6 +257,8 @@
     // null: the server could not work them out. Said in words, never as (0)
     $("logOdd").textContent = d.suspicious == null ? "Suspicious" : `Suspicious (${fmt(d.suspicious)})`;
     $("logOdd").title = `${ODD_TITLE}. An unfinished sign-in is listed after ${fmt(d.wait_minutes)} minutes`;
+    $("logSince").hidden = !(logTab === "auth" && d.suspicious != null && d.not_judged_before);
+    $("logSince").textContent = $("logSince").hidden ? "" : sinceText(d);
     if (d.suspicious == null && logTab === "auth") banner("Suspicious could not be worked out. The list shows the entries without it.", true);
     const tb = $("logTable").querySelector("tbody"); if (reset) tb.replaceChildren();
     if (reset && !d.rows.length) logLine("muted", noneText(d));
@@ -268,7 +273,7 @@
       tb.append(tr);
     }
     logOffset += d.rows.length;
-    $("logCount").textContent = `${fmt(logOffset)} of ${fmt(d.total)} events`;
+    $("logCount").textContent = `${fmt(logOffset)} of ${window.LGShare.count(d.total, "event")}`;
     $("logMore").hidden = logOffset >= d.total;
   }
   let lst; $("logSearch").addEventListener("input", () => { clearTimeout(lst); lst = setTimeout(() => loadLog(true).catch((e) => banner(window.LGLoader.errorText(e), true)), 300); });

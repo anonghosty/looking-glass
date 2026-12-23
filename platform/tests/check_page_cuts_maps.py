@@ -110,7 +110,7 @@ if out:
     ok("Source reports: 'Top 6 of 30 reports.' and all 12 rows on a click", out["src_more"].startswith("Top 6 of 30 reports.") and out["src_rows_after"] == 12,
        (out["src_more"], out["src_rows_after"]))
     ok("a report's hover share is of ALL events (9,000 of 43,281 = 21%), not of the rows shown", "9,000 events · 21% of all events" in out["src_tip0"], out["src_tip0"])
-    ok("...and a report with 1 of 43,281 events reads '<0.1%', never '0%'", "1 events · <0.1% of all events" in out["src_tip_last"], out["src_tip_last"])
+    ok("...and a report with 1 of 43,281 events reads '<0.1%', never '0%'", "1 event · <0.1% of all events" in out["src_tip_last"], out["src_tip_last"])
     ok("a city's hover share is of all events too (4,000 of 43,281 = 9.2%)", "9.2% of all events" in out["city_tip0"], out["city_tip0"])
     names = [x["name"] for x in out["donut"]]
     ok("attack-type ring: centred on all 43,281 events", out["donut_centre"][:1] == ["43,281"], out["donut_centre"])

@@ -37,8 +37,10 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from datetime import timedelta
 
 import index_refresh
+from security import public_error
 
 # re-entrant: a warm-up job in the gate may need a day, whose load takes the gate again in the same thread
 _GATE = threading.RLock()
@@ -63,6 +65,36 @@ def geo_pool_size():
 
 def gate_wait_s():
     return _int("LOADER_GATE_WAIT_S", 30, 1, 100)
+
+
+KEEP_DAYS = 2        # a store lets go of the days older than this many before the one it loads (app.DayStore, services.ServiceStore)
+
+# (the store's reports, day) -> (failing since, why, last tried): the days whose last load failed. The stores set and clear
+# it; the administrators' bell reads it (system_alerts.load_alerts)
+_FAILED = {}
+UNTRIED_S = 3600     # a failed day not tried again for this long goes at the next failure: the bell says each is tried again
+
+
+def load_failed(what, start, exc):
+    now, tried = time.time(), time.monotonic()
+    with _WAITING:
+        for k in [k for k, f in _FAILED.items() if tried - f[2] > UNTRIED_S]:
+            del _FAILED[k]
+        since = _FAILED.get((what, start), (now,))[0]
+        _FAILED[what, start] = (since, public_error(exc, "the database could not be reached or answered with an error"), tried)
+
+
+def loaded(what, start):
+    """The day is in memory as the database holds it. Days the store has let go by now are no longer tried: gone too."""
+    with _WAITING:
+        for k in [k for k in _FAILED if k[0] == what and (k[1] == start or k[1] < start - timedelta(days=KEEP_DAYS))]:
+            del _FAILED[k]
+
+
+def failed_loads():
+    """[(the store's reports, day, failing since, why)], by day."""
+    with _WAITING:
+        return sorted(((w, d, *v[:2]) for (w, d), v in _FAILED.items()), key=lambda f: (f[1], f[0]))
 
 
 _YIELD = [None]

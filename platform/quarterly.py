@@ -77,6 +77,7 @@ import job_schedule
 import netypes
 import reqjson
 import services
+import shares
 import sources
 import special_reports
 from privacy import IPV4_FULL, IPV6, AsnRegistry
@@ -270,7 +271,7 @@ def family(name, kind):
 
 
 # ------------------------------------------------------------------ CVE names
-_AKA = re.compile(r"\b(?:aka|also known as)\s+(?:the |a |an )?[\"']?([A-Z][\w-]*(?:\s+[\w-]+){0,3}?)[\"']?\s*(?:attack|vulnerability|bug|flaw)?\s*[.,;)]",
+_AKA = re.compile(r"\b(?:aka|also known as)\s+(?:the |a |an )?[\"']?([A-Z][\w-]*(?:\s+[\w-]+){0,3}?)[\"']?\s*(?:(?:attack|vulnerability|bug|flaw)\s*)?[.,;)]",
                   re.I)
 
 
@@ -294,7 +295,7 @@ def cve_name(cv, cve):
         return ""
     if not desc:
         return ""
-    m = _AKA.search(desc[:4000])           # the pattern's time grows with the square of a long run of spaces
+    m = _AKA.search(desc[:4000])           # a bound on its time, whatever the description holds
     if m:
         name = m.group(0)
         name = re.sub(r"^(?:aka|also known as)\s+(?:the |a |an )?", "", name, flags=re.I).strip(" \"'.,;)")
@@ -1091,6 +1092,10 @@ def _write(path, head, header, rows):
         w.writerows(rows)
 
 
+def _records(r):
+    return shares.count(r["records"], "record", sep="")       # a CSV's figures carry no thousands comma
+
+
 def csv_rows(R, X, W, A, PS):
     """Every CSV table, built once (the guards check these exact rows)."""
     months, Q = R["months"], R["quarter"]
@@ -1172,34 +1177,34 @@ def csv_rows(R, X, W, A, PS):
         add("Totals", r["label"], Q, "records counted here, not shown on the portal", r["records"],
             "a report the portal's pages cannot read in full")
     for r in X["families"]:
-        add("Report families", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add("Report families", r["label"], Q, "unique addresses", r["unique"], _records(r))
     for r in X["reports"][:15]:
-        add("Top reports", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records; {r['family']}")
+        add("Top reports", r["label"], Q, "unique addresses", r["unique"], f"{_records(r)}; {r['family']}")
     for r in X["networks"][:15]:
-        add("Top networks", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add("Top networks", r["label"], Q, "unique addresses", r["unique"], _records(r))
     # regions, sectors, recurring networks, KEV CVEs and infections: every row (the PDF's cards show the top ones and
     # say "all in the management_summary CSV")
     for r in X["regions"]:
-        add("Regions", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add("Regions", r["label"], Q, "unique addresses", r["unique"], _records(r))
     for r in X["sectors"]:
-        add(_ck.SECTOR_LABEL, r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add(_ck.SECTOR_LABEL, r["label"], Q, "unique addresses", r["unique"], _records(r))
     for r in X.get("industries") or []:
-        add(_ck.INDUSTRY_LABEL, r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add(_ck.INDUSTRY_LABEL, r["label"], Q, "unique addresses", r["unique"], _records(r))
     add("Recurring networks", "Networks with records in every month so far", Q, "networks", len(X["recurring"]),
         "months so far: " + ", ".join(X["elapsed"]))
     for r in X["recurring"]:
-        add("Recurring networks", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add("Recurring networks", r["label"], Q, "unique addresses", r["unique"], _records(r))
     pq = qname(*prev_quarter(*parse_quarter(Q)))
     if X["better_worse"]:
         for k, v in X["better_worse"].items():
             add("Better or worse", k, Q, "count", v, f"against {pq} ({(PS or {}).get('source', '')})")
     else:
         add("Better or worse", "Previous quarter", pq, "records", 0, "no data for the previous quarter: nothing to compare")
-    add("Actively exploited (CISA KEV)", "Addresses with a KEV CVE", Q, "unique addresses", X["kev"]["hosts"], f"{X['kev']['records']} records")
+    add("Actively exploited (CISA KEV)", "Addresses with a KEV CVE", Q, "unique addresses", X["kev"]["hosts"], _records(X["kev"]))
     for r in X["kev"]["top"]:
         add("Actively exploited (CISA KEV)", r["label"], Q, "unique addresses", r["unique"])
     for r in X["infections"]:
-        add("Infections", r["label"], Q, "unique addresses", r["unique"], f"{r['records']} records")
+        add("Infections", r["label"], Q, "unique addresses", r["unique"], _records(r))
     add("Advisories", "Advisories sent", Q, "sends", A["sends"], f"{len(A['advisories'])} advisories")
     for a in A["advisories"]:
         add("Advisories", f"{a['ref']} {a['subject']}", a["sent"], "advisory sent", 1, a["organisation"])
@@ -2199,7 +2204,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx.get("fresh", lambda: False)():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours)."), reauth=True), 403
         if not all(k in ctx for k in ("users", "throttle", "client")):
             return jsonify(error="This needs a signed-in administrator's own password."), 403
         body = reqjson.obj()
@@ -2262,7 +2267,7 @@ def install(app, ctx):
         # making a quarter again writes its purge permit (sync_permits): a session younger than 12 hours, as the
         # purge switch asks (B10-3)
         if not ctx.get("fresh", lambda: False)():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours)."), reauth=True), 403
         quarter = str((reqjson.obj()).get("quarter") or "").strip().upper()
         if not Q_RE.match(quarter):
             return jsonify(error="Choose a quarter, like 2026Q4."), 400

@@ -20,6 +20,8 @@ A day summary: {"day", "n_devices", "reports": {report: {"devices", "platform"}}
 import hashlib
 import statistics
 
+import shares
+
 MAX_REPORTS_PER_DEVICE = 30          # pairs of one device: a device in more reports than this counts only its first 30
 
 
@@ -170,13 +172,13 @@ def words(s, title, network):
     """A suggestion in plain words. title(report) -> the report's readable name; network(asn) -> the network's name."""
     if s["kind"] == "pair":
         a, b = (title(r) for r in s["reports"])
-        txt = f"{s['value']} devices were in both {a} and {b}"
+        txt = f"{shares.count(s['value'], 'device', sep='')} {'was' if s['value'] == 1 else 'were'} in both {a} and {b}"
         txt += ", where this pair is normally rare" if s["new"] else f", normally about {s['normal']:g} ({s['ratio']:g}x)"
         if s.get("lift"):
             txt += f"; together {s['lift']:g} times more often than chance"
         return txt + "."
     who = "the whole constituency" if s["asn"] == "*" else network(s["asn"])
-    txt = f"{who}, {title(s['reports'][0])}: {s['value']} devices"
+    txt = f"{who}, {title(s['reports'][0])}: {shares.count(s['value'], 'device', sep='')}"
     return txt + (", normally none." if s["new"] else f", normally about {s['normal']:g} ({s['ratio']:g}x).")
 
 

@@ -200,8 +200,8 @@ by = {d["ip"]: d for d in sm.get("top_devices") or []}
 ea = by.get(A, {}).get("earlier") or []
 ok("A: carried this same combination on 15 Nov", len(ea) == 1 and ea[0]["same"] and ea[0]["day"] == "2026-11-15", str(ea))
 ec = by.get(C, {}).get("earlier") or []
-ok("C: changed on 15 Nov, and says what (in the report, no sinkhole call)",
-   len(ec) == 1 and not ec[0]["same"] and "changed" in ec[0]["text"] and "no sinkhole call" in ec[0]["text"]
+ok("C: changed on 15 Nov, and says what (in the report, not in the network communications)",
+   len(ec) == 1 and not ec[0]["same"] and "changed" in ec[0]["text"] and "not in the network communications reports" in ec[0]["text"]
    and "in Accessible MikroTik Service" in ec[0]["text"], str(ec))
 ok("D: nothing on another day", (by.get(D, {}).get("earlier") or []) == [])
 

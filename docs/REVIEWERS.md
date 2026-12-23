@@ -57,11 +57,13 @@ shape, best effort, so a plain-word name can stay).
 
 1. **The full test suite** (privacy per role, CSRF on every write route, masking, caches, findings, the pipeline) on
    made-up data.
-2. **GitHub's checks:** unit and database tests, dependency audit, Ruff, Bandit, ShellCheck, CodeQL.
-3. **Security self-check** (`platform/security_testing/security_retest.py`) and a resource check.
+2. **GitHub's checks:** unit and database tests, made-up PDFs (`platform/tests/pdf_pages_check.py`), dependency audit,
+   Ruff, Bandit, ShellCheck, CodeQL.
+3. **Before some releases; the release page says which:** security self-check
+   (`platform/security_testing/security_retest.py`), resource check, WCAG 2.2 AA scan of every page, every PDF, every
+   page by eye.
 4. **Every page for every role in a browser** (`platform/tests/browser_checks.py`: keyboard, no traps, nothing cut off,
-   no errors; skips without Playwright, `LG_BROWSER_BASE` and `LG_BROWSER_ACCOUNTS`), a WCAG 2.2 AA scan, every PDF
-   checked (`platform/tests/pdf_pages_check.py`, also in CI), then every page by eye.
+   no errors).
 5. **A scan of what is published** for secrets, keys, private terms.
 6. **A signed commit and tag**: [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature).
 7. **After publishing:** GitHub's checks pass; each point of an AI-assisted security review that holds against the

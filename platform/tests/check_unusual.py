@@ -59,6 +59,8 @@ net = [x for x in s if x["kind"] == "network"]
 ok("a thread at about 4x its normal is suggested", net and net[0]["value"] == 48 and net[0]["normal"] == 11, net)
 w = pd.words(net[0], lambda r: "Sinkhole HTTP", lambda a: f"AS{a} Lakeside") if net else ""
 ok("…in plain words, with its normal", "AS64514 Lakeside, Sinkhole HTTP: 48 devices, normally about 11 (4.4x)." == w, w)
+one = [pd.words(dict(x, value=1), lambda r: r, lambda a: a) for x in (net[0], dict(net[0], kind="pair", reports=["a", "b"]))] if net else ["", ""]
+ok("…one device reads '1 device', alone and in a pair", ": 1 device, normally" in one[0] and one[1].startswith("1 device was in both a and b"), one)
 ok("…with its history for the chart (the day itself last)", net and net[0]["history"][-1] == (ds[28], 48) and len(net[0]["history"]) == 29)
 odd = [summary(d, {"64514|sinkhole": 500 if i == 5 else 10}) for i, d in enumerate(ds[:28])]
 s2 = [x for x in pd.detect(summary(ds[28], {"64514|sinkhole": 48}), odd, CFG) if x["kind"] == "network"]
@@ -236,6 +238,11 @@ ok("Stop tracking: audited", c.post(f"/api/unusual/{tid}/untrack", json={}).stat
 ok("a card id that is not one: not found", c.get("/api/unusual/../devices").status_code == 404)
 st = os.stat(os.path.join(base, "data", "unusual", "decisions.json")).st_mode & 0o777
 ok("the decisions file is owner-only (0600)", st == 0o600, oct(st))
+
+with open(os.path.join(ROOT, "unusual_worker.py"), encoding="utf-8") as fh:
+    head = fh.read().split('"""', 2)[2].split("\n")[1:3]
+ok("the worker writes no compiled file beside the code: said before any other import",
+   head[0] == "import sys" and head[1].startswith("sys.dont_write_bytecode = True"), head)
 
 print(f"\n{checks - len(fails)} of {checks} unusual-activity checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

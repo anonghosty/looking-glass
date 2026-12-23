@@ -275,7 +275,7 @@ try:
         json.dump(["s7", "s8"], fh)
     r = tick("LG-A-40000001", {"name": "openssl"})
     ok("a beacon selection narrowed below 5 devices for a viewer who does not see hosts: 409, held", r.status_code == 409
-       and r.json["error"] == acodes.small_codes.HELD, str(r.json))
+       and r.json["error"] == acodes.small_codes.HELD_BEACONS, str(r.json))
     book.put("LG-A-50000001", {"kind": "a", "platform": "comms", "day": "2026-11-13", "sel": {"kind": "none", "value": ""}, "label": "empty"})
     findings.by_code["LG-A-50000001"] = {"id": "50", "participants": [RESEARCHER], "title": "e", "text": "", "status": "open", "user": RESEARCHER}
     ok("a selection with no devices: 409", tick("LG-A-50000001", {"name": "CVE-2023-48795"}).status_code == 409)

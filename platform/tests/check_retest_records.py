@@ -7,8 +7,8 @@ records (data/tour_seen.json) it made for its temporary lg-selftest-* accounts a
 entries are left as they were (their clean-up is the administrator's), and data/settings.json and data/roles.json are
 byte for byte as before. Its port: its own (LG_PORT, then .env, then the platform's default), never tests/lgauth.py's
 or tests/db_target.py's (it is a live-server check, outside the suite's port rule).
-A throwaway service: a temporary copy of the platform (tests/lg_inproc.py: its own data/, no database), started on a
-free port; the retest runs against it from that copy. Never a live installation.
+A throwaway service: a temporary copy of the platform (tests/lg_inproc.py: its own data/), started on a free port; the
+retest runs against it from that copy. Never a live installation.
 1. the retest's source imports neither tests/lgauth.py nor tests/db_target.py; with LG_PORT=5000 and nothing else set,
    its own port reading gives 5000 and refuses nothing (the suite's refusal never applies to it);
 2. its clean-up (RunRecords, its own code) on a made-up data/ folder: the invite, welcome and tour records the run
@@ -25,8 +25,14 @@ free port; the retest runs against it from that copy. Never a live installation.
    that names LG_LIVE_RETEST and a non-zero exit, with zero contacts (a stand-in opener, an audit hook, records any
    request, connection or file read of the installation; a stand-in listener on its port counts connections); with
    either switch it proceeds (it reaches a stand-in auth.py); in the source the switch comes before everything else;
-4. a whole run against the throwaway service (LG_LIVE_RETEST=1, on purpose): no invite, welcome or tour record of this run's accounts remains, the
-   planted leftovers of an earlier run are untouched, settings.json and roles.json are byte for byte as before.
+4. a run against the throwaway service (LG_LIVE_RETEST=1, on purpose): no invite, welcome or tour record of this run's accounts remains, the
+   planted leftovers of an earlier run are untouched, settings.json and roles.json are byte for byte as before; no
+   session of its accounts remains, another person's stays. Without a database the run is stopped (SIGTERM) once it has
+   saved Settings: most of its own checks need reports; the whole run is then named as not run here and this check
+   exits 77 (counted as skipped), never 0. With one it goes to its end and must pass (up to 40 minutes):
+   MONGO_HOST=127.0.0.1 and MONGO_PORT in the environment (never .env's, no default), LG_MONGO_ADMIN_FILE an account that
+   may make a database (tests/_throwaway_mongo.py). The database is this run's own, new, with made-up reports
+   (tests/ci_seed.py), and is removed at the end. MONGO_PORT 27017 or 27195 to 27199: STOP (exit 3) before anything else.
 Run: .venv/bin/python tests/check_retest_records.py"""
 import ast
 import json
@@ -45,6 +51,22 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
 RETEST = os.path.join(PLAT, "security_testing", "security_retest.py")
+NO_PORT = "1"                                      # MONGO_PORT not set: nothing answers there
+DB_HOST, DB_PORT = os.environ.get("MONGO_HOST", "").strip(), os.environ.get("MONGO_PORT", "").strip() or NO_PORT
+
+
+def never(port):
+    """Why no part of this check may use a database on this port, else "" (LG_TEST_SYSTEM=1 does not lift it)."""
+    if not re.fullmatch(r"[0-9]{1,5}", port):
+        return "is not a port number"
+    if int(port) == 27017 or 27195 <= int(port) <= 27199:
+        return "is kept for databases that are not this check's"
+    return ""
+
+
+if never(DB_PORT):
+    print(f"STOP: MONGO_PORT {DB_PORT} {never(DB_PORT)}: nothing was run", flush=True)
+    sys.exit(3)
 checks, fails = 0, []
 # every folder and file this check makes goes in one private folder, removed at its end (B26-5c, B26-6: a port folder
 # and the throwaway service's platform copy were left in /tmp, a ready-file name came from tempfile.mktemp)
@@ -70,6 +92,13 @@ def _exit_on_stop(signum, _frame):
 
 for _sig in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(_sig, _exit_on_stop)
+
+
+def private(name):
+    """A new file in SCRATCH, mode 600, open for writing: for a program's output (a pipe nobody reads fills up, and the
+    program then waits at its next line)."""
+    fd = os.open(os.path.join(SCRATCH, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    return os.fdopen(fd, "w", encoding="utf-8")
 
 
 def ok(label, cond, info=""):
@@ -125,6 +154,15 @@ for base_dir in (PLAT, os.path.join(os.path.dirname(PLAT), "database")):
 ok("no file outside tests/ (platform: tools/, security_testing/, deploy/, manage/...; database/) imports lgauth or "
    "db_target: what runs on a live server is never refused by the suite's port rule (preview-4: security_retest.py, "
    "tools/check_reports.py, tools/malpedia_check.py import lgauth)", not users_of, sorted(users_of))
+
+for bad_port in ("27017", "27195", "27199"):
+    r = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, MONGO_HOST="127.0.0.1", MONGO_PORT=bad_port, LG_TEST_SYSTEM="1"))
+    ok(f"MONGO_PORT={bad_port}: this check stops with one STOP line before anything else, on a test system too",
+       r.returncode == 3 and r.stdout.startswith(f"STOP: MONGO_PORT {bad_port} ") and len(r.stdout.splitlines()) == 1,
+       (r.returncode, r.stdout[-300:]))
+ok("the test systems' own ports (27018, 27190 to 27194) and no port set are not stopped",
+   not any(never(x) for x in (NO_PORT, "27018", "27190", "27194")))
 
 print("\n2. Its clean-up (RunRecords), run on a made-up data/ folder: what a run adds goes, nothing else")
 WANT = {"_json_of", "_bytes_of", "_write_whole", "RunRecords", "RUN_NAMES", "_DATA"}
@@ -226,6 +264,31 @@ if WANT <= found:
        and res.get("changed by someone else during the run, left as it is") == ["settings.json"]
        and res.get("settings and roles as before") is False, res)
     ok("...the run's own roles file still goes again", not os.path.exists(os.path.join(data, "roles.json")), res)
+    # one file that cannot be written: named, and the others are still put back
+    write_whole, invites = ns["_write_whole"], get("invites.json")
+    for bad in ("invites.json", "settings.json"):
+        run = ns["RunRecords"]()
+        put("invites.json", dict(invites, **{"h-run": {"id": "b2b2b2b2", "by": "lg-selftest-admin"}}))
+        own_save(run, "settings.json", lambda: put("settings.json", None, mode=0o644, raw=SET0))
+        own_save(run, "roles.json", lambda: put("roles.json", {"admin": ["view"]}))
+
+        def refused(n, *rest, bad=bad):
+            if n == bad:
+                raise PermissionError("made up")
+            write_whole(n, *rest)
+        ns["_write_whole"] = refused
+        try:
+            left = run.forget().get("left")
+        except OSError as e:
+            left = f"stopped: {e}"
+        finally:
+            ns["_write_whole"] = write_whole
+        ok(f"data/{bad} cannot be written: it is named, the other files are still done", isinstance(left, list) and len(left) == 1
+           and f"data/{bad}" in left[0] and ("h-run" in get("invites.json")) == (bad == "invites.json")
+           and (ns["_bytes_of"]("settings.json") == ADMIN_SAVE) == (bad != "settings.json")
+           and not os.path.exists(os.path.join(data, "roles.json")), left)
+        put("invites.json", invites)
+        put("settings.json", None, mode=0o644, raw=ADMIN_SAVE)
 
     # B11-2 round 2: the run's saves as the service really makes them (its own Settings.validate/save and Roles.save,
     # from this tree): a save fills in what the run did not send and sorts the lists, so the file's values change
@@ -915,7 +978,64 @@ ok("in the source, the switch is checked before any other import, port, key or f
                                                                 if i >= 0] or [len(gsrc)]),
    (first, gate_at))
 
-print("\n4. A whole run against a throwaway service")
+print("\n4. A run against a throwaway service")
+WHOLE_S = 2400          # a whole run with a database: much of it is waiting for the next 30-second sign-in code
+EARLY_S = 480           # without one: until its first save of Settings, then it is stopped
+CLEAN_S = 120           # its clean-up after a stop: 10 s for the service, 30 s for the accounts' lock, and room
+
+
+def no_database():
+    """Why the run gets no database, "" when it gets one of its own."""
+    if DB_PORT == NO_PORT:
+        return "MONGO_PORT is not set in the environment"
+    if DB_HOST != "127.0.0.1":
+        return "MONGO_HOST is not 127.0.0.1"
+    if not os.environ.get("LG_MONGO_ADMIN_FILE", "").strip():
+        return "LG_MONGO_ADMIN_FILE names no account that may make a database"
+    if os.environ.get("LG_THROWAWAY_MONGO", "") not in ("", f"{DB_HOST}:{DB_PORT}"):
+        return "LG_THROWAWAY_MONGO names another server than MONGO_HOST and MONGO_PORT"
+    return ""
+
+
+def new_database():
+    """(client, name, the service's settings) of a database that is not there yet. Nothing is written here."""
+    import secrets
+    import _throwaway_mongo
+    os.environ["LG_THROWAWAY_MONGO"] = f"{DB_HOST}:{DB_PORT}"      # the address its client uses, by its own port rule
+    name = _throwaway_mongo.db_name("lg_retest_records_", secrets.token_hex(4))
+    client = _throwaway_mongo.client(DB_HOST, DB_PORT, name=name)
+    if name in client.list_database_names():
+        raise _throwaway_mongo.ThrowawayRefused(f"the database {name} is there already: it is not this run's")
+    account = _throwaway_mongo._creds()
+    return client, name, {"MONGO_HOST": DB_HOST, "MONGO_PORT": DB_PORT, "MONGO_DB": name, "MONGO_USER": account["username"],
+                          "MONGO_PASSWORD": account["password"], "MONGO_AUTH_SOURCE": account["authSource"]}
+
+
+def run_retest(target, cwd, env, saved, whole):
+    """(exit code, output, whether it saved Settings). whole: until its end, at most WHOLE_S; else stopped (SIGTERM) once
+    saved() says so, at most EARLY_S. Its output goes to a file, so it never waits for a reader."""
+    with private("retest.out") as fh:
+        p = subprocess.Popen([sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", target], cwd=cwd,
+                             env=env, stdout=fh, stderr=subprocess.STDOUT)
+    try:
+        until, did = time.monotonic() + (WHOLE_S if whole else EARLY_S), False
+        while p.poll() is None and time.monotonic() < until and (whole or not did):
+            time.sleep(1)
+            did = did or saved()
+        if p.poll() is None:
+            p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(CLEAN_S)
+        except subprocess.TimeoutExpired:
+            print(f"  (it did not end within {CLEAN_S} s of the stop: killed)")
+    finally:                                       # also when this check itself is stopped
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    with open(os.path.join(SCRATCH, "retest.out"), encoding="utf-8", errors="replace") as fh:
+        return p.returncode, fh.read(), did
+
+
 ok("a stop (SIGTERM, SIGHUP) ends this check through sys.exit, so the service below is stopped and its folder removed "
    "(its handler is set)", all(signal.getsignal(x) is _exit_on_stop for x in (signal.SIGTERM, signal.SIGHUP)),
    [signal.getsignal(x) for x in (signal.SIGTERM, signal.SIGHUP)])
@@ -931,17 +1051,48 @@ import lg_inproc
 plat = lg_inproc.platform_copy('lg-retest-records')
 os.makedirs(os.path.join(plat, 'security_testing'), exist_ok=True)
 import app as A
+import auth
 from werkzeug.serving import make_server
+users, sessions = A.AUTH['users'], A.AUTH['sessions']
+for name in {{s['user'] for s in sessions.s.values()}}:      # what the copied data/ held of an earlier run
+    if name.startswith(auth.TEST_PREFIX):
+        sessions.end_user(name)
+person = auth.CHECK_PREFIX + 'retest-person'                # another person, signed in during the whole run
+with users.lock:
+    users.all()
+    users.data.setdefault('users', {{}})[person] = dict(hash='x', role='analyst', status='active', created=1)
+    users.save()
+sessions.create(person, '192.0.2.10', 'lg-check-retest-records', persist=True)
 srv = make_server('127.0.0.1', {PORT}, A.app, threaded=True)
 open({READY!r}, 'w').write(plat)
 srv.serve_forever()
 """
-env = dict(os.environ, MONGO_HOST="127.0.0.1", MONGO_PORT="1", LG_QUIET="1", THREATMAP_SCHEDULE="0", TRUST_PROXY="0",
+env = dict(os.environ, MONGO_HOST="127.0.0.1", MONGO_PORT=NO_PORT, LG_QUIET="1", THREATMAP_SCHEDULE="0", TRUST_PROXY="0",
            ACCESS_MODE="local", PYTHONDONTWRITEBYTECODE="1", TMPDIR=SCRATCH)   # its platform copy lands in SCRATCH
-for k in ("LG_PORT", "LG_BASE", "SIGNIN_CHECK", "VIEWER_NETWORKS"):
+for k in ("LG_PORT", "LG_BASE", "SIGNIN_CHECK", "VIEWER_NETWORKS", "LG_MONGO_ADMIN_FILE", "LG_THROWAWAY_MONGO"):
     env.pop(k, None)
-srv = subprocess.Popen([sys.executable, "-c", SERVE], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+ERRORS = os.path.join(SCRATCH, "service.err")
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
+own, srv, without = None, None, no_database()
+if not without:
+    try:
+        own = new_database()
+    except Exception as e:  # noqa: BLE001  (asked for and not possible: a failure, never a run without it that passes)
+        without = f"{type(e).__name__}: {e}"
+        ok("the run gets a database of its own", False, without)
 try:
+    if own:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "ci_seed.py")], capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, MONGO_DB=own[1], LG_CI_SEED="1"))
+        ok(f"the run gets a database of its own ({own[1]}), new, with made-up reports", r.returncode == 0,
+           (r.returncode, (r.stdout + r.stderr)[-400:]))
+        env.update(own[2])
+    else:
+        NOT_HERE.append(f"the whole run with a database: {without}")
+        print(f"  NOT RUN: the whole run with a database: {without}. The run below is stopped after its save of Settings; "
+              "its clean-up is checked all the same")
+    with private("service.err") as fh:
+        srv = subprocess.Popen([sys.executable, "-c", SERVE], env=env, stdout=subprocess.DEVNULL, stderr=fh)
     copy = None
     for _ in range(600):
         if os.path.exists(READY):
@@ -950,8 +1101,10 @@ try:
         if srv.poll() is not None:
             break
         time.sleep(0.5)
-    ok("the throwaway service started (a temporary copy of the platform, no database)", bool(copy),
-       (srv.poll(), (srv.stderr.read() if srv.poll() is not None else "")[-600:]))
+    ok("the throwaway service started (a temporary copy of the platform)", bool(copy),
+       (srv.poll(), open(ERRORS, encoding="utf-8", errors="replace").read()[-600:]))
+    ok("the service's errors go to a file of its own (mode 600), never to a pipe nobody reads",
+       srv.stderr is None and os.stat(ERRORS).st_mode & 0o777 == 0o600, oct(os.stat(ERRORS).st_mode))
     if copy:
         data = os.path.join(copy, "data")
         os.makedirs(data, exist_ok=True)
@@ -981,8 +1134,11 @@ try:
         print(f"  (the copied data/ held {_pre} lg-selftest-* record(s) before the run; taken out of the throwaway copy)")
         # an earlier run's leftovers: an invite made by lg-selftest-admin, its welcome and tour records
         inv = jload("invites.json")
-        inv["made-up-earlier-run-invite"] = {"id": "e0e0e0e0", "role": "analyst", "name": "an earlier run", "by": "lg-selftest-admin",
-                                             "at": 1, "expires": 2, "used_at": 1.5, "used_by": "lg-selftest-inv"}
+        # days old, not 1970: invites.py forgets a used link after 90 days, when the next one is made
+        t0 = time.time()
+        earlier_inv = {"id": "e0e0e0e0", "role": "analyst", "name": "an earlier run", "by": "lg-selftest-admin",
+                       "at": t0 - 2 * 86400, "expires": t0 - 86400, "used_at": t0 - 1.5 * 86400, "used_by": "lg-selftest-inv"}
+        inv["made-up-earlier-run-invite"] = earlier_inv
         jsave("invites.json", inv)
         gr = jload("greetings.json")
         gr["lg-selftest-admin"] = 1.0
@@ -992,6 +1148,7 @@ try:
         jsave("tour_seen.json", tr)
         before = {n: (open(os.path.join(data, n), "rb").read() if os.path.exists(os.path.join(data, n)) else None)
                   for n in ("settings.json", "roles.json", "constituency_blocks.json")}
+        persons = [k for k, v in jload("sessions.json").items() if v["user"].endswith("retest-person")]
         # the retest from the copy (its ROOT is the copy: its data/ is the service's)
         target = os.path.join(copy, "security_testing", "security_retest.py")
         if os.path.islink(os.path.join(copy, "security_testing")):
@@ -999,19 +1156,34 @@ try:
             os.makedirs(os.path.join(copy, "security_testing"))
         with open(RETEST, encoding="utf-8") as fh, open(target, "w", encoding="utf-8") as out:
             out.write(fh.read())
-        renv = dict(env, LG_PORT=str(PORT), LG_RETEST_NO_RESTART="1", LG_LIVE_RETEST="1")   # on purpose: a throwaway service
-        r = subprocess.run([sys.executable, "-X", "pycache_prefix=/dev/null/looking-glass-no-pycache", target], cwd=copy,
-                           env=renv, capture_output=True, text=True, timeout=1500)
-        out = r.stdout + r.stderr
+        renv = dict({k: v for k, v in env.items() if k not in ("MONGO_USER", "MONGO_PASSWORD")},    # the service's alone
+                    LG_PORT=str(PORT), LG_RETEST_NO_RESTART="1", LG_LIVE_RETEST="1")   # on purpose: a throwaway service
+
+        def saved():
+            try:
+                with open(os.path.join(data, "settings.json"), "rb") as fh:
+                    return fh.read() != before["settings.json"]
+            except OSError:
+                return False
+        rc, out, did = run_retest(target, copy, renv, saved, bool(own))
         bad = [ln for ln in out.splitlines() if "FAIL" in ln or "STOPPED" in ln or "Traceback" in ln][:15]
         print("  (the retest's own failed lines, if any, and its last lines:)\n    "
               + "\n    ".join(bad + out.strip().splitlines()[-4:]))
+        if own:
+            ok("the whole run with a database came to its own end: every check passed, none was left out",
+               rc == 0 and "ALL PASSED" in out, (rc, bad, out.strip().splitlines()[-1:]))
         inv2, gr2, tr2 = jload("invites.json"), jload("greetings.json"), jload("tour_seen.json")
         mine_inv = [k for k, v in inv2.items() if isinstance(v, dict) and str(v.get("by", "")).startswith("lg-selftest-")
                     and k != "made-up-earlier-run-invite"]
         ok("its clean-up ran at the end, also on a STOPPED run (it printed \"this run's records removed\")",
            "this run's records removed:" in out, out.strip().splitlines()[-3:])
         ok("no sign-up link this run made remains", not mine_inv, mine_inv)
+        kept = jload("sessions.json")                 # as the service wrote it: asking its page would end some itself
+        ended = re.search(r"temporary accounts' sessions ended: (\d+)", out)
+        ok("this run's accounts had sessions, and none remains", ended and int(ended[1]) > 0
+           and not [v for v in kept.values() if v["user"].startswith("lg-selftest-")],
+           (ended and ended[0], sorted({v["user"] for v in kept.values()})))
+        ok("another person's session stays", len(persons) == 1 and persons[0] in kept, (len(persons), len(kept)))
         ok("no welcome record of this run's accounts remains (but the earlier run's)",
            [k for k in gr2 if k.startswith("lg-selftest-")] == ["lg-selftest-admin"] and gr2.get("lg-selftest-admin") == 1.0,
            sorted(k for k in gr2 if k.startswith("lg-selftest-")))
@@ -1019,12 +1191,12 @@ try:
            [k for k in tr2 if k.startswith("lg-selftest-")] == ["lg-selftest-admin"]
            and tr2.get("lg-selftest-admin") == {"pages": ["overview"], "never": False},
            sorted(k for k in tr2 if k.startswith("lg-selftest-")))
-        ok("the earlier run's invite is left as it was", inv2.get("made-up-earlier-run-invite", {}).get("id") == "e0e0e0e0")
+        ok("the earlier run's invite is left as it was", inv2.get("made-up-earlier-run-invite") == earlier_inv, inv2.get("made-up-earlier-run-invite"))
         for n, raw in before.items():
             now = open(os.path.join(data, n), "rb").read() if os.path.exists(os.path.join(data, n)) else None
             ok(f"{n} byte for byte as before the run", now == raw, (len(raw or b""), len(now or b"")))
         why = []
-        if "admin + CSRF token + same values -> saved" not in out:           # what the service said (its audit log)
+        if not did:                                                          # what the service said (its audit log)
             try:
                 for ln in open(os.path.join(data, "audit.log"), encoding="utf-8").read().splitlines()[-40:]:
                     try:
@@ -1035,20 +1207,30 @@ try:
                         why.append(f"{e.get('event')}: {str(e.get('detail', ''))[:120]}")
             except OSError:
                 pass
-        if "admin + CSRF token + same values -> saved" in out:
-            print("  (the run reached its Settings and roles saves: the files above were put back after them)")
+        if did:
+            print("  (the run saved Settings: the files above were put back after it)")
         else:                    # the putting back itself is proved in part 2; said, so a reader knows how far it got
-            print("  (note: the run stopped before its Settings and roles saves here; part 2 proves their putting back. "
+            print("  (note: the run stopped before its save of Settings here; part 2 proves the putting back. "
                   "The service said: " + "; ".join(why[-6:]) + ")")
 finally:
-    srv.terminate()
-    try:
-        srv.wait(20)
-    except subprocess.TimeoutExpired:
-        srv.kill()
+    if srv:
+        srv.terminate()
+        try:
+            srv.wait(20)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+            srv.wait()
+        print(f"  (the service wrote {os.path.getsize(ERRORS)} bytes of errors)")
     try:
         os.remove(READY)
     except OSError:
         pass
+    if own:                                        # after the service: nothing writes into it any more
+        own[0].drop_database(own[1])
+        ok(f"the run's own database {own[1]} is removed again", own[1] not in own[0].list_database_names())
+        own[0].close()
 print(f"\n{checks - len(fails)} of {checks} retest record checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

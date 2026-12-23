@@ -4,6 +4,8 @@
 """The tools and the security retest accept this installation's own HTTPS certificate and no other
 (tools/local_service.py own_https): with a bought certificate, data/tls/cert.pem also holds its issuers, and another
 certificate of the same issuer must be refused before the automation key or anything else is sent.
+A proxy set in the environment is never asked for this installation's own address, and no other host is sent the key,
+nor is it carried to one by a redirect (own_opener).
 Made-up certificates, small HTTPS listeners on 127.0.0.1 that note every byte they are sent.
 Run: .venv/bin/python -B tests/check_own_certificate.py"""
 import http.server
@@ -69,15 +71,18 @@ def installed(*names):
 
 
 class Service:
-    """A listener on 127.0.0.1 presenting a certificate (none: plain http); got: every request it was sent."""
+    """A listener on this computer presenting a certificate (none: plain http); to: the address it redirects every request
+    to; got: every request it was sent; met: every connection."""
 
-    def __init__(self, name=None):
-        got = self.got = []
+    def __init__(self, name=None, host="127.0.0.1", to=""):
+        got, met = self.got, self.met = [], []
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 got.append(str(self.headers))
-                self.send_response(200)
+                self.send_response(302 if to else 200)
+                if to:
+                    self.send_header("Location", to)
                 self.send_header("Content-Length", "2")
                 self.end_headers()
                 self.wfile.write(b"ok")
@@ -86,11 +91,16 @@ class Service:
                 pass
 
         class S(http.server.HTTPServer):
+            def verify_request(self, *a):            # called once for every connection
+                met.append(1)
+                return True
+
             def handle_error(self, *a):              # a refused handshake
                 pass
-        self.srv = S(("127.0.0.1", 0), H)
+        self.srv = S((host, 0), H)
         if name:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2      # never an old TLS, even in a test
             ctx.load_cert_chain(P(name + ".pem"), P(name + ".key"))
             self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True)
         self.t = threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -163,12 +173,67 @@ try:
     os.remove(CERT)
     ok("no certificate file: http, answered", LS.base().startswith("http://") and ask(None)[0] == "ok")
 
-    print("3. one rule")
+    print("3. a proxy set in the environment")
+    proxy = Service()
+    names = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+    before = {k: os.environ.pop(k) for n in names for k in (n, n.upper()) if k in os.environ}
+    os.environ["http_proxy"] = os.environ["https_proxy"] = f"http://127.0.0.1:{proxy.srv.server_address[1]}"
+    try:
+        a, got = ask(None)
+        ok("http: the installation gets the request with its key, the proxy no connection",
+           a == "ok" and len(got) == 1 and KEY in got[0] and proxy.met == [], (a, len(got), len(proxy.met)))
+        installed("self")
+        a, got = ask("self")
+        ok("https: the same", a == "ok" and len(got) == 1 and KEY in got[0] and proxy.met == [], (a, len(got), len(proxy.met)))
+        with LS.own_opener().open("http://lg.example.org/", timeout=10) as r:
+            r.read()
+        ok("any other address is still asked through the proxy", len(proxy.met) == len(proxy.got) == 1
+           and "lg.example.org" in proxy.got[0], proxy.got)
+        lan = Service(host="127.0.0.2")            # stands for this server's address on the network
+        with LS.own_opener(key=KEY, own=["127.0.0.2"]).open(f"http://127.0.0.2:{lan.srv.server_address[1]}/", timeout=10) as r:
+            r.read()
+        lan.close()
+        ok("a further address of this computer (own): asked directly, without the key",
+           len(proxy.met) == 1 and len(lan.got) == 1 and KEY not in lan.got[0], (len(proxy.met), lan.got))
+        for k in ("http_proxy", "https_proxy"):
+            del os.environ[k]
+        os.remove(CERT)
+
+        print("4. the key goes to 127.0.0.1 only")
+        for name in (None, "self"):
+            scheme = "https" if name else "http"
+            if name:
+                installed(name)
+            other = Service(name, host="127.0.0.2")
+            there = f"{scheme}://127.0.0.2:{other.srv.server_address[1]}/"
+            own = Service(name, to=there)
+            op = LS.install_opener()
+            try:
+                op.open(there, timeout=10).close()
+                ok(f"{scheme}: another host is asked without the key", len(other.got) == 1 and KEY not in other.got[0], other.got)
+                for how, headers in (("the opener's", {}), ("given with the request", {"X-LG-Automation": KEY})):
+                    own.got.clear()
+                    other.got.clear()
+                    op.open(urllib.request.Request(f"{scheme}://127.0.0.1:{own.srv.server_address[1]}/", headers=headers), timeout=10).close()
+                    ok(f"{scheme}: 127.0.0.1 gets the key ({how}); the other host it sends on to is asked without it",
+                       len(own.got) == 1 and KEY in own.got[0] and len(other.got) == 1 and KEY not in other.got[0], (own.got, other.got))
+            finally:
+                own.close()
+                other.close()
+    finally:
+        for k in ("http_proxy", "https_proxy"):
+            os.environ.pop(k, None)
+        os.environ.update(before)
+        proxy.close()
+
+    print("5. one rule")
     with open(os.path.join(HERE, "security_testing", "security_retest.py"), encoding="utf-8") as fh:
         src = fh.read()
     ok("security_retest.py makes its four https connections with own_https and trusts nothing by itself",
        src.count("local_service.own_https(CERT)") == 4
        and not re.search(r"create_default_context|HTTPSHandler|SSLContext|PARTIAL_CHAIN", src))
+    ok("...and opens nothing but through own_opener", src.count("local_service.own_opener(") == 4
+       and not re.search(r"build_opener|ProxyHandler|X-LG-Automation", src))
 finally:
     os.environ.pop("LG_PORT", None)
     shutil.rmtree(T, ignore_errors=True)

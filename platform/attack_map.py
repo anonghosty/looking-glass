@@ -917,7 +917,7 @@ def install(app, ctx):
         if not ctx.get("csrf_ok", lambda: False)():
             return jsonify(error="The page is out of date (security token): reload it and try again."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.parsed()
         if not isinstance(b, dict) or not isinstance(b.get("trust"), bool):
             return jsonify(error="trust: true or false"), 400
@@ -931,7 +931,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can change mappings."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.parsed()
         if not isinstance(b, dict) or not isinstance(b.get("items"), list):
             return jsonify(error="JSON with items expected"), 400
@@ -946,7 +946,7 @@ def install(app, ctx):
         if not ctx["change_allowed"]():
             return jsonify(error="Only researchers and admins can change mappings."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.parsed()
         if not isinstance(b, dict):
             return jsonify(error="JSON expected"), 400

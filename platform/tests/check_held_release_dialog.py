@@ -59,7 +59,7 @@ const go = { disabled: false, addEventListener: (e, f) => { handler = f; } };
 const d = { held: %s };
 const boxes = [{ checked: true, value: "h1" }, { checked: true, value: "h2" }];
 const S = { unlocked: true };
-const say = () => {}, askPassword = () => {}, loadHeld = () => {}, sync = () => {};
+const say = () => {}, askPassword = () => {}, showHeld = () => {}, sync = () => {};
 const names = (h) => (h.names || []).map((n) => n.file).join(", ") || `${h.files} file(s)`;
 const api = async (url, body) => { sent = { url, body }; return { note: "" }; };
 globalThis.confirm = () => { confirmed++; return true; };

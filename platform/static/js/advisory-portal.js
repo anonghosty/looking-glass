@@ -136,5 +136,5 @@
   // a finding management sends to this advisor shows up on its own, without a reload (findings-live.js); the page
   // keeps its place while it is drawn anew
   window.LGFindingsLive?.watch({ refresh: async () => { const y = window.scrollY; await load(true); window.scrollTo(0, y); } });
-  load();
+  window.LGLoader.later(load(), (words) => { window.LGLoader.ready(); main.append(el("p", "fd-empty", `Could not show it: ${words}`)); });
 })();

@@ -39,6 +39,104 @@ def ok(label, cond, info=""):
     print(f"  {'ok  ' if cond else 'FAIL'} {label}" + (f"  [{info}]" if info and not cond else ""), flush=True)
 
 
+def day_rows(APP):
+    """A report day that does not load (app.DayStore, services.ServiceStore): one alert while it lasts. The stores are made
+    here; only how they read a day is made up."""
+    print("A report day that could not be loaded")
+    import datetime as dt
+    import ipaddress
+    import loader_gate
+    import services
+    first, second = (dt.datetime(2026, 12, n, tzinfo=dt.timezone.utc) for n in (9, 10))
+    al, broken = SA.Alerts(tempfile.mkdtemp(dir=PLAT), env={}), set()
+
+    def unreachable():
+        ipaddress.ip_address("db.example.org:27018")          # raised in a library, with an address in its words, as the driver's are
+
+    def stored(day):
+        if "count" in broken:
+            unreachable()
+        return {"scan_http": 1}
+
+    def make(store, module):
+        def load(day, old=None):
+            if day in broken:
+                unreachable()
+            new = module.Day(day, [] if day == empty else [{"_t": day}])
+            new.sig = stored(day)
+            return new
+        store._load, store.signature, store._record_changes = load, stored, lambda *a: None
+        return store
+
+    def told():
+        return [a for a in al.current() if a["key"].startswith("day-load:")]
+
+    def rung(has_perm):
+        return [i["title"] for i in al.for_user("ann", has_perm=has_perm) if i["id"].startswith("sys:day-load:")]
+
+    empty = second + dt.timedelta(days=1)
+    calls, svc = make(APP.DayStore(), APP), make(services.ServiceStore(None, None, None, None), services)
+    was, APP.app.logger.disabled = APP.app.logger.disabled, True      # the expected tracebacks, not printed here
+    try:
+        calls.get(first); svc.get(first); calls.get(empty)
+        ok("days that load, one of them without a report yet: no alert", not told(), str(told()))
+        broken.add(second)
+        calls.get(second)
+        one = told()
+        ok("a day of the network communications that does not load: one alert that names the day and what is missing",
+           len(one) == 1 and one[0]["problem"] and "2026-12-10, network communications reports" in one[0]["text"], str(one))
+        ok("... without the database's address", one and "db.example.org" not in one[0]["text"] and "27018" not in one[0]["text"], str(one))
+        ok("... in the bell of an administrator", rung(lambda p: p == "settings") == ["A report day could not be loaded"])
+        ok("... and of nobody else", not rung(lambda p: p != "settings"))
+        calls.get(second)
+        ok("... tried again without success: the same alert, not a second one", one and [a["key"] for a in told()] == [one[0]["key"]], str(told()))
+        svc.get(second)
+        both = told()
+        ok("the services reports of that day too: still one alert, naming both", len(both) == 1 and "network communications reports" in both[0]["text"]
+           and "2026-12-10, services reports" in both[0]["text"], str(both))
+        broken.clear()
+        calls.get(second)
+        left = told()
+        ok("the communications load: the alert names the services reports alone", len(left) == 1 and "network communications" not in left[0]["text"]
+           and "services reports" in left[0]["text"], str(left))
+        svc.get(second)
+        ok("both loaded: the alert is gone by itself", left and not told(), str(told()))
+        for name, st, module in (("network communications", calls, APP), ("services", svc, services)):
+            st.days[second].checked_at = 0
+            broken.update((second, "count"))
+            st.get(second)
+            again = told()
+            broken.clear()
+            st.get(second)                       # the database holds what is in memory: nothing is loaded for it
+            ok(f"{name}: a day in memory whose renewal failed has the alert until the database answers again", len(again) == 1 and not told(),
+               f"{again} {told()}")
+            broken.add(second)
+            st.days[second].force = True
+            st.get(second)
+            broken.clear()
+            again = told()
+            st.get(second + dt.timedelta(days=3))
+            ok(f"{name}: ... and a day no longer kept in memory has none", len(again) == 1 and not told(), f"{again} {told()}")
+            was_kept, last = loader_gate.KEEP_DAYS, second + dt.timedelta(days=9)
+            try:                                 # another number of days: the store and the bell both go by it
+                loader_gate.KEEP_DAYS = 4
+                broken.add(last - dt.timedelta(days=4))
+                st.get(last - dt.timedelta(days=4))
+                broken.clear()
+                st.days[last - dt.timedelta(days=4)] = module.Day(last - dt.timedelta(days=4), [])
+                st.get(last)
+                four = (last - dt.timedelta(days=4) in st.days, len(told()))
+                loader_gate.KEEP_DAYS = 3
+                st.days[last].checked_at, st.days[last].force = 0, True
+                st.get(last)
+                three = (last - dt.timedelta(days=4) in st.days, len(told()))
+            finally:
+                loader_gate.KEEP_DAYS = was_kept
+            ok(f"{name}: how many days stay in memory is loader_gate.KEEP_DAYS, for the days and for the bell", (four, three) == ((True, 1), (False, 0)), (four, three))
+    finally:
+        APP.app.logger.disabled = was
+
+
 # n12 (ISSUES.md 2026-12-08): with no pipeline beside the platform, tests/lg_web_copy.py ended this check (and its other
 # users) in an uncaught FileNotFoundError traceback. Its own copy in a throwaway layout with no pipeline beside it:
 # one clear failed row, exit 1, no traceback; the same copy given a stand-in pipeline (LG_TEST_PIPELINE_SRC) writes
@@ -100,20 +198,21 @@ try:
     A.clear("ann", ["sys:" + r[0]["key"]])
     SA.note_start(os.path.join(plat, "data"), now=now - 60)
     ok("…cleared, a new start shows it again", any(i["id"] == f"sys:restart:{round(now - 60)}" for i in A.for_user("ann", now)))
-    print("The reminder when the mail server's certificate is left unverified (IMAP_VERIFY_TLS off in the pipeline's .env, 2026-11-26)")
+    print("The reminder while IMAP_VERIFY_TLS still stands switched off in the pipeline's .env: the mailbox is not read")
     penv_path = os.path.join(pipe, ".env")
     base_env = open(penv_path).read()
 
     def with_pipe_env(extra):
         open(penv_path, "w").write(base_env + extra); lg_web_copy.write(pipe)
         return [a for a in A.current(now) if a["key"].startswith("mail-tls-off")]
-    ok("unset (the default): checked, no reminder", with_pipe_env("") == [] and A.mail_tls_off() is False)
+    ok("unset: no reminder", with_pipe_env("") == [] and A.mail_tls_off() is False)
     for v in ("true", "1", "yes", "on", "TRUE"):
-        ok(f"IMAP_VERIFY_TLS={v}: checked, no reminder", with_pipe_env(f"IMAP_VERIFY_TLS={v}\n") == [])
+        ok(f"IMAP_VERIFY_TLS={v}: no reminder", with_pipe_env(f"IMAP_VERIFY_TLS={v}\n") == [])
     for v in ("false", "0", "no", "off", "False"):
         f = with_pipe_env(f"IMAP_VERIFY_TLS={v}\n")
-        ok(f"IMAP_VERIFY_TLS={v}: a problem in the bell, pointing at Settings → Workers",
-           len(f) == 1 and f[0]["problem"] and f[0]["link"] == "/settings#workers" and "Check the mail server's certificate" in f[0]["text"], str(f))
+        ok(f"IMAP_VERIFY_TLS={v}: a problem in the bell: no e-mail is read, the setting is gone, and what to do",
+           len(f) == 1 and f[0]["problem"] and f[0]["link"] == "/settings#monitor" and all(
+               w in f[0]["text"] for w in ("no e-mail is read", "setting is gone", "IMAP_TLS_CA_FILE", "remove the line")), str(f))
     unclear = lambda: [a for a in A.current(now) if a["key"].startswith("unclear-setting-pipeline")]  # noqa: E731
     ok("…a plain value is not named as unclear", not unclear(), str(unclear()))
     f = with_pipe_env("IMAP_VERIFY_TLS=true   # made-up-words\n")
@@ -127,7 +226,7 @@ try:
        f and nxt and f[0]["key"] != nxt[0]["key"], str((f, nxt)))
     A.clear("ann", ["sys:" + f[0]["key"]])
     ok("…cleared for the day by the person who read it", not any(i["id"] == "sys:" + f[0]["key"] for i in A.for_user("ann", now)))
-    ok("Gmail API and Microsoft Graph always check: never this reminder",
+    ok("Gmail API and Microsoft Graph never had it: never this reminder",
        with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=gmail_api\n") == [] and with_pipe_env("IMAP_VERIFY_TLS=false\nMAIL_PROVIDER=microsoft_graph\n") == [])
     # the platform's reading is the pipeline's own (mail_sources.ImapSource), where the pipeline is beside the platform
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -147,7 +246,12 @@ try:
             mism = []
             for v in vals_:
                 with_pipe_env(f"IMAP_VERIFY_TLS={v}\n")
-                if A.mail_tls_off() != (not ms_.ImapSource({"IMAP_SERVER": "s", "IMAP_USER": "u", "IMAP_PASSWORD": "p", "IMAP_VERIFY_TLS": v}).verify):
+                try:
+                    ms_.ImapSource({"IMAP_SERVER": "s", "IMAP_USER": "u", "IMAP_PASSWORD": "p", "IMAP_VERIFY_TLS": v})
+                    refused_ = False
+                except ms_.MailSourceError:
+                    refused_ = True
+                if A.mail_tls_off() != refused_:
                     mism.append(v)
             ok("…'off' means exactly what it means to the pipeline (mail_sources.ImapSource), for every spelling", not mism, str(mism))
             open(penv_path, "w").write(base_env); lg_web_copy.write(pipe)
@@ -174,6 +278,65 @@ try:
                "email_error": "the mail server's certificate has expired"}, open(stp, "w"))
     f = [a for a in A.current(now) if a["key"].startswith("pipeline-failed")]
     ok("a mailbox that could not be read: the bell says why", f and "the mail server's certificate has expired" in f[0]["text"], str(f))
+    # the mail server's certificate: the pipeline's shared/mail_cert_state.json (mail_sources.certificate_state)
+    # with a shared/ folder the platform reads the last run there too
+    certp, runp = (os.path.join(pipe, "shared", n) for n in ("mail_cert_state.json", "pipeline_status.json"))
+    day_ = time.strftime("%Y-%m-%d", time.gmtime(now))
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+    fp_ = "ab" * 32
+
+    def cert_said(state, at=now, line=False, **more):
+        json.dump({"finished": round(now - 600), "ok": True, "disk_low": False, "mail_cert": "good_set" if line else ""}, open(runp, "w"))
+        json.dump({"state": state, "sha256": fp_, "expires": "2026-12-01", "on_since": "", "off_on": "", "seen_good": True, "known_since": "",
+                   "armed": state == "on", "serial": "", "last": {"word": "", "at": ""}, **more}, open(certp, "w"))
+        said = [a for a in A.current(at) if a["key"].startswith("mail-cert-")]
+        ok(f"{state or 'no state'}: never a fingerprint, a link to Workers", all(fp_[:8] not in json.dumps(a) and a["link"] == "/settings#workers"
+                                                                              for a in said), str(said))
+        return said
+    shared_was = os.path.isdir(os.path.dirname(certp))
+    os.makedirs(os.path.dirname(certp), exist_ok=True)
+    ok("good, not used, not known yet, or no such word: nothing about a certificate", not any(cert_said(s) for s in ("good", "unused", "", "made up", ["x"])))
+    for state, key, want in (("expired", "expired", "If that cannot wait: Settings → Workers"), ("own_file", "expired", "IMAP_TLS_CA_FILE"),
+                             ("other", "other", "not the one the pipeline knew"), ("old", "old", "can no longer be accepted"),
+                             ("record", "record", "secrets/mail_certificate.json"), ("unsaved", "unsaved", "the disk is not full")):
+        f, nxt, same = cert_said(state), cert_said(state, now + 86400), cert_said(state)
+        ok(f"{state}: one alert a day while it is so, saying what to do", len(f) == len(nxt) == 1 and f == same and f[0]["problem"]
+           and f[0]["key"].startswith(f"mail-cert-{key}:") and f[0]["key"] != nxt[0]["key"] and want in f[0]["text"] and "every day" in f[0]["text"], str((f, nxt)))
+        rung = lambda perm: [i for i in A.for_user("bea", now, has_perm=perm) if i["id"].startswith("sys:mail-cert-")]  # noqa: E731
+        ok("...in the bell of an administrator, of nobody else", len(rung(lambda p: p == "settings")) == 1 and rung(lambda p: p != "settings") == [])
+    f, nxt = cert_said("on", on_since=iso(now - 60)), cert_said("on", now + 86400, on_since=iso(now - 60))
+    ok("on: at once and every day, since when, what it costs, and that it turns itself off", len(f) == len(nxt) == 1 and f[0]["key"] != nxt[0]["key"]
+       and f[0]["at"] == int(now - 60) and all(w in f[0]["text"] for w in (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now - 60)), "not recommended",
+                                                                        "can read the mailbox's sign-in", "turns itself off", "every day")), str((f, nxt)))
+    ok("...switched on again: a new alert", cert_said("on", on_since=iso(now - 30))[0]["key"] != f[0]["key"])
+    ok("...seen while good: nothing about who confirmed it", "never saw it" not in f[0]["text"])
+    for serial, want in (("not compared", "nobody outside confirmed it"), ("confirmed", "its serial number was confirmed")):
+        f = cert_said("on", on_since=iso(now - 60), seen_good=False, serial=serial)
+        ok(f"...never seen while good, serial number {serial}: says so", "never saw it while it was good" in f[0]["text"] and want in f[0]["text"], str(f))
+    f = cert_said("on")
+    ok("on by the .env line: names the line to remove", len(f) == 1 and "IMAP_ACCEPT_EXPIRED_CERT" in f[0]["text"] and "remove that line" in f[0]["text"], str(f))
+    f = cert_said("good", line=True)
+    ok("good, and the .env line still stands: remove it, every day", [a["key"] for a in f] == [f"mail-cert-line:{day_}"] and "every day" in f[0]["text"], str(f))
+    f, nxt = cert_said("good", off_on=day_), cert_said("good", now + 86400, off_on=day_)
+    ok("good again: said once, for a week, and no problem", len(f) == 1 and f == nxt and not f[0]["problem"] and "every day" not in f[0]["text"]
+       and cert_said("good", now + 9 * 86400, off_on=day_) == [], str((f, nxt)))
+    last_ = {"word": "serial", "at": iso(now - 120)}
+    f, nxt = cert_said("expired", last=last_), cert_said("expired", now + 86400, last=last_)
+    one, two = ([a for a in x if a["key"].startswith("mail-cert-serial:")] for x in (f, nxt))
+    ok("the serial number did not match: said once for each request, beside the daily one", len(f) == 2 and one == two and len(one) == 1
+       and "every day" not in one[0]["text"], str((f, nxt)))
+    ok("...a new request: a new alert; after a week, or for another answer (stale, off): none", one[0]["key"] not in [a["key"] for a in cert_said(
+        "expired", last={"word": "serial", "at": iso(now - 60)})] and not any(a["key"].startswith("mail-cert-serial:") for x in (
+            cert_said("expired", now + 8 * 86400, last=last_),
+            *(cert_said("expired", last={**last_, "word": w}) for w in ("changed", "stale", "off"))) for a in x))
+    if pdir_ and ms_ is not None:
+        ok("the days, the file and the fields are the pipeline's", f"over {ms_.ACCEPT_DAYS} days ago" in A.MAIL_CERT["old"][1]
+           and all(f"ends {ms_.ACCEPT_DAYS} days after" in A.MAIL_CERT[w][2] for w in ("on", "on_line"))
+           and f"secrets/{ms_.LEARNED_NAME}" in A.MAIL_CERT["record"][2] and set(json.load(open(certp))) == set(ms_.STATE), str(ms_.STATE))
+    os.remove(certp)
+    os.remove(runp)
+    if not shared_was:
+        os.rmdir(os.path.dirname(certp))
     json.dump({"finished": round(now - 600), "ok": False, "email_failed": 1, "disk_low": False}, open(stp, "w"))
     f = [a for a in A.current(now) if a["key"].startswith("pipeline-failed")]
     ok("...an older pipeline without a reason: the bell still says the mailbox could not be read",
@@ -470,6 +633,7 @@ try:
     print("In the bell: admins only")
     import app as APP
     import auth
+    day_rows(APP)
     users, sessions = APP.AUTH["users"], APP.AUTH["sessions"]
     RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))  # the made-up accounts' names: lg-test-<random>, once per run
     ADMIN, ANALYST, UA = RUN + "-sys-admin", RUN + "-sys-analyst", "lg-check-sysalerts"

@@ -28,7 +28,9 @@ args=("$mode" --domain "$1" --cert "$2" --key "$3" --by "$(id -un)")
 [[ -n "${4:-}" ]] && args+=(--chain "$4")
 "$py" deploy/install_cert.py "${args[@]}"
 [[ "$mode" = check ]] && exit 0
-bash deploy/reload.sh
+# not on to Caddy: with the new certificate there and the old one here, every visitor would get an error (502)
+bash deploy/reload.sh || { echo "NOT FINISHED: the new certificate is in data/tls, but the service did not restart or did not answer (above)."
+  echo "Do what it says; then, with Caddy in front: sudo deploy/caddy_front.sh sync"; exit 1; }
 # (|| true: without LG_PORT in .env, grep's "no match" stopped the script here under pipefail, silently, after the
 # reload and before Caddy got the renewed certificate; audit 2026-11-27, as deploy/make_tls_cert.sh found 2026-11-26)
 port="$(grep -E '^LG_PORT=' .env 2>/dev/null | cut -d= -f2- | tr -d "\"' \r" || true)"; port="${port:-443}"
@@ -42,7 +44,7 @@ fi
 cab=(); [[ -n "${LG_CA_BUNDLE:-}" ]] && cab=(--cacert "$LG_CA_BUNDLE")
 for _ in $(seq 1 30); do
   if curl -sf --max-time 10 "${cab[@]}" --resolve "$1:$port:127.0.0.1" "https://$1:$port/healthz" >/dev/null 2>&1; then
-    echo "https://$1$([ "$port" = 443 ] || echo ":$port") answers with the new certificate"; exit 0
+    echo "https://$1$([[ "$port" = 443 ]] || echo ":$port") answers with the new certificate"; exit 0
   fi
   sleep 2
 done

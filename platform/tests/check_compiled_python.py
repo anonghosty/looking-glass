@@ -21,6 +21,7 @@ Run: .venv/bin/python tests/check_compiled_python.py"""
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -313,8 +314,17 @@ try:
            rels == ["admin_tool.py", "json"], bad)
         ok("...the release's own new module (asn_prefixes.py, on the incoming list) is not", "asn_prefixes.py" not in rels)
         txt = UR.refusal_text(bad, "v2026.12.02") if bad and bad[0][0] != "error" else ""
-        ok("...the message names each and the exact command that moves it aside, and says nothing was changed",
-           all(f"--quarantine {r}" in txt for r in ("json", "admin_tool.py")) and "Nothing was changed" in txt, txt)
+        ok("...the message names each and the exact command that moves it aside, and says the code was not changed",
+           all(f"--quarantine {r}" in txt for r in ("json", "admin_tool.py")) and "The code was not changed" in txt, txt)
+        here, UR.HERE = UR.HERE, "/srv/looking glass/platform/deploy"
+        try:
+            txt = UR.refusal_text([("platform", "/srv/looking glass/platform", "my tool.py", "a made-up reason")], "v2026.12.02")
+        finally:
+            UR.HERE = here
+        ok("...in a folder whose path holds a space, a shell reads that command as it is meant",
+           shlex.split(txt.split("Move it aside with: ", 1)[1].split(". The code was not changed", 1)[0])
+           == ["python3", "/srv/looking glass/platform/deploy/verify_install.py", "--folder", "/srv/looking glass/platform", "--part", "platform",
+               "--quarantine", "my tool.py"], txt)
         ok("...nothing in the folders changed (byte for byte)", tree_hash() == before)
         src_ur = open(os.path.join(PLAT, "deploy", "update_run.py"), encoding="utf-8").read()
         upd = src_ur[src_ur.index("def update(run):"):]

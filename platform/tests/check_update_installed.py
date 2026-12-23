@@ -19,6 +19,7 @@ import ast
 import importlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -88,7 +89,7 @@ try:
     usrc = inspect.getsource(UR.update)
     i_f, i_d, i_v = usrc.find('"fetch", "-q", "--no-tags"'), usrc.find("if not is_descendant(top, tag):"), usrc.find('"verify-tag"')
     ok("update() refuses a tag asked for by name that is not a descendant: after its own fetch, before the signature "
-       "check and any change (the same rule as Check)", 0 <= i_f < i_d < i_v and "Nothing was changed" in usrc[i_d:i_v],
+       "check and any change (the same rule as Check)", 0 <= i_f < i_d < i_v and "The code was not changed" in usrc[i_d:i_v],
        (i_f, i_d, i_v))
 
     print("1. The installed release on the page: the helper's record only")
@@ -127,8 +128,8 @@ try:
     ok("gate: platform_update.py never calls git (no 'git' argument anywhere)", "git" not in strings,
        [s for s in strings if s == "git"])
     js = open(os.path.join(HERE, "static", "js", "platform-update.js"), encoding="utf-8").read()
-    ok("the page says 'not checked yet; press Check for updates' with no record, 'not known' for a malformed one",
-       "not checked yet; press Check for updates" in js and '"not known"' in js and "D.installed_known" in js)
+    ok("the page says 'not checked yet; press Check for an update' (the button's own words) with no record, 'not known' for a malformed one",
+       "not checked yet; press Check for an update" in js and 'btn("Check for an update"' in js and '"not known"' in js and "D.installed_known" in js)
 
     print("3. A shipped file missing after an update: named, with how to put it back; not restored")
 
@@ -153,6 +154,15 @@ try:
     g("checkout", "-q", "--", "platform/f.txt")
     r = Run()
     ok("nothing missing: nothing said", UR.name_missing(r, W, "v2026.12.11") == [] and not r.said, r.said)
+    with tempfile.TemporaryDirectory(prefix="lg update ") as t2:       # a folder whose path holds a space
+        two = os.path.join(t2, "looking glass")
+        subprocess.run(["git", "clone", "-q", W, two], check=True, capture_output=True, env=env)
+        os.unlink(os.path.join(two, "platform", "f.txt"))
+        r = Run()
+        UR.name_missing(r, two, "HEAD")
+        cmds = [shlex.split(s.split("(put it back: ", 1)[1].rsplit(")", 1)[0]) for s in r.said]
+        ok("in a folder whose path holds a space, a shell reads the command as it is meant",
+           cmds == [["git", "-C", two, "checkout", "HEAD", "--", "platform/f.txt"]], r.said)
 
     print("4. update() end to end on this checkout (Ponytail P1/P2, 2026-12-15): no connection, nothing changed")
 

@@ -65,6 +65,8 @@ RULES = [
     # the organisation printed on advisories, the password policy (forcing every account: every time), and a decided
     # review's ZIP of unmasked addresses (its in-browser PDF preview opens in the browser's viewer and stays a view)
     ({"POST"}, r"/api/pipeline/(apikey|settings|release)", None, "settings", False),
+    # the mail server's expired certificate accepted for now: every time, so it covers that one certificate only
+    ({"POST"}, r"/api/pipeline/mail-certificate", None, "mailcert", True),
     ({"POST"}, r"/api/organisation", None, "settings", False),
     ({"POST"}, r"/api/password-policy", None, "accounts", False),
     ({"POST"}, r"/api/password-policy/force", None, "accounts", True),
@@ -92,11 +94,11 @@ WORDS = {"export": "download a complete or unmasked list", "reveal": "show leake
          "settings": "change the constituency or the configuration", "purge": "run the quarterly purge",
          "advisory": "generate or send an advisory", "connector": "turn on or change a connector",
          "passkeys": "add or remove a passkey", "password": "change your password", "signin": "change how sign-in is checked",
-         "update": "update Looking Glass"}
+         "update": "update Looking Glass", "mailcert": "accept the mail server's expired certificate"}
 _RULES = [(m, re.compile(p + r"\Z"), t, k, e) for m, p, t, k, e in RULES]
 # the permission a path's change needs, where it is certain (the route refuses without it: app.py api_settings)
 NEEDS_PERM = {"/api/settings": "settings", "/api/pipeline/apikey": "settings", "/api/pipeline/settings": "settings",
-              "/api/pipeline/release": "settings", "/api/organisation": "settings", "/api/password-policy": "settings",
+              "/api/pipeline/release": "settings", "/api/pipeline/mail-certificate": "settings", "/api/organisation": "settings", "/api/password-policy": "settings",
               "/api/password-policy/force": "settings", "/api/settings/region-matches": "settings",
               "/api/settings/asn-ranges": "settings"}
 # ...and by pattern: (path pattern, the permissions that let the route through: "a+b" needs both, a tuple any one).
@@ -107,7 +109,7 @@ NEEDS_PERMS = [
     (r"/api/admin/users/[^/]+(/passkeys/reset)?", ("users",)),
     (r"/api/admin/(roles|invites(/[^/]+/revoke)?|sessions/[^/]+/end|lockouts/unlock)", ("users",)),
     (r"/api/admin/(config(/restart)?|signin-check|signin-name|update|quarterly/purge)", ("settings",)),
-    (r"/api/(pipeline/(apikey|settings|release)|organisation|password-policy(/force)?)", ("settings",)),
+    (r"/api/(pipeline/(apikey|settings|release|mail-certificate)|organisation|password-policy(/force)?)", ("settings",)),
     (r"/api/connectors(/.*)?", ("settings",)),
     (r"/api/audit/trace", ("audit",)),
     (r"/api/advisory/[^/]+/(generate|send)", ("advisory",)),
@@ -542,7 +544,7 @@ def install(app, ctx):
         if not who or not csrf_ok() or "users" not in (getattr(g, "user", None) or {}).get("perms", ()):
             return jsonify(error="Refused."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
+            return jsonify(error=lockouts.old_session(throttle, client()[0], "Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
         if not users.get(name):
             return jsonify(error="No such account."), 404
         if name == who:

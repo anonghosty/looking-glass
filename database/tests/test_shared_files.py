@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """shared/ (shared_files.py) and the content check of the pipeline's folder (secrets_gate.py), in a temporary folder
 with made-up values only:
-1. the end of a run (after_run) writes every shared file the platform reads: shared/ 755, each file 644, the run lock
+1. the end of a run (after_run) writes every shared file the platform reads: a new shared/ 755, each file 644, the run lock
    shared/.pipeline.lock (one file; a top-level .pipeline.lock is the old, dead one), the pipeline's modules in
    shared/lib/; a name not on the list is refused
 2. the content check at the end of a run: a key file, a copied .env, a token or a password with a value anywhere in
@@ -15,7 +15,11 @@ with made-up values only:
 4. run.sh from cron's environment (PATH=/usr/bin:/bin, HOME a throwaway folder): a symbolic link in the pipeline's
    folder stops the run before anything of the folder runs (exit 4), with "pipeline stopped: a code link" in
    shared/pipeline_status.json; the clean folder runs (the stand-in pipeline is started)
-Run: .venv/bin/python tests/test_shared_files.py"""
+6. the modes of shared/ (settle): the platform under the same account, 700 and 600; under another, 755 and 644; not
+   known, no mode changes. The other account is a stand-in here
+7. the same as root with real owners, in a temporary folder: only with --root
+Run: .venv/bin/python tests/test_shared_files.py
+     sudo python3 -I -B tests/test_shared_files.py --root      (part 7 alone, on a test computer)"""
 import json
 import logging
 import os
@@ -127,6 +131,145 @@ def pipeline(root):
     return p
 
 
+def mode(path):
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def modes_of(s):
+    """{path in shared/: its mode}, the folder itself as "."."""
+    return {".": mode(s), **{str(x.relative_to(s)): mode(x) for x in s.rglob("*")}}
+
+
+def as_released(s):
+    return all(m == (0o755 if n in (".", "lib") else 0o644) for n, m in modes_of(s).items())
+
+
+def closed(s):
+    return all(m == (0o700 if n in (".", "lib") else 0o600) for n, m in modes_of(s).items())
+
+
+def beside(top):
+    """A stand-in platform beside the pipeline in top: what the pipeline finds it by, and its data/."""
+    pf = top / "platform"
+    (pf / "deploy").mkdir(parents=True)
+    (pf / "app.py").write_text("# stand-in\n")
+    (pf / "deploy" / "stale_files.py").write_text("# stand-in\n")
+    (pf / "data").mkdir(mode=0o700)
+    return pf
+
+
+def older(p):
+    """shared/ of the stand-in pipeline p as an older release leaves it: 755, every file 644, the lock too."""
+    SH.after_run(p, p, {})
+    (p / "shared" / ".pipeline.lock").write_text("")
+    os.chmod(p / "shared" / ".pipeline.lock", 0o644)
+    return p / "shared"
+
+
+def as_account(uid, fn):
+    """True when fn() is true in a child that is the account uid for good (root only)."""
+    sys.stdout.flush()
+    pid = os.fork()
+    if pid == 0:
+        rc = 2
+        try:
+            os.setgroups([])
+            os.setgid(uid)
+            os.setuid(uid)
+            rc = 0 if fn() else 1
+        finally:
+            os._exit(rc)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+
+
+def give(top, uid):
+    for d, _dirs, files in os.walk(top):
+        for x in [d] + [os.path.join(d, f) for f in files]:
+            os.chown(x, uid, uid, follow_symlinks=False)
+
+
+def root_rows():
+    """7. A run as root, with real owners. The two accounts are user numbers no account here needs to have."""
+    import fcntl
+    import web_settings as WEB
+    print("7. A run as root (sudo ./run.sh), with real owners")
+    ONE, TWO = 61001, 61002
+    os.umask(0o022)
+    base = Path(tempfile.mkdtemp(prefix="lg-shared-root-"))
+    os.chmod(base, 0o755)
+
+    def ready(name, data_owner):
+        p = pipeline(base / name)
+        pf = beside(base / name)
+        s = older(p)
+        (s / ".pipeline.lock").unlink()
+        shutil.rmtree(s / "lib")
+        give(p, ONE)
+        os.chown(pf / "data", data_owner, data_owner)
+        return p, s
+
+    def run_as_root(p):
+        """What a run does in shared/, in its order: the folder, the lock (run.sh makes it 644), the modes, the files."""
+        SH.folder(p)
+        (p / "shared" / ".pipeline.lock").touch()
+        os.chmod(p / "shared" / ".pipeline.lock", 0o644)
+        got = SH.settle(p, {})
+        WEB.write(p / ".env")
+        SH.after_run(p, p, {})
+        return got
+
+    def next_run(p):
+        with open(p / "shared" / ".pipeline.lock", "rb") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            SH.write_json(p, "held.json", {"next": 1})
+            SH.write(p, "lib/switches.py", "# next\n")
+        return True
+
+    try:
+        p, s = ready("one", ONE)
+        got = run_as_root(p)
+        owners = {str(x.relative_to(s)): os.lstat(x).st_uid for x in [s, *s.rglob("*")]}
+        ok("one account: what root made (the lock, lib/, every file) belongs to the owner of shared/",
+           got is True and set(owners.values()) == {ONE}, owners)
+        ok("…700 and 600", closed(s), modes_of(s))
+        ok("…the account's next run takes the lock and writes, lib/ too", as_account(ONE, lambda: next_run(p)))
+        ok("…another account reads nothing", not as_account(TWO, lambda: os.listdir(s)))
+        outside = base / "outside"
+        outside.mkdir(mode=0o755)
+        for n in ("held.json", "storage.json", "switches.py"):
+            (outside / n).write_text("root's own\n")
+            os.chmod(outside / n, 0o644)
+        for n in ("held.json", "storage.json"):
+            (s / n).unlink()
+        os.link(outside / "held.json", s / "held.json")
+        os.symlink(outside / "storage.json", s / "storage.json")
+        shutil.rmtree(s / "lib")
+        os.symlink(outside, s / "lib")
+        SH.settle(p, {})
+        ok("a second name, a link and lib/ as a link: root's own files and folder keep owner and mode",
+           all(os.lstat(x).st_uid == 0 for x in [outside, *outside.iterdir()]) and mode(outside) == 0o755
+           and all(mode(x) == 0o644 for x in outside.iterdir()), modes_of(outside))
+        p, s = ready("two", TWO)
+        got = run_as_root(p)
+        ok("two accounts: 755 and 644, the lock root left stays root's", got is False and as_released(s)
+           and os.lstat(s / ".pipeline.lock").st_uid == 0, (got, modes_of(s)))
+        ok("…the platform's account reads the files and the lock",
+           as_account(TWO, lambda: (s / "report_files.json").read_bytes() and (s / ".pipeline.lock").read_bytes() == b""))
+        p, s = ready("made", ONE)
+        shutil.rmtree(s)
+        got = run_as_root(p)
+        ok("shared/ made by root: two accounts, never given away, readable", got is False and os.lstat(s).st_uid == 0
+           and mode(s) == 0o755 and as_account(ONE, lambda: (s / "report_files.json").read_bytes()), (got, modes_of(s)))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+if "--root" in sys.argv:
+    ok("part 7 runs as root", os.geteuid() == 0, "sudo python3 -I -B tests/test_shared_files.py --root")
+    if os.geteuid() == 0:
+        root_rows()
+    done()
+
 root = Path(tempfile.mkdtemp(prefix="lg-shared-files-"))
 old_umask = os.umask(0o077)                           # as the pipeline runs
 try:
@@ -145,6 +288,15 @@ try:
             "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py", "lib/switches.py"}
     have = {str(x.relative_to(s)) for x in s.rglob("*") if x.is_file()}
     ok("every shared file is written", want <= have, sorted(want - have))
+    # the mail server's certificate: only a pipeline that reads a mailbox over IMAP writes it (mail_sources.py)
+    ok("without the certificate's file the gate finds nothing", "mail_cert_state.json" not in have and SG.check_shared(s)["findings"] == [],
+       SG.check_shared(s)["findings"])
+    SH.write_json(p, "mail_cert_state.json", {"state": "expired", "sha256": "ab12" * 16, "expires": "2026-12-01", "on_since": "", "off_on": "", "known_since": "", "armed": False,
+                                              "seen_good": False, "serial": "", "last": {"word": "", "at": ""}})
+    # FAILS on the old code: a file that is not one of the shared files
+    ok("…and nothing with it, a whole fingerprint in it too", SG.check_shared(s)["findings"] == [], SG.check_shared(s)["findings"])
+    ok("…it has the mode of the others", mode(s / "mail_cert_state.json") == mode(s / "held.json"), oct(mode(s / "mail_cert_state.json")))
+    (s / "mail_cert_state.json").unlink()
     ok("…and nothing that is not on the list (shared_files.NAMES)", have <= set(SH.NAMES), sorted(have - set(SH.NAMES)))
     ok("secrets_gate.SHARED_NAMES is shared_files.NAMES", tuple(SG.SHARED_NAMES) == tuple(SH.NAMES))
     modes = {n: stat.S_IMODE(os.stat(s / n).st_mode) for n in have if n != ".pipeline.lock"}
@@ -300,6 +452,102 @@ try:
         ok("…shared/storage.json and shared/code_check.json are written", (p5 / "shared" / "storage.json").is_file()
            and (p5 / "shared" / "code_check.json").is_file(), sorted(x.name for x in (p5 / "shared").iterdir()))
         ok("…and the run logs no [SHARED] problem", not shared_errs, shared_errs)
+
+    print("6. The modes of shared/")
+    from unittest import mock
+    lg6, log6 = logging.getLogger("lg-shared-test-6"), Log()
+    lg6.addHandler(log6)
+    lg6.setLevel(logging.DEBUG)
+
+    def said(words):
+        hit = any(words in m for _lv, m in log6.lines)
+        log6.lines.clear()
+        return hit
+    another = mock.patch.object(SH, "_data_owner", lambda plat: os.geteuid() + 1)
+    p6 = pipeline(root / "same")
+    pf6 = beside(root / "same")
+    s6 = older(p6)
+    ok("an older release's shared/ is 755 and 644", as_released(s6), modes_of(s6))
+    with mock.patch.object(SH.os, "fchown", side_effect=AssertionError("an owner was changed")):
+        got = SH.settle(p6, {}, lg6)
+        ok("one account: one run closes it, 700 and 600, the lock and lib/ too", got is True and closed(s6), (got, modes_of(s6)))
+        SH.folder(p6)
+        ok("…making sure of the folder leaves it closed", mode(s6) == 0o700 and mode(s6 / "lib") == 0o700, modes_of(s6))
+        for mask in (0o022, 0o077):
+            os.umask(mask)
+            SH.after_run(p6, p6, {})
+            ok(f"…every file written then is 600 (umask {mask:03o})", closed(s6), modes_of(s6))
+    con = sqlite3.connect(f"file:{s6 / 'mail_state.sqlite'}?mode=ro", uri=True)
+    ok("…the copy of the sender check still reads", con.execute("SELECT a FROM t").fetchone() == ("made-up",))
+    con.close()
+    # split into two accounts later: open again only for a platform that is there and has another owner
+    os.rename(pf6 / "data", pf6 / "elsewhere")
+    ok("closed, then data/ is gone: it stays closed", SH.settle(p6, {}, lg6) is None and closed(s6) and said("cannot be looked at"))
+    os.symlink(pf6 / "elsewhere", pf6 / "data")
+    ok("…data/ is a link: it stays closed, and the log says why", SH.settle(p6, {}, lg6) is None and closed(s6) and said("is a link"))
+    (pf6 / "data").unlink()
+    os.rename(pf6 / "elsewhere", pf6 / "data")
+    with another:
+        got = SH.settle(p6, {"PLATFORM_DIR": str(root / "not-there")}, lg6)
+        ok("…PLATFORM_DIR names no platform: it stays closed", got is None and closed(s6) and said("PLATFORM_DIR in .env names no platform"))
+        got = SH.settle(p6, {}, lg6)
+        ok("…data/ has another owner: one run makes it readable again, 755 and 644 exactly", got is False and as_released(s6),
+           (got, modes_of(s6)))
+        ok("…and the log says so", said("stays readable by other accounts"))
+    # docs/INSTALLATION.md B1 to B3: /opt/looking-glass/src, the platform as its own account (lookingglass), the pipeline not
+    manual = root / "opt" / "looking-glass" / "src"
+    p7 = pipeline(manual)
+    beside(manual)
+    s7 = older(p7)
+    before = modes_of(s7)
+    with another:
+        got = SH.settle(p7, {}, lg6)
+        SH.after_run(p7, p7, {})
+    ok("the manual installation (the platform as its own account): another owner, nothing changes", got is False
+       and modes_of(s7) == before and as_released(s7) and said("under another account"), (got, before, modes_of(s7)))
+    # a fresh installation: run.sh makes shared/ 755 and the lock 644 (umask 022), then the run in main()'s order
+    import web_settings
+    p9 = pipeline(root / "fresh")
+    beside(root / "fresh")
+    s9 = p9 / "shared"
+    os.umask(0o022)
+    s9.mkdir()
+    (s9 / ".pipeline.lock").write_text("")
+    first = modes_of(s9)
+    os.umask(0o077)
+    SH.folder(p9)
+    got = SH.settle(p9, {}, lg6)
+    web_settings.write(p9 / ".env", s9)
+    SH.after_run(p9, p9, {})
+    m9 = modes_of(s9)
+    ok("a first run on a fresh installation leaves no file 644 in the closed folder", first == {".": 0o755, ".pipeline.lock": 0o644}
+       and got is True and closed(s9) and {".pipeline.lock", "web_settings.json", "held.json", "lib/mail_auth.py"} <= set(m9),
+       (first, got, m9))
+    p8 = pipeline(root / "alone")
+    s8 = older(p8)
+    ok("no platform found: an open shared/ stays as it is, and the log says why", SH.settle(p8, {}, lg6) is None and as_released(s8)
+       and said("no Looking Glass platform was found"), modes_of(s8))
+    with mock.patch.object(SH.os, "geteuid", lambda: os.getuid() + 1):
+        got = SH.settle(p6, {}, lg6)
+    ok("a run of a third account changes no mode", got is None and as_released(s6) and said("this run's account is not the one"), got)
+    out6 = root / "outside.json"
+    out6.write_text("{}")
+    os.chmod(out6, 0o644)
+    (s6 / "held.json").unlink()
+    os.link(out6, s6 / "held.json")
+    (s6 / "storage.json").unlink()
+    os.symlink(root / "outside2.json", s6 / "storage.json")
+    (root / "outside2.json").write_text("{}")
+    os.chmod(root / "outside2.json", 0o644)
+    SH.settle(p6, {}, lg6)
+    ok("a file with a second name and a link are not touched", mode(out6) == 0o644 and mode(root / "outside2.json") == 0o644)
+    main_src = src[src.index("\ndef main("):]
+    order = [main_src.find(x) for x in ("shared_files.folder(", "hold_run_lock(", "s = load_settings(args)", "shared_files.settle(",
+                                        "web_settings.write_safely(")]
+    ok("a run: the folder, the lock, .env, then the modes, then the first file", -1 not in order and order == sorted(order), order)
+    code = {n: (HERE / n).read_text(encoding="utf-8").count("os.fchown(") for n in ("shared_files.py", "web_settings.py", "shadowserver_pipeline.py")}
+    ok("one line changes an owner", code == {"shared_files.py": 1, "web_settings.py": 0, "shadowserver_pipeline.py": 0}, code)
+    print("  NOT RUN here: 7, a run as root with real owners (sudo python3 -I -B tests/test_shared_files.py --root)")
 
     print("4. run.sh from cron's environment: a code link stops the run")
     run_sh = HERE / "run.sh"

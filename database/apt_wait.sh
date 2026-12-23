@@ -30,8 +30,8 @@ apt_lock_holder() {  # prints "PID NAME" of what holds a package lock, or nothin
     # PackageKit, a test machine, 2026-12-11: 8+ min waiting on it) holds no lock and is not a holder
     return 1
   fi
-  # without fuser (or without sudo to run it): the usual holders by name
-  p="$(pgrep -o -f '/usr/bin/unattended-upgrade$|^/usr/bin/unattended-upgrade |apt-get |^apt |/usr/bin/dpkg |packagekitd' 2>/dev/null || true)"
+  # without fuser (or without sudo to run it): the usual holders by name; not PackageKit, which mostly runs idle
+  p="$(pgrep -o -f '/usr/bin/unattended-upgrade$|^/usr/bin/unattended-upgrade |apt-get |^apt |/usr/bin/dpkg ' 2>/dev/null || true)"
   [ -n "$p" ] || return 1
   n="$(ps -o comm= -p "$p" 2>/dev/null || true)"; printf '%s %s\n' "$p" "${n:-?}"
 }

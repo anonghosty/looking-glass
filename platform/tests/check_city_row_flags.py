@@ -59,7 +59,7 @@ const countryName = (c) => String(c || ""), srcLabel = (v) => v, classColor = ()
 const drawDonut = () => {}, drawHourClass = () => {}, drawSeverity = () => {}, drawTimeline = () => {};
 const attachTip = () => {}, openScoped = () => {};
 let geoBusy = false; let GEO = null;
-const filterParams = () => new URLSearchParams(), replayNow = () => Date.now(), buildGeoLayers = () => {}, fitToGeo = () => {};
+const filterParams = () => new URLSearchParams(), replayNow = () => Date.now(), buildGeoLayers = () => {}, fitToGeo = () => {}, sayBack = () => {}, sayLost = () => {};
 const getJSON = async () => JSON.parse(JSON.stringify(GEO));
 """
 EXPOSE = r"""

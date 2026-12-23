@@ -224,7 +224,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="The page is out of date (security token): reload it and try again."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         with state["lock"]:
             if running():
                 return jsonify(error="A refresh is already running.", **status()), 409

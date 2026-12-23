@@ -295,6 +295,17 @@ if os.path.isfile(TOOL):
     ok("…and in any other file a term inside a long hex run still stops it (only the fingerprint lists' hashes are left out)",
        MR.value_hits("platform/static/js/app.js", "const x = '" + h_with + "';", {}, [term]) != []
        and MR.value_hits("platform/.release_files", h_with + "\n", {}, [term]) != [])
+    # 2026-12-22: the same chance find in the screenshots' manifest (a page file's SHA-256)
+    man, line = MR.SCREENS_MANIFEST, lambda k, v: f'    "{k}": "{v}",\n'   # noqa: E731   (screens_manifest.py's line)
+    ok("the screenshots' manifest: a term that only appears inside a SHA-256 value does not stop the build",
+       MR.value_hits(man, line("platform/templates/x.html", h_with), {}, [term]) == [])
+    ok("…but in a listed path, in any other value, or in a longer or shorter hex run it still does",
+       all(MR.value_hits(man, t, {}, [term]) != [] for t in (
+           line(f"platform/static/{term}.js", "c" * 64), line("page", f"/x/{term}"), line("note", h_with + "a"),
+           line("note", h_with[:-1]), line("note", "see " + h_with))))
+    ok("…so does a secret value there, and the same line in a manifest at any other path",
+       MR.value_hits(man, line("page", addr), {"MONGO_HOST": addr}, []) != []
+       and MR.value_hits("platform/" + man, line("x.html", h_with), {}, [term]) != [])
     src = read(os.path.join(PLAT, "tools", "make_release.py"))
     ok("the installation's own env_backups/ and backups/ at the platform's top are never walked into a release",
        MR.PLATFORM_SKIP_TOP == {"env_backups", "backups"}

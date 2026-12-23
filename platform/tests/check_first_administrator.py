@@ -527,6 +527,29 @@ try:
         M.time = time
         out, log = command("add", BACK, "--reuse-name", typed="1")
         ok("add to the end: the codes shown, one entry", "made-up-code" in out and log == [("registered", BACK)], (out, log))
+        print("8. The account deleted on the Admin page while the operator types")
+
+        def deleted_while(typed):
+            def answer(*_asked):
+                with users.lock:
+                    users._load()
+                    users.data["users"].pop(ANALYST, None)
+                    users.data.setdefault("deleted_names", []).append(ANALYST)
+                    users.save()
+                return typed
+            return answer
+        for cmd, asks, typed in (("passwd", "ask_password", NEW), ("mfa", "totp_check", 1)):
+            reset()
+            plain = getattr(M, asks)
+            setattr(M, asks, deleted_while(typed))
+            try:
+                out, log = command(cmd, ANALYST, typed="1")
+            except KeyError as e:
+                out, log = f"KeyError {e}", []
+            finally:
+                setattr(M, asks, plain)
+            ok(f"{cmd}: told there is no such account, it stays deleted, and nothing is reported or audited as done",
+               out.strip().endswith(f"No account {ANALYST}.") and account(ANALYST) is None and not log, (out, log))
     finally:
         M.time = time
         M.ask_password, M.totp_check, M.new_recovery_codes, M.CHECK_NAMES = was

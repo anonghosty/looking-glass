@@ -240,8 +240,7 @@ def install(project, result, key_path, by="installer"):
         os.chmod(os.path.join(tls, "key.pem"), 0o600)
         with open(os.path.join(tls, "cert.pem.tmp"), "w") as f:
             f.write(result["fullchain"])
-        os.replace(os.path.join(tls, "cert.pem.tmp"), os.path.join(tls, "cert.pem"))
-        os.chmod(os.path.join(tls, "cert.pem"), 0o644)
+        os.replace(os.path.join(tls, "cert.pem.tmp"), os.path.join(tls, "cert.pem"))      # 600: Caddy serves its own copy
         i = result["info"]
         meta = {"domain": i["domain"], "not_after": i["not_after"], "fingerprint": i["fingerprint"], "issuer": i["issuer"],
                 "installed_at": round(time.time()), "by": by, "kind": "bought"}

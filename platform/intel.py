@@ -206,6 +206,19 @@ GENERIC_UA = re.compile(r"^(okhttp|dalvik|python-requests|python-urllib|curl|wge
                         r"mozilla/5\.0$|mozilla/4\.0$)(/|$)", re.I)
 
 
+def bare_path(value):
+    """A request line without its method and its HTTP version; anything else as it is."""
+    method = re.match(r"(?:GET|POST|HEAD|PUT|OPTIONS)\s+", value)
+    rest = value[method.end():] if method else value
+    version = re.search(r"HTTP/[\d.]+$", rest)
+    if not version:
+        return rest
+    head = rest[:version.start()]
+    path = head.rstrip()
+    # without a space before it, "HTTP/1.1" is part of the path
+    return rest if path == head else path + rest[version.end():]
+
+
 def _get(e, key):
     if key.startswith("tags:"):                   # a services record's tags: the CVEs, and the rest
         tags = e.get("tags") or []
@@ -628,7 +641,7 @@ class Intel:
         cross_combos = [{"parts": [{"report": rep, "items": list(items)} for rep, items in pattern], "devices": n, "share": n / multi,
                          "_hosts": xh.get(pattern)}          # taken out before the answer leaves (view)
                         for pattern, n in rows]
-        return {"cross_combos": cross_combos, "cross_combos_total": xtotal, "cross_combos_smaller": smaller,
+        return {"held": small_codes.HELD, "cross_combos": cross_combos, "cross_combos_total": xtotal, "cross_combos_smaller": smaller,
                 "tally": across_tally.of_sets(sets),               # this name's own reports; the window's panel counts every report
                 "devices": sum(sets.values()), "multi_devices": sum(n for rs, n in sets.items() if len(rs) > 1),
                 "report_sets": report_sets, "report_sets_total": len(sets), "shared": shared[:40], "shared_total": len(shared),
@@ -675,7 +688,7 @@ class Intel:
             if kind in BEACON_KINDS and not full and len(set().union(*(
                     slot["vh"].get((kind, value)) or () for nm in names for slot in data["by"].get(nm, {}).values()))) < MIN_HOSTS:
                 continue                              # a decoded beacon value fewer than MIN_HOSTS devices carry
-            if kind == "URL" and len(re.sub(r"(?:^(GET|POST|HEAD|PUT|OPTIONS)\s+)|(?:(?<!\s)\s+HTTP/[\d.]+$)", "", value).strip("/ ")) < 4:
+            if kind == "URL" and len(bare_path(value).strip("/ ")) < 4:
                 continue                              # "/" and other bare paths: every scanner asks for them
             reps = {r for rs in names.values() for r in rs}
             plats = {p for p, _ in names}
@@ -806,7 +819,8 @@ def install(app, ctx):
         if ctx.get("cross"):
             try:
                 hs = intel.hosts_of(section, name)
-                g["cross"] = ctx["cross"](hs) if hs else None
+                who = f"Issue: {name}" if section == "issues" else f"Infection: {name.lower()}"
+                g["cross"] = ctx["cross"](hs, who) if hs else None
             except Exception:                              # noqa: BLE001  (the window still shows the name itself)
                 g["cross"] = None
         return jsonify(g)

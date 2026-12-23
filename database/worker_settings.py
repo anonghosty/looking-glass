@@ -22,15 +22,19 @@ waits until someone confirms it on the server, on the pipeline's own account:  .
 That writes <pipeline DATA_DIR>/confirmed_requests/<id>.json holding the SHA-256 of the request exactly as confirmed,
 in the pipeline's folder, which the hardened web service cannot write. A request changed after its confirmation no
 longer matches and is not applied. Unconfirmed requests are refused after CONFIRM_DAYS days. Weakening means: the
-sender check lowered (Block -> Record only -> Off), a different expected signer, the mail server's certificate check
-turned off, the API given up for the mailbox (api -> email), an unzip limit loosened (more unpacked size, ratio or
-files, less disk space kept free), the quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are
-purged sooner), a new Shadowserver API key, and releasing a held-back report. A change that would stop reports
+sender check lowered (Block -> Record only -> Off), a different expected signer, the API given up for the mailbox
+(api -> email), an unzip limit loosened (more unpacked size, ratio or files, less disk space kept free), the
+quarantine kept for fewer days (QUARANTINE_KEEP_DAYS lowered: its files are purged sooner), a new Shadowserver API
+key, and releasing a held-back report. A change that would stop reports
 loading also waits: a different mailbox folder or label, and an unzip limit set to less than a tenth of its default
 (Disk space kept free: more than ten times its default). Every change is judged on the value validate() returns,
 the value that is written. Other tightening and performance are applied at the next run as before. A malformed request is never shown as a change nor
 confirmable, and every field printed from a request (screen or log) has its control codes removed (clean()), so a
 forged file cannot redraw the confirmation screen.
+
+The one exception that weakens and does not wait: accepting the mail server's expired certificate for now ("mailcert").
+A forged request gains little there: it names one certificate, and the pipeline accepts it only when the mail server
+itself shows that one, with issuer and name good (mail_sources.arm_certificate). It is void after MAIL_CERT_HOURS.
 """
 import datetime as dt
 import hashlib
@@ -113,11 +117,6 @@ FIELDS = [
     ("GMAIL_LABEL", "email", "Gmail label", "folder", "INBOX", None, None, "The label holding the reports.", "gmail_api"),
     ("MS_FOLDER", "email", "Mailbox folder", "folder", "inbox", None, None, "The folder holding the reports.", "microsoft_graph"),
     ("IMAP_FETCH_BATCH", "email", "Messages per fetch", "int", "25", 1, 500, "E-mails downloaded per request.", "imap"),
-    ("IMAP_VERIFY_TLS", "email", "Check the mail server's certificate", "bool", "true", None, None,
-     "Keep it on. For a mail server with its own (self-signed) certificate, name that certificate's file in "
-     "IMAP_TLS_CA_FILE in the pipeline's .env. With the check off, someone on the network path could read the "
-     "mailbox password and hand over forged reports. Switching it off is confirmed on the server (confirm_request.sh); "
-     "while it is off, the administrators' bell says so every day.", "imap"),
     ("MAIL_TIMEOUT", "email", "Mail server timeout (seconds)", "int", "120", 5, 600, "How long to wait for the mail server.", None),
     ("WORKERS", "load", "Loader processes", "int", "6", 1, 64, "Parallel processes loading reports into MongoDB (each 100-200 MB of memory). When not set: 6, or the number of processor cores on a computer with fewer.", None),
     ("INSERT_CHUNK", "load", "Records per insert", "int", "2000", 100, 100000, "Records written to MongoDB at a time.", None),
@@ -169,11 +168,6 @@ def validate(values, provider):
                 errors.append(f"{label}: a whole number from {lo:,} to {hi:,}")
                 continue
             v = str(int(v))
-        elif kind == "bool":
-            if v.lower() not in ("true", "false"):
-                errors.append(f"{label}: true or false")
-                continue
-            v = v.lower()
         elif kind == "choice":
             if v not in lo:
                 errors.append(f"{label}: one of {', '.join(lo)}")
@@ -216,7 +210,130 @@ def problems(req, env):
         return [] if valid_api(req.get("key"), req.get("secret")) else ["not an API key and secret"]
     if kind == "release":
         return [] if release_ids(req) else ["no such held-back report"]
+    if kind == "mailcert":
+        return _cert_problems(req)
     return [f"unknown request {clean(kind, 40)!r}"]
+
+
+# ---- the mail server's expired certificate accepted for now, on or off (Settings → Workers)
+MAIL_CERT_HOURS = 6                       # a request to accept it is void after this long: it was verified for now
+ACCEPT_EXPIRED = "IMAP_ACCEPT_EXPIRED_CERT"
+CERT_FIELDS = {"id", "kind", "by", "at", "on", "sha256", "serial"}
+CERT_SHA_RX = re.compile(r"[0-9a-f]{64}")
+CERT_SERIAL_RX = re.compile(r"[0-9a-f]{1,64}")
+# mail_sources.arm_certificate's word -> why the request is refused
+CERT_REFUSED = {
+    "good": "the mail server's certificate is good: there is nothing to accept",
+    "changed": "the mail server showed another certificate than the one that was verified",
+    "serial": "the serial number is not this certificate's",
+    "old": "the certificate expired more than 90 days ago",
+    "other": "it is not the certificate the pipeline knew while it was good",
+    "record": "what the pipeline knew of the certificate cannot be used",
+    "own_file": "the mail server has its own certificate file (IMAP_TLS_CA_FILE): the new certificate goes there",
+    "unsaved": "the pipeline could not keep it",
+}
+
+
+# ...and its note, when no serial number was compared, as it is said
+CERT_NOTES = {"": "serial number not compared: confirmed by nobody outside",
+              "known while good": "serial number not compared; Looking Glass knows this certificate"}
+CERT_NOTES["not compared"] = CERT_NOTES[""]
+
+
+def cert_serial(value):
+    """A serial number as hexadecimal digits, without colons, spaces and capitals; "" when none was given, None when it is
+    no serial number."""
+    v = "".join(str(value if value is not None else "").replace(":", " ").split()).lower()
+    return v if not v or CERT_SERIAL_RX.fullmatch(v) else None
+
+
+def _cert_problems(req):
+    if set(req) - CERT_FIELDS or not isinstance(req.get("on"), bool):
+        return ["not a request about the mail server's certificate"]
+    if not req["on"]:
+        return []
+    if not isinstance(req.get("sha256"), str) or not CERT_SHA_RX.fullmatch(req["sha256"]):
+        return ["not a certificate's fingerprint"]
+    return [] if cert_serial(req.get("serial")) is not None else ["the serial number is not hexadecimal"]
+
+
+def _made(rid):
+    return dt.datetime.strptime(rid[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+
+
+def _cert_void(req, now) -> str:
+    """"" while this request counts, else "ahead" (its number is of a time to come) or "stale" (switching off never is)."""
+    age = now - _made(req["id"])
+    if age < dt.timedelta(0):
+        return "ahead"
+    return "stale" if req["on"] and age > dt.timedelta(hours=MAIL_CERT_HOURS) else ""
+
+
+def _handled(done_fd, name) -> bool:
+    """Whether this request's result is there already."""
+    try:
+        os.stat(name, dir_fd=done_fd, follow_symlinks=False)
+        return True
+    except OSError:
+        return False
+
+
+def _newest_cert(dfd, done_fd, names, now):
+    """The number of the one request about the certificate that counts, the last one asked; of two in one second, off."""
+    best = None
+    for name in names:
+        req = read_request(dfd, name)[1]
+        rid = str(req.get("id") or "")
+        if req.get("kind") != "mailcert" or not _genuine(rid, name) or _cert_problems(req) or _handled(done_fd, name):
+            continue
+        try:
+            if _cert_void(req, now):
+                continue
+        except ValueError:                # a number that is no time
+            continue
+        best = max(best or (), (rid[:16], not req["on"], rid))
+    return best[2] if best else ""
+
+
+def _apply_cert(req, newest, env, env_file, now):
+    """What was changed, or None while the mail server cannot be reached (the request then waits until it is void).
+    ValueError: why it is refused. Whether the certificate may be accepted is decided in mail_sources alone."""
+    import mail_sources
+    void = _cert_void(req, now)
+    if void == "stale":
+        mail_sources.note_request("stale", _stamp(now))
+        raise ValueError(f"it was older than {MAIL_CERT_HOURS} hours")
+    if void:
+        raise ValueError("its number is of a time to come")
+    if req["id"] != newest:
+        raise ValueError("a newer request replaced it")
+    # as the run itself reads its settings: what stands in the environment wins over the .env
+    seen = {**env, **os.environ}
+    if not req["on"]:
+        if mail_sources.accepts_expired(env)[0]:            # off is off, also when the line in .env had switched it on
+            write_env(env_file, {ACCEPT_EXPIRED: "no"})
+        if not mail_sources.disarm_certificate(seen):
+            mail_sources.note_request("unsaved", _stamp(now))
+            raise ValueError("what the pipeline knows of the certificate could not be changed")
+        mail_sources.note_request("off", _stamp(now))
+        return ["the mail server's expired certificate is no longer accepted"]
+    if (seen.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap" or eff_source(seen.get("REPORT_SOURCE")) == "api":
+        raise ValueError("the reports are not fetched over IMAP")
+    try:
+        word, note = mail_sources.arm_certificate(seen, req["sha256"], cert_serial(req.get("serial")))
+    except Exception as exc:              # noqa: BLE001  (its text may name the mail server, which the web app never sees)
+        raise ValueError(f"the certificate could not be checked ({type(exc).__name__})") from None
+    if word == "away":
+        return None
+    mail_sources.note_request(word, _stamp(now))
+    if word != "on":
+        raise ValueError(CERT_REFUSED.get(word, "it was not accepted"))
+    said = CERT_NOTES.get(note) or clean(note, 120)
+    return [f"the mail server's expired certificate {req['sha256'][:8]} accepted for now ({said})"]
+
+
+def _stamp(now):
+    return now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # What a value MEANS to the pipeline: the same rules its own modules apply (switches.py, mail_auth.mode,
@@ -225,10 +342,6 @@ def problems(req, env):
 # tests/test_worker_settings_effective.py checks these against those modules.
 def eff_auth(v):
     return switches.mail_auth(v)[0]
-
-
-def eff_tls(v):
-    return switches.read("IMAP_VERIFY_TLS", v)[0]
 
 
 def eff_source(v):
@@ -262,6 +375,38 @@ def eff_keep(v):
     except ValueError:
         return KEEP_DAYS_DEFAULT
     return n if KEEP_DAYS_RANGE[0] <= n <= KEEP_DAYS_RANGE[1] else KEEP_DAYS_DEFAULT
+
+
+# The numbers a run cannot do without: (what counts when not set, or when the value is no number above 0; its kind).
+# WORKERS 0: as many as the processor cores, at most 6 (shadowserver_pipeline.load_settings)
+NUMBERS = {**{k: (int(SPEC[k][4]), int) for k in ("EMAIL_DAYS", "IMAP_FETCH_BATCH", "MAIL_TIMEOUT", "INSERT_CHUNK", "DOWNLOAD_THREADS")},
+           "WORKERS": (0, int), "MONGO_CACHE_GB": (1.5, float)}
+
+
+def number(name, v):
+    """(number, clear) for this value of the setting; clear is False when it is no number above 0 (a comment behind it, a
+    typo): it then counts as the default, and number_problems names it."""
+    default, kind = NUMBERS[name]
+    v = str(v if v is not None else "").strip()
+    if name == "MONGO_CACHE_GB":           # deploy.sh writes it into mongod.conf as it is: a comment behind it is one there too
+        v = re.split(r"\s#", v, maxsplit=1)[0].strip()
+    try:
+        n = kind(v) if v else default
+    except ValueError:
+        return default, False
+    return (n, True) if n == default or 0 < n < float("inf") else (default, False)
+
+
+def number_problems(env):
+    """One sentence for each of these settings whose value is not clear (never the value itself), as switches.problems."""
+    out = []
+    for name, (default, kind) in NUMBERS.items():
+        if name in ("IMAP_FETCH_BATCH", "MAIL_TIMEOUT") and (env.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap":
+            continue
+        if not number(name, env.get(name))[1]:
+            out.append(f"{name} is not a {'whole ' if kind is int else ''}number above 0, so it counts as "
+                       f"{default or 'not set'}: write only the number")
+    return out
 
 
 STOP_FACTOR = 10             # an unzip limit under a tenth of its default (kept free: over ten times) waits
@@ -315,8 +460,6 @@ def weakens(req, env):
     if "MAIL_AUTH_DOMAIN" in vals and eff_domain(new("MAIL_AUTH_DOMAIN")) != eff_domain(env.get("MAIL_AUTH_DOMAIN")):
         out.append(f"a different expected signer: {clean(eff_domain(env.get('MAIL_AUTH_DOMAIN')), 120)} → "
                    f"{clean(eff_domain(new('MAIL_AUTH_DOMAIN')), 120)}")
-    if "IMAP_VERIFY_TLS" in vals and eff_tls(env.get("IMAP_VERIFY_TLS")) and not eff_tls(new("IMAP_VERIFY_TLS")):
-        out.append("the mail server's certificate check turned off")
     if "REPORT_SOURCE" in vals and eff_source(env.get("REPORT_SOURCE")) == "api" and eff_source(new("REPORT_SOURCE")) == "email":
         out.append("from Shadowserver's signed API back to the mailbox (where a forged e-mail can arrive)")
     for k in ZIP_HIGHER_IS_LOOSER + ZIP_LOWER_IS_LOOSER:
@@ -470,7 +613,7 @@ def make_request(platform_data_dir, kind: str, payload: dict, by: str) -> str:
     return rid
 
 
-KINDS = ("settings", "apikey", "release")
+KINDS = ("settings", "apikey", "release", "mailcert")
 MAX_REQUEST_BYTES = 64 * 1024
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
@@ -489,6 +632,11 @@ def public(req: dict, provider="imap") -> dict:
     elif kind == "release" and release_ids(req):
         out["qids"] = release_ids(req)
         out["qid"] = out["qids"][0]                       # older pages read one id
+    elif kind == "mailcert":                              # never the serial number, and eight letters of the fingerprint
+        out["on"] = req.get("on") is True
+        if out["on"]:
+            out["certificate"] = clean(req.get("sha256"), 8)
+            out["serial"] = "given" if cert_serial(req.get("serial")) else "not compared"
     return out
 
 
@@ -627,12 +775,18 @@ def _write_result(done_fd, name, result):
     os.replace(tmp, name, src_dir_fd=done_fd, dst_dir_fd=done_fd)
 
 
+def _genuine(rid, name) -> bool:
+    return bool(REQ_ID_RX.match(rid)) and name == f"{rid}.json"
+
+
 def _apply_all(dfd, done_fd, names, env_file, base_dir, log):
     applied = 0
+    started = dt.datetime.now(dt.timezone.utc)
+    newest_cert = _newest_cert(dfd, done_fd, names, started)
     for name in names:
         raw, req = read_request(dfd, name)
         rid = str(req.get("id") or "")
-        genuine = bool(REQ_ID_RX.match(rid)) and name == f"{rid}.json"
+        genuine = _genuine(rid, name)
         status, why, changed, confirmed_by = "refused", "", [], ""
         provider = "imap"
         try:
@@ -644,6 +798,9 @@ def _apply_all(dfd, done_fd, names, env_file, base_dir, log):
             bad = problems(req, env)         # malformed requests are refused at once, before any wait for confirmation
             if bad:
                 raise ValueError("; ".join(bad))
+            if kind == "mailcert" and _handled(done_fd, name):
+                genuine = False              # the first one's result stays as it is
+                raise ValueError("it was handled before")
             weak = weakens(req, env)
             if weak:                         # loosening the pipeline needs a person on the server, not only a file here
                 c = confirmation(base_dir, rid)
@@ -702,6 +859,12 @@ def _apply_all(dfd, done_fd, names, env_file, base_dir, log):
                     changed.append(f"{len(gone)} not released: {gone_why}")
                 if len(found) + len(unsafe) + len(gone) < len(ids):
                     changed.append(f"{len(ids) - len(found) - len(unsafe) - len(gone)} no longer held back (released or removed meanwhile)")
+            elif kind == "mailcert":
+                done = _apply_cert(req, newest_cert, env, env_file, started)
+                if done is None:
+                    log.warning("Settings → Workers request %s waits: the mail server could not be reached to look at its certificate", rid)
+                    continue
+                changed = done
             else:
                 raise ValueError(f"unknown request {kind!r}")
             status = "applied"

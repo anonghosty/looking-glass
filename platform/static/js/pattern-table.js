@@ -395,6 +395,8 @@
     L.saveBlob(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), `looking-glass_${day}_${LIST_TITLE[tab].replace(/[^\w.-]+/g, "-")}.csv`);
   }
 
+  // nobody waits for the list: one that was read but could not be shown says so in its place
+  const showList = (box, tab, o) => window.LGLoader.later(list(box, tab, o), (words) => box.replaceChildren(el("div", "i-loading", `Could not show the patterns: ${words}`)));
   async function list(box, tab, o = {}) {
     const me = ++gen;
     host = box; hostClose = o.onClose || null; hostBack = null; D = null;
@@ -410,7 +412,7 @@
       if (!r.ok) throw new Error(res.error || `The server answered ${r.status}.`);
     } catch (e) { if (me === gen) box.replaceChildren(el("div", "i-loading", `Could not load the patterns: ${window.LGLoader.errorText(e)}`)); return; }
     if (me !== gen || box.dataset.metric !== m0) return;      // another figure owns the panel now
-    const again = () => list(box, tab, o);
+    const again = () => showList(box, tab, o);
     const opener = (code, oo) => () => open(code, { ...oo, into: box, onClose: o.onClose, back: again });
     const orgs = (r) => r.organisations.map((x) => `${x.name} ${fmt(x.hosts)}`).join(", ");
     let columns, rows, introText, empty;
@@ -516,7 +518,7 @@
         if (same) return;
         b.classList.add("active"); b.setAttribute("aria-expanded", "true");
         drill.dataset.metric = b.dataset.metric; drill.hidden = false;
-        list(drill, tab, { onClose: shut, scope });
+        showList(drill, tab, { onClose: shut, scope });
         drill.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       };
       b.addEventListener("click", go);

@@ -32,6 +32,7 @@ def install(app, core):
     # added on top of auth.py's sessions; its gate runs after auth.py's (registered later)
     import dbsc
     A = core.get("AUTH") or {}
+    old_session = A.get("old_session", str)       # a stand-in AUTH has none: str gives a text back as it is
     if "sessions" in A and "audit" in A:          # a check that installs the features with a stand-in AUTH has none
         out["dbsc"] = dbsc.install(app, {"sessions": A["sessions"], "audit": A["audit"]})
 
@@ -75,13 +76,14 @@ def install(app, core):
     A = core["AUTH"]
     if all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):     # the platform always; a check's cut-down core not
         out["config"] = config_page.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"],
-                                                   "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "audit": A["audit"]})
+                                                   "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "audit": A["audit"],
+                                                   "throttle": A.get("throttle")})
         # Settings -> Constituency, AS numbers only: the ranges the AS numbers announce (read only) and the ranges an
         # administrator adds (asn_prefixes.py)
         import asn_prefixes
         out["asn_ranges"] = asn_prefixes.install(app, {"data_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
                                                        "settings": st, "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
-                                                       "fresh": A["fresh"], "audit": A["audit"]})
+                                                       "fresh": A["fresh"], "audit": A["audit"], "throttle": A.get("throttle")})
 
     # the Findings pages keep up on their own: a fingerprint of what each person sees, asked every 15 s
     # (findings_live.py, static/js/findings-live.js)
@@ -127,7 +129,7 @@ def install(app, core):
         import auth as _auth
         import invites
         out["invites"] = invites.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"],
-                                               "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "audit": A["audit"],
+                                               "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"],
                                                "roles": lambda: sorted(A["roles"].roles), "perms_of": A["roles"].perms,
                                                "hook": _auth.INVITE,
                                                "people_name": people_name if "users" in A else None})
@@ -159,7 +161,7 @@ def install(app, core):
         # administrator in Settings, apart from the organisation's name; none by default
         import signin_name
         out["signin_name"] = signin_name.install(app, {"base_dir": base, "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
-                                                       "fresh": A["fresh"], "audit": A["audit"]})
+                                                       "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"]})
         # the sign-in pages' styles, scripts and globe in the page, built for this installation (signin_assets.py,
         # anti-fingerprinting A, 2026-12-08): nothing under /static/ answers before sign-in
         import signin_assets
@@ -207,7 +209,7 @@ def install(app, core):
             # rule as the platforms' day loaders (settings.in_scope); the purge stays whole-database
             "settings": st,
             # turning the quarterly purge on or off (r88) asks for the administrator's own password again
-            **({"users": A["users"], "throttle": A["throttle"], "fresh": A["fresh"],
+            **({"users": A["users"], "throttle": A["throttle"], "fresh": A["fresh"], "old_session": old_session,
                 "client": lambda: (_rq.remote_addr or "", _rq.headers.get("User-Agent", ""))}
                if all(k in A for k in ("users", "throttle", "fresh")) else {})})
 
@@ -226,7 +228,7 @@ def install(app, core):
         from flask import request as _rq2
         out["code_integrity"] = code_integrity.install(app, {
             "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
-            "fresh": A["fresh"], "audit": A["audit"], "serving": bool(core.get("serving")), "logger": core.get("app_logger"),
+            "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"], "serving": bool(core.get("serving")), "logger": core.get("app_logger"),
             "people_name": people_name if "users" in A else None,
             **({"users": A["users"], "throttle": A["throttle"],
                 "client": lambda: (_rq2.remote_addr or "", _rq2.headers.get("User-Agent", ""))}
@@ -291,7 +293,7 @@ def install(app, core):
             import signin_check
             out["signin_check"] = signin_check.install(app, {
                 "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
-                "fresh": A["fresh"], "audit": A["audit"], "store": out["stepup"]["store"],
+                "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"], "store": out["stepup"]["store"],
                 "min_passkeys": _auth2.PASSKEYS.get("min_public") or 2})
 
     # Settings → Workers → Reports not loaded (reports_not_loaded.py, the user's live test 2026-11-29): the report files
@@ -317,14 +319,14 @@ def install(app, core):
         import platform_update
         out["platform_update"] = platform_update.install(app, {
             "base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"], "csrf_ok": A["csrf_ok"],
-            "fresh": A["fresh"], "audit": A["audit"], "people_name": people_name if "users" in A else None})
+            "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"], "people_name": people_name if "users" in A else None})
 
     # connectors (connectors.py, the user 2026-11-24): Looking Glass's own analysis pushed to the CSIRT's own OpenCTI
     # and MISP; Settings -> Connectors sets them up (administrators, tested before saving), connectors_worker.py sends
     if all(k in A for k in ("has_perm", "csrf_ok", "fresh", "audit")):
         import connectors
         out["connectors"] = connectors.install(app, {"base_dir": os.path.dirname(os.path.abspath(__file__)), "has_perm": A["has_perm"],
-                                                     "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "audit": A["audit"],
+                                                     "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "old_session": old_session, "audit": A["audit"],
                                                      "settings": core.get("settings"),
                                                      "people_name": people_name if "users" in A else None})
 

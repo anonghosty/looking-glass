@@ -117,7 +117,7 @@
       const v = b[i], peak = Math.max(...b.map((x) => x ?? 0));
       const q0 = dayStart + i * 900000;
       return [tipLine(`${hhmm(i * 15)} to ${hhmm(i * 15 + 15)} UTC${dayStart ? LT().slot(q0, q0 + 900000) : ""}`),
-        tipLine(null, `${fmt(v ?? 0)} events${v === peak && v ? " · busiest 15 minutes of the day" : ""}`)];
+        tipLine(null, `${window.LGShare.count(v ?? 0, "event")}${v === peak && v ? " · busiest 15 minutes of the day" : ""}`)];
     });
   }
   let resizeT = null;
@@ -139,6 +139,8 @@
   }
 
   // ---- the report day
+  // a refresh nobody waits for: what was read but could not be shown is said in the line above the day
+  const dayAgain = () => window.LGLoader.later(loadDay(false), (words) => { $("introKicker").textContent = `Could not show the overview: ${words}`; });
   async function loadDay(first) {
     let o;
     try { o = await getJSON("/api/overview"); } catch {   // say so; the minute timer retries
@@ -178,7 +180,7 @@
     const bar = $("introClassBar"), leg = $("introClassLegend"); bar.replaceChildren(); leg.replaceChildren();
     for (const c of o.classes || []) {
       const seg = el("i"); seg.style.width = `${(c.count / Math.max(1, o.total)) * 100}%`; seg.style.background = classColor(c.value); seg.style.cursor = "default";
-      attachTip(seg, () => [tipLine(c.value), tipLine(null, `${fmt(c.count)} events · ${pct(c.count, o.total)}`), tipLine(null, CLASS_INFO[c.value] || "")]);
+      attachTip(seg, () => [tipLine(c.value), tipLine(null, `${window.LGShare.count(c.count, "event")} · ${pct(c.count, o.total)}`), tipLine(null, CLASS_INFO[c.value] || "")]);
       bar.append(seg);
       const s = el("span"); const d = el("span", "sevdot"); d.style.background = classColor(c.value);
       s.append(d, document.createTextNode(c.value), el("b", null, pct(c.count, o.total))); leg.append(s);
@@ -197,7 +199,7 @@
         li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
         const d = defs.get(r.label) || {};
         attachTip(li, () => [tipLine(r.label), ...(d.def ? [tipLine(null, d.def)] : []), ...(d.why ? [tipLine(null, `Why it matters: ${d.why}`)] : []),
-          tipLine(null, `${r.family}${d.rating ? ` · Shadowserver rating: ${d.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${fmt(r.rows)} records on this day` : "No records on this day")]);
+          tipLine(null, `${r.family}${d.rating ? ` · Shadowserver rating: ${d.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "record")} on this day` : "No records on this day")]);
         ul.append(li);
       }
       const ub = $("introSvcUnsupported"), bad = f.unsupported || [];
@@ -209,7 +211,7 @@
         for (const r of bad) { const li = el("li"); li.append(el("span", "nm", r.label), el("span", "why", `missing ${r.missing.join(", ")}`)); list.append(li); }
         ub.append(list);
       }
-    }).catch(() => {});
+    }).catch((e) => { $("introSvcSub").textContent = `Could not load the reports: ${window.LGLoader.errorText(e)}`; });
     // Shadowserver's one-off Special Reports: apart from the daily ones, counts only (special_reports.py)
     const sp = o.special || [], spCard = $("introSpecialCard");
     if (spCard) spCard.hidden = !sp.length;
@@ -219,9 +221,9 @@
       const ul = $("introSpecial"); ul.replaceChildren();
       for (const r of sp) {
         const li = el("li", "on"); const sw = el("span", "swatch"); sw.style.background = "#e2a336";
-        li.append(sw, el("span", "nm", `${r.title}${r.shared ? ` · shared ${r.shared}` : ""}`), el("span", "ct", `${fmt(r.rows)} rows · ${fmt(r.hosts)} hosts`));
+        li.append(sw, el("span", "nm", `${r.title}${r.shared ? ` · shared ${r.shared}` : ""}`), el("span", "ct", `${window.LGShare.count(r.rows, "row")} · ${window.LGShare.count(r.hosts, "host")}`));
         attachTip(li, () => [tipLine(r.title), tipLine(null, `Shared by Shadowserver on ${r.shared || "an unknown date"} · collection ${r.report}`),
-          tipLine(null, `${fmt(r.rows)} rows, ${fmt(r.hosts)} distinct hosts`),
+          tipLine(null, `${window.LGShare.count(r.rows, "row")}, ${window.LGShare.count(r.hosts, "distinct host")}`),
           tipLine(null, r.first && r.first === r.last ? `Every row carries the same time (${r.first}): a placeholder, not when it happened` : `Times from ${r.first || "?"} to ${r.last || "?"}`),
           tipLine(null, "One-off dataset: kept out of the replay, the day's totals and the 7-day comparison")]);
         ul.append(li);
@@ -236,7 +238,7 @@
       li.append(sw, el("span", "nm", r.label), el("span", "ct", r.rows ? fmt(r.rows) : "no data"));
       attachTip(li, () => [tipLine(r.title ? `${r.label} · ${r.title}` : r.label), ...(r.def ? [tipLine(null, r.def)] : []),
         ...(r.why ? [tipLine(null, `Why it matters: ${r.why}`)] : []),
-        tipLine(null, `${r.class}${r.rating ? ` · Shadowserver rating: ${r.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${fmt(r.rows)} events on this day` : "No events on this day"),
+        tipLine(null, `${r.class}${r.rating ? ` · Shadowserver rating: ${r.rating}` : ""} · collection ${r.name}`), tipLine(null, r.rows ? `${window.LGShare.count(r.rows, "event")} on this day` : "No events on this day"),
         ...((r.warnings || []).length ? [tipLine(null, `Not in this report: ${r.warnings.join(", ").toLowerCase()}`)] : [])]);
       ul.append(li);
     }
@@ -265,13 +267,14 @@
       $("introScope").textContent = st.restricted
         ? `Showing your constituency: ${st.networks} AS number${st.networks === 1 ? "" : "s"}${st.cidrs ? `, ${st.cidrs} address range${st.cidrs === 1 ? "" : "s"}` : ""} · country ${st.country_name}`
         : `Showing the whole country (${st.country_name})`;
-      if (loadScope.version != null && st.version !== loadScope.version) loadDay(false);   // a new constituency: the day reloads
+      if (loadScope.version != null && st.version !== loadScope.version) dayAgain();   // a new constituency: the day reloads
       loadScope.version = st.version;
-    } catch { /* keep */ }
+    } catch { /* quiet: the constituency shown stays, and the next turn asks again in a minute */ }
   }
 
   // ---- the Glossary tab: both platforms, with every report defined from Shadowserver's report pages
-  let reportGroups = [];
+  // reportsLost: why the reports' terms are not in the glossary
+  let reportGroups = [], reportsLost = "";
   function drawGlossary(box, groups, q) {
     box.replaceChildren();
     let shown = 0;
@@ -292,27 +295,28 @@
   }
   function renderGlossary() {
     const shown = drawGlossary($("glGroups"), [...GLOSSARY, ...reportGroups], $("glSearch").value.trim().toLowerCase());
-    $("glCount").textContent = `${shown} term${shown === 1 ? "" : "s"}`;
+    $("glCount").textContent = `${shown} term${shown === 1 ? "" : "s"}${reportsLost}`;
   }
   async function loadReportGlossary() {
     try {
       const [a, b] = await Promise.all([getJSON("/api/report_glossary"), getJSON("/api/svc/glossary")]);
       const item = (r) => ({ term: `${r.label}${r.title && r.title !== r.label ? ` (${r.title})` : ""}`, url: r.url,
-        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${fmt(r.rows)} records on the replayed day.` : "No records on the replayed day."}` });
+        def: `${r.def || "No definition yet."}${r.why ? ` Why it matters: ${r.why}` : ""}${r.rating ? ` Shadowserver rating: ${r.rating}.` : ""} ${r.rows ? `${window.LGShare.count(r.rows, "record")} on the replayed day.` : "No records on the replayed day."}` });
       const byRows = (x, y) => (y.rows || 0) - (x.rows || 0) || x.label.localeCompare(y.label);
+      reportsLost = "";
       reportGroups = [
         { group: `Network communication reports (${a.communications.length}), defined from Shadowserver's report pages`, items: a.communications.slice().sort(byRows).map(item) },
         { group: `Publicly accessible / vulnerable services reports (${b.reports.length})`, items: b.reports.map(item) },
         { group: "Publicly accessible / vulnerable services: report families", items: b.families.map((f) => ({ term: f.name, def: f.def[0].toUpperCase() + f.def.slice(1) + "." })) },
       ];
-      if (!$("introGlossary").hidden) renderGlossary();
-    } catch { /* the static glossary still works */ }
+    } catch (err) { reportsLost = ` · could not load the reports' terms: ${window.LGLoader.errorText(err)}`; }      // said beside the number of terms
+    if (!$("introGlossary").hidden) renderGlossary();
   }
   function showTab(tab) {
     for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.itab === tab));
     $("introOverview").hidden = tab !== "overview";
     $("introGlossary").hidden = tab !== "glossary";
-    if (tab === "glossary") { renderGlossary(); if (!reportGroups.length) loadReportGlossary(); }
+    if (tab === "glossary") { renderGlossary(); if (!reportGroups.length) window.LGLoader.later(loadReportGlossary()); }
     else { const c = $("introTimeline"); if (c && c._data) setTimeout(() => barChart(c, c._data), 0); }
   }
   for (const b of document.querySelectorAll(".intro-tabs [role=tab]")) b.addEventListener("click", () => showTab(b.dataset.itab));
@@ -321,8 +325,8 @@
   // ---- start: the cards register with the loader (after signing in, the black stays until they are in)
   const first = loadDay(true);
   window.LGLoader?.wait?.(first);
-  loadScope();
-  setInterval(() => loadDay(false), 60000);
+  window.LGLoader.later(loadScope());
+  setInterval(dayAgain, 60000);
   setInterval(loadScope, 60000);
   // the services card follows the services platform's own clock (new collections, late records) within ~15 s
   let svcVersion = null;
@@ -331,7 +335,7 @@
     try {
       const c = await getJSON("/api/svc/clock");
       const v = `${c.data_version}|${c.sources_version}|${c.sources}|${c.unsupported}`;
-      if (svcVersion != null && v !== svcVersion) loadDay(false);
+      if (svcVersion != null && v !== svcVersion) dayAgain();
       svcVersion = v;
     } catch { /* next time */ }
   }, 15000);

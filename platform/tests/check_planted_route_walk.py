@@ -211,6 +211,11 @@ SRC4 = [f"192.0.2.{n}" for n in range(170, 194)]
 SRC6 = [f"2001:db8:a1::{n:x}" for n in range(0xaa, 0xb2)]
 SRCS = SRC4 + SRC6
 DRILLED = SRC4[:3]                      # the seeded advisory's drill-down: these devices may show to its advisor
+# the set-up's review: two HTTP rows a day carry exactly the same combination (17 and 38: every planted text comes back
+# after 21 rows), the first on AS64500, the second on AS64501. The review is for AS64500 alone, so its report holds
+# REVIEWED and never NEIGHBOUR (no plain machine name is planted on REVIEWED's rows)
+OWN_ROW, OTHER_ROW, OTHER_ASN = 17, 38, 64501
+REVIEWED, NEIGHBOUR = SRCS[OWN_ROW], SRCS[OTHER_ROW % len(SRCS)]
 FQDN = "pc17.kestrelbay.example"
 HOST_FQDN = "fin-ws04.kestrelbay.example"
 EMAIL = "j.mensah@ospreymail.example"
@@ -343,6 +348,10 @@ EXEMPT = {
     "drilled@advisor": "an advisory's subject, body and report file (and its report's file name) show the devices of "
                        "THAT advisory's drill-down (DRILLED) to the advisor, on the advisory's own routes (its text "
                        "is shown to the advisor as typed); every other viewer follows the staff-text table",
+    "report@advisor": "a decided review's report is made for the advisor management chose (combo_review.review_report): the "
+                      "device it is about (REVIEWED) with what its own rows carry, and the site's own definition of each "
+                      "name in it as its writer typed it (name_definitions.py: as written for advisors), nothing else "
+                      "(REVIEW_LABELS; the devices one by one below); every other masked viewer is refused (asserted below)",
     "beacons": "decoded beacons ('facts only', beacon_decode.py, tests/check_beacon_decode.py): a beacon's device "
                "identifiers (hardware address, UUID, CPU id and hash) and the encoded blob reach NO masked viewer; "
                "researchers get the format, operator, version and OS family only from five devices on, never an "
@@ -386,13 +395,17 @@ ADVISOR_TYPED_ROUTES = ("GET /api/findings", "GET /api/notifications", "GET /api
                         "GET /advisory/<fid>/preview")
 ADVISORY_FILE = "/advisory/<fid>/file/<ref>/<n>"
 
+REVIEW_REPORT, REVIEW_SAID = "/review/<fid>/report", {}      # role -> (status, body) of the decided review's report
 
-def allowed(role, cls, rule=""):
+
+def allowed(role, cls, rule="", lab=""):
     """May this viewer see this class of planted value in this mode, on this route?"""
     if role == "admin":
         return True
     if cls == "drilled":                 # the devices of the advisory's drill-down: to its advisor, on its routes only
         return role == "advisor" and rule.startswith(("/api/advisory/<fid>", "/advisory/<fid>"))
+    if rule == REVIEW_REPORT and role == "advisor" and lab in REVIEW_LABELS:     # made for the advisor (report@advisor)
+        return True
     if cls in ("staff", "staff_machine"):
         return role in RULE_MASKED + AS_TYPED
     if cls == "staff_host":              # an address or e-mail address in staff text: the advisor only (as typed)
@@ -455,6 +468,8 @@ for back in [(today - QDAY).days] + list(range(9, -1, -1)):
                  "sysname": HOSTV[i % 3], "netbios_name": HOSTV[(i + 1) % 3], "hostname": HOSTV[(i + 2) % 3],
                  "mac_address": MAC, "username": phrase(i + 11), "client_version": phrase(i + 12),
                  "query": phrase(i + 13), "contact": EMAIL, "serial": UUID}
+            if rep == "event4_sinkhole_http" and i == OTHER_ROW and not q_day:     # another organisation's device
+                d["src_asn"] = OTHER_ASN
             if rep == "event4_sinkhole_http" and i < len(BEACON_LINES):     # six devices send a decodable beacon
                 d.update(http_url=BEACON_LINES[i], infection=BEACON_NAME, family=BEACON_NAME, tag="botnet")
             elif rep == "event4_sinkhole_http" and i < 2 * len(BEACON_LINES):
@@ -520,7 +535,7 @@ for n in ("schedule.json",):                 # the replay starts from the seeded
     except OSError:
         pass
 SCOPE = {"ranges": {"networks": ["64500"], "cidrs": ["192.0.2.0/24", "2001:db8::/32"]},
-         "asn-only": {"networks": ["64500"], "cidrs": []},
+         "asn-only": {"networks": ["64500", str(OTHER_ASN)], "cidrs": []},
          "country": {"networks": [], "cidrs": []}}[MODE]
 with open(os.path.join(DATA, "settings.json"), "w", encoding="utf-8") as fh:
     json.dump({"country": "GH", **SCOPE}, fh)
@@ -732,9 +747,13 @@ DAY = A.day_start(RN).date().isoformat()
 SEEDED_CODES = []
 try:
     import intel as _intel
-    A.COMBOS.record("infections", NAME, "event4_sinkhole_http", [[C2]])
-    SEEDED_CODES.append(_intel.combo_code("infections", NAME, "event4_sinkhole_http", [C2]))
-    _evs = [e for e in A.store.get(RN).events if e.get("source") == "event4_sinkhole_http"][:6]
+    _http = [e for e in A.store.get(RN).events if e.get("source") == "event4_sinkhole_http"]
+    # all REVIEWED's row carries, under the report's title: a code matches a record's whole set only (combos.Matcher)
+    _items = list(_intel.record_items("infections", next(e for e in _http if e.get("src_ip") == REVIEWED), _intel._norm(NAME)))
+    _title = A.INTEL.ctx["labels"]().get("event4_sinkhole_http", "event4_sinkhole_http")
+    A.COMBOS.record("infections", NAME, _title, [_items])
+    SEEDED_CODES.append(_intel.combo_code("infections", NAME, _title, _items))
+    _evs = _http[:6]
     _ac = A.ACODES.make_selection("comms", _evs, SEEDED_CODES[0], "Made-up selection: six devices of the day")
     if _ac:
         SEEDED_CODES.append(_ac)
@@ -758,7 +777,7 @@ def _adm(method, url, body=None):
 # the flows the walk then reads, made the way the pages make them: a finding handing the decoded beacons over to an
 # analyst (POST /api/beacon/finding), and a review sent to management from the walk's own combination search with its
 # devices kept (POST /api/combos/search, then /api/combos/search/<jid>/review)
-FLOW = {"beacon_fid": None, "review_fid": None, "jid": None, "unknown_fid": None}
+FLOW = {"beacon_fid": None, "review_fid": None, "jid": None, "unknown_fid": None, "nets": {}}
 try:                                   # a family of requests no format decodes: asked, then approved by the administrator
     _st, _j = _adm("GET", "/api/beacon/unknown")
     _fam = next((f for f in _j.get("families") or [] if "/zq/" in str(f.get("path") or f.get("label") or "")), None)
@@ -787,15 +806,11 @@ try:
                 break
             time.sleep(0.5)
         FLOW["jid"] = _jid
-        _prev = _j2.get("preview") if isinstance(_j2.get("preview"), dict) else {}
-        _sum = _j2.get("summary") if isinstance(_j2.get("summary"), dict) else {}
-        _pick = lambda xs, k: [x.get(k) if isinstance(x, dict) else str(x) for x in (xs or []) if x][:1]  # noqa: E731
-        _body = {"title": f"Review: {STAFF_TEXT}", "text": f"Review text: {STAFF_TEXT}", "to": USER["management"]}
-        _st, _j = _adm("POST", f"/api/combos/search/{_jid}/review", _body)
-        if _st >= 400:                     # tick what the search offers: a pattern, an infection, or an organisation
-            _body.update(codes=_pick(_prev.get("cross"), "code"), infections=_pick(_prev.get("infections"), "name"),
-                         networks=_pick(_sum.get("top_networks"), "label"))
-            _st, _j = _adm("POST", f"/api/combos/search/{_jid}/review", _body)
+        FLOW["nets"] = {n["network"]: n["devices"] for n in _j2.get("networks") or []}
+        # sent for one of the two organisations the search found: the report is then about its devices alone
+        _st, _j = _adm("POST", f"/api/combos/search/{_jid}/review",
+                       {"title": f"Review: {STAFF_TEXT}", "text": f"Review text: {STAFF_TEXT}", "to": USER["management"],
+                        "networks": [A.asn_registry.company(64500, False)]})
         _f = _j.get("finding")
         FLOW["review_fid"] = str((_f.get("id") if isinstance(_f, dict) else _f) or _j.get("id") or "").lstrip("#") or None
         if FLOW["review_fid"]:          # management decides (the report is made for a decided review), to the advisor
@@ -937,6 +952,20 @@ def found(text):
     return hits
 
 
+# what the decided review's report may hold for its advisor (report@advisor): the definition's typed text, and what the
+# reviewed device's own rows carry. One label stands for several devices, so devices_in() names each device
+REVIEW_LABELS = {lab for _c, lab, _s in found(TEXT_DEF)} | {
+    lab for rs in rows.values() for r in rs if REVIEWED in (r.get("src_ip"), r.get("ip"))
+    for _c, lab, _s in found("\n".join(str(v) for v in r.values()))}
+DEVICE_RX = {ip: re.compile((r"(?<![0-9a-f:])%s(?![0-9a-f:])" if ":" in ip else r"(?<![\d.])%s(?!\d)") % re.escape(ip), re.I) for ip in SRCS}
+
+
+def devices_in(body):
+    """The planted devices one answer names, each by its own address (wrapped over two lines too)."""
+    texts = [v for _f, t in texts_of(body, "") for v in (t, "".join(t.split()))]
+    return {ip for ip, rx in DEVICE_RX.items() if any(rx.search(t) for t in texts)}
+
+
 # ---------------------------------------------------------------------- 0. the readers find a planted value in every format
 print(f"0. The format readers (mode {MODE}; database {SEEDED} made-up rows, replay day {DAY})")
 if MODE == "ranges":
@@ -1034,6 +1063,9 @@ BODY_B = {"name": "blocklist", "day": DAY, "filters": {}, "kind": "source", "val
 
 SHOWN_ROWS = {}            # (role, method, rule, cls, label) -> (url, format, status, snippet)
 SEEN_ADMIN = {}       # label -> (method, url, format)
+# "METHOD /path" -> the first url whose 2xx answer gave the administrator a device's own address (an event's source)
+DEVICE_ROUTES = {}
+DEVICE_LABELS = tuple(lab for _c, lab, _p in TOKENS if lab.startswith(("event sources", "an advisory's drilled")))
 FORMAT_ADMIN = {}     # format family -> count of admin answers of that format holding a planted value
 SHOWN_OUT = {}        # label -> (role, url): a number outside the constituency shown to a masked viewer
 C2_SEEN = set()
@@ -1047,6 +1079,8 @@ def record(role, method, rule, url, resp_status, fmt, hits):
     for cls, lab, snip in hits:
         if role == "admin":
             SEEN_ADMIN.setdefault(lab, (method, url, fmt))
+            if lab in DEVICE_LABELS and 200 <= resp_status < 300:
+                DEVICE_ROUTES.setdefault(f"{method} {rule}", url)
             fam = fmt.split(":")[-1].split(" ")[0] if fmt.startswith("zip:") else fmt.split(" ")[0]
             FORMAT_ADMIN[fam] = FORMAT_ADMIN.get(fam, 0) + 1
             if fmt.startswith("zip:"):
@@ -1060,7 +1094,7 @@ def record(role, method, rule, url, resp_status, fmt, hits):
         if cls == "num_out" and allowed(role, cls, rule):
             SHOWN_OUT.setdefault(lab, (role, url))
             continue
-        if allowed(role, cls, rule):
+        if allowed(role, cls, rule, lab):
             continue
         SHOWN_ROWS.setdefault((role, method, rule, cls, lab), (url, fmt, resp_status, snip))
 
@@ -1220,6 +1254,34 @@ def pattern_ids():
     return PATTERNS
 
 
+PAIR_COUNTS, PAIR_SAID = "/api/intel/pattern-pairs/counts", {}       # role -> [(the pair's key or "", call()'s answer)]
+PAIR_READERS = ("admin", "researcher")          # of this walk's viewers: "unmasked" or "definitions" (auth.DEFAULT_ROLES)
+PAIR_FIELDS = {"pair", "kind", "day", "item_keys", "kp_code", "items", "total", "networks", "other_networks", "floor"}
+
+
+def pair_counts_wrong(role):
+    """What is wrong with this viewer's answers from PAIR_COUNTS, by the route's own rule (hostpat_more.api_pair_counts):
+    who sees addresses or holds "definitions" gets 200 with the counts of a pair the asks list names, and 404 for no
+    pair; every other role, and demo mode, gets 403 whatever is asked. The counts are these fields and no other (the
+    host table is a route of its own), a network named only at the floor."""
+    said, wrong = PAIR_SAID.get(role, []), []
+    if not any(key for key, _ in said):
+        wrong.append("no listed pair was asked for")
+    for key, got in said:
+        st, body = got or (None, b"")
+        want = 403
+        if role in PAIR_READERS:
+            want = 200 if key else 404
+        if st != want:
+            wrong.append(f"{key or 'no pair'}: {st}, must be {want}")
+        elif st == 200:
+            d = json.loads(body)
+            small = [n for n, v in d["networks"].items() if v["hosts"] < d["floor"]]
+            if set(d) != PAIR_FIELDS or d["pair"] != key or not d["total"] or small:
+                wrong.append(f"{key}: fields {sorted(d)}, pair {d['pair']}, total {d['total']}, networks under the floor {small}")
+    return wrong
+
+
 def fills(role):
     """The routes the general walk cannot fill from the rule alone: their own query, a record id or an ask from this
     viewer's earlier answers, the seeded advisory file and quarterly report, and a combination search run to its end."""
@@ -1241,6 +1303,8 @@ def fills(role):
     for key in pt["pair"][:2]:
         for path in ("/api/intel/pattern-pairs/table", "/api/intel/pattern-pairs/table/report", "/api/intel/pattern-pairs/hosts"):
             call(role, "GET", path, f"{path}?{urlencode({'key': key})}")
+    for key in [*pt["pair"][:2], ""]:                            # the counts of a listed pair, and no pair named
+        PAIR_SAID.setdefault(role, []).append((key, call(role, "GET", PAIR_COUNTS, f"{PAIR_COUNTS}?{urlencode({'key': key})}")))
     if pt["fid"]:
         call(role, "GET", "/api/findings/<fid>/pattern", f"/api/findings/{pt['fid']}/pattern")
     # the beacons: the code of the selection, the finding's beacons (counts; records for those who see hosts), the decoder
@@ -1257,7 +1321,7 @@ def fills(role):
         call(role, "GET", "/api/combos/search/<jid>/download", f"/api/combos/search/{FLOW['jid']}/download")
         call(role, "GET", "/api/combos/search/<jid>/summary", f"/api/combos/search/{FLOW['jid']}/summary")
     if FLOW["review_fid"]:
-        call(role, "GET", "/review/<fid>/report", f"/review/{FLOW['review_fid']}/report")
+        REVIEW_SAID[role] = call(role, "GET", REVIEW_REPORT, f"/review/{FLOW['review_fid']}/report")
         call(role, "GET", "/api/review/<fid>", f"/api/review/{FLOW['review_fid']}")
     for kind in ("management", "researcher", "analyst"):
         call(role, "GET", "/api/findings/people", f"/api/findings/people?kind={kind}")
@@ -1346,6 +1410,10 @@ if MODE == "ranges":
        not missing, missing)
     for lab, (m, u, f) in sorted(SEEN_ADMIN.items()):
         print(f"     seen by admin: {lab}: {m} {u[:90]} [{f}]")
+    import _address_views
+    unlogged = sorted(r for r in DEVICE_ROUTES if not _address_views.logged(r))
+    ok(f"every route that gave the administrator a device's address is logged ({len(DEVICE_ROUTES)} routes; "
+       "tests/_address_views.py)", DEVICE_ROUTES and not unlogged, [(r, DEVICE_ROUTES[r][:110]) for r in unlogged])
     for fam in ("json", "csv", "pdf", "zip"):
         ok(f"the administrator's {fam} answers hold planted values ({FORMAT_ADMIN.get(fam, 0)})", FORMAT_ADMIN.get(fam, 0) > 0,
            sorted(FORMAT_ADMIN.items()))
@@ -1459,6 +1527,31 @@ for p, aud in (("GET /api/mgmt/quarterly/<quarter>/<kind>", "management"),
     if QDONE_OK:
         ok(f"{p}: the {aud} role gets its own quarterly files (2xx), and they are read", p in OK2.get(aud, set()),
            LAST_NO2.get(p, [])[:2])
+for role in (["admin"] if MODE == "ranges" else []) + WALK_ROLES:
+    said = pair_counts_wrong(role)
+    ok(f"GET {PAIR_COUNTS} answers {role} by its rule: "
+       + ("the counts of a listed pair, 404 without one" if role in PAIR_READERS else "403"), not said, said)
+for role in (["admin"] if MODE == "ranges" else []) + WALK_ROLES:
+    want = 200 if role in ("admin", "advisor") else 403
+    said = (REVIEW_SAID.get(role) or ("no answer, or no decided review was made",))[0]
+    ok(f"GET {REVIEW_REPORT} of a decided review answers {role} with {want}", said == want, said)
+ok("the review's search found one device of each of two organisations, and it was sent for one of them",
+   sorted(FLOW["nets"].values()) == [1, 1], FLOW["nets"])
+_named = devices_in((REVIEW_SAID.get("advisor") or (0, b""))[1])
+ok(f"the decided review's report names its own device ({REVIEWED}) to the advisor and no other planted device",
+   _named == {REVIEWED}, sorted(_named))
+# negative control: the same finding without its organisation (in memory only) is about every device the search found
+_named = set()
+if FLOW["review_fid"]:
+    A.FINDINGS.get(FLOW["review_fid"])          # (read again first if its file changed)
+    _item = A.FINDINGS.data["items"][FLOW["review_fid"]]
+    _net = _item.pop("network", None)
+    try:
+        _named = devices_in(CL["advisor"][0].open(f"/review/{FLOW['review_fid']}/report", headers={"User-Agent": UA}).get_data())
+    finally:
+        _item["network"] = _net
+ok(f"negative control: without the organisation the other organisation's device ({NEIGHBOUR}) is caught",
+   _named == {REVIEWED, NEIGHBOUR}, sorted(_named))
 if MODE == "ranges":                    # every walked route: 2xx or refused/other, per viewer (the record for the review)
     _who = ["admin"] + WALK_ROLES
     print("   ROUTES " + " | ".join(_who))

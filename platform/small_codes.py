@@ -19,6 +19,8 @@ import switches
 from svc_patterns import MIN_HOSTS
 
 HELD = f"Fewer than {MIN_HOSTS} devices carry this pattern: no lasting code for this role. An analyst or researcher can drill into it."
+# the refusal for a selection from decoded beacons: a researcher gets it too, so it names the analyst only (acodes.py)
+HELD_BEACONS = f"Fewer than {MIN_HOSTS} devices: a selection from decoded beacons is not narrowed further for this role. An analyst can drill into it."
 
 
 def _demo():

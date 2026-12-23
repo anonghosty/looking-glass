@@ -234,7 +234,7 @@ def holds_set(pattern, need):
     return need <= names
 
 
-def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
+def across(sv, hosts, sees, carried=True, need=None, min_hosts=None, base=None):
     """"Across reports" for the pattern's hosts in /api/intel's across shape (intel.js acrossView): each host's exact
     cross-report pattern (services_intel.host_pattern: per services report its shown items, per sinkhole report it
     calls its infections), the patterns at MIN_HOSTS hosts with intel.cross_code through small_codes.code_for, what
@@ -248,7 +248,8 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
     Items and counts only: never a host.
     lgolink3d (the user: "5 host rule for across reports should also be lifted its across reports"): EVERY pattern
     window's Across (LG-O and P- too) lists from svc_patterns.ACROSS_MIN_DEVICES devices unless min_hosts says
-    otherwise, and names each host's items by svc_patterns.across_shows (host_pattern lifted)."""
+    otherwise, and names each host's items by svc_patterns.across_shows (host_pattern lifted).
+    base: the row the hosts are of (set_base, with its "code"): each set of two or more reports then has its code."""
     need = {str(n).lower() for n in need or ()}
     import intel as I
     import services_intel as SI
@@ -301,9 +302,15 @@ def across(sv, hosts, sees, carried=True, need=None, min_hosts=None):
     # the groups over EVERY host of the pattern; one the index does not hold is in no report of that day (their number
     # says so), and of the devices in two or more reports, "without" carried no row's set (need)
     gone = len({str(h) for h in hosts}) - len(hs)
+    code_of, made = None, []
+    if base:
+        days = sorted({*(data.get("days") or ()), *(data.get("comms_days") or ())})
+        note = "" if days in ([], [base["day"]]) else f"The pattern's devices are those of {base['day']}, their reports those of {', '.join(days)}."
+        code_of, made = SI.set_codes([SI.PATTERN + base["code"], *base["items"]], base["orgs"], sees, note)
     tally = across_tally.of_sets({**sets, (): gone + sets.get((), 0)}, lambda r: title(r) or r if r in svc else r,
-                                 lambda r: kind(r) if r in svc else "Sinkhole reports", least)
-    return {"devices": len(hs), "multi_devices": multi, "cross_combos": cross, "cross_combos_total": cross_total,
+                                 lambda r: kind(r) if r in svc else "Sinkhole reports", least, code_of=code_of)
+    SI.record_sets(hook, made)
+    return {"held": small_codes.HELD, "devices": len(hs), "multi_devices": multi, "cross_combos": cross, "cross_combos_total": cross_total,
             "cross_combos_smaller": smaller, "cross_combos_without": max(0, multi - sum(xp.values())), "tally": tally,
             "report_sets": report_sets, "report_sets_total": sets_total,
             "labels": {r: title(r) or r for r in sorted(named)},
@@ -492,6 +499,21 @@ def install(app, ctx):
                 hosts.add(str(s.get("ip")))
         return keys, hosts
 
+    def set_base(code, orgs, ds=None):
+        """The hosts of a pattern window with what its codes for sets of reports say of them: {"code", "day", "hosts",
+        "items", "orgs"}; None when no kept day has the code. orgs: one AS number, a match's, or none."""
+        ds = [r for r in ctx["days"]() if not r.get("partial")] if ds is None else ds
+        if code.startswith("LG-AB-"):
+            items, hosts = combo_hosts(code, ds)
+            return {"code": code, "day": ds[-1].get("day"), "hosts": hosts, "items": items, "orgs": []} if items else None
+        b = window_base(code, ds, orgs[0] if len(orgs) == 1 else "")
+        # a match stands for the organisations it is in; any other pattern for the one asked for, or for every one
+        return b and {"code": code, "day": b["day"], "hosts": b["hosts"], "items": b["items"],
+                      "orgs": sorted(str(a) for a in b["orgs"]) if code.startswith("LG-XO-") else list(orgs)}
+
+    import combos_pattern
+    combos_pattern.HOOKS["base"] = set_base
+
     @app.route("/api/intel/patterns/<pid>/across")
     def api_pattern_across(pid):
         """lgolink3 (the lead's point (c)): Across reports for the pattern's hosts (every host of the pattern over the
@@ -544,7 +566,8 @@ def install(app, ctx):
         # lgolink3d (the user: "5 host rule for across reports should also be lifted its across reports"): every
         # pattern window's Across lists from svc_patterns.ACROSS_MIN_DEVICES devices (counts only, no hosts)
         out = {"pattern": code, "state": "ok",
-               "across": across(sv, hosts, sees_hosts(), need=None if pid.startswith(("LG-AB-", "LG-KP-")) else need)}
+               "across": across(sv, hosts, sees_hosts(), need=None if pid.startswith(("LG-AB-", "LG-KP-")) else need,
+                                base=set_base(code, [org_arg()] if org_arg() else [], ds) if code.startswith("LG-") else None)}
         return jsonify(out if full else masked(out))
 
     @app.route("/api/intel/patterns/<pid>/intel")

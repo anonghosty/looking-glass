@@ -964,8 +964,7 @@ def cmd_install(name, yes):
     sys.stdout.writelines(difflib.unified_diff(cur.splitlines(True), new.splitlines(True), "installed", "this release"))
     out = os.path.join(HERE, f"{name}.service")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(new)
-    os.chmod(out, 0o644)
+        f.write(new)                   # the user's own mode: install -m 644 below gives the unit its own
     if shutil.which("systemd-analyze"):
         r = subprocess.run(["systemd-analyze", "verify", out], capture_output=True, text=True, check=False)  # nosec B603 B607
         problems = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip() and "Failed to" in ln]
@@ -1181,22 +1180,28 @@ def compare_all(name, add_missing=False, skip=()):
 
 def write_state(rows, now=None):
     """data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command} (no unit text). Written
-    whole (a new file beside it, renamed over it), never through a link."""
-    d = os.path.dirname(STATE_FILE)
-    if not os.path.isdir(d) or os.path.islink(d):
-        return False
+    whole (a new file beside it, renamed over it), never through a link. In an update from Settings data/ is read-only
+    but for data/update/: the same name there (unit_check.py reads the newer)."""
     # a missing unit is named with the out-of-date ones: the bell and Security -> Service files give the same one
     # command for both (install --all adds it); "missing" says which of them are not installed at all
     body = {"at": round(now or time.time()), "units": [{"unit": r["unit"], "state": r["state"]} for r in rows],
             "out_of_date": [r["unit"] for r in rows if r["state"] in ("old", "missing")],
             "missing": [r["unit"] for r in rows if r["state"] == "missing"],
             "command": "deploy/service_unit.py install --all"}
-    tmp = f"{STATE_FILE}.{os.getpid()}.tmp"
+    data, name = os.path.split(STATE_FILE)
+    return _write_whole(STATE_FILE, body) or _write_whole(os.path.join(data, "update", name), body)
+
+
+def _write_whole(path, body):
+    d = os.path.dirname(path)
+    if not os.path.isdir(d) or os.path.islink(d):
+        return False
+    tmp = f"{path}.{os.getpid()}.tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(body, f, indent=1)
-        os.replace(tmp, STATE_FILE)
+        os.replace(tmp, path)
         return True
     except OSError:
         try:
@@ -1462,7 +1467,6 @@ def cmd_install_all(name, yes, dry_run=False, add_missing=False, skip=()):
         out = os.path.join(HERE, r["unit"])
         with open(out, "w", encoding="utf-8") as f:
             f.write(r["new"])
-        os.chmod(out, 0o644)
         staged.append((out, r["path"]))
         if r["part"] == "service" and shutil.which("systemd-analyze"):
             v = subprocess.run(["systemd-analyze", "verify", out], capture_output=True, text=True, check=False)  # nosec B603 B607
@@ -1604,7 +1608,6 @@ def main(argv):
         if opt("--out"):
             with open(opt("--out"), "w", encoding="utf-8") as f:
                 f.write(text)
-            os.chmod(opt("--out"), 0o644)
         else:
             sys.stdout.write(text)
         return 0
@@ -1621,7 +1624,6 @@ def main(argv):
             text = render_unit(f.read(), kind, user, project.rstrip("/"), opt("--root"), opt("--name"))
         with open(out, "w", encoding="utf-8") as f:
             f.write(text)
-        os.chmod(out, 0o644)
         return 0
     if argv[0] == "ca-copy":
         # ca-copy SOURCE | --remove | --migrate SOURCE (as root, from the sudo step of install / install --all and the

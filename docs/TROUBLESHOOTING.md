@@ -253,7 +253,7 @@ account.
 
 ### Settings → Update says "not checked yet" or "not known"
 
-The page shows the update helper's last record. Press **Check for updates** once; it rewrites
+The page shows the update helper's last record. Press **Check for an update** once; it rewrites
 `data/update/installed.json`, also repairing "Not known". "A commit after vX (no release tag of its own)": the code was
 pulled from `main`; only releases after vX are offered.
 
@@ -264,9 +264,9 @@ pulled from `main`; only releases after vX are offered.
 
 ### The installer stops at "Waiting for mongod"
 
-`systemctl status mongod` loops with `status=4/ILL` and `grep -o -m1 -w avx /proc/cpuinfo` prints nothing: no AVX,
-which MongoDB needs. `sudo systemctl disable --now mongod`, have the host enable AVX/AVX2 (CPU model
-`host-passthrough` or `x86-64-v3`) or choose a plan with it, then run the installer again.
+The processor has no AVX; the installer now says so before it installs MongoDB. If mongod loops (`status=4/ILL`):
+`sudo systemctl disable --now mongod`. Have the host enable AVX (CPU model `host-passthrough` or `x86-64-v3`) or choose
+a plan with it, then run the installer again.
 
 ## Sign-in and passkeys
 
@@ -375,7 +375,8 @@ Still empty after the report should have come: read the pipeline's journal.
 | `... no app with this client ID in this tenant` | `MS_CLIENT_ID` (C1), in that tenant |
 | `Google refused ... domain-wide delegation is missing` | B4, then wait a few minutes |
 | `certificate of <server> is not trusted`, `is self-signed` or `is signed by an authority this computer does not know` | the server's own certificate or authority: its file in `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
-| `certificate of <server> has expired` | whoever runs the mail server renews it |
+| `certificate ... has expired` | whoever runs the mail server renews it; if that cannot wait: **Settings → Workers** ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
+| `IMAP_VERIFY_TLS is off in .env, but that setting is gone` | name the server's own certificate in `IMAP_TLS_CA_FILE` first, if it has one; then remove the line ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
 | `IMAP_TLS_CA_FILE ... does not exist` or `could not be read as a certificate` | a PEM file the pipeline's account can read; nothing is fetched until then |
 
 ### A report e-mail is "not checked"

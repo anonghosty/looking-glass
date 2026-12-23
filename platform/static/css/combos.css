@@ -152,11 +152,11 @@
 .cb-bar-r.pick:hover, .cb-bar-r.pick:focus-visible { background: rgba(124, 156, 255, .08); outline: none; }
 #cbDownload.pulse { box-shadow: 0 0 0 4px rgba(124, 156, 255, .35); transition: box-shadow .3s; }
 /* across every category (combos-enrich.js) */
-.ce-box { display: grid; gap: 10px; margin-top: 14px; padding: 16px 18px; border-radius: 16px; border: 1px solid rgba(177, 140, 245, .35);
+.ce-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; padding: 16px 18px; border-radius: 16px; border: 1px solid rgba(177, 140, 245, .35);
   background: linear-gradient(180deg, rgba(177, 140, 245, .07), rgba(255, 255, 255, .015)); }
 .ce-box h3 { margin: 0; font-size: 15px; color: #fff; }
 .ce-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.ce-out { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.ce-out { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px; }
 .ce-out > .cb-hint { grid-column: 1 / -1; margin: 0; }
 .ce-sec { display: grid; gap: 6px; align-content: start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255, 255, 255, .02); min-width: 0; }
 .ce-sec header { display: flex; align-items: center; gap: 8px; } .ce-sec header b { color: #fff; font-size: 13.5px; }
@@ -175,7 +175,7 @@
 .ce-src > b { color: #fff; font-size: 13.5px; }
 .ce-srck { font-weight: 600; color: var(--text-2); font-size: 12.5px; min-width: 170px; }
 .ce-sub2 { font-size: 12.5px; color: var(--text-2); flex: 1; min-width: 0; }
-.ce-sec.svc { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); column-gap: 14px; }
+.ce-sec.svc { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); column-gap: 14px; }
 .ce-sec.svc > header, .ce-sec.svc > .cb-hint, .ce-sec.svc > .ce-more { grid-column: 1 / -1; }
 .ce-more { justify-self: start; }
 /* across-report data: management decides (combo_review.py) */
@@ -212,6 +212,7 @@
 @media (max-width: 700px) { .ce-xpart { grid-template-columns: 1fr; } }
 .ce-svc { display: grid; gap: 4px; align-content: start; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .05); min-width: 0; }
 .ce-combo { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+@media (max-width: 700px) { .ce-combo { display: flex; flex-wrap: wrap; } }
 .ce-req { border-radius: 12px; border: 1px solid rgba(245, 181, 74, .35); background: rgba(245, 181, 74, .04); padding: 4px 14px; }
 .ce-req > summary { cursor: pointer; padding: 9px 0; font-weight: 600; color: #f5d9a8; }
 .ce-req[open] { display: grid; gap: 8px; padding-bottom: 14px; }
@@ -230,8 +231,8 @@
 .ce-net.on { border-color: rgba(124, 156, 255, .7); background: rgba(124, 156, 255, .1); }
 .ce-net[hidden] { display: none; }
 
-/* the filter at the top of The devices: the whole search or one network; stays in view while scrolling the figures */
-.cb-filter { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 14px;
+/* the filter at the top of The devices: the whole search or one network */
+.cb-filter { position: relative; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 14px;
   padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: rgba(18, 19, 24, .96); backdrop-filter: blur(6px); }
 .cb-filter b { font-size: 13px; color: var(--text); }
 .cb-filter-sel { min-width: 280px; max-width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }

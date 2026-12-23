@@ -45,7 +45,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not ctx["csrf_ok"]():
             return answer({"error": "Refused (the request did not come from this page)."}, 403)
         if not ctx["fresh"]():
-            return answer({"error": "Sign in again first (your session is older than 12 hours).", "reauth": True}, 403)
+            return answer({"error": ctx.get("old_session", str)("Sign in again first (your session is older than 12 hours)."), "reauth": True}, 403)
         u = users.get(name)
         if not u or not u.get("hash"):
             return answer({"error": "This account has no password of its own to change."}, 403)

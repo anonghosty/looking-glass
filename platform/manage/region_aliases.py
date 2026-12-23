@@ -129,6 +129,12 @@ def flat(name):
     return re.sub(r"[^A-Z]", "", norm(name))
 
 
+def spellings(name):
+    """The spellings one ISO name holds: "A / B", "A (B)" and "A, B" give A and B, each of three letters or more."""
+    parts = [part.strip() for part in re.split(r"[/(),]", name)]
+    return [part for part in parts if len(part) > 2]
+
+
 def unmangle(s):
     """'La RiviÃ¨re' (UTF-8 read as Latin-1) -> 'La Rivière'."""
     if "Ã" in s or "Â" in s:
@@ -243,9 +249,7 @@ def process(path, all_iso):
             al.add(norm(part))
         for h in hits:
             al.add(norm(h["name"])); code_to_key[h["code"]] = key
-            for alt in re.split(r"\s*[/(),]\s*", h["name"]):
-                if len(alt) > 2:
-                    al.add(norm(alt))
+            al.update(norm(alt) for alt in spellings(h["name"]))
         for a in extra.get(flat(nm), []) + extra.get(flat(key), []):
             al.add(norm(a))
         reg["iso"] = sorted({h["code"] for h in hits})

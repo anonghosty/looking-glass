@@ -338,7 +338,7 @@ with app2.test_request_context("/"):
 import acodes  # noqa: E402
 src = open(acodes.__file__, encoding="utf-8").read()
 ok("a selection made from beacons keeps the 5-device rule on the code's page (codes and ticking a CVE)",
-   "small_codes.code_for(I.combo_code" in src and "small_codes.code_for(I.cross_code" in src and "return jsonify(error=small_codes.HELD), 409" in src)
+   "small_codes.code_for(I.combo_code" in src and "small_codes.code_for(I.cross_code" in src and src.count("return jsonify(error=small_codes.HELD_BEACONS), 409") == 2)
 ok("a paste of the code on the Combinations page is told where it is worked on",
    C.ANY_RX.match(bcode) and C.describe(book.get(bcode)) and N.CODE_RX.match(bcode))
 

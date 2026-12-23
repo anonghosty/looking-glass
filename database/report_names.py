@@ -105,7 +105,8 @@ def special_name(filename: str, first: str, tails=()) -> str:
 #      then "-" (never "_"), the list name and a last part: a list name that begins with a digit, or any last word
 #      (-ip, -rhost, -cidr; the user, 2026-12-17: "known types only"). Only for a type already known: a dated CSV of
 #      a type known nowhere (2026-12-17-monthly-summary-final.csv) stays not matched; a domain (TLD) report too (both
-#      callers check TLD_NAME first). Never a word after -geo, -asn, -netblock or -domain ("Yes, refuse copies"):
+#      callers check TLD_NAME first). Never a word after -geo, -asn, -netblock or -domain, nor after their _as<n>_<n>
+#      forms ("Yes, refuse copies"):
 #      ...-ghana-geo-copy.csv is a renamed copy, and the unique index (filename, ...) would store its rows twice.
 #      Only "-": a report type never holds one, so no type known or not yet known can go on past it (an "_" could be
 #      a new type's own: scan_ssl_new against a known scan_ssl). More than one match: none taken.
@@ -113,8 +114,10 @@ def special_name(filename: str, first: str, tails=()) -> str:
 # Every use of a fallback is logged with the type it gave. None at all when REPORT_SUFFIX is set: a CSIRT's own suffix
 # narrows what loads, and a fallback would load the files it keeps out. Never a "special" type by step 2: a Special
 # Report keeps its special_<name> naming (special_name).
-_FALLBACK_TAIL = re.compile(r"-.+-(?i:(?<!-geo-)(?<!-asn-)(?<!-netblock-)(?<!-domain-)[a-z][a-z0-9_]*?)"
-                            r"(?:_as\d+)?(?:_\d+)?\.(?i:csv)$")
+# Also a copy: -geo_copy, and -geo-1-copy unless its last word is one a report ends in (a list may be called "asn-1": -asn-1-ip)
+_END, _PARTS = r"(?:geo|asn|netblock|domain)", r"(?:_as\d+)?(?:_\d+)?"
+_COPY = rf".*-{_END}(?:{_PARTS}-[^-]*|{_PARTS}-\d+-(?!(?:{_END}|ip|rhost|cidr){_PARTS}\.)[^-]*|(?!{_PARTS}\.)_[^-]*)$"
+_FALLBACK_TAIL = re.compile(rf"(?!(?i:{_COPY}))-.+-(?i:[a-z][a-z0-9_]*?){_PARTS}\.(?i:csv)$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 
 

@@ -157,7 +157,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not csrf_ok():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not fresh():
-            return jsonify(error="Sign in again first (sessions older than 12 hours can only view).", reauth=True), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again first (sessions older than 12 hours can only view)."), reauth=True), 403
         b = reqjson.parsed()
         want = str((b if isinstance(b, dict) else {}).get("mode") or "").strip().lower()   # a list: the 400 below
         if want not in MODES:

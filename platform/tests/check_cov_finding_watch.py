@@ -114,7 +114,7 @@ class Findings:
             raise RuntimeError("broken finding")
         return x
 
-    def set_reported(self, fid, first, last, seen):
+    def set_reported(self, fid, first, last, seen, own=False):
         self.reported[fid] = (first, last, seen)
 
     def all_open(self):
@@ -164,7 +164,7 @@ real_sleep = time.sleep
 ctx = {"findings": F, "book": BOOK, "acodes": type("A", (), {"records": staticmethod(lambda entry: [{"ip": "198.51.100.1", "report": "scan_rdp"},
                                                                                                     {"ip": "198.51.100.7", "report": "scan_rdp"}])})(),
        "stores": {"comms": COMMS, "services": SVC}, "replay_now": lambda: LATEST, "network": lambda asn: "Example Net" if asn == 64500 else "Other Net",
-       "svc_matcher": lambda e: Matcher({"198.51.100.2"}), "comms_matcher": lambda e: Matcher({"192.0.2.1"}),
+       "svc_matcher": lambda e, day: Matcher({"198.51.100.2"}), "comms_matcher": lambda e: Matcher({"192.0.2.1"}),
        "has_perm": lambda p: p in PERMS, "logger": LOG, "audit": Audit(), "no_loop": True}
 api = FW.install(app, ctx)
 
@@ -300,6 +300,9 @@ ok("an advisor, handed over without management's approval: 404", c.get("/api/fin
 PERMS.clear()
 PERMS.update({"settings"})
 ok("an administrator: an unknown finding is 404", c.get("/api/findings/nope/again").status_code == 404)
+
+with open(FW.__file__, encoding="utf-8") as fh_:
+    ok("one organisation's part of a finding is worked out in one place, for a kept search and for a code", fh_.read().count("review_org_asns(") == 1)
 
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)

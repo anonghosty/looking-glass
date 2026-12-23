@@ -8,6 +8,13 @@
  },
  "routes": {
   "asn-only": {
+   "advisor|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "advisor|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
    "demo|GET|/api/events|address": [
     "defanged 192.0.2[.]235",
     "octal 0300.0000.0002.0351"
@@ -84,6 +91,20 @@
    ],
    "external|GET|/api/svc/insight|address": [
     "octal 0300.0000.0002.0351"
+   ],
+   "management|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
+   "management|GET|/api/review/<fid>|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/review/<fid>|email": [
+    "e-mail address (ospreymail.example)"
    ],
    "researcher|GET|/api/intel/leads|address": [
     "defanged 192.0.2[.]235",
@@ -115,6 +136,13 @@
    ]
   },
   "country": {
+   "advisor|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "advisor|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
    "demo|GET|/api/events|address": [
     "defanged 192.0.2[.]235",
     "octal 0300.0000.0002.0351"
@@ -191,6 +219,20 @@
    ],
    "external|GET|/api/svc/insight|address": [
     "octal 0300.0000.0002.0351"
+   ],
+   "management|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
+   "management|GET|/api/review/<fid>|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/review/<fid>|email": [
+    "e-mail address (ospreymail.example)"
    ],
    "researcher|GET|/api/intel/leads|address": [
     "defanged 192.0.2[.]235",
@@ -222,6 +264,13 @@
    ]
   },
   "ranges": {
+   "advisor|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "advisor|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
    "demo|GET|/api/events|address": [
     "defanged 192.0.2[.]235",
     "octal 0300.0000.0002.0351"
@@ -298,6 +347,20 @@
    ],
    "external|GET|/api/svc/insight|address": [
     "octal 0300.0000.0002.0351"
+   ],
+   "management|GET|/api/findings|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/findings|email": [
+    "e-mail address (ospreymail.example)"
+   ],
+   "management|GET|/api/review/<fid>|address": [
+    "any other spelling of a planted IPv4",
+    "hyphens 192-0-2-232"
+   ],
+   "management|GET|/api/review/<fid>|email": [
+    "e-mail address (ospreymail.example)"
    ],
    "researcher|GET|/api/intel/leads|address": [
     "defanged 192.0.2[.]235",

@@ -32,7 +32,7 @@
     if (!r.ok) { pane.replaceChildren(el("p", "svc-loading", d.error || `HTTP ${r.status}`)); return; }
     pane.replaceChildren();
     const head = block("Pattern fields", (d.chosen_by ? `Chosen by ${d.chosen_by.by || "a researcher"} on ${d.chosen_by.date}.` : d.shipped ? "The pattern fields that come with Looking Glass." : "Only the tags are read so far: choose its pattern fields.") +
-      ` Measured on ${fmt(d.records)} records in memory. Tick the fields whose values say what a host is (software, versions, fingerprints, models); fields that name or locate a host cannot be ticked.`);
+      ` Measured on ${window.LGShare.count(d.records, "record")} in memory. Tick the fields whose values say what a host is (software, versions, fingerprints, models); fields that name or locate a host cannot be ticked.`);
     pane.append(head);
     // what each kind does, said once above the table
     const kinds = el("dl", "svp-kinds");

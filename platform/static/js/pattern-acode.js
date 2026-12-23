@@ -97,7 +97,7 @@
       if (!rows.length) return;
       chosen = { abnormal: rows.length === d.total ? "all" : rows, digest: d.digest };
       opener = b;
-      sel.textContent = `Selection: ${rows.length === d.total ? "the whole tab" : `${fmt(rows.length)} rows`} of Abnormal issue counts`;
+      sel.textContent = `Selection: ${rows.length === d.total ? "the whole tab" : window.LGShare.count(rows.length, "row")} of Abnormal issue counts`;
       t.value = ""; n.value = ""; msg.replaceChildren(); msg.className = "ac-msg"; go.disabled = false; go.hidden = false;
       toR?.reset();
       box.hidden = false; back.hidden = false; setTimeout(() => t.focus(), 30);
@@ -130,7 +130,7 @@
         copy.textContent = c.ok ? "Copied" : "Not copied"; if (!c.ok) window.LGCopy.tell(c.message);
       });
       const open = el("a", "pill-btn", `Open finding ${j.finding}`); open.href = `/findings#f${String(j.finding).slice(1)}`;
-      msg.append(el("div", null, `Finding ${j.finding} sent to ${j.to || "the researcher"}: ${fmt(j.records)} records on ${fmt(j.hosts)} host${j.hosts === 1 ? "" : "s"}.`), code,
+      msg.append(el("div", null, `Finding ${j.finding} sent to ${j.to || "the researcher"}: ${window.LGShare.count(j.records, "record")} on ${fmt(j.hosts)} host${j.hosts === 1 ? "" : "s"}.`), code,
         el("div", "ac-sub", `Researchers and management see it as: ${j.label}`), copy, open);
       go.hidden = true;
     } catch { msg.textContent = "The connection was interrupted. Try again."; msg.className = "ac-msg bad"; go.disabled = false; }

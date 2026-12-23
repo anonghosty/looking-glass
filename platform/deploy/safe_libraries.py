@@ -246,7 +246,7 @@ def read_requirements(path):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(.*)$", line)
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?(.*)", line)
         if m:
             out[norm(m.group(1))] = (m.group(1), m.group(3).split(";", 1)[0].strip())
     return out

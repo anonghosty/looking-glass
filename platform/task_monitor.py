@@ -23,6 +23,7 @@ from collections import deque
 from flask import abort, g, jsonify, make_response, request
 
 import index_refresh
+import lockouts
 import pipeline_link
 import reqjson
 import request_tracker
@@ -342,11 +343,10 @@ def _named(rows):
     person code and "user_label" its full name, else the person code (people.People.name), which the page shows
     (task-monitor.js who()). "(signing in)" and the code's own names stay as they are."""
     import people
-    named = people._DEFAULT[-1].name if people._DEFAULT else people.person_label    # the app's People (as signed_by)
     out = []
     for r in rows:
         u = r.get("user")
-        out.append(dict(r, user=people.person_label(u), user_label=named(u)) if u and u != "(signing in)" else r)
+        out.append(dict(r, user=people.person_label(u), user_label=people.shown(u)) if u and u != "(signing in)" else r)
     return out
 
 
@@ -412,7 +412,7 @@ def install(app, ctx):
         if request.mimetype != "application/json" or not ctx["csrf_ok"]():
             abort(403)
         if not ctx["fresh"]():
-            abort(make_response(jsonify(error="For your security, sign out and sign in again to make changes.", reauth=True), 403))
+            abort(make_response(jsonify(error=lockouts.old_session(ctx.get("throttle"), request.remote_addr or ""), reauth=True), 403))
         d = reqjson.parsed()
         d = d if isinstance(d, dict) else {}               # a list as the body: the 400 below, not an error 500
         who = (getattr(g, "user", None) or {}).get("user", "")

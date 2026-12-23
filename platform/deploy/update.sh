@@ -13,7 +13,7 @@
 # The code step is deploy/update_run.py --update TAG, the code Settings -> Update runs: only a release on GitHub that
 # is newer than the installed one and whose tag is signed with the maintainer's key (deploy/verify_install.py) is
 # installed; a backup first (manage/backup.sh), then the code, the libraries (deploy/update_libraries.sh), a reload and
-# a health check; a failing step puts the previous release back. Never a git pull. A folder that is not a git checkout
+# a health check; a failing step puts the previous release back, or says what to run. Never a git pull. A folder that is not a git checkout
 # (installed from a release file) is refused before anything changes.
 set -euo pipefail
 project="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"

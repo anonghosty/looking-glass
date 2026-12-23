@@ -68,5 +68,5 @@
       await load(); msg("Saved: the next advisories carry it.");
     } catch (e) { msg(window.LGLoader.errorText(e, true), true); sync(); }
   });
-  load();
+  void load();
 })();

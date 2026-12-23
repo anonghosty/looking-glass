@@ -338,7 +338,7 @@ try:
     g = open(os.path.join(W, "gauge.txt")).read()
     ok("whiptail's window: the same line under the step, the percentage kept", re.search(r"XXX\n40\nInstalling\n\n0:\d\d  y\.whl: 3 KB of 9 KB\nXXX\n$", g), repr(g[-200:]))
     ok("install.sh: every bg_wait step shows it (a 1 s loop, every 2 s), cleared before the step's ✔",
-       "n=$((n + 1)); [ $((n % 2)) = 0 ] && live_line \"$t0\"" in inst and "  live_end\n" in inst)
+       "n=$((n + 1)); [[ $((n % 2)) = 0 ]] && live_line \"$t0\"" in inst and "  live_end\n" in inst)
 
     print("8. What is shown and what is left behind")
     secret_url = "https://lg-user:pa55-w0rd@pypi.example.test/simple"

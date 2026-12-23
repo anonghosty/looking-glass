@@ -10,6 +10,7 @@ in static/js/loader.js (LGShare): the same text for the same share on a page and
     part(n, total)          a count's share in combination tables and PDFs: one decimal under 10%, whole percents above
     cut(shown, total, noun) "Top 8 of 23 networks" when a list is cut, "" when every one is shown
     other(rows, total)      what the rows leave out of the total (an "Other" row's count), never below 0
+    count(n, one, many)     "1 host", "2 hosts" (many: a plural that is not one + "s"; sep="" writes 1234, not 1,234)
 """
 import math
 
@@ -56,6 +57,10 @@ def part(n, total):
 
 def cut(shown, total, noun=""):
     return f"Top {shown:,} of {total:,}{' ' + noun if noun else ''}" if total > shown else ""
+
+
+def count(n, one, many="", sep=","):
+    return f"{n or 0:{sep}} {one if n == 1 else many or one + 's'}"
 
 
 def other(rows, total, key="count"):

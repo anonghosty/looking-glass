@@ -12,10 +12,12 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -74,19 +76,44 @@ class Names(unittest.TestCase):
         for n, t in (("2026-12-14-scan_ftp-1111-examplia_registry-ip.csv", "scan_ftp"),
                      ("2026-12-15-device_id-1111-examplia_registry-ip.csv", "device_id"),
                      ("2026-12-13-compromised_website-2222-xx_tld_registry-rhost.csv", "compromised_website"),
-                     ("2026-11-05-scan_http-ke-cidr_as64500_2.CSV", "scan_http")):
+                     ("2026-11-05-scan_http-ke-cidr_as64500_2.CSV", "scan_http"),
+                     ("2026-11-05-scan_http-geo_as1-examplia-ip.csv", "scan_http"),
+                     ("2026-11-05-scan_http-1111-domain_registry-ip.csv", "scan_http"),
+                     ("2026-11-05-scan_http-1111-asn-1-ip_as64500.csv", "scan_http"),
+                     ("2026-11-05-scan_http-1example-geo_as64500_2.csv", "scan_http")):
             self.assertIsNone(sp.SERVICE_RE.match(n), f"{n}: the usual pattern is unchanged and does not take it")
             self.assertEqual(rn.fallback_name(n, None, known), (t, "known"), n)
         for n in ("2026-12-17-monthly-summary-final.csv", "2026-12-17-notes-to-self.csv", "2026-12-17-a-b-c-d-e.csv",
                   "2026-12-17-scan_newx-1111-examplia-ip.csv", "2026-12-17-scan_http-examplia.csv"):
             self.assertIsNone(rn.fallback_name(n, None, known), f"{n}: a type known nowhere, or no last part: STAYS")
         for n in ("2026-11-05-scan_http-examplia-geo-copy.csv", "2026-11-06-scan_rsync-444-examplia-asn-abc.csv",
-                  "2026-11-05-scan_http-examplia-NETBLOCK-old_as1.csv", "2026-11-05-scan_http-ex-domain-2.csv"):
+                  "2026-11-05-scan_http-examplia-NETBLOCK-old_as1.csv", "2026-11-05-scan_http-ex-domain-2.csv",
+                  # these four were taken before 2026-12-22
+                  "2026-11-05-scan_http-examplia-geo_as1-copy.csv", "2026-11-05-scan_http-1111-examplia-asn_2-copy.csv",
+                  "2026-11-05-scan_http-examplia-domain_as64500_2-old_as1.csv", "2026-11-05-scan_http-examplia-GEO_AS1-copy.CSV",
+                  # and these
+                  "2026-11-05-scan_http-examplia-geo_copy.csv", "2026-11-05-scan_http-examplia-asn_as64500_2_copy.csv",
+                  "2026-11-05-scan_http-examplia-geo-1-copy.csv", "2026-11-05-scan_http-examplia-domain_as1-2-copy_2.csv"):
             self.assertIsNone(rn.fallback_name(n, None, known),
                               f"{n}: a word after one of the four endings, a renamed copy (\"Yes, refuse copies\"): STAYS")
         self.assertIsNone(rn.fallback_name("2026-12-17-special-x-examplia-ip.csv", None, known | {"special"}))
         self.assertIsNone(rn.fallback_name("2026-12-14-scan_ftp-1111-examplia-ip.csv", None, known, OWN),
                           "a CSIRT's own REPORT_SUFFIX: no fallback, as before")
+
+    def test_longest_names_in_no_time(self):
+        """A name of 255 bytes, the longest the patterns are run over, of the shapes that make them look back most."""
+        for shape, tail in ((s, t) for s in ("-a", "-geo", "-geo-1", "-geo_a", "-asn_as1_1", "_as1", "-1") for t in ("-geo-1-copy.csv", "-1x.csv")):
+            head = "2026-12-17-scan_http"
+            n = (head + shape * 255)[:255 - len(tail)] + tail
+            self.assertEqual(len(n), 255)
+            times = []
+            for _ in range(5):
+                t0 = time.perf_counter()
+                m = sp.SERVICE_RE.match(n)
+                got = rn.fallback_name(n, None, {"scan", "scan_http"})
+                times.append(time.perf_counter() - t0)
+            self.assertEqual((m, got), (None, None), f"the shape {shape!r}, then {tail}: not taken")
+            self.assertLess(min(times), 0.1, f"255 bytes of the shape {shape!r}, then {tail}, best of five")
 
     def test_own_suffix_no_fallback(self):
         self.assertIsNone(rn.fallback_name(OTHER, {OTHER: "scan_http"}, {"scan_http"}, OWN), "by API type: STAYS")
@@ -124,7 +151,7 @@ class Folders(unittest.TestCase):
 
     def settings(self):
         return sp.Settings(env_file=self.base / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                           imap_verify_tls=False, mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=self.base, workers=2,
+                           mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=self.base, workers=2,
                            insert_chunk=500, download_threads=1, fetch_batch=5, days=1)
 
     def test_api_files_sorted_by_their_listed_type(self):
@@ -165,6 +192,45 @@ class Folders(unittest.TestCase):
         for n in (README, NEWTYPE):
             self.assertTrue((self.unz / "reports.zip" / n).exists(), f"{n} is kept beside, as before (no API type in a zip)")
 
+
+    def test_zip_member_with_a_name_no_file_can_have(self):
+        """FAILS before 2026-12-22: the patterns were run over a name inside a zip whatever its length."""
+        long, longest = "2026-12-17-scan_http" + "-a" * 30000 + ".csv", "2026-12-17-scan_http-" + "a" * 226 + "-geo.csv"
+        self.assertEqual(len(longest), 255)
+        seen, real = [], sp.SERVICE_RE
+
+        class Seen:
+            def match(self, name):
+                seen.append(len(name))
+                return real.match(name) if len(name) < 1000 else None
+        for name, want in ((long, "zips_refused"), (longest, "zips_extracted")):
+            z = self.att / f"{want}.zip"
+            with zipfile.ZipFile(z, "w") as zf:
+                zf.writestr(name, CSV)
+            with mock.patch.object(sp, "SERVICE_RE", Seen()):
+                self.assertEqual(sp._extract_zip(z, self.unz, self.srt)[0], want, f"{len(name)} characters")
+        self.assertEqual(seen, [255], "only the name a file can have is looked at")
+        self.assertTrue((self.srt / "scan_http" / longest).exists())
+
+    def test_zip_full_of_names_no_file_can_have(self):
+        """As many files as a zip may hold, each name about 60,000 characters of the shape "-a". SLOW before 2026-12-22: the
+        pattern took such names, one after another, about 34 s each (26 in 900 s, measured), none refused at the first."""
+        limit, count = 2.0, sp.zip_limits.Limits().max_files
+        (self.srt / "scan_http").mkdir()
+        z = self.att / "long.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            for i in range(count):
+                zf.writestr(f"2026-12-17-scan_http-{i}" + "-a" * 30000 + ".csv", CSV)
+        packed, times = z.read_bytes(), []
+        while len(times) < 5 and (not times or min(times) >= limit):       # again only when it was slow: a busy computer
+            z.write_bytes(packed)
+            t0 = time.perf_counter()
+            result = sp._extract_zip(z, self.unz, self.srt)[0]
+            times.append(time.perf_counter() - t0)
+            self.assertEqual(result, "zips_refused")
+        said = f"a zip of {count} names of about 60,000 characters (\"-a\" repeated): refused in {min(times):.3f} s (limit {limit:g} s)"
+        print(f"  {said}", flush=True)
+        self.assertLess(min(times), limit, said)
 
     def test_known_types_any_last_word_sorted_tld_and_unknown_kept(self):
         # by e-mail and in a zip: a known type with any last word is sorted; a dated CSV of an unknown type and every

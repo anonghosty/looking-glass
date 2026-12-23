@@ -7,7 +7,7 @@ in 13 s, and after a restart the Findings page waited 30-45 s).
 A day that is not among the days in memory is loaded once and kept for ANALYST_DAY_KEEP_S seconds (default 1800): the
 page, its records and its counts share it. Five minutes was too short (2026-12-08: a code opened 5 min 52 s
 after the last use loaded three days again, 16.5 s); the memory bound is ANALYST_DAY_KEEP, not the time. At most ANALYST_DAY_KEEP days are kept (default 3; 0 = none: every request
-loads again, as before), the oldest dropped first: each kept day costs memory, about as much as a day in memory
+loads again, as before), the one used longest ago dropped first: each kept day costs memory, about as much as a day in memory
 (measured 2026-12-08: about 4.3 KB per Sinkhole record and 3.2 KB per services record, so about 330 MB for a
 77,000-record day). One slot was too few (2026-12-08): the days of both platforms and of every code share the slots,
 so a services day or another code's day pushed a code's own day out, and its page loaded it again (7.1 s of 7.6 s).
@@ -33,9 +33,11 @@ class RecentDays:
         self.loads = 0                                     # how many loads were made (tests, the task monitor)
 
     def _hit(self, key, version):
-        x = self.days.get(key)
-        if x and x[1] == version and time.time() - x[0] < self.ttl:
-            return x[2]
+        with self.guard:
+            x = self.days.get(key)
+            if x and x[1] == version and time.time() - x[0] < self.ttl:
+                self.days[key] = self.days.pop(key)        # used now: the last to be dropped
+                return x[2]
         return None
 
     def get(self, key, version, load):
@@ -68,14 +70,14 @@ class RecentDays:
             with self.guard:
                 self.days.pop(key, None)
                 while self.days and len(self.days) >= self.keep:
-                    self.days.pop(min(self.days, key=lambda k: self.days[k][0]), None)
+                    self.days.pop(next(iter(self.days)))
             self.loads += 1
             d = load()
             if d is None:
                 return None                                # nothing to keep: an unreadable day is asked again later
             with self.guard:
                 while self.days and len(self.days) >= self.keep:      # another day kept meanwhile
-                    self.days.pop(min(self.days, key=lambda k: self.days[k][0]), None)
+                    self.days.pop(next(iter(self.days)))
                 self.days[key] = (time.time(), version, d)
             return d
 

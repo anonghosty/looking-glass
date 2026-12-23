@@ -80,6 +80,7 @@ SWITCHES = {
     "AUDIT_STALL_REPEAT": ("more unfinished sign-ins of one account before it comes first", (ENV,), True, "clamped 2 to 1000"),
     "AUDIT_STALL_ACCOUNTS": ("more accounts from one address before it comes first", (ENV,), True, "clamped 2 to 10000"),
     "AUDIT_TRIED_COUNT": ("more wrong tries on an account before they are listed", (ENV,), True, "clamped 2 to 100000"),
+    "AUDIT_UNKNOWN_COUNT": ("more tries with names that do not exist before they are listed", (ENV,), True, "clamped 2 to 100000"),
     "AUDIT_STALL_WINDOW_MIN": ("tries further apart are counted apart", (ENV,), True, "clamped 1 to 1440"),
     "AUDIT_FAMILIAR_DAYS": ("older addresses and browsers still count as usual", (ENV,), True, "clamped 1 to 3650"),
     "AUDIT_ROTATE_MB": ("the audit log archived later", (ENV,), True, "none"),
@@ -103,10 +104,11 @@ SWITCHES = {
     "MONGO_TLS_CA_FILE": ("another CA trusted for MongoDB", (ENV, DBENV, INST), True, "host name and TLS 1.2+ stay checked"),
     "CONNECTOR_CA_FILE": ("another CA trusted for connector targets", (ENV,), True,
                           "shown on the connectors page; host name and TLS 1.2+ stay checked"),
-    "IMAP_VERIFY_TLS": ("false: the mail server's certificate is not checked", (DBENV, INST, WEB), True,
-                        "a change from the web is confirmed on the server; the bell rings daily while off"),
-    "IMAP_TLS_CA_FILE": ("another certificate or CA trusted for the mail server", (DBENV,), True,
+    "IMAP_TLS_CA_FILE": ("another certificate or CA trusted for the mail server", (DBENV, INST), True,
                          "that file alone is trusted; host name and dates stay checked; not a web field"),
+    "IMAP_ACCEPT_EXPIRED_CERT": ("one expired certificate of the mail server accepted for a short time", (DBENV,), True,
+                                 "yes or no, anything else counts as off; only one the pipeline has seen while good, for 90 days; "
+                                 "issuer and name stay checked; the bell says so every day; not a web field"),
     "MAIL_AUTH": ("off / log: no quarantine of mail Shadowserver did not sign", (DBENV, INST, WEB), True,
                   "lowering it from the web is confirmed on the server"),
     "MAIL_AUTH_DOMAIN": ("another expected signer", (DBENV, INST, WEB), True, "a change is confirmed on the server"),
@@ -159,8 +161,12 @@ NOT_LOOSENING = {
     "MAIL_AUTH_NOW": "the installer's own question", "NO_ANIM": "installer animation", "NO_COLOR": "output colour",
     "LG_NO_ANIMATION": "installer animation", "LG_UNINSTALL_CA_COPY_DIR": "the uninstaller's folder for the CA copy",
     "TEST_TOOL_OF": "a name in the SBOM builder",
+    "IMAP_VERIFY_TLS": "gone: with false the mailbox is not read at all (mail_sources.py), nothing is ever unchecked",
     "IMAP_CA_NOTE": "a sentence of the installer's summary", "TRUST_NOTE": "a sentence of the installer's summary",
     "AUDIT_LOG_PROOF": "a guide's file name in the docs layout (tools/release_docs.py, n12)",
+    "AUDIT_DIR": "uninstall.sh's own name for the audit key's folder, always set there from LG_AUDIT_KEY_DIR (listed above)",
+    "AUDIT_NOTE": "a sentence of the uninstaller, always set there first",
+    "NO_AVX": "a sentence of database/deploy.sh, always set there first",
 }
 FORBIDDEN = ("LG_STEPUP_TESTS_OFF", "LG_TEST_SYSTEM", "LG_TEST_SYSTEM_DB", "LG_CI_SEED", "LG_NO_OUTSIDE",
              "LG_LIVE_READONLY")       # the go-live read-only switch of tests/db_target.py: tests only, never product code
@@ -173,6 +179,15 @@ PY_NAME = re.compile(r"""["']([A-Z][A-Z0-9_]{2,})["']""")
 SH_NAME = re.compile(r"""\$\{?([A-Z][A-Z0-9_]{2,})|\^([A-Z][A-Z0-9_]{2,})=""")
 SKIP_DIRS = {"tests", ".venv", ".venvs", "__pycache__", "node_modules", "data", "backups", "logs", ".git", "docs", "overrides",
              "docs_drafts"}
+
+# a TLS connection whose certificate nobody checks; and the two tools that have one, both only to look
+UNCHECKED = re.compile(r"CERT_NONE|check_hostname\s*=\s*False|_create_unverified_context|_create_stdlib_context|verify\s*=\s*False"
+                       r"|tlsAllowInvalid|tlsInsecure")
+ONLY_LOOK = {"platform/deploy/mongo_tls_check.py": "reads the certificate a MongoDB shows; sends nothing of ours",
+             "platform/tools/local_service.py": "the maintainer's tool, this computer's own service"}
+# the dates of a certificate are left out in one place only: the mailbox's one named certificate
+DATES = re.compile(r"NO_CHECK_TIME|0x200000|verify_flags")
+unchecked, dates = [], []
 
 found = {}
 for top, dirs, files in os.walk(REPO):
@@ -191,6 +206,10 @@ for top, dirs, files in os.walk(REPO):
         except (OSError, UnicodeDecodeError):
             continue
         for i, line in enumerate(src.splitlines(), 1):
+            if UNCHECKED.search(line) and rel not in ONLY_LOOK:
+                unchecked.append(f"{rel}:{i}")
+            if DATES.search(line) and rel != "database/mail_sources.py" and rel not in ONLY_LOOK:
+                dates.append(f"{rel}:{i}")
             for m in rx.finditer(line):
                 n = m.group(1) or (m.group(2) if m.lastindex and m.lastindex >= 2 else None)
                 if n:
@@ -208,6 +227,9 @@ ok("every listed switch says what it loosens, who sets it, whether serving honou
 print("3. The suite's own switches are never read by shipped code")
 bad = {n: found[n][:5] for n in FORBIDDEN if n in found}
 ok(f"none of {', '.join(FORBIDDEN)} in shipped code", not bad, bad)
+print("4. No TLS connection without its checks")
+ok(f"none in shipped code but the tools that only look ({', '.join(ONLY_LOOK)}); searched for {UNCHECKED.pattern}", not unchecked, unchecked)
+ok(f"the dates left out in database/mail_sources.py only (but for those tools); searched for {DATES.pattern}", not dates, dates)
 print("\nListed switches a serving installation honours: " + ", ".join(sorted(n for n, v in SWITCHES.items() if v[2])))
 print(f"\n{checks - len(fails)} of {checks} loosening-switch checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

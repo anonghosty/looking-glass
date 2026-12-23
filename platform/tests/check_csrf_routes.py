@@ -7,12 +7,14 @@ Walks the app's route map. Every route that accepts POST, PUT, PATCH or DELETE, 
 without the token, with a wrong one and with one that is not ASCII, answers 403 because csrf_ok compared the token, and
 its view wrote, started, sent and logged nothing before that. The few exempt routes are named in EXEMPT, each with why it
 is safe, and tested: another site's request is refused, a device route without a proof and Log out with a wrong token
-change nothing. A new route without the check fails here; planted ones prove it. Outside it: GET routes, bodies other than
-an empty JSON one, and a change made only in memory before the token is compared.
+change nothing. The app's write routes are compared with the ones its source declares, both ways, so none is left untested.
+A new route without the check fails here; planted ones prove it. Outside it: GET routes, bodies other than an empty JSON one, and a change made only in memory before the token is compared.
 Run: ./tests/check_csrf_routes.py
 
 No database (decided before app is imported) and nothing of the installation is written: a made-up lg-test-<number>
 account in a temporary copy of the platform, removed when this process ends."""
+import ast
+import collections
 import functools
 import hmac
 import json
@@ -78,6 +80,52 @@ EXEMPT = {
 }
 LOGOUT = "/logout"             # its token is in the form, and a wrong one keeps the session: tested on its own below
 
+# ------------------------------------------------------------------ the write routes the source declares
+READS = {"GET", "HEAD", "OPTIONS"}
+NOT_SOURCE = {"data", "logs", "backups", "tests"}      # beside the hidden folders (.venv): no code the app serves
+
+
+def literal(node):
+    """A decorator's argument as written, or ["?"]: one this cannot read counts as a write route, so it is named."""
+    try:
+        return ast.literal_eval(node)
+    except ValueError:
+        return ["?"]
+
+
+def declared(fn):
+    """(view, method) of every write route the decorators of one function declare: .route(methods=...), .post(...)."""
+    for d in fn.decorator_list:
+        kind = getattr(getattr(d, "func", None), "attr", "")
+        given = {k.arg: k.value for k in getattr(d, "keywords", ())}
+        if kind == "route":
+            methods = literal(given["methods"]) if "methods" in given else ["GET"]
+        else:
+            methods = [kind] if kind in ("post", "put", "patch", "delete") else []
+        view_name = str(literal(given["endpoint"])) if "endpoint" in given else fn.name
+        yield from ((view_name, m.upper()) for m in methods if m.upper() not in READS)
+
+
+def source_writes(folder):
+    """How often each (view, method) is declared as a write route in the Python files under folder."""
+    found = collections.Counter()
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in NOT_SOURCE and not d.startswith((".", "__"))]
+        for name in (n for n in files if n.endswith(".py")):
+            with open(os.path.join(root, name), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found.update(declared(node))
+    return found
+
+
+def apart(in_app, in_source):
+    """The write routes only one of the two has."""
+    return ([f"{v} {m}: in the app, not found in the source" for v, m in sorted(in_app - in_source)]
+            + [f"{v} {m}: in the source, not in the app, so not tested" for v, m in sorted(in_source - in_app)])
+
+
 # ------------------------------------------------------------------ what a view does, seen while it runs
 view = threading.local()       # .acts: a list while a view function runs in this thread, else absent
 
@@ -131,12 +179,27 @@ def watched(fn):
 
 
 seen = {"acts": [], "asked": False}
-routes = [(r, sorted((r.methods or set()) - {"GET", "HEAD", "OPTIONS"})) for r in A.app.url_map.iter_rules()]
+routes = [(r, sorted((r.methods or set()) - READS)) for r in A.app.url_map.iter_rules()]
 routes = sorted(((r, ms) for r, ms in routes if ms), key=lambda x: x[0].rule)
-RULES = {r.rule for r, _ms in routes}
 print(f"{len(routes)} write routes, {len(EXEMPT)} exempt by name")
-ok("every exempt route still exists (a stale exemption would hide a new route of that name)", set(EXEMPT) | {LOGOUT} <= RULES,
-   sorted((set(EXEMPT) | {LOGOUT}) - RULES))
+by_name = sorted((r.rule, m) for r, ms in routes if r.rule in EXEMPT or r.rule == LOGOUT for m in ms)
+ok("each exempt route exists once and takes POST only (a stale or wider exemption would hide a new route)",
+   by_name == sorted((rule, "POST") for rule in [*EXEMPT, LOGOUT]), by_name)
+in_app = collections.Counter((r.endpoint, m) for r, ms in routes for m in ms)
+in_source = source_writes(lg_inproc.LIVE)
+ok("the app's write routes are the ones its source declares, none more and none fewer", in_app and in_app == in_source,
+   "; ".join(apart(in_app, in_source)))
+PLANTED = os.path.join(TMP, "planted_source")
+os.makedirs(PLANTED)
+with open(os.path.join(PLANTED, "planted.py"), "w", encoding="utf-8") as fh:
+    fh.write('@app.route("/a", methods=["GET", "PUT"])\ndef by_route(): pass\n\n\n@app.delete(PATH)\ndef by_delete(): pass\n\n\n'
+             '@app.route("/b", methods=METHODS)\ndef by_a_name(): pass\n\n\n@app.route("/c")\ndef reads(): pass\n')
+planted = source_writes(PLANTED)
+ok("...a planted write route is seen in each form, also one whose methods cannot be read; a GET route is not",
+   planted == collections.Counter([("by_route", "PUT"), ("by_delete", "DELETE"), ("by_a_name", "?")]), dict(planted))
+ok("...and one only the source or only the app has is named",
+   len(apart(in_app, in_source + planted)) == len(apart(in_app, in_source)) + 3
+   and len(apart(in_app + planted, in_source)) == len(apart(in_app, in_source)) + 3)
 
 users, sessions, throttle = A.AUTH["users"], A.AUTH["sessions"], A.AUTH["throttle"]
 real_get = users.get
@@ -184,7 +247,7 @@ try:
     for label, headers in TRIES.items():
         bad = [f"{m} {r.rule}: {why}" for r, m in guarded for why in [probe(r, m, headers)] if why]
         ok(f"{label}: all {len(guarded)} refuse it (403) by comparing the token, before the view writes, starts, sends or "
-           "logs anything", not bad and len(guarded) >= 90, "; ".join(bad[:12]) or len(guarded))
+           "logs anything", not bad and len(guarded) == sum(in_source.values()) - len(by_name), "; ".join(bad[:12]) or len(guarded))
     ok("...and the session is still there", KEY in sessions.s)
 
     print("The check itself: planted routes are caught")

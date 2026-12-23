@@ -5,7 +5,8 @@
 1. tests/maintainer_rows.txt names only test files that exist and are rows of tests/run_all_checks.sh, each once.
 2. No installation check needs what an installation does not have without saying so: a test that runs a page's script
    under Node (page_harness, LG_NODE) or reads PDFs with pypdfium2 is either a maintainer row, or its Node / pypdfium2
-   part is the maintainer's (page_harness.no_node, or LG_SUITE=all: a failure there, one plain line on an installation).
+   part is the maintainer's (page_harness.no_node, or LG_SUITE=all: a failure there; elsewhere
+   exit 77, naming what was left out).
 3. No part is passed over in silence. In each test of the suite (read as Python reads it: comments left out, a
    statement over several lines read whole): a printed skip word (in print(, or an echo in a command the test runs:
    skip, skipped, not run, not checked; any case) has an exit 77 in its statement or the 3 after it (an exit with 77
@@ -15,8 +16,11 @@
    `if` on a flag f of the same scope whose own `if f:` or `if f and not fails:` exits 77 in its body, in a file
    that exits 77; a file that fills such a list exits 77; no ok(..., True) row whose
    label says skipped; no ok(..., not NO_SKIP) row. Not skips: a section title ("3. ...", "14-9 ..."), a printed
-   FAIL, a count (skip=$n). A maintainer's part (rule 2) says so in words that are not skip words.
+   FAIL, a count (skip=$n). A maintainer's part (rule 2) that is not run is counted the
+   same way (77, NOT_HERE), whatever words it uses; the files that do not yet are named (STILL_OPEN).
 4. tests/run_all_checks.sh refuses an unknown LG_SUITE; tests/maintainer_checks.sh runs LG_SUITE=all.
+   Every row names its test file, also one started with bash -c, so LG_ROWS_ONLY finds it; a planted one without a
+   name is said to be NOT PLACED and counts as not run (a failure with LG_NO_SKIP=1).
 No database, no network. Run: .venv/bin/python tests/check_suite_split.py"""
 import ast
 import io
@@ -24,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tokenize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,6 +82,8 @@ print("3. no part is passed over in silence")
 #   a file that fills NOT_HERE but never exits 77. Not skips: a section title ("3. ...", "PB-D. ...") unless the word
 #   has a ":" after it ("3. skipped: no node"), a count (skip=$skip).
 SKIPWORD = re.compile(r"(?<![$\w])(skip(ped)?|not run|not checked)\b(?!=)", re.I)
+# a part left to the maintainer or to another machine, said in other words than a skip word
+MAINTPART = re.compile(r"maintainer.?s (check|part|suite)|not part of an installation|\bpart is checked (by|where)", re.I)
 HEADING = re.compile(r"""^(\\n)?(([0-9]+[a-z]?|[A-Z]+-[A-Z0-9]+)\.|[0-9]+-[0-9]+ ) """)   # "3. ", "PB-D. ", "14-9  "
 # an exit (sys.exit, os._exit, exit) with 77 as one of its results, read in the code with every string blanked:
 # exit(77), exit(1 if fails else 77), exit(77 if x else 0), os._exit(1 if fails else 77 if not_run else 0); never
@@ -183,8 +190,8 @@ def flag_lines(text):
     return out
 
 
-def silent_skips(text):
-    """Line numbers (1-based) of the silent forms above."""
+def silent_skips(text, maint=False):
+    """Line numbers (1-based) of the silent forms above. maint: of the maintainer's parts said to be left out instead."""
     st, out = statements(text), []
     has77 = exits77(st)
     lists = set(APPENDED.findall(" ; ".join(b for *_, b in st)))
@@ -194,7 +201,8 @@ def silent_skips(text):
         near = " ; ".join(b for *_, b in st[max(i - 1, 0):i + 4])   # the statement before (a list's append) and 3 after
         # print(...), or an echo in a command this test runs (an echo in a stand-in script it writes is data)
         printed = re.search(r"(?<![\w.])print \(", code) or (re.search(r"\becho\s", words) and SHELL.search(code))
-        m = SKIPWORD.search(words)
+        m = (MAINTPART if maint else SKIPWORD).search(words)
+        call = maint and re.search(r"\. no_node \(", bare)          # page_harness.no_node says it for a page script
         title = HEADING.match(re.sub(r"""^[rbuf]*["']+""", "", words, flags=re.I)) and not (m and words[m.end():m.end() + 1] == ":")
         failed = re.search(r"\bFAIL\b", words)                         # a failure that says what could not run
         # counted: an exit 77 here or in the 3 statements after; or, in a file that exits 77, a list of the parts not
@@ -205,23 +213,26 @@ def silent_skips(text):
         # or right after `for x in <list>:`, or with `<list> = [...]` in the 3 statements before (round 8, NICE-1)
         looped = any((i and re.match(rf"for \w+ in {re.escape(x)} :$", st[i - 1][3]))
                      or any(re.match(rf"{re.escape(x)} = \[ (?!\])", b) for *_, b in st[max(i - 3, 0):i]) for x in lists)
-        counted = exits77(st[i:i + 4]) or (has77 and (LISTED.search(near) or names_list or flagged or looped))
-        if printed and m and not title and not failed and not counted:
+        counted = exits77(st[i:i + 4 + maint]) or (has77 and (LISTED.search(near) or names_list or flagged or looped))
+        if (printed and m and not title and not failed or call) and not counted:
             out.append(n)
-        elif re.match(r"ok \(", code) and (re.search(r", not NO_SKIP (\)|,)", code) or code.endswith(", True )") and m):
+        elif not maint and re.match(r"ok \(", code) and (re.search(r", not NO_SKIP (\)|,)", code) or code.endswith(", True )") and m):
             out.append(n)
-    if lists and not has77:     # fills a list of parts not run (NOT_HERE, not_run, not_here, *skip*), never exits 77
+    if lists and not has77 and not maint:     # fills a list of parts not run (NOT_HERE, not_run, not_here, *skip*), never exits 77
         out.append(0)
     return sorted(set(out))
 
 
-# no allow-list: set M fixed the last allowed lines (check_beacon_stats.py, check_https_only.py; 2026-12-15)
-silent = []
+# no allow-list for these forms: set M fixed the last allowed lines (check_beacon_stats.py, check_https_only.py; 2026-12-15)
+silent, maint_silent = [], {}
 for f in sorted(set(rows)):
     p = os.path.join(HERE, f)
     if not f.endswith(".py") or not os.path.isfile(p) or f == "check_suite_split.py":   # this file: its planted lines below
         continue
     text = open(p, encoding="utf-8", errors="replace").read()
+    left = silent_skips(text, maint=True)
+    if left:
+        maint_silent[f] = left
     silent += [f"{f}:{n}" + (" (fills NOT_HERE, never exits 77)" if n == 0 else "") for n in silent_skips(text)]
 ok("no part is passed over in silence: every printed skip / not run / not checked is counted (exit 77 or NOT_HERE), no "
    "ok(..., True) says skipped, no ok(..., not NO_SKIP)", not silent, silent)
@@ -323,6 +334,33 @@ ok(f"planted ({len(planted)}): the silent forms are caught (any case, after a ')
    "string, a comment's exit 77 not counted); counted skips, comments, titles, counts and names are not",
    got == planted, {k[:40]: v for k, v in got.items() if v != planted[k]})
 
+# 2026-12-22: a maintainer's part that is not run ends the run with 77 as well, naming what was left out
+MAINT_PLANTED = {
+    'if pdfium is None:\n    print("  (its PDF-text part needs pypdfium2: a maintainer\'s check, run by LG_SUITE=all)")\nsys.exit(0)\n': [2],
+    'if pdfium is None:\n    NOT_HERE.append("the PDFs\' text: a maintainer\'s part")\nif NOT_HERE and not fails:\n'
+    '    print("SKIPPED: a maintainer\'s part: " + "; ".join(NOT_HERE))\n    sys.exit(77)\n': [],
+    'if not H.NODE:\n    H.no_node(ok, "node is there")\nsys.exit(1 if fails else 0)\n': [2],
+    'if not H.NODE:\n    H.no_node(ok, "node is there")\n    NOT_HERE.append("the page")\na = 1\nb = 2\nc = 3\nd = 4\nif NOT_HERE:\n'
+    '    sys.exit(77)\n': [],
+    'if not H.NODE:\n    H.no_node(ok, "node is there")\n    if fails:\n        sys.exit(1)\n    print("SKIPPED: no node"); sys.exit(77)\n': [],
+    'print("  (no pipeline here: its part is checked where it is)")\nsys.exit(0)\n': [1],
+    '# a maintainer\'s part\nok("a maintainer\'s check", x)\n': [],
+}
+got = {k: silent_skips(k, maint=True) for k in MAINT_PLANTED}
+ok(f"planted ({len(MAINT_PLANTED)}): a maintainer's part not run and not counted is found, also through page_harness.no_node; a "
+   "counted one is not", got == MAINT_PLANTED, {k[:60]: v for k, v in got.items() if v != MAINT_PLANTED[k]})
+# the files still in that form on 2026-12-22, by name: a new one fails here, and so does a name whose file is put right
+STILL_OPEN = {f"check_{x}.py" for x in (
+    "across_tally config_page csp_sources findings_live fix_b09 fix_b10 fix_q_scroll intel_link page_questions page_syntax report_day "
+    "reports_not_loaded shadowserver_fields signin_watch workflow_fixes masked_detail_intel_signout pipeline_problems_shown "
+    "region_matches share_words comment_strip "                                             # their page-script part (Node)
+    "cut_lists_data exec_complete exec_trend_note_once nothing_missing_api output_lint sender_quarantine "     # pypdfium2
+    "job_overlap").split()} | {"test_demo.py"}                                    # flock and the pipeline; Node
+ok("a maintainer's part that is not run ends the run with 77 (NOT_HERE), but for the files named here, and each of those still "
+   "needs its name", set(maint_silent) == STILL_OPEN,
+   {"new": {f: maint_silent[f] for f in sorted(set(maint_silent) - STILL_OPEN)}, "put right": sorted(STILL_OPEN - set(maint_silent))})
+print(f"NOTE: {len(STILL_OPEN)} test files still end with 0 when their maintainer's part is not run (STILL_OPEN in tests/check_suite_split.py)")
+
 print("4. the runner")
 r = subprocess.run(["bash", os.path.join(HERE, "run_all_checks.sh")], cwd=PF, capture_output=True, text=True, timeout=120,
                    env={**os.environ, "LG_SUITE": "everything-please"})
@@ -330,6 +368,42 @@ ok("an unknown LG_SUITE is refused before any check runs", r.returncode == 2 and
 m = open(os.path.join(HERE, "maintainer_checks.sh"), encoding="utf-8").read()
 ok("tests/maintainer_checks.sh runs the whole suite (LG_SUITE=all)", "LG_SUITE=all" in m and "run_all_checks.sh" in m)
 ok("the suite's default is the installation's checks", 'LG_SUITE="${LG_SUITE:-installation}"' in suite)
+
+# each row's command, its name in "..." cut off (a name may hold a file's name too)
+commands = [part for ln in suite.splitlines() if not ln.lstrip().startswith("#")
+            for part in re.split(r'\brun "(?:[^"\\]|\\.)*" ', ln)[1:]]
+unnamed = [c[:90] for c in commands if not re.search(r"""(?:^|\s)tests/[\w./-]+\.(?:py|sh)(?=["\s;]|$)""", c)]
+ok(f"every row names its test file ({len(commands)} rows)", len(commands) > 300 and not unnamed, unnamed)
+# '...' is read by the inner shell, which has only what is exported: a value of the suite's goes in behind it, as "$1"
+INNER = re.compile(r"""\bbash -c '[^']*\$\{?[A-Za-z_]""")
+inner = [c[:90] for c in commands if INNER.search(c)]
+ok("no row's bash -c '...' reads a variable of the suite's own shell; a planted one is found, one given as $1 is not", not inner
+   and INNER.search("""bash -c 'exec bash "$LG_X"' tests/a.py""") and not INNER.search("""bash -c 'exec bash "$1"' tests/a.py "$LG_X" """), inner)
+runner = re.search(r"^list_of\(\) \{.*?(?=^# The checks leave no trace)", suite, re.M | re.S)
+ok("the row runner is where this check expects it", runner is not None)
+PLANTED_ROWS = r"""
+run "listed, in bash -c" bash -c "cd '$PWD' && touch ran-listed && true tests/test_made_up.py"
+run "not on the list, in bash -c" bash -c "cd '$PWD' && touch ran-other && true tests/test_other.py"
+run "no name, in bash -c" bash -c 'touch ran-unnamed; echo "1 of 1 checks passed"'
+echo "COUNTS pass=$pass fail=$fail skip=$skip failed=${failed[*]:-} skipped=${skipped[*]:-}"
+"""
+for no_skip, want in (("", "COUNTS pass=1 fail=0 skip=1 failed= skipped=no name, in bash -c"),
+                      ("1", "COUNTS pass=1 fail=1 skip=0 failed=no name, in bash -c skipped=")):
+    with tempfile.TemporaryDirectory(prefix="lg-suite-split-") as t:
+        with open(os.path.join(t, "only.txt"), "w") as fh:
+            fh.write("test_made_up.py\n")
+        with open(os.path.join(t, "rows.sh"), "w") as fh:
+            fh.write("set -u\npass=0; fail=0; skip=0; failed=(); skipped=(); DB_UP=1; LG_SUITE=all; MAINT=none\n"
+                     + (runner.group(0) if runner else "") + PLANTED_ROWS)
+        env = {k: v for k, v in os.environ.items() if k not in ("LG_ROWS_ELSEWHERE", "LG_SCREENSHOTS_AT_END")}
+        r = subprocess.run(["bash", "rows.sh"], cwd=t, capture_output=True, text=True, timeout=60,
+                           env={**env, "LG_ROWS_ONLY": "only.txt", "LG_ROW_LOCKED": "1", "LG_NO_SKIP": no_skip})
+        ran = sorted(f for f in os.listdir(t) if f.startswith("ran-"))
+    said = r.stdout.splitlines()
+    ok(f"LG_ROWS_ONLY{' with LG_NO_SKIP=1' if no_skip else ''}: a bash -c row on the list runs, one not on it does not, one "
+       "without a name is NOT PLACED and counts as not run", want in said and ran == ["ran-listed"]
+       and sum("NOT RUN: NOT PLACED" in x for x in said) == 1 and not any("not on the list" in x for x in said),
+       (ran, r.stdout[-500:], r.stderr[-300:]))
 
 print(f"\n{checks - len(fails)} of {checks} passed")
 sys.exit(1 if fails else 0)

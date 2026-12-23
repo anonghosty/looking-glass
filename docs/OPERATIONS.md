@@ -43,8 +43,8 @@ name, else person code, never sign-in name. Two actions, each with a fresh sign-
 - **Clear kept answers now**: the next visit computes afresh.
 
 From a terminal: `./manage/slow_requests.py [--days N]` and `./tools/resource_check.py` (disk and memory against the
-budgets in `.env`). A failed recount of Intel gathered or the services patterns keeps the earlier counts, retries after
-30 s and shows a bell alert until it works.
+budgets in `.env`). A failed recount of Intel gathered or the services patterns keeps the earlier counts and is
+retried after 30 s, a report day that did not load after 15 s; a bell alert shows until it works.
 
 ### The report pipeline's runs
 
@@ -457,8 +457,8 @@ the installation's user (install it once with `sudo deploy/update_helper.sh inst
 backs up (`backups/before-update-<time>/`), fetches the release tag from GitHub and checks its signature
 ([Checking a release's signature](INSTALLATION.md#checking-a-releases-signature)), fast-forwards the code, then runs
 `deploy/update_libraries.sh` and `deploy/reload.sh` with its health check. A failure before the code moves changes
-nothing; after, the previous commit, its libraries and a restart are put back. It refuses an older release, a tag not signed by that key, a request older than 15
-minutes, a folder without `.release_fingerprints`, and changed shipped files (`git status`). One run at a time.
+nothing; after, the previous commit and its libraries are put back with a restart, or the result names the commands.
+It refuses an older release, a tag not signed by that key, a request older than 15 minutes, a folder without `.release_fingerprints`, and changed shipped files (`git status`). One run at a time.
 
 The page shows `data/update/status.json` and `data/update/log.jsonl` (last 2,000 lines). The audit log gets
 `update_requested`, `update_check_requested`, `update_done`, `update_failed`, `update_rolled_back` or `update_checked`.

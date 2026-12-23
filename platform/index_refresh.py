@@ -33,7 +33,7 @@ from security import public_error
 
 SERVING = "gunicorn" in os.path.basename(sys.argv[0] if sys.argv else "")
 # what a polling page says while the first counts are worked out (being_worked.py, svcwarm4)
-WHAT = {"intel": "Intel gathered is being worked out", "services-intel": "The sinkholes per report are being worked out",
+WHAT = {"intel": "Intel gathered is being worked out", "services-intel": "The network communications per report are being worked out",
         "services-definitions": "The services definitions are being worked out"}
 RETRY_SECONDS = 30
 WAIT_SECONDS = 600                               # how long a request waits for a count another request is running

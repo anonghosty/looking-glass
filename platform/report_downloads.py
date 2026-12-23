@@ -8,7 +8,7 @@ app.py reaches this code too. app.py calls install() where this code was, which 
 same order, and keeps every name defined here under its old name.
 """
 _A = None          # the app module (app.py), set by install()
-from shares import cut, pct  # noqa: E402  (shares that never mislead; "Top 8 of 23" when a list is cut)
+from shares import count, cut, pct  # noqa: E402  (shares that never mislead; "Top 8 of 23" when a list is cut)
 from analytics_api import _breakdown  # noqa: E402  (a top list with what it leaves out)
 import analytics_api as _an  # noqa: E402  (the analysis kept per day and viewer, the day's host facts; svcwarm)
 import people as _people  # noqa: E402  (who made a download: full name and person code, never the sign-in name)
@@ -256,9 +256,9 @@ def api_insight_report_pdf():
     rows = D.get("rows") or []
     # what to explain: the selection's infections by events, then any other name in the list
     inf_b = (I.get("breakdowns") or {}).get("infection") or []
-    ordered = [(r["value"], f"{r['count']:,} events ({pct(r['share'], 1)} of the selection)") for r in inf_b if r.get("value")]
+    ordered = [(r["value"], f"{count(r['count'], 'event')} ({pct(r['share'], 1)} of the selection)") for r in inf_b if r.get("value")]
     if I.get("kind") == "infection":
-        ordered.insert(0, (I["value"], f"{I['total']:,} events"))
+        ordered.insert(0, (I["value"], count(I["total"], "event")))
     seen = _A.Counter(n for r in rows for n in ([r.get("infection")] if r.get("infection") else (r.get("infections") or [])) if n)
     ordered += [(n, f"on {k:,} listed entr{'y' if k == 1 else 'ies'}") for n, k in seen.most_common()]
     enr, stats, note = _A._enrich_names(ordered)
@@ -285,7 +285,7 @@ def api_insight_report_pdf():
                    + (f" and {rest} {'is' if rest == 1 else 'are'} known to no source (explained from the report evidence)"
                       if rest else "") + ".")
     peak = I.get("peak_hour")
-    kpis = [(f"{I.get('total', 0):,}", "events in this selection"), (pct(I.get("share", 0), 1), f"of the day's {I.get('all_total', 0):,} events"),
+    kpis = [(f"{I.get('total', 0):,}", "events in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('all_total', 0), 'event')}"),
             (f"{I.get('hosts', 0):,}", "source hosts"), (f"{I.get('reports', 0):,}", "reports"),
             (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports"), (f"{I.get('multi_infected', 0):,}", "hosts with several infections"),
             (f"{I.get('regular_beacons', 0):,}", "hosts beaconing regularly"), (I.get("beacon_median_label") or "", "typical repeat interval"),
@@ -367,7 +367,7 @@ def api_svc_report_pdf():
     if hb:
         hours = [sum(v[i] for v in hb.values()) for i in range(24)]
     peak = I.get("peak_hour")
-    kpis = [(f"{I.get('total', 0):,}", "records in this selection"), (pct(I.get("share", 0), 1), f"of the day's {I.get('day_total', 0):,} records"),
+    kpis = [(f"{I.get('total', 0):,}", "records in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('day_total', 0), 'record')}"),
             (f"{I.get('hosts', 0):,}", "hosts"), (f"{I.get('vulnerable_hosts', 0):,}", "hosts with a concrete issue"),
             (f"{I.get('multi_issue_hosts', 0):,}", "hosts with several issues"), (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports"),
             (f"{I.get('critical', 0):,}", "critical records"), (f"{I.get('high', 0):,}", "high-severity records"),
@@ -607,7 +607,7 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
         share = n / max(1, len(sofar))
         share_txt = "less than 0.1%" if 0 < share < 0.001 else pct(share, 1)
         insights.append(f"Shadowserver reported {n:,} event{'' if n == 1 else 's'} for {day_txt}. "
-                        f"That is {share_txt} of all {len(sofar):,} events across {n_reports} reports.")
+                        f"That is {share_txt} of all {count(len(sofar), 'event')} across {count(n_reports, 'report')}.")
         src_b = breakdowns.get("source")
         if src_b and kind != "source":
             n_src = meta["source"]["distinct"]          # every report, not the 12 listed (2026-11-26)
@@ -615,18 +615,19 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
             rest = n_src - len(src_b[:4])
             insights.append(f"Found in {n_src:,} report{'s' if n_src > 1 else ''}: {parts}"
                             + (f", and {rest:,} more report{'s' if rest > 1 else ''}" if rest > 0 else "") + ".")
-        insights.append(f"{len(by_host):,} different source hosts were involved. The {min(10, len(by_host)):,} most active hosts "
-                        f"account for {pct(top10_share)} of these events.")
+        insights.append(f"{count(len(by_host), 'different source host')} {'was' if len(by_host) == 1 else 'were'} involved. "
+                        f"The {count(min(10, len(by_host)), 'most active host')} {'accounts' if len(by_host) == 1 else 'account'} for {pct(top10_share)} of these events.")
         if cross_hosts and kind != "src_ip":
             top_other = ", ".join(f"{labels.get(s, s)} ({k:,})" for s, k in other_src.most_common(3))
             cls = {s["name"]: s["class"] for s in _A.registry.get()}
             mixed = sum(1 for ip in cross_hosts if len({cls.get(s) for s in host_sources[ip]}) > 1)
-            msg = f"{len(cross_hosts):,} of these hosts also appear in other reports on the same day, most often in {top_other}."
+            msg = f"{len(cross_hosts):,} of these hosts also {'appears' if len(cross_hosts) == 1 else 'appear'} in other reports on the same day, most often in {top_other}."
             if mixed:
                 msg += (f" {mixed:,} of them {'shows' if mixed == 1 else 'show'} more than one kind of activity"
                         " (for example botnet C2 traffic and attacks), which strongly suggests a compromised device.")
             else:
-                msg += " They contact several sinkholes, which suggests several infections or command channels on the same device."
+                msg += (f" {'It is' if len(cross_hosts) == 1 else 'Each of them is'} in reports of one kind of activity only"
+                        " (for example two sinkhole reports), which can mean several infections on the same device.")
             insights.append(msg)
         # the host's address, not its reference: host_sources is keyed by address (review 2026-11-13: the reference
         # never matched, so this sentence never showed)
@@ -635,11 +636,11 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
             insights.append(f"This host appears in {len(host_sources[host_ip])} different reports on the same day.")
         if intervals:
             insights.append(f"Hosts seen more than once typically repeat every {_A._fmt_dur(_A._median(intervals))} (median). "
-                            f"{regular:,} of these {len(intervals):,} hosts repeat at a regular rhythm, which points to automated beaconing or scripted attacks.")
+                            f"{regular:,} of these {count(len(intervals), 'host')} {'repeats' if regular == 1 else 'repeat'} at a regular rhythm, which points to automated beaconing or scripted attacks.")
         if multi:
-            insights.append(f"{multi:,} of these hosts show more than one infection / category on the same day, which suggests several infections on one device or proxy software bundled with malware.")
+            insights.append(f"{multi:,} of these hosts {'shows' if multi == 1 else 'show'} more than one infection / category on the same day, which suggests several infections on one device or proxy software bundled with malware.")
         if peak_hour is not None:
-            insights.append(f"Activity peaked between {peak_hour:02d}:00 and {(peak_hour + 1) % 24:02d}:00 UTC, with {hours[peak_hour]:,} events.")
+            insights.append(f"Activity peaked between {peak_hour:02d}:00 and {(peak_hour + 1) % 24:02d}:00 UTC, with {count(hours[peak_hour], 'event')}.")
         for key, what in (("source", "report"), ("infection", "infection / category"), ("src_asn", "source network"), ("http_host", "C2 domain"), ("src_city", "affected city")):
             b = breakdowns.get(key)
             if b and b[0]["share"] >= 0.5 and len(b) > 1:

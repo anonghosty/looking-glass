@@ -43,10 +43,12 @@ for n in ("roles.json", "settings.json", "organisation.json"):
     open(os.path.join(proj, "data", n), "w").write("{}")
 env = dict(os.environ, HOME=tmp)
 after_run = []                                # called after each script (the GnuPG rows count its agents)
+errors, gpg_why = [], []                      # each script's error lines; what is printed at the end when a GnuPG row failed
 
 
 def run(*cmd):
     r = subprocess.run(list(cmd), cwd=proj, env=env, capture_output=True, text=True, timeout=300)
+    errors.extend(r.stderr.splitlines())
     for f in after_run:
         f()
     return r.returncode, r.stdout + r.stderr
@@ -170,7 +172,13 @@ def encrypted(kind, pub_text, identity):
 print("Encrypted backups (GnuPG)")
 if shutil.which("gpg"):
     gh = os.path.join(tmp, "gnupg"); os.makedirs(gh); os.chmod(gh, 0o700)
-    g = lambda *a: subprocess.run(["gpg", "--homedir", gh, "--batch", *a], capture_output=True, text=True)  # noqa: E731
+    fails_before = len(fails)
+    errors.clear()
+
+    def g(*a):
+        r = subprocess.run(["gpg", "--homedir", gh, "--batch", *a], capture_output=True, text=True)
+        errors.extend(r.stderr.splitlines())
+        return r
     # the key made two minutes in the past: a clock that steps back a second (WSL, virtual machines) made gpg refuse a
     # key "created 1 second in the future" (r90 staging); the same fix as the certificate test's backdating
     import time as _time
@@ -221,6 +229,16 @@ if shutil.which("gpg"):
         subprocess.run(["gpgconf", "--homedir", h, "--remove-socketdir"], capture_output=True)
     ok("gpg: no socket folder left behind for the scripts' throwaway keyrings", homes and not left,
        f"{len(homes)} keyrings, {len(left)} socket folders left")
+    if len(fails) > fails_before:             # the cause of a now and then "Bad secret key" is not known: what to look at
+        lengths = []
+        for h in [gh, *homes]:
+            p = subprocess.run(["gpgconf", "--homedir", h, "--list-dirs", "agent-socket"], capture_output=True, text=True).stdout.strip()
+            lengths.append(len(os.fsencode(p)))
+            if h != gh:                       # its agent is still to be stopped, below
+                subprocess.run(["gpgconf", "--homedir", h, "--remove-socketdir"], capture_output=True)
+        gpg_why.append(f"gpg-agent's socket path: {lengths[0]} characters for this test's keyring, {max(lengths[1:], default=0)} at "
+                       "most for the scripts' (the system takes 107)")
+        gpg_why.extend(list(dict.fromkeys(x[:300] for x in errors if x.startswith(("gpg:", "gpg-agent"))))[-20:])
     subprocess.run(["gpgconf", "--homedir", gh, "--kill", "gpg-agent"], capture_output=True)   # this test's own keyring
     subprocess.run(["gpgconf", "--homedir", gh, "--remove-socketdir"], capture_output=True)
 else:
@@ -262,7 +280,41 @@ rc2, _ = run("manage/backup.sh", "--unencrypted", d_)
 made = sorted(p for p in set(os.listdir(d_)) - before_ if p.endswith(".tar.gz"))
 ok("each its own archive and checksum (the second named -2 when the second is the same), none written over",
    rc1 == 0 and rc2 == 0 and len(made) == 2 and all(os.path.exists(os.path.join(d_, p + ".sha256")) for p in made), str(made))
+
+print("No archive given: the newest in the folder backup.sh writes to (BACKUP_DIR), not an older one in ~/backups")
+with open(os.path.join(proj, ".env")) as fh:
+    plain_env = fh.read()
+usb = os.path.join(tmp, "usb disk")
+with open(os.path.join(proj, ".env"), "w") as fh:
+    fh.write(plain_env + f'BACKUP_DIR="{usb}"\n')
+rc, out = run("manage/backup.sh", "--unencrypted")
+made = [p for p in os.listdir(usb) if p.endswith(".tar.gz")] if os.path.isdir(usb) else []
+ok("a backup in BACKUP_DIR, others in ~/backups", rc == 0 and len(made) == 1 and any(p.endswith(".tar.gz") for p in os.listdir(d_)), out[-300:])
+there = os.path.join(usb, made[0]) if made else "none made"
+rc, out = run("manage/verify_backup.sh")
+ok("verify_backup.sh checks that one", rc == 0 and f"archive: {there} " in out, out[-400:])
+rc, out = run("manage/restore_check.sh")
+ok("restore_check.sh rehearses that one", rc == 0 and f"Restore rehearsal: {there}\n" in out, out[-400:])
+with open(os.path.join(proj, ".env"), "w") as fh:
+    fh.write(plain_env + "BACKUP_DIR=relative/place\n")
+for script in ("manage/verify_backup.sh", "manage/restore_check.sh"):
+    rc, out = run(script)
+    ok(f"{script}, a relative BACKUP_DIR: said so (exit 2), no other folder searched", rc == 2 and "must be a full path" in out, out[-300:])
+    rc, out = run(script, there)
+    ok("…an archive given is checked as before", rc == 0 and there in out, out[-400:])
+with open(os.path.join(proj, ".env"), "w") as fh:
+    fh.write(plain_env)
+for script in ("manage/verify_backup.sh", "manage/restore_check.sh"):
+    rc, out = run("env", "-u", "HOME", script, there)
+    ok(f"{script}, an archive given and no HOME: the backup folder is not looked for", rc == 0 and there in out, out[-400:])
+readers = {}
+for f in ("backup.sh", "verify_backup.sh", "restore_check.sh"):
+    with open(os.path.join(HERE, "manage", f), encoding="utf-8") as fh:
+        readers[f] = 'bc_dir "$project"' in fh.read()
+ok("the three scripts take the backup folder from one function (backup_crypt.sh bc_dir)", all(readers.values()), readers)
 shutil.rmtree(tmp, ignore_errors=True)
+for line in gpg_why:                          # at the end: a suite keeps a failed row's last lines only
+    print(f"  why: {line}")
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 if NOT_HERE and not fails:
     print("SKIPPED: not run here: " + "; ".join(NOT_HERE))

@@ -10,12 +10,13 @@ page's own code (the held copies when there are some) RUNS under node on made-up
   intelligence.js a value of 1 in 43,281 records reads "<1%", never "0%", in the breakdown and the key findings
   combos.js       "Top 8 of 23 networks", "Top 8 of 40 cities", "Top 6 of 9 kinds", "Top 6 of 14 ports"; a region's
                   "and 3 more cities"; all researchers' notes on a click; "<1%" repeating, never "0%"
-  findings.js     "Devices per region" says "Top 8 of 14 regions" (and networks theirs)
+  review.js       "The first 12 of 15 notes", all on a click; the drill-down first, the whole combination as context
   advisory-portal.js  "Top 20 of 57 recipients", "Top 10 of 31 impacts", "Top 10 of 26 reports"
   advisory.js     "again" counts all 900 devices, not the 500 listed; a 300-byte file reads "300 bytes", never "0 KB"
 
 Skips (77) where node is not installed. Run: .venv/bin/python tests/check_page_cuts_portals.py"""
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -133,13 +134,28 @@ const [s, en] = JSON.parse(process.argv[1]); entry = en;
   try { figures(s); } catch (e) { console.error(e); }
   await new Promise((r) => setTimeout(r, 10));
   const grid = $("cbGrid").querySelectorAll("article").map((a) => lines(a));
-  const tiles = lines($("cbTiles")), tree = lines($("cbTree"));
+  const tiles = lines($("cbTiles")), tree = lines($("cbTree")), days = lines($("cbDays"));
   drawEntry(en);
   const box = $("cbEntry"); const notes0 = box.querySelectorAll(".cb-note").length, ntext = lines(box);
   const btn = box.querySelectorAll("button").find((b) => /^Show the other/.test(b.textContent)); if (btn) btn.click();
-  console.log(JSON.stringify({ grid, tiles, tree, notes0, ntext, notes1: box.querySelectorAll(".cb-note").length }));
+  console.log(JSON.stringify({ grid, tiles, tree, days, notes0, ntext, notes1: box.querySelectorAll(".cb-note").length }));
 })();
 """
+for elsewhere in (True, False):
+    d = ran("the Combinations results' days", *H.run(JS, [dict(s, across={"multi": 0, "elsewhere": elsewhere}), entry]))
+    said = " ".join((d or {}).get("days", []))
+    ok(f"no device in another report, {'a day not looked at: the page says which days were' if elsewhere else 'NEGATIVE: every day looked at: the page says there was none'}",
+       ("none of these devices was seen in another report" in said) is not elsewhere and ("the network communications reports looked at are those of the days" in said) is elsewhere, said)
+d = ran("the Combinations results' days", *H.run(JS, [dict(s, across={"multi": 0, "elsewhere": False, "unread": True}), entry]))
+ok("a day without one platform's reports: the page does not say that none of these devices was seen in another report", d is not None and not any("seen in another report" in t for t in d["days"]), d)
+for told in ("Not searched: 2026-12-19. Not every report of these days was in memory.", ""):
+    d = ran("the Combinations results' days", *H.run(JS, [dict(s, not_searched=told), entry]))
+    said = [t for t in (d or {}).get("days", []) if t.startswith("Not searched")]
+    ok(f"{'a day not searched is named on the page' if told else 'NEGATIVE: every day searched: no such line'}", d is not None and said == ([told] if told else []), said)
+for told in (["Not searched in full: 2026-12-19.", "A second sentence."], []):
+    d = ran("the Combinations results' days", *H.run(JS, [dict(s, **({"days_said": told} if told else {})), entry]))
+    said = [t for t in (d or {}).get("days", []) if t in ("Not searched in full: 2026-12-19.", "A second sentence.")]
+    ok(f"{'what is said of the days of the search is on the page, each line' if told else 'NEGATIVE: nothing said: no such line'}", d is not None and said == told, said)
 o = ran("the Combinations results", *H.run(JS, [s, entry]))
 if o:
     head = {g[0]: g for g in o["grid"] if g}
@@ -153,30 +169,38 @@ if o:
     ok("researchers' notes: 6 of 9 shown, 'The first 6 of 9 notes are shown.'", o["notes0"] == 6 and "The first 6 of 9 notes are shown." in o["ntext"], o["ntext"])
     ok("...and a click shows all 9", o["notes1"] == 9, o["notes1"])
 
-# ---------------------------------------------------------------- findings.js
-SRC = H.page_src("findings.js")
-print(f"== findings.js ({os.path.basename(H.page_path('findings.js'))})")
-defs = H.extract(SRC, ["el", "bars", "kindWord", "reviewPanel"])   # kindWord: findings.js:251, used by reviewPanel
-reg = [{"label": f"Region {i}", "devices": 20 - i} for i in range(8)]
-f = {"review": {"source": "LG-C-00000001", "drill": {"devices": 120, "records": 300, "networks": 23, "top_networks": [{"label": f"N{i}", "devices": 9 - i} for i in range(8)],
-                                                  "regions": reg, "per_day": [], "totals": {"regions": 14}},
-                "researcher": {"code": "LG-C-00000001", "devices": 150, "records": 400, "networks": 25, "top_networks": [{"label": f"N{i}", "devices": 9 - i} for i in range(8)],
-                               "regions": reg, "per_day": [], "totals": {"regions": 15, "networks": 25}},
-                "analyst": {}}}
-JS = r"""let data = { findings: [], statuses: [] }, byId = {};
-""" + defs + r"""
-const f = JSON.parse(process.argv[1]); let p = null;
-try { p = reviewPanel(f, {}); } catch (e) { keep(e); }
-const art = (p || el("div")).querySelectorAll("article").map((a) => lines(a));
-console.log(JSON.stringify({ art, errs: ERRS }));
+# ---------------------------------------------------------------- review.js (the whole page)
+SRC = H.page_src("review.js")
+print(f"== review.js ({os.path.basename(H.page_path('review.js'))})")
+notes = [{"role": "Researcher/TI", "by": f"R {i}", "date": "", "text": f"note {i}"} for i in range(15)]
+rev = {"finding": {"id": "7", "number": "F7", "status_label": "With management", "title": "A finding", "created": "2026-11-20", "text": "", "history": [], "open": True, "network": "",
+                   "review": {"source": "LG-C-00000001", "codes": [], "drill_code": "LG-A-00000001", "drill": {"devices": 120, "per_day": [["2026-11-20", 300]]}, "analyst": {}}},
+       "researcher": {"what": "", "finding": None, "notes": notes, "notes_total": 15}, "plat_researcher": "comms", "plat_analyst": "comms", "can_decide": False}
+JS = r"""
+const R = JSON.parse(process.argv[1]); document.body.dataset.fid = "7"; ROUTES.push(["/api/review/7", 200, R]); window.LGFindingsLive = null;
+""" + SRC + r"""
+setTimeout(() => {
+  const main = document.getElementById("rvMain"), said = () => main.querySelectorAll(".rv-researcher .rv-quote").length, out = {};
+  out.tabs = main.querySelectorAll(".rv-tab").map((b) => lines(b)); out.first = said(); out.line = lines(main.querySelector(".rv-researcher"));
+  const b = main.querySelectorAll("button").find((x) => x.textContent === "Show all 15"); if (b) b.click();
+  out.then = said(); out.gone = !main.querySelector(".rv-notes-more"); out.errs = ERRS; console.log(JSON.stringify(out));
+}, 30);
 """
-o = ran("the finding's review panel", *H.run(JS, f))
-if o and len(o["art"]) >= 2:
-    ok("drill-down view: 'Top 8 of 14 regions.' under Devices per region", "Top 8 of 14 regions." in o["art"][0], o["art"][0])
-    ok("...and 'Top 8 of 23 networks.' under Devices per network", "Top 8 of 23 networks." in o["art"][0], o["art"][0])
-    ok("researcher's view: 'Top 8 of 15 regions.' and 'Top 8 of 25 networks.'", "Top 8 of 15 regions." in o["art"][1] and "Top 8 of 25 networks." in o["art"][1], o["art"][1])
-elif o:
-    ok("the review panel draws its views", False, o)
+o = ran("the review page", *H.run(JS, rev))
+if o:
+    ok("the researchers' notes: 12 of 15 shown, 'The first 12 of 15 notes on this combination.'", o["first"] == 12 and "The first 12 of 15 notes on this combination." in o["line"], o)
+    ok("...and a click shows all 15", o["then"] == 15 and o["gone"], o)
+    ok("a drill-down with nothing ticked, no organisation: its own view first, the whole combination as context", o["tabs"] ==
+       [["The drill-down", "120 devices the analyst selected: what the report covers (last seen 2026-11-20)"], ["The whole combination (context)", "the combination LG-C-00000001"]], o)
+rev["finding"]["network"] = "Net A"
+o = ran("the review page of one organisation", *H.run(JS, rev))
+if o:
+    ok("...one organisation's: its devices, and the whole combination said to be at every organisation", o["tabs"] ==
+       [["This organisation's devices", "120 devices: what the report covers (last seen 2026-11-20)"], ["The whole combination (context)", "the combination LG-C-00000001, at every organisation"]], o)
+for name in ("findings.js", "review.js"):
+    SRC = H.page_src(name)
+    alone = [n for n in re.findall(r"^  (?:async )?function (\w+)\(", SRC, re.M) if len(re.findall(rf"\b{n}\b", SRC)) < 2]
+    ok(f"{name}: every function of the page is called by the page", not alone, alone)
 
 # ---------------------------------------------------------------- advisory-portal.js (the whole page)
 SRC = H.page_src("advisory-portal.js")

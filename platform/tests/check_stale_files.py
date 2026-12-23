@@ -326,12 +326,26 @@ _B = r"(?:base_dir|base|BASE_DIR|BASE|HERE|ROOT|PROJECT_DIR|project_dir|project|
 TOPRX = re.compile(rf"""(?:(?:\bPath\(\s*{_B}\s*\)|(?<![\w(.]){_B})\s*/\s*
                        |os\.path\.join\(\s*{_B}\s*,\s*)
                        ["']([A-Za-z_.][A-Za-z0-9_.-]*)["']""", re.X)
-TOP = os.path.dirname(HERE)
+
+
+def part_folders(plat, named=""):
+    """[the platform's folder, the pipeline's when there is one]: the platform's own, whatever it is called; the
+    pipeline where the suite finds it (run_all_checks.sh, DBDIR)."""
+    pipe = (d for d in (named, os.path.join(plat, "..", "database"), os.path.join(plat, "..", "shadowserver")) if d)
+    return [plat, *[os.path.abspath(d) for d in pipe if os.path.isfile(os.path.join(d, "shadowserver_pipeline.py"))][:1]]
+
+
+with tempfile.TemporaryDirectory(prefix="lg-stale-parts-") as t:
+    plat_, pipe_ = os.path.join(t, "my-platform"), os.path.join(t, "shadowserver")
+    os.makedirs(plat_)
+    alone = part_folders(plat_)
+    os.makedirs(pipe_)
+    open(os.path.join(pipe_, "shadowserver_pipeline.py"), "w").close()
+    ok("the platform's folder is read under any name, the pipeline's also when it is called shadowserver",
+       alone == [plat_] and part_folders(plat_) == [plat_, pipe_], (alone, part_folders(plat_)))
+PARTS = part_folders(HERE, os.environ.get("LG_DB_DIR", ""))
 made, unnamed = [], []
-for part in ("platform", "database"):
-    pdir = os.path.join(TOP, part)
-    if not os.path.isdir(pdir):
-        continue
+for pdir in PARTS:
     for sub in ("", "deploy", "manage", "tools", "security_testing", "bin"):
         for f in sorted(glob.glob(os.path.join(pdir, sub, "*.py"))):
             for i, ln in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
@@ -341,9 +355,9 @@ for part in ("platform", "database"):
                     made.append(name)
                     known = (any(name in SF.TOP_NAMED[p] for p in SF.TOP_NAMED) or SF.kept(name)
                              or os.path.exists(os.path.join(os.path.dirname(f), name))        # a shipped file beside it
-                             or any(os.path.exists(os.path.join(TOP, p, name)) for p in ("platform", "database")))
+                             or any(os.path.exists(os.path.join(p, name)) for p in PARTS))
                     if not known:
-                        unnamed.append(f"{os.path.relpath(f, TOP)}:{i}: {name}")
+                        unnamed.append(f"{os.path.relpath(f, os.path.dirname(pdir))}:{i}: {name}")
 ok("every folder and file the code makes at the top of the platform's or the pipeline's folder (base / \"x\", "
    "os.path.join(base, \"x\")) is named in TOP_NAMED, kept, or shipped (so the code check never calls it unknown)",
    not unnamed and len(made) >= 20, unnamed[:12] or len(made))

@@ -127,11 +127,10 @@
         for (const x of list) ul.append(el("li", cls, String(x.text || "")));
         pipe.append(el("small", "muted", head), ul);
       }
-      // certificate checking off for the mailbox (system_alerts.mail_tls_off, the bell's daily reminder too)
+      // the certificate check still switched off in .env: the mailbox is not read (system_alerts.mail_tls_off, the bell too)
       if (p.mail_tls_off) {
-        const w = el("p", "tm-badline", "Mail certificate checking is OFF (IMAP_VERIFY_TLS=false): someone on the network path could pretend to be the mail server. Switch it on again; for a mail server with its own certificate, name the certificate's file in IMAP_TLS_CA_FILE: ");
-        const a = el("a", null, "Settings → Workers"); a.href = "/settings#workers"; w.append(a, document.createTextNode("."));
-        pipe.append(w);                                  // no role=alert: the page refreshes itself and would say it again
+        // no role=alert: the page refreshes itself and would say it again
+        pipe.append(el("p", "tm-badline", "The mailbox is not read: IMAP_VERIFY_TLS is off in the pipeline's .env, and that setting is gone (the mail server's certificate is always checked). On the server, if the mail server has its own certificate, name its file in IMAP_TLS_CA_FILE, then remove the line (docs/MAIL_SETUP.md, D)."));
       }
       const sch = el("ul", "tm-plain");
       for (const x of p.schedule || []) sch.append(el("li", null, `${x.what}: ${x.when}`));
@@ -205,12 +204,12 @@
     const clear = el("button", "lg-btn", "Clear kept answers now"); clear.type = "button";   // beside Save: the same height
     save.addEventListener("click", async () => {
       save.disabled = true;
-      try { const r = await api("/api/admin/monitor/cache", { ttl: Number(sel.value) }); say(r.ttl_s ? `Heavy answers are now kept ${r.ttl_s} seconds.` : "The cache is off: every answer is computed."); refresh(); }
+      try { const r = await api("/api/admin/monitor/cache", { ttl: Number(sel.value) }); say(r.ttl_s ? `Heavy answers are now kept ${r.ttl_s} seconds.` : "The cache is off: every answer is computed."); void refresh(); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); } finally { save.disabled = false; }
     });
     clear.addEventListener("click", async () => {
       clear.disabled = true;
-      try { const r = await api("/api/admin/monitor/cache", { action: "clear" }); say(`${r.cleared} kept answer(s) forgotten: the next visit computes afresh.`); refresh(); }
+      try { const r = await api("/api/admin/monitor/cache", { action: "clear" }); say(`${r.cleared} kept answer(s) forgotten: the next visit computes afresh.`); void refresh(); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); } finally { clear.disabled = false; }
     });
     const row = el("div", "st-row st-tools tm-cache-row");
@@ -394,13 +393,13 @@
     finally { if (first) { first = false; window.LGLoader?.ready(); } }
   }
   let tick = 0;                                    // every 2 s on Performance (its graphs), every 5 s elsewhere
-  function start() { stop(); refresh(); timer = setInterval(() => { tick += 1;
-    if (!paused && !document.hidden && (TAB === "performance" || tick % Math.round(PERIOD / 2000) === 0)) refresh(); }, 2000); }
+  function start() { stop(); void refresh(); timer = setInterval(() => { tick += 1;
+    if (!paused && !document.hidden && (TAB === "performance" || tick % Math.round(PERIOD / 2000) === 0)) void refresh(); }, 2000); }
   function stop() { if (timer) clearInterval(timer); timer = null; }
   document.addEventListener("lg:settings-tab", (e) => (e.detail === "monitor" ? start() : stop()));
   $("tmPause").addEventListener("click", () => {
     paused = !paused; $("tmPause").setAttribute("aria-pressed", String(paused)); $("tmPause").textContent = paused ? "Resume" : "Pause";
-    if (!paused) refresh(); else if (D) $("tmAt").textContent = `Read at ${D.at} · paused`;
+    if (!paused) void refresh(); else if (D) $("tmAt").textContent = `Read at ${D.at} · paused`;
   });
   if (!pane.hidden) start();                      // opened straight on #monitor
 })();

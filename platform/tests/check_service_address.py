@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,8 @@ try:
     os.makedirs(os.path.join(T, "static", "js"))
     for f in ("lgauth.py", "db_target.py", "check_signed_out.py"):     # db_target.py: lgauth's port rule
         shutil.copy(os.path.join(HERE, f), os.path.join(T, "tests", f))
+    os.makedirs(os.path.join(T, "tools"))
+    shutil.copy(os.path.join(PLATFORM, "tools", "local_service.py"), os.path.join(T, "tools", "local_service.py"))    # lgauth's opener
     with open(os.path.join(T, "data", "automation.key"), "w") as fh:
         fh.write(KEY)
     with open(os.path.join(T, ".env"), "w") as fh:
@@ -120,6 +123,18 @@ try:
     print("2. Asked when it is this installation's own, named for the run, or started by the check")
     rc, out, seen = run(ASK, accept=KEY)
     ok("it accepts this installation's automation key: asked", rc == 0 and ("GET", "/api/stats") in seen, (rc, seen, out[-300:]))
+    with socket.socket() as proxy:                  # a proxy that would keep what it is sent
+        proxy.bind(("127.0.0.1", 0))
+        proxy.listen(8)
+        proxy.setblocking(False)
+        at = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        rc, out, seen = run(ASK, accept=KEY, env={"http_proxy": at, "https_proxy": at, "no_proxy": "", "NO_PROXY": ""})
+        try:
+            met = proxy.accept()[1]
+        except BlockingIOError:
+            met = None
+    ok("…also with a proxy set in the environment: the service gets the key, the proxy no connection",
+       rc == 0 and ("GET", "/api/stats") in seen and met is None, (rc, seen, met, out[-300:]))
     rc, out, seen = run(ASK, env={"LG_PORT": str(PORT)})
     ok("LG_PORT names it for the run: asked", rc == 0 and ("GET", "/api/stats") in seen, (rc, seen, out[-300:]))
     rc, out, seen = run(ASK, env={"LG_BASE": f"http://127.0.0.1:{PORT}"})

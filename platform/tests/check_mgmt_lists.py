@@ -50,6 +50,7 @@ ld_src = open(ld_path, encoding="utf-8").read()
 # LGShare with the helpers just above it (from the comment that introduces it), in a block of its own
 lm = re.search(r"^  // Shares and cut lists.*?^  window\.LGShare = \{.*?^  \};", ld_src, re.M | re.S) \
     or re.search(r"^  window\.LGShare = \{.*?^  \};", ld_src, re.M | re.S)
+later = re.search(r"^    later\(step, say\) \{.*?^    \},\n", ld_src, re.M | re.S)      # LGLoader's own, never a stand-in for it
 
 
 def fn(name):
@@ -74,6 +75,7 @@ def const(name):
 
 print(f"The Executive page's lists ({os.path.basename(js_path)}, {os.path.basename(ld_path)})")
 ok("window.LGShare is found", bool(lm))
+ok("window.LGLoader's later() is found", bool(later))
 pieces = "".join(const(n) for n in ("pct", "cutNote", "RANK_N", "rankRows", "rankTotal")) + "".join(fn(n) for n in ("bars", "ranking", "regionTree", "hero"))
 
 HARNESS = r"""
@@ -92,7 +94,7 @@ const state = { plat: "comms", data: { baseline: null }, filters: { comms: {}, s
 const setFilter = () => {}, card = () => new E("div");
 const all = (e) => [e.textContent, ...e.children.flatMap(all)];
 {
-""" + (lm.group(0) if lm else "") + "\n}\n" + pieces + r"""
+""" + (lm.group(0) if lm else "") + "\n}\nwindow.LGLoader = {\n" + (later.group(0) if later else "") + "};\n" + pieces + r"""
 const out = {};
 const nets = Array.from({ length: 12 }, (_, i) => ({ label: `Network ${i}`, value: `n${i}`, hosts: 300 - i, count: 500 - i, share: i === 11 ? 1 / 43281 : 0.01 }));
 let box = new E("div"); bars(box, nets, { key: "network", total: 23, noun: "networks" });
@@ -160,6 +162,26 @@ ok("7. switching side keeps the finding's code (it goes with the switch, never t
 old = 'button[data-plat]")) b.addEventListener("click", () => {\n    if (state.plat === b.dataset.plat) return;\n    state.plat = b.dataset.plat;\n    load(true);\n  });'
 sw_old, carried_old = carries_code(old)
 ok("…the planted negative (the old handler, no code carried) is caught by row 7's own test", bool(sw_old) and not carried_old)
+
+# 2026-12-22: the page's titles have their words before the figures arrive, the ones the script writes for the side that
+# opens first; and the Explain panel nothing opened is gone (its Close button took a Tab step outside the screen)
+html = open(pick("management.html", "templates/management.html"), encoding="utf-8").read()
+css = open(pick("management.css", "static/css/management.css"), encoding="utf-8").read()
+titles = dict(re.findall(r'<h[23][^>]*\bid="(t\w+)"[^>]*>([^<]*)</h[23]>', html))
+
+
+def first_side(js, name):
+    """The words the script gives this title first: those of the communications side."""
+    m = re.search(r'\$\("' + name + r'"\)\.textContent = "([^"]+)"', js)
+    return m.group(1) if m else None
+
+
+filled = ("tX1Title", "tX2Title", "tMultiTitle", "tCombos", "tPairs", "tX3Title", "tX4Title")
+wrong = [n for n in filled if not titles.get(n) or titles[n] != first_side(mgjs, n)]
+ok("8. each title the script fills starts with the script's own words", not wrong, wrong)
+ok("…and no heading of the page starts empty", not re.search(r"<h[1-6]\b[^>]*>\s*</h[1-6]>", html))
+ok('…the side that opens first is the communications one', 'const state = { plat: "comms"' in mgjs)
+ok("9. no panel stays that nothing opens: page, script and styles", not any(re.search(r"mg-?drawer|mg-?scrim|mg-close", t, re.I) for t in (html, mgjs, css)))
 
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))

@@ -202,6 +202,24 @@ def floor_of(tree):
     return int(p.stdout.strip())
 
 
+def across_call(text):
+    """[] when the across route (api_pattern_across) asks across() once, for the hosts it was given and with no floor of
+    its own; else what is wrong. Read from the parsed call, so a further argument such as base= changes nothing here."""
+    route = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef) and n.name == "api_pattern_across"]
+    calls = [c for r in route for c in ast.walk(r)
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "across"]
+    if len(route) != 1 or len(calls) != 1:
+        return [f"{len(route)} api_pattern_across, {len(calls)} across() calls in it: one of each expected"]
+    named = {k.arg: ast.unparse(k.value) for k in calls[0].keywords}          # None: a ** argument, which can hide a floor
+    need = ast.unparse(ast.parse('None if pid.startswith(("LG-AB-", "LG-KP-")) else need', mode="eval"))
+    bad = [f"across() is given {k or '**'}" for k in named if k in (None, "min_hosts")]
+    if [ast.unparse(a) for a in calls[0].args] != ["sv", "hosts", "sees_hosts()"]:
+        bad.append(f"other positional arguments: {[ast.unparse(a) for a in calls[0].args]}")
+    if named.get("need") != need:
+        bad.append(f"need={named.get('need')}")
+    return bad
+
+
 def main():
     print("1. Lifted (LG-XO / A-): counted = shown at 1, 2, 3, 4 hosts; items and counts only")
     lifted = json.loads(run(ROOT, True))
@@ -263,8 +281,12 @@ def main():
     print("3. The route and the whole file")
     src = open(os.path.join(ROOT, "hostpat_intel.py"), encoding="utf-8").read()
     ok("the across route asks across() with no floor of its own (svc_patterns.ACROSS_MIN_DEVICES, never the role)",
-       'across(sv, hosts, sees_hosts(), need=None if pid.startswith(("LG-AB-", "LG-KP-")) else need)}' in src
-       and "least = SP.ACROSS_MIN_DEVICES if min_hosts is None" in src)
+       not across_call(src) and "least = SP.ACROSS_MIN_DEVICES if min_hosts is None" in src, across_call(src))
+    asked = "across(sv, hosts, sees_hosts(), need=None if pid"
+    for what, other in (("min_hosts=1 added to that call", "across(sv, hosts, sees_hosts(), min_hosts=1, need=None if pid"),
+                        ("a further positional argument", "across(sv, hosts, sees_hosts(), True, need=None if pid"),
+                        ("need= turned round", "across(sv, hosts, sees_hosts(), need=None if not pid")):
+        ok(f"NEGATIVE: the rule flags {what}", src.count(asked) == 1 and bool(across_call(src.replace(asked, other))))
     ok("the item route lifts services_item through lifted(the window's code) only",
        'min_hosts=1 if lifted(str(out.get("pattern") or "")) else None' in src)
 

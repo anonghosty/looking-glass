@@ -3,11 +3,18 @@
 """Sign-ins worth a look (Audit portal, Authentication tab, "Suspicious"), judged each time the log is read and from the
 audit log alone: nothing is stored, no entry is added or changed, nobody is locked out.
 
-judge(records, now) -> findings [{"rows": [positions in records], "level": "first"|"look", "reasons": [fixed words]}]:
+judge(records, now, own) -> findings [{"rows": [positions in records], "level": "first"|"look", "reasons": [fixed words]}]:
 * unfinished: the password was accepted and no finish is recorded. Someone may know the password, or the person gave up:
   the log cannot tell which, and the words say only what it holds. An account's repeats are one finding with a count.
 * tried: many wrong or locked tries under a real account's name. Anyone can write those rows, so the words are about
   whoever tried, with the address, never about the account's owner, and they never reach the first level.
+* unknown: sign-ins and password resets with names that do not exist, by address; several addresses of one IPv4 /24 are
+  one finding, never wider. The names are not in the log (auth.py: one is often a password typed in the wrong box), so
+  only the number and the addresses are said. Never the first level either.
+One visitor is one finding: unknown names tried from an address that also tried an account often enough for its own line
+(tried) are told on that line; otherwise its few tries on accounts are told with the unknown names.
+own(record): the self-tests' entries (auth.Audit.is_selftest) are kept in findings of their own, so they never add to or
+hide a visitor's.
 
 What auth.py writes for it: the step the server opened next (STEPS, on the password_ok entry; never told from the
 detail text, which only says whether the page's script sent the form) and a flow id, random, made by the server when the
@@ -23,7 +30,7 @@ The address (IPv6 by its /64, addr_key), the browser text and the server's clock
 no country. A restart is known only when it was asked for on the Configuration page or came with an update.
 
 Settings (.env): AUDIT_STALL_MINUTES, AUDIT_STALL_REPEAT, AUDIT_STALL_ACCOUNTS, AUDIT_STALL_WINDOW_MIN,
-AUDIT_TRIED_COUNT, AUDIT_FAMILIAR_DAYS (config()). None of the defaults is measured: they are starting points.
+AUDIT_TRIED_COUNT, AUDIT_UNKNOWN_COUNT, AUDIT_FAMILIAR_DAYS (config()). None of the defaults is measured: they are starting points.
 """
 import bisect
 import collections
@@ -45,7 +52,9 @@ STEPS = {"passkey": "Password accepted, passkey step not finished: no finish rec
 FINISHED = ("login", "mfa_enrolled", "password_expired")
 REFUSED = "login_refused"                                  # the same flow closed by the server: its own entry says so
 TRIED = ("login_failed", "login_locked")
+UNKNOWN = (*TRIED, "reset_requested", "reset_failed")      # without an account on the entry: the name does not exist
 UPDATED = ("update_done", "update_rolled_back")
+NOT_BACK = "could NOT be put back"                         # update_failed after the restart (deploy/update_run.py, back())
 SHOWN = 3                                                  # addresses named in one sentence
 
 
@@ -65,6 +74,7 @@ def config():
             "accounts": _setting("AUDIT_STALL_ACCOUNTS", 3, 2, 10000),
             "window": _setting("AUDIT_STALL_WINDOW_MIN", 60, 1, 1440) * 60,
             "tried": _setting("AUDIT_TRIED_COUNT", 10, 2, 100000),
+            "unknown": _setting("AUDIT_UNKNOWN_COUNT", 3, 2, 100000),
             "familiar": _setting("AUDIT_FAMILIAR_DAYS", 90, 1, 3650) * 86400}
 
 
@@ -86,6 +96,17 @@ def addr_key(ip):
 
 
 _net = functools.lru_cache(maxsize=8192)(addr_key)         # the log holds the same addresses over and over
+
+
+@functools.lru_cache(maxsize=8192)
+def _network(ip):
+    """What tries with unknown names are grouped by: an IPv4 address's /24 (never wider), an IPv6 address's /64 (_net);
+    "" for a text that is no address: such entries have nothing in common."""
+    try:
+        a = ipaddress.ip_address(_net(ip))
+    except ValueError:
+        return ""
+    return str(a) if a.version == 6 else str(ipaddress.ip_network(f"{a}/24", strict=False))
 
 
 def _t(r):
@@ -120,6 +141,10 @@ def _addresses(ips):
     return ", ".join(ips[:SHOWN]) + (f" and {more} more" if more > 0 else "")
 
 
+def _times(n):
+    return f"{n} time{'s' if n != 1 else ''}"
+
+
 def _runs(items, gap):
     """Sorted items (time first) in runs: a new run after a quiet time longer than gap."""
     run = []
@@ -132,9 +157,10 @@ def _runs(items, gap):
         yield run
 
 
-def _read(records):
-    """One pass: per account its starts, finishes and tries; per flow how it went; the holes in the log."""
-    starts, done, tried = (collections.defaultdict(list) for _ in range(3))
+def _read(records, own):
+    """One pass: per account its starts, finishes and tries; per flow how it went; the holes in the log; per network the
+    tries with names that do not exist. A try: (time, position, address, whether own() says it is a self-test's)."""
+    starts, done, tried, unknown = (collections.defaultdict(list) for _ in range(4))
     ended, refused, locked, wrong, holes, before = set(), set(), set(), collections.Counter(), [], None
     for i, r in enumerate(records):
         e, user, t = r.get("event"), str(r.get("user") or ""), _t(r)
@@ -142,10 +168,15 @@ def _read(records):
             holes.append((before if before is not None else t, t, "The log has a gap at that time, so a finish may be missing"))
         elif e == "service_restarted":                     # open steps live in memory
             holes.append((t, t, "The service was restarted at that time, which ends every open sign-in"))
-        elif e in UPDATED:
+        elif e in UPDATED or (e == "update_failed" and NOT_BACK in str(r.get("detail") or "")):
             holes.append((t, t, "An update restarted the service at that time, which ends every open sign-in"))
         before = t
         if not user:
+            ip = str(r.get("ip") or "")
+            network = _network(ip) if e in UNKNOWN else ""
+            if network:
+                test = bool(own(r))
+                unknown[(network, test)].append((t, i, ip, test))
             continue
         flow, ip, ua = str(r.get("flow") or ""), str(r.get("ip") or ""), str(r.get("ua") or "")
         if e == START:
@@ -164,8 +195,8 @@ def _read(records):
             elif e == "login_locked":
                 locked.add((user, flow))
         elif e in TRIED:
-            tried[user].append((t, i, ip))
-    return starts, done, tried, ended, refused, locked, wrong, holes
+            tried[user].append((t, i, ip, bool(own(r))))
+    return starts, done, tried, unknown, ended, refused, locked, wrong, holes
 
 
 def _open(user, starts, done, ended, refused, cfg, now):
@@ -205,10 +236,10 @@ def _open(user, starts, done, ended, refused, cfg, now):
     return out[::-1]
 
 
-def judge(records, now):
+def judge(records, now, own=lambda _r: False):
     """records: audit entries, oldest first (any iterable, read once)."""
     cfg = config()
-    starts, done, tried, ended, refused, locked, wrong, holes = _read(records)
+    starts, done, tried, unknown, ended, refused, locked, wrong, holes = _read(records, own)
     left = {u: _open(u, s, done.get(u, ()), ended, refused, cfg, now) for u, s in starts.items()}
     # per address, the accounts with an unfinished sign-in from it
     at = collections.defaultdict(list)
@@ -227,12 +258,42 @@ def judge(records, now):
         logins = sorted(done.get(u, ()))
         for run in _runs(xs, cfg["window"]):
             out.append(_unfinished(u, run, logins, locked, wrong, wide, holes, cfg))
+    return out + _outside(tried, unknown, done, cfg)
+
+
+def _outside(tried, unknown, done, cfg):
+    """The tries from outside, on accounts and with names that do not exist: each try is told in one finding at most."""
+    lines, out = [], []                                    # lines: [an account's run, its sign-ins, unknown-name tries joined]
+    near = collections.defaultdict(list)                   # (address, self-test) -> tries on accounts, with their line or -1
     for u, xs in tried.items():
         logins = sorted(done.get(u, ()))
         for run in _runs(sorted(xs), cfg["window"]):
+            line = -1
             if len(run) >= cfg["tried"]:
-                out.append(_tried(run, logins, cfg))
-    return out
+                line = len(lines)
+                lines.append((run, logins, []))
+            for t, i, ip, test in run:
+                near[(_net(ip), test)].append((t, i, line))
+    for xs in near.values():
+        xs.sort()
+    told = set()
+    for (_where, test), xs in unknown.items():
+        for run in _runs(sorted(xs), cfg["window"]):
+            if len(run) < cfg["unknown"]:
+                continue
+            a, b = (run[0][0] - cfg["window"],), (run[-1][0] + cfg["window"], float("inf"))
+            also = []                                      # tries on accounts, from these addresses, in the same run
+            for net in {_net(x[2]) for x in run}:
+                ts = near.get((net, test), ())
+                also += ts[bisect.bisect_left(ts, a):bisect.bisect_right(ts, b)]
+            line = min((x[2] for x in also if x[2] >= 0), default=-1)
+            if line >= 0:
+                lines[line][2].extend(run)
+                continue
+            also = [x for x in also if x[1] not in told]   # two runs of one address may both be near a try
+            told.update(x[1] for x in also)
+            out.append(_unknown(run, also))
+    return [_tried(run, logins, more, cfg) for run, logins, more in lines] + out
 
 
 def _unfinished(user, run, logins, locked, wrong, wide, holes, cfg):
@@ -284,7 +345,26 @@ def _unfinished(user, run, logins, locked, wrong, wide, holes, cfg):
     return {"rows": [x[1] for x in run], "level": "first" if first_level else "look", "reasons": reasons}
 
 
-def _tried(run, logins, cfg):
+def _with_unknown_names(run):
+    """How often names that do not exist were tried and from where. The names are not in the log."""
+    ips = {x[2] for x in run}
+    nets = {_net(ip) for ip in ips}
+    networks = {_network(ip) for ip in ips}
+    if len(nets) > 1 and len(networks) == 1:
+        where = f"{len(nets)} addresses of one network ({networks.pop()})"
+    else:
+        where = _addresses(ips)
+    return f"{_times(len(run))} within {_span(run[0][0], run[-1][0])} (sign-in or password reset), from {where}"
+
+
+def _unknown(run, also):
+    reasons = [f"Someone tried names that do not exist here {_with_unknown_names(run)}"]
+    if also:
+        reasons.append(f"Accounts that exist were tried {_times(len(also))} from there in the same period")
+    return {"rows": [x[1] for x in sorted([*run, *also])], "level": "look", "reasons": reasons}
+
+
+def _tried(run, logins, more, cfg):
     ips = {x[2] for x in run if x[2]}
     nets = {_net(ip) for ip in ips}
     reasons = [f"Someone tried this account {len(run)} times within {_span(run[0][0], run[-1][0])} (wrong password or code, or locked out)"
@@ -292,4 +372,6 @@ def _tried(run, logins, cfg):
     a, b = bisect.bisect_left(logins, (run[0][0],)), bisect.bisect_right(logins, (run[-1][0] + cfg["wait"],))
     if any(_net(x[1]) in nets for x in logins[a:b]):
         reasons.append("A sign-in to this account from one of these addresses followed")
-    return {"rows": [x[1] for x in run], "level": "look", "reasons": reasons}
+    if more:
+        reasons.append(f"Names that do not exist were tried too, {_with_unknown_names(sorted(more))}")
+    return {"rows": [x[1] for x in sorted([*run, *more])], "level": "look", "reasons": reasons}

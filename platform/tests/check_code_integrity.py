@@ -272,6 +272,21 @@ try:
         ok("...and the checkout is exactly the signed release: exit 0", code == VI.OK, text)
         code, text = run_vi(inst, "platform", fetch=True, repo=url, signers=allowed, want_fp=fpr)
         ok("not a checkout and no --tag: not checked, and it says to give --tag", code == VI.NOT_CHECKED and "--tag" in text, text)
+        real_git = VI.git
+        for label, word, tag_ in (("the fetch", "fetch", "v2099.1.1"), ("the look at the installed tag", "describe", "")):
+            def slow(args, cwd=None, timeout=180, word=word):
+                if word in args:
+                    raise subprocess.TimeoutExpired(["git", *args], timeout)
+                return real_git(args, cwd=cwd, timeout=timeout)
+            VI.git = slow
+            try:
+                code, text = run_vi(os.path.join(co, "platform"), "platform", fetch=True, tag=tag_, repo=url, signers=allowed, want_fp=fpr)
+            except subprocess.TimeoutExpired as e:
+                code, text = "raised", repr(e)
+            finally:
+                VI.git = real_git
+            ok(f"git does not answer in time ({label}): not checked, exit 2, in plain words", code == VI.NOT_CHECKED
+               and "Not checked: git did not answer within" in text and "TimeoutExpired" not in text and "CHANGED" not in text, (code, text))
     ok("the GitHub key list was never asked for (an allowed-signers file was given; no --fetch otherwise)", not KEYS_ASKED, KEYS_ASKED)
 
     # ================================================================================== C. the daily check
@@ -592,6 +607,9 @@ try:
            runs[0] == 1 and dkey not in (CI.state(base).get("decided") or {})
            and not any(f["key"] == dkey for f in (v.json or {}).get("findings") or [])
            and [a[0] for a in AUDIT].count("code_integrity_removed") == 1, (runs[0], AUDIT))
+        said = next((a[3] for a in AUDIT if a[0] == "code_integrity_removed"), "")
+        ok("...the entry says what is known (the pipeline's check no longer lists it), not that the file left the folder",
+           "no longer listed by the pipeline's own code check" in said and "in the code folder" not in said, said)
         c.get("/api/admin/code-check", headers={"X-Role": "admin"})
         ok("...a second read runs no check and records nothing again", runs[0] == 1
            and [a[0] for a in AUDIT].count("code_integrity_removed") == 1, (runs[0], AUDIT))
@@ -611,8 +629,8 @@ try:
     api["check"]()
     v = view_now()
     ev = row(v, "platform/tools/evil.py")
-    ok("E: a file kept as yours that changed again: 'Changed again since it was kept as yours', and not in the kept list",
-       ev.get("kept_before") and ev.get("kind_text", "").startswith("Changed again since it was kept as yours")
+    ok("E: a file kept as yours that changed again: 'Changed again since it was kept as yours' in one sentence, and not in the kept list",
+       ev.get("kept_before") and ev.get("kind_text") in CI.AGAIN_TEXT.values()
        and "platform/tools/evil.py" not in {a["key"] for a in v.get("approved_list") or []}, (ev, v.get("approved_list")))
     # C: keep on a row marked not ours takes the mark back; deploy/quarantine_run.py then moves nothing of it
     mine = put(base, "tools/mine.py", "print('mine')\n")
@@ -767,6 +785,10 @@ try:
         CI._write_json(os.path.join(base, "data", CI.APPROVED), ap_)
         api["check"]()
         ok("H: a HIGH pipeline finding with an approval written by hand: still listed", bool(row(view_now(), "database/evil_top.py")))
+        r = c.post(QUAR, json={"key": hkey, "sha256": hsha2, "password": PASSWORD}, headers=HDR)
+        ok("shared mode, one pipeline file marked not ours: 200, the command names the pipeline's folder (as for all at once)",
+           r.status_code == 200 and "no-such-pipeline" in (r.json or {}).get("command", ""), (r.status_code, (r.json or {}).get("error")))
+        c.post("/api/admin/code-check/undo-quarantine", json={"key": hkey, "password": PASSWORD}, headers=HDR)
     finally:
         PL.find_dir, PL.code_check, PL.shared_mode = saved
     for rel_ in ("tools/mine.py", "tools/later.py", "sneaky.py", "__pycache__/sneaky.cpython-314.pyc", "tools/plain.txt"):
@@ -845,6 +867,8 @@ try:
            "code_integrity_approvals_cleared", "code_integrity_decision_dropped")
     ok("every audit event has a readable name and a tab in the Audit portal",
        all(e in audit_portal.LABEL and e in audit_portal.TAB_OF for e in evs) and set(re.findall(r'"(code_integrity_\w+)"', src)) <= set(evs))
+    ok("the label of a marked file that is gone says what is known: whether it left the folder is in the entry (r17)",
+       "code folder" not in audit_portal.LABEL["code_integrity_removed"], audit_portal.LABEL["code_integrity_removed"])
     fsrc = open(os.path.join(PLAT, "features.py"), encoding="utf-8").read()
     ok("installed from features.py (its own module), its bell from system_alerts.py",
        "import code_integrity" in fsrc and "code_integrity.bell(" in open(os.path.join(PLAT, "system_alerts.py"), encoding="utf-8").read())

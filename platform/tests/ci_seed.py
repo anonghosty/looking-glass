@@ -111,7 +111,7 @@ def main():
         return 2
     import db_target  # noqa: E402  (tests/db_target.py: MONGO_HOST/MONGO_PORT, never a default; live ports refused)
     _DB = db_target.mongo()
-    client = _throwaway_mongo.client(*_DB)
+    client = _throwaway_mongo.client(*_DB, name=os.environ.get("MONGO_DB", "shadowserver"))   # a one-run account: its own only
     if client is None:
         print("SKIPPED: no MongoDB account that may write (tests/_throwaway_mongo.py)")
         return 77

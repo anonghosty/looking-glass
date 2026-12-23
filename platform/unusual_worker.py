@@ -14,13 +14,14 @@ Reads MongoDB with the platform's read-only account. Limits (.env, generous defa
 and UNUSUAL_MAX_DEVICES stop a day's count early; that day is then marked partial and counted again next run.
 Run by hand: .venv/bin/python unusual_worker.py
 """
-import datetime as dt
-import hashlib
-import json
-import os
-import re
 import sys
-import time
+sys.dont_write_bytecode = True        # never a compiled file beside the code, also when run by hand; before any other import
+import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import time  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

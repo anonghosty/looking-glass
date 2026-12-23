@@ -29,6 +29,7 @@ import re
 
 import across_tally
 import hostpat_detect as hp
+import shares
 
 # an Abnormal issue count's code is LG-AB-<10 hex> (the user: "thats not LG standard it should be LG-AB"; 3d builds it);
 # the old A-<the same 10 hex> still opens the same row
@@ -42,10 +43,25 @@ UPPER = {"LG-O": "ORGANISATIONAL PATTERN", "LG-XO": "CROSS-ORGANISATION PATTERN"
          "KP": "KNOWN PATTERN"}
 # set at install (features.py, combos.py): the kept day results, the code's resolution on them, a day worked out again
 # from its stored records, readable report names
-HOOKS = {"days": None, "find": None, "rebuild": None, "labels": None, "title_of": None}
+# base: a pattern window's own hosts (hostpat_intel.set_base)
+HOOKS = {"days": None, "find": None, "rebuild": None, "labels": None, "title_of": None, "base": None}
 NOT_KNOWN = ("{code} is not known here: no kept day lists this pattern. A pattern code is known while one of the kept "
              "days (8 are kept) lists it: an Organisational pattern at 5 or more hosts, a Cross-organisation row or an "
              "Abnormal issue count row on Unusual activity.")
+
+
+class DayNotRead(RuntimeError):
+    """A day of a search that did not come from the database: the search stops with these words, never answered without it."""
+
+    def __init__(self, iso):
+        super().__init__(f"The search stopped: the stored records of {iso} could not be read. "
+                         "Try again in a moment; the service log has the details.")
+
+
+class Stopped(Exception):
+    """Stop was pressed between two reports of a day: that day is not counted."""
+
+
 REFUSE_ACODE = ("A pattern code already is the researchers' finding: send it to management for the advisory (Send to "
                 "management for the advisory, with the organisations it is for).")
 
@@ -165,7 +181,8 @@ def describe(entry, network=None):
     return f"{KINDS[entry['pattern_kind']]}: {words}, {where}"
 
 
-def exact_line(entry):
+def exact_line(entry, one_org=False):
+    """The rule in words. one_org: for one organisation's report or an advisory, which never says that others have the pattern."""
     if entry["pattern_kind"] == "KP":
         return ("A Known pattern's devices are, on each day searched, every device that carries ALL the items of this "
                 "pattern (it may carry more), in any network.")
@@ -173,7 +190,7 @@ def exact_line(entry):
             "EQUALS this pattern's set: no item more, none less"
             + (", on an address with an abnormal issue count that day." if entry["pattern_kind"] == "A"
                else ", in the organisation the code was listed for." if len(entry.get("orgs") or []) == 1
-               else ", in one of the organisations the code was listed for."))
+               else "." if one_org else ", in one of the organisations the code was listed for."))
 
 
 def hosts_on(res, entry):
@@ -190,6 +207,21 @@ def hosts_on(res, entry):
         return {str(ip) for ip, its in own.items() if need <= set(its or ())}
     # 3c's ONE exact-set host base (hostpat_detect.exact_hosts), over every host of the day, in the code's organisations
     return set(hostpat_detect.exact_hosts(res, {"items": want, "hosts": list(own)}, set(entry.get("orgs") or ()), want))
+
+
+def set_hosts(code, items, orgs, day, report_day):
+    """The hosts of a pattern for the code of an exact set of reports (services_intel.MARK). day None: the report day, on
+    the base the pattern's window counts (its row's own day); any other day: the hosts that carried it that day. None:
+    no kept day says it."""
+    b = HOOKS["base"](code, orgs) if day is None and HOOKS["base"] else None
+    if b and sorted(b["items"]) == sorted(items) and sorted(b["orgs"]) == sorted(orgs):
+        return {str(h) for h in b["hosts"]}
+    res = next((r for r in kept_days() if r.get("day") == (day or report_day)), None)
+    if res is None:
+        return None
+    asn, kind = res.get("asn_of") or {}, kind_of(code)
+    hosts = hosts_on(res, {"pattern_kind": kind, "items": sorted(items), "orgs": orgs or {*map(str, asn.values()), "unknown"}})
+    return {str(h) for h in hosts if kind != "KP" or not orgs or str(asn.get(h) or "unknown") in orgs}
 
 
 def items_of_record(e, platform):
@@ -353,7 +385,10 @@ def day_events(iso, cx):
     labels = cx["labels"]()
     for st, plat, section in ((cx["store"], "comms", "infections"), (cx["svc_store"], "services", "services")):
         d = st.days.get(start)
-        out.append((d.events if d is not None else cx["fetch"](section, set(labels), start), plat))
+        try:
+            out.append((d.events if d is not None else cx["fetch"](section, set(labels), start), plat))
+        except Exception as exc:                          # noqa: BLE001  (which day it was, in words; the cause is logged)
+            raise DayNotRead(iso) from exc
     return out
 
 
@@ -361,11 +396,17 @@ def records_on(iso, hosts, cx):
     if not hosts:
         return []
     out = []
-    for evs, plat in day_events(iso, cx):
+
+    def take(evs, plat):
         for e in evs:
             ip = e.get("ip") if plat == "services" else (e.get("src_ip") if e.get("src_ip") in hosts else e.get("dst_ip"))
             if ip in hosts:
                 out.append(one_shape(e, plat, hosts))
+    if cx.get("count_day"):                                # combos.count_day: the day is read once, for its records and its counts
+        cx["count_day"](iso, hosts, take)
+    else:
+        for evs, plat in day_events(iso, cx):
+            take(evs, plat)
     return out
 
 
@@ -398,6 +439,7 @@ def run(job, entry, days, scope, cx):
         look = [rd] if rd else []
     else:
         look = memory_isos(cx)
+    look = [iso for iso in look if iso not in job.get("_out", ())]      # combos.leave_out: not loaded yet on one platform
     kname = f"{KINDS[entry['pattern_kind']]} {entry['code']}"
     job["log"].append(f"Searching {kname}: " + ("no day in memory yet" if not look else
                                                  f"the report day, {look[0]}" if days is None and scope == "report" else
@@ -413,9 +455,10 @@ def run(job, entry, days, scope, cx):
         for k in range(6, 0, -1):
             pre = (first - timedelta(days=k)).isoformat()
             res = kept.get(pre) or HOOKS["rebuild"](pre, list(signs_hist))
-            if res is not None:
-                signs_hist.insert(0, set(res.get("signs") or []))
-                signs_hist = signs_hist[:6]
+            if res is None:
+                raise DayNotRead(pre)
+            signs_hist.insert(0, set(res.get("signs") or []))
+            signs_hist = signs_hist[:6]
         job["log"].append("The 6 days before the first day read for the week rule, as the worker reads them")
     for i, iso in enumerate(look):
         if job.get("cancel"):
@@ -427,20 +470,24 @@ def run(job, entry, days, scope, cx):
             how = "worked out again from the stored records"
             if res is not None and res.get("partial"):
                 how += "; PARTIAL: the time limit (HOSTPAT_MAX_SECONDS) was reached on that day"
+                job.setdefault("_days", {}).setdefault("in_part", []).append(iso)      # named beside the figures (combos.NOT_IN_FULL)
+            if res is not None and not res.get("partial") and not (res.get("counts") or {}).get("addresses"):
+                how = "no stored records of any device"
         if res is None:
-            per_day.append((iso, 0))
-            job["log"].append(f"{iso}: could not be read (no stored records, or the database did not answer)")
-            job["done"] = i + 1
-            continue
+            raise DayNotRead(iso)
         signs_hist.insert(0, set(res.get("signs") or []))
         signs_hist = signs_hist[:6]
         hs = hosts_on(res, entry)
+        try:
+            evs = records_on(iso, hs, cx)
+        except Stopped:
+            job["log"].append("Stopped.")
+            break
         by_day_hosts[iso] = hs
-        evs = records_on(iso, hs, cx)
         found += evs
         per_day.append((iso, len(evs)))
         job["done"] = i + 1
-        job["log"].append(f"{iso}: {len(hs):,} device{'s' if len(hs) != 1 else ''}, {len(evs):,} records ({how})")
+        job["log"].append(f"{iso}: {len(hs):,} device{'s' if len(hs) != 1 else ''}, {shares.count(len(evs), 'record')} ({how})")
     if days is None and scope == "report" and look:
         # the other days in memory: the same pattern, or what changed (as combos.earlier_notes for LG-C / LG-X codes)
         rd, hosts = look[0], by_day_hosts.get(look[0]) or set()

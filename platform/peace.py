@@ -94,7 +94,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         if not isinstance(b.get("on"), bool):
             return jsonify(error="on: true or false."), 400

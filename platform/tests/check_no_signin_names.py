@@ -14,6 +14,8 @@ Nothing is written: the account, session, counter and role stores are temporary 
 accounts), the audit log is a list, the pipeline beside it is a temporary copy of its code (no data, no records), and
 while the routes run every file write outside the temporary folder, every database write, every new process and every
 connection to another computer is refused. Routes that need the reports database answer from none where there is none.
+A PDF that cannot be read is never taken as one without names: without pypdfium2 the run names that part and exits 77
+(a failure with LG_SUITE=all); with it, a PDF that does not open or gives no text is a failure.
 Run: .venv/bin/python tests/check_no_signin_names.py"""
 import base64, builtins, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -68,28 +70,34 @@ import test_tools  # noqa: E402
 PDFIUM = test_tools.find_pypdfium2()     # the PDFs' own text (this Python's, else the maintainer's)
 # the PDFs' text is read in the maintainer's suite (LG_SUITE=all: pypdfium2 is there, and missing it is a FAIL); an
 # installation's own run has no pypdfium2 (not one of its libraries) and checks the pages, the JSON answers and the text
-# files inside the ZIPs (2026-11-28: the fresh install's check stopped on the missing library)
+# files inside the ZIPs (2026-11-28: the fresh install's check stopped on the missing library), then exits 77
 MAINT = os.environ.get("LG_SUITE") == "all"
 READ = {"pdf": 0, "zip": 0}
+UNREAD = []             # the PDFs whose text could not be read, by path: never counted as PDFs without names
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
-def _pdf_text(data):
-    if PDFIUM is None:
-        if MAINT:
-            raise RuntimeError("pypdfium2 is needed to read the PDF answers")
+def _pdf_text(data, where):
+    """A PDF's own text and properties; one that cannot be read, or holds no text at all, is named in UNREAD."""
+    try:
+        doc = PDFIUM.PdfDocument(data)
+        meta = " ".join(str(v) for v in (doc.get_metadata_dict() or {}).values())
+        pages = "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+    except Exception as e:                      # noqa: BLE001 (no pypdfium2, a damaged or locked PDF)
+        UNREAD.append(f"{where}: {type(e).__name__}")
         return ""
-    doc = PDFIUM.PdfDocument(data)
-    meta = " ".join(str(v) for v in (doc.get_metadata_dict() or {}).values())
-    return meta + "\n" + "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+    if not pages.strip():
+        UNREAD.append(f"{where}: no text on its pages")
+    return meta + "\n" + pages
 
 
-def answer_text(r):
+def answer_text(r, where):
     """An answer as text: pages, JSON and scripts as they are; a PDF's own text and properties; every file of a ZIP
-    (a PDF in it read as a PDF)."""
+    (a PDF in it read as a PDF). where: the answer's path, for the PDFs that could not be read (UNREAD)."""
     mt, data = r.mimetype or "", r.get_data()
     if mt == "application/pdf" or data[:5] == b"%PDF-":
         READ["pdf"] += 1
-        return _pdf_text(data)
+        return _pdf_text(data, where)
     if mt == "application/zip" or data[:4] == b"PK\x03\x04":
         READ["zip"] += 1
         out = []
@@ -98,7 +106,8 @@ def answer_text(r):
                 b = z.read(n)
                 if n.lower().endswith(".csv") and b.count(b"\n") > 1:
                     READ["csv_rows"] = READ.get("csv_rows", 0) + 1     # a CSV member with records in it was read
-                out += [n, _pdf_text(b) if b[:5] == b"%PDF-" else b.decode("utf-8", "replace")]
+                is_pdf = b[:5] == b"%PDF-" or n.lower().endswith(".pdf")
+                out += [n, _pdf_text(b, f"{where}, {n}") if is_pdf else b.decode("utf-8", "replace")]
         return "\n".join(out)
     if mt.startswith("text/") or "json" in mt or "javascript" in mt or "csv" in mt:
         return r.get_data(as_text=True)
@@ -305,7 +314,7 @@ for role, (c, me) in CL.items():
         if r.status_code in (401, 403) or r.status_code >= 500:
             continue
         seen += 1
-        body = answer_text(r)
+        body = answer_text(r, f"{role} GET {path}")
         names = set(NAME_RX.findall(body))
         if path.startswith(OWN):
             names.discard(me)
@@ -361,7 +370,7 @@ for role, (c, me) in CL.items():
         if r.status_code != 200:
             continue
         seen += 1
-        text = answer_text(r)                  # a PDF or ZIP as its own text
+        text = answer_text(r, f"{role} GET {path}")     # a PDF or ZIP as its own text
         got_note = got_note or "A colleague's note." in text
         got_people = got_people or (path.startswith("/api/findings/people") and bool((r.get_json(silent=True) or {}).get("people")))
         names = set(NAME_RX.findall(text))
@@ -374,11 +383,58 @@ ok("the walk read pages for every role", seen >= len(CL) * 5, seen)
 ok("…including a colleague's note and the people a finding can go to (so those checks are not empty)", got_note and got_people,
    (got_note, got_people))
 print(f"   not read (an error without the reports database or a refused write): {sorted(broken)}")
-ok("...including PDF and ZIP answers, read as their own text (so the downloads are checked too)" if MAINT else
-   "...including the ZIP answers' text files (the PDFs' own text: in the maintainer's suite)",
-   READ["pdf"] > 0 and READ["zip"] > 0 and (PDFIUM is not None or not MAINT), READ)
+ok("...including PDF and ZIP answers (so the downloads are checked too)", READ["pdf"] > 0 and READ["zip"] > 0, READ)
+if PDFIUM is not None:
+    ok("...each PDF among them, in a ZIP too, was opened and its own text read", not UNREAD, UNREAD[:20])
+elif MAINT:
+    ok("pypdfium2 is there to read the PDFs' own text", False, f"{len(UNREAD)} PDFs not read")
+else:
+    NOT_HERE.append(f"sign-in names in the PDFs' own text, {len(UNREAD)} PDFs (needs pypdfium2: a maintainer's part, "
+                    "run by LG_SUITE=all)")
 ok("...and a ZIP's CSV member with made-up records in it was opened and scanned (no database needed)",
    READ.get("csv_rows", 0) > 0, READ)
+
+print("2b. The reader itself, on made-up PDFs")
+from reportlab.pdfgen import canvas  # noqa: E402
+
+
+def made_pdf(line):
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 700, line)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def in_zip(data):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("made-up.pdf", data)
+    return buf.getvalue()
+
+
+def read_made(data, mt):
+    """(the sign-in names found, was it named as not read) of a made-up answer, read as the walk reads one."""
+    n = len(UNREAD)
+    text = answer_text(A.app.response_class(data, mimetype=mt), "a made-up answer")
+    return set(NAME_RX.findall(text)), len(UNREAD) > n
+
+
+NAMED, CLEAN, DAMAGED, BLANK = made_pdf(f"Prepared by {TAG}0b"), made_pdf("Prepared by Person AB"), b"%PDF-1.7\nnot a PDF\n", made_pdf("")
+for what, wrap, mt in (("a PDF", bytes, "application/pdf"), ("a PDF in a ZIP", in_zip, "application/zip")):
+    if PDFIUM is not None:                      # without it: NOT_HERE above, or its failure with LG_SUITE=all
+        got = read_made(wrap(NAMED), mt)
+        ok(f"{what} with a sign-in name on its page: the name is found", got == ({f"{TAG}0b"}, False), got)
+        got = read_made(wrap(CLEAN), mt)
+        ok(f"{what} without one: read, nothing found", got == (set(), False), got)
+    for kind, data in (("damaged", DAMAGED), ("without any text", BLANK)):
+        got = read_made(wrap(data), mt)
+        ok(f"{what}, {kind}: named as not read, never as one without names", got == (set(), True), got)
+real_pdfium, PDFIUM = PDFIUM, None
+got = read_made(NAMED, "application/pdf")
+PDFIUM = real_pdfium
+ok("without pypdfium2 a PDF is named as not read, never as one without names", got == (set(), True), got)
 
 print("3. The page sources")
 tdir = os.path.join(os.path.dirname(HERE), "templates")
@@ -393,5 +449,7 @@ for n in names:
 ok("no page template prints lg_user (pages use lg_me, the code, or lg_name, the full name)", not uses, uses)
 
 print(f"\n{checks - len(fails)} of {checks} sign-in name checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
 sys.stdout.flush(); sys.stderr.flush()
-os._exit(1 if fails else 0)
+os._exit(1 if fails else 77 if NOT_HERE else 0)

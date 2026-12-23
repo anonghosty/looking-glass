@@ -19,10 +19,29 @@
 # bc_decrypt FILE IDENTITY   -> the archive (gzip tar) on stdout: IDENTITY is your age key file, or your GnuPG secret
 #                               key (exported, --armor); a key with a passphrase asks for it on the terminal
 # bc_ext KIND                -> .age | .gpg
+# bk_env PROJECT KEY         -> a setting of .env, as written there
+# bc_dir PROJECT [FOLDER]    -> the backup folder: FOLDER, else BACKUP_DIR in .env, else ~/backups ("~" filled in; a
+#                               relative one is given back as it is: the caller refuses it)
+# bc_newest PROJECT NAME     -> the newest archive of NAME in that folder, or nothing; 2 when BACKUP_DIR is relative
 _pc="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../deploy/pycache.sh"   # no compiled Python beside the code
 # shellcheck source=/dev/null disable=SC2034  # pycache.sh is found at run time; LG_PYX and LG_PYX_OTHER are set alike in every script, not every script uses both
 if [[ -f "$_pc" ]]; then . "$_pc"
 else LG_PYX="pycache_prefix=${PYTHONPYCACHEPREFIX:-/dev/null/looking-glass-no-pycache}"; LG_PYX_OTHER=pycache_prefix=/dev/null/looking-glass-no-pycache; [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1; fi
+# a setting of .env (the last line; quotes and spaces taken off at its ends, not inside: a folder's name may hold one), never a secret
+bk_env() { grep -E "^$2=" "$1/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[[:space:]\"']+//; s/[[:space:]\"']+\$//" || true; }
+bc_dir() {
+  local d="${2:-$(bk_env "$1" BACKUP_DIR)}"
+  # "~" is matched as typed (a literal tilde from the command line or .env), then replaced by $HOME: no expansion wanted
+  # shellcheck disable=SC2088
+  case "$d" in "~") d="$HOME" ;; "~/"*) d="$HOME/${d#"~/"}" ;; "") d="$HOME/backups" ;; esac
+  printf '%s\n' "$d"
+}
+bc_newest() {
+  local d; d="$(bc_dir "$1")"
+  [[ "$d" = /* ]] || { echo "BACKUP_DIR in .env must be a full path, not $d: give the archive." >&2; return 2; }
+  # (ls fails when one of the three kinds has no file yet: that is not an error here)
+  { ls -t "$d/$2"-*.tar.gz "$d/$2"-*.tar.gz.age "$d/$2"-*.tar.gz.gpg 2>/dev/null || true; } | head -1
+}
 bc_pubkey() {
   local project="$1" p=""
   p="$(grep -E '^BACKUP_PUBLIC_KEY=' "$project/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'" )"

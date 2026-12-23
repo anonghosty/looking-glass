@@ -120,11 +120,11 @@ def fn(name):
 cb = fn("codeBtn")
 ok("a pattern's code is a real button (type=button) that opens the pattern, labelled \"Open the pattern <code>\"",
    'el("button", "op-code op-codelink mono", r.xo || r.code)' in cb and 'b.type = "button";' in cb   # a cross row: its LG-XO (lgolink3)
-   and 'b.addEventListener("click", () => openPattern(r));' in cb and 'b.setAttribute("aria-label", `Open the pattern ${r.xo || r.code}`);' in cb, cb[:200])
+   and 'b.addEventListener("click", () => showPattern(r));' in cb and 'b.setAttribute("aria-label", `Open the pattern ${r.xo || r.code}`);' in cb, cb[:200])
 ok("...used in the pattern rows and the asks / known rows", "codeBtn(r)" in fn("issuesCell") and "codeBtn(r)" in fn("askRow"))
 ro = fn("rowOpens")
 ok("a click on a row opens its pattern, not when the click is on a control of the row",
-   'e.target.closest("input, button, a, select, label")' in ro and "openPattern(r)" in ro
+   'e.target.closest("input, button, a, select, label")' in ro and "showPattern(r)" in ro
    and "rowOpens(tr, r);" in fn("drawList") and "rowOpens(tr, r);" in fn("askRow"))
 ok("each row has its \"Open the pattern\" action; a row without a pattern has it disabled with the reason as its title",
    "tr.append(openCell(r, r.code));" in fn("drawList") and "tr.append(openCell(r, name, why));" in fn("askRow")

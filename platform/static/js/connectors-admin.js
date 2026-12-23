@@ -217,6 +217,6 @@
     box.append(f);
   }
 
-  document.addEventListener("lg:settings-tab", (e) => { if (e.detail === "connectors" && !D) load(); });
-  if (location.hash === "#connectors") load();
+  document.addEventListener("lg:settings-tab", (e) => { if (e.detail === "connectors" && !D) void load(); });
+  if (location.hash === "#connectors") void load();
 })();

@@ -9,6 +9,8 @@
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const fmt = (n) => Math.round(n || 0).toLocaleString("en-US");
+  // texts by character: the order a sort has without a function: AS numbers are texts here, saved and wanted alike
+  const byText = (a, b) => { if (a < b) return -1; return a > b ? 1 : 0; };
   const titleCase = (s) => (s || "").toLowerCase().replace(/(^|[\s-])\w/g, (c) => c.toUpperCase());
   const TYPE_NAMES = { isp: "Telco / ISP", bank: "Bank", finance: "Bank", education: "University / research", government: "Government", enterprise: "Enterprise",
     cloud: "Cloud / CDN", hosting: "Hosting", datacentre: "Data centre", ixp: "Exchange", unknown: "Other", private: "Other" };
@@ -25,7 +27,7 @@
   // what the reports hold (info: {asn, nets: {asn: records yesterday}, part, exact, seen})
   let blockInfo = { counts: null, owners: {}, info: {} };
   const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : (many || `${one}s`)}`;
-  const uniqSorted = (list) => [...new Set(list.map(String))].sort();
+  const uniqSorted = (list) => [...new Set(list.map(String))].sort(byText);
   try { sessionStorage.removeItem("lg.settingsToken"); } catch { /* the settings token is gone (2026-11-11) */ }
 
   // ---------------- which settings this page shows
@@ -43,7 +45,7 @@
     data = d;
     Object.assign(TYPE_NAMES, data.type_labels || {});          // every network type, the ones this site added included
     const s = data.settings;
-    saved = { country: s.country, timezone: s.timezone || "", networks: [...s.networks].map(String).sort(), cidrs: uniqSorted(s.cidrs),
+    saved = { country: s.country, timezone: s.timezone || "", networks: [...s.networks].map(String).sort(byText), cidrs: uniqSorted(s.cidrs),
       ops_start: s.ops_start || "", ops_missing: s.ops_missing || "wait" };
     fillOps(saved);
     // which saved ranges are a network's address blocks, and how many blocks each network has (administrators only)
@@ -64,7 +66,7 @@
     fillZones(s.timezone);
     access();
     if ($("opsHour")) opsEnable();
-    setMode(mode); await renderCountry(); refresh(); opsStatus();
+    setMode(mode); await renderCountry(); refresh(); void opsStatus();
     const unknown = data.networks.filter((n) => /^AS\d+$/.test(n.name)).length;
     $("unknownCount").textContent = unknown ? `· ${unknown} unidentified` : "";
   }
@@ -122,7 +124,7 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { btn.disabled = false; idRender({ state: "failed", total: 0, done: 0, added: 0, known: 0, failed: 0, log: [], message: j.error || `Refused (${r.status}).` }); return; }
     } catch (e) { btn.disabled = false; idRender({ state: "failed", total: 0, done: 0, added: 0, known: 0, failed: 0, log: [], message: `Could not start: ${window.LGLoader.errorText(e, true)}` }); return; }
-    idPoll();
+    window.LGLoader.later(idPoll());         // quiet: a lost answer is asked for again in 2 seconds
   });
   $("idClose").addEventListener("click", () => idShow(false));
   $("idBack").addEventListener("click", () => idShow(false));
@@ -172,7 +174,7 @@
     pick.append(el("option", null, x.suggestion ? "or choose…" : "Choose the region…"));
     const c = el("option", null, "The country itself (region unknown)"); c.value = "__country__"; pick.append(c);
     for (const r of rm.regions || []) { const o = el("option", null, window.LGRegions ? window.LGRegions.shortName(r.name) : r.name); o.value = r.key; pick.append(o); }
-    pick.addEventListener("change", () => { if (pick.value) setMatch(iso, x.r, pick.value, pick); });
+    pick.addEventListener("change", () => { if (pick.value) void setMatch(iso, x.r, pick.value, pick); });
     td.append(pick);
     return td;
   }
@@ -188,6 +190,7 @@
     node.classList.add("bad"); node.setAttribute("role", "status"); node.replaceChildren(text, " ", again);
   }
   let countrySeq = 0;
+  const showCountry = () => window.LGLoader.later(renderCountry(), (words) => lostLine($("matchHint"), `Could not show the country: ${words}`));
   async function renderCountry() {
     const mine = ++countrySeq;
     const iso = $("country").value, info = data.countries.find((c) => c.iso2 === iso) || {};
@@ -276,7 +279,7 @@
       const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", hits.has(k) ? "hit" : "miss");
       const recs = perRegion.get(k) || 0;
       const t = document.createElementNS(NS, "title");
-      t.textContent = `${shortName(k)}${reg.iso && reg.iso.length ? ` (${reg.iso.join(", ")})` : ""}${recs ? ` · ${fmt(recs)} records yesterday` : " · no records yesterday"}`;
+      t.textContent = `${shortName(k)}${reg.iso && reg.iso.length ? ` (${reg.iso.join(", ")})` : ""}${recs ? ` · ${window.LGShare.count(recs, "record")} yesterday` : " · no records yesterday"}`;
       p.append(t); svg.append(p);
       const bb = p.getBBox(), lab = reg.label ? P(reg.label[0], reg.label[1]) : [bb.x + bb.width / 2, bb.y + bb.height / 2];
       labels.push({ x: lab[0], y: lab[1], lines: [shortName(k)], size, prio: (recs ? 1e9 + recs : 0) + bb.width * bb.height });
@@ -288,8 +291,8 @@
     }
     $("countryMeta").textContent = `${keys.length} first-level regions · geoBoundaries ADM1 · ${L.length} labelled here, hover a region for any name`;
   }
-  $("country").addEventListener("change", () => { fillZones(""); renderCountry(); refresh(); });
-  $("continent").addEventListener("change", () => { fillCountries(""); fillZones(""); renderCountry(); refresh(); });
+  $("country").addEventListener("change", () => { fillZones(""); showCountry(); refresh(); });
+  $("continent").addEventListener("change", () => { fillCountries(""); fillZones(""); showCountry(); refresh(); });
   // ---------------- time zone: the country's own zones (DR Congo has two), then UTC; a new country takes its usual zone
   function fillZones(pick) {
     const zs = (data.zones || {})[$("country").value] || [];
@@ -382,7 +385,7 @@
     finally { $("cidrsAddBtn").disabled = false; box.focus(); }
   }
   $("cidrsAddBtn").addEventListener("click", addOther);
-  $("cidrsNew").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addOther(); } });
+  $("cidrsNew").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void addOther(); } });
   // the network list (Network names & types, net-editor.js) is where the constituency is chosen: its Constituent
   // column (Not in / The whole network / Some address blocks). Choosing there switches this card to "Only selected".
   window.LGConstituency = {
@@ -405,7 +408,7 @@
       return (blockInfo.counts[a] || 0) + [...pickedOf(a)].filter((r) => !listed(r)).length;
     },
     count: () => chosen.size,
-    key: () => [mode, [...chosen].sort().join(","), [...someNets].sort().map((a) => `${a}:${(picks.get(a) || new Set()).size}`).join(","),
+    key: () => [mode, [...chosen].sort(byText).join(","), [...someNets].sort(byText).map((a) => `${a}:${(picks.get(a) || new Set()).size}`).join(","),
       blockInfo.counts ? "1" : "0", data && data.writable ? "w" : "r"].join("|"),
     setState(asn, s) {
       if (!data) return;
@@ -440,7 +443,7 @@
 
   // ---------------- what would be applied, and whether it differs from what is in force
   function wanted() {
-    return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort() : [],
+    return { country: $("country").value, timezone: $("tzone").value, networks: mode === "some" ? [...chosen].sort(byText) : [],
       cidrs: mode === "some" ? uniqSorted([...blockList(), ...cidrList()]) : [],
       ops_start: opsValue(), ops_missing: ($("opsMissing") && $("opsMissing").value) || "wait" };
   }
@@ -461,7 +464,7 @@
     for (let i = 0; i < 24; i++) h.append(Object.assign(el("option", null, pad2(i)), { value: pad2(i) }));
     const mins = new Set(Array.from({ length: 12 }, (_, i) => pad2(i * 5)));
     mins.add(sm);
-    m.replaceChildren(...[...mins].sort().map((v) => Object.assign(el("option", null, v), { value: v })));
+    m.replaceChildren(...[...mins].sort(byText).map((v) => Object.assign(el("option", null, v), { value: v })));
     h.value = sh; m.value = sm;
     opsEnable();
     window.LGSelect?.sync(h); window.LGSelect?.sync(m);
@@ -521,13 +524,15 @@
     const ops = w.ops_start ? ` · work starts ${w.ops_start}, the day ready an hour before` : "";
     return FOR === "comms" ? scope + ops : `${c} · times also in ${z}${ops} · ${scope}`;
   }
+  let left = false;                               // Leave was answered: not asked again on the way out, until the next change
   function refresh() {
+    left = false;
     if (!data) return;
     const w = wanted();
     // the live summary line (the choice itself is made in Network names & types, below)
     const box = $("scopeSummary"), go = el("a", null, "Network names & types"); go.href = "#cardNets";
     if (mode === "all") {
-      box.replaceChildren(document.createTextNode(`Whole country: both platforms show everything in the reports (yesterday: ${fmt(data.totals.communications)} communication events, ${fmt(data.totals.services)} services records). ` +
+      box.replaceChildren(document.createTextNode(`Whole country: both platforms show everything in the reports (yesterday: ${window.LGShare.count(data.totals.communications, "communication event")}, ${window.LGShare.count(data.totals.services, "services record")}). ` +
         "To choose networks or address blocks instead, use the Constituent column of "), go, document.createTextNode(", below."));
     } else {
       const k = counts(w);
@@ -546,13 +551,14 @@
     $("save").disabled = !dirty || !data.writable;
     $("revert").hidden = !dirty;
   }
-  $("revert").addEventListener("click", () => {
+  const revert = () => {
     applySaved(saved.networks, saved.cidrs);
     const sc = data.countries.find((c) => c.iso2 === saved.country);
     if (sc && sc.continent) $("continent").value = sc.continent;
     fillCountries(saved.country); fillZones(saved.timezone); fillOps(saved);
-    setMode(saved.networks.length || saved.cidrs.length ? "some" : "all"); renderCountry();
-  });
+    setMode(saved.networks.length || saved.cidrs.length ? "some" : "all"); showCountry();
+  };
+  $("revert").addEventListener("click", revert);
 
   // ---------------- apply, then confirm once both platforms have the new settings
   $("save").addEventListener("click", async () => {
@@ -568,9 +574,9 @@
         body: JSON.stringify({ ...w, block_networks: blockNetworks() }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
-      saved = { country: j.settings.country, timezone: j.settings.timezone || "", networks: [...j.settings.networks].map(String).sort(), cidrs: uniqSorted(j.settings.cidrs),
+      saved = { country: j.settings.country, timezone: j.settings.timezone || "", networks: [...j.settings.networks].map(String).sort(byText), cidrs: uniqSorted(j.settings.cidrs),
         ops_start: j.settings.ops_start || "", ops_missing: j.settings.ops_missing || "wait" };
-      fillOps(saved); opsStatus();
+      fillOps(saved); void opsStatus();
       applySaved(saved.networks, saved.cidrs);   // the ranges as the server keeps them (written the standard way)
       // wait until both platforms have reloaded their data with the new settings
       $("applyState").textContent = "Applied · both platforms are reloading…";
@@ -595,13 +601,23 @@
       $("applyState").textContent = "Not applied"; refresh();
     }
   });
-  // the header's page buttons; the Configuration tab's changes count too (config-page.js)
-  for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", async () => {
-    if (!$("save").disabled || window.LGConfigPage?.unsaved()) {
-      if (!await window.LGConfirmList.ask({ title: "Leave this page", text: "You have changes that are not applied yet. Leave without applying them?", yes: "Leave", danger: true })) return;
-      window.LGConfigPage?.drop();
-    }
-    if (window.LGLoader) window.LGLoader.go(b.dataset.go); else location.href = b.dataset.go;
+  // changes not applied yet: config-page.js asks for them as for its own (a link, Log out, closing the tab)
+  window.LGSettingsPage = { unsaved: () => !left && !$("save").disabled, drop: () => { revert(); left = true; } };
+  // the header's page buttons; the Configuration tab's changes count too. The question window did not load, or could
+  // not ask: the browser asks (as in config-page.js)
+  let canAsk = true;
+  const leave = (to) => { if (window.LGLoader) window.LGLoader.go(to); else location.href = to; };
+  async function question(to) {
+    if (!await window.LGConfirmList.ask({ title: "Leave this page", text: "You have changes that are not applied yet. Leave without applying them?", yes: "Leave", danger: true })) return;
+    window.LGConfigPage?.drop();
+    leave(to);
+  }
+  for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => {
+    if (!canAsk || !window.LGConfirmList || ($("save").disabled && !window.LGConfigPage?.unsaved())) { leave(b.dataset.go); return; }
+    window.LGLoader.later(question(b.dataset.go), () => {
+      canAsk = false;
+      window.LGLoader.foot("You are still here: this page could not finish asking you before leaving. Press the button again: the browser asks you first.");
+    });
   });
   const loaded = () => { $("stLoading")?.remove(); $("stMain")?.classList.remove("st-pending"); window.LGLoader?.ready(); };
   load().then(loaded, (err) => { loaded(); throw err; }).catch((err) => { const b = $("banner"); b.className = "st-banner err"; b.hidden = false; b.textContent = `Could not load settings: ${window.LGLoader.errorText(err)}`; });

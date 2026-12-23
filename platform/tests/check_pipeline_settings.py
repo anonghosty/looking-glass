@@ -136,7 +136,8 @@ try:
     ok("no password, server or mailbox login is in the answer", not any(s in body for s in ("Very-Secret", "IMAP_PASSWORD", "MONGO_PASSWORD", "mail.example.org", "csirt@example.org")))
     vals = {f["key"]: f["value"] for f in d.get("fields", [])}
     ok("current values come from the pipeline's .env (unset ones show the pipeline's default)",
-       vals.get("EMAIL_DAYS") == "7" and vals.get("IMAP_VERIFY_TLS") == "false" and vals.get("MAIL_AUTH") == "log", str(vals)[:160])
+       vals.get("EMAIL_DAYS") == "7" and vals.get("MAIL_AUTH") == "log", str(vals)[:160])
+    ok("the mail server's certificate check is not offered", "WORKERS" in vals and "IMAP_VERIFY_TLS" not in vals, str(sorted(vals)))
     r = c.post("/api/pipeline/settings", json={"values": {"EMAIL_DAYS": "3"}}, headers=H)
     ok("saving while locked is refused", r.status_code == 403 and (r.json or {}).get("locked"), str(r.status_code))
     r = c.post("/api/pipeline/settings", json={"values": {"EMAIL_DAYS": "3"}}, headers={"User-Agent": UA})
@@ -158,13 +159,14 @@ try:
     for bad, why in (({"IMAP_PASSWORD": "x"}, "a password"), ({"MONGO_PASSWORD": "x"}, "the database password"),
                      ({"WORKERS": "0"}, "below the minimum"), ({"WORKERS": "6\nIMAP_PASSWORD=x"}, "a second line"),
                      ({"MAIL_AUTH_DOMAIN": "not a domain"}, "a bad domain"), ({"MAIL_AUTH": "maybe"}, "an unknown mode"),
-                     ({"GMAIL_LABEL": "x"}, "another provider's setting")):
+                     ({"GMAIL_LABEL": "x"}, "another provider's setting"),
+                     ({"IMAP_VERIFY_TLS": "false"}, "the certificate check, which is no setting any more")):
         r = c.post("/api/pipeline/settings", json={"values": bad}, headers=H)
         ok(f"refused: {why}", r.status_code == 400, str(r.status_code))
     ok("…no request was made by any refused save", not WS.pending(PLAT))
-    r = c.post("/api/pipeline/settings", json={"values": {"EMAIL_DAYS": "3", "MAIL_AUTH": "enforce", "IMAP_VERIFY_TLS": "true",
+    r = c.post("/api/pipeline/settings", json={"values": {"EMAIL_DAYS": "3", "MAIL_AUTH": "enforce",
                                                            "WORKERS": "6", "ZIP_MAX_RATIO": "150"}}, headers=H)
-    ok("a valid save requests exactly what changed", r.status_code == 200 and sorted(r.json["changed"]) == ["EMAIL_DAYS", "IMAP_VERIFY_TLS", "MAIL_AUTH", "ZIP_MAX_RATIO"]
+    ok("a valid save requests exactly what changed", r.status_code == 200 and sorted(r.json["changed"]) == ["EMAIL_DAYS", "MAIL_AUTH", "ZIP_MAX_RATIO"]
        and "next run" in r.json.get("note", ""), str(r.json))
     reqs = list((PLAT / "pipeline_requests").glob("*.json"))
     ok("…written only into the platform's data folder (mode 600), the pipeline's .env not touched by the platform",
@@ -176,7 +178,7 @@ try:
     n = apply_now()
     env = (PIPE / ".env").read_text()
     ok("the pipeline's next run checks the request again and applies it to its own .env", n == 1 and "EMAIL_DAYS=3" in env and "MAIL_AUTH=enforce" in env
-       and "IMAP_VERIFY_TLS=true" in env and "ZIP_MAX_RATIO=150" in env, env[-200:])
+       and "ZIP_MAX_RATIO=150" in env, env[-200:])
     ok("…passwords and comments exactly as before, mode 600; the request is gone",
        "IMAP_PASSWORD=Very-Secret-Mailbox-9" in env and "MONGO_PASSWORD=Very-Secret-Mongo-7" in env and "# a comment that must stay" in env
        and oct(os.stat(PIPE / ".env").st_mode & 0o777) == "0o600" and not WS.pending(PLAT))
@@ -201,30 +203,30 @@ try:
 
     print("A request that makes the pipeline less strict waits for someone on the server (a file alone is not enough)")
     rd = PLAT / "pipeline_requests"
-    before = (PIPE / ".env").read_text()           # now MAIL_AUTH=enforce, IMAP_VERIFY_TLS=true
+    before = (PIPE / ".env").read_text()           # now MAIL_AUTH=enforce, ZIP_MAX_RATIO=150
     forged = {k: WS.make_request(PLAT, "settings", {"values": v}, "a compromised web app")
               for k, v in (("lower", {"MAIL_AUTH": "log"}), ("off", {"MAIL_AUTH": "off"}), ("signer", {"MAIL_AUTH_DOMAIN": "evil.example"}),
-                           ("tls", {"IMAP_VERIFY_TLS": "false"}))}
+                           ("zip", {"ZIP_MAX_RATIO": "300"}))}
     tighter = WS.make_request(PLAT, "settings", {"values": {"WORKERS": "4"}}, "a compromised web app")
     n = apply_now()
     env = (PIPE / ".env").read_text()
-    ok("sender check lowered or off, another signer, certificate check off: none applied, all still waiting",
-       "MAIL_AUTH=enforce" in env and "IMAP_VERIFY_TLS=true" in env and "evil.example" not in env
+    ok("sender check lowered or off, another signer, an unzip limit loosened: none applied, all still waiting",
+       "MAIL_AUTH=enforce" in env and "ZIP_MAX_RATIO=150" in env and "evil.example" not in env
        and {p.stem for p in rd.glob("*.json")} == set(forged.values()), env[-160:])
     ok("…while a change that is no weaker (performance) is applied at once", n == 1 and "WORKERS=4" in env)
     ok("…the waiting ones leave no result yet (nothing to log until they are confirmed or expire)",
        not any(r_.get("id") in forged.values() for r_ in WS.results(PLAT, limit=50)))
     pend = {r_["id"]: r_ for r_ in WS.pending(PLAT, WS.read_env(PIPE / ".env"), PIPE)}
     ok("…each says why it waits and the command to confirm it", all(pend[i].get("weakens") and pend[i]["confirm"] == f"./confirm_request.sh {i}"
-       and pend[i]["confirmed"] is False for i in forged.values()), str(pend.get(forged["tls"]))[:200])
+       and pend[i]["confirmed"] is False for i in forged.values()), str(pend.get(forged["zip"]))[:200])
     ok("…the same value as now is no change (MAIL_AUTH enforce → enforce needs nothing)",
-       WS.weakens({"kind": "settings", "values": {"MAIL_AUTH": "enforce", "IMAP_VERIFY_TLS": "true"}}, WS.read_env(PIPE / ".env")) == [])
+       WS.weakens({"kind": "settings", "values": {"MAIL_AUTH": "enforce"}}, WS.read_env(PIPE / ".env")) == [])
     ok("…a new API key and a release always wait", WS.weakens({"kind": "apikey"}, {}) and WS.weakens({"kind": "release"}, {}))
     ok("confirm_request.sh lists them, and refuses an id that does not wait", WS.cli([]) == 0 and WS.cli(["20260101T000000Z-000000000000", "--yes"]) == 1
        and WS.cli([tighter, "--yes"]) == 1)
     ok("confirming writes the confirmation in the PIPELINE's folder (mode 600), with the request's SHA-256",
-       confirm(forged["tls"]) == 0 and oct(os.stat(PIPE / "confirmed_requests" / f"{forged['tls']}.json").st_mode & 0o777) == "0o600"
-       and json.loads((PIPE / "confirmed_requests" / f"{forged['tls']}.json").read_text())["sha256"] == WS.request_sha(rd / f"{forged['tls']}.json"))
+       confirm(forged["zip"]) == 0 and oct(os.stat(PIPE / "confirmed_requests" / f"{forged['zip']}.json").st_mode & 0o777) == "0o600"
+       and json.loads((PIPE / "confirmed_requests" / f"{forged['zip']}.json").read_text())["sha256"] == WS.request_sha(rd / f"{forged['zip']}.json"))
     confirm(forged["lower"])
     p_ = rd / f"{forged['lower']}.json"                 # swapped after the confirmation: log → off
     p_.write_text(p_.read_text().replace('"MAIL_AUTH": "log"', '"MAIL_AUTH": "off"'))
@@ -232,7 +234,7 @@ try:
     env = (PIPE / ".env").read_text()
     res = {r_["id"]: r_ for r_ in WS.results(PLAT, limit=50)}
     ok("a confirmed request is applied, and its result says who confirmed it on the server",
-       "IMAP_VERIFY_TLS=false" in env and res[forged["tls"]]["status"] == "applied" and res[forged["tls"]].get("confirmed_on_server"), str(res.get(forged["tls"]))[:200])
+       "ZIP_MAX_RATIO=300" in env and res[forged["zip"]]["status"] == "applied" and res[forged["zip"]].get("confirmed_on_server"), str(res.get(forged["zip"]))[:200])
     ok("a request changed after its confirmation is refused (the hash no longer matches)", "MAIL_AUTH=enforce" in env
        and res[forged["lower"]]["status"] == "refused" and "changed after" in res[forged["lower"]]["reason"])
     ok("…each confirmation is used once (deleted)", not any((PIPE / "confirmed_requests").glob("*.json")))
@@ -340,23 +342,20 @@ try:
     ok("MAIL_AUTH unset (Record only) → log is no change", not WS.weakens({"kind": "settings", "values": {"MAIL_AUTH": "log"}}, {}))
     ok("ZIP_KEEP_FREE_MB=0 means the default 1024: lowering it to 512 counts as loosening",
        WS.weakens({"kind": "settings", "values": {"ZIP_KEEP_FREE_MB": "512"}}, {"ZIP_KEEP_FREE_MB": "0"}))
-    WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "true  # x", "MAIL_AUTH": "enforce  # x"}); lg_web_copy.write(PIPE)
+    WS.write_env(PIPE / ".env", {"MAIL_AUTH": "enforce  # x"}); lg_web_copy.write(PIPE)
     shown = {f["key"]: f["value"] for f in c.get("/api/pipeline/settings", headers=H).json["fields"]}
     ok("a value with a comment behind it is shown as the pipeline takes it, so the next save switches nothing off",
-       (shown["IMAP_VERIFY_TLS"], shown["MAIL_AUTH"]) == ("true", "enforce"), str(shown)[:300])
+       shown["MAIL_AUTH"] == "enforce", str(shown)[:300])
     for written, mode in (("log  # x", "log"), ("off  # x", "enforce"), ("block", "enforce")):
-        WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "yes", "MAIL_AUTH": written, "WORKERS": "6"}); lg_web_copy.write(PIPE)
+        WS.write_env(PIPE / ".env", {"MAIL_AUTH": written, "WORKERS": "6"}); lg_web_copy.write(PIPE)
         shown = {f["key"]: f["value"] for f in c.get("/api/pipeline/settings", headers=H).json["fields"]}
         c.post("/api/pipeline/unlock", json={"password": PW}, headers=H)
-        r = c.post("/api/pipeline/settings", json={"values": {"IMAP_VERIFY_TLS": shown["IMAP_VERIFY_TLS"], "MAIL_AUTH": shown["MAIL_AUTH"],
-                                                               "WORKERS": "5"}}, headers=H)
+        r = c.post("/api/pipeline/settings", json={"values": {"MAIL_AUTH": shown["MAIL_AUTH"], "WORKERS": "5"}}, headers=H)
         ok(f"MAIL_AUTH={written!r} is shown as {mode}; saving another setting asks for that one only, nothing to confirm",
            shown["MAIL_AUTH"] == mode and r.status_code == 200 and r.json.get("changed") == ["WORKERS"] and not r.json.get("confirm"), str(r.json))
-    ok("IMAP_VERIFY_TLS=yes (on) → false counts as turning the check off",
-       WS.weakens({"kind": "settings", "values": {"IMAP_VERIFY_TLS": "false"}}, {"IMAP_VERIFY_TLS": "yes"}))
-    for p_ in rd.glob("*.json"):                       # not confirmed: drop it, and put the certificate check back on
+    for p_ in rd.glob("*.json"):                       # not applied: drop them
         p_.unlink()
-    WS.write_env(PIPE / ".env", {"IMAP_VERIFY_TLS": "true", "WORKERS": "6"}); lg_web_copy.write(PIPE)
+    WS.write_env(PIPE / ".env", {"WORKERS": "6"}); lg_web_copy.write(PIPE)
 
     print("Shadowserver API key")
     sent = {}
@@ -531,6 +530,107 @@ try:
         shutil.rmtree(rel_tmp, ignore_errors=True)
     ok("…one listed from shared/ is not shown as asked because a folder of its name is in the service's working folder",
        hr and hr.get("release_asked") is False, str(hr)[:300])
+
+    print("The mail server's expired certificate, accepted for now (2026-12-23)")
+    FP, SER = "ab12" * 16, "0a1b2c3d"
+    URL = "/api/pipeline/mail-certificate"
+    CERT = {"state": "expired", "sha256": FP, "expires": "2026-12-01", "on_since": "", "off_on": "", "known_since": "2026-10-04", "seen_good": True,
+            "armed": False, "serial": "", "last": {"word": "", "at": ""}}
+
+    def cert_file(**more):
+        (shared_dir / "mail_cert_state.json").write_text(json.dumps(dict(CERT, **more)))
+
+    def cert_asked():
+        return [json.loads(p_.read_text()) for p_ in sorted((PLAT / "pipeline_requests").glob("*.json"))]
+
+    def cert_clear():
+        for p_ in (PLAT / "pipeline_requests").glob("*.json"):
+            p_.unlink()
+
+    cert_clear()
+    fresh0 = A.PIPELINE_SETTINGS["ctx"]["fresh"]
+    try:
+        (shared_dir / "lib").mkdir(parents=True)
+        shutil.copyfile(PIPE / PL.COPY_NAME, shared_dir / PL.COPY_NAME)
+        for m in ("mail_auth.py", "worker_settings.py"):
+            shutil.copyfile(PIPE / m, shared_dir / "lib" / m)
+        g_ = c.get("/api/pipeline/settings", headers=H).json or {}
+        r = c.post(URL, json={"sha256": FP}, headers=H)
+        ok("before the pipeline has said anything: not ready, and nothing can be asked", (g_.get("mail_cert") or {}).get("ready") is False
+           and r.status_code == 409 and not cert_asked(), f"{r.status_code} {g_.get('mail_cert')}")
+        cert_file()
+        m_ = (c.get("/api/pipeline/settings", headers=H).json or {}).get("mail_cert") or {}
+        ok("an expired one: the page's answer has the whole fingerprint and since when it was known", m_.get("ready") is True and m_.get("sha256") == FP
+           and m_.get("known_since") == "2026-10-04", str(m_))
+        # a row per role: neither the fingerprint nor the two changes
+        got = {}
+        for role in sorted((set(auth.DEFAULT_ROLES) | set(auth.FIXED_ROLES)) - {"admin"}):
+            name_ = f"{RUN}-cert-{role}"
+            FAKE[name_] = {"status": "active", "role": role, "changed": 0}
+            rc, RH = client(name_)
+            answers = [rc.get("/api/pipeline/settings", headers=RH), rc.post(URL, json={"sha256": FP}, headers=RH), rc.post(URL + "/off", json={}, headers=RH)]
+            got[role] = ([x.status_code for x in answers], any(FP[:8] in x.get_data(as_text=True) for x in answers))
+        for role, (codes, seen) in got.items():
+            ok(f"{role}: refused, and no fingerprint in the answers", all(x in (401, 403) for x in codes) and not seen, str(codes))
+        ok("…and none of them left a request", got and not cert_asked(), str(sorted(got)))
+        r = c.post(URL, json={"sha256": FP}, headers={"User-Agent": UA})
+        ok("without the page's CSRF token: refused", r.status_code == 403 and not cert_asked(), str(r.status_code))
+        wrong = {}
+        for what_, body_, want_ in (("another certificate", {"sha256": "cd34" * 16}, 409), ("no fingerprint", {}, 400), ("a part of it", {"sha256": FP[:8]}, 400),
+                                    ("not a text", {"sha256": [FP]}, 400), ("no serial number", {"sha256": FP, "serial": "twelve"}, 400)):
+            r = c.post(URL, json=body_, headers=H)
+            if r.status_code != want_:
+                wrong[what_] = r.status_code
+        ok("another certificate than the page showed, no whole fingerprint, a serial number that is none: refused, nothing asked", not wrong and not cert_asked(), str(wrong))
+        wrong = {}
+        for st_ in ("good", "on", "other", "old", "record", "own_file", "unsaved", "unused", "made up"):
+            cert_file(state=st_)
+            r = c.post(URL, json={"sha256": FP}, headers=H)
+            if r.status_code != 409 or FP in c.get("/api/pipeline/settings", headers=H).get_data(as_text=True):
+                wrong[st_] = r.status_code
+        ok("nothing to accept in any other state, and no whole fingerprint in the answer then", not wrong and not cert_asked(), str(wrong))
+        cert_file()
+        n0 = len(logged)
+        r = c.post(URL, json={"sha256": FP, "serial": "0A:1B:2C:3D"}, headers=H)
+        q_ = cert_asked()
+        ok("Verify: one request, the serial number as hex; said to be checked at the next run", r.status_code == 200 and len(q_) == 1 and q_[0]["kind"] == "mailcert"
+           and q_[0]["on"] is True and q_[0]["sha256"] == FP and q_[0]["serial"] == SER and "checked at the next run" in r.json.get("note", ""), f"{r.status_code} {len(q_)}")
+        det = " ".join(str(x) for x in logged[n0:])
+        ok("…in the audit log with eight letters, never the serial number", FP[:8] in det and FP[:9] not in det and SER not in det.lower()
+           and "serial number given" in det, det[:300])
+        page_ = c.get("/api/pipeline/settings", headers=H)
+        w_ = (page_.json.get("mail_cert") or {}).get("waiting")
+        ok("…the page shows it waiting, without a confirmation on the server; no answer has the serial number", w_ == {"on": True, "serial": True}
+           and SER not in page_.get_data(as_text=True).lower() and SER not in r.get_data(as_text=True).lower() and not any(x.get("confirm") for x in page_.json["pending"]), str(w_))
+        cert_clear()
+        n0 = len(logged)
+        r = c.post(URL, json={"sha256": FP}, headers=H)
+        det = " ".join(str(x) for x in logged[n0:])
+        ok("known while it was good and no serial number: the audit log says Looking Glass knows it, not that nobody confirmed it", r.status_code == 200
+           and "serial number not compared; Looking Glass knows this certificate" in det and "nobody outside" not in det and "never seen" not in det, det[:300])
+        cert_clear()
+        cert_file(state="other", armed=True)
+        m_ = (c.get("/api/pipeline/settings", headers=H).json or {}).get("mail_cert") or {}
+        r = c.post(URL + "/off", json={}, headers=H)
+        ok("one is accepted and the server shows another: the page is told, and off is asked", m_.get("armed") is True and r.status_code == 200
+           and [x["on"] for x in cert_asked()] == [False], f"{r.status_code} {m_}")
+        cert_clear()
+        cert_file(seen_good=False, known_since="")
+        n0 = len(logged)
+        r = c.post(URL, json={"sha256": FP}, headers=H)
+        det = " ".join(str(x) for x in logged[n0:])
+        ok("never seen good and no serial number: allowed, and the audit log says both", r.status_code == 200 and "confirmed by nobody outside" in det
+           and "never seen while it was good" in det, det[:300])
+        A.PIPELINE_SETTINGS["ctx"]["fresh"] = lambda: False
+        cert_clear()
+        cert_file()
+        r1, r2 = c.post(URL, json={"sha256": FP}, headers=H), c.post(URL + "/off", json={}, headers=H)
+        ok("a session older than 12 hours: on is refused, off is not", r1.status_code in (401, 403) and r2.status_code == 200
+           and [x["on"] for x in cert_asked()] == [False], f"{r1.status_code} {r2.status_code}")
+    finally:
+        A.PIPELINE_SETTINGS["ctx"]["fresh"] = fresh0
+        shutil.rmtree(shared_dir, ignore_errors=True)
+        cert_clear()
 
     print("Held-back reports none of whose files is in quarantine (Ponytail 2026-11-30, U1)")
     q5 = MA.quarantine_dir(PIPE, "k5")

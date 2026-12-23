@@ -101,7 +101,7 @@
             const r = await post("/api/notes/delete", { id: n.id });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) { msg.textContent = d.error || `Not removed (HTTP ${r.status})`; msg.className = "kbn-msg bad"; return; }
-            load();
+            void load();
           } catch { msg.textContent = "The connection was interrupted. Try again."; msg.className = "kbn-msg bad"; }
           finally { del.disabled = false; }
         });
@@ -165,7 +165,7 @@
       } catch { out.replaceChildren(el("span", "kbn-msg bad", "The connection was interrupted. Try again.")); }
       finally { b.disabled = false; }
     };
-    b.addEventListener("click", run); inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+    b.addEventListener("click", run); inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } });
     const svcHint = el("div", "kbn-svc-hint");
     svcHint.append(el("b", null, cur.section === "services" ? "To attach a pattern of this report: " : "To attach a combination: "),
       document.createTextNode("open Intel gathered, find the combination, the pattern across reports or the group that matters, and press “Move to notes”: it arrives here attached. Or paste a code below."));
@@ -216,7 +216,7 @@
     if (prefill) { tt.value = String(label || "").slice(0, 200); }
     // the list says it is loading, not "No notes yet.", until the notes are in (2026-11-15)
     list.replaceChildren(el("li", "kbn-loading", "Loading the notes…")); listHead.querySelector(".kbn-count").textContent = "";
-    renderPicked(); renderPane(); load();
+    renderPicked(); renderPane(); void load();
     if (codes.length) {
       const beacons = codes.every((c) => String(c.code).startsWith("LG-B-"));
       msg.textContent = `${codes.length === 1 ? (beacons ? "The decoded beacons are" : "The combination is") : `${codes.length} codes are`} attached: write what you found and add the note${beacons ? "; track it as a finding to have it worked on" : ""}.`;

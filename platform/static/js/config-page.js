@@ -155,36 +155,54 @@
   undo.addEventListener("click", () => { edits.clear(); draw(); say(""); });
 
   restart.addEventListener("click", async () => {
-    if (!await window.LGConfirmList.ask({ title: "Restart Looking Glass now?", yes: "Restart", careful: true, danger: edits.size > 0,
+    if (!await window.LGConfirmList.ask({ title: "Restart Looking Glass now?", yes: "Restart", careful: true, danger: unsaved(),
       text: "Everyone's pages pause for about a minute while the days are loaded again."
-        + (edits.size ? "\n\nThe changes not saved yet are lost: this page opens again after the restart." : "") })) return;
+        + (unsaved() ? "\n\nThe changes not saved yet are lost: this page opens again after the restart." : "") })) return;
     restart.disabled = true; say("Restarting…");
     try {
       await api("/api/admin/config/restart", {});
     } catch (e) { restart.disabled = false; say(window.LGLoader.errorText(e, true), true); return; }
+    drop(); say("Restarting…");           // given up in the question above: a session that ended goes to the sign-in page unasked
     window.LGLoader?.busy("Restarting Looking Glass");
     const t0 = Date.now();
     await new Promise((r) => setTimeout(r, 4000));
-    for (;;) {                              // back when the service answers again, then the page opens anew
-      try { const r = await fetch("/healthz", { cache: "no-store" }); if (r.ok) break; } catch { /* still restarting */ }
+    for (;;) {                              // back when the service answers again (/healthz answers the server itself only), then the page opens anew
+      try {
+        const r = await fetch("/api/me", { cache: "no-store" });
+        if (r.status === 401) return;       // the session has ended: loader.js opens the sign-in page
+        if (r.ok) break;
+      } catch { /* still restarting */ }
       if (Date.now() - t0 > 180000) { say("The service has not come back yet. Check it on the server: journalctl -u looking-glass", true); window.LGLoader?.ready(); return; }
       await new Promise((r) => setTimeout(r, 2000));
     }
-    drop(); location.hash = "config"; location.reload();
+    location.hash = "config"; location.reload();
   });
 
-  document.addEventListener("lg:settings-tab", (e) => { if (e.detail === "config" && !loaded) { loaded = true; load(); } });
+  document.addEventListener("lg:settings-tab", (e) => { if (e.detail === "config" && !loaded) { loaded = true; void load(); } });
   // leaving with changes not saved: a link and Log out ask in the page's own window (the header's page buttons:
   // settings.js); closing the tab, reloading and Back can only be asked by the browser, in its own words
-  const drop = () => { edits.clear(); if (S) { draw(); say(""); } };
-  window.LGConfigPage = { unsaved: () => edits.size > 0, drop };
-  async function leaving(e, go) {
-    e.preventDefault(); e.stopImmediatePropagation();
-    if (!await window.LGConfirmList.ask({ title: "Leave this page", text: "You have changes that are not saved yet. Leave without saving them?", yes: "Leave", danger: true })) return;
+  const constituency = () => !!window.LGSettingsPage?.unsaved();       // the choices not applied yet (settings.js)
+  const unsaved = () => edits.size > 0 || constituency();
+  const drop = () => { edits.clear(); if (S) { draw(); say(""); } if (constituency()) window.LGSettingsPage.drop(); };
+  window.LGConfigPage = { unsaved, drop };
+  async function question(go) {
+    if (!await window.LGConfirmList.ask({ title: "Leave this page", text: edits.size ? "You have changes that are not saved yet. Leave without saving them?"
+      : "You have changes that are not applied yet. Leave without applying them?", yes: "Leave", danger: true })) return;
     drop(); go();
   }
+  // the question window did not load, or could not ask: nothing is stopped here, and the browser asks (beforeunload)
+  let canAsk = true;
+  const asks = () => canAsk && !!window.LGConfirmList && unsaved();
+  function leaving(e, go) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    window.LGLoader.later(question(go), () => {
+      canAsk = false;
+      window.LGLoader.foot("You are still here: this page could not finish asking you before leaving. "
+        + "Press the link or button again: if changes are not saved, the browser asks you first.");
+    });
+  }
   document.addEventListener("click", (e) => {
-    const a = edits.size && e.target.closest?.("a[href]");
+    const a = asks() && e.target.closest?.("a[href]");
     if (!a || e.button !== 0) return;
     // an item in the bell's list always leaves: its own click opens the page anew, also for a place on this page
     if (a.closest(".lg-notif-list")) { leaving(e, () => a.click()); return; }
@@ -195,8 +213,12 @@
   }, true);
   document.addEventListener("submit", (e) => {
     const f = e.target;
-    if (edits.size && f.matches?.('form[action="/logout"]')) leaving(e, () => f.requestSubmit());
+    if (asks() && f.matches?.('form[action="/logout"]')) leaving(e, () => f.requestSubmit());
   }, true);
-  window.addEventListener("beforeunload", (e) => { if (edits.size) { e.preventDefault(); e.returnValue = ""; } });
-  if (location.hash === "#config" && !loaded && !pane.hidden) { loaded = true; load(); }
+  window.addEventListener("beforeunload", (e) => {
+    if (!unsaved()) return;
+    e.preventDefault(); e.returnValue = "";
+    setTimeout(() => window.LGLoader?.hide?.());       // the person stays: the "Opening" cover goes again
+  });
+  if (location.hash === "#config" && !loaded && !pane.hidden) { loaded = true; void load(); }
 })();

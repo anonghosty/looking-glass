@@ -58,7 +58,7 @@ def _service_port():
 
 
 def _install_local_opener():
-    """Every urllib request of this script carries this installation's automation key (data/automation.key; the
+    """Every urllib request of this script to 127.0.0.1 carries this installation's automation key (data/automation.key; the
     service accepts it from this computer only), says it comes from this computer (X-Forwarded-For, for a service
     behind a reverse proxy) and accepts the installation's own HTTPS certificate only (local_service.own_https)."""
     try:
@@ -66,9 +66,8 @@ def _install_local_opener():
             key = fh.read().strip()
     except OSError:
         key = ""
-    op = urllib.request.build_opener(*([local_service.own_https(CERT)] if TLS else []))
-    op.addheaders = ([("X-LG-Automation", key)] if key else []) + [("User-Agent", "LookingGlass-checks"),
-                                                                   ("X-Forwarded-For", "127.0.0.1")]
+    op = local_service.own_opener(*([local_service.own_https(CERT)] if TLS else []), key=key)
+    op.addheaders = [("User-Agent", "LookingGlass-checks"), ("X-Forwarded-For", "127.0.0.1")]
     urllib.request.install_opener(op)
 
 
@@ -174,9 +173,9 @@ def _restart_service():
     """Only for an older service without the reset request below: restart it (a few seconds unreachable)."""
     import subprocess
     try:
-        r = subprocess.run([os.path.join(ROOT, "deploy", "reload.sh")], capture_output=True, text=True, timeout=90)
+        r = subprocess.run([os.path.join(ROOT, "deploy", "reload.sh")], capture_output=True, text=True, timeout=300)
         print("Restarted the service first, to start with clean login counters." if r.returncode == 0 else
-              "Note: could not restart the service (another user runs it); if logins are refused with 429, restart it and run again.")
+              "Note: could not restart the service (another user runs it, or it did not stop or answer in time); if logins are refused with 429, restart it and run again.")
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -265,12 +264,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def client():
+def client(**how):               # how: own_opener's key and own
     jar = http.cookiejar.CookieJar()
     handlers = [urllib.request.HTTPCookieProcessor(jar), NoRedirect()]
     if TLS:
         handlers.append(local_service.own_https(CERT))
-    op = urllib.request.build_opener(*handlers)
+    op = local_service.own_opener(*handlers, **how)
     op.addheaders = [("User-Agent", UA)]
     return op, jar
 
@@ -351,7 +350,10 @@ def _req(op, path, data=None, headers=None, method=None, base=B):
 def make_user(name, role):
     pw = secrets.token_urlsafe(18)
     PK.pop(name, None)
-    _passkey_store().reset(name)        # a temporary account starts without passkeys (an interrupted run may have left some)
+    try:
+        _passkey_store().reset(name)    # a temporary account starts without passkeys (an interrupted run may have left some)
+    except (OSError, ValueError) as e:
+        raise Stop(f"the temporary account {name} could not be made. {e}") from e
     users.set_password(name, pw, role)
     secret = totp_new_secret()
     codes, hashes = new_recovery_codes()
@@ -474,18 +476,27 @@ def strong():
             return "Rt" + mid + "!9q"
 
 SELFTEST_PREFIX = "lg-selftest-"
+LOCK_S = 30        # how long the clean-up waits for the accounts' lock: a service that hangs may never let go of it
 
 
 def remove_selftest_accounts():
     """Every lg-selftest-* account removed, with its passkeys (this test's own names only). Run at the start, for what
-    a run that was stopped part way left (a kill skips the end), and at the end. Returns the names removed."""
-    with users.lock:
+    a run that was stopped part way left (a kill skips the end), and at the end. Returns the names removed; TimeoutError,
+    with the names, when the accounts' lock is not free within LOCK_S (nothing is changed then; once held, no limit)."""
+    if not users.lock.acquire(timeout=LOCK_S):
+        names = ", ".join(sorted(n for n in users.all() if n.startswith(SELFTEST_PREFIX))) or "no account seen"
+        raise TimeoutError(f"{names}: the service, or another program, held the accounts' lock (data/users.json.lock) for "
+                           f"more than {LOCK_S} seconds. When the service answers again, run this test again: its start "
+                           "removes them")
+    try:
         users._load()
         gone = [n for n in list(users.data.get("users", {})) if n.startswith(SELFTEST_PREFIX)]
         for n in gone:
             users.data["users"].pop(n, None)
         if gone:
             users.save()
+    finally:
+        users.lock.release()
     try:
         pks = _passkey_store()
         for n in set(gone) | {ADMIN, VIEWER}:
@@ -503,7 +514,11 @@ def _stopped(signum, _frame):
 import signal  # noqa: E402
 for _sig in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(_sig, _stopped)
-_left = remove_selftest_accounts()
+try:
+    _left = remove_selftest_accounts()
+except TimeoutError as why:
+    print(f"STOPPED: nothing was tested. NOT CLEANED UP from an earlier run: {why}.")
+    sys.exit(1)
 if _left:
     print(f"Removed {len(_left)} temporary account(s) an earlier run left: {', '.join(sorted(_left))}")
 
@@ -523,12 +538,17 @@ RUN_NAMES = (ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-inv", "lg-selftest-r
 _DATA = os.path.join(ROOT, "data")
 
 
-def _json_of(name):
+def _json_of(name, strict=False):
+    """strict: a file that is there but cannot be read raises, instead of counting as empty."""
     try:
         with open(os.path.join(_DATA, name), encoding="utf-8") as fh:
             d = json.load(fh)
         return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
@@ -546,6 +566,7 @@ def _write_whole(name, data, mode=0o600):
     tmp = os.path.join(_DATA, f".{name}.retest.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
     try:
+        os.fchmod(fd, mode)      # the umask cuts the mode given to os.open
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         os.replace(tmp, path)
@@ -625,19 +646,24 @@ class RunRecords:
 
     def forget(self):
         """{what: how many entries removed}, and whether settings.json, roles.json and constituency_blocks.json are as
-        they were (the key keeps its name: "settings and roles as before")."""
-        out = {}
+        they were (the key keeps its name: "settings and roles as before"). A file that cannot be read or written is named
+        under "left" and the others are still done."""
+        out, left = {}, []
         for name, before, mine in (("greetings.json", self.greeted, lambda k, v: k in RUN_NAMES),
                                    ("tour_seen.json", self.toured, lambda k, v: k in RUN_NAMES),
                                    ("invites.json", self.invites,
                                     lambda k, v: isinstance(v, dict) and v.get("by") in RUN_NAMES)):
-            d = _json_of(name)
-            gone = [k for k, v in d.items() if k not in before and mine(k, v)]
-            if gone:
-                for k in gone:
-                    d.pop(k, None)
-                _write_whole(name, json.dumps(d).encode("utf-8"))
-            out[name] = len(gone)
+            out[name] = 0
+            try:
+                d = _json_of(name, strict=True)
+                gone = [k for k, v in d.items() if k not in before and mine(k, v)]
+                if gone:
+                    for k in gone:
+                        d.pop(k, None)
+                    _write_whole(name, json.dumps(d).encode("utf-8"))
+                out[name] = len(gone)
+            except (OSError, ValueError) as e:
+                left.append(f"this run's entries in data/{name} ({type(e).__name__})")
         same, others = True, []
         for n, (raw, mode) in self.before.items():
             now = _bytes_of(n)
@@ -653,13 +679,17 @@ class RunRecords:
             if n in self.foreign or now != self.last[n]:
                 others.append(n)
                 continue
-            if raw is None:                            # the run made the file: it goes again
-                os.unlink(os.path.join(_DATA, n))
-            else:
-                _write_whole(n, raw, mode)
+            try:
+                if raw is None:                        # the run made the file: it goes again
+                    os.unlink(os.path.join(_DATA, n))
+                else:
+                    _write_whole(n, raw, mode)
+            except OSError as e:
+                left.append(f"this run's save of data/{n} ({type(e).__name__})")
             same = same and _bytes_of(n) == raw
         out["settings and roles as before"] = same and not others
         out["changed by someone else during the run, left as it is"] = others
+        out["left"] = left
         return out
 
 
@@ -697,6 +727,38 @@ def kept_post(op, path, make, headers, reader):
             now = json.loads(req(reader, "/api/admin/roles")[2])["roles"]
         make = make(now)
     return _RUN.record_post(names, lambda hold: req(op, path, make, headers, "POST", hold=hold))
+
+
+LEFT = []                                           # what the clean-up could not do, named at the end
+
+
+def _step(what, do):
+    """One step of the clean-up: (done, its answer). A failure is noted in LEFT and the next steps still run."""
+    try:
+        return True, do()
+    except Exception as e:  # noqa: BLE001  (whatever stopped it: said at the end, and the run fails)
+        LEFT.append(f"{what} ({type(e).__name__}: {e})")
+        return False, None
+
+
+def end_selftest_sessions():
+    """The sessions of the lg-selftest-* accounts ended by the service, which holds them (the administrators' own "kick",
+    with the automation key), each by its account's name, so nobody else's. While the accounts exist: the service answers
+    404 for one that is gone. Returns how many."""
+    n = 0
+    for name in [a for a in users.all() if a.startswith(SELFTEST_PREFIX)]:
+        r = urllib.request.Request(f"{B}/api/admin/users/{name}", data=b'{"action": "kick"}', method="POST",
+                                   headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=10) as answer:  # nosec B310  # this installation's own address (B)
+            n += json.load(answer)["ended"]
+    return n
+
+
+def _forget_passkeys(names):
+    pks = _passkey_store()
+    for n in names:
+        pks.reset(n)
+    return not any(pks.count(n) for n in names)
 
 
 _RUN = RunRecords()
@@ -783,7 +845,7 @@ try:
     th = [urllib.request.HTTPCookieProcessor(stolen), NoRedirect()]
     if TLS:                                   # the attacker's browser connects over HTTPS like everyone else
         th.append(local_service.own_https(CERT))
-    thief = urllib.request.build_opener(*th)
+    thief = local_service.own_opener(*th)
     thief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(thief, "/api/clock"); ok("stolen cookie from another browser -> refused (401)", s == 401, str(s))
     s, _, _ = req(op2, "/api/clock"); ok("…and the session is ended for the owner too", s == 401, str(s))
@@ -814,7 +876,7 @@ try:
     ph2 = [urllib.request.HTTPCookieProcessor(pj), NoRedirect()]
     if TLS:
         ph2.append(local_service.own_https(CERT))
-    pthief = urllib.request.build_opener(*ph2); pthief.addheaders = [("User-Agent", THIEF_UA)]
+    pthief = local_service.own_opener(*ph2); pthief.addheaders = [("User-Agent", THIEF_UA)]
     s, _, _ = req(pthief, "/api/clock"); ok("a stolen 5-day cookie from another browser is refused, and the session ends", s == 401 and req(pop, "/api/clock")[0] == 401, str(s))
     # rotation of long sessions (unit check of the session store; on the server it happens every 12 hours)
     from auth import Sessions as _S
@@ -888,8 +950,7 @@ try:
 
     print("\nRegistration, approval, roles and permissions, admin, audit")
     import re as _re
-    reg, _ = client()
-    reg.addheaders.append(("X-LG-Automation", open(os.path.join(ROOT, "data", "automation.key")).read().strip()))
+    reg, _ = client(key=open(os.path.join(ROOT, "data", "automation.key")).read().strip())
     plain, _ = client()
     # each refusal below sends ONE password twice and checks its own message (review 2026-11-28: with two different
     # passwords a 400 could come from the mismatch, and the check would pass even with its own rule broken)
@@ -1016,8 +1077,7 @@ try:
     link_ = (json.loads(b_) if s == 200 else {}).get("link", "")
     tokv = urllib.parse.unquote(link_.split("invite=", 1)[1]) if "invite=" in link_ else ""
     ok("an administrator makes a sign-up link", s == 200 and bool(tokv), str(s))
-    ireg, _ = client()
-    ireg.addheaders.append(("X-LG-Automation", open(os.path.join(ROOT, "data", "automation.key")).read().strip()))
+    ireg, _ = client(key=open(os.path.join(ROOT, "data", "automation.key")).read().strip())
     s, _, pg_ = req(ireg, "/register?invite=" + urllib.parse.quote(tokv, safe=""))
     ok("the link opens the sign-up form, saying the person was invited", s == 200 and 'name="invite"' in pg_ and "invited you" in pg_, str(s))
     ipw = strong()
@@ -1180,7 +1240,8 @@ try:
         pass
     if lan:
         # the sign-in page, not /healthz: /healthz answers this computer only (neutral.py, 2026-11-19)
-        s, _, _ = req(anon, "/login", base=f"{'https' if TLS else 'http'}://{lan[0]}:{PORT}")
+        near, _ = client(own=lan[:1])              # through a proxy it would not be this network's answer
+        s, _, _ = req(near, "/login", base=f"{'https' if TLS else 'http'}://{lan[0]}:{PORT}")
         from dotenv import dotenv_values
         sys.path.insert(0, ROOT)
         os.environ.update({k: v or "" for k, v in dotenv_values(os.path.join(ROOT, ".env")).items() if k in ("ACCESS_MODE", "VIEWER_NETWORKS")})
@@ -1195,22 +1256,29 @@ try:
             print(f"  info ACCESS_MODE={mode}, but Looking Glass does not listen on the network address {lan[0]} "
                   "(its service is bound to this computer): nothing to check there")
         else:
-            ok(f"ACCESS_MODE={mode}: the network address {lan[0]} reaches the public pages only", s == 200 and req(anon, "/api/clock", base=f"{'https' if TLS else 'http'}://{lan[0]}:{PORT}")[0] in (401, 403), str(s))
+            ok(f"ACCESS_MODE={mode}: the network address {lan[0]} reaches the public pages only", s == 200 and req(near, "/api/clock", base=f"{'https' if TLS else 'http'}://{lan[0]}:{PORT}")[0] in (401, 403), str(s))
 except Stop as why:
     fails += 1
     print(f"\nSTOPPED: {why}")
 finally:
     for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(_sig, signal.SIG_IGN)         # the clean-up itself is never cut short
-    _gone = remove_selftest_accounts()             # every lg-selftest-* account, with its passkeys
-    _pks = _passkey_store()
-    for n in set(_gone) | {ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-res", "lg-selftest-ext", "lg-selftest-inv"}:
-        _pks.reset(n)                               # the temporary accounts' passkeys go with them
+    # the sessions of every lg-selftest-* account, the accounts, their passkeys, then the records: each step runs whatever
+    # the one before did
+    _done, _ended = _step("the temporary accounts' sessions (Admin, signed in now)", end_selftest_sessions)
+    if _done:
+        print(f"\ntemporary accounts' sessions ended: {_ended}")
+    _done, _gone = _step("the temporary accounts in data/users.json", remove_selftest_accounts)
+    _names = set(_gone or ()) | {ADMIN, VIEWER, "lg-selftest-new", "lg-selftest-res", "lg-selftest-ext", "lg-selftest-inv"}
+    _, _pks_gone = _step("the temporary accounts' passkeys in data/passkeys.json", lambda: _forget_passkeys(_names))
     if PUBLIC:
-        print(f"temporary passkeys removed: {not any(_pks.count(n) for n in (ADMIN, VIEWER, 'lg-selftest-new', 'lg-selftest-res', 'lg-selftest-ext'))}")
-    print(f"\ntemporary accounts removed: {not any(n.startswith(SELFTEST_PREFIX) for n in users.all())}")
-    try:
-        _f = _RUN.forget()                         # this run's invite, welcome and tour records; settings and roles
+        print(f"temporary passkeys removed: {bool(_pks_gone)}")
+    print(f"\ntemporary accounts removed: {_done and not any(n.startswith(SELFTEST_PREFIX) for n in users.all())}")
+    # this run's invite, welcome and tour records; settings and roles
+    _done, _f = _step("this run's records in data/ (invites.json, greetings.json, tour_seen.json, settings.json, roles.json, "
+                      "constituency_blocks.json)", lambda: _RUN.forget())
+    if _done:
+        LEFT.extend(_f["left"])
         print(f"this run's records removed: sign-up links {_f['invites.json']}, welcome records {_f['greetings.json']}, "
               f"tour records {_f['tour_seen.json']}; settings.json, roles.json and constituency_blocks.json as before: "
               f"{_f['settings and roles as before']}")
@@ -1220,9 +1288,9 @@ finally:
         if _TAKEBACK["sent"] and not _TAKEBACK["ok"]:   # the file is put back on disk, the service's memory is not
             print("  NOTE: the take-back of the run's auditor role failed: data/roles.json is put back on disk, but the "
                   "running service still holds the run's roles until it is restarted")
-    except OSError as _e:
-        print(f"WARNING: this run's records could not all be removed ({type(_e).__name__}: {_e}); look at data/ "
-              "(invites.json, greetings.json, tour_seen.json, settings.json, roles.json, constituency_blocks.json)")
+    if LEFT:
+        fails += 1
+        print("NOT CLEANED UP, may still be there: " + "; ".join(LEFT) + ". The rest of the clean-up was done.")
 _code, _line = verdict(fails, SKIPS)
 print("\n" + _line)
 sys.exit(_code)

@@ -6,18 +6,22 @@ tools/malpedia_check.py). They run on the server, a live one too, outside the te
   port()             LG_PORT as the service takes it: the environment, then <platform>/.env, else the platform's own
                      default (app.py: 5000)
   base()             https:// when HTTPS is on (data/tls/cert.pem), else http://, at 127.0.0.1:<port>: this computer only
-  install_opener()   every urllib request then carries this installation's automation key (data/automation.key; the
-                     service accepts it from this computer only) and accepts the installation's own certificate only
+  install_opener()   every urllib request to 127.0.0.1 then carries this installation's automation key
+                     (data/automation.key) and accepts the installation's own certificate only
   own_https()        that acceptance rule, one place for these tools and security_testing/security_retest.py
+  own_opener()       the urllib opener of both and of tests/lgauth.py: 127.0.0.1 is asked directly, never through a proxy,
+                     and only there goes the key
 Only the standard library."""
 import os
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PLATFORM = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PORT = "5000"          # the platform's own default (app.py), as the running service takes it
 CERT = os.path.join(PLATFORM, "data", "tls", "cert.pem")
+KEY_HEADER = "X-lg-automation"          # as urllib writes a header's name
 
 
 def port():
@@ -75,14 +79,49 @@ def own_https(path):
     return _OwnHTTPS(context=ctx)
 
 
+def _host(req):
+    return urllib.parse.urlsplit(req.full_url).hostname
+
+
+class _OwnDirect(urllib.request.ProxyHandler):
+    """The proxy settings of the environment (http_proxy, https_proxy) for every address but this computer's own:
+    through a proxy, 127.0.0.1 would be the proxy's computer."""
+    def __init__(self, own):
+        super().__init__()
+        self.own = {"127.0.0.1", *own}
+
+    def proxy_open(self, req, proxy, kind):
+        return None if _host(req) in self.own else super().proxy_open(req, proxy, kind)
+
+
+class _OwnKey(urllib.request.BaseHandler):
+    """The automation key on a request to 127.0.0.1, and on no other. urllib asks this again for the request a redirect
+    makes, which it gives the first one's own headers: there the key is taken off."""
+    def __init__(self, key):
+        self.key = key
+
+    def http_request(self, req):
+        if _host(req) != "127.0.0.1":
+            req.remove_header(KEY_HEADER)
+        elif not req.has_header(KEY_HEADER):
+            req.add_unredirected_header(KEY_HEADER, self.key)
+        return req
+
+    https_request = http_request
+
+
+def own_opener(*handlers, key="", own=()):
+    """own: further addresses of this computer, asked directly too, without the key."""
+    return urllib.request.build_opener(_OwnDirect(own), *([_OwnKey(key)] if key else []), *handlers)
+
+
 def install_opener():
     try:
         with open(os.path.join(PLATFORM, "data", "automation.key")) as fh:
             key = fh.read().strip()
     except OSError:
         key = ""
-    op = urllib.request.build_opener(*([own_https(CERT)] if os.path.exists(CERT) else []))
-    op.addheaders = ([("X-LG-Automation", key)] if key else []) + [("User-Agent", "LookingGlass-tools"),
-                                                                   ("X-Forwarded-For", "127.0.0.1")]
+    op = own_opener(*([own_https(CERT)] if os.path.exists(CERT) else []), key=key)
+    op.addheaders = [("User-Agent", "LookingGlass-tools"), ("X-Forwarded-For", "127.0.0.1")]
     urllib.request.install_opener(op)
     return op

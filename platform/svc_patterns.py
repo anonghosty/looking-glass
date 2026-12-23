@@ -245,7 +245,8 @@ class Patterns:
             big = [h for h in groups.values() if len(h) >= MIN_HOSTS]
             covered = set().union(*big) if big else set()
             unique = sum(1 for h in groups.values() if len(h) == 1) / len(groups)
-            text = any(re.search(r"[a-z]{3,}.*\s", v, re.I) for v in list(groups)[:50])
+            # three letters are enough to look for ("{3,}" finds the same and takes far longer on one long word)
+            text = any(re.search(r"[a-z]{3}.*\s", v, re.I) for v in list(groups)[:50])
             kind = "tags" if f == "tag" else "template" if text else "exact"
             row = {"field": f, "kind": kind, "present": round(len(present) / n, 2), "clusters": len(big),
                    "covered": round(len(covered) / max(1, len(present)), 2), "unique": round(unique, 2),

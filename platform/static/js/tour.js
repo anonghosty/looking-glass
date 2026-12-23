@@ -108,7 +108,7 @@
     ],
     "/audit": [
       [".au-period", "Period", "7, 30 or 90 days, 12 months or chosen dates (UTC); every tab uses it."],
-      ["#logOdd", "Suspicious", "On the Authentication tab: only what may need a look, each with its reasons. A right password whose sign-in has no recorded finish, or many wrong tries on one account. It only shows: nobody is blocked."],
+      ["#logOdd", "Suspicious", "On the Authentication tab: only what may need a look, each with its reasons. A right password whose sign-in has no recorded finish, many wrong tries on one account, or tries with names that do not exist. It only shows: nobody is blocked."],
       [".au-tabs", "Tabs", "The overview, the audit log by kind, access review, who is signed in, the sender check, sign-up conflicts, data sent out, integrity and evidence, Trace a leak."],
       ["#pane-signups", "Sign-up conflicts", "Sign-ups that made no account because the name or e-mail address already had one, from the audit log over the keeping time (SIGNUP_CONFLICT_KEEP_DAYS, 90 days by default): per day, the most in one hour, and each one with the account whose name was used and what was typed (full name, e-mail address, sign-in name). What was typed is kept that long and then removed; backups made earlier still hold older entries until those backups are removed. Your view of this list is in the audit log."],
       ["#pane-sender .sn-q-bar", "Not from Shadowserver", "E-mails not signed by Shadowserver are quarantined whatever the blocking setting and counted apart, with each sending domain; no report is taken from them. Quarantined e-mail (PDF or CSV) lists every quarantined e-mail of the period with its attachments' SHA-256 and a weak algorithm where it applies; each download is recorded."],
@@ -141,7 +141,7 @@
     "/settings": [
       [".st-tabs", "Tabs", "General, Workers (the report pipeline), Configuration, Connectors, the Task monitor and Quarterly. The Task monitor also shows whether Caddy is in front of Looking Glass, and the command when it is not."],
       ["[data-st-tab=\"connectors\"]", "Connectors", "Send Looking Glass's own analysis to your CSIRT's OpenCTI or MISP. Add a target follows the platform's own setup steps, then Test: a target is saved only after its test passed, and saved off. Tick what it receives, then turn it on. Every change asks you to confirm it."],
-      ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update makes a backup, checks the maintainer's signature, installs the release with its libraries, restarts and checks that Looking Glass answers; if a step fails, the release you have now is put back. Verify against the signed release compares every code file with the signed release and changes nothing. Every step shows as it happens. It asks you to confirm it's you every time."],
+      ["[data-st-tab=\"update\"]", "Update", "Check for an update looks for a newer release. Update backs up, checks the maintainer's signature, installs with its libraries, restarts and checks that Looking Glass is up. If a step fails, the release you have now is kept or put back, or the result says what to do. Verify against the signed release compares every code file with the signed release and changes nothing. It asks you to confirm it's you every time."],
       ["[data-st-tab=\"quarterly\"]", "Quarterly and the purge", "The quarterly purge is off until you turn it on here, at the top: it shows what it would delete and when, and asks for your password; turn it off the same way. Below: where the quarter stands, Make it again, and every quarter with its purge figures (CSV) and accuracy checks. The management and advisor reports are downloaded by those roles only, on their portals."],
       ["#not-loaded", "Reports not loaded", "On the Workers tab: every report file the pipeline keeps but does not load, such as your country's domain (TLD) reports, which a later update loads, and CSV files without a report file name. Every file name in full; Download the list (CSV) is recorded."],
       ["#cardCountry", "Country", "The country and time zone; region names in the reports are matched to the map here."],
@@ -207,8 +207,9 @@
   // browser's, either one enough to stop the offer
   const server = { pages: [], never: false };
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
-  const tell = (body) => fetch("/api/tour", { method: "POST", credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) }).catch(() => {});
+  // quiet: when it is not kept, only the offer of a tutorial can come back in another browser
+  const tell = (body) => window.LGLoader.later(fetch("/api/tour", { method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) }));
   const store = {
     get(k) {
       if (k === "never" && server.never) return "1";
@@ -369,5 +370,5 @@
     const tick = () => { if (settled() || waited > 15000) offer(); else { waited += 500; setTimeout(tick, 500); } };
     setTimeout(tick, 1200);
   };
-  if (document.readyState === "complete") go(); else addEventListener("load", go, { once: true });
+  if (document.readyState === "complete") window.LGLoader.later(go()); else addEventListener("load", go, { once: true });
 })();

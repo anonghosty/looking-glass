@@ -56,7 +56,7 @@ What Looking Glass does, by the release that brought it, newest first (UTC dates
   ([How the audit log proves itself](AUDIT_LOG_PROOF.md))
 - **Sender check (DKIM)** against Shadowserver's key in DNS: record only, or hold back what fails until an
   administrator releases it. Mail signed by another domain is quarantined either way (files kept 10 days by default,
-  each attachment's SHA-256 for the auditor). The mail certificate is checked by default (`IMAP_VERIFY_TLS=true`).
+  each attachment's SHA-256 for the auditor). The mail server's certificate is always checked.
 - **Reports from Shadowserver's API** instead of the mailbox; if one fails, the other is used.
 - **Settings → Workers:** the pipeline's settings from the web app, behind the administrator's password, as requests
   the pipeline checks at its next run; a less strict one also needs `./confirm_request.sh` on the server. ([User guide](USER_GUIDE.md#workers-the-database-pipeline))

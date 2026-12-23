@@ -20,6 +20,7 @@
 .wk-field small, .wk-sender small { line-height: 1.4; }
 .wk-check { flex-direction: row; align-items: center; gap: 8px; }
 .wk-check input { width: 18px; height: 18px; }
+.wk-sender .wk-check:has(input:disabled) { opacity: .55; cursor: default; }
 .wk-radios { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 2px; }
 .wk-sender > div { margin: 10px 0 0; display: flex; flex-direction: column; gap: 3px; }
 .wk-in { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; color: inherit; padding: 8px 10px; font: inherit; min-width: 0; }

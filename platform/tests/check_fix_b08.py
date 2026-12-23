@@ -490,12 +490,21 @@ for script in ("check_reports.py", "malpedia_check.py"):
     planted = src.replace("BASE + ", '"http://lg.example.org:5000" + ', 1)
     ok(f"...and the rule catches it: a copy of {script} that asks another host fails it",
        any("an address of its own" in p or "not BASE" in p for p in asks_only_own(planted)), asks_only_own(planted))
+
+
+def helpers_used(src):
+    """The tests' helpers a tool imports, as asks_only_own judges them (a docstring may name them)."""
+    return [p for p in asks_only_own(src) if p.startswith("uses the tests' helpers")]
+
+
 try:
     ls_src = open(os.path.join(ROOT, "tools", "local_service.py"), encoding="utf-8").read()
 except OSError:
     ls_src = ""
 ok("tools/local_service.py asks this computer only (127.0.0.1) and imports neither lgauth nor db_target",
-   'f"://127.0.0.1:{port()}"' in ls_src and "lgauth" not in ls_src and "import db_target" not in ls_src)
+   'f"://127.0.0.1:{port()}"' in ls_src and not helpers_used(ls_src), helpers_used(ls_src))
+ok("...and the rule catches it: a copy that imports one of them fails it",
+   all(helpers_used(f"{ls_src}\n{line}\n") for line in ("import lgauth", "from db_target import mongo")))
 
 # --------------------------------------------------------------------------------------------- 8-12
 print("8-12. the administrators' bell and the task monitor never show a sign-in name")

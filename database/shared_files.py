@@ -18,13 +18,17 @@ platform shows about the pipeline is written here by the pipeline, without any p
   code_check.json              the pipeline's own code check against its release's fingerprints (the daily code check)
   secrets_check.json           the content check of the pipeline's folder (secrets_gate.py) at the end of the run
   suspected-packages.json      the library check's report for the pipeline's libraries, when there is one
+  mail_cert_state.json         what the pipeline makes of the mail server's certificate, with its fingerprint
+                               (mail_sources.py), for Settings -> Workers and the bell
   .pipeline.lock               the run lock (run.sh and the pipeline take it here), so the platform can see a run is
                                busy and pause the pipeline while it changes the database
   lib/mail_auth.py, lib/worker_settings.py, lib/secrets_gate.py, lib/switches.py
                                copies of the pipeline's own modules the platform runs (one copy of their rules)
 
-The folder is 755, every file 644, each written whole (a new file beside it, then renamed over it: a reader never
-sees half a file, and a link in its place is replaced, never followed). NAMES is the complete list: write() refuses
+Every run of the pipeline sets the modes (settle): with one account for the pipeline and the platform the folders are
+700 and the files 600; with two, 755 and 644, so the platform can read them. A new file follows its folder (finish).
+Each is written whole (a new file beside it, then renamed over it: a reader never sees half a file, and a link in its
+place is replaced, never followed). NAMES is the complete list: write() refuses
 any other name, and tests/test_shared_files.py and the platform's tests/check_pipeline_writers.py hold every writer
 of the pipeline to it. after_run() is called once at the end of every pipeline run and never raises.
 Standard library only (the platform's at_rest.py and deploy/stale_files.py are used when the platform is beside it).
@@ -44,7 +48,7 @@ LIB = "lib"
 LOCK = ".pipeline.lock"
 NAMES = ("web_settings.json", "pipeline_status.json", "quarterly_purge_status.json", "mail_state.sqlite", "held.json",
          "confirmed_requests.json", "report_files.json", "storage.json", "code_check.json", "secrets_check.json",
-         "suspected-packages.json", LOCK, "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py",
+         "suspected-packages.json", "mail_cert_state.json", LOCK, "lib/mail_auth.py", "lib/worker_settings.py", "lib/secrets_gate.py",
          "lib/switches.py")
 LIB_MODULES = ("switches", "mail_auth", "worker_settings", "secrets_gate")
 REPORT_FOLDERS = ("attachments_backup", "unzipped_backup")
@@ -54,7 +58,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def folder(pdir=None, create=True):
-    """<pdir>/shared (755), made when asked. ValueError when it is a link or not a folder."""
+    """<pdir>/shared, made when asked (755, as run.sh makes it; settle() closes it). The mode of one that is there
+    stays. ValueError when it is a link or not a folder."""
     d = Path(pdir or HERE) / SHARED
     if d.is_symlink() or (d.exists() and not d.is_dir()):
         raise ValueError(f"{d} is not a plain folder")
@@ -67,13 +72,105 @@ def folder(pdir=None, create=True):
         for x in (d, d / LIB):
             if x.is_symlink():
                 raise ValueError(f"{x} is not a plain folder")
-            if x.stat().st_uid == os.geteuid() and stat.S_IMODE(x.stat().st_mode) != 0o755:
-                os.chmod(x, 0o755)  # nosec B103: shared/ is read by the web service by design; no secret is kept there
     return d
 
 
+def _set(fd, top, closed):
+    """The owner and mode of an open file or folder of shared/ (top: the stat of shared/ itself). What root made goes to
+    the owner of shared/ first and is closed only then: closed but still root's, it would lock out the next run."""
+    st = os.fstat(fd)
+    is_dir = stat.S_ISDIR(st.st_mode)
+    if not is_dir and (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1):      # a second name may lie outside shared/
+        return
+    if os.geteuid() == 0 and st.st_uid == 0 and top.st_uid != 0:
+        try:
+            os.fchown(fd, top.st_uid, top.st_gid)
+        except OSError:                             # a disk that keeps no owners: open, as before
+            closed = False
+    if os.geteuid() == st.st_uid or (os.geteuid() == 0 and st.st_uid in (0, top.st_uid)):
+        os.fchmod(fd, (0o700 if closed else 0o755) if is_dir else (0o600 if closed else 0o644))
+
+
+def finish(fd, shared):
+    """A new file of shared/, before it is renamed into place: 600 in a closed folder, else 644."""
+    top = os.stat(shared, follow_symlinks=False)
+    _set(fd, top, not top.st_mode & 0o077)
+
+
+def _data_owner(plat):
+    """The platform's account: the owner of its data/ (the service writes there). None when data/ is a link."""
+    st = os.stat(plat / "data", follow_symlinks=False)
+    return st.st_uid if stat.S_ISDIR(st.st_mode) else None
+
+
+def _platform_owner(pdir, env):
+    """(the platform's account, "") or (None, why it is not known)."""
+    named = _mapping(env or {}).get("PLATFORM_DIR")
+    try:
+        plat = _platform_beside(pdir, env)
+        if not plat:
+            return None, "no Looking Glass platform was found (PLATFORM_DIR in .env, else the folders beside the pipeline)"
+        if named and plat != Path(named).resolve():
+            return None, "PLATFORM_DIR in .env names no platform this account can read"
+        return _data_owner(plat), "the platform's data/ is a link or not a folder"
+    except OSError:
+        return None, "the platform's data/ cannot be looked at"
+
+
+def _set_names(dfd, names, top, closed):
+    for n in names:
+        try:
+            fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except OSError:                             # not there, a link, or another account's
+            continue
+        try:
+            if closed or os.fstat(fd).st_uid != 0:  # with two accounts, what root left stays as it is
+                _set(fd, top, closed)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def settle(pdir, env=None, log=None):
+    """The modes of shared/, at every run, once .env is read (PLATFORM_DIR) and the run lock is held: the owner of
+    shared/ is compared with the platform's. The same: 700 and 600. Another: 755 and 644. Not known: no mode changes.
+    The folder first, which alone keeps other accounts out. Returns True, False or None; never raises."""
+    say = log.info if log is not None else (lambda *a: None)
+    try:
+        dfd = os.open(str(folder(pdir, create=False)), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (OSError, ValueError) as exc:
+        say("[SHARED] the modes of shared/ stay as they are: it cannot be opened (%s)", type(exc).__name__)
+        return None
+    try:
+        top = os.fstat(dfd)
+        owner, why = _platform_owner(pdir, env)
+        if os.geteuid() not in (0, top.st_uid):
+            owner, why = None, "this run's account is not the one shared/ belongs to"
+        if owner is None:
+            say("[SHARED] the modes of shared/ stay as they are: %s", why)
+            return None
+        one = owner == top.st_uid
+        if not one:
+            say("[SHARED] shared/ stays readable by other accounts (755, its files 644): the platform runs under "
+                "another account than the one shared/ belongs to, and has to read it")
+        os.fchmod(dfd, 0o700 if one else 0o755)
+        _set_names(dfd, [LIB] + [n for n in NAMES if "/" not in n], top, one)
+        lfd = os.open(LIB, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+        try:
+            _set_names(lfd, [n.split("/", 1)[1] for n in NAMES if "/" in n], top, one)
+        finally:
+            os.close(lfd)
+        return one
+    except OSError as exc:
+        say("[SHARED] the modes of shared/ could not all be set (%s): the next run tries again", type(exc).__name__)
+        return None
+    finally:
+        os.close(dfd)
+
+
 def write(pdir, name, data):
-    """Write shared/<name> whole (bytes or str), mode 644. name must be one of NAMES. Returns its path."""
+    """Write shared/<name> whole (bytes or str), its mode by finish(). name must be one of NAMES. Returns its path."""
     if name not in NAMES or name == LOCK:
         raise ValueError(f"{name!r} is not one of the shared files (shared_files.NAMES)")
     d = folder(pdir)
@@ -85,7 +182,7 @@ def write(pdir, name, data):
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
-            os.fchmod(fh.fileno(), 0o644)
+            finish(fh.fileno(), d)
             os.fsync(fh.fileno())
         os.replace(tmp, target)
     except BaseException:
@@ -153,7 +250,6 @@ def copy_sqlite(pdir, src, name="mail_state.sqlite"):
         return False
     d = folder(pdir)
     fd, tmp = tempfile.mkstemp(dir=str(d), prefix=f".{name}.", suffix=".tmp")
-    os.close(fd)
     try:
         con = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=10)
         try:
@@ -167,7 +263,7 @@ def copy_sqlite(pdir, src, name="mail_state.sqlite"):
                 out.close()
         finally:
             con.close()
-        os.chmod(tmp, 0o644)
+        finish(fd, d)
         os.replace(tmp, d / name)
     except BaseException:
         try:
@@ -175,6 +271,8 @@ def copy_sqlite(pdir, src, name="mail_state.sqlite"):
         except OSError:
             pass
         raise
+    finally:
+        os.close(fd)                                # only now: closed earlier, it would drop SQLite's own locks
     return True
 
 

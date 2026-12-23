@@ -304,6 +304,33 @@ try:
        and not any(":" in w for w, _ in badges), badges[:4])
     ok("…the heading line itself never repeats the device's part", not any("used for it" in s or "exposure for it" in s
                                                                             for _, _, s in drawn if s.startswith("T90")))
+    # a section's heading stays with its intro and its first block, wherever on the page it falls (2026-12-22)
+    import combo_pdf
+    _text, lines, alone = combo_pdf.AnalystDoc.text, [], []
+
+    def _rec_text(self, x, y, t, *a, **k):
+        lines.append((self.page, str(t)))
+        return _text(self, x, y, t, *a, **k)
+
+    impact = [{"flag": "f", "level": "high", "label": "Example impact", "text": "What it can lead to. " * 12, "reports": ["R0", "R1"]}]
+    combo_pdf.AnalystDoc.text = _rec_text
+    try:
+        for size, words in (("a short", "Limit access to the service."), ("a tall", "Limit access to the service from the internet. " * 25)):
+            one = dict(techs[0], defend=[{"id": f"M10{j}", "name": f"Mitigation {j}", "text": words + f" {j}"} for j in range(3)])
+            for n in range(0, 44, 2):                  # the sections starting lower and lower down the page
+                lines.clear()
+                APDF.alone(dict(adv, impact=impact, kinds_line="\n".join(["a line"] * (n + 1)), attack={"version": "20.1", "techniques": [one]}),
+                           {"platform_label": "Advisory", "scope": "s", "header": "h", "selection": "s", "day": "2026-11-13", "generated_by": "t"})
+                for head, intro, block in (("Impact", "What the exposures and events", "Example impact"),
+                                           ("MITRE ATT&CK techniques", "MITRE ATT&CK v20.1", "T9000 Keep 0 ·"),
+                                           ("How to defend: MITRE ATT&CK mitigations", "For each technique above", "T9000 Keep 0")):
+                    pages = [next((p for p, s in lines if s == head), None), next((p for p, s in lines if s.startswith(intro)), None),
+                             next((p for p, s in lines if (s == block if block.endswith("0") else s.startswith(block))), None)]
+                    if None in pages or len(set(pages)) != 1:
+                        alone.append((head, size, n, pages))
+    finally:
+        del combo_pdf.AnalystDoc.text                  # back to the inherited one
+    ok("Impact, the techniques and the mitigations: heading, intro and first block on one page, wherever they start", not alone, alone)
 except Exception as e:      # noqa: BLE001
     ok("every technique's lines, from its heading to its MITRE link, are on one page", False, f"{type(e).__name__}: {e}")
 finally:

@@ -19,7 +19,7 @@
     },
     fromBuf(b) {
       let s = ""; for (const x of new Uint8Array(b)) s += String.fromCharCode(x);
-      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
     },
   };
   const credJSON = (c) => {
@@ -112,7 +112,7 @@
             catch (e) { err.textContent = window.LGLoader.errorText(e, true); ok.disabled = false; inp.select(); }
           };
           ok.addEventListener("click", send);
-          inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+          inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void send(); } });
           row.append(ok, cancel);
           if (info.also_passkey) {
             const pk = el("button", "pill-btn", "Use a passkey instead"); pk.type = "button";

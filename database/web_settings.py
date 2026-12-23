@@ -11,14 +11,15 @@ password, API key or secret, or database account.
 The copy holds a FIXED list of keys (KEYS), never a key that names a password, secret, key, token or account
 (NEVER_RX: such a key is left out even when listed), and one yes/no: whether a Shadowserver API key and secret are
 saved (the web app needs to know that, not the values). It is written atomically (a temporary file in the same folder,
-then renamed over), mode 644, by the pipeline at every run, after every change to .env (worker_settings.write_env,
+then renamed over), its mode by shared_files.finish, by the pipeline at every run, after every change to .env (worker_settings.write_env,
 confirm_request.sh, the installer) and once by the update steps:
 
     .venv/bin/python -I web_settings.py                 (in the pipeline's folder; --env-file PATH for another .env)
 
-Self-contained (standard library only): the other tools call write_safely(env_file) and nothing else.
+Standard library and shared_files.py only: the other tools call write_safely(env_file) and nothing else.
 """
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
@@ -76,9 +77,17 @@ def build(env):
             "api_key_set": all(str(env.get(k) or "").strip() for k in API_KEYS)}
 
 
+def _shared_files():
+    """shared_files.py by its path beside this file: worker_settings.py loads this one so, with python -I."""
+    spec = importlib.util.spec_from_file_location("shared_files", str(HERE / "shared_files.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def write(env_file=None, out_dir=None):
     """Write the copy for env_file (default: .env in this folder) into out_dir (default: shared/ beside env_file, the
-    one folder of the pipeline the platform's services read; made 755 when missing). Atomic, mode 644. Returns its
+    one folder of the pipeline the platform's services read; made 755 when missing). Atomic. Returns its
     path. OSError when .env cannot be read or the copy cannot be written."""
     env_file = Path(env_file) if env_file else HERE / ".env"
     folder = Path(out_dir) if out_dir else env_file.parent / SHARED
@@ -96,7 +105,7 @@ def write(env_file=None, out_dir=None):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
             fh.flush()
-            os.fchmod(fh.fileno(), 0o644)
+            _shared_files().finish(fh.fileno(), folder)
             os.fsync(fh.fileno())
         os.replace(tmp, folder / NAME)       # a symlink in its place is replaced, never followed
     except BaseException:
@@ -131,7 +140,7 @@ def main(argv=None):
     except OSError as exc:
         print(f"FAIL: the settings for the web app could not be written: {exc}")
         return 1
-    print(f"OK: wrote {p} (no passwords, keys or accounts; mode 644)")
+    print(f"OK: wrote {p} (no passwords, keys or accounts)")
     return 0
 
 

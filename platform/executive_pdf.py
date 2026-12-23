@@ -58,7 +58,7 @@ TXT, DIM, MUTE = HexColor("#eef2fb"), HexColor("#9aa6bf"), HexColor("#6b7690")
 BLUE, VIOLET, TEAL, AMBER, RED, SLATE = (HexColor(x) for x in ("#5b8def", "#8b5cf6", "#22c3a6", "#f5b54a", "#ef5d6c", "#7d8aa8"))
 PALETTE = [HexColor(x) for x in ("#5b8def", "#8b5cf6", "#22c3a6", "#f5b54a", "#ef6f8a", "#38bdf8", "#a3e635", "#f97316", "#c084fc", "#94a3b8")]
 fmt = lambda n: f"{int(round(n or 0)):,}"
-from shares import cut, other, pct  # noqa: E402,F401  (one rule for every share: a part is never "0%" or "100%"; 2026-11-26)
+from shares import count, cut, other, pct  # noqa: E402,F401  (one rule for every share: a part is never "0%" or "100%"; 2026-11-26)
 
 
 class Doc:
@@ -722,7 +722,7 @@ class Doc:
                 if r.get("epss") is not None and r["epss"] >= .1:
                     tx = self.pill(tx, yy - 21, f"EPSS {pct(r['epss'])}", AMBER)
                 if r.get("infection"):
-                    tx = self.pill(tx, yy - 21, "Infection / category · calling botnet sinkholes", RED)
+                    tx = self.pill(tx, yy - 21, "Infection / category · network communications", RED)
                 elif not r.get("cve"):
                     tx = self.pill(tx, yy - 21, "Configuration / exposure", SLATE)
             elif r.get("family"):
@@ -867,7 +867,7 @@ def build(d, enr, meta):
     y = doc.wrap(M, y - 22, d["findings"][0] if d["findings"] else "Nothing was reported for this selection.", W - 2 * M - 120, 17, TXT, True, 21, 2) - 4
     tiles = [(fmt(k["devices"]), "Affected devices", "infected or attacking", BLUE), (fmt(k["infections"]), "Infections", "families and categories", VIOLET),
              (fmt(k["multi_infected"]), "Several infections", "devices to clean up first", AMBER), (fmt(k["cross_report"]), "In several reports", "devices seen by more than one report", RED),
-             (fmt(k["regions"]), "Regions affected", f"{fmt(k['networks'])} networks", TEAL), (fmt(k["events"]), "Events", f"{pct(k['share_of_day'], 1)} of the day", SLATE)] if comms else \
+             (fmt(k["regions"]), "Regions affected", count(k["networks"], "network"), TEAL), (fmt(k["events"]), "Events", f"{pct(k['share_of_day'], 1)} of the day", SLATE)] if comms else \
             [(fmt(k["hosts"]), "Internet-facing hosts", f"{fmt(k['services'])} services exposed", BLUE), (fmt(k["vulnerable_hosts"]), "Hosts with an issue", f"{pct(k['vulnerable_hosts'] / max(1, k['hosts']))} of the hosts", AMBER),
              (fmt(k["kev_hosts"]), "Actively exploited", f"{fmt(k['kev_cves'])} CVEs in CISA KEV", RED), (fmt(k["critical_cves"]), "Critical CVEs", "CVSS 9 or more", VIOLET),
              (fmt(k["multi_issue"]), "Several issues", "largest attack surface", TEAL), (fmt(k["records"]), "Records", f"{pct(k['share_of_day'], 1)} of the day", SLATE)]

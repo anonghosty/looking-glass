@@ -13,7 +13,7 @@ an analyst. Then:
   finding with a reply and their own codes;
 * management, in between, filters the Executive portal by the code (counts only) and reads both sides on the finding.
 
-The code is a hash of the platform, the day and the selection; what it stands for is kept in the code book
+The code is random and says nothing about its selection; what it stands for is kept in the code book
 (data/combo_codes.json, kind "a") with a description in which every host address is replaced by a count.
 
 API: POST /api/analyst-codes {platform, kind, value | query, at, title, text} (analysts, admins: roles that see
@@ -448,7 +448,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         b = reqjson.obj()
         platform = "services" if b.get("platform") == "services" else "comms"
         title = str(b.get("title") or "").strip()[:140]
@@ -589,7 +589,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         j = book.own_job(jid) if hasattr(book, "own_job") else None
         if not j or not j.get("inputs"):
             return jsonify(error="This search has expired (finished searches are kept for an hour): run it again."), 404
@@ -920,7 +920,7 @@ def install(app, ctx):
         if not ctx["csrf_ok"]():
             return jsonify(error="Refused (the request did not come from this page)."), 403
         if not ctx["fresh"]():                             # it makes a code: a change (audit 2026-11-27, 1-9)
-            return jsonify(error="Sign in again to make changes (your session is older than 12 hours)."), 403
+            return jsonify(error=ctx.get("old_session", str)("Sign in again to make changes (your session is older than 12 hours).")), 403
         # no Demo-mode refusal here: researchers are masked viewers (is_demo() is true for them) and they are the ones
         # who tick; the answer is a code and counts only, never an address (2026-11-14: the first version refused them)
         code = (code or "").strip().upper()
@@ -940,7 +940,7 @@ def install(app, ctx):
                 if e.get("kind") == "a" and s.get("from_code") == code and s.get("issue") == name:
                     # made earlier by a viewer who sees hosts: the 5-device hold still applies to this viewer
                     if held and (e.get("hosts") or 0) < small_codes.MIN_HOSTS:
-                        return jsonify(error=small_codes.HELD), 409
+                        return jsonify(error=small_codes.HELD_BEACONS), 409
                     return jsonify(code=c, hosts=e.get("hosts"), records=e.get("records"), name=name)
         host = (lambda e: e.get("src_ip") or "") if entry["platform"] == "comms" else (lambda e: e.get("ip") or "")
         hosts = {host(e) for e in records(entry) if host(e)}
@@ -954,7 +954,7 @@ def install(app, ctx):
         beacon = (entry.get("sel") or {}).get("beacon")
         if beacon and not small_codes.viewer_sees_hosts() and len(ips) < small_codes.MIN_HOSTS:
             # a selection made from decoded beacons: never narrowed below 5 devices for a viewer who does not see hosts
-            return jsonify(error=small_codes.HELD), 409
+            return jsonify(error=small_codes.HELD_BEACONS), 409
         evs = []
         for iso in cr.get("days") or []:
             d = ctx["day"]("services", iso)

@@ -155,6 +155,8 @@ kept = ic.install(proj, r, good_k, by="tester")
 tls = os.path.join(proj, "data", "tls")
 ok("the certificate and its chain are installed, the key owner-only", open(os.path.join(tls, "cert.pem")).read() == r["fullchain"]
    and oct(os.stat(os.path.join(tls, "key.pem")).st_mode & 0o777) == "0o600" and oct(os.stat(tls).st_mode & 0o777) == "0o700")
+ok("…the certificate is its owner's alone too: Looking Glass's own account reads it, Caddy has a copy (deploy/caddy_front.sh)",
+   os.stat(os.path.join(tls, "cert.pem")).st_mode & 0o777 == 0o600, oct(os.stat(os.path.join(tls, "cert.pem")).st_mode))
 ok("…the previous pair is kept, not overwritten", kept and open(os.path.join(kept, "cert.pem")).read() == "old certificate\n")
 meta = json.load(open(os.path.join(tls, "meta.json")))
 ok("…its domain, expiry and fingerprint are noted for the bell", meta["domain"] == D and meta["fingerprint"] == r["info"]["fingerprint"])

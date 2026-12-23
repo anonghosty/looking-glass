@@ -51,7 +51,7 @@ $LOG {
     copytruncate
     su $OWNER
 }"
-  if [ "$(cat "$RULE" 2>/dev/null)" != "$want" ]; then
+  if [[ "$(cat "$RULE" 2>/dev/null)" != "$want" ]]; then
     printf '%s\n' "$want" > "$RULE.new" && chmod 644 "$RULE.new"
     if logrotate -d "$RULE.new" >/dev/null 2>&1; then mv "$RULE.new" "$RULE"; echo "Written: $RULE"
     else rm -f "$RULE.new"; echo "logrotate refused the rule (logrotate -d); nothing written." >&2; exit 1; fi
@@ -59,7 +59,7 @@ $LOG {
     echo "Already in place: $RULE"
   fi
 fi
-if [ $NOW = 1 ] && [[ -f "$RULE" ]] && [[ -s "$LOG" ]]; then
+if [[ $NOW = 1 ]] && [[ -f "$RULE" ]] && [[ -s "$LOG" ]]; then
   before=$(du -h "$LOG" | cut -f1)
   logrotate -f "$RULE" && echo "Rotated now: $LOG was $before, now $(du -h "$LOG" | cut -f1) (the old part is kept beside it, compressed at the next run)."
 fi

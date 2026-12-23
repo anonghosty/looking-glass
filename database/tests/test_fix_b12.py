@@ -159,7 +159,7 @@ class Client:
 
 def settings(base, workers=1):
     return sp.Settings(env_file=Path(base) / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox",
-                       imap_verify_tls=True, mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base),
+                       mongo={}, mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(base),
                        workers=workers, insert_chunk=3, download_threads=1, fetch_batch=5, days=1)
 
 
@@ -248,6 +248,7 @@ def t_12_2():
         for k in ("REPORT_SOURCE", "SHADOWSERVER_API_KEY", "SHADOWSERVER_API_SECRET"):
             os.environ.pop(k, None)
         with mock.patch.object(sp.mail_sources, "make_source", lambda env=None: FakeSrc()), \
+                mock.patch.object(sp.mail_sources, "LEARNED", base / "secrets" / sp.mail_sources.LEARNED_NAME), \
                 mock.patch.object(sp.mail_auth, "Log", broken_log):
             stats = Counter()
             try:

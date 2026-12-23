@@ -75,6 +75,7 @@
   // showed under the line)
   const usersWrap = $("usersTable")?.closest(".table-wrap") || $("usersTable");
   if ($("adLoading") && usersWrap) usersWrap.hidden = true;
+  const showUsers = () => window.LGLoader.later(loadUsers(), (words) => banner(`Could not show the users: ${words}`, true));
   async function loadUsers() {
     let d; try { d = await getJSON("/api/admin/users"); } catch (e) { banner(`Could not load users: ${window.LGLoader.errorText(e)}`, true); return; }
     finally { $("adLoading")?.remove(); if (usersWrap) usersWrap.hidden = false; window.LGLoader?.ready(); }
@@ -110,7 +111,7 @@
       // active accounts: the new role applies at once; pending accounts: it is kept (CHOSEN) and applied by Approve
       sel.addEventListener("change", () => {
         if (u.status === "pending") CHOSEN[u.name] = sel.value;
-        else act(u.name, "role", { role: sel.value }, `Role of ${u.name} changed to ${sel.value}.`);
+        else void act(u.name, "role", { role: sel.value }, `Role of ${u.name} changed to ${sel.value}.`);
       });
       sel.title = ROLE_INFO[u.role] || "";
       sel.disabled = u.first;
@@ -154,7 +155,7 @@
         btn("Reset passkeys", "", async () => {
           if (!await window.LGConfirmList.ask({ title: `Remove every passkey of ${u.name}?`, yes: "Remove the passkeys", danger: true,
             text: "They are signed out, sign in with their authenticator code and register new passkeys." })) return false;
-          try { const j = await post(`/api/admin/users/${encodeURIComponent(u.name)}/passkeys/reset`, {}); banner(`${u.name}'s passkeys reset (${j.removed || 0} removed).`); loadUsers(); return true; }
+          try { const j = await post(`/api/admin/users/${encodeURIComponent(u.name)}/passkeys/reset`, {}); banner(`${u.name}'s passkeys reset (${j.removed || 0} removed).`); showUsers(); return true; }
           catch (e) { banner(window.LGLoader.errorText(e, true), true); return false; }
         });
         btn("Delete", "danger", async () => await window.LGConfirmList.ask({ title: `Delete the account ${u.name}?`, text: "This cannot be undone.", yes: "Delete", danger: true }) && act(u.name, "delete", {}, `${u.name} deleted.`));
@@ -170,10 +171,10 @@
     for (const r of roleNames) { box.append(el("dt", null, shown(r)), el("dd", null, ROLE_INFO[r] || "")); }
   }
   async function act(name, action, extra, ok) {
-    if (!action) { loadUsers(); return; }           // pending: the role is applied on approval
+    if (!action) { showUsers(); return; }           // pending: the role is applied on approval
     let done = false;
     try { await post(`/api/admin/users/${encodeURIComponent(name)}`, { action, ...extra }); banner(ok); done = true; } catch (e) { banner(window.LGLoader.errorText(e, true), true); }
-    loadUsers();
+    showUsers();
     return done;                                     // the button that asked stays disabled only when it worked
   }
 
@@ -264,7 +265,7 @@
         b.disabled = true;
         try { const x = await post("/api/admin/lockouts/unlock", r.kind === "address" ? { ip: r.ip } : { ip: r.ip, name: r.key || r.name });   // an unknown name: its key
           banner(`Unlocked: ${what}.` + (x.address_locked ? " The whole address is locked too, so they still wait: unlock the address as well." : "")); drawLocks(x.locked || [], lim); }
-        catch (e) { b.disabled = false; banner(window.LGLoader.errorText(e, true), true); loadLocks(true); }
+        catch (e) { b.disabled = false; banner(window.LGLoader.errorText(e, true), true); window.LGLoader.later(loadLocks(true)); }
       });
       td.append(b); tr.append(td); tb.append(tr);
     }
@@ -276,7 +277,7 @@
   if (first === "audit" || first === "sessions") { location.replace(first === "sessions" ? "/audit#sessions" : "/audit"); return; }   // moved to the audit page
   const avail = tabs.map((b) => b.dataset.tab);
   show(avail.includes(first) ? first : avail[0]);
-  if ($("locksBadge")) loadLocks(true);                   // the badge shows locks from any tab
+  if ($("locksBadge")) window.LGLoader.later(loadLocks(true));   // the badge shows locks from any tab; quiet: the tab itself says when they cannot be read
   // the 30-second refresh never redraws the users table under the admin (audit 2026-11-27, 9-6: a role box, a button or
   // the table's place was replaced while they used it): not while the keyboard focus or the pointer is in the table, a
   // request of theirs runs (its action button is disabled meanwhile; the first administrator's role box always is, and is
@@ -288,8 +289,8 @@
   };
   setInterval(() => {
     if (document.querySelector("dialog[open]")) return;   // a question is open (confirm-list.js, lg-stepup.js): nothing is redrawn under it
-    const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) loadUsers();
-    if ($("locksBadge")) loadLocks(true);
+    const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) window.LGLoader.later(loadUsers());
+    if ($("locksBadge")) window.LGLoader.later(loadLocks(true));
     if ($("scBadge")) window.LGSignupConflicts?.load(true); }, 30000);   // its badge (and list) kept current, as the locks'
   void PERMS;
 })();

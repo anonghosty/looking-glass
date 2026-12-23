@@ -74,6 +74,7 @@ EXEMPT = {
     "POST /api/admin/update": "looking for a release; installing one (kind update) is a rule, every time",
     "POST /api/pipeline/apikey/check": "tests the key that is set; changes nothing",
     "POST /api/pipeline/lock": "locks the Workers settings again (the safe direction)",
+    "POST /api/pipeline/mail-certificate/off": "no longer accepts the mail server's expired certificate (the safe direction)",
     "POST /api/connectors/test": "tests a target; changes nothing (every change to a target is a rule)",
 }
 WRITE = {"POST", "PUT", "PATCH", "DELETE"}
@@ -101,6 +102,7 @@ ok("every admin and settings write is a step-up rule or in EXEMPT", not missing,
 gone = sorted(k for k in EXEMPT if k not in seen)
 ok("…every EXEMPT entry is a real route", not gone, gone)
 NAMED = [("POST", "/api/admin/sessions/0123456789abcdef/end", "accounts", True),
+         ("POST", "/api/pipeline/mail-certificate", "mailcert", True),
          ("POST", "/api/admin/lockouts/unlock", "accounts", True),
          ("POST", "/api/settings/region-matches", "settings", False),
          ("POST", "/api/admin/config/restart", "settings", False)]

@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as base:
 asrc = open(os.path.join(HERE, "advisory.py"), encoding="utf-8").read()
 ok("the advisory builds its impact with it (no second copy)", "imp.summary(reps" in asrc and asrc.count("by_flag.setdefault") == 1)
 psrc = open(os.path.join(HERE, "advisory_pdf.py"), encoding="utf-8").read()
-ok("one drawing for both PDFs", psrc.count('f.heading("Impact")') == 1 and 'draw_impact(f, a.get("impact"), "this advisory")' in psrc)
+ok("one drawing for both PDFs", psrc.count('f.heading("Impact"') == 1 and 'draw_impact(f, a.get("impact"), "this advisory")' in psrc)
 cpsrc = open(os.path.join(HERE, "combo_pdf.py"), encoding="utf-8").read()
 ok("the analysts' PDF draws it (an advisory has it on its own pages)", 'advisory_pdf.draw_impact(f, d["impact"], "this report")' in cpsrc and 'd.get("impact") and not adv' in cpsrc)
 ok("the package is given it (the report's own and also-seen-in reports)", 'data["impact"] = ctx["impact_of"](data["ref_reports"])' in csrc)
