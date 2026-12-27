@@ -255,6 +255,9 @@ try:
     r = refresh(c, SID, proof(K1, ch))
     ok("the proof with the device's key: 200, a new bound cookie", r.status_code == 200 and "lg_bound=" in " ".join(r.headers.getlist("Set-Cookie")))
     ok("…and the session is served again", me(c) == 200)
+    ok("…and the renewed session still carries what its account said at the sign-in, so a change of the account ends it",
+       "mark" in sessions.s[KEY] and auth.session_holds(users.get(ANALYST), sessions.s[KEY])
+       and not auth.session_holds({**users.get(ANALYST), "sessions_mark": "another"}, sessions.s[KEY]))
     r = refresh(c, SID, proof(K1, ch))
     ok("the same proof again (the challenge was used): 403 with a new challenge", r.status_code == 403 and challenge_of(r)[0] not in (None, ch))
     ch = challenge_of(r)[0]

@@ -63,12 +63,15 @@ Steps marked **(security)** are hardening, required on every installation ([../d
 ## What you need
 
 The installer, `deploy/install.sh`, the pipeline's `deploy.sh` and `deploy/update_libraries.sh` check the first three
-rows first and refuse anything else, naming what failed (on its own: `python3 platform/deploy/safe_libraries.py check-machine`).
+rows first and refuse what cannot work, naming what failed (on its own: `python3 platform/deploy/safe_libraries.py check-machine`).
+
+**Warning:** Use an Ubuntu LTS release only (24.04 LTS or 26.04 LTS), never an interim one such as 26.10: only LTS is tested,
+and interim releases get updates for nine months. The installer warns and goes on.
 
 | | |
 |---|---|
-| Operating system | **Ubuntu 24.04 or later** only (`/etc/os-release`), Desktop or Server, with systemd, on the computer, in a virtual machine or on WSL 2 (Windows 10/11). Debian and Ubuntu-based systems are refused |
-| Python | **3.12, 3.13 or 3.14**, with `venv` (Ubuntu's `python3`) |
+| Operating system | **Ubuntu 24.04 LTS or 26.04 LTS** only, Desktop or Server, with systemd; also in a virtual machine or WSL 2 (Windows 10/11). Debian and Ubuntu-based systems are refused |
+| Python | **3.12 or 3.14**, with `venv` (Ubuntu's `python3`) |
 | Processor | **x86_64** (Intel, AMD; with AVX when MongoDB runs on this computer) or **aarch64** (64-bit ARM) |
 | A computer of its own | with no other users |
 | Countries | every country and territory (ISO 3166-1); regions maps for about 200, the rest drawn as one area |
@@ -94,8 +97,8 @@ portal shows it). Measured with made-up data:
 
 The estimate adds about 1.3 GB per 100,000 records a day. Server figures include Ubuntu (about 1 GB) and a large PDF
 or ZIP (up to 0.4 GB). After a week, `tools/resource_check.py` compares your use with `RESOURCE_WEB_MB` and
-`RESOURCE_MONGO_MB` (4096 each). To use less, lower `MGMT_PAST_RECORDS` (records the Executive portal keeps in memory,
-3,000,000 by default; older days come from MongoDB) and set `ANALYST_DAY_KEEP=1` (default 3).
+`RESOURCE_MONGO_MB` (4096 each). To use less, lower `MGMT_PAST_RECORDS` and set `ANALYST_DAY_KEEP=1`
+([CONFIGURATION.md](CONFIGURATION.md#advanced)).
 
 ## Who can reach Looking Glass: `ACCESS_MODE`
 
@@ -128,11 +131,9 @@ another server (*Use an internal MongoDB on another server of your network*):
   row index); a new, empty name is fine. A database holding something else is never written into: the installer offers
   to **create a new database for Looking Glass on that server**, or to **install MongoDB on this computer instead**.
 - **Accounts:** with an administrator account there, it creates the platform's read-only and the pipeline's accounts;
-  for someone else's MongoDB, `--print` on the account scripts (A5) shows its administrator the commands.
+  someone else's MongoDB: A5.
 
-Settings: [CONFIGURATION.md](CONFIGURATION.md#database) (`MONGO_HOST`, `MONGO_TLS`, `MONGO_TLS_CA_FILE`,
-`MONGO_TLS_CERT_KEY_FILE`, `MONGO_ALLOW_PLAINTEXT`), checked at installation, before every update, on every pipeline
-run and daily.
+Settings, and when they are checked: [CONFIGURATION.md](CONFIGURATION.md#database).
 
 ### MongoDB on another computer: the certificate
 
@@ -310,8 +311,8 @@ For a TV, wall screen or colleagues' computers:
    Your organisation's CA certificate can replace the two files in `data/tls/`. **Never click past a certificate
    warning for Looking Glass**: on a screen that trusts the certificate it means something is wrong; tell the
    administrator. The certificate is named after the first name you give (`deploy/make_tls_cert.sh lookingglass.example.org`),
-   else this computer's name, never the product's, so scanners cannot list installations by it. Run the script
-   again to replace a certificate an older version named "Looking Glass" (old pair kept in `data/tls/previous-<time>/`).
+   else this computer's name. Run the script again to replace a certificate made by an older version (old pair kept in
+   `data/tls/previous-<time>/`).
 2. **Listen on the network:** `deploy/install.sh --network`, the A4 commands, `sudo systemctl restart looking-glass`.
 3. **`.env`:** `ACCESS_MODE=private` with `VIEWER_NETWORKS=<screen address or range>` (for example `192.168.10.0/24`),
    or `ACCESS_MODE=public`; other host names in `ALLOWED_HOSTS`. Then `deploy/reload.sh`.
@@ -335,13 +336,17 @@ Requirements: [What you need](#what-you-need).
 ```bash
 sudo apt update && sudo apt install -y python3-venv python3-pip git curl openssl ufw
 sudo apt install -y age   # optional
-sudo adduser --system --group --home /opt/looking-glass lookingglass     # a dedicated service account
+sudo adduser --system --group --home /opt/looking-glass lookingglass     # a service account
 sudo -u lookingglass -H git clone https://github.com/anonghosty/looking-glass.git /opt/looking-glass/src   # the code
 ```
 Install MongoDB and the pipeline from `/opt/looking-glass/src/database` ([../../database/README.md](../database/README.md)),
 with `net.bindIp: 127.0.0.1` and `security.authorization: enabled` in `/etc/mongod.conf`. A MongoDB on another server
-accepts only this server, over TLS. With the pipeline under another account than `lookingglass`, every account on the
-server can read report file names, sender domains and mail subjects in `database/shared/`.
+accepts only this server, over TLS. With the pipeline under another account than `lookingglass`, keep
+`database/shared/` on a file system with ACLs (ext4 has them), so only these two accounts read it.
+If `sudo ./store_mongo_admin.sh` (pipeline) prints a command, run it at once: it blanks the administrator password in
+old copies of `.env`.
+Let no group write in the folders above `database/` and `platform/`, above all with accounts from a network directory
+(LDAP).
 
 ### B2. Platform
 ```bash
@@ -397,8 +402,9 @@ Looking Glass listens only on `127.0.0.1` (a port from 5000 to 5099), so slow co
   them, change the rules too), checks `https://lookingglass.example.org` through Caddy and records it in
   the audit log. Point the domain's DNS record at the server's public address.
 
-**Renewal:** the bell warns 30, 14 and 3 days before expiry. As Looking Glass's user (same checks; previous pair kept
-in `data/tls/previous-<time>/`; reload, site checked; copied to Caddy with one sudo):
+**Renewal:** the bell warns 30, 14 and 3 days before expiry, and once expired. As Looking Glass's user (same checks,
+nothing changed if one fails; previous pair kept in `data/tls/previous-<time>/`; audit-logged; reload, site checked;
+copied to Caddy with one sudo):
 ```bash
 manage/install_cert.sh lookingglass.example.org new.crt new.key ca-bundle.crt
 manage/install_cert.sh --check lookingglass.example.org new.crt new.key ca-bundle.crt   # the checks only
@@ -417,8 +423,8 @@ Trust the certificate on each screen after checking its fingerprint (A8). It is 
   Windows). Passkeys also need a name and a trusted certificate (Security → Sign-in check).
 - **A laptop that moves networks** gets a warning at unlisted addresses: use its name, or make the certificate again.
 
-A new address or name: run `deploy/make_tls_cert.sh` again (sudo may ask). If it says `NOT FINISHED` (exit code 3), run
-`sudo deploy/caddy_front.sh sync` at once: until then visitors get an error (502). Your own certificate authority:
+A new address or name: run `deploy/make_tls_cert.sh` again (sudo may ask). If it says `NOT FINISHED`, run the
+commands it prints at once: until then visitors get an error (502). Your own certificate authority:
 put its certificate in `data/tls/` and add `--ca-bundle` to setup.
 
 ### B4c. Caddy in front of a running installation **(security)**
@@ -482,13 +488,12 @@ In `.env`, then `sudo systemctl restart looking-glass`:
   ([Troubleshooting](TROUBLESHOOTING.md#every-page-says-only-bad-request-and-the-journal-says-a-request-did-not-carry-x-forwarded-for));
   an SSH tunnel to `<your port>` is refused too. The **last** `X-Forwarded-For` address and `X-Forwarded-Proto` count,
   so an appending proxy (`$proxy_add_x_forwarded_for`) cannot be fooled into `127.0.0.1`. Behind a CDN or load
-  balancer, have nginx's `real_ip` module replace the header, or sign-in limits and session binding see that proxy;
+  balancer, use nginx's `real_ip` module, so Looking Glass gets the visitor's own address;
 - `ALLOWED_HOSTS=lookingglass.example.org`;
 - `ACCESS_MODE=private` with `VIEWER_NETWORKS=` your CSIRT's address ranges, or `ACCESS_MODE=public`.
 
-Looking Glass sends **Strict-Transport-Security** itself over HTTPS: one year (`HSTS_MAX_AGE`, seconds);
-`HSTS_INCLUDE_SUBDOMAINS=1` and `HSTS_PRELOAD=1` only if every name under the domain is on HTTPS for good.
-`HEAVY_PER_USER` and `HEAVY_PER_MINUTE` limit heavy views ([CONFIGURATION.md](CONFIGURATION.md)); at the proxy: nginx
+Looking Glass sends **Strict-Transport-Security** itself over HTTPS (`HSTS_MAX_AGE`), and `HEAVY_PER_USER` and
+`HEAVY_PER_MINUTE` limit heavy views ([CONFIGURATION.md](CONFIGURATION.md#advanced)); at the proxy: nginx
 `limit_req_zone $binary_remote_addr zone=lg:10m rate=20r/s;` in `http {}` and `limit_req zone=lg burst=60 nodelay;` in
 the `location`, or Caddy's `rate_limit` plug-in.
 
@@ -507,10 +512,11 @@ sudo ufw enable
 With **Check the installation at the end**, the installer already ran steps 1 and 2 (plus `tests/check_libraries.py`,
 `deploy/verify_install.py --links-only`, the check before every service start, and in a git checkout the release
 signature, `deploy/verify_install.py --fetch`, else NOT RUN; NOT CHECKED when there is no release tag or GitHub cannot be
-reached). It never runs the test suite.
+reached). It never runs the full test suite, which is for a test system with made-up data only, never a live server
+([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation), also for what step 1 writes).
 
-1. Security protections (about 10 minutes, must end with **ALL PASSED**): creates and removes its own test accounts,
-   signs in and out, writes audit entries, changes none of your data; refuses to run without `LG_LIVE_RETEST=1`:
+1. Security protections (about 10 minutes, must end with **ALL PASSED**; the installer says NOT COMPLETE while there are no
+   records of the shown day or the day before: run it again once the next daily report is loaded):
    ```bash
    LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
    ```
@@ -520,8 +526,6 @@ reached). It never runs the test suite.
    tools/envcheck.sh
    deploy/verify_install.py
    ```
-   The full suite (`tests/run_all_checks.sh`) runs only on a test system with made-up data, never on a live server
-   ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-installation)).
 3. Sign in; in **Settings** choose your country and constituency ([USER_GUIDE.md](USER_GUIDE.md)).
 4. Network names instead of AS numbers: `.venv/bin/python manage/asn_registry.py 7`
 5. Restrict the Mapbox token to your site's address.
@@ -599,10 +603,9 @@ Problems after an update: [TROUBLESHOOTING.md, Install and update](TROUBLESHOOTI
 **`IMAP_VERIFY_TLS` is gone:** with `false`, `no`, `off` or `0` in the pipeline's `.env`, no e-mail is read until the
 line is removed. A mail server's own certificate goes in `IMAP_TLS_CA_FILE` first ([MAIL_SETUP.md](MAIL_SETUP.md), D).
 
-**`database/shared/`** is closed to other accounts at the pipeline's next run. With two accounts (B1), also after a later
-split, others on that server can read its report file names, sender domains and mail subjects. A second platform under
-another account that reads this pipeline, while a platform of the pipeline's own account stands beside it, loses its view,
-and there is no switch: it must run under the pipeline's account.
+**`database/shared/`** is closed to other accounts (two accounts: B1); the update, or the next run, closes an older one. A
+second platform or a monitor under a further account loses its view: run it under the platform's account.
+`PLATFORM_DIR` names the platform.
 
 From v2026.12.18.2 or earlier, look for these lines in the two `.env` files; they count differently now:
 
@@ -618,9 +621,8 @@ to one; a code naming an IPv6 sinkhole report can find more devices, those of it
 
 ### Updating from Settings
 
-**Settings → Update** (administrators): backup, the release checked against the maintainer's signature, libraries,
-restart and health check ([USER_GUIDE.md](USER_GUIDE.md#update)). It needs the update helper,
-installed once in the platform folder as the installation's user:
+**Settings → Update** ([USER_GUIDE.md](USER_GUIDE.md#update)) needs the update helper, installed once in the platform
+folder as the installation's user:
 
 ```bash
 deploy/update_helper.sh install       # asks for sudo; installs <service>-update.path and <service>-update.service
@@ -640,9 +642,8 @@ deploy/update.sh                     # to the newest release; or: deploy/update.
 LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py && tools/envcheck.sh   # never the full test suite on a live server
 ```
 
-- On a git checkout, `deploy/update.sh` is the Settings → Update run (`deploy/update_run.py --update`): only a newer
-  GitHub release whose tag the maintainer's key signed; backup, code, libraries, reload, health check, rollback on
-  failure. It never runs `git pull`. Then, in one sudo, `deploy/service_unit.py install --all` replaces out-of-date
+- On a git checkout, `deploy/update.sh` is the Settings → Update run (`deploy/update_run.py --update`;
+  [what it does](OPERATIONS.md#updating-from-settings-deployupdate_helpersh)), never a `git pull`. Then, in one sudo, `deploy/service_unit.py install --all` replaces out-of-date
   units and adds missing ones, except those in `LG_SKIP_UNITS` (`.env`); `--skip-*` switches work for one run.
 - A folder from a release file (no git, for example the "Source code" archive) becomes a git checkout on its first
   Settings → Update (`deploy/update.sh` refuses it), only if every file the signed release tracks is exactly as
@@ -664,7 +665,8 @@ Or `deploy/service_unit.py install --all --dry-run` (writes nothing), `install -
 
 `deploy/update_libraries.sh` checks the computer, builds environments beside the running ones from the locks, runs
 `tests/check_libraries.py` and leaves unchanged ones alone; if it stops, nothing changed
-([When a library file does not match](#when-a-library-file-does-not-match)).
+([When a library file does not match](#when-a-library-file-does-not-match)). With two accounts it leaves the pipeline's
+folder alone and prints the command for the pipeline's account.
 
 **A `git pull` on its own is not an update:** until `deploy/update_libraries.sh` and `deploy/reload.sh` have run, the
 service may not start (`activating (auto-restart)`, exit status 3).
@@ -720,23 +722,18 @@ An update names what else it needs, once each:
   `./confirm_purge.sh` shows the quarter due and `./confirm_purge.sh <quarter>` (for example `./confirm_purge.sh 2026Q4`)
   confirms it once its report is VALID ([OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge)).
 - **Pipeline database account:** [check which one it uses](#the-pipelines-own-database-account).
-- **Backup key:** without one the update stops ([Updating from Settings](#updating-from-settings)).
 - **MongoDB log rotation,** if Looking Glass installed MongoDB (Looking Glass folder): `sudo database/mongo_log_rotation.sh --now`
   (daily or past 100 MB, 14 compressed logs; safe to repeat; no restart).
-- **Sectors** come from network types (Settings → **Network names & types**; Shadowserver's is *Industry
-  (Shadowserver)*); unset types show Unknown: use **Identify networks**, and **Edit on the Definitions page**.
-  **Make it again** (Settings → Quarterly) recounts a past quarterly report.
-- **Report runs** that refused, failed or quarantined a report show on the bell and Settings → Task monitor
-  (**What went wrong**, **To check**; [OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
+- **Sectors** of networks without a type show Unknown: use **Identify networks**
+  ([USER_GUIDE.md](USER_GUIDE.md#7-settings-administrators)).
 - **Quarantine:** mail neither validly signed by nor sent From Shadowserver is always quarantined, kept
   `QUARANTINE_KEEP_DAYS` days (10; Settings → Workers → *Days the quarantine keeps files*) and then purged: release
   what you want before updating. Domain (TLD) reports are in Settings → Workers → **Reports not loaded**: do not rename them.
-- **Accounts and network:** **Admin → Users → Add a person** makes one-time sign-up links; `VIEWER_NETWORKS` accepts
-  `internal`; if the bell says the address no longer matches the self-signed certificate or `MONGO_BIND`, run
+- **Network:** if the bell says the address no longer matches the self-signed certificate or `MONGO_BIND`, run
   `cd platform && deploy/make_tls_cert.sh <the name or address people use>`.
-- **`/healthz` answers this computer only:** `curl -sk https://localhost:<your port>/healthz`, or through the proxy. A
-  certificate named "Looking Glass" keeps that name until `deploy/make_tls_cert.sh <the name people use>` (screens
-  trust it again).
+- **`/healthz` answers this computer only:** `curl -sk https://localhost:<your port>/healthz`, or through the proxy.
+- **A self-signed certificate from an older version:** run `deploy/make_tls_cert.sh <the name people use>` once
+  (screens trust it again).
 - **Libraries:** `deploy/update_libraries.sh` once (platform folder), then `deploy/reload.sh`.
 - **Every update first checks** the MongoDB certificate rules (one that stops, stops the update before any change:
   [TROUBLESHOOTING.md, MongoDB certificate](TROUBLESHOOTING.md#mongodb-certificate))
@@ -744,7 +741,6 @@ An update names what else it needs, once each:
 - **Report feed:** `ssh -V` must show OpenSSH 8.1 or later. Report-text numbers: [SECURITY.md](SECURITY.md#numbers-in-report-text).
 - **Guided installer:** a value `.env` cannot hold as typed stops it at the start; change that password where it is
   set before rerunning.
-- **Maintainers only:** `.maintainer_paths` (a plain file, not writable by group or others; one path and reason per line).
 - **`deploy/looking-glass.service.template` changed:** `python3 deploy/service_unit.py install` in `platform` (asks first).
 
 ### The pipeline's own database account
@@ -752,8 +748,8 @@ An update names what else it needs, once each:
 **Fresh installation, MongoDB on this computer:** no step, the installer makes the account (by hand:
 [A5](#a5-read-only-database-account-security)). On someone else's MongoDB: the last case below.
 
-**Existing installation:** an update does not make it, so reports may still load as the MongoDB administrator. In the
-Looking Glass folder:
+**Existing installation:** an update does not make this account; check once which one yours uses. In the Looking Glass
+folder:
 
 ```bash
 cd database && grep '^MONGO_USER=' .env
@@ -769,8 +765,7 @@ No such file: `./store_mongo_admin.sh` first, which moves the account there from
 `env_backups/.env.before-pipeline-account`. That missing too: an administrator of this MongoDB runs what
 `./create_pipeline_db_user.py --print` shows.
 
-**Another name, MongoDB on this computer:** between two report runs, back up, then make the account (asks for sudo to
-move the administrator's account to `/etc/looking-glass/mongo-admin.env`):
+**Another name, MongoDB on this computer:** between two report runs, back up, then make the account (asks for sudo):
 
 ```bash
 ../platform/manage/backup.sh && ./create_pipeline_db_user.py

@@ -80,14 +80,15 @@ INVENTORY = {
     "attack_map.py::AttackMap._write": (3, "data: data/attack_mappings.json"),
     "caddy_watch.py::_run": (1, "runs: dpkg-query/apt-cache policy/dpkg --compare-versions/apt-config dump, read only"),
     "audit_chain.py::Chain._adopt_old_copy": (1, "data: data/audit_archive/"),
-    "audit_chain.py::Chain._gzip": (2, "data: data/audit_archive/"),
+    "audit_chain.py::Chain._end_line": (1, "data: data/audit.log"),
+    "audit_chain.py::Chain._gzip": (4, "data: data/audit_archive/"),
     "audit_chain.py::Chain._set_recorded_count": (3, "data: data/audit_archive/removed.recorded"),
     "audit_chain.py::Chain._write": (1, "data: data/audit.log"),
     "audit_chain.py::Chain._write_head": (2, "data: data/audit.head"),
     "audit_chain.py::Chain.append": (1, "data: data/audit.log.lock"),
     "audit_chain.py::Chain.prune": (2, "data: data/audit_archive/"),
     "audit_chain.py::Chain.record_retention_setting": (1, "data: data/audit.log.lock"),
-    "audit_chain.py::Chain.rotate": (1, "data: data/audit_archive/"),
+    "audit_chain.py::Chain.rotate": (2, "data: data/audit_archive/ and data/audit.log once it is archived"),
     "audit_chain.py::Chain.seal": (2, "data: data/audit.log.lock and the seal beside it"),
     # Chain.verify writes nothing since 2026-12-10 (the lock opened read-only and held shared): see READ_ONLY below
     "audit_checkpoint.py::Signer.ensure_key": (5, "data: data/audit_signing/ (ssh-keygen writes the key there)"),
@@ -225,7 +226,7 @@ INVENTORY = {
     "person_code.py::_key": (4, "data: data/person_code.key (the per-account codes' key, made once, owner-only)"),
     "person_code.py::_write_json": (2, "data: data/person_code.made and data/person_code_new.json (a key made again, for the bell)"),
     "platform_update.py::install.api_admin_update": (3, "data: data/update/request.json (Settings → Update's request for the helper, owner-only)"),
-    "lock_lift_watch.py::_write": (2, "data: data/lock_lifts.json (beside the sign-in counters)"),
+    "lock_lift_watch.py::_write": (2, "data: data/lock_lifts.json (beside the sign-in counters) and data/much_viewed.json (much_viewed.py)"),
     "signup_conflicts.py::_rewrite": (3, "data: data/signup_conflicts.json (beside users.json; sign-ups that ended without an account), "
                                          "its per-process temp file and data/signup_conflicts.lock (the file lock across workers, 30 Nov); "
                                          "record(), drop_old() and drop_daily() write through it (row 6, 2026-12-09)"),

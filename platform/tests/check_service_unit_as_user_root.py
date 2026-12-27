@@ -69,7 +69,7 @@ try:
        rc == 0 and os.path.exists(out1) and os.stat(out1).st_uid == inst.uid, (rc, so, se))
     out2 = os.path.join(inst.plat, "deploy", "probe-upd.service")
     rc, so, se = su_run("render-unit", "--kind", "update", "--part", "service", "--user", inst.user, "--project",
-                        inst.plat, "--root", inst.top, "--name", "probe-upd", "--out", out2, "--as-user", inst.user)
+                        inst.plat, "--name", "probe-upd", "--out", out2, "--as-user", inst.user)
     ok("...render-unit too (exit 0, the user's file)", rc == 0 and os.path.exists(out2) and os.stat(out2).st_uid == inst.uid,
        (rc, so, se))
     ok("...and NOTHING under the copy belongs to root (the venv, data/, deploy/ included)", not inst.root_owned(),

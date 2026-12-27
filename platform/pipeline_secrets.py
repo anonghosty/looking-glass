@@ -12,16 +12,19 @@ service sees: a file there that is not one of the shared files, cannot be read o
                                           finding once in the audit log
   findings(base_dir)                      [(finding, where it was found)] of the two results
   bell(base_dir, now=None)                one alert per finding (administrators): which file, why, since when it was
-                                          readable, and the fix: move it into secrets/
+                                          readable, and the fix: move it into secrets/; and one while daily() ended
+                                          with an error: what it found before stays listed
 """
 import json
 import os
 import time
 
 import pipeline_link
+from system_alerts import day_start
 
 STATE = "pipeline_secrets.json"
 SYSTEM_USER = "looking-glass"
+DID_NOT_RUN = "the check did not run"
 RUN_STALE_S = 3 * 86400                  # a pipeline run result older than this is still shown (the file may stand)
 
 
@@ -52,7 +55,7 @@ def check_now(base_dir):
         return {"checked": False, "why": "no database pipeline on this computer", "result": None}
     sg = pipeline_link.module(pdir, "secrets_gate")
     if sg is None:
-        return {"checked": False, "why": pipeline_link.NOT_WRITTEN, "result": None}
+        return {"checked": False, "why": pipeline_link.not_written(pdir), "result": None}
     if pipeline_link.shared_mode(pdir):
         res = sg.check_shared(str(pipeline_link.shared_path(pdir, "")))
     else:
@@ -68,8 +71,8 @@ def daily(base_dir, audit=None, now=None):
     st = _read_json(path) or {}
     try:
         got = check_now(base_dir)
-    except Exception as e:                       # noqa: BLE001  (said in the state; the bell stays as it was)
-        got = {"checked": False, "why": f"the check did not run: {type(e).__name__}", "result": None}
+    except Exception as e:                       # noqa: BLE001  (said by the bell; what it found last stays)
+        got = dict(st, checked=False, why=f"{DID_NOT_RUN}: {type(e).__name__}")
     audited = set(st.get("audited") or [])
     for f in ((got.get("result") or {}).get("findings") or []):
         mark = f"{f.get('path')}|{f.get('kind')}"
@@ -121,8 +124,18 @@ def readable_text(f):
 
 
 def bell(base_dir, now=None):
-    """One alert per finding, administrators only (permission 'settings')."""
-    out = []
+    """One alert per finding, administrators only (permission 'settings'); before them one a day while the daily check
+    ends with an error."""
+    out, now = [], now or time.time()
+    st = _read_json(os.path.join(base_dir, "data", STATE)) or {}
+    if str(st.get("why") or "").startswith(DID_NOT_RUN):
+        day = day_start(now)                 # how things stand, not an event
+        out.append({"key": f"pipeline-secrets-unread:{round(day)}", "problem": True,
+                    "title": "The daily check of the pipeline's shared folder did not run",
+                    "text": f"{st['why']}, at {_when(st.get('at'))}. It looks for passwords and keys in shared/, which the "
+                            "web service reads; what it found before stays listed. To look now, run python3 "
+                            "secrets_gate.py in the pipeline's folder.",
+                    "at": day, "link": "/security#cardCode", "perms": ("settings",)})
     for f, found_by in findings(base_dir):
         path = str(f.get("path"))
         if f.get("kind") == "secret":
@@ -139,6 +152,6 @@ def bell(base_dir, now=None):
         out.append({"key": f"pipeline-secret:{path}:{f.get('kind')}", "problem": True, "title": title,
                     "text": f"database/{path}: {f.get('why')} (found by {found_by}). {readable_text(f)} {fix}",
                     # Security -> Code check lists them (the maintainer, 2026-12-02: #monitor showed nothing)
-                    "at": float(f.get("since") or (now or time.time())), "link": "/security#cardCode",
+                    "at": float(f.get("since") or now), "link": "/security#cardCode",
                     "perms": ("settings",)})
     return out

@@ -47,6 +47,7 @@ const myFetch = async (url, o) => { asked.push({ url, method: o.method, tok: o.h
   if (mode === "down") throw new TypeError("Failed to fetch");
   if (mode === "refused") return answer(403, { error: "Refused (the request did not come from this page)." });
   if (mode === "limit") return answer(429, { error: "At most 30 copies a minute: wait a moment, or download the list instead." });
+  if (mode === "large") return answer(413, { error: "Too much to copy at once (more than 2,000,000 characters): download it instead." });
   if (mode === "unrecorded") return answer(503, { error: "The copy could not be recorded, so nothing was copied." });
   if (mode === "gateway") return answer(502, null, false);
   if (mode === "html200") return answer(200, null, false);           // a sign-in or gateway page that says 200
@@ -55,7 +56,7 @@ const myFetch = async (url, o) => { asked.push({ url, method: o.method, tok: o.h
 ((fetch) => {""" + H.page_src("lg-copy.js") + r"""})(myFetch);
 (async () => {
   const R = {};
-  for (const m of ["ok", "refused", "limit", "unrecorded", "gateway", "html200", "notok", "down", "noclip"]) {
+  for (const m of ["ok", "refused", "limit", "large", "unrecorded", "gateway", "html200", "notok", "down", "noclip"]) {
     mode = m; clip.length = 0; asked.length = 0; execd = 0; execOk = m !== "noclip";
     const r = await LGCopy.copy({ text: "192.0.2.10\n192.0.2.11", what: "made-up addresses", kind: "addresses" });
     R[m] = { ok: r.ok, message: r.message, copied: clip.slice(), execd, asked: asked.length };
@@ -83,6 +84,7 @@ ok("...the record is asked FIRST, as a JSON POST with the CSRF token, naming the
    and f.get("tok") == "tok-made-up" and (f.get("body") or {}).get("page") == "Made-up page", f)
 for m, words in (("refused", "Not copied: Refused (the request did not come from this page)."),
                  ("limit", "Not copied: At most 30 copies a minute: wait a moment, or download the list instead."),
+                 ("large", "Not copied: Too much to copy at once (more than 2,000,000 characters): download it instead."),
                  ("unrecorded", "Not copied: The copy could not be recorded, so nothing was copied."),
                  ("gateway", "Not copied: the copy could not be recorded"),
                  ("html200", "Not copied: the copy could not be recorded"),

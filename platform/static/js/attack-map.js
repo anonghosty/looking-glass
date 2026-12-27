@@ -106,7 +106,7 @@
       box.append(row); nb.append(box);
     }
     $("amStatus").textContent = !s.version ? "MITRE ATT&CK is not downloaded yet: an administrator refreshes the sources above."
-      : `MITRE ATT&CK v${s.version}` + (s.kev ? ` · CVEs: CTID KEV mappings (made with ATT&CK v${s.kev.attack_version}, ${fmt(s.kev.count)} CVEs)` : "");
+      : `MITRE ATT&CK v${s.version}` + (s.kev ? ` · CVEs: CTID KEV mappings (made with ATT&CK v${s.kev.attack_version}, ${window.LGShare.count(s.kev.count, "CVE")})` : "");
     ctidLine();
     const box = $("amList"); box.replaceChildren();
     const list = rows();
@@ -134,7 +134,7 @@
     row.hidden = false;
     const state = tr.on ? `trusted${tr.by_name ? ` by ${tr.by_name}` : ""}${tr.at ? ` on ${String(tr.at).slice(0, 10)}` : ""}: they go into advisories as reviewed`
       : "not trusted: in advisories each one is a suggestion the advisor confirms";
-    row.append(el("span", "dz-by", `CVE techniques (MITRE CTID's KEV mappings, ${fmt(s.kev.count)} CVEs): ${state}.`));
+    row.append(el("span", "dz-by", `CVE techniques (MITRE CTID's KEV mappings, ${window.LGShare.count(s.kev.count, "CVE")}): ${state}.`));
     if (!data.can_admin || !window.LGConfirmList) return;
     const b = el("button", "lg-btn sm", tr.on ? "Stop trusting CTID" : "Trust CTID's mappings"); b.type = "button"; b.dataset.fk = "ctid";
     b.addEventListener("click", async () => {
@@ -142,7 +142,7 @@
         title: tr.on ? "Stop trusting CTID's CVE mappings?" : "Trust CTID's CVE mappings in advisories?",
         intro: tr.on ? "From now on, CVE techniques in advisories are suggestions again: the advisor confirms or removes each before the report is generated. Advisories already generated keep what they carry."
           : "From now on, the ATT&CK techniques MITRE's Center for Threat-Informed Defense maps to a CVE go into advisories as reviewed, without the advisor confirming each. The change is in the audit log and can be undone here.",
-        rows: [{ title: "MITRE CTID Mappings Explorer, KEV to ATT&CK", sub: `${fmt(s.kev.count)} CVEs, mapped with ATT&CK v${s.kev.attack_version}`, techs: [] }],
+        rows: [{ title: "MITRE CTID Mappings Explorer, KEV to ATT&CK", sub: `${window.LGShare.count(s.kev.count, "CVE")}, mapped with ATT&CK v${s.kev.attack_version}`, techs: [] }],
         confirm: tr.on ? "Stop trusting" : "Trust CTID",
       });
       if (!go) return;

@@ -548,7 +548,6 @@ class ImapCaFileTest(unittest.TestCase):
 
     def _nothing_new_named(self, text):
         """No name of a server or a certificate, no date and no whole fingerprint in the words that are new."""
-        import re
         text = re.sub(r"[0-9a-f]{8}\.\.\.", "", text)      # the first letters of a fingerprint
         for word in ("localhost", "made-up", "example.org", "GMT", "20", self._print_of(self.past), self._print_of(self.past_two)):
             self.assertNotIn(word, text)
@@ -900,7 +899,8 @@ class ImapCaFileTest(unittest.TestCase):
         self.assertFalse(self._file()["spent"])
 
     def test_the_shared_state(self):
-        self.assertEqual(set(ms.STATE), {"state", "sha256", "expires", "on_since", "off_on", "seen_good", "known_since", "armed", "serial", "last"})
+        self.assertEqual(set(ms.STATE), {"state", "sha256", "expires", "on_since", "off_on", "seen_good", "known_since", "armed", "serial", "last",
+                                         "seen", "warn_from"})
         self.assertTrue(ms.note_request("serial", "2026-01-03T04:05:06Z"))
         last = {"word": "serial", "at": "2026-01-03T04:05:06Z"}
         self.assertEqual(self._state(), {**ms.STATE, "last": last})
@@ -910,7 +910,7 @@ class ImapCaFileTest(unittest.TestCase):
         self.assertTrue(ms.publish_state(self.source))
         self.assertEqual(self._state(), said)
         self.assertTrue(ms.publish_state())                # Gmail, Microsoft Graph, the report API
-        self.assertEqual(self._state(), {**ms.STATE, "state": "unused", "last": last})
+        self.assertEqual(self._state(), {**ms.STATE, "state": "unused", "last": last, "expires": said["expires"], "seen": said["seen"]})
         p = self.known.parent.parent / "shared" / "mail_cert_state.json"
         self.assertEqual(p.stat().st_mode & 0o777, 0o644 if p.parent.stat().st_mode & 0o077 else 0o600)
         for word in ("stale", "off", "own_file"):
@@ -922,6 +922,64 @@ class ImapCaFileTest(unittest.TestCase):
         import shared_files
         with mock.patch.object(shared_files, "write_json", side_effect=OSError("made up")):
             self.assertFalse(ms.publish_state())
+
+    def test_a_good_one_has_its_last_day_and_when_the_bell_warns(self):
+        """From the one connection of a run: 14 days before the end, or the last third of a short life."""
+        import datetime as dt
+        for life, early in (((-60, 30), 14), ((-1, 5), 2)):
+            server = self._cert(f"life-{life[1]}", "localhost", by=self.ca, days=life)
+            got, _, came = self._run(server)
+            self.assertIsInstance(got, ms.ImapSource, got)
+            self.assertEqual(came, 1)
+            self.assertTrue(ms.publish_state(self.source))
+            said, end = self._state(), server[0].not_valid_after_utc
+            self.assertEqual((said["state"], said["expires"], said["warn_from"]),
+                             ("good", f"{end:%Y-%m-%d}", f"{end - dt.timedelta(days=early):%Y-%m-%d}"))
+            self.assertRegex(said["seen"], rf"^{ms._TIME}$")
+        self.known.unlink()
+        said = self._state_after_run(self.past)
+        self.assertEqual((said["state"], said["warn_from"]), ("expired", ""), "the end is there: nothing to warn of")
+        self._put(armed=self.past)
+        said = self._state_after_run(self.past)
+        self.assertEqual((said["state"], said["warn_from"], bool(said["seen"])), ("on", "", True))
+
+    def test_a_good_one_whose_dates_cannot_be_read_still_reads_its_mail(self):
+        """A missing date, another form, none at all: no last day and no warning, and the mail is read."""
+        import ssl
+        real = ssl.SSLSocket.getpeercert
+        for dates in ({}, {"notAfter": "Jan  1 00:00:00 2099 GMT"}, {"notBefore": "2026-01-01", "notAfter": "2099-01-01"},
+                      {"notBefore": None, "notAfter": 7}):
+            def odd(sock, binary_form=False, dates=dates):
+                if binary_form:
+                    return real(sock, True)
+                return {**{k: v for k, v in (real(sock) or {}).items() if k not in ("notBefore", "notAfter")}, **dates}
+            with self.subTest(dates=dates), mock.patch.object(ssl.SSLSocket, "getpeercert", odd):
+                self.assertEqual(self._good(self.leaf), "")
+                self.assertTrue(ms.publish_state(self.source))
+                said = self._state()
+                self.assertEqual((said["state"], said["expires"], said["warn_from"]), ("good", "", ""))
+                self.assertRegex(said["seen"], rf"^{ms._TIME}$")
+
+    def test_the_last_result_keeps_its_time_while_none_is_seen(self):
+        first = self._state_after_run(self.leaf)
+        self.assertTrue(first["seen"] and first["warn_from"])
+        with mock.patch.object(ms, "_utc", return_value="2099-01-01T00:00:00Z"):
+            for server in (self.own, self.elsewhere, self.past_elsewhere, self.not_yet):        # refused: no date of it is taken
+                self.assertEqual(self._state_after_run(server), first)
+            self.known.write_text("damaged", encoding="utf-8")
+            with mock.patch.object(ms.ImapSource, "_dial", side_effect=OSError("made up")):     # not reached
+                said = self._state_after_run(self.leaf)
+        self.assertEqual(said["state"], "record")
+        self.assertEqual([said[k] for k in ("expires", "seen", "warn_from")], [first[k] for k in ("expires", "seen", "warn_from")])
+        self.assertTrue(ms.publish_state())                # over another way now: kept, without a warning
+        self.assertEqual([self._state()[k] for k in ("state", "expires", "seen", "warn_from")], ["unused", first["expires"], first["seen"], ""])
+
+    def test_a_state_written_before_there_was_a_time(self):
+        p = self.known.parent.parent / "shared" / "mail_cert_state.json"
+        self._state_after_run(self.leaf)
+        p.write_text(json.dumps({k: v for k, v in {**ms.STATE, "state": "good"}.items() if k not in ("seen", "warn_from")}), encoding="utf-8")
+        self.assertTrue(ms.note_request("off", "2026-01-03T04:05:06Z"))
+        self.assertEqual([self._state()[k] for k in ("state", "seen", "warn_from")], ["good", "", ""])
 
     def test_the_shared_state_says_whether_one_stands(self):
         """armed: whatever the state, so that what was switched on can be switched off."""
@@ -1040,6 +1098,7 @@ class ImapCaFileTest(unittest.TestCase):
 
     def test_the_run_says_it(self):
         from collections import Counter
+        from types import SimpleNamespace
         import retention
         import shadowserver_pipeline as sp
         for server, put, value, unsaved, state, note, lines in (
@@ -1057,6 +1116,13 @@ class ImapCaFileTest(unittest.TestCase):
                 self._nothing_new_named(call.args[0] % call.args[1:])
             with tempfile.TemporaryDirectory() as d:
                 self.assertEqual(retention.status(d, True, stats, 0.001)["mail_cert"], note)
+        with tempfile.TemporaryDirectory() as d:          # what the run before saw stays until a run sees a certificate again
+            words = []
+            for cert, word in (("good", "good_set"), ("", ""), ("good", ""), ("", "")):
+                stats = Counter()
+                sp._note_certificate(SimpleNamespace(cert=cert, cert_note=lambda word=word: word), stats)
+                words.append(retention.status(d, True, stats, 0.001)["mail_cert"])
+            self.assertEqual(words, ["good_set", "good_set", "", ""])
         stats = Counter()
         sp._note_certificate(object(), stats)              # Gmail, Microsoft Graph: they have none
         self.assertEqual(dict(stats), {})
@@ -1075,7 +1141,8 @@ class ImapCaFileTest(unittest.TestCase):
         self.assertFalse(box.learns)
         with mock.patch.object(sp.mail_sources, "make_source", lambda env=None: box), mock.patch.dict(os.environ, {"MAIL_AUTH": "off"}):
             with self.assertRaises(OSError):
-                sp.pull_emails(SimpleNamespace(attachments_dir=base / "in", base_dir=base, days=1), Counter())
+                sp.pull_emails(SimpleNamespace(attachments_dir=base / "in", base_dir=base, days=1,
+                                               zip_limits=sp.zip_limits.Limits.from_env({}.get)), Counter())
         self.assertEqual(seen, [True])
 
     def test_reports_by_another_way_have_no_certificate(self):
@@ -1088,8 +1155,8 @@ class ImapCaFileTest(unittest.TestCase):
                 sp.fetch_reports(mock.Mock(days=1, download_threads=1, zip_limits=mock.Mock(max_unpacked=2**20)), Counter())
             self.assertEqual(said.call_count, times, env)
 
-    def test_no_test_writes_into_the_pipelines_own_folders(self):
-        """A test that runs the fetch step, or the real connection, puts LEARNED (secrets/, and shared/ beside it) into a folder of its own."""
+    def test_every_test_that_fetches_names_where_the_certificate_is_kept(self):
+        """Every test file that runs the fetch step, or the real connection, names LEARNED, the place it puts into a folder of its own."""
         reach, tests = re.compile(r"\bfetch_reports\(|imaplib\.IMAP4_SSL"), Path(__file__).resolve().parent
         found = {p.name: "LEARNED" in p.read_text(encoding="utf-8") for p in tests.glob("*.py") if reach.search(p.read_text(encoding="utf-8"))}
         self.assertGreaterEqual(len(found), 5, found)
@@ -1139,6 +1206,19 @@ class ImapCaFileTest(unittest.TestCase):
         else:
             self._signed_in(self.plain_leaf, IMAP_TLS_CA_FILE=self.plain_ca[2])
         self._signed_in(self.plain_leaf, IMAP_TLS_CA_FILE=self.plain_leaf[2])      # what the message says to do
+
+    def test_an_authority_this_computer_knows_without_key_usage(self):
+        """As after an upgrade to a newer Ubuntu (2026-12-25): the authority is installed here and the newer Python refuses it."""
+        import sys
+        if sys.version_info < (3, 13):
+            self._signed_in(self.plain_leaf, trust=self.plain_ca)
+            return
+        self.assertIn("name the server's own certificate, not the authority's, in IMAP_TLS_CA_FILE",
+                      self._refused(self.plain_leaf, "does not accept any more", trust=self.plain_ca))
+        got = self._try(self.plain_leaf, trust=self.plain_ca)[0]
+        self.assertIn("name the server's own certificate", got.reason)
+        self._nothing_new_named(got.reason)
+        self._signed_in(self.plain_leaf, trust=self.plain_ca, IMAP_TLS_CA_FILE=self.plain_leaf[2])
 
     def test_name_and_dates_still_checked(self):
         self._refused(self.elsewhere, "is for another name", IMAP_TLS_CA_FILE=self.elsewhere[2])
@@ -1191,7 +1271,6 @@ class ImapCaFileTest(unittest.TestCase):
         self.assertNotIn("IMAP_VERIFY_TLS", str(cm.exception))
 
     def test_no_unchecked_context_in_the_pipeline(self):
-        import re
         here, found, read = Path(__file__).resolve().parent.parent, [], 0
         rx = re.compile(r"CERT_NONE|check_hostname\s*=\s*False|_create_unverified_context|_create_stdlib_context|verify\s*=\s*False"
                         r"|tlsAllowInvalid|tlsInsecure")

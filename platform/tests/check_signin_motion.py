@@ -63,9 +63,9 @@ r = c.get("/welcome?next=/findings")
 body = r.get_data(as_text=True)
 ok("signed in: the page, with the page asked for next", r.status_code == 200 and 'data-next="/findings"' in body, r.status_code)
 ok("…never kept by a browser or proxy", "no-store" in r.headers.get("Cache-Control", ""))
-for bad in ("//example.org/x", "https://example.org/", "/welcome", "/welcome?next=/welcome", "javascript:alert(1)", ""):
+for bad in ("//example.org/x", "https://example.org/", "/welcome", "/welcome?next=/welcome", "javascript:alert(1)", "", "/\t/example.org", "/a\\b", "/\x01x"):
     b = c.get("/welcome", query_string={"next": bad}).get_data(as_text=True)
-    ok(f"next {bad!r}: the Overview instead (\"/\", its own address since 2026-12-02)", 'data-next="/"' in b, bad)
+    ok(f"next {bad!r}: the Overview instead (\"/\", its own address since 2026-12-02)", 'data-next="/"' in b and '<a href="/">' in b, bad)
 who["u"] = {"user": "automation", "automation": True}
 ok("the automation key gets no welcome page", c.get("/welcome").status_code in (302, 303))
 asrc = open(os.path.join(HERE, "auth.py"), encoding="utf-8").read()

@@ -13,6 +13,8 @@
     if (!httpUrl(href)) return el("span", null, text);
     const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
   };
+  const NO_SOURCE = "No source knows this name";      // the badge of such a card
+  const ownTitle = (x) => (x.title === NO_SOURCE ? "" : x.title || "");   // nothing when it only repeats the badge
   function mpSummary(res) {           // e.g. "3 of 4 names explained (Looking Glass 1, Malpedia 2); 1 no source knows"
     const v = Object.values(res), by = {};
     for (const x of v) if (!x.nosource && !x.pending) { const s = x.curated ? "Looking Glass" : x.found ? "Malpedia" : (x.source_label || "").split(" · ")[0] || "other"; by[s] = (by[s] || 0) + 1; }
@@ -39,6 +41,7 @@
       const ul = el("ul", "mp-attack-list");
       for (const t of main) {
         const li = el("li"); li.append(el("span", `mp-cert mp-cert-${t.certainty}`, (t.certainty_label || t.certainty).split(" (")[0]), attackLink(t));
+        if (known.some((k) => k.id === t.id)) li.append(el("small", "muted", " · known for this malware"));
         if (t.desc || t.defend?.length) {          // what it is / how to defend, one click away
           const det = el("details", "mp-attack-what"); det.append(el("summary", null, "What it is and how to defend"));
           if (t.desc) det.append(el("p", "mp-meta", `What it is (MITRE): ${t.desc}`));
@@ -51,11 +54,14 @@
       }
       box.append(ul);
     }
-    if (known.length) {
+    // a technique listed above is not listed again: its own line says that it is known for this malware too
+    const seen = new Set(main.map((t) => t.id)), more = known.filter((t) => !seen.has(t.id));
+    if (more.length || (known.length && att.groups?.length)) {
       const det = el("details", "mp-attack-known");
-      det.append(el("summary", null, `Known for this malware: ${known.length} technique${known.length === 1 ? "" : "s"} MITRE links to ${att.software || "it"}`));
+      det.append(el("summary", null, more.length ? `Known for this malware: ${more.length}${more.length < known.length ? " more" : ""} technique${more.length === 1 ? "" : "s"} MITRE links to ${att.software || "it"}`
+        : "Known for this malware: the groups that use it"));
       const by = {};
-      for (const t of known) (by[(t.tactics || ["Other"])[0]] ||= []).push(t);
+      for (const t of more) (by[(t.tactics || ["Other"])[0]] ||= []).push(t);
       for (const [ta, ts] of Object.entries(by)) {
         const p = el("p", "mp-meta"); p.append(el("b", null, `${ta}: `));
         ts.forEach((t, i) => { if (i) p.append(document.createTextNode("; ")); p.append(extLink(t.url, t.id), document.createTextNode(` ${t.name}`)); });
@@ -184,16 +190,21 @@
       }
       kbRefs(card, x.curated_references, "Looking Glass references:");
     } else {
-      head.append(el("span", "badge mp-badge mp-badge-no", x.pending ? "Not checked yet" : "No source knows this name"));
-      head.append(el("b", null, x.title || "Not found")); card.append(head);
+      head.append(el("span", "badge mp-badge mp-badge-no", x.pending ? "Not checked yet" : NO_SOURCE));
+      if (x.title !== NO_SOURCE) head.append(el("b", null, x.title || "Not found"));
+      card.append(head);
       if (x.text) card.append(el("p", "mp-desc", x.text));
+      if (x.advice) card.append(el("p", "mp-desc", mpAdvice(x)));
       if (x.seen_in?.length) card.append(el("p", "mp-meta", `Seen in: ${x.seen_in.join(", ")}`));
       if (x.pending) card.append(el("p", "mp-meta", "Not checked yet (Malpedia allows a limited number of look-ups per minute): try again in a minute."));
       if (x.near?.length) card.append(el("p", "mp-meta", `Similar names in Malpedia: ${x.near.join(", ")}`));
     }
     return card;
   }
-  function mpShort(x) { return x.found && x.kind === "actor" ? `${x.name} (threat actor)` : x.found ? `${x.name} (${x.family})` : x.curated ? `${x.title} (Looking Glass definition)` : x.reference ? `${x.name} (${x.source_label})` : x.pending ? "not checked yet" : `no source knows this name${x.title ? `: ${x.title}` : ""}`; }
+  // what to do about a name no source knows, and a name's words in a CSV cell: what it is, then what to do
+  function mpAdvice(x) { return x.advice ? `What to do: ${x.advice}` : ""; }
+  function mpCell(n, x) { return [`${n} = ${mpShort(x)}`, mpAdvice(x)].filter(Boolean).join(". "); }
+  function mpShort(x) { return x.found && x.kind === "actor" ? `${x.name} (threat actor)` : x.found ? `${x.name} (${x.family})` : x.curated ? `${x.title} (Looking Glass definition)` : x.reference ? `${x.name} (${x.source_label})` : x.pending ? "not checked yet" : `no source knows this name${ownTitle(x) ? `: ${ownTitle(x)}` : ""}`; }
   // the sources that know a name: the one that answered first, then the others
   function mpSources(x) { return x.pending ? "not checked yet" : (x.sources?.length ? x.sources.join(", ") : x.found ? "Malpedia" : x.curated ? "Looking Glass definition" : "no source knows this name"); }
   function renderMpList(box, res) {
@@ -201,5 +212,5 @@
     for (const [name, x] of Object.entries(res).sort((a, b) => Number(!!a[1].nosource) - Number(!!b[1].nosource) || a[0].localeCompare(b[0]))) list.append(mpCard(x, name));
     box.append(list);
   }
-  window.LGMp = { mpSummary, attackTip, attackLink, mpAttack, mpAlso, kbRefs, mpCard, mpCardBody, mpShort, mpSources, renderMpList, httpUrl, extLink };
+  window.LGMp = { mpSummary, attackTip, attackLink, mpAttack, mpAlso, kbRefs, mpCard, mpCardBody, mpAdvice, mpCell, mpShort, mpSources, renderMpList, httpUrl, extLink };
 })();

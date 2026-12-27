@@ -21,33 +21,43 @@ Every value is in .env, so each CSIRT sets the retention its own audits and laws
 """
 import glob
 import gzip
-import hashlib
 import json
 import os
 import time
+import audit_verifier
+import backup_fresh
 import filesig  # noqa: E402
+import stored_text
 
 ZERO = "0" * 64
-
-
-def sha(line):
-    return hashlib.sha256(line.encode("utf-8")).hexdigest()
+sha = audit_verifier.sha
 
 
 def _rec(line):
     """A line as an entry: the dict, or {} for a line that is not one (not JSON, or JSON that is not an object such as
     5, "x" or [1]: audit 2026-11-27, those crashed the start, every sign-in and the rotation). The check reports them."""
-    try:
-        r = json.loads(line)
-    except ValueError:
-        return {}
-    return r if isinstance(r, dict) else {}
+    return audit_verifier.entry(line) or {}
+
+
+class Entries(list):
+    """Entries read from the log, and in words what could not be read ("" when everything was)."""
+    unread = ""
+
+
+def unread_text(names):
+    """What a page says when files of the log could not be read."""
+    if not names:
+        return ""
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return (f"The audit log could not be read in full ({', '.join(names[:3])}{more}), so entries may be missing here. "
+            "The Audit portal's integrity check says more.")
 
 
 REMOVAL_EVENTS = ("audit_archive_removed", "audit_archive_deleted_early")
 
 
 def _utc(t):
+    t = _f(t)
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t)) if t else "unknown"
 
 
@@ -92,11 +102,7 @@ def disagrees(note, rot):
     return ", ".join(diff)
 
 
-def _f(x, default=0.0):
-    try:
-        return float(x)
-    except (TypeError, ValueError):
-        return default
+_f = audit_verifier.number
 
 
 def judge_removal(note, removed_at, retention_days, setting_recorded=True, rotation=None):
@@ -135,7 +141,7 @@ def retention_history(lines):
             continue
         rec = _rec(ln)
         try:
-            out.append((_f(rec.get("t")), int(rec.get("target"))))
+            out.append((_f(rec.get("t")), int(_f(rec.get("target"), None))))
         except (ValueError, TypeError):
             continue
     return out
@@ -217,8 +223,8 @@ def removal_findings(notes, lines, configured_days, gap_days, now=None):
     for i, n in enumerate(notes):
         nxt = dates(notes[i + 1]).get("oldest") if i + 1 < len(notes) else first_kept_t
         n = dict(n, newest=dates(n).get("newest"))
-        if n.get("newest") and nxt and float(nxt) - float(n["newest"]) > gap_days * 86400:
-            gaps.append({"after": n.get("archive"), "from": n["newest"], "to": nxt, "days": int((float(nxt) - float(n["newest"])) // 86400)})
+        if n.get("newest") and nxt and _f(nxt) - _f(n["newest"]) > gap_days * 86400:
+            gaps.append({"after": n.get("archive"), "from": n["newest"], "to": nxt, "days": int((_f(nxt) - _f(n["newest"])) // 86400)})
     return findings, gaps, history
 
 
@@ -250,10 +256,7 @@ def removals_unrecorded(lines, notes, recorded):
 
 
 def _env_num(name, default):
-    try:
-        return float(os.environ.get(name, "") or default)
-    except ValueError:
-        return float(default)
+    return float(backup_fresh.finite(os.environ.get(name), default))
 
 
 class Chain:
@@ -275,6 +278,8 @@ class Chain:
             self.rotate_bytes = 5_000_000
         self._cache = {}                      # archive name -> (mtime, lines), the newest AUDIT_CACHE_ARCHIVES (_keep)
         self.cache_archives = int(_env_num("AUDIT_CACHE_ARCHIVES", 60))
+        self._end, self._cut = None, False    # the log's last line and whether it lacks its line end (_settle)
+        self.told = None                      # the last entry about a log that did not end as it should (Audit.add: the bell)
         self._adopt_old_copy()
         self.last, self.count = self._load_head()
 
@@ -288,13 +293,13 @@ class Chain:
             c = self._cache.get(p)
             if c and c[0] == m:
                 return c[1]
-            with gzip.open(p, "rt", encoding="utf-8") as f:
-                lines = [ln.rstrip("\n") for ln in f if ln.strip()]
+            with gzip.open(p, "rb") as f:
+                lines = audit_verifier.split(f.read())
             self._keep(p, m, lines)
             return lines
         try:
-            with open(p, encoding="utf-8") as f:
-                return [ln.rstrip("\n") for ln in f if ln.strip()]
+            with open(p, "rb") as f:
+                return audit_verifier.split(f.read())
         except OSError:
             return []
 
@@ -311,18 +316,61 @@ class Chain:
         while len(self._cache) > cap:
             self._cache.pop(min(self._cache, key=os.path.basename), None)
 
-    def lines(self):
-        """Every line kept, oldest first: the archives, then the current file."""
-        out = []
-        for p in self.archives():
+    def lines(self, unread=None, hold=True):
+        """Every line kept, oldest first: the archives, then the current file. unread: a list that gets the name of each
+        file that could not be read (unread_text says it in words). With it, a read that met a problem or a rotation is
+        done once more under the log's shared lock, so a write in progress is never taken for one; never pass it while
+        holding that lock. hold=False: read again without the lock, for a reader no writer may wait for (the bell's)."""
+        out, bad, moved = self._read()
+        if unread is not None and (bad or moved):
             try:
-                out.extend(self._lines_of(p))
-            except (OSError, EOFError, ValueError, gzip.zlib.error):
-                # a damaged archive (bad data, not text: review 2026-11-13, it answered 500): the pages show what can be
-                # read; the integrity check (audit_verifier) reports the damage as a break
+                out, bad, _moved = self._read_under_shared_lock(self._read)[1] if hold else self._read()
+            except OSError:                       # the lock file cannot be opened either: what the first read gave
                 pass
-        out.extend(self._lines_of(self.path))
+            unread.extend(bad)
         return out
+
+    def _archived(self, p):
+        """An archive's lines; none for a damaged one (bad data: review 2026-11-13, it answered 500): the pages show what
+        can be read, the integrity check (audit_verifier) reports the damage as a break."""
+        try:
+            return self._lines_of(p)
+        except (OSError, EOFError, ValueError, gzip.zlib.error):
+            return []
+
+    def _read(self):
+        """(the lines, the names of the files that could not be read, whether an archive was made or removed meanwhile)."""
+        out, part, bad, archives = [], [], [], self.archives()
+        for p in [*archives, self.path]:
+            try:
+                if p == self.path:
+                    with open(p, "rb") as f:
+                        lines = audit_verifier.split(f.read())
+                    if lines != part:         # the same: stopped between making the archive and removing the file (rotate)
+                        out.extend(lines)
+                else:
+                    part = []
+                    part = self._lines_of(p)
+                    out.extend(part)
+            except FileNotFoundError:
+                if p != self.path or not self._ends_with(out, archives):
+                    bad.append(os.path.basename(p))
+            except (OSError, EOFError, ValueError, gzip.zlib.error):
+                # a damaged file (bad data, not text: review 2026-11-13, it answered 500): the pages show what can be
+                # read and name it; the integrity check (audit_verifier) reports the damage as a break
+                bad.append(os.path.basename(p))
+        return out, bad, archives != self.archives()
+
+    def _ends_with(self, lines, archives):
+        """There is no current file: right only when audit.head knows no entry after these lines (a rotation just made
+        the archive), or when nothing was ever logged: no archive and no audit.head."""
+        try:
+            with open(self.head_path) as f:
+                return json.load(f).get("head") == (sha(lines[-1]) if lines else ZERO)
+        except FileNotFoundError:
+            return not archives
+        except (OSError, ValueError, AttributeError):
+            return False
 
     def _adopt_old_copy(self):
         """The single older copy older versions kept (audit.log.1) becomes the first archive, so nothing is lost."""
@@ -341,19 +389,26 @@ class Chain:
         """Compress src into a new archive and remove src. An archive is never replaced: names have one-second
         resolution, so two rotations in the same second (external review, 2026-11-12) used to overwrite the first
         one and lose its entries. A taken name gets a counter (audit-<time>_02.log.gz: '_' sorts after '.', so the
-        archives stay in order). Returns the archive's path."""
+        archives stay in order). It gets its name only when it is whole, so no reader and no stop meets half an archive.
+        Returns the archive's path."""
         base, n = dst[:-len(".log.gz")], 1
-        while True:
-            try:
-                fd = os.open(dst, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
-                break
-            except FileExistsError:
-                if not counter:               # adopting audit.log.1: someone else did it already
-                    raise
-                n += 1
-                dst = f"{base}_{n:02d}.log.gz"
-        with open(src, "rb") as fi, os.fdopen(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as fo:
-            fo.write(fi.read())
+        while os.path.lexists(dst):
+            if not counter:                   # adopting audit.log.1: someone else did it already
+                raise FileExistsError(dst)
+            n += 1
+            dst = f"{base}_{n:02d}.log.gz"
+        part = f"{dst}.{os.getpid()}.part"
+        fd = os.open(part, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as raw:
+                with open(src, "rb") as fi, gzip.GzipFile(fileobj=raw, mode="wb") as fo:
+                    fo.write(fi.read())
+                raw.flush()
+                os.fsync(raw.fileno())        # on the disk before the file it replaces goes (once per rotation)
+            os.replace(part, dst)
+        except OSError:
+            os.remove(part)
+            raise
         os.remove(src)
         return dst
 
@@ -377,13 +432,16 @@ class Chain:
     def _tail(self):
         """The last line actually in the log (the current file, else the newest archive): more than one process writes
         it (the service, the in-process checks, manage/ scripts), so the link is always taken from the file itself."""
+        self._cut = False
         try:
             with open(self.path, "rb") as f:
                 f.seek(0, 2)
                 size = f.tell()
                 f.seek(max(0, size - 262144))
-                tail = [ln for ln in f.read().decode("utf-8", "replace").split("\n") if ln.strip()]
+                raw = f.read()
+            tail = audit_verifier.split(raw)
             if tail:
+                self._cut = not raw.endswith(b"\n")
                 return tail[-1]
         except OSError:
             pass
@@ -398,6 +456,93 @@ class Chain:
             return lines[-1] if lines else None
         return None
 
+    def _link(self, line):
+        """What the entry after this line has as its "prev"."""
+        if line:
+            return sha(line)
+        gone = self.removed()
+        return gone[-1]["last_hash"] if gone else ZERO
+
+    def _settle(self):
+        """Before anything is written (the caller holds the lock): does the log end where audit.head says? The service can
+        be stopped in the middle of a line, or between a line and audit.head. What does not fit is recorded as the next
+        entry, so the check can tell a cut line from a changed one (audit_verifier.vouched) and nothing is put right in
+        silence. In the usual case it reads what every write read before: the log's end and audit.head."""
+        line = self._end = self._tail()
+        saved = audit_verifier._json(self.head_path)
+        saved = saved if isinstance(saved, dict) else None
+        named = (saved or {}).get("head")
+        if saved and not self._cut and (named == self._link(line) or (line and named in audit_verifier.ends(line))):
+            self.count = audit_verifier._int(saved.get("entries"))
+            return
+        kept = self.lines()
+        n = len(kept) + self._gone()                         # the number of the last line
+        read = saved
+        saved = audit_verifier.counted_once(read, kept, n - len(kept))
+        was, once = (read or {}).get("entries"), (saved or {}).get("entries")
+        if saved is None and not kept and not self._gone() and not self.archives():
+            self.count = n                                   # a new log: no entry yet, so no audit.head either
+            return
+        before = self._link(kept[-2] if len(kept) > 1 else None)
+        torn = self._cut or audit_verifier.fits(saved, before, n - 1)
+        if self._cut:
+            self._end_line()
+        self.count = n                                       # what is there; what audit.head said stays in the entry
+        if not (line and _rec(line) and named == self._link(line) and audit_verifier._int(once) == n):
+            self._write_missing_rotation()
+            self._write(self._found_entry(line, n, before, saved, torn, was))
+        # else only the line end was missing
+        if saved != read:
+            self._write(self._count_entry(was, once))
+
+    @staticmethod
+    def _count_entry(was, now):
+        """The entry that says that an older version's number in audit.head was put right."""
+        return {"t": round(time.time(), 3), "event": audit_verifier.COUNT_EVENT, "user": "Looking Glass", "target": f"entry {now}",
+                "ip": "", "location": "", "ua": "",
+                "detail": f"audit.head named entry {was}, by its hash that is entry {now}: an older version counted a damaged line twice"}
+
+    def _found_entry(self, line, n, before, saved, torn, was):
+        """The entry that says how the log's end and audit.head were found: line n is the last one, before the hash of the
+        line before it, torn whether a stop can have left it (no line end, or audit.head still at the line before). The check (audit_verifier.head_said) compares what audit.head said with the lines itself."""
+        said = {k: saved[k] for k in ("head", "entries")} \
+            if saved and isinstance(saved.get("head"), str) and isinstance(saved.get("entries"), int) else None
+        text = f"audit.head named entry {was}" if said else "audit.head was missing or could not be read"
+        if said and was != said["entries"]:
+            text += f", by its hash that is entry {said['entries']}"
+        rec = {"t": round(time.time(), 3), "event": audit_verifier.CONFLICT_EVENT, "user": "Looking Glass", "target": f"entry {n}",
+               "detail": f"the log ended at entry {n}, {text}: entries may have been removed, changed or lost",
+               "ip": "", "location": "", "ua": ""}
+        if line and torn and not _rec(line):
+            size = len(line.encode("utf-8", "surrogateescape"))
+            rec.update(event=audit_verifier.DAMAGED_EVENT, detail=f"entry {n} is not whole: {size} bytes of it are left; {text}",
+                       damaged={"entry": n, "bytes": size, "sha256": sha(line), "before": before, "head": said})
+        elif audit_verifier.fits(said, before, n - 1) and _rec(line or "").get("prev") == before:
+            return dict(rec, event=audit_verifier.BEHIND_EVENT, found={"entry": n, "head": said},
+                        detail=f"entry {n} ({_rec(line).get('event')}) was written, {text}: counted now")
+        else:
+            rec["found"] = {"entry": n, "head": said}
+        self.told = rec
+        return rec
+
+    def _end_line(self):
+        """A line end behind a last line that has none, so the next entry is a line of its own."""
+        fd = os.open(self.path, os.O_WRONLY | os.O_NOFOLLOW | os.O_APPEND)
+        try:
+            os.write(fd, b"\n")
+        finally:
+            os.close(fd)
+
+    def to_disk(self):
+        """Have the system put the log on the disk now: the newest archive, the file, audit.head and their folders."""
+        for p in [*self.archives()[-1:], self.dir, self.path, self.head_path, os.path.dirname(self.path) or "."]:
+            if os.path.exists(p):
+                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+
     def append(self, rec):
         """Add one record (a dict) as a chained line, under a lock shared by every process; returns the line.
         Archives the retention removed since the last write are recorded first, each as its own chained entry."""
@@ -405,6 +550,7 @@ class Chain:
         lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            self._settle()
             if os.path.exists(self.path) and os.path.getsize(self.path) > self.rotate_bytes:
                 rotated = self.rotate()
                 if rotated:                   # the first entry of the new file: what was archived (external review)
@@ -435,8 +581,15 @@ class Chain:
         lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            self._settle()
             self._write_missing_rotation()
-            hist = retention_history(self.lines())
+            kept = self.lines()
+            now = {"head": self._link(self._end), "entries": self.count}
+            once = audit_verifier.counted_once(now, kept, self._gone())
+            if once != now:                   # an older version's number: put right once, and an entry says so
+                self.count = once["entries"]
+                self._write(self._count_entry(now["entries"], self.count))
+            hist = retention_history(kept)
             if hist and hist[-1][1] == self.retention_days:
                 return None
             return self._write(self._retention_entry(hist))
@@ -469,23 +622,20 @@ class Chain:
             self._write(archived_record(os.path.basename(arch[-1]), lines))
 
     def _write(self, rec):
-        """One chained line (the caller holds the lock)."""
-        last = self._tail()
-        rec = dict(rec, prev=sha(last) if last else (self.removed()[-1]["last_hash"] if self.removed() else ZERO))
+        """One chained line behind the one _settle found or this wrote last (the caller holds the lock)."""
+        rec = dict(rec, prev=self._link(self._end))
         line = json.dumps(rec, ensure_ascii=False)
+        if not stored_text.storable(line):    # text that cannot be written as it is, written out: the entry is never lost
+            line = json.dumps(stored_text.visible(rec), ensure_ascii=False)
         fd = os.open(self.path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND, 0o600)
         was, size = (self.last, self.count), None
         try:
             size = os.fstat(fd).st_size
             with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as f:
                 f.write(line + "\n")
-            try:
-                with open(self.head_path) as f:
-                    count = int(json.load(f).get("entries", 0)) + 1
-            except (OSError, ValueError, TypeError, AttributeError):
-                count = len(self.lines()) + self._gone()     # the entries removed by the retention count too
-            self.last, self.count = sha(line), count
+            self.last, self.count = sha(line), self.count + 1
             self._write_head()
+            self._end = line
         except BaseException:
             # the line or audit.head not written (a full disk): the line is taken back, so the log never stays one
             # entry ahead of audit.head; the caller counts the entry as not written (auth.py) and records the gap.
@@ -533,7 +683,11 @@ class Chain:
             return None
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
         lines = self._lines_of(self.path)
-        dst = self._gzip(self.path, os.path.join(self.dir, f"audit-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}.log.gz"))
+        dst = (self.archives() or [""])[-1]
+        if dst and lines and self._archived(dst) == lines:    # stopped between making the archive and removing the file
+            os.remove(self.path)
+        else:
+            dst = self._gzip(self.path, os.path.join(self.dir, f"audit-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}.log.gz"))
         self.prune()
         return archived_record(os.path.basename(dst), lines) if lines else None
 
@@ -559,7 +713,6 @@ class Chain:
 
     def removed(self):
         """The retention notes; a line that is not a note is skipped here (the check reports it as a break)."""
-        import audit_verifier
         return audit_verifier._notes(os.path.join(self.dir, "removed.jsonl"))[0]
 
     # ------------------------------------------------------------------ the seal of entries written before the chain
@@ -579,16 +732,17 @@ class Chain:
     def seal(self):
         """Seal the entries written before the chain started, once: their SHA-256, count and time span go to
         data/audit.seal. Returns the new seal (the caller records it in the chain, so the seal itself is protected),
-        or None when there is nothing to seal or it is sealed already. From then on, changing any of them is detected;
-        nothing can prove they were unchanged before the seal, and the evidence says so."""
+        or None when there is nothing to seal, it is sealed already or a file of the log cannot be read. From then on,
+        changing any of them is detected; nothing can prove they were unchanged before the seal, and the evidence says so."""
         import fcntl
         lock_fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             if os.path.exists(self.seal_path):
                 return None
-            pre = self._pre_chain(self.lines())
-            if not pre:
+            lines, bad, _moved = self._read()
+            pre = self._pre_chain(lines)
+            if bad or not pre:                    # never a seal over a part of them
                 return None
             ts = [_rec(ln).get("t") for ln in (pre[0], pre[-1])]
             s = {"entries": len(pre), "sha256": sha("\n".join(pre)), "first": ts[0], "last": ts[1], "sealed_at": round(time.time(), 3)}
@@ -632,14 +786,13 @@ class Chain:
         read-only and held SHARED (writers hold it exclusive, so a write in progress is still waited for); when there is
         no lock file yet, no write has ever taken it: the log is read without one, and read once more under the lock if
         a first write made the lock file meanwhile."""
-        import audit_verifier
         r = None
         for _ in range(2):
             had_lock, r = self._read_under_shared_lock(
                 lambda: audit_verifier.check(os.path.dirname(self.path), gap_days=int(_env_num("AUDIT_GAP_DAYS", 30))))
             if had_lock or not os.path.exists(self.path + ".lock"):
                 break
-        return {"ok": r["ok"], "seal": r["seal"], "removals_recorded": r["removals_recorded"],
+        return {"ok": r["ok"], "damaged": r["damaged"], "past": r["past"], "seal": r["seal"], "removals_recorded": r["removals_recorded"],
                 "removals_pending": r["removals_pending"], "removals": r["removals"], "removal_gaps": r["removal_gaps"],
                 "retention_history": r["retention_history"], "entries": r["kept"], "chained": r["chained"],
                 "before_chain": r["before_chain"], "first": r["first"], "last": r["last"], "break": r["break"],

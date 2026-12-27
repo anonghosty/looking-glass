@@ -24,6 +24,8 @@
     if (!card) return;
     bind(card);                                           // the fields' own checks, on a card put in place too
     const views = [...card.querySelectorAll(".auth-view")];
+    // the set-up card back after a wrong code (enrol.html): on to its field, which is read with the error it names
+    card.querySelector('[aria-invalid="true"]')?.focus();
     if (!views.length) return;                            // a card without views (reset password, recovery codes)
     const show = (v, focus) => {
       if (!views.some((x) => x.dataset.v === v)) v = "choice";
@@ -117,9 +119,9 @@
     if (!inp) return;
     const showing = inp.type === "text";
     inp.type = showing ? "password" : "text";
-    b.setAttribute("aria-pressed", String(!showing));
     b.setAttribute("aria-label", showing ? "Show password" : "Hide password");
     b.classList.toggle("on", !showing);
+    if (!e.detail) return;                                // pressed with a key: the focus stays, and the new name is read
     inp.focus({ preventScroll: true });
     try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch { /* */ }
   });

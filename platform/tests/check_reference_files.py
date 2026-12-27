@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -289,6 +290,21 @@ try:
     ok("service_reports.json: the report definitions are the shipped ones",
        os.path.dirname(services.DEFS_PATH) == ref_dir and (services.report_info(k_srv) or {}).get("title") == shipped_srv[k_srv]["title"],
        services.DEFS_PATH)
+    real_info, before = services.report_info, re.compile(r"\s+(Special\s+)?Report$")
+    try:
+        for title, name in (("DNS Open Resolvers Report", "DNS Open Resolvers"), ("Made-up Hosts Special Report", "Made-up Hosts"),
+                            ("Made-up   Hosts  Special   Report ", "Made-up   Hosts"), ("Report of made-up hosts", "Report of made-up hosts")):
+            services.report_info = lambda _n, t=title: {"title": t}
+            ok(f"a report's name without the word Report: {title!r}", services.official_name("scan_x") == name, services.official_name("scan_x"))
+        services.report_info = lambda n: shipped_srv.get(n)
+        other = [k for k, v in shipped_srv.items() if v.get("title") and not services.official_name(k).startswith(before.sub("", v["title"].strip()))]
+        ok("…every shipped title reads as before", not other, other[:5])
+        services.report_info = lambda _n: {"title": "a" + " " * 100_000 + "b"}
+        t0 = time.monotonic()
+        services.official_name("scan_x")
+        ok("…a title with 100,000 blanks inside: answered at once", time.monotonic() - t0 < 1, time.monotonic() - t0)
+    finally:
+        services.report_info = real_info
     import hostmask  # noqa: E402
     hostmask._SHIPPED.update(at=0.0, names=frozenset())   # the shipped names are read again (privacy._known_names)
     ok("infections.json: a name is shown as written only when the shipped knowledge base (or this site's) defines it",

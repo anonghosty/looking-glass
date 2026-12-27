@@ -10,6 +10,11 @@
    the report copies' at-rest row, and the pipeline's modules come from shared/lib/
 2. with shared/ empty (an installation updated, before the pipeline's first run): the pages say plainly that the
    pipeline has not written its shared files yet
+   with shared/, lib/ or the settings closed to this account (the pipeline runs under another one): every reader answers
+   "nothing", none raises, also where Path.exists() raises as on Python 3.12 and 3.13, and the pages and the bell say
+   that the folder cannot be read and what to do
+   with a folder or a module in shared/ that a further account could change (deploy/trusted_place.py): nothing of it is loaded,
+   and the pages say so; with one account every module is loaded, with no word said
 3. the rule over the whole platform: no module but pipeline_link.py names a file of the pipeline's folder
    (.mail_state.sqlite, pipeline_status.json, quarterly_purge_status.json, web_settings.json, .pipeline.lock) or
    reads its held reports or .env itself; the daily code check takes the pipeline's code check from shared/
@@ -20,17 +25,21 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
 DB_SRC = os.path.join(os.path.dirname(PLAT), "database")
-sys.path.insert(0, PLAT)
+sys.path[:0] = [PLAT, HERE]
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 NO_SKIP = os.environ.get("LG_NO_SKIP") == "1"
 checks, fails = 0, []
+NOT_HERE = []           # parts that cannot run here: the run then exits 77 (counted as skipped), never a pass
 
 
 def ok(label, cond, info=""):
@@ -60,8 +69,9 @@ try:
     (plat / "data").mkdir(parents=True)
     p = W / "database"
     p.mkdir()
-    for n in ("shared_files.py", "secrets_gate.py", "mail_auth.py", "worker_settings.py", "web_settings.py", "switches.py"):
-        shutil.copy(os.path.join(DB_SRC, n), p / n)
+    for n in ("shared_files.py", "trusted_place.py", "secrets_gate.py", "mail_auth.py", "worker_settings.py", "web_settings.py", "switches.py"):
+        if n != "trusted_place.py" or os.path.exists(os.path.join(DB_SRC, n)):       # an older release has none
+            shutil.copy(os.path.join(DB_SRC, n), p / n)
     (p / "shadowserver_pipeline.py").write_text("# stand-in\n")
     (p / ".env").write_text("MAIL_AUTH=log\nREPORT_SOURCE=api\nIMAP_PASSWORD=made-up-pass\n")
     (p / "pipeline_status.json").write_text(json.dumps({"finished": int(time.time()) - 60, "ok": False, "file_errors": 7}))
@@ -193,6 +203,160 @@ try:
     ok("Reports not loaded says the shared files are not written yet", rl.get("not_written") is True
        and "has not written its shared files yet" in (rl.get("message") or ""), rl)
     ok("nothing else is read meanwhile (no last run, no held report)", PL.pipeline_status(p2) is None and PL.held(p2) == [])
+    p0 = W / "database0"                                  # a pipeline's folder without shared/
+    p0.mkdir()
+    (p0 / "shadowserver_pipeline.py").write_text("# stand-in\n")
+    ok("no pipeline (None, an empty name), and one without shared/ and the module: no module, nothing raises",
+       [PL.module(x, "mail_auth") for x in (None, "", p0, str(p0))] == [None] * 4)
+    shutil.copy(os.path.join(DB_SRC, "mail_auth.py"), p0 / "mail_auth.py")
+    ok("…the module there: read from the pipeline's own folder", hasattr(PL.module(p0, "mail_auth"), "held"))
+
+    print("2b. A shared/ this account may not read: said truly, and nothing raises")
+    closed_words = "cannot read the pipeline's shared/ folder"
+    p3 = W / "database3"
+    (p3 / "shared" / "lib").mkdir(parents=True)
+    for f in [x for x in (p / "shared").rglob("*") if x.is_file()]:
+        shutil.copy(f, p3 / "shared" / f.relative_to(p / "shared"))
+    os.environ["PIPELINE_DIR"] = str(p3)
+    import job_schedule
+    import library_supply
+    import pipeline_secrets
+    import system_alerts
+
+    def as_on_312(name, real=os.stat):
+        """Path.exists, is_file and is_dir as Python 3.12 and 3.13 have them: a refused look raises PermissionError."""
+        def look(self, *_a, **_k):
+            try:
+                st = real(self)
+            except PermissionError:
+                raise
+            except OSError:
+                return False
+            return {"exists": True, "is_file": stat.S_ISREG(st.st_mode), "is_dir": stat.S_ISDIR(st.st_mode)}[name]
+        return look
+
+    def bell_says():
+        return [a for a in system_alerts.Alerts(str(plat), env={}).current(time.time()) if a["key"].startswith("pipeline-unreadable")]
+
+    def lock_said():
+        """Is it said that the run lock cannot be read (never "no run")?"""
+        try:
+            job_schedule.pipeline_running(str(plat))
+        except job_schedule.PipelineBusy as e:
+            return str(e) == job_schedule.UNREADABLE_TEXT
+        return False
+
+    readers = {"find_dir": lambda: PL.find_dir(str(plat)) == p3.resolve(), "settings": lambda: PL.settings(p3) == {},
+               "has_settings": lambda: not PL.has_settings(p3), "api_key_set": lambda: not PL.api_key_set(p3),
+               "mail_auth": lambda: PL.mail_auth(p3) is None, "worker_settings": lambda: PL.worker_settings(p3) is None,
+               "pipeline_status": lambda: PL.pipeline_status(p3) is None, "purge_status": lambda: PL.purge_status(p3) == {},
+               "held": lambda: PL.held(p3) == [], "confirmed_ids": lambda: PL.confirmed_ids(p3) == set(),
+               "report_files": lambda: PL.report_files(p3) is None, "storage_row": lambda: PL.storage_row(p3) is None,
+               "code_check": lambda: closed_words in PL.code_check(p3)["why"],
+               "library_supply.events": lambda: library_supply.events(str(plat)) == [],
+               "job_schedule.pipeline_running": lock_said,
+               "pipeline_secrets.check_now": lambda: closed_words in pipeline_secrets.check_now(str(plat))["why"],
+               "Reports not loaded": lambda: closed_words in (reports_not_loaded.listing(str(plat), 0).get("message") or ""),
+               "the task monitor's row": lambda: any(closed_words in r["detail"] for r in task_monitor._at_rest(str(plat / "data"), p3)["rows"]),
+               "the bell": lambda: [closed_words in a["text"] for a in bell_says()] == [True]}
+
+    def wrong():
+        """{reader: what it did instead} of every reader that raised or answered something else."""
+        reports_not_loaded._CACHE.clear()
+        task_monitor._AT_REST.update(at=0.0, data=None)
+        PL._mods.clear()
+        out = {}
+        for name, fn in readers.items():
+            try:
+                if not fn():
+                    out[name] = "another answer"
+            except Exception as e:                        # noqa: BLE001  (the finding itself)
+                out[name] = repr(e)[:90]
+        return out
+    with mock.patch.object(PL, "unreadable", side_effect=PL.unreadable) as asked:
+        ok("an open shared/: the bell does not speak of it, and does not ask while the last run can be read",
+           bell_says() == [] and asked.call_count == 0, (bell_says(), asked.call_count))
+        os.environ["PIPELINE_DIR"] = str(W / "nowhere")
+        alone = system_alerts.Alerts(str(W / "alone" / "platform"), env={})       # nothing beside it either
+        got = [a for a in alone.current(time.time()) if a["key"].startswith("pipeline")]
+        ok("no pipeline on this server: no such item, nothing raises", PL.find_dir(alone.base_dir) is None and got == []
+           and not any(asked(x) for x in (None, "")), got)
+        os.environ["PIPELINE_DIR"] = str(p3)
+    if os.geteuid() == 0:
+        NOT_HERE.append("2b, a shared/ this account may not read (root reads every file)")
+    else:
+        os.chmod(p3 / "shared", 0)
+        hidden.append(p3 / "shared")
+        got = wrong()
+        ok(f"every reader says so or answers nothing (this is Python {sys.version_info[0]}.{sys.version_info[1]})", not got, got)
+        with mock.patch.multiple(Path, **{n: as_on_312(n) for n in ("exists", "is_file", "is_dir")}):
+            try:
+                (p3 / "shared" / "lib" / "mail_auth.py").exists()
+                raised = False
+            except PermissionError:
+                raised = True
+            got = wrong()
+        ok("…also where Path.exists() raises PermissionError, as on Python 3.12 and 3.13", raised and not got, (raised, got))
+        import auth
+        al = system_alerts.Alerts(str(plat), env={})
+        seen = {r for r in auth.DEFAULT_ROLES if any(i["id"].startswith("sys:pipeline-unreadable:") for i in al.for_user(
+            "ann", has_perm=lambda p_, r=r: p_ in auth.DEFAULT_ROLES[r]))}
+        ok("…the bell shows it to administrators and to no other role", {"admin", "management", "analyst", "researcher", "auditor",
+           "advisor", "external"} <= set(auth.DEFAULT_ROLES) and seen == {"admin"}, (seen, sorted(auth.DEFAULT_ROLES)))
+        os.chmod(p3 / "shared", 0o700)
+        for part in ("lib", "web_settings.json"):
+            os.chmod(p3 / "shared" / part, 0)
+            hidden.append(p3 / "shared" / part)
+            ok(f"…only {part} closed: the pages say it", closed_words in PL.not_written(p3), PL.not_written(p3))
+            os.chmod(p3 / "shared" / part, 0o700)
+
+    print("2c. A folder a further account could change: its modules are not loaded, and the pages say it")
+    p4 = W / "database4"
+    shutil.copytree(p / "shared", p4 / "shared")
+    lib = p4 / "shared" / "lib"
+    ok("one account: every module of shared/lib/ is loaded, the settings are there, nothing is said", all(PL.module(p4, n) for n in (
+       "mail_auth", "worker_settings", "secrets_gate", "switches")) and PL.has_settings(p4) and PL.not_written(p4) == PL.NOT_WRITTEN,
+       getattr(PL, "code_why", lambda _p: "")(p4))
+    not_used = getattr(PL, "NOT_USED", "(no such text)")
+    import net_drift
+    vals = {"IMAP_VERIFY_TLS": "false", "MAIL_AUTH": "perhaps", "MONGO_BIND": "192.0.2.9"}
+    (p4 / "shared" / "web_settings.json").write_text(json.dumps({"values": vals, "api_key_set": True, "written_at": "2026-12-25"}))
+
+    def shown():
+        """What is said of the pipeline's files and settings: Reports not loaded, three of the bell's lines, the address check."""
+        os.environ["PIPELINE_DIR"] = str(p4)
+        reports_not_loaded._CACHE.clear()
+        r_ = reports_not_loaded.listing(str(plat), 0)
+        with mock.patch.object(unused_reports, "arrivals", return_value={"made_up": 1}), mock.patch.object(unused_reports, "why_unused", return_value="x"):
+            more = len(unused_reports.unused(str(plat), time.time(), {}))
+        al_ = system_alerts.Alerts(str(plat), env={})
+        return (r_["total"], r_.get("message", ""), al_.mail_tls_off(), len(al_._unclear_switches(time.time())), more,
+                [d_["key"].split(":")[0] for d_ in net_drift.drift(str(plat), {"192.0.2.10"}, {})])
+    ok("…its files are listed, and the bell and the address check speak of its settings", shown() == (1, "", True, 1, 1, ["mongo-bind"]), shown())
+    for x in (p4, p4 / "shared", lib, lib / "worker_settings.py"):
+        was = stat.S_IMODE(os.stat(x).st_mode)
+        os.chmod(x, was | 0o002)
+        got = [PL.mail_auth(p4), PL.has_settings(p4), PL.not_written(p4)]
+        said_ = shown()
+        os.chmod(x, was)
+        ok("…and none of its files is listed, none of its settings spoken of", said_ == (0, not_used, False, 0, 0, []), said_)
+        ok(f"every account can write {x.relative_to(W)}: no module, no settings, and the pages say why", got == [None, False, not_used], got)
+    (lib / "hmac").mkdir(mode=0o777)
+    os.chmod(lib / "hmac", 0o777)
+    (lib / "hmac.py").write_text("")
+    ok("…a folder with a module's name that every account can write: the same", PL.mail_auth(p4) is None and PL.not_written(p4) == not_used)
+    (lib / "hmac").rmdir()
+    (lib / "hmac.py").unlink()
+    (lib / "switches.py").rename(p4 / "elsewhere.py")
+    (lib / "switches.py").symlink_to(p4 / "elsewhere.py")
+    ok("…a module that is a link: the same", PL.mail_auth(p4) is None and PL.not_written(p4) == not_used)
+    (lib / "switches.py").unlink()
+    (p4 / "elsewhere.py").rename(lib / "switches.py")
+    ok("…all of it put right: loaded again", PL.mail_auth(p4) is not None and PL.has_settings(p4))
+    os.chmod(p4 / "shared", 0o777)
+    ok("…the daily content check says it too, and runs nothing", os.environ.update(PIPELINE_DIR=str(p4)) is None
+       and pipeline_secrets.check_now(str(plat)) == {"checked": False, "why": not_used, "result": None}, pipeline_secrets.check_now(str(plat)))
+    os.chmod(p4 / "shared", 0o700)
 
     print("3. The rule over the whole platform")
     names = {".mail_state.sqlite", "pipeline_status.json", "quarterly_purge_status.json", "web_settings.json", ".pipeline.lock"}
@@ -224,4 +388,7 @@ finally:
     shutil.rmtree(W, ignore_errors=True)
 
 print(f"\n{checks - len(fails)} of {checks} shared-read checks passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: not run here: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

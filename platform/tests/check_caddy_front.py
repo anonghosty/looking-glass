@@ -85,6 +85,24 @@ err = conf.split("handle_errors {", 1)[1] if "handle_errors {" in conf else ""
 ok("…also on Caddy's own error answers (Looking Glass down): the same headers removed, a plain status line",
    all(f"-{h}" in err for h in ("Server", "Via", "Alt-Svc")) and 'respond "{err.status_code} {err.status_text}"' in err)
 ok("…and the word Caddy appears in no directive that answers a visitor", not re.search(r"(?im)^\s*(respond|header\s+\+|error)\b.*caddy", conf))
+_logs = re.findall(r"^(\t+)log ?(\w*) \{\n(.*?)^\1\}", conf, re.M | re.S)
+_plain, _site, _tls = (next((b for _t, n, b in _logs if n == name), "") for name in ("", "requests", "tls_refused"))
+ok("every request is logged there, also one under another host name, and none in the service's own output with its query string", len(_logs) == 3
+   and "include http.log.access\n" in _site and _plain == "\t\texclude http.log.access\n" and re.search(r"^\tlog$", conf, re.M), _logs)
+ok("a request log of Caddy's own, not for others, 10 plain files of 10 MiB and 30 days at most", len(_logs) == 3
+   and "output file /var/log/looking-glass-caddy/requests.log {" in _site
+   and all(x in _site for x in ("mode 0640", "roll_uncompressed", "roll_size 10MiB", "roll_keep 9", "roll_keep_for 720h")), _logs)
+ok("…without the headers of either side", all(f"\t{x} delete\n" in _site for x in ("request>headers", "resp_headers", "request>tls", "user_id")), _site)
+_cut = re.search(r'request>uri regexp "(.+)" "\$\{1\}"$', _site, re.M)
+ok("…without the query string, a host's address or an account name in the path; other paths whole", bool(_cut) and
+   [re.sub(_cut[1], lambda m: m[1] or "", u) for u in ("/register?invite=made-up", "/api/host/192.0.2.7", "/api/admin/users/made.up/passkeys/reset?x=1",
+                                                      "/wp-login.php", "/a?b?c", "/api/hosts")]
+   == ["/register", "/api/host/", "/api/admin/users/", "/wp-login.php", "/a", "/api/hosts"], _site)
+ok("…and the failed TLS starts, from that one logger, bounded the same way", "include http.stdlib\n" in _tls
+   and all(x in _tls for x in ("mode 0640", "roll_uncompressed", "roll_size 10MiB", "roll_keep 2", "roll_keep_for 720h")), _tls)
+ok("…the configuration is checked as Caddy's account, never as root (a log file made by root would stop Caddy)",
+   "runuser -u caddy -- env HOME=/var/lib/caddy caddy" in open(SCRIPT, encoding="utf-8").read()
+   and not re.search(r"(?m)^\s*caddy validate", open(SCRIPT, encoding="utf-8").read()))
 ok("only the caddy package's untouched sample Caddyfile may be replaced (kept aside)", "package_default" in open(SCRIPT, encoding="utf-8").read())
 ok("Looking Glass reached on this computer only, over HTTPS", "reverse_proxy https://127.0.0.1:5000 {" in conf)
 ok("…its certificate checked for the domain, never skipped", "tls_server_name lookingglass.example.org" in conf
@@ -135,6 +153,29 @@ bd = scratch("lg-caddy-bell-")
 os.makedirs(os.path.join(bd, "data"), exist_ok=True)
 cf = os.path.join(bd, "Caddyfile")
 system_alerts.Alerts.CADDYFILE = cf
+
+
+def proxy_rows(**env):
+    """What the bell says of Caddy in front and TRUST_PROXY (the older code: nothing)."""
+    return getattr(system_alerts.Alerts(bd, env=env), "_proxy_not_trusted", lambda _now: [])(time.time())
+
+
+rc, front, err = run("render", "--domain", "x.example.org", "--public-port", "443", "--backend-port", "5000")
+with open(cf, "w") as f:
+    f.write(front)
+al = proxy_rows(LG_PORT="5000")
+ok("Looking Glass's Caddy leads to this port and TRUST_PROXY is off: the bell says so, with what to set", al and al[0]["problem"]
+   and "TRUST_PROXY=1" in al[0]["text"] and "deploy/reload.sh" in al[0]["text"], al or err)
+ok("…once a day", al and al[0]["key"] == "proxy-not-trusted:" + time.strftime("%Y-%m-%d", time.gmtime()), al)
+ok("…it is among what the bell shows", any(a["key"].startswith("proxy-not-trusted:") for a in system_alerts.Alerts(bd, env={}).current()))
+ok("…the port not written: 5000, as the service", bool(proxy_rows()))
+ok("…TRUST_PROXY on: nothing", proxy_rows(LG_PORT="5000", TRUST_PROXY="1") == [])
+ok("…Caddy leads to another port (another installation's): nothing", proxy_rows(LG_PORT="5001") == [] and proxy_rows(LG_PORT="500") == [])
+with open(cf, "w") as f:
+    f.write(front.partition("\n")[2])
+ok("…a Caddyfile someone else wrote: nothing", proxy_rows(LG_PORT="5000") == [])
+os.remove(cf)
+ok("…no Caddyfile: nothing", proxy_rows(LG_PORT="5000") == [])
 al = system_alerts.Alerts(bd, env={"ACCESS_MODE": "private"})._no_caddy_internal(time.time())
 ok("an internal installation with no Caddy in front: the administrators' bell says so", al and al[0]["problem"]
    and "no Caddy in front" in al[0]["title"] and "sudo deploy/caddy_front.sh adopt" in al[0]["text"]
@@ -253,12 +294,17 @@ ok("only the right to listen on a low port (the package's CAP_NET_ADMIN taken aw
    and "NET_ADMIN" not in unit)
 ok("its environment is not written to the log (--environ dropped)", "ExecStart=\nExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile" in unit
    and "--environ" not in unit)
-ok("nothing writable but its own state folder; no homes, devices, kernel settings or new privileges",
-   {"ProtectSystem=strict", "ReadWritePaths=/var/lib/caddy", "ProtectHome=true", "PrivateDevices=true", "NoNewPrivileges=true",
+ok("nothing writable but its own state folder and its log; no homes, devices, kernel settings or new privileges",
+   {"ProtectSystem=strict", "ReadWritePaths=/var/lib/caddy -/var/log/looking-glass-caddy", "ProtectHome=true", "PrivateDevices=true", "NoNewPrivileges=true",
     "ProtectKernelTunables=true", "ProtectKernelModules=true", "ProtectControlGroups=true"} <= lines)
 ok("the usual system calls only, no namespaces, no writable-and-runnable memory",
    {"SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "RestrictNamespaces=true",
     "MemoryDenyWriteExecute=true", "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX"} <= lines)
+calls = [ln for ln in unit.split("\n") if ln.startswith("SystemCallFilter=")]
+ok("a full log can be put aside: the call that sets a file's owner is allowed, after the line that takes it away, and no right to give files away",
+   calls == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=@chown"]
+   and [ln for ln in unit.split("\n") if ln.startswith("CapabilityBoundingSet=")] == ["CapabilityBoundingSet=CAP_NET_BIND_SERVICE"], str(calls))
+ok("it starts again by itself after a fault", {"Restart=on-failure", "RestartSec=5"} <= lines)
 ok("within bounds: memory and process limits", {"MemoryMax=1G", "TasksMax=512"} <= lines)
 ok("the firewall rules loaded (as root) before every start", "ExecStartPre=+/usr/sbin/nft -f /etc/caddy/looking-glass/firewall.nft" in lines)
 rc, fw, _ = run("firewall", "--domain", "x.example.org", "--public-port", "443", "--backend-port", "5000")
@@ -307,8 +353,9 @@ ok("…Caddy only, from its own repository list, keeping our Caddyfile",
    "--only-upgrade -o Dpkg::Options::=--force-confold caddy" in upd and '-o Dir::Etc::sourcelist="$LIST"' in upd)
 ok("…our Caddyfile and hardening checked afterwards, then the site through Caddy",
    'die "$CONF was replaced during the update' in upd and '[[ -f "$DROPIN" ]]' in upd and upd.rstrip().find("check_front") > upd.find("apt-get install"))
-ok("…restarted only when the version or our Caddyfile changed, and it says which",
-   'if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF")" ]]; then' in upd and "Caddy updated: $before -> $after" in upd)
+ok("…restarted only when the version, our Caddyfile or the hardening changed, and it says which",
+   'old="$(cat "$CONF" "$DROPIN")"' in upd and 'if [[ "$before" != "$after" ]] || [[ "$old" != "$(cat "$CONF" "$DROPIN")" ]]; then' in upd
+   and "Caddy updated: $before -> $after" in upd)
 # setup's steps are one function since 2026-11-25 (adopt uses them too): read its body
 setup_part = src.split("do_setup() {", 1)[1].split("\n}\n", 1)[0]
 ok("setup and update make sure Ubuntu's automatic updates are there", "auto_updates || true" in setup_part and "auto_updates || true" in upd
@@ -364,7 +411,75 @@ b = caddy_watch.bell(conf=mine, autoupd=os.path.join(tmp, "missing"), run=fake(c
 ok("…the package missing and Caddy's repository not among them: both reasons", len(b) == 1 and "not installed" in b[0]["text"]
    and "is missing" in b[0]["text"], b)
 sa = open(os.path.join(ROOT, "system_alerts.py"), encoding="utf-8").read()
-ok("…on the administrators' bell, never breaking it", "out += self._caddy(now)" in sa and "caddy_watch.bell(self.base_dir, now)" in sa)
+ok("…on the administrators' bell, never breaking it", "out += self._caddy(now)" in sa and "caddy_watch.bell(self.base_dir, now, self.env)" in sa)
+
+print("The bell: MongoDB or Caddy without the source its updates come from (an upgrade to a newer Ubuntu switches it off)")
+GONE = "{0}:\n  Installed: {1}\n  Candidate: {1}\n  Version table:\n *** {1} 100\n        100 /var/lib/dpkg/status\n"      # as printed on 2026-12-25
+FROM = GONE.replace("*** {1} 100\n", "*** {1} 500\n        500 https://example.org/apt noble/x/8.0/multiverse amd64 Packages\n")
+OLDER = "     8.0.38 500\n        500 https://example.org/apt noble/x/8.0/multiverse amd64 Packages\n"
+
+
+def apt(mongo="", caddy="", asked=None):
+    base_ = fake(installed="2.10.2")
+
+    def run_(args):
+        if args[:2] == ["apt-cache", "policy"]:
+            if asked is not None:
+                asked.append(args[2])
+            text = {"mongodb-org-server": mongo, "caddy": caddy}[args[2]]
+            return (0, text) if text else (1, "")
+        return base_(args)
+    return run_
+
+
+lists = os.path.join(tmp, "sources")
+os.mkdir(lists)
+
+
+def rung(conf=other, host="", folder=lists, **kw):
+    if not hasattr(caddy_watch, "source_gone"):           # a version from before it
+        return None
+    return [i for i in caddy_watch.bell(conf=conf, autoupd=auto, env={"MONGO_HOST": host}, folder=folder, run=apt(**kw)) if i["key"].startswith("source-gone:")]
+
+
+mongo_gone, mongo_there = GONE.format("mongodb-org-server", "8.0.40"), FROM.format("mongodb-org-server", "8.0.40")
+b = rung(mongo=mongo_gone)
+ok("MongoDB's source switched off: one alert, for administrators, naming the guide's place", bool(b) and len(b) == 1 and b[0]["key"] == "source-gone:mongodb-org-server"
+   and b[0]["perms"] == ("settings",) and "MongoDB gets no updates" in b[0]["title"] and "docs/OPERATIONS.md" in b[0]["text"], b)
+ok("…also when an older version still has one", len(rung(mongo=mongo_gone + OLDER) or []) == 1)
+open(os.path.join(lists, "mongodb-org-8.0.list.disabled"), "w").write("# deb [ signed-by=/k ] https://example.org/apt noble/x/8.0 multiverse\n")
+b = rung(mongo=mongo_gone)
+ok("…with the command, from the file Ubuntu left", bool(b) and "sudo mv /etc/apt/sources.list.d/mongodb-org-8.0.list.disabled /etc/apt/sources.list.d/mongodb-org-8.0.list && "
+   "sudo sed -i 's/^# *deb /deb /' /etc/apt/sources.list.d/mongodb-org-8.0.list && sudo apt update" in b[0]["text"], b)
+open(os.path.join(lists, "mongodb-org-7.0.list"), "w").write("# deb https://example.org/apt noble/x/7.0 multiverse\n")
+b = rung(mongo=mongo_gone)
+ok("…two files of one vendor: no command that could name the wrong one, the guide's place", bool(b) and "sudo" not in b[0]["text"] and "docs/OPERATIONS.md" in b[0]["text"], b)
+os.remove(os.path.join(lists, "mongodb-org-7.0.list"))
+os.rename(os.path.join(lists, "mongodb-org-8.0.list.disabled"), os.path.join(lists, "mongodb-org-8.0.list;x.disabled"))
+b = rung(mongo=mongo_gone)
+ok("…a file name of another kind is not put into a command", bool(b) and ";x" not in b[0]["text"], b)
+b = rung(conf=mine, mongo=mongo_there, caddy=GONE.format("caddy", "2.10.2"))
+ok("our Caddy's source switched off: said", bool(b) and [i["key"] for i in b] == ["source-gone:caddy"], b)
+for what, kw in (("both sources there", {"conf": mine, "mongo": mongo_there, "caddy": FROM.format("caddy", "2.10.2")}),
+                 ("a newer version to be had", {"mongo": mongo_gone.replace("Candidate: 8.0.40", "Candidate: 8.0.41")}),
+                 ("MongoDB on another computer", {"mongo": mongo_gone, "host": "192.0.2.7"}),
+                 ("MongoDB not installed as a package", {"mongo": "mongodb-org-server:\n  Installed: (none)\n  Candidate: (none)\n  Version table:\n"}),
+                 ("no apt here", {}), ("a Caddy that is not ours", {"mongo": mongo_there, "caddy": GONE.format("caddy", "2.10.2")})):
+    ok(f"…nothing with {what}", rung(**kw) == [], rung(**kw))
+if hasattr(caddy_watch, "look"):
+    import threading
+    gate, looks, real_look = threading.Event(), [], caddy_watch.look
+    caddy_watch.look = lambda env: (looks.append(1), gate.wait(20), {"gone": ["mongodb-org-server"]})[2]
+    caddy_watch._cache.update(at=0.0, state=None, busy=False)
+    first = [caddy_watch.bell(env={}) for _ in range(3)]    # apt has not answered: the bell does, and asks once
+    gate.set()
+    next(t for t in threading.enumerate() if t.name == "package-sources").join(20)
+    then = [i["key"] for i in caddy_watch.bell(env={}, folder=lists)]
+    caddy_watch.look = real_look
+    ok("the bell never waits for apt, asks once, and has the answer the next time", first == [[], [], []] and then == ["source-gone:mongodb-org-server"]
+       and len(looks) == 1, (first, then, looks))
+else:
+    ok("the bell never waits for apt, asks once, and has the answer the next time", False)
 
 print("The installer, renewals and the uninstaller")
 inst = find("tools/release_root/install.sh", "install.sh", "../install.sh")

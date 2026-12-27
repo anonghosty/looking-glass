@@ -20,7 +20,7 @@
 .au-sub { margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
 /* a Top N card that leaves some out says so, with the log tab that holds every one (2026-11-26) */
 .au-cut { margin: 8px 0 0; }
-.au-cut-go { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.au-cut-go { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; }
 .au-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 14px; }
 .au-kpi { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); min-width: 0; }
 .au-kpi-k { font-size: 11.5px; color: var(--muted); }
@@ -30,7 +30,7 @@
 .au-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: rgba(255, 255, 255, .015); min-width: 0; margin-bottom: 12px; }
 .au-card h3 { margin: 0 0 6px; font-size: 14px; }
 .au-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.au-grid2 .au-card { margin: 0; }
+.au-grid2 .au-card { margin: 0; } .au-grid2 .au-card.wide { grid-column: 1 / -1; }      /* a table of five columns; a card with none beside it */
 @media (max-width: 900px) { .au-grid2 { grid-template-columns: 1fr; } }
 .au-chart { width: 100%; height: auto; display: block; }
 .au-grid { stroke: rgba(255, 255, 255, .06); }
@@ -41,19 +41,20 @@
 .au-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .au-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .au-legend i.au-c-ok { background: #5b8def; } .au-legend i.au-c-fail { background: #f5b54a; } .au-legend i.au-c-lock { background: #e5484d; } .au-legend i.au-c-late { background: #9e8cfc; }
-.au-bars { display: flex; flex-direction: column; gap: 6px; }
-.au-bar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 10px; font-size: 12.5px; }
+.au-bars { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px 10px; }
+/* the rows share the box's columns, so every bar starts and ends at the same place whatever its figure */
+.au-bar { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; grid-template-columns: subgrid; align-items: center; gap: 10px; font-size: 12.5px; }
 .au-bar-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .au-bar-t { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .05); overflow: hidden; }
 .au-bar-f { display: block; height: 100%; background: #5b8def; border-radius: 4px; }
 .au-bar-n { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .au-check-g h4 { margin: 12px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.au-check { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 0; border-top: 1px solid var(--border); }
+.au-check { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 6px; border-top: 1px solid var(--border); }
 .au-check b { font-size: 13px; }
-.au-check p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
+.au-check p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
 .au-check code { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); padding-top: 2px; }
 button.au-check { width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--border); color: inherit; font: inherit;
-  grid-template-columns: 52px minmax(0, 1fr) auto; cursor: pointer; border-radius: 6px; padding: 8px 6px; }
+  grid-template-columns: 52px minmax(0, 1fr) auto; cursor: pointer; border-radius: 6px; }
 button.au-check:hover { background: var(--hover); }
 button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .au-nist { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
@@ -96,5 +97,7 @@ button.au-check:focus-visible { outline: 2px solid var(--accent); outline-offset
 /* Trace a leak (leak-trace.js, insider.py, 2026-11-19) */
 .au-trace { display: grid; gap: 10px; max-width: 900px; margin: 6px 0 14px; }
 .au-trace textarea { width: 100%; min-height: 140px; font-family: "Geist Mono", ui-monospace, monospace; font-size: 12.5px; }
-#trOut .au-table td { white-space: normal; overflow-wrap: anywhere; }/* Data sent out (the connectors): the period's totals in one line */
+#trOut .au-table td { white-space: normal; }
+/* Data sent out (the connectors): the period's totals in one line */
 .au-sent-sum { margin: 0 0 8px; font-size: 14px; color: var(--text-2); }
+@media (max-width: 480px) { .au-bars { grid-template-columns: minmax(0, 1fr) auto; } .au-bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-columns: subgrid; } .au-bar-l { grid-column: 1 / -1; } }

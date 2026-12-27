@@ -1,7 +1,7 @@
 # How the audit log proves itself
 
-For auditors: how the audit log is made tamper evident, how to check it without trusting Looking Glass, and what the
-proof does not cover. The Audit portal: [user
+For auditors: how the audit log is made tamper evident, how to check it without trusting Looking Glass, and what to
+check besides the proof. The Audit portal: [user
 guide](USER_GUIDE.md#the-audit-portal-audit); the protections behind it: [SECURITY.md](SECURITY.md).
 
 In short: every entry carries the fingerprint of the one before, so the fingerprint of the newest entry (the **head**)
@@ -36,8 +36,8 @@ The check compares each line's `prev` with the SHA-256 of the line before it.
 | What was done to the log | What the check finds |
 |---|---|
 | An entry was changed, inserted or removed | the `prev` links no longer line up: broken at that point |
-| Entries were cut from the end | the last line and the number of entries no longer match `audit.head` |
-| Entries cut from the end and `audit.head` deleted | a break: `audit.head` is written with every chained entry, so its absence is not excused |
+| Entries were cut from the end, or `audit.head` deleted | not verified. The next entry records it; from then on the log is *whole now, with a past event*, said for good; the last entries before it may be missing or changed: compare with your earlier head or a checkpoint, and ask the operator what happened |
+| A line was cut off while it was written | *damaged*, not verified, for good: the same advice. An older version may have counted it twice in `audit.head`: a warning says so, and the next start corrects the number, with an entry (`audit_count_corrected`) |
 | `audit.seal` deleted or rewritten, then a pre-chain entry changed | a break: the seal's count and SHA-256 are taken from its own entry in the chain (`audit_sealed`) |
 | An archive deleted, with hand-written, made-up or no retention notes | a break: every rotation entry still in the log must point to an archive that is there (same name, same last link) or to a note for exactly that archive, backed by its removal entry in the chain; a note is matched by last link as well as name, so the archive's real name and dates are judged; a note for an empty archive, or a line that is not a note, is a break |
 
@@ -62,8 +62,8 @@ On the auditor's own computer, with no network and no Looking Glass:
 python verify_audit_log.py
 ```
 
-It recomputes every link, the seal and the head, checks every file against `MANIFEST.json`, and ends with
-`RESULT: verified` or `RESULT: NOT verified`, saying where the chain breaks.
+It checks every link, the seal, the head and `MANIFEST.json`, and ends with `RESULT: verified` (exit code 0),
+`verified, with 1 past event` (3) or `NOT verified` (1), saying where.
 
 After the download the page shows the ZIP's SHA-256 and its head (`hash@entry`): keep both in the working papers.
 Looking Glass also writes both into the audit log, so every later package carries this one's receipt.
@@ -76,7 +76,7 @@ A tampered server could hand out a verifier that always says "verified". So:
   PowerShell) with the current release's, published here outside the server:
 
   ```text
-  de1cf92d4b9a40722fb38eba18cf39c2266505169003949752ed4cfd6f0bac5d
+  282dcbb62b8252562ed426d6c68a05c242208a9487f22e897d70ec32efcc92af
   ```
 
   An older release ships its own verifier: compare with this guide in the repository's history at that release. The
@@ -87,9 +87,9 @@ A tampered server could hand out a verifier that always says "verified". So:
 
 ## 5. What a whole chain cannot prove on its own
 
-Someone with full control of the server could change entry 500, recompute every `prev` after it, write a new
-`audit.head` and rebuild a package with a new manifest; the chain would check out perfectly. A chain proves nothing was
-changed *after* it was written; it cannot tell an original log from one rebuilt from scratch.
+A whole chain proves that its entries fit together as they stand. Whether it is still the log you saw last time, or one
+written anew by someone who controls the server, it cannot tell on its own: only a head or checkpoint kept outside the
+server can, for the entries up to it (section 6).
 
 ## 6. The earlier head: what defeats a rewrite
 
@@ -105,7 +105,7 @@ or the portal's **Compare with an earlier audit**. The check looks at entry 1,20
 | Result | What it means |
 |---|---|
 | **Found at entry 1,200** | entries 1 to 1,200 are exactly what they were at the earlier audit; faking this would need different content with the same SHA-256, which is not feasible |
-| **Not found** | the log was rewritten since, even if the chain is whole today (the attack in section 5), or the head was noted wrongly |
+| **Not found** | the log was rewritten since, even if the chain is whole today (section 5), or the head was noted wrongly |
 | **Found, but at another entry number** | entries before it were added or removed |
 | **Found, but the chain is broken** | the entries up to the earlier head are as they were; something after it was changed (the check says where) |
 
@@ -117,8 +117,7 @@ earlier head is kept where the server's operator cannot change it.
 Every day Looking Glass writes a **checkpoint** (`data/audit_checkpoints/checkpoint-<time>.json`): the head's hash and
 entry number, signed with the installation's own key (an SSH signature, `.sig` beside it), and recorded in the log. The
 key is made on first use and its **public key is written into the log** ("Signing key for checkpoints and backups
-made"). The verifier checks each checkpoint like an earlier head; the ones that matter are the **copies kept away from
-the server**:
+made"). The verifier checks each checkpoint like an earlier head:
 
 ```bash
 python verify_audit_log.py --checkpoints FOLDER_OF_YOUR_COPIES --key signing_key.pub
@@ -131,12 +130,11 @@ python verify_audit_log.py --checkpoints FOLDER_OF_YOUR_COPIES --key signing_key
 | **beyond the end of the log** | entries were cut from the end |
 | **signature INVALID** | the checkpoint was altered, or signed by another key: without `--key`, one the log does not record; with `--key`, any key but the one you gave |
 
-With `--key`, **only** that key is trusted: a rewritten log could record a key of its own and sign with it. Without
-it, the keys the log records are used (the report says which). The key is on the server, so whoever controls the server
-could sign new checkpoints, but cannot change copies kept elsewhere. **Keep the copies away from the server**:
-`AUDIT_CHECKPOINT_COPY_DIR` (a share on another computer the server can write but not delete from), or another
-computer fetching `data/audit_checkpoints/` ([OPERATIONS.md](OPERATIONS.md#audit-checkpoints)). Note the key's
-fingerprint (shown in **Integrity and evidence**) in your working papers.
+Give `--key`, so that **only** the key you noted is trusted; without it, the keys the log records are used (the report
+says which). Copy the checkpoints to another computer: **only a copy elsewhere** still proves the log when someone
+controls the server, where the key and the first copy are. Use `AUDIT_CHECKPOINT_COPY_DIR` (a share on another computer
+the server can write but not delete from), or another computer fetching `data/audit_checkpoints/`
+([OPERATIONS.md](OPERATIONS.md#audit-checkpoints)). Note the key's fingerprint (**Integrity and evidence**).
 
 ## 7. Retention and the entries before the chain
 
@@ -155,25 +153,22 @@ visible and listed in the evidence report; removals from before it was recorded 
 
 The archive's dates are not taken from the note either: **each rotation is in the chain** ("Audit log archived": name,
 number of entries, oldest and newest times, last link) as the first entry of the new file, so a note that disagrees
-(say, a seconds-old archive holding 500-day-old entries) makes the log not whole. Removals go oldest first, so the
-newest removed archive's rotation entry is always kept. For archives made before rotations were recorded, a removed
-archive followed by more than `AUDIT_GAP_DAYS` (30) days without any entry is reported (`--gap-days` in the verifier).
-The evidence report lists every removed archive with its dates. Archives are never overwritten. An earlier head inside
-a removed archive can no longer be compared entry by entry; the check says so. Set the retention to cover the time
-between audits ([CONFIGURATION.md](CONFIGURATION.md#audit-portal-and-the-audit-log)).
+makes the log not whole. For archives made before rotations were recorded the note is all there is. A removed archive
+followed by a long time without any entry is reported (`AUDIT_GAP_DAYS`; `--gap-days` in the verifier). The evidence
+report lists every removed archive. An earlier head inside one can no longer be compared; the check says so. Set the
+retention to cover the time between audits ([CONFIGURATION.md](CONFIGURATION.md#audit-portal-and-the-audit-log)).
 
 **Entries before the chain** (written by older versions, without `prev`) are kept, counted as "written before the
 chain started", and **sealed** once: their number, time span and SHA-256 go to `data/audit.seal`, and the seal is an
-entry in the chain. Later changes are detected; nothing can prove they were unchanged before the seal, and the
-evidence says so.
+entry in the chain. Later changes are detected; nothing can prove they were unchanged before the seal: the first
+chained entry after them says so, as a past event.
 
-## 8. What the proof does not cover
+## 8. What to check besides the proof
 
-- **A careful rewrite of the oldest entries by someone who controls the server**, with dates faked well enough to leave
-  no gap. The age and gap checks catch the common cases; the auditor's earlier head proves the entries up to it.
+- **The oldest entries, before your first head** (or first signed checkpoint kept outside the server): the proof does
+  not cover changes made before it. Take a head at the first audit; it proves every entry up to it from then on.
 - **Completeness when written:** an action the application never logged cannot be shown by any hash. The control
   checks (LG-08, LG-15) and the auditor's own testing address what is logged.
-- **The time before the auditor's first head** (or first signed checkpoint) kept outside the server.
 - **What lies outside the application:** the server's operating system, its clock (LG-12 reports the NTP status) and
   network. Backups are signed and logged, but where they are kept and whether they restore is the operator's part
   ([OPERATIONS.md](OPERATIONS.md#backups)).

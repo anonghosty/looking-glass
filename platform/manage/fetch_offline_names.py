@@ -351,6 +351,17 @@ def fetch_kev():
     return {"entries": n, "versions": {"attack": kev["attack_version"], "kev": kev["kev_date"]}}
 
 
+def plainly(exc):
+    """Why a download failed, for the Definitions page and the audit log; the program's own words are in the refresh log."""
+    if isinstance(exc, RuntimeError):                 # this file's own sentences
+        return str(exc)[:200]
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"the server answered {exc.code}"
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
+        return "the server could not be reached"
+    return "its answer could not be read" if isinstance(exc, ValueError) else "it could not be downloaded or saved"
+
+
 def audit(by, ok, detail):
     """Every refresh (automatic or from the button), with its date, counts and the ATT&CK version, in the platform's
     tamper-evident audit log (auth.Audit, the same file the platform writes)."""
@@ -532,7 +543,7 @@ def refresh(force, only, by, full=False):
             log(f"  done in {time.time() - t:.0f} s")
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
             log(f"  FAILED: {exc} (the copy already in data/, if any, is kept)")
-            results[key] = {"ok": False, "message": str(exc)[:200], "entries": old_count(fname)}
+            results[key] = {"ok": False, "message": plainly(exc), "entries": old_count(fname)}
         finally:
             _PENDING.clear()
             _CACHE.clear()

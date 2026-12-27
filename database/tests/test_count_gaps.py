@@ -354,5 +354,19 @@ class SentAgain(unittest.TestCase):
             shutil.rmtree(base, ignore_errors=True)
 
 
+class RunAsRoot(unittest.TestCase):
+    def test_said_only_for_root_in_another_accounts_folder(self):
+        for me, owner, said in ((0, 1000, True), (0, 0, False), (1000, 1000, False), (1000, 0, False)):
+            with self.subTest(me=me, owner=owner), mock.patch.object(sp.os, "geteuid", return_value=me), \
+                    mock.patch.object(sp.os, "stat", return_value=mock.Mock(st_uid=owner)):
+                self.assertEqual(sp.root_for_another("/made/up"), said)
+
+    def test_a_warning_never_an_error(self):
+        errs, warns = sp.run_problems(Counter(as_root=1))
+        self.assertEqual(([e["key"] for e in errs], [w["key"] for w in warns]), ([], ["as_root"]))
+        self.assertIn("started as root", warns[0]["text"])
+        self.assertEqual(sp.run_problems(Counter(as_root=0)), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

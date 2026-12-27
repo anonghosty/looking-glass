@@ -6,7 +6,8 @@ the installation's data/ is never read or written:
 1. seals: keyed fingerprints of the whole, each line and each address; never the text; another key, other seals;
 2. a copy is recorded BEFORE it happens: signed in, the page's CSRF token; the audit entry says what and how many, never
    the text; when it cannot be recorded, it is refused (the page then copies nothing); own recovery codes unsealed;
-3. long copies and traced files may be larger than the platform's 64 KB, nothing else may;
+3. long copies, traced files and pasted text may be larger than the platform's 64 KB (the real security.py runs in
+   front), nothing else may; a long copy that is refused is not recorded;
 4. every downloaded file sealed (its SHA-256, its lines and addresses; a ZIP's files); a list saved in the browser too;
 5. Trace a leak: auditors and administrators, CSRF, at most 5 a minute; exact and partial matches, by file and by
    text; a CSV header in many people's downloads does not count; audited without what was searched; nothing kept;
@@ -29,8 +30,10 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.pop("COPY_SEAL_KEY", None)
+os.environ.update(ACCESS_MODE="local", TRUST_PROXY="0")
 import insider as I  # noqa: E402
 import auth  # noqa: E402
+import security  # noqa: E402
 
 checks, fails = 0, []
 # this run's made-up people: lg-test-<random>-<role> (auth.CHECK_PREFIX, reserved), made once per run
@@ -82,7 +85,7 @@ ok("seals' retention: AUDIT_RETENTION_DAYS 0 or below (or not a number) is not s
 print("2. A copy, recorded first")
 from flask import Flask, Response, g, render_template_string, request  # noqa: E402
 app = Flask("insider-check")
-app.config["MAX_CONTENT_LENGTH"] = 64 * 1024                 # as security.py sets it
+security.install(app)                                        # first, as in app.py: its 64 KB limit, its look at every body
 who = {"user": GRACE, "perms": {"view"}, "csrf": True}
 audit = []
 
@@ -174,7 +177,23 @@ big = "\n".join(f"198.51.{i // 250}.{i % 250}" for i in range(9000))     # about
 ok("a long list copied (over 64 KB) is taken", len(big) > 64 * 1024 and rec(text=big, kind="addresses").status_code == 200)
 ok("…other addresses keep the 64 KB limit", c.post("/x/post", data="x" * 70000).status_code == 413
    and c.post("/x/post", data="x" * 1000).status_code == 200)
-who["perms"] = {"view"}
+n, kept = len(audit), open(seals, "rb").read()
+post = lambda data: c.post("/api/copy/record", data=data, content_type="application/json")  # noqa: E731
+over = rec(text="x" * (I.TEXT_MAX + 1), kind="text")
+refused = {"longer than a copy may be": (over.status_code, 413), "longer than a request may be": (post('{"text": "' + "x" * I.BODY_LIMITS["/api/copy/record"] + '"}').status_code, 413),
+           "no object": (post(json.dumps([big])).status_code, 400), "text that cannot be stored": (rec(text=big + "\ud800").status_code, 400),
+           "nested too deep": (post("[" * 100000).status_code, 400)}
+who["csrf"] = False
+refused["without the page's CSRF token"] = (rec(text=big).status_code, 403)
+who["user"], who["csrf"] = "", True
+refused["signed out"] = (rec(text=big).status_code, 401)
+who["user"] = GRACE
+ok("a long copy that is refused is not recorded as copied: no audit entry, no seal, and the answer a page copies nothing on",
+   all(got == want for got, want in refused.values()) and len(audit) == n and open(seals, "rb").read() == kept, refused)
+ok("…one longer than a copy may be is told to download it instead", "download it instead" in ((over.get_json(silent=True) or {}).get("error") or ""), over.get_data()[:120])
+who["perms"], who["user"] = {"audit"}, f"{RUN}-auditor4"        # somebody else: at most 5 traces a minute per person
+ok("a long text pasted into Trace a leak is taken", c.post("/api/audit/trace", json={"text": big}).status_code == 200)
+who["perms"], who["user"] = {"view"}, GRACE
 ok("a large trace from someone without the 'audit' permission: refused", c.post("/api/audit/trace", json={"text": "y" * 70000}).status_code in (403, 413))
 
 print("4. Every downloaded file sealed")

@@ -33,13 +33,13 @@
       p.textContent = "No passkey is registered for this account yet."; box.append(p);
     } else {
       const wrap = document.createElement("div"); wrap.className = "table-wrap";
-      const t = document.createElement("table"); t.className = "st-table";
+      const t = document.createElement("table"); t.className = "st-table keep-last";
       const head = t.createTHead().insertRow();
       for (const h of ["Passkey", "Added", "Last used", ""]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
       const body = t.createTBody();
       for (const k of list) {
         const tr = body.insertRow();
-        tr.insertCell().textContent = k.name; tr.insertCell().textContent = when(k.created); tr.insertCell().textContent = when(k.last_used);
+        tr.insertCell().textContent = k.name; for (const at of [k.created, k.last_used]) { const td = tr.insertCell(); td.textContent = when(at); window.lgWhole(td); }
         const c = tr.insertCell();
         const ren = document.createElement("button"); ren.type = "button"; ren.className = "pill-btn"; ren.textContent = "Rename";
         // 40: the longest name the server keeps (passkeys.clean_name)
@@ -117,5 +117,22 @@
     });
   }
 
-  window.LGLoader?.wait(load(), "Loading your passkeys");
+  // Known browsers (known_browsers.py): how many, and forgetting them
+  function browsers(n) {
+    $("kbCount").textContent = n ? `Your account is known to ${n} browser${n === 1 ? "" : "s"}.` : "Your account is known to no browser. One becomes known when you sign in with your code or passkey.";
+    $("kbForget").hidden = !n;
+  }
+  async function askBrowsers(body) {
+    $("kbError").textContent = "";
+    try { browsers((await call("/api/account/browsers", body)).browsers); } catch (e) {
+      if (!body) $("kbCount").textContent = "Not known now.";
+      $("kbError").textContent = window.LGLoader.errorText(e, Boolean(body));
+    }
+  }
+  $("kbForget").addEventListener("click", async () => {
+    const b = $("kbForget"); b.disabled = true;
+    await askBrowsers({}); b.disabled = false;
+  });
+
+  window.LGLoader?.wait(Promise.all([load(), askBrowsers()]), "Loading your account");
 })();

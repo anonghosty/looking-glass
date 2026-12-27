@@ -16,6 +16,7 @@ import json
 import os
 import re
 import reqjson
+import stored_text
 import threading
 
 from flask import Response, g, jsonify
@@ -38,7 +39,7 @@ class Organisation:
         """{"name", "logo" (bytes or None), "logo_type"}."""
         try:
             with open(self.path, encoding="utf-8") as fh:
-                d = json.load(fh)
+                d = stored_text.load(fh)
         except (OSError, ValueError):
             d = {}
         logo = None

@@ -48,7 +48,7 @@ def run(args, timeout=120, env=None, cwd=None, input_text=None):
     return p.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
-PROBE_FILES = ("deploy/service_unit.py", "deploy/looking-glass.service.template",
+PROBE_FILES = ("deploy/service_unit.py", "deploy/trusted_place.py", "deploy/stale_files.py", "deploy/looking-glass.service.template",
                "deploy/looking-glass-update.service.template", "deploy/looking-glass-connectors.service.template",
                "deploy/looking-glass-unusual.service.template", "deploy/looking-glass-update.path.template",
                "deploy/looking-glass-connectors.timer.template", "deploy/looking-glass-unusual.timer.template")

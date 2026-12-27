@@ -8,7 +8,8 @@ reserved test name, never a real account; ended afterwards) on a throwaway peace
 everything; with it on, only Admin, the audit log and Settings: the platforms, Findings, the portals and their APIs are
 refused, the start page goes to the Overview, its Overview shows Settings, Admin, the audit log and Your account only
 (passkeys stay manageable), no findings
-notification comes in; only an admin has the switch, the change needs the page's token and is in the audit log; off
+notification comes in, while the system's messages and their own (a passkey added) still do, for every admin who has it
+on; clearing clears only those; only an admin has the switch, the change needs the page's token and is in the audit log; off
 again, everything is back.
 Usage: tests/check_peace.py"""
 import os, re, secrets, sys, tempfile
@@ -20,6 +21,7 @@ os.environ.setdefault("THREATMAP_SCHEDULE", "0")
 os.environ["TRUST_PROXY"] = "0"     # the app is called in-process, not through a reverse proxy (proxy_guard.py)
 import app as A  # noqa: E402
 import auth  # noqa: E402
+import system_alerts  # noqa: E402
 
 fails, checks = [], 0
 
@@ -33,9 +35,10 @@ def ok(label, cond, info=""):
 
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))      # the made-up accounts' names: lg-test-<random>, once per run
 USER, UA = f"{RUN}-peace-admin", "lg-check-peace"
+OTHER = f"{RUN}-peace-admin-2"
 users, sessions = A.AUTH["users"], A.AUTH["sessions"]
 real_get = users.get
-users.get = lambda name: ({"status": "active", "role": "admin", "changed": 0} if name == USER else real_get(name))
+users.get = lambda name: ({"status": "active", "role": "admin", "changed": 0} if name in (USER, OTHER) else real_get(name))
 tmp = tempfile.mkdtemp(prefix="lg-peace-")
 real_path = A.PEACE.path
 A.PEACE.path = os.path.join(tmp, "peace_of_mind.json"); A.PEACE._c = (None, {})
@@ -52,18 +55,43 @@ def get(path):
     return c.get(path, headers=H)
 
 
+def bell(client=None):
+    """(the answer, the ids of its items)"""
+    d = (client or c).get("/api/notifications", headers=H).json
+    return d, [n["id"] for n in d["items"]]
+
+
 def post(path, body, tok=True):
     return c.post(path, json=body, headers=dict(H, **({"X-CSRF-Token": csrf} if tok else {})))
 
 
 CLOSED = ["/findings", "/api/findings", "/management", "/api/advisory/dashboard", "/advisory", "/definitions", "/combinations", "/services",
           "/publicly-accessible-services", "/network-communications"]
-OPEN = ["/admin", "/audit", "/api/admin/audit", "/settings", "/api/settings", "/", "/api/peace", "/api/notifications"]
+OPEN = ["/admin", "/audit", "/api/admin/audit", "/settings", "/api/settings", "/", "/account", "/api/peace", "/api/notifications"]
+# the bell: a finding they take part in (made up, in memory), a security message and one for management only (made up),
+# and their own message of a passkey added, as stepup.py writes it
+FID, NOW = "990001", __import__("time").time()
+MADE_UP = [{"key": f"made-up-{p}", "problem": True, "title": "Made up", "text": "Made up", "at": NOW, "link": "/audit", "perms": (p,)}
+           for p in ("settings", "management")]
+SYS = "sys:made-up-settings"
+real_current = A.NOTIFS_ALERTS._bell_current, A.NOTIFS_ALERTS.current        # what the bell reads, and what Clear all reads
+A.NOTIFS_ALERTS._bell_current = A.NOTIFS_ALERTS.current = lambda now=None: list(MADE_UP)
+for who in (USER, OTHER):
+    system_alerts.note_passkey_change(os.path.join(PLAT, "data"), who, "added", "made-up key")
+with A.FINDINGS.lock:
+    A.FINDINGS._load()
+    A.FINDINGS.data["items"][FID] = {                   # every field findings.create gives one: the Findings page lists it
+        "id": FID, "note": None, "section": "infections", "name": "Made up", "title": "Made up", "text": "Made up", "codes": [],
+        "user": f"{RUN}-colleague", "role": "researcher", "at": NOW, "status": "closed", "assignee": "", "participants": [USER, OTHER],
+        "history": [{"kind": "status", "status": "closed", "user": f"{RUN}-colleague", "role": "researcher", "at": NOW, "comment": "", "to": ""}]}
 try:
     print("Off: the admin opens everything")
     r = get("/api/peace")
     ok("the admin has the switch, off", r.status_code == 200 and r.json == {"on": False, "can": True}, str(r.json))
     ok("Findings opens", get("/api/findings").status_code == 200)
+    d, ids = bell()
+    own = [i for i in ids if i.startswith("sys:passkey-")]
+    ok("the bell holds the finding, the security message and their own passkey message", {FID, SYS} <= set(ids) and len(own) == 1, d)
     print("On: Admin, the audit log and Settings only")
     r = post("/api/peace", {"on": True}, tok=False)
     ok("turning it on without the page's token is refused", r.status_code == 403)
@@ -105,12 +133,25 @@ try:
               "/api/svc/detail?id=x", "/api/svc/hosts.csv", "/api/insight/drill?kind=infection&value=x&metric=hosts&all=1"):
         st = get(p).status_code
         ok(f"{p}: closed (host-level data, exports, complete lists)", st == 403, str(st))
-    r = get("/api/notifications")
-    ok("no findings notification comes in", r.status_code == 200 and r.json.get("count") == 0 and r.json.get("peace") is True)
+    d, ids = bell()
+    ok("no findings notification comes in", FID not in ids and d["count"] == len(ids), d)
+    ok("...the security message still does", SYS in ids, d)
+    ok("...and their own: a passkey added", own[0] in ids, d)
+    ok("...not the one for management only: that work is closed to them", "sys:made-up-management" not in ids, d)
+    ok("...and the bell says the system's messages could be read", d.get("system_ok") is True, d)
+    A.PEACE.set(OTHER, True)
+    two = A.app.test_client()
+    two.set_cookie("lg_session", sessions.create(OTHER, "127.0.0.1", UA))
+    d2, ids2 = bell(two)
+    ok("every administrator has it on: each still gets the security message", SYS in ids2 and SYS in bell()[1] and FID not in ids2, d2)
+    r = post("/api/notifications/clear", {"all": True})
+    ok("Clear all: those are cleared", r.status_code == 200 and r.json["count"] == 0 and bell()[1] == [], r.json)
+    ok("...for them only", SYS in bell(two)[1])
     print("Off again: everything is back")
     r = post("/api/peace", {"on": False})
     ok("the admin turns it off", r.status_code == 200 and r.json.get("on") is False)
     ok("Findings opens again", get("/api/findings").status_code == 200)
+    ok("...with the finding's notification, which clearing the others left", FID in bell()[1])
     ok("…and the platforms", get("/publicly-accessible-services").status_code == 200
        and get("/network-communications").status_code == 200)
     print("Only admins")
@@ -120,7 +161,10 @@ try:
         r = A.app.view_functions["api_peace_set"]()
         st = r[1] if isinstance(r, tuple) else r.status_code
     ok("an analyst has no switch", st == 403)
+    with open(os.path.join(A.app.static_folder, "js", "notifications.js"), encoding="utf-8") as f:
+        ok("the bell's script never takes the bell away for Peace of mind", "peace" not in f.read().lower())
 finally:
+    A.NOTIFS_ALERTS._bell_current, A.NOTIFS_ALERTS.current = real_current
     sessions.end(key=auth._h(token)) if hasattr(auth, "_h") else None
     users.get = real_get
     audit.add = real_add

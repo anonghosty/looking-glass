@@ -17,6 +17,7 @@ as text by the page, never as HTML.
 
 Administrators also get the system's alerts (system_alerts.py: restarts, pipeline runs, disk, the name refresh), first
 in the list, cleared the same way. The quarterly report's "ready" alert goes to management and advisors too.
+Peace of mind (peace.py) stops the findings' part only: the system's alerts and a person's own still come.
 
 API: GET /api/notifications · POST /api/notifications/clear {ids: [...]} or {all: true}. Installed from app.py.
 """
@@ -35,7 +36,7 @@ MAX_ITEMS = 40
 # n18 (the user, 2026-12-08: "its back now thats a bug"): a bell whose system read failed never says "up to date".
 # Every permission a system alert names (system_alerts.py and the modules it asks: "perms"): only these people get
 # the system's alerts, its failure line and its state (A1); everyone else gets their own passkey/password alerts only.
-SYSTEM_PERMS = ("settings", "users", "management", "advisory")
+SYSTEM_PERMS = ("settings", "users", "management", "advisory", "audit")
 SYSTEM_FAIL_WORDS = ("Some system alerts could not be read just now, so this list may be missing some. "
                      "It tries again on its own.")
 CLEAR_FAIL_WORDS = ("Nothing was cleared: the notifications could not all be read just now. Try again in a moment.")
@@ -157,6 +158,8 @@ def install(app, ctx):
         return f"/findings#f{fid}"
 
     def items_for(user):
+        if (getattr(g, "user", None) or {}).get("peace"):       # Peace of mind: no findings notification comes in
+            return []
         cleared = seen.of(user)
         with F.lock:
             F._load()
@@ -186,8 +189,6 @@ def install(app, ctx):
         user = me()
         if not user:
             return jsonify(error="Sign in."), 401
-        if (getattr(g, "user", None) or {}).get("peace"):       # Peace of mind: no findings notification comes in
-            return jsonify(count=0, waiting=0, items=[], peace=True)
         # waiting first, newest first across both kinds, before the cut: a finding waiting for them is never cut off
         # below older system alerts (review 2026-11-29)
         sys_items, ok = system_for(user)

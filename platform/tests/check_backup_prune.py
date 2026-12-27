@@ -142,7 +142,7 @@ try:
     for sub in ("data", "manage", "deploy"):
         os.makedirs(os.path.join(proj, sub))
     for f in ("manage/backup.sh", "manage/backup_crypt.sh", "at_rest.py", "audit_checkpoint.py", "backup_files.py",
-              "backup_db.py", "db_connect.py", "audit_chain.py", "filesig.py", "deploy/pycache.sh"):
+              "backup_db.py", "db_connect.py", "audit_chain.py", "audit_verifier.py", "filesig.py", "stored_text.py", "backup_fresh.py", "deploy/pycache.sh"):
         if os.path.isfile(os.path.join(PLAT, f)):
             shutil.copy(os.path.join(PLAT, f), os.path.join(proj, f))
     dest = os.path.join(W, "dest")

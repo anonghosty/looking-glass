@@ -40,7 +40,7 @@ def tree(p):
 
 
 # stand-ins: the machine, the lock, the files and every subprocess (python -m venv, pip install, pip check, imports)
-SL.check_machine = lambda *a, **k: ("3.12.0", "x86_64")
+SL.check_machine = lambda *a, **k: ("3.12", "x86_64")
 SL.read_lock = lambda lock: [("flask", "3.0.0", ["sha256:" + "0" * 64])]
 SL.fetch = lambda *a, **k: ["flask-3.0.0-py3-none-any.whl"]
 SL.save_local = lambda *a, **k: "/nowhere"
@@ -125,14 +125,55 @@ with tempfile.TemporaryDirectory() as t:
         ok("install: a failed prune after the switch leaves the environment in use in place (was: removed by finally)",
            os.path.islink(os.path.join(t4, ".venv")) and os.path.isdir(os.path.realpath(os.path.join(t4, ".venv"))),
            os.path.realpath(os.path.join(t4, ".venv")))
+    # the environment in use until the switch is the way back: kept, also when others were made after it
+    for how in ("switch", "install"):
+        for real in (False, True):                       # .venv is a link into .venvs, or still a folder of its own
+            with tempfile.TemporaryDirectory() as t6:
+                open(os.path.join(t6, "requirements.lock"), "w").write("x\n")
+                keep, link = os.path.join(t6, ".venvs"), os.path.join(t6, ".venv")
+                os.makedirs(keep)
+                used = link if real else os.path.join(keep, "venv-used")
+                for i, p in enumerate((used, *(os.path.join(keep, f"venv-tried-{n}") for n in range(3)))):
+                    os.makedirs(p)
+                    open(os.path.join(p, "who"), "w").write(os.path.basename(p))
+                    os.utime(p, (1000 + i, 1000 + i))
+                if not real:
+                    os.symlink(os.path.join(".venvs", "venv-used"), link)
+                if how == "switch":
+                    SL.install(args(t6, "prepare"))
+                    SL.switch_to(link, open(os.path.join(t6, "prepared.txt")).read().strip())
+                else:
+                    SL.install(args(t6, "install", prepare_only=False, out=None))
+                left = sorted(open(os.path.join(keep, d, "who")).read() for d in os.listdir(keep) if os.path.isfile(os.path.join(keep, d, "who")))
+                ok(f"{how}, .venv was " + ("a folder" if real else "a link") + ": the environment in use until now is kept beside the newest other one, no more",
+                   left == sorted([os.path.basename(used), "venv-tried-2"]) and os.path.isdir(os.path.realpath(link)), left)
     # prepare when the running environment already has this lock: nothing to switch, --out empty
     with tempfile.TemporaryDirectory() as t3:
         open(os.path.join(t3, "requirements.lock"), "w").write("x\n")
-        os.makedirs(os.path.join(t3, ".venv"))
+        os.makedirs(os.path.join(t3, ".venv", "lib", "python3.12", "site-packages"))
         open(os.path.join(t3, ".venv", SL.LOCK_STAMP), "w").write(SL.lock_digest(os.path.join(t3, "requirements.lock")) + "\n")
         rc = SL.install(args(t3, "prepare"))
         ok("prepare with the lock already in use: exit 0, nothing prepared, --out empty",
            rc == SL.OK and open(os.path.join(t3, "prepared.txt")).read() == "" and not os.path.exists(os.path.join(t3, ".venvs")))
+        rc = SL.install(args(t3, "install", prepare_only=False, out=None))
+        ok("install with the lock already in use, for the same Python: exit 0, nothing made, nothing switched",
+           rc == SL.OK and not os.path.exists(os.path.join(t3, ".venvs")) and not os.path.islink(os.path.join(t3, ".venv")))
+    # the same lock, but the environment is another Python's (an Ubuntu release upgrade): made beside it, as for a new lock
+    for how in ("prepare", "install"):
+        with tempfile.TemporaryDirectory() as t7:
+            open(os.path.join(t7, "requirements.lock"), "w").write("x\n")
+            link, keep = os.path.join(t7, ".venv"), os.path.join(t7, ".venvs")
+            os.makedirs(os.path.join(link, "lib", "python3.13", "site-packages"))
+            open(os.path.join(link, SL.LOCK_STAMP), "w").write(SL.lock_digest(os.path.join(t7, "requirements.lock")) + "\n")
+            was = tree(link)
+            rc = SL.install(args(t7, how, prepare_only=how == "prepare"))
+            there = os.listdir(keep) if os.path.isdir(keep) else []
+            made = [d for d in there if os.path.isdir(os.path.join(keep, d, "lib", "python3.12"))]
+            old = [link] if how == "prepare" else [os.path.join(keep, d) for d in there if d not in made]
+            ok(f"{how}, the same lock but another Python: a new environment is made beside the old one, which stays as it was",
+               rc == SL.OK and len(made) == 1 and [tree(p) for p in old] == [was], (rc, made, old))
+            ok(f"{how}, …and .venv " + ("still is the old one, to be switched later" if how == "prepare" else "is the new one"),
+               made and os.path.realpath(link) == os.path.realpath(link if how == "prepare" else os.path.join(keep, made[0])), os.path.realpath(link))
 
 
 def earlier_line(raw):

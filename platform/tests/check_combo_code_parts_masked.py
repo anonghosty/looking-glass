@@ -349,5 +349,13 @@ st, ents = logged("management")
 data_access.SENSITIVE.update(saved)
 ok("NEGATIVE: without the rule, no entry (caught)", st == 200 and not ents, ents)
 
+# a services code's reports by their titles, beside the stored names (the Combinations page shows the titles)
+was = combos._TITLE["of"]
+combos._TITLE["of"] = {"scan_rdp": "Accessible Remote Desktop Service"}.get
+got = getattr(combos, "report_titles", lambda _e: None)({"name": "scan_rdp", "report": "scan_rdp", "parts": [("scan_rdp", ["a"]), ("", ["b"])]})
+combos._TITLE["of"] = was
+ok("a services code: its reports' titles go with it", got == {"scan_rdp": "Accessible Remote Desktop Service"}, got)
+ok("NEGATIVE: a report without a title of its own is not named twice", getattr(combos, "report_titles", lambda _e: None)({"name": "CVE-2026-0001", "report": "x"}) == {})
+
 print(f"\n{checks - len(fails)} of {checks} combo-code parts checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

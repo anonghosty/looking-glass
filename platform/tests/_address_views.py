@@ -68,12 +68,14 @@ NO_ADDRESS = {
         GET /api/asns/identify GET /api/settings GET /api/settings/address-blocks GET /api/settings/asn-ranges
         GET /api/settings/public GET /api/settings/region-matches""",
     "the installation and its accounts: an address there is one a person signed in from": """
-        GET /api/admin/code-check GET /api/admin/config GET /api/admin/invites GET /api/admin/lockouts
+        GET /api/admin/code-check GET /api/admin/config GET /api/admin/decoys GET /api/admin/invites GET /api/admin/lockouts
         GET /api/admin/monitor GET /api/admin/roles GET /api/admin/sessions GET /api/admin/signin-check
-        GET /api/admin/signin-name GET /api/admin/signup-conflicts GET /api/admin/update GET /api/admin/users
+        GET /api/admin/signin-name GET /api/admin/signup-conflicts GET /api/admin/tried-names GET /api/admin/update GET /api/admin/users
         GET /api/audit/connectors GET /api/connectors GET /api/connectors/<tid>/log GET /api/me GET /api/ops/status
         GET /api/organisation GET /api/passkeys GET /api/password-policy GET /api/peace GET /api/pipeline/settings
         GET /api/stepup/status GET /api/tour GET /healthz""",
+    "who came to the front door, from Caddy's log: visitors, not devices of a report": """
+        GET /api/audit/visitors GET /api/audit/visitors/requests""",
     "the audit log: what a person did, and from where": """
         GET /api/admin/audit GET /api/audit/access GET /api/audit/continuity GET /api/audit/events
         GET /api/audit/export.csv GET /api/audit/overview GET /api/audit/proof.zip GET /api/audit/report.pdf
@@ -87,10 +89,11 @@ NO_ADDRESS = {
         POST /api/admin/code-check/mark-compiled POST /api/admin/code-check/quarantine
         POST /api/admin/code-check/quarantine-all POST /api/admin/code-check/run
         POST /api/admin/code-check/undo-quarantine POST /api/admin/config POST /api/admin/config/restart
+        POST /api/admin/decoys/add POST /api/admin/decoys/remove
         POST /api/admin/invites POST /api/admin/invites/<iid>/revoke POST /api/admin/lockouts/unlock
         POST /api/admin/monitor/cache POST /api/admin/quarterly/make POST /api/admin/quarterly/purge
         POST /api/admin/roles POST /api/admin/sessions/<sid>/end POST /api/admin/signin-check
-        POST /api/admin/signin-name POST /api/admin/update POST /api/admin/users/<name>
+        POST /api/admin/signin-name POST /api/admin/tried-names/remove POST /api/admin/update POST /api/admin/users/<name>
         POST /api/admin/users/<name>/passkeys/reset POST /api/analyst-codes POST /api/asns/identify
         POST /api/attack/ctid-trust POST /api/attack/mapping POST /api/attack/mapping/bulk POST /api/audit/trace
         POST /api/beacon/decode POST /api/beacon/finding POST /api/beacon/unknown/<fid>/state
@@ -111,7 +114,8 @@ NO_ADDRESS = {
         POST /api/settings POST /api/settings/asn-ranges POST /api/settings/region-matches POST /api/stepup/code
         POST /api/stepup/passkey POST /api/stepup/passkey/options POST /api/tour POST /api/unusual/<tid>/confirm
         POST /api/unusual/<tid>/dismiss POST /api/unusual/<tid>/untrack POST /login/passkey-options
-        POST dbsc.py:dbsc_refresh POST dbsc.py:dbsc_start POST own_password.py:api_account_password
+        POST dbsc.py:dbsc_refresh POST dbsc.py:dbsc_start GET known_browsers.py:api_account_browsers
+        POST known_browsers.py:api_account_browsers_forget POST own_password.py:api_account_password
         POST stepup.py:api_admin_lockouts_confirm_code POST stepup.py:api_admin_lockouts_confirm_passkey""",
 }
 

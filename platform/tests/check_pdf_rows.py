@@ -237,5 +237,192 @@ gen = open(ADV.__file__, encoding="utf-8").read().split('def api_advisory_genera
 ok("RULE: Generate report always gives the advisory AND its devices CSV (never a PDF alone)",
    "if not kept(x):" in gen and "if not zbytes:" in gen and gen.index("if not kept(x):") < gen.index("build(x, adv, network)"))
 
+print("10. A number, date, address or code is never broken in two (2026-12-24: an AS number printed as 6450 / 0)")
+import audit_report as AR  # noqa: E402
+import reports_pdf as RP  # noqa: E402
+from reportlab.platypus import paragraph as PARA  # noqa: E402
+broken = []
+hard_, split_ = EX.hard_lines, PARA._splitWord
+
+
+def hard_spy(d_, lines_, font, size, width):
+    broken.extend(t for t in lines_ if any(c.isdigit() for c in t) and d_.c.stringWidth(t, font, size) > width)
+    return hard_(d_, lines_, font, size, width)
+
+
+def split_spy(w, *a, **k):
+    broken.append(str(w))
+    return split_(w, *a, **k)
+
+
+def breaks(fn):
+    """What the PDF made by fn broke within a word."""
+    broken.clear()
+    EX.hard_lines = APDF._hard = hard_spy
+    PARA._splitWord = split_spy
+    try:
+        fn()
+    finally:
+        EX.hard_lines = APDF._hard = hard_
+        PARA._splitWord = split_
+    return sorted(set(broken))
+
+
+dev = {"ip": "203.0.113.254", "network": "Example Net", "asn": "4294967295", "region": "Greater Accra", "city": "Accra", "records": 1234567, "days": 365,
+       "last": "2026-12-23 23:59", "flags": {"infections": ["examplebot"], "cves": ["CVE-2099-1234567"]}, "also": "Sinkhole HTTP"}
+for name_, more in (("with", {"earlier": "2026-12-22: carried this same combination"}), ("without", {})):
+    data = {"section": "services", "code": "LG-C-0A0B0C0D", "name": "examplebot", "headline": "h", "parts": [("Report", ["Port: 80"])],
+            "kpis": {"devices": 1, "records": 1, "repeat": 0, "also": 0, "regions": 1, "cities": 1, "networks": 1}, "hours": None, "peak_hour": None,
+            "findings": ["f"], "devices": [{**dev, **more}], "csv_devices": "d.csv", "csv_records": "r.csv", "shapes": None, "regions": [], "region_details": {},
+            "networks": [], "cities": [], "across": {"multi": 0, "patterns_total": 0, "patterns": []}, "report_sets": [], "kinds": [], "ports": [],
+            "explained": [], "notes": [], "stats": {}, "ref_levels": {}, "ref_reports": []}
+    got = breaks(lambda: CP.build(data, {"platform_label": "Services", "scope": "s", "selection": "s", "day": "2026-12-23", "generated_by": "t", "header": "h"}))
+    ok(f"the combination report, {name_} Other days: the largest AS number, a million records, an address, a time and a CVE stay whole", got == [], got)
+
+cell = {"ip": "203.0.113.254", "followup": "3 reports", "events": "1,234,567", "infections": "examplebot", "reports": "Sinkhole HTTP", "kinds": "botnet",
+        "city": "Accra", "network": "Example Net (AS4294967295)", "interval": "12m 30s", "first": "2026-12-23 00:00:01", "last": "2026-12-23 23:59:59",
+        "issues": "CVE-2099-1234567", "services": "Accessible HTTP", "region": "Greater Accra", "device": "Example", "_explained": "what it is",
+        "_source": "Malpedia", "_attack": "T1071.001"}
+LISTS = {"network communications, hosts": "ip followup events infections reports city network interval first last _explained _source _attack",
+         "services, hosts": "ip followup issues services events city region network device first last _explained _attack",
+         "a pattern's hosts": "ip reports kinds followup events infections city network first last _explained _source _attack"}
+HEAD = {"infections": "Infections / categories", "followup": "Follow-up", "first": "First seen", "last": "Last seen", "events": "Events", "ip": "Host IP"}
+for name_, keys in LISTS.items():
+    keys = keys.split()
+    got = breaks(lambda: RP.build({"title": "T", "selection": "S", "day": "2026-12-23", "columns": [(k, HEAD.get(k, k.strip("_").title())) for k in keys],
+                                   "rows": [cell] * 3, "total": 3, "csv_name": None}))
+    ok(f"the complete list printed in the PDF ({name_}): nothing broken, headings too", got == [], got)
+adv_dev = {"ip": "203.0.113.254", "hostname": "h", "ports": ["22", "65535"], "reports": ["R"], "cves": ["CVE-2099-1234567"], "last": "2026-12-23 23:59",
+           "earlier": ["2026-12-22: carried this same combination"]}
+got = breaks(lambda: APDF.alone({"logo": None, "title": "T", "ref": "ADV-T", "tlp": "TLP:AMBER", "reports": [], "description": "d", "actions": "a", "header": "h",
+                                 "labels": [], "impact": [], "kinds_line": "", "recipients": [], "devices": [dict(adv_dev, ports=["65534", "65535"])]},
+                                {"platform_label": "Advisory", "scope": "s", "header": "h", "selection": "s", "day": "2026-12-23", "generated_by": "t"}))
+ok("an advisory's addresses: ports, dates and CVEs stay whole", got == [], got)
+
+ip6 = "2001:0db8:1234:5678:9abc:def0:1234:5678"
+figs = dict.fromkeys(("events", "signins", "failed", "failure_rate", "lockouts", "privileged", "exports", "people", "after_hours"), 0)
+audit_ = {"from": "2026-12-01", "to": "2026-12-23", "generated": "now", "by": "t", "kpis": figs, "first": "", "last": "", "checks": [],
+                               "accounts": [], "privileged": [], "totals": {}, "fail_sources": [{"ip": ip6, "location": "Test", "n": 3}],
+                               "integrity": {"ok": True, "break": None, "damaged": [], "past": [], "entries": 3, "chained": 3, "before_chain": 0, "archives": 0, "removed_archives": 0,
+                                             "retention_days": 400, "head": "0" * 64, "head_entry": 3}}
+got = breaks(lambda: AR.build(audit_))
+ok("the audit evidence: a full IPv6 address of a failed sign-in stays whole", got == [], got)
+words, p_ = [], AR._p
+AR._p = lambda text, st_: words.append(str(text)) or p_(text, st_)
+try:
+    AR.build({**audit_, "integrity": {**audit_["integrity"], "retention_days": 1, "retention_history": [{"days": 1, "t": 1}], "removal_gaps": [{"days": 1, "after": "a", "from": 1, "to": 2}],
+                                      "seal": {"entries": 1, "sha256": "0", "state": "whole"}}})
+finally:
+    AR._p = p_
+words = " ".join(words)
+ok("... and one day or one entry is said in the singular", all(w in words for w in ("retention of 1 day", "1 day from", "Attention: 1 day without", "1 entry written before the chain started was sealed"))
+   and "1 days" not in words and "1 entries" not in words, [w for w in ("1 days", "1 entries") if w in words])
+
+LONG, WORD = "Example-RB750Gr3-firmware-of-a-very-long-build-name-6.49.19", "Misconfigurations"
+crowded = {**cell, **dict.fromkeys(("followup", "services", "device"), WORD), "city": "Embakasi", "network": f"{WORD} (AS4294967295)",
+           "issues": "CVE-2099-1234567, " + LONG, "_explained": f"Identification\xa0(CVE-2099-1234567): {WORD}"}
+crowd = {"title": "T", "selection": "S", "day": "2026-12-23", "columns": [(k, HEAD.get(k, k.strip("_").title())) for k in LISTS["services, hosts"].split()],
+         "rows": [crowded] * 3, "total": 3, "csv_name": None}
+got = breaks(lambda: RP.build(crowd))
+ok("... with long ordinary words in five columns: none of them breaks, nor a number, date, address, CVE or heading (point 43)", set(got) <= {LONG}, got)
+S_ = RP.styles()
+given, LET = [200.0, 100.0, 100.0], getattr(RP, "LETTERS", (7.2,))      # the earlier code has one size
+roomy = RP._unbroken(["Name", "Events", "Share"], [["x", "1,234", "5%"]], S_, given)
+tight = RP._unbroken([h for _, h in crowd["columns"]], [[r[k] for k, _ in crowd["columns"]] for r in crowd["rows"]], S_, [757 / 13] * 13)
+ok("a table with room keeps its widths and its letters; only one whose words do not fit gets smaller ones, none under the smallest",
+   roomy == (LET[0], given) and LET[-1] <= tight[0] < LET[0] and abs(sum(tight[1]) - 757) < .01, (roomy, tight[0]))
+none = RP._unbroken(list("ABCDEF"), [["w" * 19] * 5 + ["203.0.113.254"]], S_, [90.0] * 5 + [50.0])
+address = RP.pdfmetrics.stringWidth("203.0.113.254", S_["cell"].fontName, none[0]) + 8
+ok("... words that fit at no size: the smallest letters, the address whole, the total kept", none[0] == LET[-1] and none[1][-1] >= address and abs(sum(none[1]) - 500) < .01, none)
+
+made = RP.data_table(["A", "B", "C", "D"], [[LONG, f"by {LONG}", "2026-12-23", "a & b-c <d>"]], S_, [100.0] * 4)._cellvalues[1]
+drawn = []
+for one in made:
+    one.wrap(92, 999)
+    drawn.append([" ".join(ln[1]) if isinstance(ln, tuple) else "".join(w.text for w in ln.words).strip() for ln in one.blPara.lines])
+ok("a name wider than its column breaks after a hyphen, by letters only where a part has none that fits; nothing is lost or added",
+   all(ln.endswith("-") for ln in drawn[0][:-1]) and len(drawn[0]) > 2 and "".join(drawn[0]) == LONG and "".join(drawn[1]).replace(" ", "") == "by" + LONG
+   and drawn[2:] == [["2026-12-23"], ["a & b-c <d>"]], drawn)
+
+print("11. A tall row that goes on on the next page: the table's heading once a page, every cell's text whole (2026-12-24)")
+from reportlab.lib.pagesizes import A4, landscape  # noqa: E402
+from reportlab.platypus import SimpleDocTemplate, Spacer, Table  # noqa: E402
+import io  # noqa: E402
+HEADS = ["Heading one", "Heading two", "Heading three"]
+CELLS = [["a", "b", "c"],
+         ["192.0.2.1", " ".join(f"word{i}, twice twice" for i in range(150)), "; ".join(f"CVE-2099-{i:04d} (critical)" for i in range(1000, 1090))],
+         ["d", "e", "f"]]
+
+
+def printed(gap):
+    """[(page, column, its text)] of the table's cells as drawn, this far down the first page. A part of a split cell
+    keeps its words, not its text."""
+    on, draw_ = [], PARA.Paragraph.draw
+
+    def spy(self):
+        on.append((self.canv.getPageNumber(), round(self.canv.absolutePosition(0, 0)[0]),
+                   " ".join(" ".join(map(str, f.words)) if getattr(f, "words", None) else str(getattr(f, "text", "")) for f in self.frags)))
+        return draw_(self)
+    PARA.Paragraph.draw = spy
+    try:
+        SimpleDocTemplate(io.BytesIO(), pagesize=landscape(A4)).build([Spacer(1, gap), RP.data_table(HEADS, CELLS, S_, [100, 300, 200])])
+    finally:
+        PARA.Paragraph.draw = draw_
+    return on
+
+
+def not_whole(on):
+    """The columns whose cells, put together over the pages, are not word for word what was given."""
+    at = sorted({x for _, x, _ in on})
+    if len(at) != len(HEADS):
+        return [f"{len(at)} columns"]
+    out = []
+    for i, x in enumerate(at):
+        want, got = " ".join(r[i] for r in CELLS).split(), " ".join(s for _, x_, s in on if x_ == x and s != HEADS[i]).split()
+        if got != want:
+            n = next((k for k, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+            out.append((HEADS[i], n, want[n:n + 3], got[n:n + 3]))
+    return out
+
+
+twice, changed, pages_of = [], [], set()
+for gap in range(0, 420, 30):
+    on = printed(gap)
+    heads = [p for p, _, s in on if s == HEADS[0]]
+    pages_of.add(max(p for p, _, _ in on))
+    twice += [gap] if len(heads) != len(set(heads)) else []
+    changed += [(gap, w) for w in not_whole(on)]
+ok("wherever the table starts, no page has its heading twice", not twice, twice)
+ok("... and every cell of the tall row, before and after the page's end put together, is what was given, word for word", not changed and min(pages_of) > 1, changed[:2] or sorted(pages_of))
+own_split, own_rows = Table.split, Table._splitRows
+
+
+def refuses(self, *a, **k):
+    raise TypeError("_splitRows() got an unexpected keyword argument 'doInRowSplit'")
+
+
+for what, stand_in in (("is gone", None), ("refuses the argument", refuses)):
+    def plant(stand_in=stand_in):
+        if stand_in:
+            Table._splitRows = stand_in
+        else:
+            del Table._splitRows
+
+    def a_later_split(self, w, h, plant=plant):          # a later version's own split, which needs no such name
+        Table._splitRows = own_rows
+        try:
+            return own_split(self, w, h)
+        finally:
+            plant()
+    Table.split = a_later_split
+    plant()
+    try:
+        left = not_whole(printed(120))
+    except Exception as e:  # noqa: BLE001  (every table PDF would fail)
+        left = f"{type(e).__name__}: {e}"
+    finally:
+        Table.split, Table._splitRows = own_split, own_rows
+    ok(f"a reportlab whose _splitRows {what}: the table is still made, every cell whole", not left, left)
+
 print(f"\n{checks - len(fails)}/{checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

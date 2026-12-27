@@ -117,6 +117,19 @@ w = R.get("own_words") or {}
 ok("lgWait: the caller says it in its own place (the words given), not the foot line", w.get("seen") == [WAITING, WAITING]
    and w.get("barText") is None and w.get("status") == 200, w)
 
+print("Figures still being worked out are asked for again (untilIn)")
+UNTIL = re.search(r"^    async untilIn\(ask, on\) \{.*?^    \},\n", src, re.M | re.S)
+o, raw = H.run(r"""
+const waits = []; let now = 0; globalThis.setTimeout = (f, ms) => { waits.push(ms); now += ms; return setImmediate(f); }; Date.now = () => now;
+const L = {""" + (UNTIL.group(0) if UNTIL else "async untilIn(ask) { return ask(); }") + r"""};
+const run = async (plan, on) => { let calls = 0; waits.length = 0; now = 0; const r = await L.untilIn(async () => ({ status: plan[Math.min(calls++, plan.length - 1)] }), on); return [calls, waits.length, r.status]; };
+(async () => { let n = 0; console.log(JSON.stringify({ in: await run([202, 202, 200]), at: waits.slice(), refused: await run([403]), left: await run([202], () => ++n < 2), ever: await run([202]) })); })();
+""")
+o = o or {}
+ok("a 202 is asked again every 3 seconds until the figures are in", o.get("in") == [3, 2, 200], o or raw[-300:])
+ok("...a refusal is an answer, and nobody asks on once the person went elsewhere", o.get("refused") == [1, 0, 403] and o.get("left") == [2, 1, 202], o)
+ok("...and never for ever: it ends after 3 minutes with the last answer", (o.get("ever") or [0])[0] == 62 and o["ever"][2] == 202, o)
+
 print("An action is sent once, never again on its own")
 for k, label in (("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("post_lower", "post (lower case)"),
                  ("post_request", "a POST Request")):

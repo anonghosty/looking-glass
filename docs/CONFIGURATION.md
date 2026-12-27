@@ -86,8 +86,8 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 |---|---|---|
 | `COUNTRY` | `GH` | ISO 3166-1 two-letter code of any country or territory (`GH`, `KE`, `BR`...); drawn as one area, no first-level regions |
 | `TIMEZONE` | the country's usual zone | display zone: an IANA name of the country's own (`Africa/Nairobi`, `America/Sao_Paulo`...) or `UTC`; stored times stay UTC; Settings > Country wins |
-| `OPS_START` | empty (off) | team start of work, `HH:MM` in `TIMEZONE` (Settings > Country wins). Yesterday's report day is ready one hour before, for every role, once the reports of each of the 7 days before are in and pattern pages are built. Empty: a day replays once its reports arrived and `REPORT_SETTLE_SECONDS` passed |
-| `OPS_MISSING` | `wait` | reports incomplete at ready time: `wait` keeps the previous day until they are in, at most until start of work; `switch` changes on time. Both name the missing reports in the bell |
+| `OPS_START` | empty (off) | team start of work, `HH:MM` in `TIMEZONE` (Settings > Country wins; [what it does](USER_GUIDE.md#7-settings-administrators), once pattern pages are built). Empty: a day replays once its reports arrived and `REPORT_SETTLE_SECONDS` passed |
+| `OPS_MISSING` | `wait` | reports incomplete at ready time: `wait` or `switch` (**Wait** and **Switch on time** there). Both name the missing reports in the bell |
 | `CONSTITUENT_ASNS` | empty | your AS numbers, comma separated, stored without "AS" and leading zeros. Empty = whole country. Everything follows the constituency (both platforms, Executive portal, findings, advisories, research pages, exports, quarterly reports) except the quarterly purge, which covers the whole database |
 | `CONSTITUENT_CIDRS` | empty | your address ranges: on the Settings page, blocks ticked under **Some address blocks** plus the **Other address ranges** box (**The whole network** goes in `CONSTITUENT_ASNS`). An IPv4 address written as IPv6 (`::ffff:192.0.2.1`) matches as IPv4 |
 | `SETTINGS_TOKEN` | (removed) | not used; an old line can be deleted |
@@ -114,12 +114,12 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 | `PUBLIC_DEMO` | `0` | `1` masks everything for everyone (public screens) |
 | `CSP_REPORT_ONLY` | `0` | `1`: the Content-Security-Policy reports instead of blocks (diagnostics) |
 | `LOGIN_ACCOUNT_FAILS`, `LOGIN_ACCOUNT_LOCK_MIN` | `5`, `15` | wrong tries for one account from one address before it locks (3 to 20); minutes locked (5 to 240) |
-| `LOGIN_ADDRESS_FAILS`, `LOGIN_ADDRESS_WINDOW_MIN` | `20`, `60` | failures from one address within the window (15 to 1440 min) before it locks (10 to 500); raise it when many people share one address |
+| `LOGIN_ADDRESS_FAILS`, `LOGIN_ADDRESS_WINDOW_MIN` | `20`, `60` | failures from one address, tries at a locked name included, within the window (15 to 1440 min) before it locks (10 to 500); raise it when many people share one address |
 | `LOGIN_ADDRESS_LOCK_MAX_HOURS` | `4` | longest lock of one address, in hours (1 to 24, never below the window): locked again within a day, it waits twice as long each time, up to this |
-| `LOGIN_CODE_FAILS`, `LOGIN_CODE_WINDOW_MIN` | `10`, `60` | wrong authenticator codes for one account, any address, within the window (15 to 1440 min) before that step locks (5 to 50); password reset counts apart |
+| `LOGIN_CODE_FAILS`, `LOGIN_CODE_WINDOW_MIN` | `10`, `60` | wrong authenticator codes for one account, any address, within the window (15 to 1440 min) before that step locks (5 to 50) |
 
-Locks survive restarts (`data/login_counters.json`; a damaged one is kept as `.damaged` and audited); administrators lift them on Admin → Locked sign-ins, or, when none can get in, on the
-server with `manage/unlock_signin.py` ([OPERATIONS.md](OPERATIONS.md#accounts)). Values out of bounds take the nearest bound. What each protection does: [SECURITY.md](SECURITY.md).
+Locks survive restarts (`data/login_counters.json`; a damaged one is kept as `.damaged` and audited); lifting one:
+[OPERATIONS.md](OPERATIONS.md#accounts). Values out of bounds take the nearest bound. What each protection does: [SECURITY.md](SECURITY.md).
 
 ## Connectors (OpenCTI and MISP)
 
@@ -139,7 +139,7 @@ Counted hourly by its own service (`deploy/unusual_timer.sh install`; the guided
 | Setting | Default | Meaning |
 |---|---|---|
 | `UNUSUAL_WINDOW_DAYS` | `28` | report days the normal is worked out from (7 to 90) |
-| `UNUSUAL_MIN_DEVICES` | `10` | a smaller thread is never suggested |
+| `UNUSUAL_MIN_DEVICES` | `10` | fewest devices for a suggestion |
 | `UNUSUAL_RATIO` | `2.0` | times its normal a thread must be |
 | `UNUSUAL_Z` | `4.0` | how far outside its usual day-to-day spread |
 | `UNUSUAL_MIN_HISTORY_DAYS` | `7` | a thread with fewer earlier days is not judged yet |
@@ -184,12 +184,12 @@ median.
 
 Settings → Workers and the Audit portal's Sender check only read the pipeline beside the platform (`../database` or
 `../shadowserver`); a Settings → Workers change is a request in `data/pipeline_requests/` that the pipeline applies at
-its next run. The pipeline finds the platform beside it (`../platform` or `../threatmap`) or by `PLATFORM_DIR`.
+its next run.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `PIPELINE_DIR` | empty | the pipeline's folder, when not beside the platform; on another computer leave empty |
-| `PLATFORM_DIR` (pipeline `.env`) | empty | the platform's folder, for the pipeline; empty = beside it |
+| `PLATFORM_DIR` (pipeline `.env`) | empty | the platform's folder; needed when neither `../platform` nor `../threatmap` |
 | `SHADOWSERVER_API_URL` | `https://transform.shadowserver.org/api2/` | Shadowserver's report API, used to check an API key before saving; `https://` only, no redirect away from it |
 
 Set in the pipeline's `.env` (or Settings → Workers):
@@ -199,31 +199,31 @@ Set in the pipeline's `.env` (or Settings → Workers):
 | `MAIL_AUTH` | `log` | the sender check: `log` records each report e-mail's DKIM result; `enforce` holds back reports that fail until an administrator releases them; `off` |
 | `MAIL_AUTH_DOMAIN` | `shadowserver.org` | the expected signer |
 | `MAIL_AUTH_DNS_SERVERS` | `1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4` | if this server's resolver does not answer, the DKIM key's TXT record is asked over HTTPS from these in order, certificates checked, only the key's name sent; `none` = off. A missing key is not asked elsewhere |
-| `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged; the record stays, and a held-back report can no longer be released. A release confirmed on the server is never purged first. From Settings → Workers a shorter value needs `./confirm_request.sh <request id>` on the pipeline's account |
-| `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*); nothing is loaded twice. 0 is not a value: it counts as 7, and the log and bell say so (`--days 0`, for one run, still reads today's e-mails only) |
+| `QUARANTINE_KEEP_DAYS` | `10` | days a quarantined e-mail's files are kept (1 to 3650, else 10), then purged; the record stays, but no release is possible. A confirmed release is never purged first. A shorter value from Settings → Workers needs `./confirm_request.sh <request id>` |
+| `QUARANTINE_MAX_MB` | `20480` | most MB of held e-mails' files; raise it if the bell asks for room |
+| `EMAIL_DAYS` | `7` | days back each run looks (Settings → Workers → *Days back per run*). 0 counts as 7, and the log and bell say so (`--days 0` reads today's e-mails only) |
 | `REPORT_SUFFIX` | built in | a regular expression for the part after the report name, for other file names; used exactly as written |
 
-What the check quarantines, and what happens when it cannot run:
-[SECURITY.md, Report intake](SECURITY.md#service-hardening). **Recommended for production: `enforce`** (Block), or the
-report API (`REPORT_SOURCE=api`, no e-mail); with `log`, a forged report e-mail is loaded and only flagged. Start with
-`log` for a week: once **Settings → Workers → Sender check, last 7 days** shows every e-mail passed on each of the 7
-days, the card and bell say blocking can be switched on.
+What the check quarantines, and when it cannot run:
+[SECURITY.md, Report intake](SECURITY.md#service-hardening). **For production use `enforce`** (Block), which holds
+back reports that fail the check, or the report API (`REPORT_SOURCE=api`, no e-mail). Start with `log` for
+a week; the card ([USER_GUIDE.md](USER_GUIDE.md#workers-the-database-pipeline)) and the bell say when blocking can be
+switched on.
 
 **Report file names.** A CSV loads only under a report file name,
 `YYYY-MM-DD-<report>[-<number>]-<country>-geo[_asNNNN][_N].csv` (`-asn`, `-netblock` or `-domain` may replace `-geo`;
-the extension and the country part in any case). Other names are not loaded and every run lists them; domain (TLD)
-reports are kept for a later update and listed under Settings → Workers → **Reports not loaded** ([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
+the extension and the country part in any case). Other names and domain (TLD) reports: **Reports not loaded**
+([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
 
 ## Quarterly report and purge
 
-Nothing to set in `.env`; the timing is fixed so no one can make raw rows go sooner. The purge is off until an
-administrator turns it on in Settings → Quarterly with their own password, and each quarter must also be confirmed on
-the server (`./confirm_purge.sh <quarter>`). The quarterly report uses `EXCLUDE_COLLECTIONS` and finds the pipeline by
-`PIPELINE_DIR`. Timing, and a report that is NOT VALID: [OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
+Nothing to set in `.env`; the timing is fixed so no one can make raw rows go sooner. The quarterly report uses
+`EXCLUDE_COLLECTIONS` and finds the pipeline by `PIPELINE_DIR`. The purge's switch (off by default), the confirmation on
+the server, timing and a report that is NOT VALID: [OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
 
 ## Day loads: the pages keep answering
 
-These settings (`loader_gate.py`) keep the pages answering while a day loads in the same process.
+A day loads in the web service's own process (`loader_gate.py`).
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -256,7 +256,7 @@ a pass or fail: the conclusion is the auditor's.
 |---|---|---|
 | `SIGNUP_CONFLICT_KEEP_DAYS` | `90` | days what was typed at a sign-up that made no account (full name, e-mail, sign-in name) is kept in `data/signup_conflicts.json`, 7 to 400; also the Sign-up conflicts tab's period (auditor, administrators). Older entries go on every new one, once a day and after each quarterly purge, and those beyond the newest 200 on every new one, counts audit-logged (an entry with no usable time is kept); earlier backups still hold them. Shown in Settings → Configuration, read only |
 | `AUDIT_RETENTION_DAYS` | `400` | days archived audit entries (`data/audit_archive/`) and copy seals are kept (below 1 or not a number: 400); each deleted archive's last link is noted, so the integrity check covers the rest |
-| `AUDIT_GAP_DAYS` | `30` | a removed archive followed by this many days without an entry is reported for the auditor |
+| `AUDIT_GAP_DAYS` | `30` | days without an entry after a removed archive before the auditor is told |
 | `AUDIT_ROTATE_MB` | `5` | size at which `data/audit.log` is archived and a new file started; the chain continues |
 | `AUDIT_CHECKPOINT_HOURS` | `24` | hours between signed checkpoints in `data/audit_checkpoints/` (`0` = never; [OPERATIONS.md](OPERATIONS.md#audit-checkpoints)) |
 | `AUDIT_CHECKPOINT_COPY_DIR` | empty | a folder on another computer, mounted here, that receives a copy of every checkpoint (never replacing a file) |
@@ -266,21 +266,23 @@ a pass or fail: the conclusion is the auditor's.
 | `AUDIT_WORK_HOURS` | `07-19` | working hours in UTC; sign-ins outside them are counted on the dashboard |
 | `AUDIT_FAIL_ALERT` | `10` | LG-06 (NIST AC-7): whether this many failed sign-ins from one address in one day was reached |
 | `AUDIT_REVIEW_DAYS` | `7` | LG-13 (NIST AU-6): the review interval; above 7 (CIS 8.11's figure), 8.11 shows as "related", not backed |
-| `AUDIT_STALL_MINUTES` | `15` | *Suspicious* (Authentication tab): a right password without a recorded finish for this long (11 to 1440: the second step stays open for 10). The defaults of these seven rows are not measured |
-| `AUDIT_STALL_REPEAT` | `3` | *look at this first* from this many unfinished sign-ins of one account together |
+| `AUDIT_STALL_MINUTES` | `15` | *Suspicious* (Authentication tab): a right password without a recorded finish for this long (11 to 1440) |
+| `AUDIT_STALL_REPEAT` | `3` | *look at this first* and bell from this many unfinished sign-ins of one account |
 | `AUDIT_STALL_ACCOUNTS` | `3` | the same from this many accounts at one address |
 | `AUDIT_TRIED_COUNT` | `10` | wrong or locked tries on one account together, listed as one line |
-| `AUDIT_UNKNOWN_COUNT` | `3` | tries together with names that do not exist, from one address or IPv4 /24, listed as one line; raise this if the count is never 0 on a public installation |
-| `AUDIT_STALL_WINDOW_MIN` | `60` | "together": no quiet time longer than this many minutes in between |
+| `AUDIT_UNKNOWN_COUNT` | `3` | tries together with names that do not exist, listed as one line; raise it if the list is too long |
+| `AUDIT_STALL_WINDOW_MIN` | `60` | quiet minutes that separate one group of tries from the next |
 | `AUDIT_FAMILIAR_DAYS` | `90` | an address (IPv6: its /64) or browser not in the account's sign-ins of this many days before is new |
 | `FINDING_ACT_DAYS` | `30` | days after its devices were last seen that an unacted finding closes ("Time to act expired"; never one approved, with the advisor or awaiting its advisory); `0` = never |
 | `FINDING_GRACE_DAYS` | `7` | never closed this way sooner than this many days after opening |
 | `DATA_ACCESS_LOG` | `1` | `0` stops logging views of host-level data; downloads are always logged. Off, CIS 3.14 shows as "related", not backed |
+| `VIEW_HOSTS_CHECK` | `record` | unusually many different hosts shown to one person within an hour: an audit entry and the administrators' bell; `off` = no count |
+| `VIEW_HOSTS_FLOOR`, `VIEW_HOSTS_SHARE` | `33000`, `120` | unusual is more than this many hosts or this share (%; over 100 is more than a whole day's) of the day's, whichever is larger: set both to your size |
 | `COPY_SEAL_KEY` | empty | key sealing every copy and download (for Trace a leak); empty: made at first start in `data/copy_seal.key`. Back it up: a lost key's seals cannot be traced |
 | `COPY_TEXT_MAX` | `2000000` | most characters one copy may carry; more: download it |
-| `COPY_SEAL_CHARS`, `COPY_ITEMS_MAX` | `200000`, `20000` | of one copy, the first characters fingerprinted line by line and address by address (the rest as one), and at most this many lines and addresses |
+| `COPY_SEAL_CHARS`, `COPY_ITEMS_MAX` | `200000`, `20000` | size limits (characters; lines and addresses) for the detailed fingerprint of one copy; the defaults suit normal use |
 | `COPY_PER_DAY`, `COPY_CHARS_PER_DAY` | `2000`, `50000000` | per person per 24 hours: most copies, most characters |
-| `SMALL_TRACE_ALERT` | `20` | Trace a leak searches of at most 3 lines per person in 24 hours before a bell alert to administrators, again every further this many; at least 2 |
+| `SMALL_TRACE_ALERT` | `20` | small Trace a leak searches per person in 24 hours before a bell alert to administrators, again every further this many; at least 2 |
 
 ## Advanced
 
@@ -335,9 +337,6 @@ a pass or fail: the conclusion is the auditor's.
 `SPIKE_RATIO`, `SPIKE_MIN_EVENTS`, `SPIKE_CACHE_SECONDS` and `PIPELINE_STALE_HOURS`. Every other setting is set in
 `.env` only.
 
-**Switches of the checks** are read only by the checks; a serving installation ignores them. Each one
-that loosens a check is listed with its guard in `tests/check_loosening_switches.py`.
-
 **Memory.** Up to four days per platform (the day before, the replay day, the next, the target), plus one during a full
 reload: roughly 1 GB per million records held, plus the Executive portal's past records.
 
@@ -347,10 +346,14 @@ Private to the service's user, never committed.
 
 - **Accounts:** `users.json`, `roles.json` (scrypt password hashes, authenticator keys, recovery code hashes, roles);
   `sessions.json` (cookie hashes only); `login_counters.json`; `lock_lifts.json`, `first_admin_refused.json` (locks
-  lifted from a locked address, tries against the first administrator: for the bell, 7 days); `invites.json` (only each
+  lifted from a locked address, tries against the first administrator: for the bell, 7 days); `much_viewed.json` (who was
+  shown unusually many hosts, no host: the bell, 7 days); `invites.json` (only each
   sign-up link's SHA-256); `tour_seen.json`; `automation.key` (the local check scripts' key). To replace it, remove the
-  file and run `deploy/reload.sh`: the start makes a new one, which the scripts read. A restored backup brings the old
-  one back.
+  file and run `deploy/reload.sh`: the start makes a new one, which the scripts read. After a restore, replace it the
+  same way.
+- **Known browsers:** `known_browsers.json`, 90 days, in no backup ([Security](SECURITY.md#known-browsers)).
+- **Tried names:** `tried_names.json`, 30 days, in no backup ([Security](SECURITY.md#tried-names)).
+- **Decoy names:** `decoy_names.json` ([Security](SECURITY.md#decoy-names)).
 - **Audit:** `audit.log`, `audit.head`, `audit_archive/`; `copy_seals.jsonl` (keyed fingerprints only, kept as long
   as audit archives), `copy_seal.key` (when `COPY_SEAL_KEY` is unset); `trace_watch.json` (times only).
 - **Settings:** `settings.json`, `schedule.json`, `region_matches.json`, `config.json`.

@@ -28,6 +28,7 @@ import shares
 M, Wd, H = xp.M, xp.W, xp.H
 fmt = xp.fmt
 GOOD, BAD = HexColor("#22c3a6"), HexColor("#ef5d6c")
+OWN_SCALE = "Here and on the next page, each card's bars are drawn to that card's own largest value: compare cards by their numbers, not by their bars."
 
 
 def _shown(rows, n, csv="management_summary", metric="unique"):
@@ -301,7 +302,7 @@ def _read_me(R, X, W, running):
         notes.append("Counted here but not shown on the portal (reports its pages cannot read in full): "
                      + ", ".join(f"{r['label']} ({shares.count(r['records'], 'record')})" for r in X["not_on_portal"]) + ".")
     # the findings note stays the last one (the advisor's report leaves it out: _read_me(...)[:-1])
-    notes.append(f"Findings count each finding or case once ({fmt(W['opened'])} opened, {fmt(W['cases'])} of them cases). "
+    notes.append(f"Findings count each finding or case once ({fmt(W['opened'])} opened, {fmt(W['cases'])} of them {'a case' if W['cases'] == 1 else 'cases'}). "
                  f"Management decides once per organisation of a case, so there can be more decisions ({fmt(W['reviews'])}) "
                  "than findings.")
     if R["failed"]:
@@ -321,7 +322,7 @@ def _accuracy(d, y, section, R):
 
 def _advisory_tables(d, y, section, R, A, with_orgs):
     rows = [[month_name(m), fmt(A["per_month"].get(m, 0))] for m in R["months"]]
-    rows.append(["The quarter", f"{fmt(A['sends'])} sends of {fmt(len(A['advisories']))} advisories to {fmt(len(A['to']))} recipients"])
+    rows.append(["The quarter", f"{xp.units(A['sends'], 'sends')} of {shares.count(len(A['advisories']), 'advisory', 'advisories')} to {xp.units(len(A['to']), 'recipients')}"])
     y = d.table(y, section, "Advisories sent per month", None, [("Month", 0, "start"), ("Sent", 330, "end")], rows)
     if A["impact"]:
         y = d.table(y, section, "Impacts most seen", "In the advisories sent this quarter",
@@ -348,8 +349,8 @@ def write_management(path, R, X, W, A, status, made):
                    (fmt(T["unique"]), "Unique addresses", "each counted once, across every report", xp.VIOLET),
                    (fmt(T["networks"]), "Networks", "companies with records (Unknown network not counted)", xp.TEAL),
                    (fmt(T["reports"]), "Reports with data", "of the Shadowserver reports received", xp.SLATE),
-                   (fmt(A["sends"]), "Advisories sent", f"to {fmt(len(A['to']))} recipients", xp.AMBER),
-                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['still_open'])} still open · {fmt(W['reviews'])} decisions "
+                   (fmt(A["sends"]), "Advisories sent", f"to {xp.units(len(A['to']), 'recipients')}", xp.AMBER),
+                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['still_open'])} still open · {xp.units(W['reviews'], 'decisions')} "
                                                           "(one per organisation of a case)", xp.RED)])
     ch = 200
     _month_chart(d, R, X, M, y, cw, ch)
@@ -364,6 +365,7 @@ def write_management(path, R, X, W, A, status, made):
     d.bars(M + 14, top, cw - 28, X["reports"], metric="unique", n=14, bottom=y - hgt + 8)
     top = d.card(x2, y, cw, hgt, "Top networks", "Unique addresses across every report, by network name")
     d.bars(x2 + 14, top, cw - 28, X["networks"], metric="unique", n=14, bottom=y - hgt + 8)
+    d.text(M, 36, OWN_SCALE, 7.6, xp.MUTE)
     # 3 regions, sectors, infections, KEV
     y = d.new_page("Where and what")
     hgt = (y - 60) / 2
@@ -480,8 +482,8 @@ def write_advisor(path, R, X, W, A, status, made):
     y = d.kpis(y, [(fmt(T["records"]), "Records", "rows in the quarter's reports", xp.BLUE),
                    (fmt(T["unique"]), "Unique addresses", "each counted once, across every report", xp.VIOLET),
                    (fmt(T["networks"]), "Networks", "companies with records (Unknown network not counted)", xp.TEAL),
-                   (fmt(A["sends"]), "Advisories sent", f"{fmt(len(A['advisories']))} advisories to {fmt(len(A['to']))} recipients", xp.AMBER),
-                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['cases'])} of them cases", xp.SLATE),
+                   (fmt(A["sends"]), "Advisories sent", f"{shares.count(len(A['advisories']), 'advisory', 'advisories')} to {xp.units(len(A['to']), 'recipients')}", xp.AMBER),
+                   (fmt(W["opened"]), "Findings opened", f"{fmt(W['cases'])} of them {'a case' if W['cases'] == 1 else 'cases'}", xp.SLATE),
                    (fmt(W["still_open"]), "Still open", f"{fmt(W['advisory_sent'])} with an advisory sent this quarter", xp.RED)])
     cw = (Wd - 2 * M - 10) / 2
     _month_chart(d, R, X, M, y, cw, 200)

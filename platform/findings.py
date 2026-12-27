@@ -13,7 +13,7 @@ when, with what comment. Statuses: New · With management · Back with the resea
 Closed. No address is ever part of a finding, so researchers, management, analysts and admins all see the same page
 (/findings). Every change is in the audit log. Kept in data/findings.json (run-time data, never shipped).
 
-API: GET /api/findings?state=open|all, POST /api/findings/<id>/status {status, comment}.
+API: GET /api/findings?state=open|all, POST /api/findings/<id>/status {status, comment, rev}.
 Made by notes.py (POST /api/notes with finding: {title}). Installed from app.py: findings.install(app, ctx).
 """
 import json
@@ -27,6 +27,7 @@ from flask import g, jsonify, render_template, request
 import finding_rules
 import reqjson
 import filesig  # noqa: E402
+import stored_text
 import person_code   # the people a finding can go to are sent to pages by code, never by sign-in name
 
 STATUSES = [("new", "New"), ("management", "With management"), ("approved", "Approved by management"),
@@ -95,8 +96,10 @@ def role_label(role, acted=""):
 
 
 NONE_FOUND = "Looked into the selection: no combination of interest found. The request is closed."
-UNSTORABLE = "The text holds a character that cannot be stored (an unpaired surrogate): remove it and try again."
+UNSTORABLE = stored_text.UNSTORABLE
 NOT_SAVED = "The change could not be saved, so it was not made: try again, or tell an administrator."
+CHANGED = ("This finding was changed meanwhile (by someone else or in another tab), so nothing was saved. Reload the page to see "
+           "the latest, then make your change.")
 
 
 def reported_shown(x):
@@ -804,8 +807,9 @@ class Findings:
             self._save()
             return item, ""
 
-    def set_status(self, fid, status, comment, user, role, to=None, is_manager=False):
-        """Moving a finding by hand: management's or an administrator's only (finding_rules.py)."""
+    def set_status(self, fid, status, comment, user, role, to=None, is_manager=False, rev=None):
+        """Moving a finding by hand: management's or an administrator's only (finding_rules.py). rev: how many steps of its
+        history the person saw (_shown); one that has more by now is not moved."""
         with self.lock:
             self._still_there(to, next((k for k, s in TO_STATUS.items() if s == status), "management"))
             self._load()
@@ -817,6 +821,8 @@ class Findings:
             err = finding_rules.can_move(item, status, is_manager, OPEN)
             if err:
                 return None, err
+            if rev is not None and rev != len(item["history"]):
+                return None, CHANGED
             if status == item["status"] and not comment and not to:
                 return None, "It already has that status; add a comment to note something."
             rv = item.get("review")
@@ -945,7 +951,7 @@ class Findings:
                 "codes": [{"code": c, "text": (describe(c) if describe else "") or "", "asked": self.asked_of(c) or ""}
                           for c in x.get("codes") or []],
                 "status": x["status"], "status_label": LABEL.get(x["status"], x["status"]), "open": x["status"] in OPEN,
-                "created": day(x["at"]), **who(x["user"], x["role"]), "origin": x.get("origin", "researcher"),
+                "rev": len(x["history"]), "created": day(x["at"]), **who(x["user"], x["role"]), "origin": x.get("origin", "researcher"),
                 "replies": sum(1 for h in x["history"] if h.get("kind") == "reply"),
                 "history": [{"status": h["status"], "status_label": LABEL.get(h["status"], h["status"]), "at": day(h["at"]),
                              "kind": h.get("kind", "status"), "comment": h.get("comment", ""), "decision": h.get("decision", ""),
@@ -1116,7 +1122,9 @@ def install(app, ctx):
         if not allowed():
             return jsonify(error=finding_rules.REFUSED), 403
         items = f.list(request.args.get("state") != "all", ctx["describe"], me()[0], admin(), strict=not team())
-        return jsonify(findings=items, statuses=[{"key": k, "label": v, "open": k in OPEN} for k, v in STATUSES],
+        looking = any(c["text"] == ctx.get("looking") for x in items for part in (x, *x["history"]) for c in part["codes"])
+        return jsonify(findings=items, looking=looking,
+                       statuses=[{"key": k, "label": v, "open": k in OPEN} for k, v in STATUSES],
                        can_search=bool(hp("unmasked") and hp("export")), can_portal=bool(hp("management")),
                        can_decide=bool(hp("management") or hp("settings")), can_advise=bool(hp("advisory")),
                        can_research=bool(hp("definitions") or hp("settings")))
@@ -1143,9 +1151,12 @@ def install(app, ctx):
             if not to:
                 return jsonify(error=err), f.refusal_code(err)
         user, role = me()
-        item, err = f.set_status(fid, status, comment, user, role, to, is_manager=bool(hp("management") or hp("settings")))
+        rev = b.get("rev")                                 # none: a page opened before the update that brought it
+        if rev is not None and type(rev) is not int:
+            return jsonify(error=CHANGED), 409
+        item, err = f.set_status(fid, status, comment, user, role, to, is_manager=bool(hp("management") or hp("settings")), rev=rev)
         if not item:
-            return jsonify(error=err), 404 if "No such" in err else 403 if err == finding_rules.NOT_YOURS else 400
+            return jsonify(error=err), 409 if err == CHANGED else 404 if "No such" in err else 403 if err == finding_rules.NOT_YOURS else 400
         ctx["audit"].add("finding_status", user=user, target=f"#{fid} {item['name']}",
                          detail=f"{LABEL.get(status, status)}" + (f" · to {to}" if to else "") + (f" · {comment[:100]}" if comment else ""))
         return jsonify(finding=f.shown(item, ctx["describe"]))

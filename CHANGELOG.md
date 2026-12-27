@@ -2,6 +2,97 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-26
+
+### Before updating
+- **Ubuntu and MongoDB:** update them too; MongoDB 8.0 should be 8.0.40 or later ([how](docs/OPERATIONS.md#keeping-ubuntu-and-mongodb-up-to-date)).
+- **Patterns and the 7-day baseline:** nothing to do; they are worked out again once after the update, in the background. The baseline took under a minute on a test machine.
+- **Then:** run `deploy/update.sh` (git installations) or install the new release file. From v2026.12.18.2 or earlier, read [Before updating](docs/INSTALLATION.md#before-updating) first.
+
+### Security
+Everyone: update now, to exactly this version (v2026.12.26). It has security fixes; the [advisories](https://github.com/anonghosty/looking-glass/security/advisories) say what they fix. Affected: v2026.12.23 and earlier.
+
+### After updating
+- **Tried names:** treat the list as confidential, for it holds what was typed; remove it when you no longer need it (Admin → Locked sign-ins).
+- **Caddy in front:** run `sudo deploy/caddy_front.sh update` once; Caddy then keeps a log of requests, 30 days at most ([where, and what it holds](docs/OPERATIONS.md#the-https-certificate)).
+- **A second platform folder beside the pipeline:** remove old copies of `.env` there by hand; they can hold passwords.
+- **Root's crontab:** take a line for the pipeline out and use the pipeline's own schedule; it needs no root rights ([how](docs/OPERATIONS.md#the-report-pipelines-runs)).
+- **Pipeline and platform under two accounts:** keep the pipeline on a file system with access lists (ACLs), so that `shared/` can be closed to others; the log says when it is not.
+
+### Changed
+- Audit log: entries and their checks revised, with a new verifier ([its SHA-256](docs/AUDIT_LOG_PROOF.md)); the log's own check takes over a quarter less time.
+- Sign-in: the lock of an address is stricter, and people already signed in there work on. The Audit portal says which lock refused a try, and when that lock ends.
+- Sign-in: a browser you finished a sign-in with in the last 90 days can still sign in to your account while your address is locked, with password and code as always ([known browsers](docs/SECURITY.md#known-browsers)). It becomes known at your next sign-in.
+- Audit portal, Suspicious stands under two headings: *Signs of an attack* and *Worth a look*, by what was done. The bell and the counts are as before; the CSV gains a column, `suspicious_group`, after the reasons.
+- Audit portal, Suspicious: beside the names of an attack, how many shapes of request came from its address and how many browser names one of them gave; and the tool a try says it is. Read them as hints, not as proof.
+- Administration, Locked sign-ins: [decoy names](docs/SECURITY.md#decoy-names), sign-in names that belong to nobody. One try at one is a sign of an attack and rings the bell. Add your own.
+- Caddy starts again by itself after a fault.
+- Audit portal, new tab *Visitors*: who asked for what from outside, from Caddy's own log, and which addresses are worth a look. For auditors and administrators; needs Looking Glass's Caddy in front.
+- Unusually many different hosts shown to one person within an hour stand in the audit log and ring the administrators' bell; nothing is refused ([settings](docs/CONFIGURATION.md)).
+- High-value actions refuse simple scripted clicks. Test connection (connectors) is limited per person.
+- Turning the quarterly purge on or off, a new API key for the pipeline and the password policy ask for a code or passkey every time.
+- The sender check is stricter with changed e-mails.
+- Files from e-mails are saved only while enough disk is free, else at a later run; those of held e-mails have a limit of their own ([settings](database/README.md)). Keep disk space free.
+- An e-mail whose reports found no room on the disk is read once there is room, for up to 60 days; after that a warning says it was given up.
+- `shadowserver check` names Special Report files listed under more than one report; the bell says when Looking Glass's own Caddy is in front but `TRUST_PROXY` is off.
+- Code check: messages revised; it also runs after the pipeline's first run following a start.
+- The bell warns before the mail server's certificate ends, of a suspicious unfinished sign-in after a right password, and of a damaged line in the audit log.
+- Text with a character that cannot be stored is refused; `manage/check_saved_text.py` finds it in text saved earlier.
+- A name is called malware only when a malware field of the reports gave it.
+- Reports about IPv6 say so in their name.
+- Combinations: when the report day is not loaded, the newest day is searched and its date shown. Short searches are shown sooner.
+- Map: it shows one world. A page that waits for a script says "Still loading" and links to a page that opens; "Try again" when the map's libraries cannot be reached.
+- PDFs: in a wide list words stay whole; such a table gets smaller letters.
+- Executive portal: C2 / sinkhole domains stand in the order of the devices that called them.
+- Audit portal: the access review flags active accounts without a recorded approval; accounts made on the server or with the setup code say so. Recent privileged changes use the full width.
+- Two people changing a finding's status at the same time: the second is told, and nothing is overwritten.
+- Sign-in pages by keyboard: Tab reaches the button that shows a password; the authenticator set-up opens at its heading, where a typed or pasted code goes to its field by itself, and a wrong code leads back to it.
+- The pages' security policy no longer has `'unsafe-inline'` for styles.
+- Pipeline and platform under two accounts: only these two open the pipeline's `shared/` folder and its run lock (an ACL), and a quarterly report waits while the platform cannot read the lock. A second platform or a monitor under a further account loses its view: run it under the platform's account; with more than one platform, `PLATFORM_DIR` in the pipeline's `.env` names the one that counts. An access entry added to `shared/` by hand goes at the next run.
+- Pipeline and platform use each other's folder only when no further account can change it; else the run or the update goes on without it, and the bell says so ([what to do](docs/TROUBLESHOOTING.md#the-pipelines-folder-is-not-used-the-platforms-code-was-not-started-requests-are-not-read)). The first `PLATFORM_DIR` in the pipeline's `.env` counts, and when it names no platform, the one beside is not taken instead. `confirm_purge.sh` and `confirm_request.sh` stop when the platform is not clearly the pipeline's own.
+- A pipeline run started once with `sudo` no longer stops the scheduled runs after it. From root's crontab a run goes on as the account its folder belongs to; where it cannot, the bell says what to do; with `sudo` at a terminal it stops and prints the command ([what to do](docs/OPERATIONS.md#the-report-pipelines-runs)).
+- **Settings → Workers** says "Not known" where the pipeline could not be read (it said "None held back"); the bell's list stays inside a narrow window.
+- `store_mongo_admin.sh` cleans old copies of `.env` in the pipeline's own platform only; for another account's it prints the command, as `deploy/update_libraries.sh` does for the libraries of another account's pipeline. Follow its warnings about copies it leaves.
+- Ubuntu: use an LTS release (24.04 or 26.04); the installer warns on any other and goes on. After an upgrade to a newer LTS release, `deploy/update_libraries.sh` makes the Python libraries anew. Such an upgrade also switches off the package sources of MongoDB and Caddy: the bell now says so, with the command ([what to do](docs/OPERATIONS.md#keeping-ubuntu-and-mongodb-up-to-date)). A mail server whose own authority the newer Python refuses gets a message that says what helps.
+- Installer: run again without questions, it keeps a certificate you bought. Its security check also uses the day before the shown one, and says NOT COMPLETE, no longer FAIL, while neither has records: run it again after the next daily report. An update keeps the Python environment that was in use until then.
+- pymongo 4.20.3: it closes CVE-2026-135898, CVE-2026-135146 and CVE-2026-149921.
+- Project: a weekly check of the libraries, a monthly notice of newer GitHub Actions, a fuzz test of the sender check.
+
+### Fixed
+- Phones and narrow windows: words, addresses (with their port) and dates in tables stay whole, only a long IPv6 address may break; buttons, figures and cards stay inside their box and in view. In most wide tables a row is a card on a phone or tablet: each value beside its title, the buttons below. In Settings, Connectors, each choice of what a target receives stands beside its words.
+- PDFs: numbers and dates stay whole, no heading or note is repeated or empty, an ATT&CK technique is listed once, with each name after the certainty (Observed, Possible, Known) that holds for it. They say when a figure counts the whole day, and name Malpedia only where it is set up.
+- Counts: "In other reports" counts only the others, the combination PDF counts its cities correctly, and one of a thing is written as one: "1 device". The audit checks do so too.
+- Patterns: a host that was only scanned is no longer said to beacon, and a day of more than 2,000 hosts shows its exact number.
+- Pages: the lists of patterns and a combination's across-report patterns load their counts only.
+- Combinations: a code that no loaded day holds is looked for in new days only, and in all of them once an hour.
+- Combinations: a services report's code shows the report's title, in the PDF too. The line shown after a finding is sent with nothing ticked reads correctly.
+- Regions map: a figure no longer stands under another region's name.
+- Settings: a value that is not a number counts as the default in more places, for example `PIPELINE_STALE_HOURS`.
+- An update from Settings no longer empties the lists of held and not loaded reports when the pipeline has its own `DATA_DIR`.
+- Peace of mind: the bell stays, with the system's messages and your own; only the findings' stop, as the page says.
+- Administration: the half-minute refresh waits while the keyboard or the mouse is in the locks or the tried names.
+- A damaged line of the audit log no longer stops the exports, and an older version's count of such a line is put right once, with an entry.
+- Installer: run again, it no longer stops because reports are loaded, or because the malware name lists were downloaded within the last week. Another port for people, while Caddy stands in front on the earlier one, is refused before anything of Looking Glass is changed, with what to do; it stopped near the end.
+- Evidence report: no heading stands alone at the end of a page, and LG-05 no longer says that every request of the Audit portal is a GET: the leak trace is not, though it changes nothing.
+- Executive PDF of the exposed services: the References link the page of every report that has one; many were left out.
+- Findings, notes, reviews and advisories open at once; what a combination code stands for follows when it is worked out.
+- Findings: a history, reply box or pattern panel you opened stays open when the list is drawn anew.
+- 7-day baseline: a day without reports is left out of the average.
+- A failed look-up says why in plain words; the details are in the log.
+- A pipeline run's loaders end with their run, and keep its lock until then.
+- When the service does not take a new certificate, the commands left to run are printed in order. Work cut short by a restart is one line in the log.
+
+### Known limits
+- Up to v2026.12.23, a Special Report that came again could be stored twice, under two report names. This version stops that and leaves what is stored: a Special Report under two names for one day counts twice.
+- Narrow windows: how a screen reader reads some tables is not tested.
+- On a computer that draws the map slowly, the map page's loading screen can stay for up to 8 seconds. The page loads two libraries from the internet; on a slow line it opens late.
+- The map library also sends messages of its own to the map service (Mapbox); what is in them has not been examined.
+- PDFs: a single word longer than a quarter of its table can still break.
+- Python 3.13 is accepted, not tested. The upgrade from Ubuntu 24.04 to 26.04 was tested on a test machine, by the guide's steps.
+- Pillow stays at 13.0.0: the version that fixes CVE-2026-137940 is not out yet. Looking Glass does not use the part concerned.
+- Held e-mails: a small record of each stays for good; the files of one deleted from the mailbox are gone. Getting files back: not tried against a real Microsoft 365 mailbox.
+- The first insight of a selection can take up to 0.03 s longer; the complete-list PDF is about 1.5 s faster.
+
 ## 2026-12-23
 
 ### Before updating
@@ -20,7 +111,7 @@ Everyone: update now, to exactly this version (v2026.12.23). It has security fix
 - Intel gathered: every row of "Reports seeing the same devices" has its own code and Move to notes.
 - Combinations: a result names the days that were not searched, not read to the end, or without reports of one platform.
 - An advisory over several days says under its table which days its facts are of.
-- Audit portal: Suspicious also lists tries with names that do not exist (`AUDIT_UNKNOWN_COUNT`).
+- Audit portal: Suspicious also lists tries with names that do not exist (`AUDIT_UNKNOWN_COUNT`), the names themselves when it looks like an attack, and how many tries used a weak password.
 - Pages say what could not be loaded, and the bell names a report day that did not load.
 - Settings asks about choices not applied yet before you log out, follow a link or close the tab.
 - Settings → Update shows the steps of the last run and what is left to do on the server.

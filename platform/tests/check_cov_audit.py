@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -217,7 +218,7 @@ try:
     d = copy(base, "cut")
     write_lines(d, lines_of(d)[:-1])
     r = AV.check(d)
-    ok("the last entry cut: it does not match audit.head", not r["ok"] and "do not match audit.head" in r["break"]["what"])
+    ok("the last entry cut: it does not match audit.head", not r["ok"] and "entries removed from the end" in r["break"]["what"])
     ok("…the older walk too", "audit.head" in AC.Chain(os.path.join(d, "audit.log"))._verify_legacy()["break"]["what"])
 
     d = copy(base, "damaged")
@@ -266,9 +267,53 @@ try:
     r = AV.check(sd)
     ok("sealed and recorded in the chain: intact, whole", r["ok"] and r["seal"]["state"] == "intact" and r["before_chain"] == 3,
        json.dumps(r.get("break")))
+    d = copy(sd, "seal_words")
+    os.remove(os.path.join(d, "audit.seal"))
+    w = AV.check(d)
+    ok("…read from the words of its own entry, the only ones any version wrote", w["ok"] and w["seal"]["state"] == "intact"
+       and w["seal"]["entries"] == 3 and w["seal"]["sha256"] == s["sha256"], str(w["seal"]))
+    words = " entries written before the chain sealed · SHA-256 "
+    for n, (what, text) in enumerate((("a number of 100,000 digits", "1" * 100_000 + "x"),
+                                      ("the first words again and again", ("1" + words) * 1900),
+                                      ("a number of 5,000 digits, the rest whole", "1" * 5000 + words + "a" * 64))):
+        od = os.path.join(ROOT, f"no_seal_{n}")
+        os.makedirs(od)
+        oc = AC.Chain(os.path.join(od, "audit.log"))
+        entry(oc)
+        entry(oc, "audit_sealed", detail=text)
+        t0 = time.monotonic()
+        try:
+            w, said = AV.check(od), verifier(od)
+        except ValueError as e:
+            w, said = {"ok": False, "seal": None}, (None, f"{type(e).__name__}: {e}")
+        took = time.monotonic() - t0
+        ok(f"an entry that is no seal ({what}): answered at once and in words, the log whole, no seal", took < 2 and w["ok"] and not w["seal"]
+           and said[0] == 0 and AV.told(w) == "The chain is whole now." and "Traceback" not in said[1], (round(took, 2), w["seal"], str(said)[:300]))
     ok("…the older walk: intact", sc._verify_legacy()["seal"]["state"] == "intact")
+    print("Numbers no log holds, in the files beside it and in an entry")
+    note = '{"archive": "x.log.gz", "last_hash": "' + "0" * 64 + '", "entries": %s, "newest": %s, "removed_at": %s, "retention_days": %s}'
+    setting = '{"t": 1, "event": "audit_retention_set", "target": %s}'
+    for n, big in enumerate(("1e999", "-1e999", "NaN", "1e300", "1" + "0" * 400)):
+        for what, name, text in (("the head's number of entries", "audit.head", '{"head": "' + "0" * 64 + '", "entries": %s}' % big),
+                                 ("a note's number of entries", "audit_archive/removed.jsonl", note % (big, 1, 1, 1)),
+                                 ("a note's times and days", "audit_archive/removed.jsonl", note % (1, big, big, big)),
+                                 ("an entry's time", "audit.log", '{"t": %s, "event": "login"}' % big),
+                                 ("a recorded retention", "audit.log", setting % big + "\n" + setting % f'"{big}"')):
+            od = copy(base, f"number_{n}_{what.replace(' ', '_')}")
+            os.makedirs(os.path.join(od, "audit_archive"), exist_ok=True)
+            with open(os.path.join(od, name), "a" if name == "audit.log" else "w") as f:
+                f.write(text + "\n")
+            try:
+                w, said = AV.check(od), verifier(od)
+                AC.Chain(os.path.join(od, "audit.log"))._verify_legacy()
+            except (OverflowError, ValueError, TypeError, OSError) as e:
+                w, said = {"ok": True}, (None, f"{type(e).__name__}: {e}")
+            ok(f"{what} is {big[:6]}: a break, told in words", not w["ok"] and w["break"]["what"] and said[0] == 1 and "Traceback" not in said[1],
+               (w.get("break"), said[0], said[1][-200:]))
+    ok("a time and a count as before", hasattr(AV, "number") and [AV.number(x) for x in ("400", 1766000000.5, None, "x")] == [400.0, 1766000000.5, 0.0, 0.0]
+       and [AV._int(x) for x in ("7", 7.9, None, "x")] == [7, 7, 0, 0])
     rc, out = verifier(sd)
-    ok("…the command line lists the seal", "3 entries before the chain" in out and rc == 0, out[-500:])
+    ok("…the command line lists the seal, and the past event of a chain that starts after them", "3 entries before the chain" in out and rc == 3, out[-500:])
     d = copy(sd, "seal_file")
     sp = os.path.join(d, "audit.seal")
     v = json.load(open(sp)); v["entries"] = 2
@@ -418,6 +463,43 @@ try:
     ok("a note changed after the removal: it disagrees with the rotation recorded in the chain", not r["ok"]
        and "disagrees with the rotation" in r["removals"][0]["why"] and "entries (9, recorded 2)" in r["removals"][0]["why"], r["removals"][0]["why"])
 
+    print("What a line says about an archive, and what a line is")
+    then, a_, b_ = 1.7e9, "a" * 64, "b" * 64
+    notes = [{"archive": f"audit-{k}.log.gz", "entries": 1, "last_hash": h, "oldest": then - 900 * DAY, "newest": then - 890 * DAY, "removed_at": then,
+              "retention_days": 400} for k, h in (("a", a_), ("b", b_))]
+
+    def judged(name, change=lambda ln: ln):
+        """What the check says of a log that names two removed archives, each line changed so and all links made whole."""
+        od, prev = os.path.join(ROOT, name), b_
+        os.makedirs(os.path.join(od, "audit_archive"))
+        rows, kept = [{"t": then - 900 * DAY, "event": "audit_retention_set", "target": "400"}], []
+        rows += [{"t": then - 800 * DAY, "event": "audit_archived", "target": x["archive"], "archived": x} for x in notes]
+        rows += [{"t": then, "event": e, "target": x["archive"], "removed": x}
+                 for e, x in zip(("audit_archive_removed", "audit_archive_deleted_early"), notes, strict=True)]
+        for r in rows:
+            kept.append(change(json.dumps(dict(r, prev=prev))))
+            prev = AV.sha(kept[-1])
+        write_lines(od, kept)
+        for name, text in (("audit.head", json.dumps({"head": prev, "entries": 2 + len(kept)})), ("audit_archive/removed.recorded", "2"),
+                           ("audit_archive/removed.jsonl", "".join(json.dumps(x) + "\n" for x in notes))):
+            with open(os.path.join(od, name), "w") as f:
+                f.write(text)
+        clock, AV.time = AV.time, types.SimpleNamespace(time=lambda: then + DAY, strftime=time.strftime, gmtime=time.gmtime)
+        try:
+            return {k: v for k, v in AV.check(od).items() if k not in ("head", "checkpoints")}      # the last link and the folder's name: never the same
+        finally:
+            AV.time = clock
+
+    whole = judged("archives_named")
+    ok("two removed archives, all of it recorded: whole", whole["ok"] and [x["early"] for x in whole["removals"]] == [False, False], json.dumps(whole["break"]))
+    for kind in ("audit_archived", "audit_archive_removed", "audit_archive_deleted_early"):
+        hidden = judged(f"hidden_{kind}", lambda ln, k=kind: ln.replace(f'"{k}"', '"\\u0061' + k[1:] + '"'))
+        without = judged(f"without_{kind}", lambda ln, k=kind: ln.replace(f'"{k}"', '"made_up"'))
+        ok(f"{kind} written another way, the links whole: judged as a log without it", hidden == without != whole, json.dumps([hidden["break"], without["break"]]))
+    kinds = ("1", "1766000000.5", "true", "-29999999999", '"x"', "[1]", "{}", "null")
+    ok("a line is an entry, whatever its time is written as", [k for k in kinds if AV.entry('{"t": %s}' % k) is None] == [] and AV.entry("{}") == {})
+    ok("…but for a time that no calendar holds", [k for k in ("NaN", "1e999", "-1e999", "3e10", "-3e10", "1" + "0" * 400) if AV.entry('{"t": %s}' % k) is not None] == [])
+    ok("…and no line that is no object, or no JSON", [x for x in ("[1]", '["t"]', '"t"', "7", "null", "true", "{", "") if AV.entry(x) is not None] == [])
     print("The removal judgement, one rule at a time")
     now = time.time()
     good = {"archive": "a", "entries": 3, "last_hash": "e" * 64, "oldest": now - 500 * DAY, "newest": now - 450 * DAY,
@@ -468,6 +550,59 @@ try:
     ok("a log file that cannot be read: no lines", oc._lines_of(os.path.join(od, "nothing.log")) == [])
     oc2 = AC.Chain(os.path.join(od, "audit.log"))
     ok("nothing to rotate without a log file", oc2.rotate() is None)
+    un = []
+    ok("a log never written: nothing is missing", AC.Chain(os.path.join(ROOT, "neverwritten.log")).lines(un) == [] and un == [], un)
+
+    # audit.log is not there: said, unless nothing was ever logged or a rotation just made the archive
+    def gone(name, *, archive=True, head="fits"):
+        """A log folder of two entries without its audit.log; head: "fits" (as the service wrote it), "" (gone), or its text."""
+        d_ = os.path.join(ROOT, name)
+        os.makedirs(d_)
+        c_ = AC.Chain(os.path.join(d_, "audit.log"))
+        for i in range(2):
+            c_.append({"t": 1.8e9 + i, "event": "login", "user": "lg-test-made-up"})
+        if archive:
+            c_.rotate()
+        if os.path.exists(c_.path):
+            os.remove(c_.path)
+        if not head:
+            os.remove(c_.head_path)
+        elif head != "fits":
+            with open(c_.head_path, "w") as fh:
+                fh.write(head)
+        return AC.Chain(c_.path)
+
+    def said(c_):
+        un_ = []
+        return len(c_.lines(un_)), un_
+    for name, kw, want_ in (("archives there, log and head gone", {"head": ""}, (2, ["audit.log"])),
+                            ("archives there, log gone, head not readable", {"head": "{not json"}, (2, ["audit.log"])),
+                            ("archives there, log gone, head of another entry", {"head": '{"head": "00"}'}, (2, ["audit.log"])),
+                            ("no archive, log gone, head there", {"archive": False}, (0, ["audit.log"])),
+                            ("a rotation just made the archive and the head fits: silent", {}, (2, []))):
+        got_ = said(gone(name.replace(" ", "-"), **kw))
+        ok(f"{name}", got_ == want_, got_)
+    os.makedirs(os.path.join(ROOT, "fresh"))
+    ok("a fresh installation (no archive, no log, no head): silent", said(AC.Chain(os.path.join(ROOT, "fresh", "audit.log"))) == (0, []))
+    with open(os.path.join(od, "audit.log"), "wb") as f:
+        f.write(b"\xff\xfe not text\n")
+    un = []
+    got_ = oc2.lines(un)
+    ok("lines(list): a line that is not text is given like any other, no file counts as unreadable", len(got_) == 2 and got_[1].endswith(" not text") and un == [], (got_, un))
+    os.remove(os.path.join(od, "audit.log"))
+    os.mkdir(os.path.join(od, "audit.log"))           # a file nobody can read, for every user
+    un = []
+    ok("lines(list): a file that cannot be read is named, the rest is given", len(oc2.lines(un)) == 1 and un == ["audit.log"], un)
+    os.rmdir(os.path.join(od, "audit.log"))
+    sd = os.path.join(ROOT, "sealpart")
+    os.makedirs(os.path.join(sd, "audit_archive"))
+    with open(os.path.join(sd, "audit_archive", "audit-20200101-000000.log.gz"), "wb") as f:
+        f.write(b"not an archive")
+    with open(os.path.join(sd, "audit.log"), "w") as f:
+        f.write(json.dumps({"t": 5, "event": "login"}) + "\n"
+                + json.dumps({"t": 6, "event": "login", "prev": "0" * 64}) + "\n")      # the first chained one: the seal is due
+    ok("no seal over a part of the entries while a file cannot be read", AC.Chain(os.path.join(sd, "audit.log")).seal() is None
+       and not os.path.exists(os.path.join(sd, "audit.seal")))
 
     # ------------------------------------------------------------------ audit_checkpoint.py
     print("Checkpoints and backup signatures (audit_checkpoint.py)")
@@ -509,6 +644,34 @@ try:
             ok(f"backup-age {' '.join(a[:12] for a in args)}: {want}", want in o.getvalue(), o.getvalue())
         f_ = CK.backup_freshness(data, "bk-1.tar.gz")
         ok("…backup_freshness: recorded, one newer since", f_["recorded"] and not f_["is_newest"] and f_["newer"] == 1 and f_["newest"] == "bk-2.tar.gz")
+        CK._CliAudit(data).add("backup_signed", user="Looking Glass", target=os.fsdecode(b"bk-\xff.tar.gz"), detail="made up")
+        # the log as the program writes it (the name in plain characters already), then with that character itself, as JSON holds it
+        with open(os.path.join(data, "audit.log"), "rb") as f:
+            written = f.read()
+        changed, told = written.replace(rb"bk-\\udcff", rb"bk-\udcff"), []
+        for log_ in (written, changed, written):                                         # the last: put back
+            with open(os.path.join(data, "audit.log"), "wb") as f:
+                f.write(log_)
+            page = io.BytesIO()
+            paper = io.TextIOWrapper(page, encoding="utf-8", write_through=True)      # named: once let go it closes page
+            with contextlib.redirect_stdout(paper):
+                try:
+                    CK.main(["backup-age", "bk-1.tar.gz"])
+                except UnicodeEncodeError as exc:
+                    page.write(type(exc).__name__.encode())                              # its text would hold the words asked for
+            told.append(page.getvalue())
+        ok("backup-age: a newest one whose name is not text is said in plain characters", changed != written
+           and all(b"2 newer backup(s) signed since, the latest bk-\\udcff.tar.gz (" in x for x in told), told)
+        bad_arch = os.path.join(data, "audit_archive", "audit-20200101-000000.log.gz")
+        os.makedirs(os.path.dirname(bad_arch), exist_ok=True)
+        with open(bad_arch, "wb") as f:
+            f.write(b"not an archive")
+        for name in ("bk-1.tar.gz", "bk-2.tar.gz", "bk-9.tar.gz"):
+            with contextlib.redirect_stdout(io.StringIO()) as o:
+                CK.main(["backup-age", name])
+            ok(f"backup-age {name} with a file of the log not readable: named, and never 'the newest' first (restore_check.sh reads that as OK)",
+               os.path.basename(bad_arch) in o.getvalue() and not o.getvalue().startswith("the newest"), o.getvalue())
+        os.remove(bad_arch)
         p2 = os.path.join(top, "bk-2.tar.gz.sha256")
         with contextlib.redirect_stdout(io.StringIO()) as o:
             rc = CK.main(["verify-file", p2, CK.BACKUP_NS])
@@ -626,6 +789,8 @@ try:
         for label, sg, env, want in (("no checkpoint yet: one is made", FakeSigner(), "24", 1),
                                      ("the last one is fresh: none", FakeSigner({"made": time.time()}), "24", 0),
                                      ("the last one is a day old: one", FakeSigner({"made": time.time() - DAY}), "24", 1),
+                                     ("the setting is inf, the last one a day old: one", FakeSigner({"made": time.time() - DAY}), "inf", 1),
+                                     ("the setting is nan, the last one a day old: one", FakeSigner({"made": time.time() - DAY}), "nan", 1),
                                      ("switched off (0 hours): none", FakeSigner(), "0", 0)):
             os.environ["AUDIT_CHECKPOINT_HOURS"] = env
             try:
@@ -646,6 +811,9 @@ try:
     os.environ["AUDIT_CHECKPOINT_HOURS"] = "not a number"
     ok("a setting that is not a number: the default", CK._env_num("AUDIT_CHECKPOINT_HOURS", 24) == 24.0
        and AC._env_num("AUDIT_CHECKPOINT_HOURS", 7) == 7.0)
+    for text, want in (("abc", 24.0), ("nan", 24.0), ("inf", 24.0), ("-inf", 24.0), ("", 24.0), ("0", 0.0), ("6", 6.0)):
+        os.environ["AUDIT_CHECKPOINT_HOURS"] = text
+        ok(f"AUDIT_CHECKPOINT_HOURS={text!r}: {want:g} hours", CK._env_num("AUDIT_CHECKPOINT_HOURS", 24) == want, CK._env_num("AUDIT_CHECKPOINT_HOURS", 24))
     os.environ.pop("AUDIT_CHECKPOINT_HOURS")
 
     # ------------------------------------------------------------------ audit.head not written (review B04-1)
@@ -703,8 +871,9 @@ try:
     open(os.path.join(od, "audit.log"), "w").close()          # an empty current file
     entry(oc, user="first-after-adoption")
     ok("an empty audit.log with an adopted '-old' archive as the newest: no rotation entry is written",
-       oc.archives() and oc.archives()[-1].endswith("-old.log.gz") and len(lines_of(od)) == 1
-       and AC._rec(lines_of(od)[0]).get("user") == "first-after-adoption", lines_of(od))
+       oc.archives() and oc.archives()[-1].endswith("-old.log.gz")
+       and [AC._rec(x).get("event") for x in lines_of(od)] == ["audit_head_conflict", "login"]      # chained, yet no audit.head: said
+       and AC._rec(lines_of(od)[1]).get("user") == "first-after-adoption", lines_of(od))
 
     # ------------------------------------------------------------------ a key whose chain entry failed (AK NICE-4)
     print("A signing key whose chain entry failed when it was made: recorded at its next use")
@@ -806,6 +975,22 @@ try:
         n_key = len(key_entries(ncli))
         ok("a public key the verifier cannot read (not ssh-ed25519): no entry at each use, said once",
            n_key == 0 and err.getvalue().count("not an ssh-ed25519 key") == 1, (n_key, err.getvalue()[:200]))
+    # ------------------------------------------------------------------ settings that are not a number
+    print("AUDIT_CACHE_ARCHIVES and AUDIT_GAP_DAYS that are no number count as their default")
+    real_check, real_find, gap_seen = AV.check, AC.removal_findings, []
+    AV.check = lambda folder, *a, gap_days=None, **k: gap_seen.append(gap_days) or real_check(folder, *a, gap_days=gap_days, **k)
+    AC.removal_findings = lambda n, ls, days, gap, **k: gap_seen.append(gap) or real_find(n, ls, days, gap, **k)
+    for text in ("abc", "nan", "inf", "-inf", ""):
+        os.environ["AUDIT_CACHE_ARCHIVES"] = os.environ["AUDIT_GAP_DAYS"] = text
+        gap_seen.clear()
+        try:
+            sc = AC.Chain(os.path.join(base, "audit.log"))
+            got = (sc.cache_archives, sc.verify()["ok"], sc._verify_legacy()["ok"], gap_seen[:])
+        except (ValueError, OverflowError) as e:
+            got = f"{type(e).__name__}: {e}"
+        ok(f"{text!r}: the log opens, both checks answer", got == (60, True, True, [30, 30]), got)
+    del os.environ["AUDIT_CACHE_ARCHIVES"], os.environ["AUDIT_GAP_DAYS"]
+    AV.check, AC.removal_findings = real_check, real_find
 finally:
     shutil.rmtree(ROOT, ignore_errors=True)
 

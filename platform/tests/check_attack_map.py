@@ -272,8 +272,8 @@ try:
         ok("a researcher with the token confirms a mapping", s == 200 and j["mapping"]["status"] == "reviewed" and j["mapping"]["techniques"] == ["T1133"])
         import reports_pdf as RP
         x = {"found": False, "curated": True, "title": "Quietbot", "description": "d", "attack": att}
-        head, rest = RP.enrichment_block("quietbot", x, "", RP.styles(), 400)
-        txt = " ".join(getattr(f, "text", "") for f in rest)
+        head = RP.enrichment_block("quietbot", x, "", RP.styles(), 400)
+        txt = " ".join(getattr(f, "text", "") for f in list(getattr(head, "_content", None) or []))      # the card is one piece: its lines are in head
         ok("analysis PDF: the ATT&CK lines with the version", "MITRE ATT&amp;CK v2.0" in txt or "MITRE ATT&CK v2.0" in txt, txt[:200])
         cv = A._with_attack({"kind": "cve", "found": True}, "CVE-2099-0001")
         ok("CVE cards on the services platform get the KEV techniques", [t["id"] for t in cv["attack"]["techniques"]] == ["T1190", "T1071.001"])

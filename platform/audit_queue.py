@@ -38,6 +38,8 @@ import threading
 import time
 import uuid
 
+import stored_text
+
 QUEUE, DONE = "audit_queue.jsonl", "audit_queue_done.json"
 LINE_MAX = 4000            # one write() of a line below PIPE_BUF: appended whole
 QUEUE_MAX = 1024 * 1024    # the queue file at most 1 MiB; lines past it are refused
@@ -79,7 +81,7 @@ def enqueue(data_dir, src, event, target="", detail="", t=None):
     """Queue one entry (the update helper, or the signing command line when it cannot write the chain). True when it
     was written; False when the queue is full or cannot be opened (the caller says so in its own log)."""
     rec = {"id": uuid.uuid4().hex, "t": round(time.time() if t is None else float(t), 3), "src": src, "event": event,
-           "target": str(target or "")[:300], "detail": str(detail or "")[:1500]}
+           "target": stored_text.visible(str(target or ""))[:300], "detail": stored_text.visible(str(detail or ""))[:1500]}
     line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
     if len(line) > LINE_MAX:
         rec["detail"] = rec["detail"][:400]
@@ -182,9 +184,10 @@ def _done_ids(data_dir, chain):
     for ln in lines:
         if '"qid"' in ln:
             try:
-                q = json.loads(ln).get("qid")
-            except ValueError:
+                rec = json.loads(ln)
+            except (ValueError, RecursionError):
                 continue
+            q = rec.get("qid") if isinstance(rec, dict) else None
             if isinstance(q, str):
                 ids.add(q)
     return ids
@@ -250,7 +253,6 @@ def drain(data_dir, chain, logger=None, now=None):
                                   "detail": rec["detail"], "ip": "", "location": "", "ua": "", "qid": rec["id"],
                                   "via": "update queue", "appended_at": round(time.time(), 3)})
                     done.add(rec["id"])
-                    _remember(data_dir, done)
                     out["added"] += 1
                 if over:
                     refused.append((f"past the queue's limit of {QUEUE_MAX} bytes", hashlib.sha256(data[QUEUE_MAX:]).hexdigest()[:16]))
@@ -263,6 +265,9 @@ def drain(data_dir, chain, logger=None, now=None):
                                   "ip": "", "location": "", "ua": ""})
                     if logger:
                         logger.warning("audit queue: %d line(s) refused: %s", len(refused), why)
+                chain.to_disk()                        # before the ids are remembered and the queue is emptied: an entry
+                if out["added"]:                       # is always on the disk in one of the two
+                    _remember(data_dir, done)
                 os.ftruncate(fd, 0)
                 os.fsync(fd)
             finally:

@@ -325,7 +325,7 @@ if [[ $CADDY_OURS = 1 ]] && [[ -f "$ROOT/platform/deploy/caddy_front.sh" ]]; the
   # said to be removed only when the tool did it (its exit code); it stops, changing nothing, when another installation
   # holds the firewall table
   if do_ sudo bash "$ROOT/platform/deploy/caddy_front.sh" remove; then
-    done_ "Caddy in front: its Looking Glass configuration and certificate copy removed (the caddy package stays)"
+    done_ "Caddy in front: its Looking Glass configuration and certificate copy removed (the caddy package stays, and its log of visitors in /var/log/looking-glass-caddy)"
   else
     CADDY_LEFT=1
     skip "Caddy in front: NOT removed (the reason is above). It may still answer visitors, and $CADDYFILE and ${CADDYFILE%/*}/looking-glass/ (with a copy of the site's private key) may still be there. Once the reason is dealt with, run: sudo $(printf '%q' "$ROOT/platform/deploy/caddy_front.sh") remove"
@@ -388,6 +388,20 @@ pipeline_pids() {
     [[ "$(readlink -f "/proc/$p/cwd" 2>/dev/null)" = "$(readlink -f "$DB_DIR")" ]] && echo "$p"
   done
 }
+# a lock this account cannot read, or a link in its place, does not say that no run is on: nothing below is touched then
+lock_unreadable() {
+  local d
+  for d in "$DB_DIR/shared" "$DB_DIR"; do
+    if [[ -d "$d" && ! -x "$d" ]] || [[ -L "$DB_DIR/shared" || -L "$d/.pipeline.lock" ]] \
+        || [[ -e "$d/.pipeline.lock" && ! -r "$d/.pipeline.lock" ]]; then
+      echo "$d/.pipeline.lock"; return 0
+    fi
+  done
+  return 1
+}
+if [[ $DRY = 0 ]] && unread="$(lock_unreadable)"; then
+  die "whether a pipeline run is on cannot be told: $unread cannot be read by this account, or a symbolic link is in the way. The database and files were NOT touched. Put that right (its owner can; a link can be removed), then run this again."
+fi
 if [[ $DRY = 0 ]] && { pipeline_running || [[ -n "$(pipeline_pids)" ]]; }; then
   say "  a pipeline run is in progress: waiting up to 5 minutes for it to finish..."
   for _ in $(seq 1 60); do { pipeline_running || [[ -n "$(pipeline_pids)" ]]; } || break; sleep 5; done
@@ -521,7 +535,14 @@ elif [[ $RM_FILES = 1 ]]; then
   # files the hardened service or a root-run step may have left owned by root are removed with sudo
   do_ sudo rm -rf --one-file-system -- "$ROOT"
   done_ "$ROOT deleted"
-else skip "kept: $ROOT"; fi
+else
+  # what stays is open to no other account: a platform of its own account was let into the shared folder by an ACL
+  if [[ $DRY = 0 && -d "$DB_DIR/shared" && -f "$DB_DIR/shared_files.py" ]]; then
+    python3 -I -X "${LG_PYX:-pycache_prefix=/dev/null/looking-glass-no-pycache}" "$DB_DIR/shared_files.py" --close \
+      || say "  $DB_DIR/shared stays as open as it was (see above)"
+  fi
+  skip "kept: $ROOT"
+fi
 
 say ""
 if [[ $DRY = 1 ]]; then say "${B}Dry run finished:${R} nothing was changed."

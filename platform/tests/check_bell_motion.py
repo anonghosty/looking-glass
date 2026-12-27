@@ -199,7 +199,7 @@ ok("…on close and when the close finishes", "clearSize();" in cl and "clearSiz
 fi = js[js.find("function fill(resize)"):js.find("panel.replaceChildren();")]
 ok("…when a new answer comes mid-animation (fill reads the height, then clears it, before writing anything)",
    "const h0 = motion ? panel.getBoundingClientRect().height : 0;" in fi and fi.find("const h0") < fi.find("clearSize();"))
-ok("…and on Peace of mind (the bell goes away)", "close(); finishClose(); return;" in js)
+ok("…and no answer closes the panel by taking the bell away, Peace of mind's included", "b.remove()" not in js and ".peace" not in js)
 ok("B-4: no height and no motion class under reduced motion or Lite (calm())",
    "const motion = !!resize && isOpen() && !calm();" in js and "if (calm()) { panel.hidden = true; return; }" in js
    and 'document.documentElement.classList.contains("lite")' in js and "prefers-reduced-motion: reduce" in js)

@@ -79,13 +79,14 @@ def wheel(dist, payload):
 
 
 # the scenarios: library -> how its file is served
-MODE = {"lgdemo-slow": "slow", "lgdemo-flaky": "flaky", "lgdemo-stall": "stall", "lgdemo-hang": "hang", "lgdemo-bad": "bad"}
+MODE = {"lgdemo-slow": "slow", "lgdemo-flaky": "flaky", "lgdemo-stall": "stall", "lgdemo-hang": "hang", "lgdemo-bad": "bad",
+        "lgdemo-good": "good", "lgdemo-steady": "steady"}
 # "slow" is several of pip's pieces long: pip 25.1 writes its file 256 KiB at a time (measured on HQ, 2026-12-08: 0
 # bytes, then 262144, then 524288 ...), pip 24 about 10 KB at a time; the live line must work with both
-FILES = {d: wheel(d, os.urandom(800 * 1024 if d == "lgdemo-slow" else 48 * 1024)) for d in MODE}
+FILES = {d: wheel(d, os.urandom({"lgdemo-slow": 800, "lgdemo-steady": 1800}.get(d, 48) * 1024)) for d in MODE}
 HASH = {d: S.sha256(os.path.join(W, "files", f)) for d, f in FILES.items()}
 HITS = {}
-RATE = 80 * 1024                                    # bytes a second for "slow"
+RATE = {"slow": 80 * 1024, "steady": 320 * 1024}      # bytes a second
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -123,11 +124,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         try:
-            if mode == "slow":
+            if mode in RATE:
                 for i in range(0, len(data), 4096):
                     self.wfile.write(data[i:i + 4096])
                     self.wfile.flush()
-                    time.sleep(4096 / RATE)
+                    time.sleep(4096 / RATE[mode])
             elif mode == "flaky" and HITS[d] <= 3:   # cut off half way, three times (the first run, then two tries)
                 self.wfile.write(data[:len(data) // 2])
                 self.wfile.flush()
@@ -183,7 +184,7 @@ try:
     ok("a Python environment with pip for the checks", r.returncode == 0 and os.path.exists(PIP_PY), r.stderr[-300:])
 
     print("1. A slow download")
-    out, kept, stop, ev, secs = run(["lgdemo-slow"])
+    out, kept, stop, ev, secs = run(["lgdemo-slow"])             # with the STALL_S an installation has
     pipv = subprocess.run([PIP_PY, "-m", "pip", "--version"], capture_output=True, text=True).stdout.split(" from ")[0]
     print(f"  ({pipv})")
     fl = [x.split("\n")[0] for x in out.split("\r") if "lgdemo_slow-1.0-py3-none-any.whl: " in x and " in " not in x.split("\n")[0]]
@@ -205,9 +206,9 @@ try:
        not any(re.search(r"whl: 0 bytes of", x) for x in fl[next((i for i, x in enumerate(fl) if "whl: 0 bytes" not in x), len(fl)):]), fl[-3:])
     ok("…and the file is checked and kept, as before", kept == [FILES["lgdemo-slow"]] and not stop and not ev, (kept, stop))
 
-    out, kept, stop, ev, secs = run(["lgdemo-slow"], STALL_S=6)
-    ok(f"a slow but steady download lasting longer than STALL_S (6 s here; {secs:.0f} s) is not stopped",
-       secs > 7 and kept == [FILES["lgdemo-slow"]] and not stop and "no data arrived" not in out, (secs, stop, out[-300:]))
+    out, kept, stop, ev, secs = run(["lgdemo-steady"], STALL_S=4)
+    ok(f"a slow but steady download lasting longer than STALL_S (4 s here; {secs:.0f} s) is not stopped",
+       secs > 5 and kept == [FILES["lgdemo-steady"]] and not stop and "no data arrived" not in out, (secs, stop, out[-300:]))
 
     print("2. Cut off twice, then whole")
     out, kept, stop, ev, _ = run(["lgdemo-flaky"])
@@ -235,9 +236,9 @@ try:
     out, kept, stop, ev, _ = run(["lgdemo-absent"])
     ok("a library the source does not have: no retry, 'No source had a matching file'",
        "No source had a matching file for: lgdemo-absent 1.0." in stop and "retrying" not in out and "download failed" not in stop, (stop, out[-300:]))
-    out, kept, stop, ev, _ = run(["lgdemo-slow", "lgdemo-stall", "lgdemo-absent"])
+    out, kept, stop, ev, _ = run(["lgdemo-good", "lgdemo-stall", "lgdemo-absent"])
     ok("both kinds in one stop, each named as what it was", "The download failed for: lgdemo-stall 1.0" in stop
-       and "No source had a matching file for: lgdemo-absent 1.0." in stop and kept == [FILES["lgdemo-slow"]], stop)
+       and "No source had a matching file for: lgdemo-absent 1.0." in stop and kept == [FILES["lgdemo-good"]], stop)
 
     print("5. pip's words")
     for lines, want in ((["ERROR: Could not find a version that satisfies the requirement x==1.0 (from versions: none)",
@@ -318,10 +319,10 @@ try:
     fns += re.search(r"\n(live_end\(\) \{[^\n]*\})", inst).group(1) + "\n"
     script = os.path.join(W, "live.sh")
     log = os.path.join(W, "install.log")
+    base = ("set -u\nLOG=%s; UI=text; GAUGE_OPEN=0; PCT=40; GAUGE_MSG='Installing'; W=76\n"
+            "LIVE_OPEN=0; LIVE_LAST=''; LIVE_T=-100\n%s\n" % (log, fns))
     with open(script, "w") as fh:
-        fh.write("set -u\nLOG=%s; UI=text; GAUGE_OPEN=0; PCT=40; GAUGE_MSG='Installing'; W=76\n"
-                 "LIVE_OPEN=0; LIVE_LAST=''; LIVE_T=-100\n%s\n" % (log, fns)
-                 + "step() { printf '12:00:00 $ step\\n'; for i in 1 2 3 4 5 6; do printf '\\r  x.whl: %d KB of 6 KB\\033[K' $i; sleep 1; done; printf '\\n'; exit 7; }\n"
+        fh.write(base + "step() { printf '12:00:00 $ step\\n'; for i in 1 2 3 4 5 6; do printf '\\r  x.whl: %d KB of 6 KB\\033[K' $i; sleep 1; done; printf '\\n'; exit 7; }\n"
                  + "bg_wait step; echo \"rc=$?\"\n")
     open(log, "w").close()
     p = subprocess.run(["bash", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -331,8 +332,8 @@ try:
        repr(p.stdout[-400:]))
     ok("…at most one every 10 s (not a flood)", 1 <= len(plain) <= 2, plain)
     ok("…and the step's exit code is kept", "rc=7" in p.stdout, p.stdout[-200:] + p.stderr[-200:])
-    with open(script, "a") as fh:
-        fh.write("GAUGE_OPEN=1; exec 3>%s; printf '\\r  y.whl: 3 KB of 9 KB' >> \"$LOG\"; live_line $SECONDS; exec 3>&-\n" % os.path.join(W, "gauge.txt"))
+    with open(script, "w") as fh:                  # the window only: the step above need not run again
+        fh.write(base + "GAUGE_OPEN=1; exec 3>%s; printf '12:00:00 $ step\\n\\r  y.whl: 3 KB of 9 KB' >> \"$LOG\"; live_line $SECONDS; exec 3>&-\n" % os.path.join(W, "gauge.txt"))
     open(log, "w").close()
     subprocess.run(["bash", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     g = open(os.path.join(W, "gauge.txt")).read()

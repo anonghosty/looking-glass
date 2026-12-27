@@ -10,8 +10,8 @@ How Looking Glass protects its data, how to run it safely and how to report a vu
 ### First run
 - With no administrator, the sign-in page shows only **Let's get started** and asks for a **one-time setup code**
   (`cat data/setup_code`, mode 600, never logged or shown). The first account made with it becomes the **active
-  administrator**, and the code is deleted. From another computer this works over HTTPS only; 10 wrong codes from one
-  address block it for an hour, all audited (`first_run.py`, `auth.py`).
+  administrator**, and the code is deleted. From another computer this works over HTTPS only; repeated wrong codes block
+  the address for a while, all audited (`first_run.py`, `auth.py`).
 - Behind a reverse proxy (`TRUST_PROXY=1`), X-Forwarded-* headers are believed only from the proxy on this computer,
   and a request from it without X-Forwarded-For is refused, except `/healthz` (`proxy_guard.py`).
 
@@ -22,10 +22,10 @@ one-time recovery codes, shown once: store them offline.
 - New accounts are **pending**, and answer a sign-in like a wrong password, until an administrator approves them with a
   role. The last administrator is always kept, and no other administrator can remove the
   [first one](#the-first-administrator).
-- Limits: 5 new accounts per address per hour; 100 sign-ups waiting from the last 7 days (pending accounts plus
-  sign-ups that made no account); 30 e-mail domain DNS look-ups per address per hour.
-- A taken name or e-mail address (any letter case, deleted accounts' too) is never revealed: same steps and last page,
-  no account, administrators told (bell, audit log).
+- Sign-ups and their e-mail domain look-ups are limited per address, waiting sign-ups also in all: decide on them
+  promptly, or switch registration off and use sign-up links.
+- A sign-up here with a taken name or e-mail address (any letter case, deleted accounts' too) goes through the usual
+  steps to the usual last page: no account, administrators told (bell, audit log).
 - What was typed is cut to a fixed length and kept only in `data/signup_conflicts.json` (owner-only, never in the audit
   log) for `SIGNUP_CONFLICT_KEEP_DAYS` days (default 90, 7 to 400). Only administrators (permission `users`) and the
   auditor (Audit portal → Sign-up conflicts, permission `audit`, checked on the server) see it, never in the auditor's bell. Each view of the
@@ -47,18 +47,21 @@ password replaced during sign-in, before any session exists; it cannot be reused
 
 ### Signing in
 Password, then the app's 6-digit code or a recovery code (each works once; 30 seconds of clock drift either side), then
-a new session ID. Wrong names and passwords get the same answer and timing; letter case does not make a new name. Lock:
-5 failures per account and address, then 15 minutes; 20 per address an hour, and an address locked again within a day waits twice as long each time, up to
-4 hours (`LOGIN_ADDRESS_LOCK_MAX_HOURS`). Anyone behind a shared address can keep it locked with 20 wrong tries per lock:
-raise `LOGIN_ADDRESS_FAILS` or lower that cap where many people share one. The page shows no text from its address
-but its own notices. Disabled accounts are told so only after the right password. TOTP is offline and seen by no outside service.
+a new session ID. Wrong names and passwords get the same answer and timing; letter case does not make a new name.
+Repeated failures lock the account for that address, then the address itself, for longer when it happens again within a
+day; values: [CONFIGURATION.md](CONFIGURATION.md). Where many people share one address, raise `LOGIN_ADDRESS_FAILS` or
+lower `LOGIN_ADDRESS_LOCK_MAX_HOURS`, so that one person's mistakes do not hold up the others;
+[known browsers](#known-browsers) can still sign in. A locked address gets only a page that says so; people signed in
+there work on. The page shows no text from its address but its own notices. Disabled accounts are told so only after the
+right password. TOTP is offline and seen by no outside service.
 
 ### No sign-in names in the pages
 Pages, answers, PDFs and downloads show the full name, else an opaque person code (a keyed hash with the random
 `data/person_code.key`, resolved only on the server), never a sign-in name; exceptions: the person's own Account page,
 the audit trail, Trace a leak's user column and the Admin users table (`tests/check_no_signin_names.py`). Looking Glass
-never changes the key; a new or damaged key is in the administrators' bell (a new one audited, a damaged one never used). Keep it with
-`data/` only ([OPERATIONS.md](OPERATIONS.md#backups)); limits: [ARCHITECTURE.md](ARCHITECTURE.md#6-what-remains).
+never changes the key; a new or damaged key is normally in the administrators' bell (a new one audited, a damaged one
+never used). Keep it with `data/` only ([OPERATIONS.md](OPERATIONS.md#backups),
+[ARCHITECTURE.md](ARCHITECTURE.md#6-what-remains)).
 
 ### Settings → Update
 The page only writes a request. A helper running as the installation's user (never root), writing only the Looking
@@ -67,7 +70,7 @@ Glass folder, installs only a newer release tag signed with the maintainer's key
 new release does not answer. It asks for the every-time confirmation; everything is audited.
 
 ### Sign-in page name: nothing to recognise before sign-in
-No logo, tab icon or product name before sign-in, only the optional **Sign-in page name** (Settings → General,
+No logo, tab icon or product name before sign-in, only the optional **Sign-in page name** (Security page,
 `signin_name.py`; permission `settings`, recent sign-in, audited; `<`, `>` and control characters refused).
 Nothing under /static/ before sign-in: styles, scripts and globe are in the page, renamed per installation
 (`signin_assets.py`); every /static/ file needs a session. JavaScript and CSS are served without comments (`comment_strip.py`).
@@ -79,16 +82,16 @@ Nothing under /static/ before sign-in: styles, scripts and globe are in the page
   and changing the check asks for confirmation, so a stolen session cannot switch back to codes. Passkeys are bound to
   the real site, so a relaying look-alike fails; only public keys and counters are kept (`data/passkeys.json`); user verification is required.
 - **A fresh check before high-value actions** (a passkey where in force, else a code), valid 10 minutes; changes to
-  accounts, roles, sign-up links, connectors, passkeys, the sign-in check, updating and accepting an expired mail certificate ask every time. Checked on the
+  accounts, roles, sign-up links, passwords and their policy, connectors, passkeys, the sign-in check, the pipeline's API
+  key, the quarterly purge's switch, tried names and decoy names, updating, and accepting an expired mail certificate ask every time. Checked on the
   server before every request (`stepup.py`), audited; wrong codes count towards the lock. A locked
   address stops it too, except for a signed-in administrator lifting a sign-in lock: that one request only, the
   account's own locks still count, audited, and the administrators' bell rings.
 - A `local` or `private` installation seeing sign-ins from public addresses says so in the bell: close it off, or make
   it public with Caddy and Passkey. Passkey changes after the first two show in the owner's bell for 7 days.
-- **Not covered:** a malicious browser extension (administer from a profile without extensions); malware with a
-  cloud-synced passkey manager (prefer a hardware key); whoever holds password and code can register passkeys on an
-  account that has none yet, so register them at once. No SMS, no weaker way back, no device-code sign-in; the exact
-  host name and origin are checked.
+- **Do this:** register both passkeys as soon as the account exists, so that they are yours, and prefer a hardware key,
+  which keeps its secret to itself. Block browser extensions on computers used for administration, or use a separate
+  profile without any. No SMS, no weaker way back, no device-code sign-in; the exact host name and origin are checked.
 
 ### Forgot password
 - **Use my authenticator:** a code from the app, **one recovery code** and a new password, so a stolen phone alone is
@@ -154,16 +157,14 @@ management unless it is or holds an address; masked in demo mode; HOST-IDENTITY 
 **Staff text** (notes, notifications, finding titles and replies, advisories): as typed for roles that see hosts and
 advisors, masked by the rules for researchers and management, hidden for external accounts and demo mode.
 
-**Accepted limits, shown as reported:** dotted names, machine-name-shaped values and plain words in never-mask fields;
-bare decimal or 0x addresses ([Numbers in report text](#numbers-in-report-text)); twelve hex digits (an id); 32 hex
-digits (a hash); two or three dotted numbers (a version).
+**Masking goes by field and by form** ([Numbers in report text](#numbers-in-report-text)). Before giving someone masked
+access, look at your own reports through such an account and report any value that should be hidden.
 
 **The data guard** (`tests/check_field_classes.py`, `tests/check_never_mask.py`) fails when a never-mask field holds
 an address, an e-mail address, a dotted name, or twelve or 32 hex digits, or a city field holds a host name, a digit or
 more distinct values than `LG_CITY_GUARD_MAX` (default 2,000, [CONFIGURATION.md](CONFIGURATION.md#advanced)): hard on
 the demo data, report-only elsewhere, `LG_DATA_GUARD_REQUIRE=hard` in release runs, counts only, in
-`LG_DATA_GUARD_OUT` (never `data/`). At go-live a hit gives administrators one HIGH bell item per field, never a value; dismissing it is per account and
-not audited.
+`LG_DATA_GUARD_OUT` (never `data/`). At go-live a hit gives administrators one HIGH bell item per field, never a value; dismissing it is per account.
 
 ### Numbers in report text
 
@@ -184,15 +185,14 @@ to masked viewers, logged or exported. No outside contact.
 
 Researchers see counts only, never an address, host field or one-address label. Every count is 5 or more or reads
 "fewer than 5", also after ticking; a network is named only with 5 or more hosts; 1 to 4 hosts outside named networks make the total "N or more"; only issues 5 or more hosts carry can
-be listed or ticked. **Accepted limit:** differencing by ticks or across days is not prevented (12 hosts reading 11 with
-one tick means one host lacks it), with nothing more about that host.
+be listed or ticked. Give the researcher role only to people you trust with detail close to a host.
 
 ### Admin page (Admin button in the top bar)
 - **Users:** details, status, role, MFA, last sign-in, open sessions; approve, change role, revoke, restore, allow
   password reset, reset authenticator or passkeys, end sessions, delete. Nobody can revoke, delete or reset their own
   account; the last administrator cannot be removed or demoted, nor the [first one](#the-first-administrator) by anyone
   here. A sign-up link is shown once and can be revoked.
-- **Audit log** (`data/audit.log`, mode 600): sign-ins and failures, lockouts, account, role and permission changes,
+- **Audit log** (`data/audit.log`, mode 600): sign-ins, failed or refused, account, role and permission changes,
   session misuse, password resets, recovery-code use, Settings changes, each with time, account, address, location and
   browser.
   - **Tamper evident:** each entry carries the SHA-256 of the one before (`audit_chain.py`); `data/audit.head` catches
@@ -200,13 +200,16 @@ one tick means one host lacks it), with nothing more about that host.
     kept `AUDIT_RETENTION_DAYS` (default 400). Against a full rewrite: the auditor's proof package and an earlier head
     kept off the server ([How the audit log proves itself](AUDIT_LOG_PROOF.md)).
   - **Audit portal** (`audit_portal.py`): tabs per event kind, dashboard, 15 control checks (evidence, no pass or fail),
-    access review, Verify, evidence exports, each audited. Self-test entries stay in the chain.
+    access review, Verify, evidence exports, each audited. Self-test entries stay in the chain. *Visitors* shows Caddy's
+    own log: strangers' text, shown as plain text only, read from plain files and never through a link.
   - **Control checks LG-01…LG-15** map to NIST SP 800-53 Rev. 5 (Release 5.2.0): IA-2(1), IA-2(2), AC-2, AC-2(3),
     AC-2(7), AC-5, AC-6(5), AC-6(9), AC-7, AC-12, SC-23, SC-8, SC-8(1), AU-2, AU-3, AU-6, AU-8, AU-9, AU-9(3), AU-9(4),
     AU-11, AU-12, each with the related CIS Controls v8.1 safeguards (CIS's official mapping) and our reading: backed,
     related or not backed (`control_map.py`). CIS Controls are voluntary best practice; CIS issues no certificate.
 - **Data access logging:** every export and every view of host-level data, with who, when, where and every filter
-  (`data_access.py`; `DATA_ACCESS_LOG=0` turns view logging off). Downloads are sealed.
+  (`data_access.py`; `DATA_ACCESS_LOG=0` turns view logging off). Downloads are sealed. Unusually many different hosts
+  shown to one person within an hour: an audit entry and the administrators' bell (`much_viewed.py`; set its numbers to
+  [your size](CONFIGURATION.md)).
 
 **Location** is "This computer", "Local network" or "Internet"; addresses go to no online service.
 
@@ -216,9 +219,36 @@ administrator, and the automation key, that tries to delete, disable, demote or 
 authenticator or passkeys, or allow it a password reset (`first_administrator.py`); each try is audited
 (`first_admin_refused`) and rings the bell. Their own password, passkeys and sessions work as for anyone. The mark is
 never worked out: an installation without one is told to choose on the server
-([OPERATIONS.md](OPERATIONS.md#the-first-administrator)). **Limit:** whoever controls the server itself can still remove
-this account. **Not covered:** another administrator can still change the sign-in check for everyone; the way back is
+([OPERATIONS.md](OPERATIONS.md#the-first-administrator)). Give the admin role to few people, and protect the server's
+own accounts too: this protection covers neither. If the sign-in check was changed and you are locked out:
 `SIGNIN_CHECK=code` in `.env` ([TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
+
+### Known browsers
+A sign-in completed with the second step gives the browser a random mark (cookie `lg_known`, on HTTPS `__Host-lg_known`, 90 days, new at every sign-in);
+the server keeps its SHA-256, the account and the last use (`data/known_browsers.json`, in no backup). It only lets
+that account's sign-in go on where the address is locked: password and code are asked as always, and tries are limited
+there too. A wrong, ended or foreign mark gets the locked page, like none. It ends with a new password, role or
+authenticator, a removed passkey, a disabled account, *End sessions*, or **Your account → Known browsers → Forget them
+all**. Making, use and forgetting are audited. Use HTTPS, and on a shared computer choose **Forget them all** before you
+leave: a normal sign-out keeps the mark.
+
+### Tried names
+The audit log never holds a name that is no account: it may be a password typed into the wrong box. *Suspicious* lists such
+names from a file of its own (`tried_names.py`) when the tries from an address look like guessing. Only what has the shape
+of a name and breaks the password rules is listed: a password that meets them never is. Treat a list as confidential and
+remove it (Admin → Locked sign-ins) when you have dealt with it, as people sometimes type a password there; otherwise it
+goes after 30 days. Of a typed password nothing is kept but whether it met the rules, as a count per address.
+A list also says how many **shapes** the requests had (how many kinds of browser or tool they look like), and a finding
+names a tool that **calls itself** one (curl, Python). Read both as hints: they never raise a finding's level and lock
+nobody. Kept are two counts, no header and no browser name.
+
+### Decoy names
+An administrator can keep up to 20 sign-in names that belong to nobody (Admin → Locked sign-ins; none to begin with). A try
+at one stands under *Signs of an attack* and is told in the administrators' bell, which does not repeat itself for every
+try: look at the list too. Whoever tries gets the answer of any unknown name, and the locks count it as one. The names are
+in `data/decoy_names.json` (in the backup) and on that page only: the audit log and the auditor see that a decoy was
+tried, never which. A sign-up with one ends on the usual page, makes no account and counts as a try; administrators see
+who it said it was under *Sign-up conflicts*. Choose names no scanner tries, so that a try means something.
 
 ### Command line (server)
 `manage/manage_users.py` (for example if every administrator is locked out): `add NAME [--admin]`, `passwd`, `mfa`,
@@ -232,7 +262,7 @@ API given up for the mailbox, an unzip limit loosened, a shorter quarantine, a n
 held-back report released) waits for `./confirm_request.sh <id>` on the pipeline's account, in a folder the web service cannot write, bound to
 the request's SHA-256, and is refused after 7 days. One exception: accepting the mail server's expired certificate for now
 asks for a fresh sign-in check, not for the server: only the certificate the request names, when the mail server itself
-shows it, at most 90 days past its date; void after 6 hours ([MAIL_SETUP.md](MAIL_SETUP.md), D). The request folder is untrusted:
+shows it, for a short time ([MAIL_SETUP.md](MAIL_SETUP.md), D). The request folder is untrusted:
 plain files, no symlinks, one-line values, control characters removed; a malformed request cannot be confirmed, and what is
 shown is exactly what is hashed.
 
@@ -249,15 +279,14 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
 - **Bound to the address and browser** it was made on; any other use ends it, logged.
 - **Device-bound sessions (DBSC):** where supported (Chrome on Windows with a TPM), every page and API (but the two
   binding routes and sign-out) also needs a bound cookie (`DBSC_BOUND_MINUTES`, 10 by default) renewable only by the key in that chip, so a stolen cookie is refused
-  even from the same address; a move to another address is carried by the key's signature, else refused. Limits:
-  malware on the person's computer; the standard is an early draft. Settings: `DBSC`, `DBSC_REQUIRE_ROLES`
-  ([Configuration](CONFIGURATION.md)).
+  even from the same address; a move to another address is carried by the key's signature, else refused. Where every
+  administrator has a supported computer, set `DBSC_REQUIRE_ROLES=admin` ([Configuration](CONFIGURATION.md)).
 - **Timeouts:** `SESSION_IDLE_MINUTES` (default 60), `SESSION_MAX_HOURS` (default 12). **Stay signed in**: at most 5
   days, the ID replaced every 12 hours, changes need a fresh sign-in after 12 hours.
 - **Every POST, PUT, PATCH and DELETE** needs the session's CSRF token (the seven exceptions, each with its reason:
   `tests/check_csrf_routes.py`), **Logout** too; password changes and removed accounts end sessions at once.
 - **No plain-HTTP logins from other computers**, unless `ALLOW_INSECURE_REMOTE_LOGIN=1`.
-- **CSP:** nonce, no eval, no inline handlers, report data inserted as text, no `wasm-unsafe-eval` (the map library's
+- **CSP:** nonce, no eval, inline handlers or styles, report data inserted as text, no `wasm-unsafe-eval` (the map's
   "WebAssembly compilation ... blocked" console entries are expected). **`Cache-Control: no-store`** on the API, the
   login page and Settings.
 
@@ -267,8 +296,8 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
   `UMask=0077` (check: `systemd-analyze security looking-glass`). At every start it checks that the sandbox refuses
   `~/.ssh`, a home file, the pipeline's `.env`, `env_backups/` and `secrets/`, and writing the code folder
   (The sandbox self-check, `data/sandbox_selfcheck.json`); a failure shows in the bell.
-- **Limits:** request line, headers (gunicorn), 64 KB body. Caddy in front on `private` and `public` (headers within 10
-  seconds, 100 connections per address); Looking Glass listens on `127.0.0.1` only. Error answers show only words written for the reader.
+- **Limits:** request line, headers (gunicorn) and body. Caddy in front on `private` and `public`, with time and
+  connection limits; Looking Glass listens on `127.0.0.1` only. Errors answer in plain words.
 - **Database accounts:** the platform's is read-only. The pipeline's role (`lookingglass_pipeline_on_<database>`) can
   read, add, change and delete rows and create collections and indexes, never drop or rename them
   ([older installations](INSTALLATION.md#the-pipelines-own-database-account)). The administrator account is root-only in
@@ -276,7 +305,7 @@ every send is audited. [Connecting OpenCTI and MISP](CONNECTORS.md).
 - **Report intake:** unzip limits (a password-protected zip is quarantined); report names checked; one run at a time.
   With the DKIM check (`MAIL_AUTH`) on, mail neither validly signed by the expected signer nor From its domain (or a subdomain)
   is quarantined: nothing loaded, links never fetched, attachments recorded by name, size and SHA-256, weak algorithms or
-  keys named. A report From that domain re-signed by a gateway counts as failed (loaded with `log`, held back with `enforce`). With blocking on, a held report is
+  keys named. A report From that domain re-signed by a gateway counts as failed; `enforce` holds it back. With blocking on, a held report is
   freed only by a release confirmed on the server (never one carrying a reserved file name such as `RELEASE`), and if the check cannot
   run, no mail is read (it stays in the mailbox). A file that stops the loader goes to `quarantine/loader/`; a run that leaves anything out fails
   and says what in the bell. The Quarantined e-mail PDF and CSV (permission `audit`) are audited like every download.
@@ -297,6 +326,8 @@ Details: [INSTALLATION.md](INSTALLATION.md).
       `data/setup_code`. Approve registered accounts in Admin → Users with the right role.
 - [ ] Use the read-only MongoDB account for the platform and the pipeline's own account (the installer does both;
       `deploy/create_readonly_db_user.py` and `database/create_pipeline_db_user.py` by hand).
+- [ ] Update Ubuntu and MongoDB every week
+      ([OPERATIONS.md](OPERATIONS.md#keeping-ubuntu-and-mongodb-up-to-date)).
 - [ ] Keep MongoDB internal: on 127.0.0.1, or on your own network over TLS (`MONGO_TLS=1`); never a public address.
 - [ ] Once genuine Shadowserver mail passes the sender check, block what fails it (`MAIL_AUTH=enforce`), or use
       Shadowserver's API.
@@ -324,8 +355,8 @@ server ([OPERATIONS.md, Checking your installation](OPERATIONS.md#checking-your-
 
 ## 5. Supported versions and changes
 
-Only the latest release is supported, until the next is published. Security fixes are made on the latest version (the
-`main` branch). Update: [INSTALLATION.md](INSTALLATION.md#updating).
+Only the latest release is supported; security fixes are made on the `main` branch.
+Update: [INSTALLATION.md](INSTALLATION.md#updating).
 
 ## 6. Reporting a vulnerability
 
@@ -349,16 +380,14 @@ the advisory, unless they ask not to be.
 ## 7. The project's secrets and credentials
 
 The keys and accounts that make and publish Looking Glass (an installation's own secrets: above and
-[OPERATIONS.md](OPERATIONS.md)). Applies from 2026-12-09; "must" binds the maintainer and is not a statement that it
-was checked.
+[OPERATIONS.md](OPERATIONS.md)). These are the project's rules from 2026-12-09.
 
 - No project secret in the repository, a release, the docs or an issue. GitHub secret scanning and push protection
   must stay on; every release is scanned for secrets ([For reviewers](REVIEWERS.md)); GitHub's checks use only a
   read-only token.
 - Every project secret is held by the maintainer only ([Governance](GOVERNANCE.md#access-to-sensitive-resources)),
   outside the repository. Tokens: smallest scope, with an expiry date.
-- Two-factor sign-in must stay on for every account below (the maintainer's confirmation, not checked by the
-  project); OpenSSF Best Practices must still get it.
+- Every account below must have two-factor sign-in.
 - Every secret is reviewed yearly with the access review (first by 2027-12-09) and replaced at once on a leak, a lost
   device, or someone no longer entitled.
 - A leak, or a suspected one, is handled as a vulnerability (section 6). For any account: change the password, end
@@ -366,8 +395,8 @@ was checked.
 
 | Secret | What, where | Also on a leak |
 |---|---|---|
-| **Release signing key** | SSH key signing release tags and the maintainer's commits; fingerprint in [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature). Only on the maintainer's computer, never on a server, in CI or a shared backup; a new key is announced in the first release it signs | Remove it from GitHub; publish a new fingerprint and an advisory naming the leak time and every tag and commit signed since |
-| **Feed signing key** | Signs report feeds only; on the maintainer's computer, apart from the release key; its public part is in the code | Stop publishing feeds; release code without the leaked key; installations accept it until they update |
+| **Release signing key** | SSH key signing release tags and the maintainer's commits; fingerprint in [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature). Held by the maintainer only, never on a server, in CI or in a shared backup; a new key is announced in the first release it signs | Remove it from GitHub; publish a new fingerprint and an advisory naming the leak time and every tag and commit signed since |
+| **Feed signing key** | Signs report feeds only; held by the maintainer only, apart from the release key; its public part is in the code | Stop publishing feeds, release code without the key and ask every installation to update at once |
 | **GitHub** | The account owning `anonghosty/looking-glass`, `looking-glass-libraries` and `http-requests-decoding`; the maintainer is the only collaborator | Check collaborators, deploy keys, webhooks, rulesets, apps and every commit, tag and release since |
 | **Cloudflare**; **Read the Docs** while its older copy is on | Builds and serves docs.p-l-g.org from `main` (`docs/_headers`) | Rebuild from a known `main` |
 | **OpenSSF Best Practices** | The [bestpractices.dev](https://www.bestpractices.dev/projects/16699) entry | Check answers and history |
@@ -379,11 +408,11 @@ was checked.
 Covers the Python libraries in `platform/requirements.lock`, `database/requirements.lock` and `docs/requirements.lock`,
 the CI tools (`.github/ci-tools/*.lock`) and the GitHub Actions (pinned by commit).
 
-**Known vulnerabilities.** pip-audit checks the locked libraries on every push and pull request and before every
-release ([Updating the libraries on purpose](OPERATIONS.md#updating-the-libraries-on-purpose)). A known vulnerability
-is fixed (update, replace or remove) within: critical 7 days, high 14, medium 30, low 90. No release with an open
-critical or high one unless shown not to affect Looking Glass (VEX); medium and low ones do not hold one up. The maintainer checks this before each release (no
-build step enforces it). A finding is never silenced without a VEX statement.
+**Known vulnerabilities.** pip-audit checks the locked libraries on every push and pull request, weekly, and before
+every release. **`dependencies` red on main without a change:** a new vulnerability, or an exception no longer needed;
+its last lines say which. [Update the library](OPERATIONS.md#updating-the-libraries-on-purpose) or record in VEX
+why it does no harm; never silence it. Time to fix: critical 7 days, high 14, medium 30, low 90. No release
+with an open critical or high one unless VEX shows no effect. The maintainer checks this.
 
 **Licences.** OSI-approved and compatible with AGPL-3.0, checked when a dependency is added or relicensed;
 otherwise not added, or replaced before the next release.
@@ -394,5 +423,4 @@ OSV (`-s osv`), which lists known-malicious packages. A dependency named there i
 a release shipped it.
 
 **VEX.** Findings that do not affect Looking Glass are recorded as OpenVEX in `.github/vex/looking-glass.openvex.json`,
-published with the release. One so far: Pillow 13.0.0, GHSA-rr9w-vmjp-9cg9, no fixed version yet; Looking Glass does not
-call the affected function, and only an administrator's logo and its own watermark reach the library.
+published with the release.

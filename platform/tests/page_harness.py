@@ -101,6 +101,7 @@ class N {
   _rm(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parent = null; }
   replaceChildren(...k) { for (const c of this.children) c.parent = null; this.children = []; this.append(...k); }
   remove() { if (this.parent) this.parent._rm(this); }
+  replaceWith(...k) { this.before(...k); this.remove(); }
   before(...k) { const p = this.parent; if (!p) return; for (const x of k) { const c = p._adopt(x); if (c) p.children.splice(p.children.indexOf(this), 0, c); } }
   after(...k) { const p = this.parent; if (!p) return; let i = p.children.indexOf(this) + 1; for (const x of k) { const c = p._adopt(x); if (c) p.children.splice(i++, 0, c); } }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === "class") this.className = v; } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -134,18 +135,19 @@ class N {
   closest(sel) { let n = this; while (n) { if (n.tag !== "#text" && n.matches(sel)) return n; n = n.parent; } return null; }
 }
 const IDS = {};
-const document = { body: new N("body"), documentElement: new N("html"), createElement: (t) => new N(t), createElementNS: (_, t) => new N(t),
+const document = { scripts: [], body: new N("body"), documentElement: new N("html"), createElement: (t) => new N(t), createElementNS: (_, t) => new N(t),
   createTextNode: (s) => textNode(s), getElementById: (id) => (IDS[id] = IDS[id] || Object.assign(new N("div"), { id })),
   querySelector: (s) => document.body.querySelector(s), querySelectorAll: (s) => document.body.querySelectorAll(s), addEventListener() {} };
 const window = globalThis; window.document = document; window.addEventListener = () => {}; window.innerWidth = 1200; window.innerHeight = 800;
 window.matchMedia = () => ({ matches: false, addEventListener() {} });
 window.LGLoader = { ready() {}, errorText: (e) => String(e), wait: (p) => p, busy() {}, saveBlob() {}, foot() {},
-  later: (p, say) => { p.catch(say ? (e) => say(String(e)) : keep); } };
+  later: (p, say) => { p.catch(say ? (e) => say(String(e)) : keep); }, untilIn: (ask) => ask() };
 const location = { search: "", hash: "", href: "http://localhost/", pathname: "/" };
 const history = { replaceState() {}, pushState() {} };
 // a page's own errors are kept (a check prints them when it fails), never a crash of the stand-in
-const ERRS = []; const keep = (e) => ERRS.push(String((e && e.stack) || e).split("\n").slice(0, 3).join(" "));
+const ERRS = []; const keep = (e) => ERRS.push([String(e), ...String((e && e.stack) || "").split("\n").filter((x) => /^\s+at /.test(x)).slice(0, 2)].join(" "));
 process.on("uncaughtException", keep); process.on("unhandledRejection", keep);
+process.on("exit", () => { for (const e of ERRS) console.error("page error:", e); });   // a piece the test did not take is named
 class Option extends N { constructor(t, v) { super("option"); this.textContent = t; this.value = v; } }
 class Event { constructor(type) { this.type = type; } } class MouseEvent extends Event {}
 // fetch answers from ROUTES: [substring of the URL, status, JSON body]; the first that matches

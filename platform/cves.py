@@ -98,6 +98,12 @@ def short_title(description):
 _NOT_AN_END = {"e.g", "i.e", "etc", "vs", "inc", "ltd", "corp", "co", "no", "approx", "incl", "mr", "ms", "dr", "st"}
 
 
+def _why(exc):
+    """A failed look-up for the log: its sentence and the program's own words; the page gets the sentence alone."""
+    e = exc.__cause__
+    return f"{exc} ({getattr(e, 'reason', e)})" if e else str(exc)
+
+
 class CveIntel:
     def __init__(self, cache_path, api_key="", logger=None):
         self.path, self.key, self.log = cache_path, (api_key or "").strip(), logger
@@ -185,7 +191,7 @@ class CveIntel:
                 return None
             raise RuntimeError(f"answered {e.code}") from None
         except (urllib.error.URLError, TimeoutError, ValueError) as e:
-            raise RuntimeError(f"could not be reached ({getattr(e, 'reason', e)})") from None
+            raise RuntimeError("could not be reached") from e        # the program's own words: _why(), for the log
 
     def _nvd_slot(self, wait):
         """NVD allows 5 requests per 30 s without a key (50 with one). wait=False: raise instead of waiting."""
@@ -224,7 +230,7 @@ class CveIntel:
             except Exception as exc:  # noqa: BLE001  (unreachable, refused, unreadable: keep the last catalog)
                 self._kev_failed = time.time()
                 if self.log:
-                    self.log.warning("CISA KEV catalog not refreshed (next try in %d min): %s", KEV_RETRY // 60, exc)
+                    self.log.warning("CISA KEV catalog not refreshed (next try in %d min): %s", KEV_RETRY // 60, _why(exc))
         return self.cache["kev"].get("items", {})
 
     def epss(self, ids):
@@ -236,7 +242,7 @@ class CveIntel:
                 d = self._get(EPSS + ",".join(need[i:i + 100])) or {}
             except RuntimeError as exc:
                 if self.log:
-                    self.log.warning("EPSS not reached: %s", exc)
+                    self.log.warning("EPSS not reached: %s", _why(exc))
                 break
             got = {r["cve"].upper(): r for r in d.get("data", [])}
             with self.lock:
@@ -363,7 +369,7 @@ class CveIntel:
         todo = [i for i in ids if not ((self.cache["cveorg"].get(i) or {}).get("t", 0) > time.time() - TTL)]
         cached = len(ids) - len(todo)
         say("step", f"CVE.org records: {cached} already known, {len(todo)} to fetch (4 at a time)")
-        done = [cached]
+        done, failed = [cached], []
 
         def one(i):
             if stop and stop():                          # stopped: the queued records are not fetched
@@ -378,6 +384,7 @@ class CveIntel:
                 bits = [f"CVSS {d['cvss']['score']}" if d.get("cvss") else "no CVSS", "ACTIVELY EXPLOITED (KEV)" if kv else "not in KEV"]
                 msg = f"{i}: {'not found on CVE.org' if d.get('missing') else ', '.join(bits)}"
             except RuntimeError as exc:
+                failed.append(exc)
                 msg = f"{i}: CVE.org {exc}"
             done[0] += 1
             say("item", msg, done=done[0])
@@ -391,6 +398,8 @@ class CveIntel:
             with self.lock:
                 self._batching -= 1
             self.flush()                                 # the batch's records in the file, once
+            if failed and self.log:
+                self.log.warning("CVE.org: %d of %d records not read, the last: %s", len(failed), len(todo), _why(failed[-1]))
         nvd_have = sum(1 for i in ids if self.cache["nvd"].get(i))
         if nvd_have < len(ids):
             say("step", f"NVD analysis: {nvd_have} of {len(ids)} already added; the rest are added by the background "
@@ -464,6 +473,8 @@ class CveIntel:
             o = self.cveorg(cve, fetch=fetch)
         except RuntimeError as exc:
             o, err = None, f"CVE.org {exc}"
+            if self.log:
+                self.log.warning("CVE.org look-up of %s failed: %s", cve, _why(exc))
         e = self.cache["epss"].get(cve) or {}
         if fetch and not e:
             e = self.epss([cve]).get(cve) or {}
@@ -513,7 +524,7 @@ class CveIntel:
                         self.flush()
                 except RuntimeError as exc:
                     if self.log:
-                        self.log.warning("NVD look-up of %s failed: %s", i, exc)
+                        self.log.warning("NVD look-up of %s failed: %s", i, _why(exc))
                     time.sleep(30)
         finally:
             self.flush()

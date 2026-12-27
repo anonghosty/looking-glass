@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -230,6 +231,16 @@ try:
     n0 = len(ASKED)
     c2.lookup_many(["CVE-2099-0005"], stop=lambda: True)
     ok("stopped: no record fetched", not any("cvelistV5" in u for u in ASKED[n0:]))
+    ANSWERS[cves.CVEORG.format(year="2099", group="0", id="CVE-2099-0008")] = urllib.error.URLError("made-up: no route")
+    c2.epss = lambda ids: {}                             # EPSS is not what is asked here
+    steps, n0 = [], len(log2.lines)
+    c2.lookup_many(["CVE-2099-0008"], progress=lambda kind, text, done=None: steps.append(text))
+    said, card_ = log2.lines[n0:], c2.card("CVE-2099-0008")
+    del c2.epss
+    ok("CVE.org unreachable: the page gets the sentence alone, the log the program's own words, once for the batch",
+       "CVE-2099-0008: CVE.org could not be reached" in steps and card_["reason"] == "CVE.org could not be reached"
+       and len(said) == 1 and "made-up: no route" in said[0], (steps, card_["reason"], said))
+    ok("…and once for a look-up on its own", len(log2.lines) == n0 + 2 and "CVE-2099-0008" in log2.lines[-1] and "made-up: no route" in log2.lines[-1], log2.lines[n0:])
     ANSWERS[cves.NVD + "CVE-2099-0005"] = urllib.error.URLError("made-up timeout")
     ANSWERS[cves.NVD + "CVE-2099-0006"] = {"vulnerabilities": [{"cve": {"descriptions": [{"lang": "en", "value": "Six."}]}}]}
     ANSWERS[cves.CVEORG.format(year="2099", group="0", id="CVE-2099-0006")] = 404
@@ -373,13 +384,15 @@ try:
     ok("answers cached: Malpedia not asked twice", len(ASKED) == n0)
     ANSWERS[B + "get/family/win.err"] = 503
     ANSWERS[B + "get/family/win.down"] = urllib.error.URLError("made-up")
-    errs = []
+    errs, logged, mp.log = [], [], types.SimpleNamespace(warning=lambda text, *a: logged.append(text % a))
     for fid in ("win.err", "win.down"):
         try:
             mp.family(fid); errs.append("")
         except RuntimeError as exc:
             errs.append(str(exc))
     ok("errors: 'answered 503', 'could not be reached'", "answered 503" in errs[0] and "could not be reached" in errs[1], str(errs))
+    ok("…the page gets the sentence alone, the log the program's own words", errs[1] == "Malpedia could not be reached" and "made-up" in "".join(logged), (errs, logged))
+    mp.log = None
     mp.calls = [time.time()] * malpedia.MAX_PER_MINUTE
     try:
         mp.family("win.new"); limited = False

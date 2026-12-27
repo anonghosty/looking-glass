@@ -206,7 +206,7 @@ try:
        and st.get("result", "").endswith("sudo systemctl restart lg-from-env."), st.get("result"))
     # the command is copied into a shell: of a name with other characters, its allowed start or the usual name
     for raw, name in (("x; rm -rf y", "x"), ('"x" && id', "x"), ("x$(id)", "x"), ("$(id)", "looking-glass"), ("`id`", "looking-glass"),
-                      ("; id", "looking-glass")):
+                      ("; id", "looking-glass"), ("--now", "looking-glass")):
         with open(os.path.join(proj, ".env"), "w") as fh:
             fh.write(f"LG_SERVICE={raw}\n")
         rc, st, cl = update_with({("reload.sh", 1): "raise", ("reload.sh", 2): "raise"})

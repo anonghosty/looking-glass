@@ -10,6 +10,7 @@ without it still runs the rest of the suite.
     python tests/pdf_pages_check.py a.pdf b.pdf   those files (the release flow: every kind of PDF from a test system)
 Exit 1 when a page has a problem."""
 import os
+import random
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,11 +24,40 @@ except ImportError:
         import glob
         site = glob.glob(os.path.join(ROOT, ".venv", "lib", "python3*", "site-packages"))
         env = dict(os.environ, LG_PDF_REEXEC="1", PYTHONPATH=os.pathsep.join(site + [os.environ.get("PYTHONPATH", "")]))
-        os.execve(shots, [shots, os.path.abspath(__file__)] + sys.argv[1:], env)
+        os.execve(shots, [shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], env)
     print("SKIPPED: pypdfium2 is not installed (pip install pypdfium2) - the PDF layout check runs where it is")
     sys.exit(77)
 
 sys.path.insert(0, ROOT)
+
+
+STRIP = 12         # points: about a line of text
+
+
+def overlaps(boxes):
+    """The pairs of characters (number in the text, character, left, bottom, right, top), sorted by their left edge, of
+    which one covers more than a third of the other. Only characters in the same strip of the page are compared: two
+    that share no strip share no height, so the pairs are those of comparing every character with every other."""
+    strips = {}
+    for n, (_, _, _, b, _, t) in enumerate(boxes):
+        for k in range(int(b // STRIP), int(t // STRIP) + 1):
+            strips.setdefault(k, []).append(n)
+    found = []
+    for k, strip in strips.items():
+        for at, a in enumerate(strip):
+            ia, _, la, ba, ra, ta = boxes[a]
+            for nr in range(at + 1, len(strip)):
+                ib, _, lb, b2, rb, tb = boxes[strip[nr]]
+                if lb >= ra:
+                    break
+                if abs(ia - ib) <= 2:                   # neighbours in the text: kerning, not an overlap
+                    continue
+                low = max(ba, b2)
+                w, h = min(ra, rb) - lb, min(ta, tb) - low
+                # a pair that shares several strips counts in the lowest of them
+                if w > 0 and h > 0 and low // STRIP == k and w * h > .35 * min((ra - la) * (ta - ba), (rb - lb) * (tb - b2)):
+                    found.append((a, strip[nr]))
+    return [(boxes[a], boxes[b]) for a, b in sorted(found)]
 
 
 def page_problems(page):
@@ -48,19 +78,7 @@ def page_problems(page):
     if off:
         probs.append(f"{off} characters beyond the page edge")
     boxes.sort(key=lambda x: x[2])
-    hits = []
-    for a in range(len(boxes)):
-        ia, ca, la, ba, ra, ta = boxes[a]
-        for bb in range(a + 1, len(boxes)):
-            ib, cb, lb, b2, rb, tb = boxes[bb]
-            if lb >= ra:
-                break
-            if abs(ia - ib) <= 2:                       # neighbours in the text: kerning, not an overlap
-                continue
-            w = min(ra, rb) - max(la, lb)
-            h = min(ta, tb) - max(ba, b2)
-            if w > 0 and h > 0 and w * h > .35 * min((ra - la) * (ta - ba), (rb - lb) * (tb - b2)):
-                hits.append((round(la), round(H - ta), ca + cb))
+    hits = [(round(la), round(H - ta), ca + cb) for (_, ca, la, _, _, ta), (_, cb, *_) in overlaps(boxes)]
     if hits:
         probs.append(f"{len(hits)} characters drawn over others, e.g. at {hits[:3]}")
     return probs
@@ -105,6 +123,45 @@ CONT = re.compile(r"\bof [\d,]+ shown\b|\(continued\)|continued from", re.I)    
 CARD = re.compile(r"(?:Looking Glass definition|Malware family · Malpedia|Threat actor · Malpedia|No source knows this name|Reference"
                   r"|MISP Galaxy[^.]{0,60}|Actively exploited · CISA KEV.{0,80}|CVSS \d[^.]{0,80})")
 
+# a card's badge with its title beside it, on one line for every such name: the name stands in the line above
+UNNAMED = re.compile(r"(?:No source knows this name|No definition yet)\b")
+# a pattern of the across-report views (combo_pdf): "4 devices LG-X-0000ABCD", then a row of values for each of its reports
+PATTERN_HEAD = re.compile(r"[\d,]+ devices?(?: LG-[A-Z]+-[0-9A-F]+)?")
+PATTERN_ROW = re.compile(r"(?:^|\s)(?:Tag|Device [a-z]+): \S")
+
+
+def patterns_of(flat):
+    """{line's number: its pattern}, for the rows of values: a pattern is its first line with all its rows. One report has
+    the same values in several patterns, so a row is a repeat only inside one pattern, and a pattern drawn twice is one."""
+    of, head, rows = {}, "", []
+
+    def close():
+        of.update(dict.fromkeys(rows, " / ".join([head] + [flat[r] for r in rows])))
+    for n, ln in enumerate(flat):
+        if PATTERN_HEAD.fullmatch(ln):
+            close()
+            head, rows = ln, []
+        elif head and PATTERN_ROW.search(ln):
+            rows.append(n)
+    close()
+    return of
+
+
+def same_paragraph(flat, a, b):
+    """Two paragraphs whose first lines are the same: False only when, further on, they part inside a line and each goes
+    on with words of its own (two definitions that open alike), five at least: a source's name is no more than that."""
+    n = 0
+    while max(a, b) + n < len(flat) and flat[a + n] == flat[b + n]:
+        n += 1
+    if max(a, b) + n >= len(flat):
+        return True
+    one, two = flat[a + n].split(), flat[b + n].split()
+    both = next((i for i, (x, y) in enumerate(zip(one, two)) if x != y), min(len(one), len(two)))
+
+    def own_words(words, at):
+        return len(words[both:] + " ".join(flat[at + n + 1:at + n + 2]).split()) if words[both:] else 0
+    return not both or min(own_words(one, a), own_words(two, b)) < 5
+
 
 def content_problems(pdf):
     """What the PDF SAYS (the user, 2026-11-26: "are they what they are, are there duplicate definitions, MITRE
@@ -113,7 +170,8 @@ def content_problems(pdf):
     footer with its page number, the watermark), a table's header repeated on its next page and a source line under
     each item are not paragraphs. A MITRE ATT&CK line is a repeat only inside ONE definition card (or before the first
     card): each card lists its own malware's techniques in full, so two DIFFERENT cards naming the same technique is
-    correct (the user, 2 Dec: "GO BACK!", "and fix the TEST!"; the seeded review report's m0yv and ViperSoftX cards)."""
+    correct (the user, 2 Dec: "GO BACK!", "and fix the TEST!"; the seeded review report's m0yv and ViperSoftX cards).
+    Texts that only begin alike are not a repeat: UNNAMED, patterns_of, same_paragraph."""
     pages = [pdf[i].get_textpage().get_text_range().splitlines() for i in range(len(pdf))]
     norm = lambda s: " ".join(s.split())
     shape = lambda s: re.sub(r"\d+", "#", s)
@@ -122,6 +180,8 @@ def content_problems(pdf):
         for ln in {shape(norm(x)) for x in lines}:
             on_pages.setdefault(ln, set()).add(i)
     running = {ln for ln, ps in on_pages.items() if len(pages) > 1 and len(ps) >= max(2, len(pages) // 2)}
+    flat = [ln for lines in pages for ln in map(norm, lines) if ln and shape(ln) not in running]
+    pattern, at = patterns_of(flat), -1
     probs, seen = [], {}
     card = 0                   # the definition card a line is in (0: before the first card)
     for i, lines in enumerate(pages):
@@ -131,6 +191,7 @@ def content_problems(pdf):
         for j, ln in enumerate(lines):
             if not ln or shape(ln) in running:
                 continue
+            at += 1
             if CARD.fullmatch(ln):
                 card += 1
             nxt = next((x for x in lines[j + 1:] if x), "")
@@ -156,9 +217,16 @@ def content_problems(pdf):
                 # (two CVEs of one product end their "Actively exploited" sentence alike, 2026-11-27)
                 if ln.endswith(".") and not TID.search(ln) and len(before) >= 70 and not re.search(r"[.:;!?)]$", before):
                     continue
-                key = (ln, card) if TID.search(ln) else ln if ln.endswith(".") else (ln + " / " + nxt)
-                seen.setdefault(key, []).append(i + 1)
-    probs += [f"printed {len(p)} times (pages {p}): {(k[0] if isinstance(k, tuple) else k)[:90]!r}" for k, p in seen.items() if len(p) > 1]
+                key = ((ln, card) if TID.search(ln) else (ln, before) if UNNAMED.match(ln) else (ln + " / " + nxt, pattern[at]) if at in pattern
+                       else ln if ln.endswith(".") else (ln + " / " + nxt))
+                # each kind of paragraph that begins with this line, with where it is printed
+                kinds = seen.setdefault(key, [])
+                kind = next((k for k in kinds if isinstance(key, tuple) or ln.endswith(".") or same_paragraph(flat, k[0][1], at)), None)
+                if kind is None:
+                    kinds.append(kind := [])
+                kind.append((i + 1, at))
+    probs += [f"printed {len(p)} times (pages {[page for page, _ in p]}): {(k[0] if isinstance(k, tuple) else k)[:90]!r}"
+              for k, kinds in seen.items() for p in kinds if len(p) > 1]
     return probs
 
 
@@ -237,7 +305,38 @@ def rule_checks():
         ("one card printing the same ATT&CK line twice: found",
          [_Page(f"m0yv\nLooking Glass definition\nA file infector. MITRE\n{line}\n{line}\n(suggested).")], content_problems, True),
     )
+    opens = ("Example was a criminal hosting network that hid the servers of many malware families behind changing computers\n"
+             "until police took it down and others took over its names, and the computers still infected keep calling those,\n"
+             "which is how they are found. ")
+    ends = ("The device looked up names that cannot be tied to one family.", "For this record it could not be told which family is on the device.")
+    unnamed = "No source knows this name Probably malware, but no source lists it under this name\nIn this list: 3 records"
+    row = "Accessible HTTP 1 Tag: made-up-panel + Tag: http + Tag: iot + Tag: example-vendor + Device type: router\nAccessible SSH 1 Tag: ssh"
+    source = ("A sentence about this port that is long enough to be a paragraph of its own and that goes on\n"
+              "without a stop to one more line of the same words.\nSaid by: ")
+    cases += (
+        ("two definitions that open alike and end differently: not a repeat", [_Page(f"one\n{opens}{ends[0]}\ntwo\n{opens}{ends[1]}")], content_problems, False),
+        ("the same definition twice: found", [_Page(f"one\n{opens}{ends[0]}\ntwo\n{opens}{ends[0]}\nthree")], content_problems, True),
+        ("the same words twice, each with another source behind them: found", [_Page(f"{source}Example A\nnext\n{source}Example B\nlast")], content_problems, True),
+        ("two names no source knows: not a repeat", [_Page(f"made-up-a\n{unnamed}\nmade-up-b\n{unnamed}")], content_problems, False),
+        ("one name no source knows, its card twice: found", [_Page(f"made-up-a\n{unnamed}\nmade-up-a\n{unnamed}")], content_problems, True),
+        ("one report's values in two patterns: not a repeat",
+         [_Page(f"1 device LG-X-00000001\n{row}\n1 device LG-X-00000002\n{row}\nmore")], content_problems, False),
+        ("one report's values twice in one pattern: found", [_Page(f"1 device LG-X-00000001\n{row}\n{row}\nmore")], content_problems, True),
+        ("one pattern drawn twice: found", [_Page(f"1 device LG-X-00000001\n{row}\n1 device LG-X-00000001\n{row}\nmore")], content_problems, True),
+    )
     n_bad = 0
+    rnd = random.Random(1224)
+    boxes = sorted(((i, "x", left := rnd.uniform(0, 90), low := rnd.uniform(-20, 90), left + rnd.uniform(1, 12), low + rnd.uniform(1, 40)) for i in range(400)),
+                   key=lambda x: x[2])
+    # comparing every character with every other, as this check did before 2026-12-24
+    plain = [(a, b) for n, a in enumerate(boxes) for b in boxes[n + 1:] if abs(a[0] - b[0]) > 2
+             and (w := min(a[4], b[4]) - b[2]) > 0 and (h := min(a[5], b[5]) - max(a[3], b[3])) > 0
+             and w * h > .35 * min((a[4] - a[2]) * (a[5] - a[3]), (b[4] - b[2]) * (b[5] - b[3]))]
+    apart = [(0, "a", 0, 0, 5, 8), (9, "b", 6, 0, 11, 8), (18, "c", 0, 40, 5, 48)]
+    for label, got, want in ((f"characters over others: the {len(plain)} pairs among 400 made-up ones that comparing every pair gives", overlaps(boxes), plain),
+                             ("characters side by side and on two lines: no pair", overlaps(sorted(apart, key=lambda x: x[2])), [])):
+        n_bad += got != want
+        print(f"  {'ok  ' if got == want else 'FAIL'} rule: {label}" + ("" if got == want else f"  [{len(got)} pairs]"))
     for label, pdf, rule, want in cases:
         got = rule(pdf)
         ok_ = bool(got) == want

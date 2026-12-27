@@ -201,6 +201,7 @@ make_tar() {
   errf="$(mktemp)"
   tar -C "$(dirname "$project")" --exclude="$name/.venv" --exclude="$name/.venvs" --exclude='__pycache__' \
       --exclude="$name/data/audit_signing/signing_key" --exclude="$name/data/audit_signing/.lock" \
+      --exclude="$name/data/tried_names.json*" --exclude="$name/data/known_browsers.json*" \
       --exclude="$name/backups" -czf "$out" "$name" 2> "$errf" || rc=$?
   cat "$errf" >&2
   if [[ "$rc" = 1 ]]; then

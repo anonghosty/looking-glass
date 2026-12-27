@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +51,7 @@ def load(path, name):
 # quarantine, report folders, backups and state databases
 sys.path.insert(0, HERE)
 import _secret_names  # noqa: E402
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 SKIP = _secret_names.SECRET_NAMES + ("__pycache__", ".venv*", "logs", "shared", "quarantine", "*_backup", "backups",
                                      "*.sqlite", "*.sqlite-*")
 
@@ -136,6 +138,23 @@ try:
     sh = next((a for a in bell if "shared/notes.txt" in a["key"]), {})
     ok("…a file in shared/: readable by the web service now", "has been readable by the web service since it appeared"
        in sh.get("text", ""), sh)
+
+    print("4. A daily check that ends with an error")
+    def unread(now=None):
+        return [a for a in pipeline_secrets.bell(str(plat), now) if a["key"].startswith("pipeline-secrets-unread:")]
+    ok("a check that ran: the bell does not say otherwise", not unread())
+    was, pipeline_secrets.check_now = pipeline_secrets.check_now, lambda _b: (_ for _ in ()).throw(RuntimeError("made up"))
+    pipeline_secrets.daily(str(plat), au)
+    pipeline_secrets.check_now = was
+    items = unread()
+    ok("it did not run: the bell says so, with the reason, to administrators only", len(items) == 1
+       and "the check did not run: RuntimeError" in items[0]["text"] and items[0]["perms"] == ("settings",), items)
+    ok("…what it had found stays in the bell", any("shared/notes.txt" in a["key"] for a in pipeline_secrets.bell(str(plat))))
+    noon = system_alerts.day_start(time.time()) + 43200
+    ok("…one item a day, its time the day's start", unread(noon) == unread(noon + 60) and unread(noon)[0]["at"] == noon - 43200
+       and unread(noon)[0]["key"] != unread(noon + 86400)[0]["key"] if unread(noon) else False)
+    pipeline_secrets.daily(str(plat), au)
+    ok("the next one that runs takes the words away", not unread())
 finally:
     shutil.rmtree(W, ignore_errors=True)
 

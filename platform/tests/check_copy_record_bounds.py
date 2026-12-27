@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.pop("COPY_SEAL_KEY", None)
+os.environ.update(ACCESS_MODE="local", TRUST_PROXY="0")
 checks, fails = 0, []
 
 
@@ -35,12 +36,13 @@ def ok(label, cond, info=""):
 
 import insider as I  # noqa: E402
 import auth  # noqa: E402
+import security  # noqa: E402
 from flask import Flask, g  # noqa: E402
 
 RUN = auth.CHECK_PREFIX + "bounds" + str(os.getpid())
 ANALYST, AUDITOR, EXTERNAL, HEAVY = (f"{RUN}-{x}" for x in ("analyst", "auditor", "external", "heavy"))
 app = Flask("copy-bounds-check")
-app.config["MAX_CONTENT_LENGTH"] = 64 * 1024                 # as security.py sets it
+security.install(app)                                        # first, as in app.py: its 64 KB limit, its look at every body
 who = {"user": ANALYST, "role": "analyst", "perms": {"view", "unmasked", "export"}}
 audit = []
 

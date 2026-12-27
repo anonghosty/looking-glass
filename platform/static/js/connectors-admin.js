@@ -84,7 +84,7 @@
         const j = await api(`/api/connectors/${encodeURIComponent(t.id)}/log${all ? `?n=${all}` : ""}`);
         const total = j.totals?.log ?? j.log.length, shown = all ? j.log : j.log.slice(0, 30);
         const ul = el("ul", "cn-log");
-        for (const e of shown) ul.append(el("li", null, `${when(e.at)} · ${e.day || ""} · ${e.status}${e.devices != null ? ` · ${e.devices} device(s)` : ""}${e.detail ? ` · ${e.detail}` : ""}`));
+        for (const e of shown) ul.append(el("li", null, `${when(e.at)} · ${e.day || ""} · ${e.status}${e.devices != null ? ` · ${window.LGShare.count(e.devices, "device")}` : ""}${e.detail ? ` · ${e.detail}` : ""}`));
         if (!j.log.length) ul.append(el("li", null, "Nothing sent yet."));
         if (total > shown.length) {
           const li = el("li", "cn-log-more", `The newest ${shown.length.toLocaleString()} of ${total.toLocaleString()} entries.`);
@@ -105,7 +105,7 @@
     });
     row.append(del);
     const sc = t.scope || {}; const n = Object.keys(sc.networks || {}).length + (sc.cidrs || []).length;
-    c.append(el("p", "st-meta", n ? `Receives: ${Object.entries(sc.networks || {}).map(([a, v]) => `AS${a} ${v === "whole" ? "(whole network)" : `(${v.length} block(s))`}`).join(", ")}${(sc.cidrs || []).length ? `; ${(sc.cidrs || []).length} other range(s)` : ""}` : "Receives: nothing ticked yet"), row, msg);
+    c.append(el("p", "st-meta", n ? `Receives: ${Object.entries(sc.networks || {}).map(([a, v]) => `AS${a} ${v === "whole" ? "(whole network)" : `(${window.LGShare.count(v.length, "block")})`}`).join(", ")}${(sc.cidrs || []).length ? `; ${window.LGShare.count((sc.cidrs || []).length, "other range")}` : ""}` : "Receives: nothing ticked yet"), row, msg);
     return c;
   }
 

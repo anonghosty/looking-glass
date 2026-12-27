@@ -9,7 +9,7 @@ Python's standard library and the pip that comes with a new virtual environment.
 
     safe_libraries.py check-machine [--python PY]
         Ubuntu 24.04 or later, Python 3.12, 3.13 or 3.14, an x86_64 or aarch64 processor; anything else is refused
-        with the reason (exit 2).
+        with the reason (exit 2). On an Ubuntu that is no LTS release: one warning, and it goes on.
     safe_libraries.py install --lock FILE --venv PATH [--part NAME] [--python PY] [--report-dir DIR] [--log FILE]
                               [--release TAG] [--import MODULES] [--force]
         Finds every file the lock names, checks each against the lock's sha256 values, builds a new environment
@@ -60,7 +60,7 @@ LIBRARIES_URL = ("https://github.com/anonghosty/looking-glass-libraries/releases
                  "looking-glass-libraries-{release}.tar.gz")
 BUNDLE_MAX = 2 * 1024 ** 3                 # a bundle is about 100 MB; anything near this is not one
 KEEP_LOCAL = 2                             # releases kept in the local copy
-KEEP_VENVS = 2                             # environments kept in .venvs (the one in use and the one before)
+KEEP_VENVS = 2                             # environments kept in .venvs (prune_venvs)
 REPORT = "suspected-packages"
 LOCK_STAMP = "lg-lock.sha256"              # in an environment: the sha256 of the lock it was installed from
 OK, FLAGGED, REFUSED, STOPPED, BAD_LOCK, ERROR = 0, 10, 2, 3, 4, 1
@@ -153,6 +153,16 @@ def machine_problems(osr, py_version, machine):
     if machine not in MACHINES:
         out.append(f"Looking Glass runs on x86_64 (Intel, AMD) or aarch64 (64-bit ARM) processors; this one is {machine}.")
     return out
+
+
+def lts_warning(osr):
+    """What to say of a supported Ubuntu that is no LTS release, "" for an LTS one. By its number (an LTS is the April release
+    of an even year); one that calls itself LTS is never warned of, whatever its number."""
+    year, month = map(int, osr["VERSION_ID"].split("."))
+    if (year % 2 == 0 and month == 4) or "LTS" in osr.get("VERSION", "") + osr.get("PRETTY_NAME", ""):
+        return ""
+    return (f"Warning: Ubuntu {osr['VERSION_ID']} is not an LTS release. Looking Glass is tested on 24.04 LTS and 26.04 LTS only, "
+            "and interim releases get updates for nine months only.")
 
 
 def check_machine(python, os_release_path="/etc/os-release", py_version=None, machine=None):
@@ -867,13 +877,16 @@ def switch(venv, new):
     """`venv` becomes a link to `new` (a folder in .venvs beside it). A real folder there is moved into .venvs first."""
     parent, name = os.path.dirname(venv), os.path.basename(venv)
     keep = os.path.dirname(new)
+    before = os.path.realpath(venv)
     if os.path.isdir(venv) and not os.path.islink(venv):
-        os.rename(venv, os.path.join(keep, f"{name.lstrip('.')}-before-{time.strftime('%Y%m%d-%H%M%S')}"))
+        before = os.path.join(keep, f"{name.lstrip('.')}-before-{time.strftime('%Y%m%d-%H%M%S')}")
+        os.rename(venv, before)
     tmp = os.path.join(parent, f".{name}.switch-{os.getpid()}")
     if os.path.lexists(tmp):
         os.remove(tmp)
     os.symlink(os.path.relpath(new, parent), tmp)
     os.replace(tmp, venv)
+    return before
 
 
 def switch_to(venv, new):
@@ -884,17 +897,20 @@ def switch_to(venv, new):
     if os.path.dirname(new) != keep_dir or os.path.islink(new) or not os.path.isdir(new) \
             or not os.path.isfile(os.path.join(new, LOCK_STAMP)) or os.path.islink(keep_dir):
         raise Stop(f"Not switched: {new} is not an environment `prepare` made in {keep_dir}. Nothing was changed.")
-    switch(venv, new)
-    prune_venvs(keep_dir, os.path.basename(venv), new)
+    before = switch(venv, new)
+    prune_venvs(keep_dir, os.path.basename(venv), new, before)
     say(f"switched: {os.path.basename(venv)} now uses .venvs/{os.path.basename(new)}")
     return OK
 
 
-def prune_venvs(keep_dir, name, current):
+def prune_venvs(keep_dir, name, current, before):
+    """Keeps the environment in use, the newest other one, and the one in use until now (before): it is the way back,
+    also when others were made after it."""
     mine = sorted((d for d in os.listdir(keep_dir) if d.startswith(name.lstrip(".") + "-")),
                   key=lambda d: os.path.getmtime(os.path.join(keep_dir, d)), reverse=True)
     for d in [d for d in mine if os.path.join(keep_dir, d) != current][KEEP_VENVS - 1:]:
-        shutil.rmtree(os.path.join(keep_dir, d), ignore_errors=True)
+        if d != os.path.basename(before):
+            shutil.rmtree(os.path.join(keep_dir, d), ignore_errors=True)
 
 
 NO_PYCACHE_PTH = "lg_no_pycache.pth"
@@ -920,6 +936,12 @@ def write_no_pycache(env_dir):
     return out
 
 
+def made_for(env_dir, py_version):
+    """Whether this environment's libraries are those of this Python ("3.14"): told by the name of the folder they are in,
+    nothing of the environment is run. After an Ubuntu release upgrade they are still the older Python's."""
+    return [os.path.basename(p) for p in glob.glob(os.path.join(env_dir, "lib", "python3*"))] == [f"python{py_version}"]
+
+
 def install(a):
     python = a.python or shutil.which("python3") or sys.executable
     py_version, machine = check_machine(python, a.os_release, a.python_version, a.machine)
@@ -927,7 +949,7 @@ def install(a):
     lock_name = os.path.basename(a.lock)
     digest = lock_digest(a.lock)
     venv = os.path.abspath(a.venv) if a.venv else None
-    if venv and not a.force and os.path.exists(os.path.join(venv, LOCK_STAMP)):
+    if venv and not a.force and os.path.exists(os.path.join(venv, LOCK_STAMP)) and made_for(venv, py_version):
         if open(os.path.join(venv, LOCK_STAMP), encoding="utf-8").read().strip() == digest:
             say(f"{a.part}: already installed from this {lock_name} (nothing to do; --force installs again)")
             if write_no_pycache(venv):               # an environment made before the line existed gets it too
@@ -995,10 +1017,10 @@ def install(a):
                 f"{os.path.basename(venv)} use it)")
             new = None                               # kept for the switch: never removed below
             return FLAGGED if events else OK
-        switch(venv, new)
+        before = switch(venv, new)
         in_use, new = new, None                      # in use from here: never removed below, even if pruning fails
         outcome = "installed with a matching file from another source"
-        prune_venvs(keep_dir, os.path.basename(venv), in_use)
+        prune_venvs(keep_dir, os.path.basename(venv), in_use, before)
         say(f"{a.part}: installed; {os.path.basename(venv)} now uses .venvs/{os.path.basename(in_use)}")
         if not a.no_local_copy:
             try:
@@ -1060,7 +1082,10 @@ def main(argv=None):
             return BAD_LOCK if probs else OK
         if a.cmd == "check-machine":
             v, m = check_machine(a.python or shutil.which("python3") or sys.executable, a.os_release, a.python_version, a.machine)
-            say(f"This computer is supported: {os_release(a.os_release).get('PRETTY_NAME', 'Ubuntu')}, Python {v}, {m}.")
+            osr = os_release(a.os_release)
+            say(f"This computer is supported: {osr.get('PRETTY_NAME', 'Ubuntu')}, Python {v}, {m}.")
+            if not os.environ.get("LG_LTS_SAID") and lts_warning(osr):      # the guided installer has said it already
+                say(lts_warning(osr), err=True)
             return OK
         if a.cmd == "switch":
             return switch_to(a.venv, a.to)

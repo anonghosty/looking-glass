@@ -251,7 +251,7 @@
       const tr = el("tr");
       if (RO) {                                     // read-only: the values, no inputs or Save
         const st = el("td"); st.append(x.reviewed ? pill("Reviewed", "ok") : pill("Not reviewed", "warn"));
-        if (x.reviewed && (x.by || x.updated)) st.append(el("small", "dz-by", `${x.by || ""}${x.updated ? ` · ${x.updated}` : ""}`));
+        if (x.reviewed && (x.by || x.updated)) st.append(window.lgWhole(el("small", "dz-by", `${x.by || ""}${x.updated ? ` · ${x.updated}` : ""}`)));
         // the Constituent column: Not in / The whole network / Some address blocks (applied with Apply settings)
         const cell = C ? constituentCell(x, tr, C) : { td: el("td", "dz-act"), sync: () => {} };
         // a network in the reports not looked up yet (Identify networks): listed for review, without a name
@@ -269,7 +269,7 @@
       const save = el("button", "lg-btn sm", ""); save.type = "button"; save.append(el("span", null, "Save")); save.disabled = true; save.title = "Change the name, type or note to save";
       const status = el("td");
       const showStatus = () => status.replaceChildren(x.reviewed ? pill("Reviewed", "ok") : pill("Not reviewed", "warn"),
-        x.reviewed && (x.by || x.updated) ? el("small", "dz-by", `${x.by || ""}${x.updated ? ` · ${x.updated}` : ""}`) : "");
+        x.reviewed && (x.by || x.updated) ? window.lgWhole(el("small", "dz-by", `${x.by || ""}${x.updated ? ` · ${x.updated}` : ""}`)) : "");
       showStatus();
       const dirty = () => {
         const changed = !(name.value.trim() === x.name && type.value === x.type && note.value.trim() === (x.note || ""));

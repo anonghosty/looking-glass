@@ -33,8 +33,8 @@
 .tm-front p { margin: 0 0 8px; }
 .tm-cmd { margin: 4px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2, #16181d); border: 1px solid var(--border-strong, #2a2d36);
   font: 13px/1.4 "Geist Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-.tm-slow td, .tm-slow th { white-space: nowrap; }
-.tm-slow td.mono { white-space: normal; overflow-wrap: anywhere; }
+.tm-slow td, .tm-slow th { white-space: nowrap; max-width: none; }
+.tm-slow td.mono { white-space: normal; max-width: 220px; }
 .tm-cache-row { align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .tm-misc p, .tm-pipe p { margin: 0 0 6px; overflow-wrap: anywhere; }
 /* the inner tabs, like Task Manager's */
@@ -47,6 +47,15 @@
 .tm-tm th { padding: 0; }
 .tm-sort { background: none; border: 0; color: inherit; font: inherit; font-weight: 600; padding: 8px 10px; cursor: pointer; white-space: nowrap; }
 .tm-tm td.tm-wrap { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+/* a phone, a tablet: the sort buttons in a row that wraps, none out of sight; under them each request or person with its column names */
+@media (max-width: 1023px) {
+  .tm-tm :is(thead, tbody, th, td) { display: block; }
+  .tm-tm thead tr { display: flex; flex-wrap: wrap; }
+  .tm-tm tbody tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .tm-tm td { border: 0; max-width: none; padding: 3px 10px; }
+  .tm-tm td[data-label] { display: grid; grid-template-columns: 90px minmax(0, 1fr); }
+  .tm-tm td[data-label]::before { content: attr(data-label); color: var(--muted); }
+}
 .tm-row-warn td { background: rgba(245, 181, 74, .07); }
 .tm-row-bad td { background: rgba(239, 68, 68, .08); }
 .tm-share { display: inline-flex; align-items: center; gap: 6px; min-width: 110px; }

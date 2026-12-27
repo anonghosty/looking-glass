@@ -181,6 +181,36 @@ def main():
         jp = c.get("/api/intel/pattern-pairs/table?key=rep:device_id|rep:scan_http_proxy").get_json()
         ok("a Looking Glass asks pair: the hosts carrying both items (its host table's rule)", jp.get("total") == pair_n, jp)
 
+        called = {e["src_ip"] for e in comms}
+        scanned = next((r["ip"] for r in jp.get("rows") or [] if r["ip"] not in called), None)
+        like = next((e for e in svc if e["ip"] == scanned), None)
+        extra = [dict(like, _t=like["_t"] + 3600 * n) for n in range(1, 7)] if like else []
+        svc.extend(extra)
+        try:
+            scan_row = next((r for r in c.get("/api/intel/pattern-pairs/table?key=rep:device_id|rep:scan_http_proxy").get_json()["rows"] if r["ip"] == scanned), {})
+        finally:
+            del svc[len(svc) - len(extra):]
+        ok("a host scanned every hour, that never called out, is not said to beacon", scan_row.get("events", 0) >= 7 and "Regular beaconing" not in scan_row["followup"], scan_row)
+        # the rhythm is that of the infections' records: one host scanned every hour with ONE such record, one with a
+        # record every hour between its scans. Both have the same other signs; the first has more events
+        one, beats = [r["ip"] for r in jp.get("rows") or [] if r["ip"] not in called][:2]
+        base_ = {ip: next(e for e in svc if e["ip"] == ip) for ip in (one, beats)}
+        scans = [dict(base_[one], _t=base_[one]["_t"] + 3600 * n) for n in range(1, 21)] + \
+                [dict(base_[beats], _t=base_[beats]["_t"] + 1860 + 3600 * n) for n in range(6)]
+        calls = [dict(comms[0], src_ip=one, _t=base_[one]["_t"] + 1800)] + \
+                [dict(comms[0], src_ip=beats, _t=base_[beats]["_t"] + 1800 + 3600 * n) for n in range(6)]
+        svc.extend(scans); comms.extend(calls)
+        try:
+            both = c.get("/api/intel/pattern-pairs/table?key=rep:device_id|rep:scan_http_proxy").get_json()["rows"]
+        finally:
+            del svc[len(svc) - len(scans):], comms[len(comms) - len(calls):]
+        r1, r2 = (next(r for r in both if r["ip"] == ip) for ip in (one, beats))
+        ok("many scans every hour and one infection record: not called regular", "Regular beaconing" not in r1["followup"] and r1["events"] > 20, r1)
+        ok("an infection record every hour, scans between them: still called regular", "Regular beaconing" in r2["followup"], r2)
+        ok("...and that one sign is the whole difference: one more in the score, so it stands first, with fewer events",
+           [x for x in r2["followup"] if x != "Regular beaconing"] == r1["followup"] and r2["score"] == r1["score"] + 1
+           and [r["ip"] for r in both[:2]] == [beats, one] and r2["events"] < r1["events"], [(r["score"], r["events"], r["followup"]) for r in both[:3]])
+
         print("1b. Readable organisation names: \"Name (AS64515)\" wherever a name is known, never a bare AS number")
         bare = re.compile(r"(?<!\()\bAS\d+\b(?!\))")
 
@@ -221,6 +251,18 @@ def main():
                    any(set(x["infections"]) == want_inf for x in lj["rows"]), [x["infections"] for x in lj["rows"]])
             rp = c.get(f"/api/intel/pattern-lists/{tab}/report?format=pdf")
             ok(f"{tab}: the list's report downloads (a PDF)", rp.status_code == 200 and rp.data[:5] == b"%PDF-", rp.status_code)
+        import reports_pdf
+        drawn, pdf_of = {}, reports_pdf.build
+        reports_pdf.build = lambda spec: drawn.setdefault(spec["title"], spec) and pdf_of(spec)
+        try:
+            for tab in ("patterns", "shared", "cross"):
+                c.get(f"/api/intel/pattern-lists/{tab}/report?format=pdf")
+        finally:
+            reports_pdf.build = pdf_of
+        ok("each list's report: its Selection row is not its title again", len(drawn) == 3 and all(s["selection"] not in (t, "") for t, s in drawn.items()),
+           {t: s["selection"] for t, s in drawn.items()})
+        shared_ = [w for _n, w in drawn["Abnormal issue counts"]["kpis"]]
+        ok("…the addresses of Abnormal issue counts are one figure, not a second time as hosts", shared_ == ["addresses", "organisations"], shared_)
         ok("an unknown list: 404 (list and report)", c.get("/api/intel/pattern-lists/nope").status_code == 404
            and c.get("/api/intel/pattern-lists/nope/report").status_code == 404)
         keep = set(who["perms"])
@@ -382,6 +424,29 @@ def main():
         ok("the section's report alone: a PDF", r.status_code == 200 and r.data[:5] == b"%PDF-", r.status_code)
         r = c.get("/api/intel/pattern-pairs/table/report?key=rep:device_id|rep:scan_http_proxy&format=pdf")
         ok("a pair's report: a PDF", r.status_code == 200 and r.data[:5] == b"%PDF-", r.status_code)
+        # the names to explain, and the file's infections column, are infections only: a services report has its own column
+        cap = {"names": []}
+        ex = Flask("check-pattern-explain")
+        ex.before_request(_who)
+        hostpat_table.install(ex, {"has_perm": has, "days": hpa["days"], "in_memory": mem, "network": lambda a: f"Net {a}",
+                                   "is_demo": lambda: who["demo"], "title_of": lambda n: f"Title of {n}",
+                                   "enrich_names": lambda ordered: (cap["names"].extend(n for n, _ in ordered), ({}, {}, ""))[1],
+                                   "report_response": lambda pdf, base, cols, prow: (cap.update(rows=prow), {"ok": True})[1]})
+        ec = ex.test_client()
+        mixed = next(r["code"] for r in hp.org_rows(res) if r["organisation"] == "64514")
+        for label, code, asn, want in (("services reports only", lgo_code, "9304", []), ("an infection and a services report", mixed, "64514", ["android.vo1d2"])):
+            cap.update(names=[], rows=[])
+            tj = ec.get(f"/api/intel/patterns/{code}/table?org={asn}").get_json()
+            ok(f"{label}: the page's names to explain are the infections alone",
+               tj["rows"] and sorted({n for r in tj["rows"] for n in r["infections"]}) == want, tj["rows"][:1])
+            ok(f"{label}: ... and the report column names the services report", all(r["reports"] for r in tj["rows"]), tj["rows"][:1])
+            ec.get(f"/api/intel/patterns/{code}/table/report?org={asn}")
+            ok(f"{label}: the PDF explains no report name", cap["names"] == want, cap["names"])
+            ok(f"{label}: nor does the CSV's infections column hold one",
+               cap["rows"] and {str(r["infections"]) for r in cap["rows"]} == {", ".join(want)}, cap["rows"][:1])
+        cap.update(names=[])
+        ec.get("/api/intel/pattern-lists/patterns/report")
+        ok("the list's PDF explains infections only", cap["names"] and not [n for n in cap["names"] if n.startswith(("Title of", "scan_", "device_"))], cap["names"])
         import data_access
         for rule in ("/api/intel/patterns/<code>/table", "/api/intel/pattern-pairs/table"):
             ok(f"{rule}: a view in the data-access log, download=1 an export", rule in data_access.SENSITIVE and rule in data_access.DOWNLOADS)

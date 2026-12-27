@@ -10,8 +10,8 @@
   "use strict";
   try { sessionStorage.removeItem("lg.arrive"); } catch { /* private mode */ }
   const next = document.body.dataset.next || "/";
-  // only a path on this site (the server checked it too; signin_welcome.py)
-  const safe = /^\/(?!\/)[^\s\\]*$/.test(next) ? next : "/";
+  // only a path on this site (auth.NEXT, the same rule, checked it too)
+  const safe = /^\/(?!\/)[^\s\\\p{Cc}]*$/u.test(next) ? next : "/";
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const start = () => {
     if (still || !window.LGLoader) { location.replace(safe); return; }

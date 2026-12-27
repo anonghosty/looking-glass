@@ -21,6 +21,7 @@ import re
 import threading
 
 import reqjson
+import stored_text
 
 MAX_NAME = 120
 FILE = "signin_name.json"
@@ -36,7 +37,7 @@ class SigninName:
         """The name, or "" (none set, or the file unreadable: the neutral page)."""
         try:
             with open(self.path, encoding="utf-8") as fh:
-                d = json.load(fh)
+                d = stored_text.load(fh)
         except (OSError, ValueError):
             return ""
         name = d.get("name") if isinstance(d, dict) else ""

@@ -78,7 +78,7 @@ LOADED_BY = {"js/loader.js": ["js/dialog-focus.js"], "js/notifications.js": ["cs
 # shared helpers whose work never stays in a screenshot, so a change to them does not make every screenshot stale: the
 # loading animation and the tour (both gone before each capture), keyboard focus in dialogs, hover tips, and the wording
 # of a PDF button while it works
-NOT_SHOWN = {"platform/static/js/loader.js", "platform/static/js/dialog-focus.js", "platform/static/js/tour.js",
+NOT_SHOWN = {"platform/static/js/loader.js", "platform/static/js/dialog-focus.js", "platform/static/js/hand-click.js", "platform/static/js/tour.js",
              "platform/static/js/header-tips.js", "platform/static/js/pdf.js"}
 INCLUDE_RX = re.compile(r"""\{%-?\s*(?:extends|include)\s+["']([^"']+)["']""")
 STATIC_RX = re.compile(r"""filename=['"]((?:js|css)/[\w.-]+\.(?:js|css))['"]""")

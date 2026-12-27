@@ -14,11 +14,13 @@ Run: .venv/bin/python tests/check_spike_notice.py"""
 import collections
 import json
 import os
+import runpy
 import secrets
 import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flask import Flask, g  # noqa: E402
@@ -86,6 +88,10 @@ ok("the other way round: a drop", SN.kind_of(2000, 3000) == "drop")
 ok("a doubling of a small day is not a spike (fewer than 500 more)", SN.kind_of(800, 400) == "")
 ok("500 more but less than 1.5 times: not a spike", SN.kind_of(10600, 10000) == "")
 ok("the change in per cent, none when there was nothing the day before", SN.change_of(150, 100) == 50 and SN.change_of(5, 0) is None)
+for odd in ("nonsense", "nan", "inf"):
+    with mock.patch.dict(os.environ, {"SPIKE_RATIO": odd, "SPIKE_COMPLETE_SHARE": odd}):
+        read = runpy.run_path(SN.__file__)
+    ok(f"SPIKE_RATIO and SPIKE_COMPLETE_SHARE {odd}: 1.5 and 0.8", (read["RATIO"], read["COMPLETE_SHARE"]) == (1.5, 0.8), (read["RATIO"], read["COMPLETE_SHARE"]))
 
 print("2. What is behind it")
 cp = comms.parts()

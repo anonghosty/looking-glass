@@ -15,7 +15,7 @@ tests and a note in the [CHANGELOG](https://github.com/anonghosty/looking-glass/
 
 - **Test coverage measured** on GitHub, aiming at 80% of statements.
 - **Python style checked** automatically on GitHub, alongside Bandit and ShellCheck.
-- **Signed advisories:** a way for an organisation to check that an advisory PDF came from its CSIRT.
+- **Signed advisories.**
 - A yearly review of the [architecture and threat model](ARCHITECTURE.md).
 
 ## The project

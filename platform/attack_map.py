@@ -28,6 +28,7 @@ import json
 import os
 import re
 import reqjson
+import stored_text
 import threading
 from datetime import datetime, timezone
 
@@ -183,7 +184,7 @@ class AttackMap:
     def _read(self):
         try:
             with open(os.path.join(self.dir, MAPPINGS_FILE), encoding="utf-8") as f:
-                d = json.load(f)
+                d = stored_text.load(f)
         except (OSError, ValueError):
             d = {}
         d.setdefault("reports", {}); d.setdefault("notices", [])
@@ -807,7 +808,7 @@ def attack_lines(att):
                 for r in [t["kind"]] + ([t["note"]] if t.get("note") else []):
                     if r not in roles.setdefault(k, []):
                         roles[k].append(r)
-        done = set()
+        done, both = set(), {t["id"] for t in known}       # also known for the malware: said on its one line
         for t in sorted(obs, key=lambda t: _code_key(t.get("id"))):      # in code order (2026-11-20)
             # "T1071.001 Web Protocols · Command and Control · Observed" (the user, 2026-11-18): id and name, tactic,
             # then only Observed / Possible; the constituent's part is not repeated here
@@ -823,15 +824,16 @@ def attack_lines(att):
                 bits.append(s + f" ({'; '.join(roles[k] + more)})")
                 continue
             s += f" · {', '.join(t['tactics'])}" if t.get("tactics") else ""
-            s += f" · {t['certainty_label'].split(' (')[0]}"
+            s += f" · {t['certainty_label'].split(' (')[0]}" + (", known for this malware" if t["id"] in both else "")
             bits.append(s + (f" ({'; '.join(extra)})" if extra else ""))
         out.append(f"MITRE ATT&CK v{v}: " + "; ".join(dict.fromkeys(bits)) + ".")     # each technique once (2026-11-19)
     if known:
-        by = {}
-        for t in known:
+        by, seen = {}, {t["id"] for t in obs}
+        for t in (t for t in known if t["id"] not in seen):
             by.setdefault((t.get("tactics") or ["Other"])[0], []).append(f"{t['id']} {t['name']}")
-        out.append(f"Known for this malware (MITRE ATT&CK v{v}, {att.get('software') or 'Software'}): "
-                   + "; ".join(f"{ta}: {', '.join(dict.fromkeys(v2))}" for ta, v2 in by.items()) + ".")
+        if by:
+            out.append(f"Known for this malware (MITRE ATT&CK v{v}, {att.get('software') or 'Software'}): "
+                       + "; ".join(f"{ta}: {', '.join(dict.fromkeys(v2))}" for ta, v2 in by.items()) + ".")
         if att.get("groups"):
             out.append(f"Groups MITRE says use it: {', '.join(att['groups'])}.")
     if att.get("source"):                                 # CVE techniques (CTID KEV)

@@ -47,6 +47,7 @@
 
   function draw(box, j) {
     box.replaceChildren();
+    if (j.log_unread) box.append(el("p", "st-banner err", j.log_unread));
     const k = el("div", "au-kpis");
     k.append(kpi("Sign-ups that made no account", fmt(j.total), `the last ${j.period_days} days`),
       kpi("Name already in use", fmt(j.by_reason.name)), kpi("E-mail address already in use", fmt(j.by_reason.email)),
@@ -87,7 +88,7 @@
       const tb = el("tbody");
       for (const r of j.rows) {
         const tr = el("tr");
-        tr.append(el("td", null, r.when), el("td", null, r.why), el("td", null, r.account || "(an e-mail address)"), el("td", null, r.link ? "yes" : "no"));
+        tr.append(window.lgWhole(el("td", null, r.when)), el("td", null, r.why), el("td", null, r.account || "(an e-mail address)"), el("td", null, r.link ? "yes" : "no"));
         typedCells(tr, r);
         tb.append(tr);
       }
@@ -108,7 +109,7 @@
       const tb = el("tbody");
       for (const r of unmatched) {
         const tr = el("tr");
-        tr.append(el("td", null, r.when), el("td", null, r.why), el("td", null, "no matching audit entry"));
+        tr.append(window.lgWhole(el("td", null, r.when)), el("td", null, r.why), el("td", null, "no matching audit entry"));
         typedCells(tr, r);
         tb.append(tr);
       }

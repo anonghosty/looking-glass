@@ -59,6 +59,7 @@ import threading
 from flask import abort, g, jsonify, request
 
 import hostpat_detect as hp
+import much_viewed
 import switches
 
 # lgolink3c (the lead's (d): "the Cross window's organisation item sends LG-XO plus the AS number; the Org window sends
@@ -342,6 +343,7 @@ def install(app, ctx):
         res, p, hosts, nets = sel["res"], sel["p"], sel["hosts"], sel["nets"]
         only = set(hosts)
         rows = host_rows(res, hosts, set(sel["keys"]))
+        much_viewed.saw_ips((r["ip"] for r in rows), False)
         return jsonify(pattern=p["id"], code=sel["code"], day=res["day"],
                        days_kept=[r["day"] for r in ds], ticks=ticks, total=len(only) if want_asn else len(hosts),
                        all_total=sum(nets.values()), networks={n: {"hosts": c, "name": net_name(n)} for n, c in sorted(nets.items())},
@@ -465,6 +467,7 @@ def install(app, ctx):
             return jsonify(error=err), sel
         res, p, hosts, nets = sel["res"], sel["p"], sel["hosts"], sel["nets"]
         rows = host_rows(res, hosts, set(p["items"]))
+        much_viewed.saw_ips((r["ip"] for r in rows), False)
         return jsonify(pattern=None, pair=key, kind=p["kind"], code=None, kp_code=hp.kp_code(p["items"]), day=res["day"],
                        days_kept=[r["day"] for r in ds], ticks=[], total=len(hosts), all_total=sum(nets.values()),
                        networks={n: {"hosts": c, "name": net_name(n)} for n, c in sorted(nets.items())},

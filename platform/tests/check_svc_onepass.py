@@ -321,6 +321,23 @@ ok(f"map: {len(msels)} selections x 2 viewers: the analysis and {nd} drill-down 
    not bad, "; ".join(bad[:4]))
 wsz = as_viewer(False, lambda: RD._insight_core(mday, "time", "600+240", False))["total"]
 ok("map: the time window is a few hours, not the whole day", 0 < wsz < NM * 0.25, f"{wsz:,} of {NM:,}")
+print("map: what its sentences say of hosts, counted again from the events (2026-12-24)")
+times = {}
+for e in mev:
+    times.setdefault(e["src_ip"], set()).add(e["_t"])
+told = next((s for s in as_viewer(False, lambda: RD._insight_core(mday, "filters", "", False))["insights"] if "typically repeat every" in s), "")
+three = sum(1 for v in times.values() if len(v) >= 3)
+ok("the repeat interval is said of the hosts it is counted over: those seen at three or more different times", told.startswith("Hosts seen at three or more different times")
+   and f"of these {three:,} hosts" in told and three < sum(1 for v in times.values() if len(v) > 1), (three, told))
+import followup_signs  # noqa: E402
+hosts_ = as_viewer(False, lambda: AN._drill_core(mday, "filters", "", "hosts", False))
+strong = [r for r in hosts_["rows"] if r["score"] >= 2]
+NAMED = {"several kinds of activity": lambda f: "Several kinds of activity" in f, "several reports": lambda f: any(x.startswith("In ") for x in f),
+         "several infections": lambda f: any("infections / categories" in x for x in f),
+         "regular beaconing with critical records": lambda f: {"Regular beaconing", "Critical"} <= set(f)}
+ok("stronger signs: every sign that counts as one is named, and no counted host is without a named one", all(k in hosts_["intro"] for k in NAMED)
+   and followup_signs.signs({"a"}, {"r"}, {"i"}, .1, 1)[1] == 2 and f"{len(strong):,} of them have stronger signs" in hosts_["intro"]
+   and all(any(fn(r["followup"]) for fn in NAMED.values()) for r in strong), hosts_["intro"])
 print("TIMING (map, All events, this machine)")
 for what, fn_old, fn_new in (
         ("analysis", lambda: RD._insight_core(mday, "filters", "", False, onepass=False), lambda: RD._insight_core(mday, "filters", "", False)),

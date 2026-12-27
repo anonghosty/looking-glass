@@ -55,7 +55,7 @@ def main(path):
         seen[h]["checks"].add(r.get("check", "?"))
     bad = {h: v for h, v in seen.items() if h not in BY_DESIGN}
     ok = {h: v for h, v in seen.items() if h in BY_DESIGN}
-    print(f"Outside connections the checks tried: {len(rows)} (all refused, nothing left this computer)")
+    print(f"Outside connections the checks tried: {len(rows)} (all refused; a browser a check starts is not held or counted here)")
     for h, v in sorted(ok.items()):
         print(f"  by design, refused: {h} x{v['n']} ({BY_DESIGN[h]}) from {', '.join(sorted(v['checks'])[:6])}")
     for h, v in sorted(bad.items()):

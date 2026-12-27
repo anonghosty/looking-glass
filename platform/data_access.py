@@ -48,10 +48,10 @@ SENSITIVE = {
     "/api/beacon/finding/<fid>": ("data_viewed", "the devices behind decoded beacons (finding)"),
     "/api/findings/<fid>/again": ("data_viewed", "a finding's devices in the latest report (finding)"),
     "/api/unusual/<tid>/devices": ("data_viewed", "the devices behind an unusual activity card"),
-    # organisational patterns (hostpat.py): an analyst sees abnormal issue counts and a pattern's hosts (the Architect,
-    # 2026-12-08); a researcher's answer there is counts only and is not logged (g.data_access_skip)
+    # organisational patterns (hostpat.py): an analyst sees abnormal issue counts with their address and a pattern's
+    # counts (the Architect, 2026-12-08); a researcher's answer there is counts only and is not logged (g.data_access_skip)
     "/api/intel/patterns": ("data_viewed", "abnormal issue counts and patterns (organisational patterns)"),
-    "/api/intel/patterns/<pid>": ("data_viewed", "the hosts of a pattern (organisational patterns)"),
+    "/api/intel/patterns/<pid>": ("data_viewed", "a pattern's counts (organisational patterns)"),
     # P2: the analysts' host table of a pattern (hostpat_more.py): addresses, cities, first and last seen
     "/api/intel/patterns/<pid>/hosts": ("data_viewed", "a pattern's host table (organisational patterns)"),
     # the same host table for a Looking Glass asks row with no pattern code (hostpat_more.py, the pair route)

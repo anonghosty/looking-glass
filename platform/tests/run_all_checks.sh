@@ -25,7 +25,7 @@ if [[ "${LG_NO_OUTSIDE:-}" = 1 ]]; then LG_NO_OUTSIDE="$(mktemp)"; fi
 if [[ -n "${LG_NO_OUTSIDE:-}" ]]; then
   LG_NO_OUTSIDE_DB="$(sed -n 's/^MONGO_HOST=//p' .env 2>/dev/null | tr -d "'\"" | head -1)"
   export LG_NO_OUTSIDE LG_NO_OUTSIDE_DB PYTHONPATH="$PWD/tests/no_outside${PYTHONPATH:+:$PYTHONPATH}" MAPBOX_TOKEN="dummy-map-key-for-checks"
-  echo "Outside-connection guard on: nothing the checks do can leave this computer."
+  echo "Outside-connection guard on: no check in Python can reach outside this computer (a browser a check starts is not held by it)."
 fi
 # Is MongoDB reachable? Without it (a fresh clone, CI, a machine without the database) a check that needs the data is
 # reported as skipped, not failed; with it, a database error is a failure like any other (external review, 2026-11-12)
@@ -81,10 +81,10 @@ row_file() {
   for a in "$@"; do case "$a" in tests/*.py|tests/*.sh) echo "${a#tests/}"; return;; esac; done
   if [[ "${1:-} ${2:-}" = "bash -c" ]] && [[ "${3:-}" =~ $ROW_IN_TEXT ]]; then echo "${BASH_REMATCH[2]}"; fi
 }
-# TIMING ROWS: the checks that hold a time limit (ms or s per piece of work). Each takes the median of at least 5 runs
-# where it measures a speed, and runs ALONE: not beside any other row of any suite on this computer (the test systems
-# run several suites at once). Every other row holds a shared lock while it runs; a timing row waits for the rows
-# running now to end (new ones wait behind it) and holds the lock alone. The lock is per account, in /tmp
+# TIMING ROWS: the checks that hold a time limit (ms or s per piece of work). How often one measures is its own choice
+# (the speed check of masking takes the median of at least 5 runs). Each runs ALONE: not beside any other row of any
+# suite on this computer (the test systems run several suites at once). Every other row holds a shared lock while it
+# runs; a timing row waits for the rows running now to end (new ones wait behind it) and holds the lock alone. The lock is per account, in /tmp
 # (LG_ROW_LOCK sets another place); without flock(1) the rows run as before, one after another, and it is said once.
 TIMING_ROWS="check_masked_event_fields.py check_hostmask_timing.py check_view_cache.py check_path_shape_linear.py check_ip_find.py
 check_ip_find_spellings.py check_code_links.py check_venv_links.py check_beacon_decode.py check_beacon_budget.py
@@ -96,7 +96,7 @@ check_audit_proof_readonly.py check_audit_verify_readonly.py check_beacon_keep.p
 check_cov_lookups.py check_cve_backoff.py check_data_access.py check_download_progress.py check_fix_b03.py check_fix_b07.py
 check_hostpat_hosts_scale.py check_hostpat_routes.py check_index_refresh.py check_installer_anim.py check_masked_ids.py
 check_per_key_cache.py check_redos_bounds.py check_special_reports.py check_spike_notice.py check_timing_rows.py test_schedule.py
-check_arrive_cover_browser.py check_arrive_holds.py check_arrive_logo_loop.py test_mail_one_message.py test_name_fallback.py"
+check_outside_text_browser.py check_arrive_cover_browser.py check_arrive_holds.py check_arrive_logo_loop.py test_mail_one_message.py test_name_fallback.py"
 LG_ROW_LOCK="${LG_ROW_LOCK:-/tmp/lg-check-rows-$(id -u).lock}"
 HAS_FLOCK=0; command -v flock >/dev/null 2>&1 && HAS_FLOCK=1
 TIMING_ROWS="$TIMING_ROWS check_svcwarm4.py"      # svcwarm4: "being worked out" within 2 s, the bound (a timing row)
@@ -127,6 +127,7 @@ run() {
   local name="$1"; shift
   if [[ "$LG_SUITE" != all ]] && is_maint "$@"; then maint=$((maint + 1)); return; fi
   local rf; rf=$(row_file "$@")
+  local why above cut=300 most=400     # why: what a row that did not run (77) says; above: a red row's FAIL lines
   if [[ -n "$ONLY" ]] && [[ -z "$rf" ]]; then
     # a row without a test file cannot be looked for in LG_ROWS_ONLY: said and counted as not run, never left out in silence
     printf '%-34s ' "$name"
@@ -139,7 +140,7 @@ run() {
   if [[ -n "$ELSEWHERE" ]] && [[ -n "$rf" ]] && printf '%s\n' "$ELSEWHERE" | grep -qxF "$rf"; then elsewhere=$((elsewhere + 1)); return; fi
   if [[ "${LG_SCREENSHOTS_AT_END:-}" = 1 ]] && [[ "$rf" = check_screenshots.py ]]; then at_end=1; return; fi
   printf '%-34s ' "$name"
-  out=$(run_row "$rf" "$@" 2>&1); rc=$?
+  out=$(run_row "$rf" "$@" </dev/null 2>&1); rc=$?      # an empty keyboard input: a row that asks a question gets no answer, never waits
   if [[ $rc != 0 ]] && [[ $rc != 77 ]] && [[ $DB_UP = 0 ]] \
      && echo "$out" | grep -qE 'ServerSelectionTimeoutError|pymongo\.errors|Connection refused|No servers found'; then
     if [[ "${LG_NO_SKIP:-}" = 1 ]]; then
@@ -147,15 +148,30 @@ run() {
     fi
     echo "skipped"; skip=$((skip + 1)); skipped+=("$name"); echo "    SKIPPED: needs MongoDB, which is not reachable"; return
   fi
+  if [[ $rc = 77 ]]; then             # its SKIPPED line; without one its last line with a text, so a reason is always given
+    why=$(echo "$out" | grep -m1 SKIPPED || echo "$out" | grep -v '^[[:space:]]*$' | tail -1)
+    [[ -n "$why" ]] || why="no reason given: it printed nothing"
+  fi
   if [[ $rc = 77 ]] && [[ "${LG_NO_SKIP:-}" = 1 ]]; then
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name")
-    echo "    NOT RUN (LG_NO_SKIP=1): $(echo "$out" | grep -m1 SKIPPED | sed 's/^ *SKIPPED[^:]*: *//')"
+    echo "    NOT RUN (LG_NO_SKIP=1): $(echo "$why" | sed -E 's/^ *(SKIPPED[^:]*|NOT RUN): *//; s/^[[:space:]]*//')"
   elif [[ $rc = 0 ]] && printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | grep -qE '(^|[^0-9,./])0 ?(of|/) ?0([^0-9/]|$)'; then
     # a row that compared nothing (its last line says 0 of 0, or 0/0) is not a pass (tests/check_zero_compared.py)
     echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "    compared nothing (its last line says 0 of 0): not a pass"
   elif [[ $rc = 0 ]]; then echo "passed"; pass=$((pass + 1)); printf '%s\n' "$out" | sed -n 's/^NOTE: /    &/p'   # what a passing row wants seen
-  elif [[ $rc = 77 ]]; then echo "skipped"; skip=$((skip + 1)); skipped+=("$name"); echo "$out" | grep -m1 SKIPPED | sed 's/^/    /'
-  else echo "FAILED"; fail=$((fail + 1)); failed+=("$name"); echo "$out" | tail -15 | sed 's/^/    /'; fi
+  elif [[ $rc = 77 ]]; then echo "skipped"; skip=$((skip + 1)); skipped+=("$name"); echo "$why" | sed 's/^/    /'
+  else
+    echo "FAILED"; fail=$((fail + 1)); failed+=("$name")
+    # first the FAIL lines above its last 15 lines, which would be lost: $most at most, each cut at $cut characters
+    above=$(echo "$out" | head -n -15 | grep -E '^[[:space:]]*FAIL([^[:alnum:]_]|$)')
+    if [[ -n "$above" ]]; then
+      echo "$above" | head -n "$most" | sed -E "s/^(.{$cut}).+/\1.../; s/^/    /"
+      above=$(echo "$above" | wc -l)
+      [[ "$above" -le "$most" ]] || echo "    and $((above - most)) more"
+      echo "    its last 15 lines:"
+    fi
+    echo "$out" | tail -15 | sed 's/^/    /'
+  fi
 }
 # The checks leave no trace in this installation's own records (2026-11-29): the audit log, Trace a leak's record,
 # the setup code and the pipeline's purge record are noted here, before the first row, and compared in the last row
@@ -166,6 +182,7 @@ run "libraries (versions + behaviour)" $PY tests/check_libraries.py
 run "requirements.txt names exactly what the code imports (platform, pipeline, docs site)" $PY tests/check_requirements_complete.py
 run "Two suites: the installation's checks, the maintainer's apart; no part skipped in silence" $PY tests/check_suite_split.py
 run "Every check runs somewhere: each tests/check_* file is a row of this suite (an installation's or a maintainer's)" $PY tests/check_every_test_listed.py
+run "Which tests and made files read a changed file (readers_of.py): a workflow names check_sbom and the component list" $PY tests/check_readers_of.py
 run "The suite gives every pipeline row the platform's folder (one setting line; the certificate row's own setting; a quote in the path)" $PY tests/check_runner_platform_dir.py
 run "replay schedule"                 $PY tests/test_schedule.py
 run "new communications collections"  $PY tests/test_new_collections.py
@@ -230,6 +247,7 @@ run "Sign-ups that made no account: admin list, typed name, bad rows skipped" $P
 run "deleted accounts' e-mail as a keyed hash, the matched state, the approval warning, Disable / Enable (offline)" $PY tests/check_deleted_emails.py
 run "every setting the code reads is in .env.example and CONFIGURATION.md (shrink-only known gaps)" $PY tests/check_env_documented.py
 run "Sign-up conflicts: the auditor's view, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS) from the audit log, with what was typed" $PY tests/check_signup_conflicts_audit.py
+run "Visitors: Caddy's log read as strangers' text, the signs, who may see it, each view logged" $PY tests/check_visitors.py
 run "Sign-up conflicts: what was typed for the auditor only, the keeping time (SIGNUP_CONFLICT_KEEP_DAYS), removed by the purge, each view logged" $PY tests/check_audit_tab_values.py
 run "Held docs say what the code does: sign-up conflicts kept, reset requests, settings NOT in use, start messages, data folder (static)" $PY tests/check_held_docs_truth.py
 run "An unreadable people-codes key: the bell and one log line, the problem only (no key bytes or hash); a short key as before (temporary keys)" $PY tests/check_person_key_unreadable.py
@@ -247,6 +265,8 @@ run "ATT&CK suggestions checked against Shadowserver's pages; revised ones reach
 run "Shadowserver's fields: readable labels, its own event mapping, certificate facts, exports (offline)" $PY tests/check_shadowserver_fields.py
 run "The parts moved out of app.py still fit together (names, re-exports, routes)" $PY tests/check_moved_modules.py
 run "Passkeys and the fresh check before high-value actions" $PY tests/check_stepup.py
+run "Unusually many hosts shown to one person: counted once each, recorded, the bell; a fault never stops a page" $PY tests/check_much_viewed.py
+run "Unusually many hosts: the real pages count every host they send with its address, and nothing for a masked person" $PY tests/check_much_viewed_routes.py
 run "Connectors: the way out, keys, test before save, scope, payload" $PY tests/check_connectors.py
 run "Connectors: a target deleted, switched off or changed during a run is never re-created or sent to" $PY tests/check_connectors_worker_run.py
 run "Error words in answers: only words written for the reader"   $PY tests/check_user_words.py
@@ -259,6 +279,9 @@ run "look-ups: CVE, KEV, EPSS, Malpedia, networks, places (faked answers)" $PY t
 run "audit chain, checkpoints, the auditor's script (breaks found)" $PY tests/check_cov_audit.py
 run "Audit portal routes: permission, tabs, CSV" $PY tests/check_cov_audit_portal.py
 run "Suspicious sign-ins: the cases, roles, CSV, proof copy" $PY tests/check_signin_watch.py
+run "a browser known to an account may sign in while its address is locked, and nothing else changes" $PY tests/check_known_browsers.py
+run "names tried at the sign-in: listed for an attack only, never in the log or a file" $PY tests/check_tried_names.py
+run "decoy names: a try is a sign of an attack; who tried learns nothing, and only administrators see the names" $PY tests/check_decoy_names.py
 run "services for researchers: routes, patterns, no hosts (offline)" $PY tests/check_cov_services_kb.py
 run "findings over time: rules, retries, loop (offline)" $PY tests/check_cov_finding_watch.py
 run "report map: downloads, the received feed, command line (faked answers)" $PY tests/check_cov_report_map.py
@@ -323,7 +346,9 @@ run "slow requests logged by route only; one name-index rebuild" $PY tests/check
 run "locked sign-ins: limits, admin list and unlock" $PY tests/check_lockouts.py
 run "one address: repeated locks grow up to a cap in hours; the offline unlock tool (administrators, service stopped)" $PY tests/check_address_lock.py
 run "the first administrator: only a server command removes the account" $PY tests/check_first_administrator.py
+run "what ends a person's sessions, whatever the clock says" $PY tests/check_sessions_end.py
 run "an accounts file that cannot be read is never written over" $PY tests/check_accounts_unreadable.py
+run "text that cannot be stored is refused; saved text is shown; no audit entry is lost" $PY tests/check_stored_text.py
 run "sign-in counters: a damaged file is told and salvaged; an unlock that lifts nothing is no success" $PY tests/check_login_counters.py
 run "system alerts in the admins' bell" $PY tests/check_system_alerts.py
 run "heavy answers cached safely (per role, afresh after changes)" $PY tests/check_response_cache.py
@@ -357,6 +382,7 @@ run "code links and second names: the start, the daily check, verify_install" $P
 run "certificate links in data/tls: only root's files under /etc/letsencrypt" $PY tests/check_cert_links.py
 run "a link inside a data folder: reported, the start goes on; code folders refused" $PY tests/check_data_folder_links.py
 run "the libraries' folders walked: links out of them and second names refused" $PY tests/check_venv_links.py
+run "the code check ends with any name, and says when it did not finish" $PY tests/check_code_check_finishes.py
 run "a code folder holds only files and folders (pipe, socket, device refused)" $PY tests/check_code_specials.py
 run "every unit file at once: check --all, install --all (one sudo), health, bell" $PY tests/check_units_install_all.py
 run "a refused start under systemd: inactive, NRestarts=0, health and reload say ERROR" $PY tests/check_unit_skipped.py
@@ -371,7 +397,9 @@ run "ATT&CK Confirm all (Definitions, advisory)" $PY tests/check_confirm_all.py
 run "ATT&CK on CVE and issue cards, CTID trust" $PY tests/check_cve_attack.py
 run "failed-login counter (locks, clean-up)" $PY tests/check_login_throttle.py
 run "one worker process (gunicorn refuses more)" $PY tests/check_single_worker.py
+run "the service log (every line, a stop is no failure)" $PY tests/check_service_log.py
 run "audit write failures: bell, then the gap in the log" $PY tests/check_audit_write_failure.py
+run "the audit log after a stop: damaged, changed and past events told apart" $PY tests/check_audit_damage.py
 run "Audit proof package and continuity read without writing (shared read-only lock)" $PY tests/check_audit_proof_readonly.py
 run "the report feed's bell notices: a failed or late read" $PY tests/check_feed_alerts.py
 run "every downloaded CSV says who downloaded it and when" $PY tests/check_csv_stamp.py
@@ -446,6 +474,7 @@ run "Nested rounded corners follow the corner rule" tests/check_nested_radius.py
 run "The sign-up form only on /register" tests/check_signup_page.py
 run "The sign-in pages carry their files: nothing under /static/ signed out" tests/check_signin_inline.py
 run "Typefaces come with Looking Glass: no font host" tests/check_local_fonts.py
+run "The documentation site: its own typefaces, its security contact" tests/check_docs_site.py
 run "Sign-in page name: its own setting, none by default" tests/check_signin_name.py
 run "Network changes: certificate and MongoDB addresses" tests/check_addresses.py
 run "Accounts: sign-up links, first administrator, sign-up bell" tests/check_accounts.py
@@ -513,6 +542,7 @@ run "Every page asking for the Looking Glass drop-downs loads lg-select.js" $PY 
 run "Docs screenshots match the page files they show" $PY tests/check_screenshots.py
 run "Sign-up links: the open limit, in fixed words; no error text in answers" $PY tests/check_invite_limit.py
 run "PDF pages: no overlap, no cut-off" $PY tests/pdf_pages_check.py
+run "PDF tables as printed: no address, date, time, CVE or AS number broken in two" $PY tests/check_no_split_words.py
 run "analyst code counts: one lock per code" $PY tests/check_per_key_cache.py
 run "older days kept for analyst codes" $PY tests/check_recent_days.py
 run "Browser: keyboard, lists, cut text" $PY tests/browser_checks.py
@@ -523,10 +553,13 @@ run "Browser: drop-downs and the header menu close with the bell's timing, never
 run "Browser: the header does not shift sideways when a page grows or loses its scrollbar (scrollbar-gutter)" $PY tests/check_scrollbar_gutter_browser.py
 run "Browser: every load shows the loading screen from its first frame; a click arrival shows the logo still, one fade" $PY tests/check_arrive_cover_browser.py
 run "Browser: phones and tablets: the map bar's buttons (account, log-out), the Settings tabs, Findings cards and a long Audit code stay inside the screen" $PY tests/check_phone_fit_browser.py
+run "Browser: filled pages at 360, 390 and 768 px: nothing wider than the window, no broken word in a table, every button inside its card, no empty coloured tile" $PY tests/check_narrow_pages_browser.py
 run "Browser: the map and the Executive keep the loading screen until their first content is in, 8 s at most; nothing else changes" $PY tests/check_arrive_holds.py
 run "Browser: the loading screens' logo keeps moving in a loop until it lifts (the map, the Executive, a loading line on Unusual activity), also while the page's script is busy" $PY tests/check_arrive_logo_loop.py
 run "Browser: one Escape closes one layer (bell, menu, drop-down, hover label, question window)" $PY tests/check_escape_layers_browser.py
-run "Browser: the page policy stops a script written into a page; outside text in a name card stays text" $PY tests/check_outside_text_browser.py
+run "Browser: a click made by a script is told apart from a person's click, Enter and Space, and the mark ends after 10 seconds" $PY tests/check_hand_click_browser.py
+run "Browser: the page policy stops a script written into a page; outside text in a name card stays text; an advisory's text field keeps its limit" $PY tests/check_outside_text_browser.py
+run "Browser: Security, Code check: Check now says when a check could not finish; a name that is not UTF-8 is readable, and its command moves that file" $PY tests/check_code_check_browser.py
 run "findings (researcher → advisory)" $PY tests/check_findings.py
 run "analyst codes (analyst → researcher)" $PY tests/check_acodes.py
 run "report views, cases and advisories" $PY tests/check_combo_review.py
@@ -579,8 +612,20 @@ run "services patterns (no hosts)"     $PY tests/check_svc_patterns.py
 run "Signed-in pages and API answers: Cache-Control no-store, every role (test client)" $PY tests/check_signed_in_no_store.py
 run "Compressed answers: JSON and static text gzip, never pages or the form token; Caddy encodes only marked answers" $PY tests/check_compression.py
 run "Static files: ?v=<build tag> everywhere, long cache only for the current tag (test client)" $PY tests/check_static_cache.py
-run "Timing rows run alone (TIMING_ROWS, flock) and speed checks take the median of 5 runs" $PY tests/check_timing_rows.py
+run "Timing rows run alone (TIMING_ROWS, flock); the speed check of masking takes the median of 5 runs" $PY tests/check_timing_rows.py
 # ---- rows of the prod update's new and changed checks (registered 1 Dec, the issues group's integration)
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_fuzz_inputs.py" ]]; then run "pipeline: the fuzzing run's saved inputs through the sender check, none with a real address or name" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_fuzz_inputs.py"
+else run "pipeline: the fuzzing run's saved inputs through the sender check, none with a real address or name" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_fuzz_inputs.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_count_gaps.py" ]]; then run "pipeline: every report row and file is counted, and what was left out is said" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_count_gaps.py"
+else run "pipeline: every report row and file is counted, and what was left out is said" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_count_gaps.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_equivalence.py" ]]; then run "pipeline: the loader builds the documents the first loader built" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_equivalence.py"
+else run "pipeline: the loader builds the documents the first loader built" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_equivalence.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_load_stamps.py" ]]; then run "pipeline: what a load writes down about its days" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_load_stamps.py"
+else run "pipeline: what a load writes down about its days" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_load_stamps.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_refetch_and_rows.py" ]]; then run "pipeline: a report fetched again, and what becomes of its rows" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_refetch_and_rows.py"
+else run "pipeline: a report fetched again, and what becomes of its rows" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_refetch_and_rows.py; fi
+if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_retention.py" ]]; then run "pipeline: what is kept, and for how long" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_retention.py"
+else run "pipeline: what is kept, and for how long" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_retention.py; fi
 if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_dkim_strict.py" ]]; then run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_dkim_strict.py"
 else run "pipeline: The sender check (mail_auth.py) accepts only what RFC 6376 and RFC 8301 accept, with keys made here and DNS answered here (nothing leaves the computer" bash -c 'echo "SKIPPED: database pipeline folder not found beside the platform"; exit 77' tests/test_dkim_strict.py; fi
 if [[ -n "$DBDIR" ]] && [[ -f "$DBDIR/tests/test_download_redirects.py" ]]; then run "pipeline: Report downloads go to Shadowserver's download host only (a fake Shadowserver here; nothing leaves the computer)" bash -c "cd '$DBDIR' && .venv/bin/python tests/test_download_redirects.py"
@@ -669,6 +714,7 @@ run "The on/off settings that switch a protection: one rule, an unclear value co
 run "Every setting that loosens a check is listed with its guard; the suite's switches never in shipped code" $PY tests/check_loosening_switches.py
 run "The map's pinned events in the browser's storage ('tm.pins:<account code>', static/js/app.js and loader.js, the held copies when there are some), run" $PY tests/check_map_pins_storage.py
 run "The map's hover text (static/js/app.js geoTooltip, the held copy when there is one) shows every value as text" $PY tests/check_map_tooltip_text.py
+run "The map draws one world: no line leaves it or runs across it, also over the date line (static/js/app.js, node)" $PY tests/check_map_one_world.py
 run "Text from outside (NVD, Malpedia, MISP, CISA KEV, Shadowserver) with a script in it: shown as text on the pages, in the PDFs and downloads (node, pypdfium2)" $PY tests/check_outside_text.py
 run "The text maskers with values that are not one string (privacy.mask_text, findings.mask_text)" $PY tests/check_mask_text_types.py
 run "What a masked viewer (demo mode, the external role) gets of an event (privacy.mask_event) and of free text (privacy.mask_text)" $PY tests/check_masked_event_fields.py

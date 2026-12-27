@@ -25,6 +25,7 @@ import os
 import re
 import reqjson
 import secrets
+import stored_text
 import threading
 import time
 
@@ -55,7 +56,7 @@ class Invites:
     def _load(self):
         try:
             with open(self.path, encoding="utf-8") as fh:
-                d = json.load(fh)
+                d = stored_text.load(fh)
             return d if isinstance(d, dict) else {}
         except (OSError, ValueError):
             return {}

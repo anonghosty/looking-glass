@@ -18,7 +18,7 @@ Rows per page (NEW = must FAIL with live's files from before r26b, LG_LOGO_SERVE
  L1 NEW  then: the wrapper's computed transform differs between two reads ~0.6 s apart, the loading screen up at both
          (both reads later, by 6.8 s at most, when the sway began late: 2.6 s after its beginning at the earliest, so a
          logo that sways one round only, 2.4 s, stands still at both. It begins with the page's first picture; the map's
-         style sheet from an outside site, which that picture would wait for, is refused here)
+         libraries and their style sheet are stand-ins or refused, as in check_arrive_holds.py)
  L2 NEW  inside the unbroken busy stretch (8.0 to 9.7 s): the browser's own screencast (Page.startScreencast, frames
          from the compositor) sends two or more different pictures: it moves while the page's thread is blocked
  L3 SAME the loading screen still up after the stretch (the rows above mean something)
@@ -32,12 +32,14 @@ negatives then mean nothing). Needs Playwright with Chromium and the test databa
 (exit 77 without them). Run: .venv/bin/python tests/check_arrive_logo_loop.py"""
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PF = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, PF)
 import check_arrive_holds as H  # noqa: E402
+from sees_letters import LETTERS, letters  # noqa: E402
 
 # path, label, late answer, the logo's wrapper, "up" (the loading screen shown)
 PAGES = [
@@ -79,8 +81,6 @@ def tab(b, tok, ua, files, reduced=False):
     css = files["app.css"]
     t.ctx.route("**/static/css/app.css*", lambda route: route.fulfill(
         status=200, body=css, content_type="text/css; charset=utf-8", headers={"Cache-Control": "no-store"}))
-    # the map library's style sheet holds back the first picture for as long as its site takes; the logo needs none of it
-    t.ctx.route("https://api.mapbox.com/**/*.css*", lambda route: route.abort())
     return t
 
 
@@ -99,14 +99,16 @@ def page_run(b, tok, ua, origin, files, page, say=True):
     try:
         H.arrive(t, origin, path, {"delays": H.delays(late, 20000)})
         t.until("([s]) => !!document.querySelector(s)", [sel], timeout=15000)
-        import time
-        s0 = t.ev(LOOK, [sel, upq])
-        off = time.time() * 1000 - s0["now"]          # wall ms - page ms
+        # wall ms - page ms: the smallest of three, as an answer that came late only makes it larger
+        off = min(time.time() * 1000 - now for now in (t.ev(LOOK, [sel, upq])["now"] for _ in range(3)))
 
         def wait_to(page_ms):
             d = page_ms + off - time.time() * 1000
             if d > 0:
                 t.pg.wait_for_timeout(d)
+        # before the reads: one that comes late cannot put its start into the stretch, where the browser answers after it
+        t.cdp.on("Page.screencastFrame", frame)
+        t.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 1400, "maxHeight": 900, "everyNthFrame": 1})
         wait_to(4600)
         a = t.ev(LOOK, [sel, upq])
         begun = [x["start"] if x["start"] is not None else a["now"] for x in a.get("an") or []]
@@ -122,9 +124,6 @@ def page_run(b, tok, ua, origin, files, page, say=True):
         res["L1"] = bool(a.get("up") and c.get("up") and a.get("transform") != c.get("transform"))
         if any(x["iterations"] != "Infinity" for x in a.get("an") or []):      # one that has ended is not listed
             res["a round still going at"] = a["now"]
-        wait_to(7500)
-        t.cdp.on("Page.screencastFrame", frame)
-        t.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 1400, "maxHeight": 900, "everyNthFrame": 1})
         wait_to(10200)
         try:
             t.cdp.send("Page.stopScreencast")
@@ -168,6 +167,8 @@ def driver(origin, ck, ua):
     print(f"served from {'LG_LOGO_SERVE_DIR' if sd else 'this platform'}: {list(SERVED)}", flush=True)
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        blind = letters(b.new_page())
+        ok(LETTERS, not blind, blind)
         H.warm(b, origin, tok, ua, H.errors)
         print("\n== the loading screens' logo (r26b)", flush=True)
         for pg in PAGES:

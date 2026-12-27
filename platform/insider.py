@@ -53,6 +53,7 @@ from flask import g, jsonify, request
 
 import ip_find
 import reqjson
+import security
 
 def _env_int(name, default, lo):
     try:
@@ -102,7 +103,7 @@ TRACE_PER_DAY = 100
 TRACE_MAX_ITEMS = 1000          # lines, and addresses, a trace compares one by one (more: the exact text or file only)
 TRACE_MIN_SHARE = 0.5           # a seal is reported when it holds at least this share of what was given (or all of it)
 COPY_PER_MINUTE = 30            # copies recorded per person a minute
-BODY_LIMITS = {"/api/copy/record": 2 * TEXT_MAX + 100_000, "/api/audit/trace": TRACE_MAX_BYTES + 1_000_000}
+BODY_LIMITS = dict(zip(security.LONG_BODY_ROUTES, (2 * TEXT_MAX + 100_000, TRACE_MAX_BYTES + 1_000_000)))
 COMMON_SHARE = 0.2              # a line held by more than this share of the PEOPLE with seals does not count as a match
 PRUNE_EVERY = 86400             # seals past the retention removed once a day
 # the checks' own names in seals (lg-selftest-*, lg-test-*, and the made-up names earlier checks used: lgsu-admin,
@@ -623,6 +624,8 @@ def install(app, ctx):
         lim = BODY_LIMITS.get(request.path)
         if lim and request.method == "POST" and me() and (request.path != "/api/audit/trace" or hp("audit")):
             request.max_content_length = lim
+            if request.is_json:
+                security.json_object_or_400()      # a longer body was left to this place (security.LONG_BODY_ROUTES)
 
     @app.context_processor
     def _signed_in_name():

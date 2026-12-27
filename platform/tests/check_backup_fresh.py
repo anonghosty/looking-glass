@@ -115,8 +115,9 @@ try:
     os.environ["BACKUP_STALE_HOURS"] = "48"
     plant(P, {"at": NOW - 30 * 3600, "ok": True})
     ok("BACKUP_STALE_HOURS=48: 30 hours is not stale", bell("platform") == [], bell("platform"))
-    os.environ["BACKUP_STALE_HOURS"] = "junk"
-    ok("BACKUP_STALE_HOURS unreadable: the default 26", len(bell("platform")) == 1)
+    for odd in ("junk", "nan", "inf", "1e400"):
+        os.environ["BACKUP_STALE_HOURS"] = odd
+        ok(f"BACKUP_STALE_HOURS={odd} is no number: the default 26", len(bell("platform")) == 1)
     del os.environ["BACKUP_STALE_HOURS"]
     print("3. The Task monitor rows")
     plant(P, {"at": int(time.time()) - 27 * 3600, "ok": True, "where": "/b", "bytes": 1000})

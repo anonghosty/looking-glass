@@ -47,9 +47,9 @@
     const td = el("td");
     if (x.source === "shadowserver") {
       td.append(el("span", null, "Shadowserver"), el("span", "dz-by", "the highest severity of the records that carry it"));
-      if (x.replaced) td.append(el("span", "dz-by", `Replaces ${x.rated_by || "a researcher"}'s rating (${WORD[x.rated_level]}, ${String(x.rated_at).slice(0, 10)})`));
+      if (x.replaced) td.append(window.lgWhole(el("span", "dz-by", `Replaces ${x.rated_by || "a researcher"}'s rating (${WORD[x.rated_level]}, ${String(x.rated_at).slice(0, 10)})`)));
     } else if (x.source === "researcher") {
-      td.append(el("span", null, `Researcher/TI: ${x.rated_by || "unknown"}`), el("span", "dz-by", `rated on ${String(x.rated_at).slice(0, 10)}; no record rates it`));
+      td.append(el("span", null, `Researcher/TI: ${x.rated_by || "unknown"}`), window.lgWhole(el("span", "dz-by", `rated on ${String(x.rated_at).slice(0, 10)}; no record rates it`)));
     } else {
       td.append(el("span", null, "No record rates it"), el("span", "dz-by", "a researcher can rate it"));
     }
@@ -94,7 +94,7 @@
     }
     for (const x of r.slice(0, shown)) {
       const tr = el("tr");
-      const n = el("td"); n.append(el("b", "mono", x.name)); tr.append(n);
+      const n = el("td"); n.append(window.lgWhole(el("b", "mono", x.name))); tr.append(n);
       tr.append(el("td", null, x.kind || "–"));
       const lv = el("td"); lv.append(el("span", `dz-pill ${PILL[x.level] || ""}`.trim(), WORD[x.level] || "Not rated")); tr.append(lv);
       tr.append(source(x), action(x));

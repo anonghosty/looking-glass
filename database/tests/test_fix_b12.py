@@ -19,17 +19,22 @@
   12-13 CSV columns named like the loader's own fields (_id, filename ...) are kept under another name
   12-14 a file with no row to store (only a header) is not read again on every run
   12-15 the unused IMAP helpers are gone from the pipeline
+  12-16 the loaders of a run end with it, and its lock with them
 Made-up files in temporary folders, an in-memory stand-in for MongoDB, a fake mail server and a fake pymongo for the
 sign-in check: no database, no mailbox, no network.
 Run: .venv/bin/python tests/test_fix_b12.py"""
 import argparse
+import contextlib
 import csv
 import email
 import json
 import logging
+import multiprocessing
 import os
+import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -774,10 +779,269 @@ def t_12_15():
        not hasattr(sp, "_fetch_messages") and not hasattr(sp, "_imap_since"))
 
 
+# ================================================================== 12-16
+# It starts nothing outside its own folder: this Python with a small program written there, that program's loaders, and what
+# Python itself starts for them. It opens no network; MongoDB is a stand-in inside the program, no database of any machine.
+# It leaves no process and no folder: all of it is one process group, ended also when a check fails, a loader that is
+# missed ends by itself (NET), and the folder goes with TMP. Asked of both ways Python starts loaders: its own (3.14
+# forkserver, 3.12 and 3.13 fork) and the other one as a stand-in; each line says which. The clock is the steady one, and a
+# limit has a tenth more than it says, for a clock that runs fast.
+LOAD_PROGRAM = '''
+import json
+import logging
+import multiprocessing
+import os
+import signal
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, HERE)
+import shadowserver_pipeline as sp
+
+
+def note(what, **more):
+    """One line for the test: who, when (the steady clock, the same for every process here), what."""
+    fd = os.open(os.path.join(FOLDER, "notes"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    os.write(fd, (json.dumps({"what": what, "pid": os.getpid(), "at": time.monotonic(), **more}) + "\\n").encode())
+    os.close(fd)
+
+
+class Coll:
+    """What the loader asks of a collection. A piece of a report takes PIECE seconds to store."""
+    def __init__(self, name):
+        self.name = name
+
+    def distinct(self, *_a, **_k):
+        return []
+
+    find = distinct
+
+    def create_index(self, *_a, **_k):
+        return None
+
+    update_one = bulk_write = create_index
+
+    def insert_many(self, docs, ordered=False):
+        if self.name == "scan_x":
+            note("begin", file=docs[0]["filename"])
+            time.sleep(PIECE)
+            note("end", file=docs[0]["filename"])
+        return type("Result", (), {"inserted_ids": [0] * len(docs)})()
+
+
+class Base:
+    def __getitem__(self, name):
+        return Coll(name)
+
+
+class Client:
+    admin = type("Admin", (), {"command": staticmethod(lambda *_a, **_k: {"ok": 1})})()
+
+    def __getitem__(self, name):
+        return Base()
+
+    def close(self):
+        pass
+
+
+def mongo_client(_kwargs, **extra):
+    signal.alarm(NET)
+    if "maxPoolSize" in extra:                       # a loader's own (shadowserver_pipeline._init_worker)
+        with open("/proc/self/stat", encoding="ascii", errors="replace") as fh:
+            note("loader", born=fh.read().rpartition(")")[2].split()[19])
+    return Client()
+
+
+sp.mongo_client = mongo_client                       # here, not below: a loader that is not forked reads this file too
+
+if __name__ == "__main__":
+    signal.alarm(NET)
+    logging.basicConfig(level=logging.INFO)
+    if sys.argv[1] != "own":
+        multiprocessing.set_start_method(sys.argv[1])
+    pool = sp.ProcessPoolExecutor
+
+    def noted_pool(*a, **k):
+        note("pool", named=len(a) > 1 or k.get("mp_context") is not None)
+        return pool(*a, **k)
+    sp.ProcessPoolExecutor = noted_pool
+    if sp.hold_run_lock(os.path.join(FOLDER, "lock")) is None:
+        sys.exit("the lock of the test's own folder is held")
+    stats = Counter()
+    sp.load_into_mongo(sp.Settings(
+        env_file=Path(FOLDER) / ".env", imap_server="", imap_user="", imap_password="", imap_folder="inbox", mongo={},
+        mongo_db="x", mongo_cache_gb=0.25, base_dir=Path(FOLDER), workers=2, insert_chunk=1, download_threads=1,
+        fetch_batch=5, days=1), stats)
+    note("loaded", way=multiprocessing.get_start_method(), rows=stats["rows_inserted"], errors=stats["file_errors"])
+'''
+NET = 120                                             # seconds after which a process of 12-16 ends by itself
+BIG, SMALL = "2026-11-20-scan_x-kenya-geo.csv", "2026-11-21-scan_x-kenya-geo.csv"
+
+
+class LoadRun:
+    """The program above, started in a process group of its own; ended whole at the end of the with block."""
+    def __init__(self, name, way, piece, rows):
+        self.root = tmpdir(name)
+        d = os.path.join(self.root, "sorting_backup", "scan_x")
+        os.makedirs(d)
+        for fn, n in ((BIG, rows), (SMALL, 1)):
+            with open(os.path.join(d, fn), "w", encoding="utf-8") as fh:
+                fh.write(HEAD + "".join(f'"{fn[:10]} 01:00:{i:02d}","192.0.2.{i + 1}",23,64500\n' for i in range(n)))
+        self.program = os.path.join(self.root, "load.py")
+        with open(self.program, "w", encoding="utf-8") as fh:
+            fh.write(f"HERE, FOLDER, PIECE, NET = {HERE!r}, {self.root!r}, {piece!r}, {NET!r}\n{LOAD_PROGRAM}")
+        self.way, self.lock = way, os.path.join(self.root, "lock")
+
+    def __enter__(self):
+        env = {k: v for k, v in os.environ.items() if k != "LG_RUN_LOCK_FD"}
+        env.update(TMPDIR=self.root, MONGO_HOST="127.0.0.1", MONGO_PORT="1")
+        with open(os.path.join(self.root, "out"), "wb") as out:
+            # -B: no compiled file beside the pipeline's code, for its loaders too
+            self.proc = subprocess.Popen([sys.executable, "-B", self.program, self.way], stdin=subprocess.DEVNULL, stdout=out,
+                                         stderr=subprocess.STDOUT, env=env, cwd=self.root, start_new_session=True)
+        return self
+
+    def __exit__(self, *_exc):
+        # the process is collected only after this, so its number, which is the group's, is no other program's yet
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        self.proc.wait(30)
+
+    def ended(self):
+        """How the program ended (os.waitid's result, the process not collected), or None while it runs."""
+        return os.waitid(os.P_PID, self.proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+
+    def notes(self, what=None):
+        try:
+            with open(os.path.join(self.root, "notes"), encoding="utf-8") as fh:
+                got = [json.loads(ln) for ln in fh if ln.endswith("\n")]
+        except FileNotFoundError:
+            got = []
+        return [n for n in got if what in (None, n["what"])]
+
+    def loaders(self):
+        """The numbers of this run's own loaders that are still there: by number and time of start, never by name."""
+        there = []
+        for n in self.notes("loader"):
+            try:
+                with open(f"/proc/{n['pid']}/stat", encoding="ascii", errors="replace") as fh:
+                    f = fh.read().rpartition(")")[2].split()
+            except OSError:
+                continue
+            if f[19] == n["born"] and f[0] not in "ZX":
+                there.append(n["pid"])
+        return there
+
+    def lock_free(self):
+        """Would another run start now? Taken as a run takes it, and let go at once."""
+        fd = sp.hold_run_lock(self.lock)
+        if fd is not None:
+            os.close(fd)
+        return fd is not None
+
+    def pending(self):
+        journal = sp.Journal(Path(self.root) / ".pipeline_state.sqlite")
+        try:
+            return {fn for _c, fn in journal.pending()}
+        finally:
+            journal.close()
+
+    def said(self):
+        with open(os.path.join(self.root, "out"), encoding="utf-8", errors="replace") as fh:
+            return fh.read()[-400:]
+
+
+def wait_for(fn, seconds):
+    """fn()'s first true answer within so many seconds and a tenth more, else its last."""
+    end = time.monotonic() + seconds * 1.1
+    while not (got := fn()) and time.monotonic() < end:
+        time.sleep(0.02)
+    return got
+
+
+def whole_load(who, name, way, own):
+    """A load that ends by itself."""
+    with LoadRun(name, way, 0.1, 4) as run:
+        end = wait_for(run.ended, 60)
+        left = wait_for(lambda: not run.loaders(), 5)
+        done = (run.notes("loaded") or [{}])[0]
+        ok(f"{who}: a whole load ends with exit code 0, every row stored",
+           end and end.si_code == os.CLD_EXITED and end.si_status == 0 and done.get("rows") == 5 and done.get("errors") == 0,
+           f"seen: {end}, {done}, {run.said()}")
+        ok(f"{who}: ...its two loaders are gone, the lock is free, no file is left to do",
+           len(run.notes("loader")) == 2 and left and run.lock_free() and not run.pending(),
+           f"seen: {len(run.notes('loader'))} loaders started, still there: {run.loaders()}, lock free: {run.lock_free()}, "
+           f"files left: {run.pending()}")
+        ok(f"{who}: ...the loaders start in that way, and the pipeline itself names none",
+           done.get("way") == (own if way == "own" else way) and [n["named"] for n in run.notes("pool")] == [False],
+           f"seen: {done.get('way')}, {run.notes('pool')}")
+
+
+def cut_load(who, name, way):
+    """A load whose own Python is killed while one loader stores a piece and the other has nothing to do."""
+    def in_a_piece():
+        """The last "begin" of the big file, just written, once the small file is stored; else None."""
+        mine = [n for n in run.notes() if n.get("file") == BIG]
+        if len(run.notes("loader")) == 2 and any(n["file"] == SMALL for n in run.notes("end")) and mine \
+                and mine[-1]["what"] == "begin" and time.monotonic() - mine[-1]["at"] < 0.3:
+            return mine[-1]
+        return None
+
+    with LoadRun(name, way, 1.0, 7) as run:
+        at_work = wait_for(in_a_piece, 60)
+        if not at_work:
+            ok(f"{who}: the load came to the point where it is cut", False, f"seen: {run.notes()[-3:]}, {run.said()}")
+            return
+        os.kill(run.proc.pid, signal.SIGKILL)
+        wait_for(run.ended, 10)
+        at_once = run.lock_free()
+        cut = time.monotonic()
+        free = cut if at_once else None
+        while time.monotonic() < cut + 11 and (free is None or run.loaders()):
+            if free is None and run.lock_free():
+                free = time.monotonic()
+            time.sleep(0.05)
+        waited, left = time.monotonic() - cut, run.loaders()
+        pieces = [n for n in run.notes() if n["what"] in ("begin", "end")]
+        later = [n for n in pieces if free is not None and n["at"] > free]
+        ok(f"{who}: (one loader was storing a piece when its Python was gone)",
+           any(n["what"] == "end" and n["pid"] == at_work["pid"] and n["at"] > cut for n in pieces), f"seen: {pieces[-3:]}")
+        ok(f"{who}: another run does not start while that loader is at work", not at_once,
+           f"seen: another run got the lock at once, with loader {at_work['pid']} in the middle of a piece")
+        ok(f"{who}: the lock is free within 10 s", free is not None,
+           f"seen: still held after {waited:.1f} s; the last piece was stored {time.monotonic() - pieces[-1]['at']:.1f} s ago, "
+           f"loaders still there: {left}")
+        if free is None:
+            print(f"  --   {who}: nothing is stored once the lock is free: not asked, it was never free")
+        else:
+            ok(f"{who}: nothing is stored once the lock is free", not later,
+               f"seen: {len([n for n in later if n['what'] == 'end'])} more piece(s) stored, the last "
+               f"{later[-1]['at'] - free if later else 0:.1f} s after another run could start")
+        ok(f"{who}: no loader is left within 10 s", not left, f"seen: {len(left)} of 2 still there after {waited:.1f} s: {left}")
+        ok(f"{who}: the file that was not finished is still to be loaded", BIG in run.pending(), f"seen: {run.pending()}")
+    ok(f"{who}: the test itself leaves no loader", wait_for(lambda: not run.loaders(), 10), f"seen: {run.loaders()}")
+
+
+def t_12_16():
+    print("12-16: the loaders of a run end with it, and its lock with them")
+    own = multiprocessing.get_start_method()
+    print(f"  Python {sys.version}; it starts loaders by {own}")
+    other = "fork" if own == "forkserver" else "forkserver"
+    why = "as 3.14 does by itself" if other == "forkserver" else "as 3.12 and 3.13 do by themselves"
+    v = platform.python_version()
+    for i, (way, who) in enumerate((("own", f"Python {v}, {own}, its own way"),
+                                    (other, f"Python {v}, {other}, named by this test, {why}"))):
+        whole_load(who, f"w{i}", way, own)
+        cut_load(who, f"c{i}", way)
+
+
 try:
     for name, fn in (("12-1", t_12_1), ("12-2", t_12_2), ("12-3", t_12_3), ("12-4", t_12_4), ("12-5", t_12_5),
                      ("12-6", t_12_6), ("12-7", t_12_7), ("12-7 memory", t_12_7_memory), ("12-8", t_12_8), ("12-9", t_12_9), ("12-10", t_12_10),
-                     ("12-11", t_12_11), ("12-12", t_12_12), ("12-13", t_12_13), ("12-14", t_12_14), ("12-15", t_12_15)):
+                     ("12-11", t_12_11), ("12-12", t_12_12), ("12-13", t_12_13), ("12-14", t_12_14), ("12-15", t_12_15),
+                     ("12-16", t_12_16)):
         attempt(name, fn)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

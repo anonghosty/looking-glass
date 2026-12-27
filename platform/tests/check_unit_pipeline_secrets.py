@@ -9,17 +9,24 @@ reach (deploy/looking-glass.service.template @PIPELINE_SECRETS@, filled by deplo
 - every other InaccessiblePaths line of the template is still there; no @...@ placeholder is left
 - a folder name a unit file cannot carry (a space) is refused, never written
 - `service_unit.py check` (compare) reports an installed unit without the line as out of date, the line in its diff
+- a pipeline's folder that a further account could change, or could have put there (service_unit.py pipeline_place,
+  pipeline_code): nothing of it is shown to the services, started or updated; with one account all is as it was
 - the installer keeps its copies of database/.env in database/env_backups/ (mode 700), never beside .env
 Throwaway folders only; no systemd, no sudo. Run: .venv/bin/python tests/check_unit_pipeline_secrets.py"""
+import contextlib
+import io
 import os
 import re
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(PLAT, "deploy"))
+sys.path[:0] = [os.path.join(PLAT, "deploy"), HERE, PLAT]
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import service_unit as SU  # noqa: E402
 
 checks, fails = 0, []
@@ -107,6 +114,90 @@ try:
         SU.SYSTEMD_DIR = keep
     ok("compare says 'old', and the new text holds the line", state == "old" and line and line in rendered.splitlines(),
        (state, line))
+
+    print("== a pipeline's folder that a further account could change")
+    me, top = os.geteuid(), os.path.realpath(os.path.join(root, "a"))
+    db, name = os.path.realpath(db), "shadowserver_pipeline.py"
+    for n in ("shared", "bin"):
+        os.mkdir(os.path.join(db, n), 0o700)
+    for n in ("run.sh", "bin/tool"):
+        open(os.path.join(db, n), "w").close()
+    bind = f"BindReadOnlyPaths=-{db}/shared"
+
+    def owned(owners):
+        real = os.stat
+
+        def stat_(path, *a, **kw):
+            st = real(path, *a, **kw)
+            if not isinstance(path, (str, os.PathLike)) or os.fspath(path) not in owners:
+                return st
+            return SimpleNamespace(**{**{k: getattr(st, k) for k in dir(st) if k.startswith("st_")}, "st_uid": owners[os.fspath(path)]})
+        return mock.patch.object(os, "stat", stat_)
+
+    def answers():
+        """(what pipeline_place says, what pipeline_code says, is shared/ shown in the unit, is the rest of the folder hidden)."""
+        lines = render(plat).splitlines()
+        none = lambda *_a: ("nothing answers this", "")                # noqa: E731  (an older release)
+        return (getattr(SU, "pipeline_place", none)(plat), getattr(SU, "pipeline_code", none)(plat, name), bind in lines,
+                f"TemporaryFileSystem={db}:ro" in lines and want in lines)
+    yes = ((db, ""), (os.path.join(db, name), ""), True, True)
+    ok("one account: the services see shared/ alone, and the pipeline's code may be started", answers() == yes, answers())
+    for rel, place in (("", True), ("shared", True), (name, False), ("run.sh", False), ("bin/tool", False)):
+        x = os.path.join(db, rel).rstrip("/")
+        was = os.stat(x).st_mode & 0o7777
+        os.chmod(x, was | 0o002)
+        got = answers()
+        os.chmod(x, was)
+        ok(f"every account can write {os.path.relpath(x, top)}: nothing there is started, with its path"
+           + ("; the services see nothing of the folder" if place else "; shared/ is still shown"),
+           got[1][0] is None and f"can change {x}" in got[1][1] and (got[0][0] is None) == place and got[2] == (not place) and got[3], got)
+    os.rename(os.path.join(db, "shared"), os.path.join(top, "else"))
+    os.symlink(os.path.join(top, "else"), os.path.join(db, "shared"))
+    got = answers()
+    ok("shared/ is a link: the same", got[0][0] is None and "is a link" in got[0][1] and not got[2] and got[3], got)
+    os.remove(os.path.join(db, "shared"))
+    os.rename(os.path.join(top, "else"), os.path.join(db, "shared"))
+    os.chmod(top, 0o1777)
+    ok("in a folder where every account may write (sticky), of this account: as before", answers() == yes, answers())
+    with owned({db: me + 1}):
+        got = answers()
+    ok("…of another account there: no, whoever comes first makes such a folder", got[0][0] is None and "could be another account's" in got[0][1]
+       and got[1][0] is None and not got[2] and got[3], got)
+    os.chmod(top, 0o755)
+    with owned({db: me + 1, os.path.join(db, "shared"): me + 1}):
+        got = answers()
+    ok("two accounts, in a folder of the platform's: yes", got == yes, got)
+    env_file = os.path.join(plat, ".env")
+    open(env_file, "w").write(f"PIPELINE_DIR={other}\n")
+    with owned({db: me + 1}):
+        why = getattr(SU, "pipeline_code", lambda *_a: ("nothing answers this", ""))(plat, name, db)
+    ok("PIPELINE_DIR names another folder: the one beside, of another account, is not started", why[0] is None
+       and "names another folder than" in why[1], why)
+    os.remove(env_file)
+    got = []
+    with mock.patch.object(SU, "PROJECT", plat), mock.patch.object(os, "geteuid", lambda: 0), contextlib.redirect_stdout(io.StringIO()) as said:
+        for folder, mode in ((db, 0o755), (db, 0o777), (os.path.join(root, "none"), None)):
+            if mode:
+                os.chmod(folder, mode)
+            got.append(SU.main(["pipeline-code", name, "--folder", folder]))
+    ok("the command the shell scripts ask with, also as root: 0 with the path, 5 with the reason, 6 when there is none", got == [0, 5, 6]
+       and said.getvalue().splitlines()[0] == os.path.join(db, name) and f"can change {db}" in said.getvalue().splitlines()[1], (got, said.getvalue()))
+    roots, out = [], os.path.join(root, "helper.service")
+    for mode in (0o755, 0o777):
+        os.chmod(db, mode)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            rc = SU.main(["render-unit", "--kind", "update", "--part", "service", "--user", "lgcheck", "--project", plat, "--out", out])
+        roots.append((rc, SU._helper_root(plat), "WARNING: updates from Settings can change the platform's folder only" in said.getvalue()))
+    ok("an update from Settings may change the folder above the platform only when the pipeline there is its own; else that is said",
+       roots == [(0, os.path.dirname(plat), False), (0, plat, True)], roots)
+    text = render(plat, pdir=db)
+    os.makedirs(os.path.join(root, "systemd2"))
+    open(os.path.join(root, "systemd2", "lg-check-unit.service"), "w").write(text)
+    with mock.patch.multiple(SU, SYSTEMD_DIR=os.path.join(root, "systemd2"), PROJECT=plat):
+        state, _cur, rendered, _ = SU.compare("lg-check-unit")
+    ok("a unit written before, with shared/ in it: out of date while the folder is not used", bind in text.splitlines() and state == "old"
+       and bind not in rendered.splitlines(), (state, lines_of(rendered or "", "BindReadOnlyPaths")))
+    os.chmod(db, 0o755)
 
     print("== the installer keeps its copies of database/.env in env_backups/")
     inst = open(os.path.join(os.path.dirname(PLAT), "install.sh"), encoding="utf-8").read() \

@@ -3,13 +3,15 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The GitHub checks (.github/workflows) stay hardened (review follow-up item 7, 2026-11-15): every action pinned to a
 full commit, the MongoDB image pinned by digest with a password made in the run (none stored), a database job whose
-skips count as failures, and pip-audit pinned. Reads the workflow files beside platform/ (a release) or in
+skips count as failures, and pip-audit pinned and run every week. Reads the workflow files beside platform/ (a release) or in
 tools/release_root/ (the development tree). One row checks the workflows' test loops: every name a loop runs is a test
 file of the step's working directory (the pipeline's tests/ for working-directory: database). Without the pipeline
 beside the platform (database/ or shadowserver/), its loop names cannot be checked: the run then exits 77 (skipped,
-never a pass). Run: .venv/bin/python tests/check_ci_pins.py"""
+never a pass). Run: .venv/bin/python -B tests/check_ci_pins.py
+--exceptions FILE: ends after saying whether each exception is still needed, by pip-audit's JSON report (dependencies.yml)."""
 import datetime
 import glob
+import json
 import os
 import re
 import sys
@@ -57,22 +59,46 @@ ok("every workflow is valid YAML (no unquoted value holds ': ')", not bad_yaml, 
 uses = [(f, u) for f, s in src.items() for u in re.findall(r"uses:\s*([^\s#]+)", s)]
 loose = [f"{f}: {u}" for f, u in uses if not re.fullmatch(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}", u)]
 ok("every action is pinned to a full commit (a moved tag cannot run new code)", uses and not loose, "; ".join(loose))
+# Dependabot renews a comment only when it ends with the version, and make_sbom.py reads the version only when it stands alone
+unclear = [f"{f}: {ln.strip()}" for f, s in src.items() for ln in s.splitlines()
+           if re.match(r"\s*(?:- )?uses:", ln) and not re.search(r"\s# v\d+(\.\d+)*$", ln)]
+ok("every pin's comment is its version and nothing else (Dependabot and the component list read it)", not unclear, "; ".join(unclear))
 s = src.get("checks.yml", "")
+a = src.get("dependencies.yml", "")
 ok("MongoDB runs pinned by its image digest", re.search(r"mongo@sha256:[0-9a-f]{64}", s) is not None)
 ok("its administrator password is made in the run and masked (none stored)", "openssl rand" in s and "::add-mask::" in s
    and not re.search(r"MONGO_INITDB_ROOT_PASSWORD=(?!\"\$PW\")\S+", s))
 ok("the database checks treat a skip as a failure", "if ! python tests/$t.py" in s and "test_new_collections" in s)
 ok("libraries are checked for known vulnerabilities, with a pinned pip-audit, on the exact versions installed (the locks)",
-   re.search(r"pip-audit==\d+\.\d+\.\d+", s) is not None
-   and "pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock" in s)
+   re.search(r"pip-audit==\d+\.\d+\.\d+", a) is not None
+   and "pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock" in a)
 AUDIT = r"^\s*pip-audit --require-hashes --disable-pip -r platform/requirements\.lock -r database/requirements\.lock -r docs/requirements\.lock"
-osv = re.search(AUDIT + r" -s osv( |$)", s, re.M) is not None
+osv = re.search(AUDIT + r" -s osv( |$)", a, re.M) is not None
 ok("…asked of both lists: PyPI's (no -s) and OSV's (-s osv), which also lists known-malicious packages (2026-12-21)",
-   osv and re.search(AUDIT + r"(?!.* (-s|--vulnerability-service)\b)", s, re.M) is not None)
+   osv and re.search(AUDIT + r"(?!.* (-s|--vulnerability-service)\b)", a, re.M) is not None)
 
 # a known vulnerability is passed over only by its id, in both calls, with a VEX statement, for the locked version it was
 # decided for and until a date (docs/SECURITY.md, "Dependency policy"): {id: (library, locked version, last day)}
 EXCEPTED = {"CVE-2026-137940": ("pillow", "13.0.0", "2027-01-21")}
+
+
+def not_needed(report):
+    """[why] for each exception that pip-audit's JSON report, made without any exception, no longer supports."""
+    seen = {}
+    for lib in report["dependencies"]:
+        for v in lib.get("vulns", []):
+            for name in [v["id"], *v.get("aliases", [])]:
+                seen.setdefault(name, []).extend(v["fix_versions"])
+    return [f"{x}: fixed in {', '.join(seen[x])}: update {EXCEPTED[x][0]}, then remove the exception" if seen.get(x) else
+            f"{x}: no longer listed: read why, then remove the exception" for x in EXCEPTED if not seen.get(x) == []]
+
+
+if sys.argv[1:2] == ["--exceptions"]:
+    with open(sys.argv[2], encoding="utf-8") as fh:
+        over = not_needed(json.load(fh))
+    print("\n".join(over) or f"still needed: {', '.join(EXCEPTED)}")
+    sys.exit(1 if over else 0)
+
 # the last day counts for the maintainer and on GitHub; an installation's own run does not fail because time passed
 DATED = bool(os.environ.get("GITHUB_ACTIONS")) or os.path.isfile(os.path.join(HERE, "tools", "make_release.py"))
 
@@ -103,7 +129,7 @@ def read(path):
 
 lock = read(os.path.join(HERE, "requirements.lock"))
 vex = read(os.path.join(wf_dir, "..", "vex", "looking-glass.openvex.json"))
-bad = exception_problems(s, lock, vex, datetime.date.today().isoformat() if DATED else "")
+bad = exception_problems(a, lock, vex, datetime.date.today().isoformat() if DATED else "")
 ok("a known vulnerability is passed over only as recorded: this id, this locked version, a VEX statement, until its date", not bad, "; ".join(bad))
 C, V = "  pip-audit -r a.lock --ignore-vuln CVE-2026-137940\n", '"CVE-2026-137940"'
 ok("planted: a good exception passes; another id, none, one elsewhere, a new version, a day too late and no statement are each found",
@@ -112,6 +138,42 @@ ok("planted: a good exception passes; another id, none, one elsewhere, a new ver
        (C + C.replace("137940", "1") , "pillow==13.0.0", V, "2027-01-21"), (C + "  pip-audit -r a.lock\n" + "# --ignore-vuln", "pillow==13.0.0", V, "2027-01-21"),
        (C + "x --ignore-vuln CVE-1\n", "pillow==13.0.0", V, "2027-01-21"), (C, "pillow==13.0.1", V, "2027-01-21"),
        (C, "pillow==13.0.0", V, "2027-01-22"), (C, "pillow==13.0.0", "", "2027-01-21"))))
+
+
+def report(name, fixed, aliases=()):
+    return {"dependencies": [{"name": "x", "skip_reason": "y"}, {"name": "pillow", "version": "13.0.0", "vulns": [
+        {"id": name, "fix_versions": fixed, "aliases": list(aliases)}]}]}
+
+
+ok("planted: an exception stays while its notice is open, also under another name; a fixed version or no notice ends it",
+   not not_needed(report("CVE-2026-137940", [])) and not not_needed(report("GHSA-x", [], ["CVE-2026-137940"]))
+   and "fixed in 13.0.1" in not_needed(report("GHSA-x", ["13.0.1"], ["CVE-2026-137940"]))[0]
+   and "no longer listed" in not_needed(report("CVE-1", []))[0])
+
+
+def weekly_problems(text):
+    """Why the vulnerability check does not run by itself every week ([] when it does)."""
+    bad = []
+    if not re.search(r"^on:\n(?:  .*\n)*?  schedule:\n    - cron: \"(?!0 )[1-5]?\d \d{1,2} \* \* [0-6]\"", text, re.M):
+        bad.append("no weekly time, or one on the hour")
+    if not re.search(r"^  push:$", text, re.M) or not re.search(r"^  pull_request:$", text, re.M):
+        bad.append("not on every push and pull request")
+    job = re.search(r"^  dependencies:\n(?:(?:    .*)?\n)*", text, re.M)
+    if not job or len(re.findall(r"^          pip-audit ", job.group(0), re.M)) != 2:
+        bad.append("the job dependencies does not run both pip-audit calls")
+    elif re.search(r"^    (if|continue-on-error):", job.group(0), re.M):
+        bad.append("the job is skipped or its failure is passed over")
+    if "check_ci_pins.py --exceptions" not in text:
+        bad.append("the exceptions are not looked at")
+    return bad
+
+
+bad = weekly_problems(a)
+ok("the vulnerability check runs once a week by itself, the same job as on a pull request (2026-12-23)", not bad, "; ".join(bad))
+ok("planted: no timetable, a time on the hour, a skipped job, a lost call and a lost look at the exceptions are each found",
+   all(p != a and len(weekly_problems(p)) == 1 for p in (
+       re.sub(r"  schedule:\n.*\n", "", a), a.replace('"41 6', '"0 6'), a.replace("  dependencies:\n", "  dependencies:\n    if: false\n"),
+       a.replace("          pip-audit --", "          true --", 1), a.replace("--exceptions", "--help"))))
 
 # .github/security-insights.yml (2026-12-21): the faults its first version had, which the schema 2.2.0 refuses. The full
 # check is the schema's own: cue vet -c -d '#SecurityInsights' schema.cue security-insights.yml (before each change)
@@ -145,7 +207,7 @@ ins_path = os.path.join(wf_dir, "..", "security-insights.yml")
 ins = open(ins_path, encoding="utf-8").read() if os.path.isfile(ins_path) else ""
 ok("security-insights.yml is there, with no such fault", ins and not insights_problems(ins), "; ".join(insights_problems(ins)))
 ok("…and its claim that pip-audit asks OSV is true of the workflow", "OSV" not in ins or osv)
-ok("the workflow token stays read-only", re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", s, re.M) is not None)
+ok("the workflow token stays read-only", all(re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", w, re.M) for w in (s, a)))
 
 # every name in each test loop (any `for t in`, or a loop whose body runs tests/$v.py; see loops()) of a workflow, lines
 # joined at a trailing "\", is a test file of the step's working directory: platform -> tests/<name>.py here;

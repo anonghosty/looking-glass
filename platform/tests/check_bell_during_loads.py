@@ -205,6 +205,22 @@ if HAS:
         finally:
             LG.busy = real_busy
         ok("planted: a bell that reuses while no load runs (busy() forced) hides a new alert (the row above can fail)", hidden)
+        # a pipeline with its shared/ folder: the mail server's certificate is read once, whatever there is to say of it
+        pipe = os.path.join(tmp, "pipeline")
+        os.makedirs(os.path.join(pipe, "shared"))
+        os.environ["PIPELINE_DIR"] = pipe
+        day = lambda n: time.strftime("%Y-%m-%d", time.gmtime(time.time() + n * 86400))  # noqa: E731
+        calls, said = {}, {}
+        for what, left in (("far from its end", 80), ("near its end", 5)):
+            with open(os.path.join(pipe, "shared", "mail_cert_state.json"), "w", encoding="utf-8") as fh:
+                json.dump({"state": "good", "expires": day(left), "warn_from": day(left - 14), "seen": f"{day(0)}T00:00:00Z"}, fh)
+            al.for_user("lg-test-admin")
+            with Count() as c:
+                items = al.for_user("lg-test-admin")
+            calls[what], said[what] = c.n, any(i["id"].startswith("sys:mail-cert-ends:") for i in items)
+        os.environ["PIPELINE_DIR"] = ""
+        ok("idle, a pipeline beside it: the warning before the certificate's end costs no file call", len(set(calls.values())) == 1, calls)
+        ok("...and it is said only near the end", said == {"far from its end": False, "near its end": True}, said)
 
 print("3. Timing: an administrator's bell beside a busy load, at the service's 1 ms switch interval")
 import app as A  # noqa: E402

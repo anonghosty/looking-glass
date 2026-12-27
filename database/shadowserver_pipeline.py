@@ -48,6 +48,7 @@ import shutil
 import signal
 import sqlite3
 import sys
+import threading
 import time
 import zipfile
 import zlib
@@ -57,6 +58,7 @@ from concurrent.futures import as_completed as futures_completed
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from email.header import decode_header
+from multiprocessing import parent_process, reduction
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -64,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mail_sources  # noqa: E402  IMAP, Gmail API or Microsoft Graph (MAIL_PROVIDER)
 import zip_limits  # noqa: E402  size, ratio and file-count limits for unpacking (zip bombs)
 import report_names  # noqa: E402  which report names may become a folder and a MongoDB collection
+import listed_files  # noqa: E402  the report a file is loaded under already
 import mail_auth  # noqa: E402  who signed each report e-mail (DKIM), recorded; log only
 import report_api  # noqa: E402  the reports from Shadowserver's report API (REPORT_SOURCE=api)
 import report_types  # noqa: E402  a report type that never arrived before is logged as new
@@ -71,6 +74,7 @@ import worker_settings  # noqa: E402  Settings → Workers: the platform's reque
 import switches  # noqa: E402  the on/off settings that switch a protection, one rule
 import web_settings  # noqa: E402  the settings for the web app, without secrets
 import shared_files  # noqa: E402  shared/: what the platform's services may read
+import env_backups  # noqa: E402  old copies of a .env: here only whether one still holds the administrator account
 import retention  # noqa: E402  old sorted copies removed once in MongoDB (SORTED_KEEP_DAYS); the run's status and free disk
 import quarterly_purge  # noqa: E402  the quarterly purge, with Looking Glass's permit (rows before the cutoff, once a quarter)
 
@@ -452,11 +456,13 @@ def _say_left(s: Settings, key: str, stats: Counter) -> None:
 
 
 def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: str = "", files: list | None = None,
-                    size: int = 0) -> int:
+                    size: int = 0, noted: dict | None = None, keep_free: int = 0) -> int:
     """Saves the message's attachments and collects its links. Returns how many attachments could not be saved
     (the message is then not marked done, so the next run tries again). `files` gets every attachment name. size: the
     e-mail's own bytes; more than MAIL_SAVED_TIMES of them to save, MAIL_FILES_MAX attachments or MAIL_LINKS_MAX
-    links, raises MessageOverLimit before the file that passes it is written (0: not limited)."""
+    links, raises MessageOverLimit before the file that passes it is written (0: not limited). noted: nothing is written,
+    it gets each file's {name, size, sha256} instead (_hold asks for room first). keep_free: the disk space that must stay
+    free, else a file counts as not saved, before a byte of it is written; the log says so once a run."""
     body = []
     saved = count = 0
     new_attachments = 0
@@ -488,7 +494,7 @@ def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: st
         if filename.lower().endswith(REPORT_ATTACHMENT):
             reports += 1
         path = attach_dir / filename
-        if path.exists():
+        if noted is None and path.exists():
             stats["attachments_skipped"] += 1
             existing_attachments += 1
             log.debug("    [SKIP] already exists (attachment): %s", filename)
@@ -510,6 +516,10 @@ def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: st
             count += 1
             if size and (saved > MAIL_SAVED_TIMES * size or count > MAIL_FILES_MAX):
                 raise MessageOverLimit("too much to save")
+            if noted is not None:
+                noted.setdefault(filename, {"name": filename, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+                continue
+            zip_limits.need_free(attach_dir, keep_free, len(payload))
             atomic_write(path, payload)
             stats["attachments_saved"] += 1
             new_attachments += 1
@@ -519,7 +529,10 @@ def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: st
         except Exception as exc:  # noqa: BLE001
             failed += 1
             stats["attachments_failed"] += 1
-            log.error("    [ERROR] failed to save attachment %r: %s (retried next run)", filename, exc)
+            low_disk = isinstance(exc, zip_limits.LowDisk)
+            stats["attachments_no_room"] += low_disk
+            if not low_disk or stats["attachments_no_room"] == 1:
+                log.error("    [ERROR] failed to save attachment %r: %s (retried next run)", filename, exc)
 
     # Fallback: an e-mail without any attachment (large reports come as a link only) -> its Shadowserver links.
     # Checked 2026-11-08: when an e-mail has both, the link gives the same report as the attachment, so an e-mail
@@ -532,6 +545,8 @@ def _handle_message(msg, attach_dir: Path, stats: Counter, links: set, label: st
             raise MessageOverLimit("too many links")
         links.update(found)
 
+    if noted is not None:                                # looked at only: _hold writes the e-mail's one line
+        return failed
     parts = []
     if new_attachments:
         parts.append(f"{new_attachments} new attachment(s)")
@@ -555,13 +570,15 @@ def _filename_from_response(url: str, headers) -> str:
 
 
 OTHER = "other"
+NO_ROOM = "no room"
 
 
-def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20):
+def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20, keep_free: int = 0):
     """Returns (status, text, filename): status True = downloaded, False = already present, OTHER = already present with
-    another size than the one announced now (a corrected report?), None = failed.
+    another size than the one announced now (a corrected report?), None = failed (filename NO_ROOM: for want of disk).
     max_bytes: a download stops (and nothing is kept) past this size, ZIP_MAX_UNPACKED_MB as for the API (external
-    review, 2026-11-12: link downloads had no cap, so one link could fill the disk)."""
+    review, 2026-11-12: link downloads had no cap, so one link could fill the disk). keep_free: so much of
+    the disk stays free (zip_limits.need_free), or it is a failed download, tried again next run."""
     tmp = None
     try:
         # only Shadowserver's own download host, over https, and never redirected elsewhere: a redirect answer is
@@ -587,6 +604,7 @@ def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20)
                 return OTHER if other else False, name, name
             if announced > max_bytes:
                 return None, f"{url}: {human(announced)}, larger than {human(max_bytes)} (ZIP_MAX_UNPACKED_MB): not downloaded", ""
+            zip_limits.need_free(dest, keep_free, announced)
             tmp = path.with_name(f".{name}.part")
             size = 0
             with open(tmp, "wb") as fh:
@@ -594,12 +612,13 @@ def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20)
                     size += len(block)
                     if size > max_bytes:
                         raise OSError(f"larger than {human(max_bytes)} (ZIP_MAX_UNPACKED_MB): download stopped")
+                    zip_limits.need_free(dest, keep_free, len(block))
                     fh.write(block)
             os.replace(tmp, path)
             tmp = None
             return True, f"{name} ({human(size)})", name
     except Exception as exc:  # noqa: BLE001
-        return None, f"{url}: {exc}", ""
+        return None, f"{url}: {exc}", NO_ROOM if isinstance(exc, zip_limits.LowDisk) else ""
     finally:
         if tmp is not None:
             try:
@@ -608,7 +627,7 @@ def _download_link(session, url: str, dest: Path, max_bytes: int = 2048 * 2**20)
                 pass
 
 
-def _download_links(links, dest: Path, threads: int, stats: Counter, max_bytes: int = 2048 * 2**20) -> list:
+def _download_links(links, dest: Path, threads: int, stats: Counter, max_bytes: int = 2048 * 2**20, keep_free: int = 0) -> list:
     """Download the links; returns [(url, filename)] of those now on disk (downloaded or already there)."""
     import requests
     from requests.adapters import HTTPAdapter
@@ -622,7 +641,7 @@ def _download_links(links, dest: Path, threads: int, stats: Counter, max_bytes: 
     total = len(links)
     ok = []
     with ThreadPoolExecutor(max_workers=threads) as pool:
-        futures = {pool.submit(_download_link, session, u, dest, max_bytes): u for u in sorted(links)}
+        futures = {pool.submit(_download_link, session, u, dest, max_bytes, keep_free): u for u in sorted(links)}
         for i, fut in enumerate(futures_completed(futures), 1):
             result, text, name = fut.result()
             if result is not None:
@@ -638,6 +657,7 @@ def _download_links(links, dest: Path, threads: int, stats: Counter, max_bytes: 
                 _say_other(name, stats)
             else:
                 stats["links_failed"] += 1
+                stats["links_no_room"] += name == NO_ROOM
                 log.warning("[LINK %d/%d] FAILED %s", i, total, text)
     session.close()
     return ok
@@ -654,7 +674,8 @@ def _sender_verdict(auth, raw):
         return None
 
 
-def _sender_record(auth, key, res, msg, names, stats, action, attachments=None, qname="", not_ours=False) -> None:
+def _sender_record(auth, key, res, msg, names, stats, action, attachments=None, qname="", not_ours=False,
+                   left_out="") -> None:
     if not (auth and res):
         return
     try:
@@ -663,7 +684,9 @@ def _sender_record(auth, key, res, msg, names, stats, action, attachments=None, 
             stats[f"sender_{action}"] += 1
         if not_ours:
             stats["sender_not_ours"] += 1
-        auth[1].add(key, res, _header_text(msg.get("Subject")) or "", names, action, attachments, qname)
+        if action == "quarantined" and mail_auth.UNSIGNED_NAME in res["reason"]:
+            stats["sender_unsigned_name"] += 1
+        auth[1].add(key, res, _header_text(msg.get("Subject")) or "", names, action, attachments, qname, left_out)
         expect = getattr(auth[0], "expect", "shadowserver.org")
         if res["result"] != "pass":
             what = ("QUARANTINED: neither validly signed by %s nor sent From it, so no report is taken from it and its "
@@ -696,11 +719,54 @@ def _sender_record(auth, key, res, msg, names, stats, action, attachments=None, 
 HELD_STOP = 3
 
 
-def _hold_message(s: Settings, auth, key: str, raw: bytes, res, names, links, subject, stats: Counter, exc) -> bool:
+def _hold(s: Settings, auth, key: str, raw: bytes, msg, res, names: list, links: set, stats: Counter, room, back: str,
+          label: str, not_ours: bool = False) -> int:
+    """One e-mail the sender check refuses: its attachments go to quarantine/mail_auth/<id>/files/ (never beside meta.json or
+    a RELEASE, review 2026-11-29: such a mail released itself) and are recorded by name, size and SHA-256, its links are
+    only noted, nothing is loaded. Without room for the files the record stands alone and says so (back: how to have
+    them again). Returns how many attachments could not be saved."""
+    qdir = mail_auth.quarantine_dir(s.base_dir, key)
+    store = mail_auth.files_dir(qdir)
+    noted: dict = {}
+    failed, broke = 0, None
+    try:
+        failed = _handle_message(msg, store, Counter(), links, label, names, len(raw), noted)
+    except Exception as exc:  # noqa: BLE001  (what came before the error is kept all the same, then _hold_message takes over)
+        broke = exc
+    facts = [noted.get(n) or {"name": n, "size": None, "sha256": ""} for n in dict.fromkeys(names)]
+    left_out = _no_room(room, qdir, sum(f["size"] or 0 for f in facts) - mail_auth.files_bytes(qdir), auth, res, f"its files were not kept: %s. {back}")
+    if broke and (left_out or not noted):                # nothing to keep: no empty folder beside the record
+        raise broke
+    if not left_out:
+        store.mkdir(parents=True, exist_ok=True)
+        failed = _handle_message(msg, store, Counter(), set(), label, None, len(raw))
+        facts = mail_auth.attachment_facts(store, names)
+    else:
+        detail("[EMAIL %s] %s | %s | %d attachment(s), only recorded", label, _header_text(msg.get("Date"))[:31],
+               _header_text(msg.get("Subject"))[:90] or "(no subject)", len(facts))
+    mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, links, facts, not_ours=not_ours, left_out=left_out)
+    stats["held_no_files"] += bool(left_out)
+    _sender_record(auth, key, res, msg, names, stats, "quarantined", facts, qdir.name, not_ours=not_ours, left_out=left_out)
+    return failed
+
+
+def _no_room(room, qdir: Path, more: int, auth, res, words: str) -> str:
+    """Why a held e-mail's files, `more` bytes than its folder has already, are not kept, in the words of its record (the
+    reason goes in at %s); "" when they are."""
+    signed = mail_auth.valid_expected(res, getattr(auth[0], "expect", "shadowserver.org") if auth else "shadowserver.org")
+    why = room.refuse(more, signed)
+    if not why:
+        return ""
+    log.warning("    [SENDER] quarantine/mail_auth/%s: only its record is kept: %s", qdir.name, why)
+    return words % why
+
+
+def _hold_message(s: Settings, auth, key: str, raw: bytes, res, names, links, subject, stats: Counter, exc, room) -> bool:
     """One e-mail that could not be processed (2026-12-21): it never stops the others, and it never disappears. A copy
     of the whole message is kept in quarantine/mail_auth/<id>/files/ (mail_auth.HELD_MESSAGE), listed and purged like any
     held-back e-mail, never released (it is not a report file). True: held, so the message is finished. False: it is
-    tried again next run, because the failure is one that passes (RETRY_ERRNOS) or the copy could not be written.
+    tried again next run, because the failure is one that passes (RETRY_ERRNOS) or the copy could not be written. Without
+    room for the copy its record stands alone: `mail_auth.py again` reads the mailbox, not the copy.
     The log gets the message's key and the kind of the error, never its text (it can quote the e-mail)."""
     kind = type(exc).__name__
     if isinstance(exc, OSError) and exc.errno in RETRY_ERRNOS:
@@ -717,20 +783,26 @@ def _hold_message(s: Settings, auth, key: str, raw: bytes, res, names, links, su
     try:
         qdir = mail_auth.quarantine_dir(s.base_dir, key)
         store = mail_auth.files_dir(qdir)
-        store.mkdir(parents=True, exist_ok=True)
-        atomic_write(store / mail_auth.HELD_MESSAGE, raw)
+        copy = store / mail_auth.HELD_MESSAGE
+        left_out = _no_room(room, qdir, len(raw) - (copy.stat().st_size if copy.is_file() else 0), auth, res,
+                            "its copy was not kept: %s. It is read again all the same: python3 mail_auth.py again")
+        if not left_out:
+            store.mkdir(parents=True, exist_ok=True)
+            atomic_write(copy, raw)
         kept = [n for n in dict.fromkeys(names) if mail_auth.saved_file(store / n)] + [mail_auth.HELD_MESSAGE]
         facts = mail_auth.attachment_facts(store, kept)
-        mail_auth.write_meta(qdir, key, rec, subject, kept, links, facts, not_ours=not_ours)
+        mail_auth.write_meta(qdir, key, rec, subject, kept, links, facts, not_ours=not_ours, left_out=left_out)
     except Exception as why:  # noqa: BLE001
         stats["emails_retry"] += 1
         log.error("    [E-MAIL] %.120r could not be processed (%s) and no copy of it could be kept (%s): tried again next "
                   "run", key, kind, type(why).__name__)
         return False
     stats["emails_held_other" if not_ours else "emails_held"] += 1
-    log.error("    [E-MAIL] %.120r could not be processed (%s): a copy is held in quarantine/mail_auth/%s/, a "
+    stats["held_no_files"] += bool(left_out)
+    log.error("    [E-MAIL] %.120r could not be processed (%s): it is held in quarantine/mail_auth/%s/, a "
               "report in it may be missing", key, kind, qdir.name)
-    _sender_record(auth, key, rec, {"Subject": subject}, kept, stats, "quarantined", facts, qdir.name, not_ours=not_ours)
+    _sender_record(auth, key, rec, {"Subject": subject}, kept, stats, "quarantined", facts, qdir.name, not_ours=not_ours,
+                   left_out=left_out)
     return True
 
 
@@ -827,12 +899,46 @@ def _listed(src, days: int) -> list:
         raise _mailbox_failed(exc) from exc
 
 
+def _waited(s: Settings, state, src, listed: set, stats: Counter) -> list:
+    """[(key, id)] of the e-mails that waited for room on the disk and are not listed any more, once there is room: for the same
+    reading as every other, sender check and limits included. The mail record failing here never stops a run: then none waits."""
+    try:
+        stats["emails_waited_out"] = len(state.give_up_waiting() - listed)       # one that is listed is read anyway
+        left = [w for w in state.waiting() if w[0] not in listed]
+        if left:
+            zip_limits.need_free(s.attachments_dir, s.zip_limits.keep_free)
+    except sqlite3.Error as exc:
+        log.warning("The e-mails that wait for room on the disk could not be looked up: %s", type(exc).__name__)
+        return []
+    except zip_limits.LowDisk:
+        log.warning("%d older e-mail(s) still wait for room on the disk", len(left))
+        return []
+    items = [it for it in (src.again(*w) for w in left) if it]
+    if items:
+        log.info("%d older e-mail(s) that waited for room on the disk are asked for again", len(items))
+    return items
+
+
+def _keep_waiting(state, src, keys: list, ids: dict) -> None:
+    """Notes the e-mails whose files found no room this run (ids: {key: id}), so they are asked for again when no longer listed."""
+    lasting = getattr(src, "lasting", None)
+    if not lasting:
+        return
+    items = [(k, ref) for k, ref in ((k, lasting(k, ids[k])) for k in keys if k in ids) if ref]
+    try:
+        over = state.wait_for_room(items, getattr(src, "missing", ()))
+    except sqlite3.Error as exc:
+        log.warning("The e-mails that wait for room on the disk could not be noted: %s", type(exc).__name__)
+        return
+    if over:
+        log.warning("%d more e-mail(s) wait for room on the disk than can be noted: once older than EMAIL_DAYS they need "
+                    "shadowserver run --days N", over)
+
+
 def _note_certificate(src, stats: Counter) -> None:
     """The mail server's certificate for the bell (retention.status), and a line in the log while an expired one is accepted."""
-    note = getattr(src, "cert_note", None)               # an IMAP mailbox only
-    word = note() if note else ""
-    if word:
-        stats["mail_cert"] = word
+    if getattr(src, "cert", ""):                         # an IMAP mailbox whose certificate this run saw
+        stats["mail_cert"] = src.cert_note()
     if not isinstance(src, mail_sources.ImapSource):
         return
     how = src.accepted_how()
@@ -895,6 +1001,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     read_now: set[str] = set()                           # held on an earlier run, processed on this one
     per_message: dict[str, set] = {}
     unfinished: set[str] = set()
+    no_room: list[str] = []
     saved_files: list[tuple[str, str]] = []
     # the sender check (mail_auth.py): every message's DKIM signature, recorded. MAIL_AUTH=log only records;
     # MAIL_AUTH=enforce holds back (quarantines) a message that does not pass
@@ -917,6 +1024,9 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                     "nothing unchecked is loaded. It is tried again next run.",
                     "Block mode is on but the sender check could not run, so no e-mail was read") from exc
             log.warning("Sender check unavailable this run: %s", exc)
+    room = zip_limits.Room(s.base_dir, lambda: mail_auth.held_bytes(s.base_dir), s.zip_limits.max_held, s.zip_limits.keep_free,
+                           "QUARANTINE_MAX_MB")
+    back = getattr(src, "back", mail_sources.BACK_BY_MOVE)
     saved_files += _take_releases(s, state, auth, stats, per_message)
     links |= state.wanted()
     try:
@@ -925,6 +1035,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
         if getattr(src, "headers_refused", 0):
             log.warning("%d e-mail(s) are listed by their number alone: the mail server did not hand over their headers",
                         src.headers_refused)
+        items = items + _waited(s, state, src, {it[0] for it in items}, stats)
         again = _asked_again(s)
         done = set() if refetch else state.done_messages() - again.keys()
         legacy = getattr(src, "legacy", {}) or {}            # keys of earlier versions (Message-ID): handled already
@@ -949,18 +1060,10 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                 if res and mail_auth.not_from_expected(res, getattr(auth[0], "expect", "shadowserver.org")):
                     # neither validly signed by Shadowserver nor sent From it (the user, 2026-11-29: spam signed by other
                     # domains; 2026-11-30: unsigned mail and a forged Shadowserver signature too): quarantined
-                    # whatever the blocking setting, no report taken from it, its links only noted (never fetched); its
-                    # attachments kept in quarantine/mail_auth/<id>/files/ (never beside meta.json or a RELEASE, review
-                    # 2026-11-29) and recorded by name, size and SHA-256
-                    qdir = mail_auth.quarantine_dir(s.base_dir, key)
-                    store = mail_auth.files_dir(qdir)
-                    store.mkdir(parents=True, exist_ok=True)
-                    if _handle_message(msg, store, Counter(), mine, f"{n}/{total} (quarantined: not from Shadowserver)",
-                                       names, len(raw)):
+                    # whatever the blocking setting, no report taken from it, its links never fetched
+                    if _hold(s, auth, key, raw, msg, res, names, mine, stats, room, back,
+                             f"{n}/{total} (quarantined: not from Shadowserver)", not_ours=True):
                         unfinished.add(key)              # an attachment could not be saved: fetched again next run
-                    facts = mail_auth.attachment_facts(store, names)
-                    mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, mine, facts, not_ours=True)
-                    _sender_record(auth, key, res, msg, names, stats, "quarantined", facts, qdir.name, not_ours=True)
                     per_message[key] = set()
                     continue
                 if blocking and not res:                 # the check gave nothing: never taken unchecked, tried next run
@@ -972,22 +1075,17 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                     _sender_record(auth, key, res, msg, [], stats, "retry")
                     continue
                 if blocking and res["result"] in mail_auth.BLOCK:
-                    # held back: its attachments go to quarantine/mail_auth/<id>/, its links are only noted, nothing is
-                    # loaded; an administrator can release it (Audit portal, or python3 mail_auth.py release <id>). The
-                    # attachments go to the folder's files/ subfolder: an attachment named RELEASE or meta.json is never
-                    # read as the folder's own (review 2026-11-29: such a mail released itself)
-                    qdir = mail_auth.quarantine_dir(s.base_dir, key)
-                    store = mail_auth.files_dir(qdir)
-                    store.mkdir(parents=True, exist_ok=True)
-                    if _handle_message(msg, store, Counter(), mine, f"{n}/{total} (held back)", names, len(raw)):
+                    # held back until an administrator releases it (Audit portal, or python3 mail_auth.py release <id>)
+                    if _hold(s, auth, key, raw, msg, res, names, mine, stats, room, back, f"{n}/{total} (held back)"):
                         unfinished.add(key)              # a held-back attachment could not be saved: fetched again next run
-                    facts = mail_auth.attachment_facts(store, names)
-                    mail_auth.write_meta(qdir, key, res, _header_text(msg.get("Subject")), names, mine, facts)
-                    _sender_record(auth, key, res, msg, names, stats, "quarantined", facts, qdir.name)
                     per_message[key] = set()             # handled: kept in quarantine, not fetched again
                     continue
-                if _handle_message(msg, s.attachments_dir, stats, mine, f"{n}/{total}", names, len(raw)):
+                full = stats["attachments_no_room"]
+                if _handle_message(msg, s.attachments_dir, stats, mine, f"{n}/{total}", names, len(raw),
+                                   keep_free=s.zip_limits.keep_free):
                     unfinished.add(key)                  # an attachment could not be saved: not done, try again
+                if stats["attachments_no_room"] > full:
+                    no_room.append(key)
                 _sender_record(auth, key, res, msg, names, stats, "kept")
                 per_message[key] = mine
                 if mail_auth.was_held(s.base_dir, key):
@@ -1005,7 +1103,7 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
                 except Exception:  # noqa: BLE001
                     subject = ""
                 before = mail_auth.was_held(s.base_dir, key)
-                if _hold_message(s, auth, key, raw, res, names, mine, subject, stats, exc):
+                if _hold_message(s, auth, key, raw, res, names, mine, subject, stats, exc, room):
                     per_message[key] = set()             # held: finished, not fetched again
                     held_signed += bool(res) and res["result"] == "pass" and not before
                 else:
@@ -1035,7 +1133,8 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     if new_links:
         log.info("Downloading %d Shadowserver link(s) with %d threads (%d downloaded on earlier runs)",
                  len(new_links), s.download_threads, stats["links_known"])
-        got = _download_links(new_links, s.attachments_dir, s.download_threads, stats, max_bytes=s.zip_limits.max_unpacked)
+        got = _download_links(new_links, s.attachments_dir, s.download_threads, stats, max_bytes=s.zip_limits.max_unpacked,
+                              keep_free=s.zip_limits.keep_free)
         state.mark_links(got)
         ok_links |= {u for u, _ in got}
     state.wanted()                                       # those downloaded now go
@@ -1045,6 +1144,9 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
     finished = [k for k, ls in per_message.items() if ls <= ok_links and k not in unfinished]
     state.mark_files([(f, k) for f, k in saved_files if (s.attachments_dir / f).exists()])      # before its e-mail is done:
     state.mark_messages(finished)                        # a file found broken later always finds its e-mail
+    if stats["links_no_room"]:
+        no_room += [k for k, ls in per_message.items() if not ls <= ok_links]
+    _keep_waiting(state, src, no_room, dict(todo))
     stats["emails_open"] = len(unfinished)
     _close_again(s, finished, again, read_now)
     if unfinished:
@@ -1076,12 +1178,13 @@ def pull_emails(s: Settings, stats: Counter, refetch: bool = False) -> None:
 # --------------------------------------------------------------------------- stage 1b: unzip + sort
 
 def _extract_zip(zip_path: Path, unzipped_dir: Path, sorting_dir: Path,
-                 limits: zip_limits.Limits = zip_limits.Limits(), quarantined: list | None = None) -> str:
+                 limits: zip_limits.Limits = zip_limits.Limits(), quarantined: list | None = None,
+                 listed: listed_files.Listed | None = None) -> str:
     """Extract one zip. Report CSVs go to sorting_backup/<service>/ (overwrite), everything else to
     unzipped_backup/<zipname>/ like before. Everything is unpacked into a .partial folder first, within the limits of
     zip_limits.py (real bytes counted), and only moved into place once the whole zip is unpacked: a zip that breaks
     a limit halfway leaves nothing behind, and is quarantined. `quarantined` gets the name of every report file moved
-    to quarantine for its report name (counted for the run's status; it was only in the log)."""
+    to quarantine for its report name (counted for the run's status; it was only in the log). listed: see _report_of."""
     target = unzipped_dir / zip_path.name
     if target.exists():
         return "zips_skipped", []
@@ -1112,12 +1215,12 @@ def _extract_zip(zip_path: Path, unzipped_dir: Path, sorting_dir: Path,
                     log.warning("[NAMED BY A KNOWN TYPE] %s (in %s) -> %s (its name is not one the pattern takes)",
                                 base, zip_path.name, fb[0])
                 zip_limits.copy_member(zf, info, tmp / f".route-{i}", budget)
-                staged.append((tmp / f".route-{i}", sorted_name(base), fb[0] if fb else m.group(1)))
+                staged.append((tmp / f".route-{i}", sorted_name(base), fb[0] if fb else m.group(1), bool(fb)))
         # a Special Report's own name (special-badbox -> special_badbox): cut where the country part begins, learnt from
         # the ordinary reports sorted before and those in this zip (report_names.special_name)
         tails = report_names.learn_tails(sorting_dir) | {
-            t for _, b, g in staged if (t := report_names.country_tail(b, g))}
-        staged = [(p, b, report_names.special_name(b, g, tails)) for p, b, g in staged]
+            t for _, b, g, _ in staged if (t := report_names.country_tail(b, g))}
+        staged = [(p, b, _report_of(listed, b, report_names.special_name(b, g, tails), fb)) for p, b, g, fb in staged]
         routed = []
         for path, base, service in staged:                 # the whole zip is unpacked: now move the reports in
             if not report_names.valid(service):            # an unusable report name never reaches MongoDB
@@ -1158,7 +1261,7 @@ def _extract_zip(zip_path: Path, unzipped_dir: Path, sorting_dir: Path,
         # the same zip fails the same way every run, so it is quarantined like a refused one (review 2026-11-13: it was
         # retried for ever and its reports never loaded). A full disk is not the zip's fault: retried next run.
         shutil.rmtree(tmp, ignore_errors=True)
-        if exc.errno in RETRY_ERRNOS:
+        if exc.errno in (*RETRY_ERRNOS, errno.EACCES, errno.EPERM):     # a folder root made (sudo) is not the zip's fault either
             return "zips_failed", [str(exc)]
         reason = f"could not be unpacked: {exc.strerror or exc.__class__.__name__}" + (
             f" ({os.path.basename(str(exc.filename))})" if exc.filename else "")
@@ -1249,7 +1352,17 @@ def _what_next(reopened: int) -> str:
     return "not in the mail record: run with --days N --all to fetch it again"
 
 
-def _sort_loose(s: Settings, path: Path, api_types: dict, known: set, tails: set, stats: Counter) -> bool:
+def _report_of(listed: listed_files.Listed | None, fn: str, by_name: str, fallback: bool) -> str:
+    """The report a file is sorted into: the one its name gives. A Special Report's name and a fallback's are learnt from other
+    files, so they can change between runs: such a file goes where it is loaded already (listed; None: no database to ask)."""
+    special = by_name.startswith("special")
+    if not listed or not (fallback or special):
+        return by_name
+    return listed.report_of(fn, by_name, "" if fallback else "special")
+
+
+def _sort_loose(s: Settings, path: Path, api_types: dict, known: set, tails: set, stats: Counter,
+                listed: listed_files.Listed | None = None) -> bool:
     """One loose file of attachments_backup/ or unzipped_backup/: a report CSV goes to its report's folder, or to quarantine
     when its report name cannot be used. False: a CSV whose name is not a report file name, never loaded (counted and
     listed, count audit 2026-11-26: "-kenya.csv", "-ke-cidr.csv" stayed in unzipped_backup without a word)."""
@@ -1263,6 +1376,7 @@ def _sort_loose(s: Settings, path: Path, api_types: dict, known: set, tails: set
         log.warning("[NAMED BY %s] %s -> %s (its name is not one the pattern takes)",
                     "THE API'S TYPE" if fb[1] == "api" else "A KNOWN TYPE", fn, fb[0])
     rname = fb[0] if fb else report_names.special_name(fn, m.group(1), tails)   # "special-x" loads as special_x
+    rname = _report_of(listed, sorted_name(fn), rname, bool(fb))
     if not report_names.valid(rname):                      # an unusable report name never reaches MongoDB
         report_names.quarantine(path, s.base_dir, rname)
         log.warning("[QUARANTINE] %s: %s. Moved to quarantine/%s/", fn, report_names.why(rname), report_names.FOLDER)
@@ -1290,7 +1404,16 @@ def _service_folders(sorting_dir: Path) -> list:
     return out
 
 
-def unzip_and_sort(s: Settings, stats: Counter) -> None:
+def listed_in_mongo(s: Settings, allowed) -> listed_files.Listed:
+    """The files MongoDB lists as loaded, for unzip_and_sort. allowed(): may this run speak to that MongoDB?"""
+    def db():
+        if not allowed():
+            raise PermissionError("the MongoDB certificate rules are not met")
+        return mongo_client(s.mongo, serverSelectionTimeoutMS=10000)[s.mongo_db]
+    return listed_files.Listed(db, s.sorting_dir)
+
+
+def unzip_and_sort(s: Settings, stats: Counter, listed: listed_files.Listed | None = None) -> None:
     for d in (s.attachments_dir, s.unzipped_dir, s.sorting_dir):
         d.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
@@ -1314,7 +1437,7 @@ def unzip_and_sort(s: Settings, stats: Counter) -> None:
         total = len(todo)
         quarantined: list = []                 # report files moved to quarantine for their name (list.append: thread-safe)
         with ThreadPoolExecutor(max_workers=threads) as pool:
-            futures = {pool.submit(_extract_zip, z, s.unzipped_dir, s.sorting_dir, s.zip_limits, quarantined): z
+            futures = {pool.submit(_extract_zip, z, s.unzipped_dir, s.sorting_dir, s.zip_limits, quarantined, listed): z
                        for z in todo}
             for i, fut in enumerate(futures_completed(futures), 1):
                 z = futures[fut]
@@ -1348,7 +1471,7 @@ def unzip_and_sort(s: Settings, stats: Counter) -> None:
             dirs[:] = [d for d in dirs if not d.endswith(".partial")]
             for fn in sorted(files):
                 try:                                       # one file never stops the others, nor the run (2026-12-21)
-                    if not _sort_loose(s, Path(root, fn), api_types, known, tails, stats):
+                    if not _sort_loose(s, Path(root, fn), api_types, known, tails, stats, listed):
                         not_matched.append(os.path.relpath(os.path.join(root, fn), s.base_dir))
                 except Exception as exc:  # noqa: BLE001
                     stats["file_errors"] += 1
@@ -1526,10 +1649,41 @@ def json_doc(path: str, filename: str, category: str) -> dict:
 # --------------------------------------------------------------------------- stage 2: workers
 
 _WORKER_DB = None
+_PIECE = threading.Lock()                                # a loader's own: held while it stores a piece of a file
 
 
-def _init_worker(mongo_kwargs: dict, db_name: str, log_level: int) -> None:
+class RunLock:
+    """The descriptor that holds the run lock, handed to every loader: another run starts only once the last one has ended.
+    A loader that is forked has it already; one started in another way gets its own copy with its start values."""
+    held = None                                          # this process's own, set by hold_run_lock; a loader's: _init_worker
+
+    def __init__(self, fd: int):
+        self.fd = fd
+
+    def __reduce__(self):
+        return _run_lock_of, (reduction.DupFd(self.fd),)
+
+
+def _run_lock_of(dup) -> RunLock:
+    return RunLock(dup.detach())
+
+
+def _end_with_run(parent) -> None:
+    """A loader ends when the run's main process is gone (killed, out of memory), between two pieces of a file and never in
+    one: while MongoDB does not answer, it keeps the run lock until its piece has failed. Lost then: the rows read but not
+    sent (the file is still in the journal: the next run loads it again, and those stored are refused as duplicates), log
+    output not yet written, and the sign-off to MongoDB, which ends the session itself."""
+    parent.join()
+    _PIECE.acquire()
+    os._exit(1)
+
+
+def _init_worker(mongo_kwargs: dict, db_name: str, log_level: int, run_lock: RunLock | None = None) -> None:
     global _WORKER_DB
+    RunLock.held = run_lock
+    parent = parent_process()
+    if parent is not None:                               # None: not a process of its own
+        threading.Thread(target=_end_with_run, args=(parent,), daemon=True).start()
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # parent handles Ctrl-C
     logging.basicConfig(level=log_level, format="%(asctime)s %(levelname)-7s [w%(process)d] %(message)s")
     logging.getLogger("pymongo").setLevel(logging.WARNING)
@@ -1618,13 +1772,14 @@ def load_file(category: str, path: str, filename: str, chunk: int) -> dict:
         res["size"] = res["mtime_ns"] = res["sha256"] = None
 
     def push(docs):
-        ins, dup, bad = _insert_docs(coll, docs)
-        res["rows"] += len(docs)
-        res["inserted"] += ins
-        res["duplicates"] += dup
-        res["failed"] += bad
-        if ins:
-            stamp_loaded(category, filename, ins)
+        with _PIECE:
+            ins, dup, bad = _insert_docs(coll, docs)
+            res["rows"] += len(docs)
+            res["inserted"] += ins
+            res["duplicates"] += dup
+            res["failed"] += bad
+            if ins:
+                stamp_loaded(category, filename, ins)
 
     if filename.lower().endswith(".csv"):
         own = 0
@@ -2078,7 +2233,7 @@ def load_into_mongo(s: Settings, stats: Counter) -> None:
         lost: list = []
         stop_now = False
         pool = ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
-                                   initargs=(s.mongo, s.mongo_db, log_level))
+                                   initargs=(s.mongo, s.mongo_db, log_level, RunLock.held))
 
         def submit_next() -> bool:
             task = next(pending, None)
@@ -2179,6 +2334,15 @@ def load_into_mongo(s: Settings, stats: Counter) -> None:
 
 # --------------------------------------------------------------------------- check
 
+def _listed_twice(db) -> tuple:
+    """(status, name, detail) of the check: the Special Report files that are listed under more than one report. Reads only."""
+    twice = sorted(f for f in listed_files.read(db, "special")[1] if f)
+    if not twice:
+        return "OK", "Special Reports", "each file is listed under one report"
+    return "WARN", "Special Reports", (f"{len(twice):,} file(s) are listed under more than one report, so their rows can count twice "
+                                       f"(nothing was removed): {', '.join(twice[:10])}{' ...' if len(twice) > 10 else ''}")
+
+
 def run_checks(s: Settings) -> int:
     results: list[tuple[str, str, str]] = []
 
@@ -2273,6 +2437,7 @@ def run_checks(s: Settings) -> int:
             add("WARN" if not_loaded else "OK", "services loaded",
                 f"not yet in MongoDB: {', '.join(not_loaded[:10])}{' ...' if len(not_loaded) > 10 else ''}"
                 if not_loaded else f"all {len(on_disk)} service folders present")
+        add(*_listed_twice(db))
         client.close()
     except PyMongoError as exc:
         add("FAIL", "mongodb connection", f"{exc.__class__.__name__}: {str(exc)[:200]}")
@@ -2324,7 +2489,7 @@ def fetch_reports(s: Settings, stats: Counter, refetch: bool = False) -> None:
 
     def by_api():
         report_api.pull(s.base_dir, s.attachments_dir, s.days, s.download_threads, stats, log, env, refetch,
-                        max_mb=max(1, s.zip_limits.max_unpacked // 2**20))
+                        max_mb=max(1, s.zip_limits.max_unpacked // 2**20), keep_free=s.zip_limits.keep_free)
 
     def by_mail():
         pull_emails(s, stats, refetch=refetch)
@@ -2394,34 +2559,32 @@ def hold_run_lock(path) -> int | None:
     it. A run started by run.sh already holds it through the descriptor it inherited: that one is used (flock on the same
     open file is this run's own lock). Audit 2026-11-27: only run.sh took it, so the script started by itself (cron, by
     hand) could run beside another run.
-    run.sh says which descriptor it is (LG_RUN_LOCK_FD=9); without that, the open descriptors are looked through
-    (/proc/self/fd). The lock file is opened read-only and made 0644, as run.sh does (review r2): flock needs no write
-    access, so a lock file left by a run as root (sudo ./run.sh) no longer makes every later run fail. With one
-    account for the pipeline and the platform, shared_files.settle closes it right after."""
+    run.sh says which descriptor it is (LG_RUN_LOCK_FD); without that, the open descriptors are looked through
+    (/proc/self/fd). The lock file is opened read-only (flock needs no write access) and made 0600;
+    shared_files.settle lets a platform of another account in right after. A lock is held only while the file at the
+    path is the one that was locked: a run may have put a new one there (run.sh)."""
     path = str(path)
-    try:
-        want = os.stat(path, follow_symlinks=False)
-    except OSError:
-        want = None
 
     def same_file(fd) -> bool:
         try:
-            st = os.fstat(fd)
+            return os.path.samestat(os.fstat(fd), os.stat(path, follow_symlinks=False))
         except OSError:
             return False
-        return want is not None and (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino)
 
     def take(fd) -> bool:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
         except OSError:
             return False
+        if not same_file(fd):
+            return False
+        RunLock.held = RunLock(fd)                       # goes along to the loaders
+        return True
 
     told = (os.environ.get("LG_RUN_LOCK_FD") or "").strip()
     if told.isdigit() and same_file(int(told)) and take(int(told)):
         return int(told)
-    if want is not None and os.path.isdir("/proc/self/fd"):
+    if os.path.isdir("/proc/self/fd"):
         for name in os.listdir("/proc/self/fd"):
             try:
                 fd = int(name)
@@ -2429,13 +2592,7 @@ def hold_run_lock(path) -> int | None:
                 continue
             if same_file(fd) and take(fd):
                 return fd
-    fd = os.open(path, os.O_RDONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o644)
-    try:
-        st = os.fstat(fd)
-        if st.st_uid == os.geteuid() and st.st_mode & 0o777 != 0o644:
-            os.fchmod(fd, 0o644)            # the run's umask (077) left it 0600: a platform of another account reads it
-    except OSError:
-        pass
+    fd = os.open(path, os.O_RDONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
     if not take(fd):
         os.close(fd)
         return None
@@ -2485,7 +2642,9 @@ def main(argv=None) -> int:
             env_file = Path(args.env_file).expanduser().resolve()
             pre = worker_settings.read_env(env_file)
             base = Path(pre.get("DATA_DIR") or PROJECT_DIR).expanduser().resolve()
-            worker_settings.apply_requests(worker_settings.find_platform_data(PROJECT_DIR, pre), env_file, base, log)
+            pdata = worker_settings.find_platform_data(PROJECT_DIR, pre, lambda why: log.warning(
+                "Settings → Workers requests are not read this run: %s", why))
+            worker_settings.apply_requests(pdata, env_file, base, log)
         except Exception as exc:  # noqa: BLE001  (never stops the run)
             log.warning("Settings → Workers requests could not be applied this run: %s", exc)
     s = load_settings(args)
@@ -2511,13 +2670,19 @@ def main(argv=None) -> int:
 
     stats: Counter = Counter()
     stats["bad_numbers"] = bad_numbers
+    stats["platform_code_why"] = shared_files.platform_code(PROJECT_DIR, os.environ)[1]
+    stats["platform_data_why"] = shared_files.platform_data(PROJECT_DIR, os.environ)[1]
+    stats["code_links_why"] = os.environ.get("LG_LINKS_WHY", "")
+    stats["env_copies"] = env_copies(PROJECT_DIR, os.environ)
+    stats["as_root"] = int(root_for_another(PROJECT_DIR))
     t0 = time.monotonic()
     failed = False
+    tls_rules_met = functools.cache(lambda: mongo_tls_rules(stats))      # once a run, before anything is sent to MongoDB
     try:
         if args.stage in ("all", "email"):
             fetch_reports(s, stats, refetch=args.all)
-            unzip_and_sort(s, stats)
-        if args.stage in ("all", "load") and not mongo_tls_rules(stats):
+            unzip_and_sort(s, stats, listed_in_mongo(s, tls_rules_met))
+        if args.stage in ("all", "load") and not tls_rules_met():
             # a HARD certificate rule not met: nothing is sent to that MongoDB this run (the files wait on disk)
             log.error("[TLS] not loading this run: the MongoDB certificate rules above are not met")
         elif args.stage in ("all", "load"):
@@ -2547,6 +2712,17 @@ def main(argv=None) -> int:
         shared_files.after_run(PROJECT_DIR, s.base_dir, os.environ, log)
     log.info("Done in %.1fs", time.monotonic() - t0)
     return 1 if run_errors(stats) else 0
+
+
+def env_copies(pdir, env) -> list:
+    """The names of the platform folders not in use where a copy of .env still holds the MongoDB administrator account: only the
+    folder's name, never anything from the copy."""
+    return [d.name for d in shared_files.unused_platforms(pdir, env) if env_backups.left_in(d)]
+
+
+def root_for_another(pdir) -> bool:
+    """True for a run as root in a folder that belongs to another account (sudo ./run.sh, or root's crontab)."""
+    return os.geteuid() == 0 and os.stat(pdir).st_uid != 0
 
 
 def _n(stats, key) -> int:
@@ -2596,7 +2772,7 @@ def run_problems(stats) -> tuple[list, list]:
         "(raise REPORT_API_LIST_LIMIT in the pipeline's .env)")
     add(errors, "emails_not_fetched", n("emails_not_fetched"),
         f"{n('emails_not_fetched'):,} e-mail(s) in the mailbox could not be fetched this run (tried again next run)")
-    held_text = ("e-mail(s) could not be processed: a copy of each is held in quarantine/mail_auth/, and a report in it may "
+    held_text = ("e-mail(s) could not be processed: each is held in quarantine/mail_auth/, and a report in it may "
                  "be missing")
     add(errors, "sender_not_run", n("sender_not_run"),
         f"{n('sender_not_run'):,} e-mail(s) were not read: the sender check gave no result and blocking is on (tried again next "
@@ -2604,6 +2780,12 @@ def run_problems(stats) -> tuple[list, list]:
     add(errors, "emails_held", n("emails_held"), f"{n('emails_held'):,} {held_text}")
     add(warnings, "emails_held_other", n("emails_held_other"),
         f"{n('emails_held_other'):,} {held_text}. They were not from Shadowserver")
+    add(warnings, "sender_unsigned_name", n("sender_unsigned_name"),
+        f"{n('sender_unsigned_name'):,} e-mail(s) signed by Shadowserver were held back: {mail_auth.UNSIGNED_NAME} (Audit portal, "
+        "Sender check)")
+    add(warnings, "held_no_files", n("held_no_files"),
+        f"{n('held_no_files'):,} held e-mail(s) are kept without their files, for want of room (QUARANTINE_MAX_MB, ZIP_KEEP_FREE_MB): "
+        "do not delete them from the mailbox; Settings → Workers and the Audit portal's Sender check say how to get the files")
     add(errors, "emails_left", n("emails_left"),
         f"{n('emails_left'):,} e-mail(s) were not read, because {HELD_STOP} e-mails signed by Shadowserver before them could "
         "not be processed: they stay in the mailbox and are read next run")
@@ -2621,8 +2803,10 @@ def run_problems(stats) -> tuple[list, list]:
         add(errors, "files_too_wide", wide,
             f"{wide:,} report file(s) have more than {CSV_COLUMNS_MAX:,} columns and were moved to "
             f"quarantine/{LOADER_QUARANTINE}/: not loaded: {_names(stats.get('too_wide_names') or [], wide, 'files')}")
+    no_room = n("attachments_no_room")
     add(errors, "attachments_failed", n("attachments_failed"),
-        f"{n('attachments_failed'):,} e-mail attachment(s) could not be saved (fetched again next run)")
+        f"{n('attachments_failed'):,} e-mail attachment(s) could not be saved (fetched again next run)"
+        + (f": {no_room:,} because the disk is nearly full (ZIP_KEEP_FREE_MB); free some space" if no_room else ""))
     add(errors, "links_failed", n("links_failed"),
         f"{n('links_failed'):,} report link(s) could not be downloaded (tried again next run)")
     add(errors, "quarantine_errors", n("quarantine_errors"),
@@ -2686,6 +2870,9 @@ def run_problems(stats) -> tuple[list, list]:
             f"listed this run, and {n('emails_unlisted'):,} e-mail(s) could not be listed: they may be among those, which are "
             "asked for again next run" if n("emails_unlisted") else
             "of the days this run looked back: older (shadowserver run --days N), or no longer in the reports folder"))
+    add(warnings, "emails_waited_out", n("emails_waited_out"),
+        f"{n('emails_waited_out'):,} e-mail(s) waited {mail_sources.MailState.WAITING_DAYS} days for room on the disk and are no "
+        "longer asked for; load them with shadowserver run --days N")
     add(warnings, "emails_gone", n("emails_gone"),
         f"{n('emails_gone'):,} e-mail(s) were deleted or moved out of the reports folder after it was listed and before "
         "they were fetched: not read (they are no longer there to fetch)")
@@ -2720,22 +2907,25 @@ def run_problems(stats) -> tuple[list, list]:
     add(warnings, "mongo_tls_soon", n("mongo_tls_warnings"), f"MongoDB certificate: {stats.get('mongo_tls_warn_text') or ''}")
     add(warnings, "mongo_tls_unchecked", n("mongo_tls_unchecked"),
         f"the MongoDB certificate rules were not checked this run ({stats.get('mongo_tls_why') or 'no reason given'})")
+    why, links = str(stats.get("platform_code_why") or ""), str(stats.get("code_links_why") or "")
+    add(warnings, "platform_code", int(bool(why)), f"the platform's code was not started, so the pipeline's code links, its code "
+        f"check and the encryption of the report copies' disk were not checked this run, and its requests and purge permit were "
+        f"not read: {why}")
+    data = "" if why else str(stats.get("platform_data_why") or "")
+    add(warnings, "platform_data", int(bool(data)),
+        f"the platform's requests (Settings → Workers) and purge permit were not read this run: {data}")
+    add(warnings, "code_links", int(bool(links) and not why), f"the pipeline's code links were not checked before this run: {links}")
+    old = stats.get("env_copies") or []
+    add(warnings, "env_copy", len(old), f"a platform folder not in use still has a copy of .env with the MongoDB administrator "
+        f"password: {', '.join(old)} (what to do: docs, Troubleshooting)")
+    add(warnings, "as_root", n("as_root"), "this run was started as root, in a folder that belongs to another account: what comes "
+        "by e-mail was opened with root's rights, and the files it made are root's. It could not go on as that account: "
+        f"{os.environ.get('LG_ROOT_WHY') or 'no reason given'} (what to do: docs, Operations, One run at a time)")
     return errors, warnings
 
 
 MONGO_TLS_KEYS = ("MONGO_HOST", "MONGO_PORT", "MONGO_TLS", "MONGO_TLS_CA_FILE", "MONGO_TLS_CERT_KEY_FILE",
                   "MONGO_ALLOW_PLAINTEXT")
-
-
-def mongo_tls_tool(project_dir=None):
-    """platform/deploy/mongo_tls_check.py of this installation (the platform folder beside the pipeline: a release
-    keeps it there on a computer with the pipeline only too), or None."""
-    base = Path(project_dir or PROJECT_DIR).parent
-    for c in [os.environ.get("PLATFORM_DIR") or ""] + [str(base / n) for n in ("platform", "threatmap")]:
-        p = Path(c) / "deploy" / "mongo_tls_check.py" if c else None
-        if p and p.is_file():
-            return p
-    return None
 
 
 def mongo_tls_rules(stats, project_dir=None) -> bool:
@@ -2748,10 +2938,11 @@ def mongo_tls_rules(stats, project_dir=None) -> bool:
     import db_connect
     if db_connect.is_local(_env("MONGO_HOST") or "127.0.0.1"):
         return True
-    tool = mongo_tls_tool(project_dir)
+    tool, why = shared_files.platform_code(project_dir or PROJECT_DIR, os.environ, "deploy/mongo_tls_check.py")
     if not tool:
         stats["mongo_tls_unchecked"] = 1
-        stats["mongo_tls_why"] = "platform/deploy/mongo_tls_check.py is not beside the pipeline"
+        stats["mongo_tls_why"] = (shared_files.NOT_STARTED + why if why
+                                  else "platform/deploy/mongo_tls_check.py is not beside the pipeline")
         log.warning("[TLS] the MongoDB certificate rules were not checked: %s", stats["mongo_tls_why"])
         return True
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
@@ -2759,11 +2950,7 @@ def mongo_tls_rules(stats, project_dir=None) -> bool:
     try:
         # python -I with this run's folder for compiled Python: the platform's stale_files.isolated() (the one
         # definition), beside the tool
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("lg_stale_files_tls", os.path.join(os.path.dirname(str(tool)),
-                                                                                        "stale_files.py"))
-        sf = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sf)
+        sf = shared_files._load(tool.with_name("stale_files.py"), "lg_stale_files_tls")
         r = subprocess.run(sf.isolated("python3", str(tool), "--from-environ", "--json"), env=env, capture_output=True,
                            text=True, timeout=120)
         res = json.loads(r.stdout)

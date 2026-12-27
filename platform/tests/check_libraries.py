@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import types
 from importlib import metadata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -180,7 +181,8 @@ def gunicorn_conf():
     cfg, conf = Config(), os.path.join(ROOT, "gunicorn.conf.py")
     ns = {"__file__": conf, "__name__": "gunicorn_conf"}
     exec(compile(open(conf, encoding="utf-8").read(), conf, "exec"), ns)
-    unknown = [k for k in ns if not k.startswith("_") and k not in ("os",) and k not in cfg.settings]
+    # gunicorn takes the names that are settings; a module the file imports is none
+    unknown = [k for k, v in ns.items() if not k.startswith("_") and not isinstance(v, types.ModuleType) and k not in cfg.settings]
     for k, v in ns.items():
         if k in cfg.settings:
             cfg.set(k, v)

@@ -11,7 +11,7 @@ sign-in; a signed-out services.css is refused.
    @font-face; auth.css and pw-meter.css; every script; no comment, no "</", no "lg-" name; the same key gives the
    same text, another key other names; the globe's outline as the file, refused when it is not the file auth-bg.js pins;
 2. where it lives: in memory only (no file written), made again when a source file changes;
-3. the pages, signed out: no /static/ address, no "lg-" name, one <style>, every script with the page's nonce, the
+3. the pages, signed out: no /static/ address, no "lg-" name, one <style>, it and every script with the page's nonce, the
    outline's block named as auth-bg.js looks for it, the country list's class as lg-select.js looks for it;
 4. the files, signed out: every one refused (404), services.css and the ten the pages loaded before included;
    signed in they are served as before.
@@ -161,8 +161,8 @@ for p, (code, body, csp) in pages.items():
     nonce = (re.search(r"'nonce-([^']+)'", csp) or [None, None])[1]
     tags = re.findall(r"<script\b([^>]*)>", body)
     bad_tags = [t for t in tags if "src=" not in t and 'type="application/json"' not in t and f'nonce="{nonce}"' not in t]
-    ok(f"{p}: {code}, nothing from /static/, no \"lg-\" name, one <style>, every script with the page's nonce",
-       code == 200 and "/static/" not in body and not lg_hits(body) and body.count("<style>") == 1
+    ok(f"{p}: {code}, nothing from /static/, no \"lg-\" name, one <style>, it and every script with the page's nonce",
+       code == 200 and "/static/" not in body and not lg_hits(body) and re.findall(r"<style\b([^>]*)>", body) == [f' nonce="{nonce}"']
        and nonce and not bad_tags and len(tags) >= 4, (code, "/static/" in body, lg_hits(body)[:4], bad_tags[:2]))
 body = pages["/login"][1]
 land_id = rn(SA.LAND_ID)

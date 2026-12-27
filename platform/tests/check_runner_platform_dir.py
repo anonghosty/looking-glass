@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """The pipeline's rows in tests/run_all_checks.sh hand the pipeline's tests this platform's folder:
 the pipeline's tests find the platform with LG_PLATFORM_DIR first (test_report_names.platform_dir), and the pipeline's
-certificate check with PLATFORM_DIR (shadowserver_pipeline.mongo_tls_tool), so a pipeline that is not beside the
+certificate check with PLATFORM_DIR (shared_files.platform_code), so a pipeline that is not beside the
 platform (the release checklist's held run) is still tested against this platform. Read from the suite's text:
 - every line that starts the pipeline's tests (cd '$DBDIR', in any form) is a row this check understands; the
   row line's if-condition and else (outside the row's command) start no pipeline test and name neither variable
@@ -17,6 +17,7 @@ row's name and a trailing comment are not read as code; the suite itself never r
 - every pipeline row gets LG_PLATFORM_DIR = the platform folder (also when a different value was set before)
 - the certificate row also gets PLATFORM_DIR = the platform folder; no other row gets PLATFORM_DIR
 - the same with a platform folder whose name holds a space and a single quote
+- every pipeline row's keyboard input is empty, whatever the suite itself was started with
 Run: .venv/bin/python tests/check_runner_platform_dir.py [another run_all_checks.sh to test]"""
 import os
 import re
@@ -117,8 +118,8 @@ try:
     os.makedirs(os.path.join(pipe, ".venv", "bin")), os.makedirs(os.path.join(pipe, "tests"))
     stub = os.path.join(pipe, ".venv", "bin", "python")
     with open(stub, "w") as fh:     # the row's output is kept by run(): the stand-in notes into a file instead
-        fh.write('#!/bin/sh\nprintf "%s LG=%s|PD=%s\\n" "$(basename "$1")" "${LG_PLATFORM_DIR-unset}" '
-                 '"${PLATFORM_DIR-unset}" >> "$LG_NOTES"\n')
+        fh.write('#!/bin/sh\nprintf "%s LG=%s|PD=%s|IN=%s\\n" "$(basename "$1")" "${LG_PLATFORM_DIR-unset}" '
+                 '"${PLATFORM_DIR-unset}" "$(head -n 1)" >> "$LG_NOTES"\n')
     os.chmod(stub, 0o755)
     base_env = {k: v for k, v in os.environ.items() if k not in ("LG_PLATFORM_DIR", "PLATFORM_DIR", "LG_ROW_LOCKED",
                                                                  "LG_ROWS_ONLY", "LG_ROWS_ELSEWHERE", "LG_SCREENSHOTS_AT_END")}
@@ -143,15 +144,15 @@ try:
             if os.path.exists(notes):
                 os.remove(notes)
             r = subprocess.run(["bash", h], cwd=plat, env=dict(base_env, **extra), capture_output=True, text=True,
-                               timeout=300)
+                               timeout=300, input="typed\n" * len(rows))
             got = {}
             for ln in (open(notes).read().splitlines() if os.path.exists(notes) else []):
-                m = re.match(r"(\S+) LG=(.*)\|PD=(.*)$", ln)
+                m = re.match(r"(\S+) LG=(.*)\|PD=(.*)\|IN=(.*)$", ln)
                 if m:
-                    got[m.group(1)] = (m.group(2), m.group(3))
+                    got[m.group(1)] = m.groups()[1:]
             wrong_lg, wrong_pd = [], []
             for _n, f, _c in rows:
-                lg, pd = got.get(f, (None, None))
+                lg, pd, _typed = got.get(f, (None, None, None))
                 if lg is None:
                     wrong_lg.append(f"{f}: not run")
                     continue
@@ -165,6 +166,8 @@ try:
                "; ".join(wrong_lg)[:600] + (" | " + r.stderr.strip()[-200:] if r.stderr.strip() else ""))
             ok("PLATFORM_DIR = the platform folder on the certificate row only" + say, not wrong_pd,
                "; ".join(wrong_pd)[:600])
+            ok("every pipeline row has an empty keyboard input" + say, bool(got) and not any(x[2] for x in got.values()),
+               ", ".join(f for f, x in got.items() if x[2])[:600])
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 

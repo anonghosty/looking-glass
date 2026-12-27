@@ -9,18 +9,19 @@ installation's user unless said otherwise.
 
 | What you see | Cause and fix |
 |---|---|
-| `install.sh`: Python too old | Ubuntu 24.04 or later, or a newer `python3` |
+| `install.sh`: Python too old | An [Ubuntu LTS release](INSTALLATION.md#what-you-need), or a newer `python3` |
 | Update: "the installed files are not exactly any of the newest signed releases" | Put back the file it names, or install the new release file by hand, then `deploy/update.sh --units-only` |
 | Update: "…/.lg-adopt.git is there and was not made by an update" | A run stopped midway: remove `.lg-adopt.git` beside `platform/`, then update again |
 | Update from a release file: "not a git checkout" | Install the current release file by hand once, then `deploy/update.sh --units-only`; later updates work from Settings |
 | Settings → Update asks to confirm it is you, again and again | v2026.12.11 and earlier: update once with `deploy/update.sh` (git) or the new release file |
-| Update: "NOT BACKED UP: no public key" | An existing installation with no backup key yet: make the key pair on your own computer, copy its public half into the platform folder, run `manage/backup.sh` once, then update ([Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation") |
+| Update: "NOT BACKED UP: no public key" | No backup key yet: [Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation", then update |
 | `create_pipeline_db_user.py`: No such file or directory | It is in the `database` folder, not `platform` ([The pipeline's own database account](INSTALLATION.md#the-pipelines-own-database-account)) |
 | The service does not start | `journalctl -u looking-glass -n 50`; usually `.env` (MongoDB address or account) or a path in the service file. `Looking Glass not started:`: see [Skipped due to exec condition](#skipped-due-to-exec-condition) |
 | After an update: every page opened on the server answers 400, the mail server is refused, or registration, masking or the sender check changed | Values that count differently: [Before updating](INSTALLATION.md#before-updating) |
-| After an update went back: `[SECRETS] shared/lib/switches.py` in the pipeline's log | The newer release placed it, the older one does not know it; no secret: `rm ../database/shared/lib/switches.py`. Then **Going back to an older release** below |
+| After an update went back: `[SECRETS] shared/lib/switches.py` in the pipeline's log | Placed by the newer release, no secret: `rm ../database/shared/lib/switches.py`. Then **Going back to an older release** below |
+| `service_unit.py`: "Not started, nothing was changed", or an update: "could NOT be put back" | Files of two releases: run what the update's result names (without git: unpack the release file again) |
 | Pages load but show no data | No reports for the replay day yet: `shadowserver status`, `tools/diagnose_reports.py` |
-| `cannot schedule new futures after interpreter shutdown` | Written during a stop or restart; nothing is lost |
+| A line that ends in `(Looking Glass was stopping)` | A stop or restart cut that work short |
 
 ### A library file does not match
 
@@ -37,7 +38,7 @@ The install or update stops with "Nothing was changed" and names the library:
 
 ### The uninstaller's windows look broken, or the keys do nothing
 
-The terminal does not handle `whiptail`. Press Esc or choose **Cancel**: nothing is changed. Use a normal terminal, or
+The terminal does not handle `whiptail`. Esc or **Cancel** changes nothing. Use a normal terminal, or
 `TERM=dumb ./uninstall.sh` ([Uninstalling](INSTALLATION.md#uninstalling)).
 
 ### No pattern day yet
@@ -119,14 +120,14 @@ python3 deploy/verify_install.py --folder <platform folder> --part platform --qu
 
 It moves the entry to `backups/quarantine-<time>/`. Put back a file the release ships with
 `git checkout <tag> -- platform/<path>`. Then `sudo systemctl start looking-glass` and `deploy/service_unit.py health`.
-All entries: `python3 deploy/verify_install.py --links-only`. A link inside a data folder does not stop the start (bell
-and audit entry); move it aside the same way if it is not yours.
+All entries: `python3 deploy/verify_install.py --links-only`. A link inside a data folder is reported in the
+bell and the audit log; move it aside the same way if it is not yours.
 
 ### Looking Glass does not start: "HIGH: platform/<name>: a folder '<name>' at the top that the release does not ship"
 
 An unshipped folder at the top that Python would import (named like a module, such as `json`, or holding Python), or an
-unshipped `.py`, `.so` or `.pth` file, stops the start. Other unlisted entries are only named. Move it aside with the
-command in the message (`deploy/verify_install.py --quarantine`), then start again.
+unshipped `.py`, `.so` or `.pth` file, stops the start. Move it aside with the command in the message
+(`deploy/verify_install.py --quarantine`), then start again.
 
 ### Looking Glass does not start: "HIGH: platform/secrets/__init__.py: Python inside secrets/, a data folder at the top"
 
@@ -135,10 +136,10 @@ A `.py`, `.pyc`, `.so`, `.pth` or `__pycache__` directly inside a data folder (`
 `manage/`, `tools/`, `tests/` or `security_testing/`, stops the start. Move it with
 `deploy/verify_install.py --quarantine <path>`, then start again.
 
-### The start check names entries as HIGH but did not stop Looking Glass
+### The start check names entries as HIGH
 
-The release's lists are missing or do not match the code (an update stopped midway), so it stops nothing. Run
-`platform/deploy/verify_install.py`, then the update or the guided installer again.
+The release's lists are missing or do not match the code, for example after an update that stopped midway. Run
+`platform/deploy/verify_install.py --fetch`, then the update or the guided installer again.
 
 ### The web address shows "This service is not available just now; the administrator has been told"
 
@@ -197,14 +198,13 @@ The service cannot move its own code: run the command in **N files marked, waiti
 
 ### Code check: a file landed on this server is still HIGH
 
-Its `live_edits/ADDED` line needs the SHA-256 it was landed with, still matching, and the file must belong to the
-installation's user and be writable by no one else; otherwise: **Listed in ADDED, but not as it was landed**. Format:
+Its `live_edits/ADDED` line has no SHA-256 or no longer matches, or another account can change the file:
 [OPERATIONS.md, the code check](OPERATIONS.md#the-code-check-security--code-check).
 
 ### verify_install.py says "not compared: tools/release_root/ ..."
 
-A maintainer's working copy: `tools/release_root/`, unlisted files in `tools/` and `tests/`, and `.maintainer_paths`
-entries are left out, each with its reason. Files the release lists are still compared.
+Only a maintainer's working copy has this folder. On any other server, move `tools/release_root/` out of the platform
+folder and run `deploy/verify_install.py --fetch`.
 
 ### MongoDB certificate
 
@@ -278,7 +278,8 @@ a plan with it, then run the installer again.
 | Authenticator: "illegal character" | Type the key without spaces |
 | No QR code; the log says "…qrcode-generator-1.4.4.min.js is not the file it was pinned as (sha384)" | Put the release's file back in `static/js/vendor/` (Security → Code check names it), then `deploy/reload.sh`; never another copy |
 | The code is always "wrong" | Turn on automatic time on the phone |
-| "Too many failed attempts" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 to 4 hours), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
+| "Too many failed attempts", "Sign-in is locked" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 to 4 hours), use a [browser your account knows](SECURITY.md#known-browsers), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
+| Everyone in one office is locked out | An administrator lifts it (row above). Many people behind one address: raise `LOGIN_ADDRESS_FAILS`. Behind a reverse proxy: set `TRUST_PROXY=1`, so visitors are told apart |
 | Signed out unexpectedly | Idle or maximum time, a password change, or another address or browser |
 
 ### Everyone is asked for passkeys: "Passkeys need the site's host name, not an IP address"
@@ -301,8 +302,9 @@ Nothing is broken. Once, on the server: `sudo deploy/caddy_front.sh adopt`
 
 ### caddy_front.sh: "the firewall table inet lg_caddy here is for port …"
 
-Another installation sharing this network stack (WSL distributions share one) has Caddy in front. Only one can: run
-it on its own machine, or `sudo deploy/caddy_front.sh remove` on the other first.
+Caddy is already in front on that port. This installation's own: `sudo deploy/caddy_front.sh remove`, then set the
+new port up. Another's sharing this network stack (WSL distributions share one): only one can, so remove it there
+first or use another machine.
 
 ### `sudo deploy/caddy_front.sh adopt` answers with nothing at all
 
@@ -311,8 +313,8 @@ it on its own machine, or `sudo deploy/caddy_front.sh remove` on the other first
 
 ### With Caddy in front, pages load slowly, blank or half drawn, then work again a few minutes later
 
-Caddy opened more connections than Looking Glass has threads. Current Caddyfiles carry a limit; add it to an older one
-(`deploy/caddy_front.sh sync` or `setup` keeps it):
+A Caddyfile from an earlier release may lack a connection setting. Add it (`deploy/caddy_front.sh sync` or `setup` keeps
+it):
 
 ```bash
 sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-cap
@@ -354,9 +356,8 @@ db.<collection>.createIndex({ filename: 1 })
 
 ### "Loaded <day>: 0 events" in the journal
 
-`Loaded <day>: 0 events from 0 collections` for the replay day or the next: its reports are not in MongoDB yet (or none
-is in your constituency); it loads once rows arrive. Repeating every minute after an update: run the update again.
-Still empty after the report should have come: read the pipeline's journal.
+Its reports are not in MongoDB yet (or none is in your constituency); it loads once rows arrive. Repeating every minute
+after an update: run the update again. Still empty later: read the pipeline's journal.
 
 ### The mailbox check
 
@@ -375,21 +376,33 @@ Still empty after the report should have come: read the pipeline's journal.
 | `... no app with this client ID in this tenant` | `MS_CLIENT_ID` (C1), in that tenant |
 | `Google refused ... domain-wide delegation is missing` | B4, then wait a few minutes |
 | `certificate of <server> is not trusted`, `is self-signed` or `is signed by an authority this computer does not know` | the server's own certificate or authority: its file in `IMAP_TLS_CA_FILE` ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
+| `comes from an authority this computer's Python does not accept any more` | the server's own certificate, not the authority's, in `IMAP_TLS_CA_FILE`, and again when the server gets a new one ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
 | `certificate ... has expired` | whoever runs the mail server renews it; if that cannot wait: **Settings → Workers** ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
 | `IMAP_VERIFY_TLS is off in .env, but that setting is gone` | name the server's own certificate in `IMAP_TLS_CA_FILE` first, if it has one; then remove the line ([MAIL_SETUP.md](MAIL_SETUP.md), D) |
 | `IMAP_TLS_CA_FILE ... does not exist` or `could not be read as a certificate` | a PEM file the pipeline's account can read; nothing is fetched until then |
 
+### "Looking Glass's account cannot read the pipeline's shared/ folder"
+
+The pipeline has another account and finds no platform, or two. Write `PLATFORM_DIR=<the platform folder>` into its `.env`:
+the next run opens `shared/` to this account ([B1](INSTALLATION.md#b1-system-and-database)). An account with a new number waits for
+the next run. Otherwise, and for "cannot read the pipeline's run lock", the log's `[SHARED]` line says why.
+
+### "The pipeline's folder is not used", "The platform's code was not started", "requests are not read"
+
+The line, or in `platform` `deploy/service_unit.py pipeline-code shadowserver_pipeline.py`, names what another account can
+change: `chmod go-w` or `chown` it, or name the folder: `PLATFORM_DIR` (above), `PIPELINE_DIR` in the platform's `.env`. The
+platform's `env_backups/` must be a folder, not a link. Then run `deploy/update_libraries.sh`.
+
 ### A report e-mail is "not checked"
 
-With blocking on, such an e-mail is held back. An administrator can release those listed under Audit portal, Sender
-check.
+With blocking on it is held back; an administrator can release it (Audit portal, Sender check).
 
 | The reason says | Meaning |
 |---|---|
 | `more than 10 DKIM signatures: not checked` | it passed through many mail systems, or is not a report |
 | `the signature names more than 200 headers` | that signature is not used |
 
-If your own mail server adds the headers, ask whoever runs it to deliver the reports unchanged.
+If your own mail server adds the headers: have the reports delivered unchanged.
 
 ### A report run does not end
 
@@ -410,35 +423,38 @@ If your own mail server adds the headers, ask whoever runs it to deliver the rep
 Read **What went wrong** and **To check** on the Task monitor card, rename or remove the files it names; the next run
 loads what it can ([OPERATIONS.md](OPERATIONS.md#the-report-pipelines-runs)).
 
-**"e-mail(s) could not be processed: a copy of each is held":** the other e-mails are not affected. The copy is
+**"e-mail(s) could not be processed: each is held":** the copy is
 `held-message.eml` in `quarantine/mail_auth/<id>/files/`, never released as a report.
-A plain-text report with too many lines beginning with `--` is held too.
-Update Looking Glass if a newer release is out, then have every such e-mail that Shadowserver validly signed, held since a
-time (UTC), read again at the next run, on the pipeline's account in its folder:
+Update Looking Glass, then have every such e-mail that Shadowserver validly signed, held since a time (UTC), read again at the
+next run, on the pipeline's account in its folder:
 
 ```bash
 python3 mail_auth.py again 2026-12-21T06:00
 ```
 
-- It prints how many it asked for and left out (not validly signed).
 - They come from the mailbox, so a purged copy does not matter. One older than `EMAIL_DAYS` needs
   `shadowserver run --days N`; the bell counts those deleted or moved, and a request ends after `QUARANTINE_KEEP_DAYS`.
-- One read since is not taken again, no row is loaded twice, one still unreadable is held again.
 - One e-mail, signed or not: `python3 mail_auth.py again <id>`, its whole folder name (`python3 mail_auth.py held`, or the
   log).
 
+**"held e-mail(s) are kept without their files":** no room in the quarantine or on the disk. Do not delete them from
+the mailbox. Free disk, raise `QUARANTINE_MAX_MB` or wait for the purge; then move the e-mail to another folder and back
+(Gmail: `shadowserver run --all --days N` instead): that run, or the next, holds it with its files.
+
 **"e-mail(s) were not read, because 3 e-mails signed by Shadowserver ... could not be processed":** update
-Looking Glass if a newer release is out, or report it; the rest is read on the next runs. Then read the held ones as above.
+Looking Glass or report it; the rest is read next. Then read the held ones as above.
 Not validly signed, or with `MAIL_AUTH=off`: read them with `again <id>`, or all of the last N days with
 `shadowserver run --all --days N` (slower; with blocking on, an e-mail you had released is held back again).
 
 **Going back to an older release:** it does not know `again`, may offer the held e-mails for release (do not release
-them there) and copies the links still to be fetched to `shared/`, where other accounts of the server may read them.
+them there) and copies the links still to be fetched and the ids of waiting e-mails to `shared/`, which it may open to
+other accounts.
+If the pipeline then says that a file is not in its release, run the command it prints.
 Before: read the held ones. After going back, while no run is active (`shadowserver status`), on the pipeline's account
 in its data folder (`DATA_DIR` in its `.env`, else its own folder):
 
 ```bash
-python3 -c "import sqlite3; c = sqlite3.connect('file:.mail_state.sqlite?mode=rw', uri=True); c.execute('DROP TABLE wanted'); c.execute('DROP TABLE refused'); print('Removed')"
+python3 -c "import sqlite3; c = sqlite3.connect('file:.mail_state.sqlite?mode=rw', uri=True); c.execute('DROP TABLE wanted'); c.execute('DROP TABLE refused'); c.execute('DROP TABLE waiting'); print('Removed')"
 ```
 
 `unable to open database file` or `no such table`: the wrong folder, or already done. After `Removed`, that `--all`
@@ -502,8 +518,9 @@ Keys in `.env` (`LG_TARGET_<ID>_KEY`) are not affected.
 
 ### A card says Looking Glass could not be reached
 
-The service restarted or the connection dropped. The card retries, then offers **Retry**. Act only
-if it keeps happening ([The service](OPERATIONS.md#the-service)).
+The service restarted or the connection dropped. The card retries, then offers **Retry**. If you had just saved or sent
+something, reopen the page to check before trying again. Act only if it keeps happening
+([The service](OPERATIONS.md#the-service)).
 
 ### A quarterly report is NOT VALID, or a quarterly PDF is not made
 
@@ -536,8 +553,8 @@ Lower the cap that fits in `.env` and restart: `COMBO_HELD_MAX`, `AUDIT_CACHE_AR
 
 ### The copy limit of a person seems to start again early
 
-Only `COPY_LIMIT_PEOPLE_MAX` people (10,000) are counted; past that the oldest are let go (the audit log has every
-copy). Set it above the people who copy or trace in a day, and restart.
+Set `COPY_LIMIT_PEOPLE_MAX` (10,000) above the number of people who copy or trace in a day, and restart. Recorded copies
+stay in the audit log.
 
 ### An analysis window says "Analysing..." or "Loading the details..." for several seconds
 
@@ -584,8 +601,8 @@ failed item, and the journal `sandbox self-check:` ... `FAILED`: the unit file i
 The bell says why. Run `manage/backup.sh --with-db` as the service's user; the exit code names the part:
 - 2: refused: run as root, or `BACKUP_DIR` relative or refused ([Backups](OPERATIONS.md#backups));
   `deploy/service_unit.py check --all` then exits 7.
-- 3: no `backup_public_key` (an existing installation:
-  [Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step), "Existing installation"), or the archive or encryption failed.
+- 3: no `backup_public_key`
+  ([Making the backup key](OPERATIONS.md#making-the-backup-key-step-by-step)), or the archive or encryption failed.
 - 4: the dump failed (mongodump missing or refused); not set up (exit 0, the bell says so):
   `sudo deploy/backup_timer.sh db-account`.
 - "backup stopped: timeout": over 40 minutes, or stopped.
@@ -612,11 +629,17 @@ computer too). The alert clears within 10 minutes.
 `data/` is more open than 0700, so other accounts may read accounts, sessions and the audit log. As the
 installation's account, run `chmod 700 data`; the alert clears without a restart.
 
+### The bell says "a platform folder not in use still has a copy of .env"
+
+An earlier platform folder holds the MongoDB administrator password. As its owner:
+`deploy/env_backups.py --blank <MONGO_USER in that copy> <that folder>`. It empties the password there: note it
+first if you still need it.
+
 ### The bell says "N definitions set aside"
 
-A name in Settings / Definitions looks like an address, host name, e-mail or hardware address, so it is not used,
-shown, sent or reported, and is listed in `data/definitions_flagged.json`. Rename it to the threat's or issue's own name
-on the Definitions page, or remove it.
+A name in Settings / Definitions looks like an address, host name, e-mail or hardware address, so it is used nowhere
+and listed in `data/definitions_flagged.json`. On the Definitions page, give it the threat's or issue's own name, or
+remove it.
 
 ### The bell says reference files were kept aside
 
@@ -625,8 +648,7 @@ need as site definitions on the Definitions page.
 
 ### A status code shows as masked (AS-number-only mode)
 
-Bare numbers and 32-bit hexadecimal codes (such as 0xC0000201) show in every mode; a number in a host's place (after
-`://`, `@` or `host=`, or in a host field) is masked on purpose:
+A number in a host's place (after `://`, `@` or `host=`, or in a host field) is masked on purpose:
 [SECURITY.md, Numbers in report text](SECURITY.md#numbers-in-report-text).
 
 ### Malware names show "No definition yet" or no ATT&CK techniques
@@ -636,8 +658,8 @@ The name lists (MISP Galaxy, MITRE ATT&CK, MITRE CTID's KEV mappings) are missin
 manage/fetch_offline_names.py --status
 manage/fetch_offline_names.py --force --schedule
 ```
-A refused download keeps the old copy (`data/names_refresh.log`). The KEV part's `api.github.com` listing is rate-limited
-per address, so behind one public address used by many machines it can fail alone ("PARTLY DOWNLOADED", exit code 3) until the next refresh.
+A refused download keeps the old copy (`data/names_refresh.log`). `api.github.com` limits the KEV part per address: behind a
+shared one it can fail alone ("PARTLY DOWNLOADED", exit code 3) until the next refresh.
 Names no source explains wait for researchers to define them.
 
 ### Host labels changed after an update or restart
@@ -674,7 +696,6 @@ The suite refuses standard and installed ports so it cannot touch live data; a r
 - Test machine with made-up data only: set `LG_TEST_SYSTEM=1`, or give its ports (`MONGO_PORT=<your port>`,
   `LG_PORT=<your port>`), and run again.
 - Live server: do not run the suite, and never set `LG_TEST_SYSTEM=1`.
-- After an update, only the go-live check's read-only list runs under `LG_LIVE_READONLY=1`, which only it sets.
 
 `tools/check_reports.py` and `tools/malpedia_check.py` ask this installation's own service and are not refused. With
 `MONGO_HOST` and `MONGO_PORT`, or `LG_PORT`, unset, a check says SKIPPED (exit 77, a failure with `LG_NO_SKIP=1`).

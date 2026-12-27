@@ -213,7 +213,7 @@
     const toRecords = () => pane.querySelector(".it-records")?.scrollIntoView({ behavior: "smooth", block: "start" });
     kpi(fmt(st.records ?? d.total), "Records", d.total ? toRecords : null);
     if (!d.no_ip) { kpi(fmt(st.hosts ?? d.hosts), "Hosts", d.total ? toRecords : null); kpi(fmt(st.networks || 0), "Networks"); kpi(fmt(st.regions || 0), "Regions"); }
-    for (const f of (st.fields || []).filter((x) => x.values)) kpi(fmt(f.values), `${f.label}${f.values === 1 ? "" : "s"}`.replace(/ss$/, "s"));
+    for (const f of (st.fields || []).filter((x) => x.values)) kpi(fmt(f.values), f.values === 1 ? f.label : `${f.label}s`.replace(/ss$/, "s").replace(/([^aeiou])ys$/, "$1ies"));
     pane.append(kpis);
     if (d.total) pane.append(el("div", "i-kpi-hint", "Click a value below to narrow the records to it; click Records or Hosts for the list."));
     // lgolink3d D2 (the lead, 2026-12-10): the three pattern tiles scoped to this report, drawn after the panel (their
@@ -304,7 +304,7 @@
   function cellText(td, key, v) {
     td.title = v;
     if (!v) return;
-    if (!REF_FIELDS.has(key) || !/https?:\/\//i.test(v)) { td.textContent = v; return; }
+    if (!REF_FIELDS.has(key) || !/https?:\/\//i.test(v)) { td.textContent = v; window.lgWhole(td); return; }
     let last = 0;
     for (const m of v.matchAll(URL_RX)) {
       if (m.index > last) td.append(document.createTextNode(v.slice(last, m.index)));
@@ -325,7 +325,7 @@
     const cols = d.columns;
     const thead = el("thead"), tr = el("tr");
     for (const c of cols) tr.append(el("th", null, c.label));
-    if (d.extra.length) tr.append(el("th", null, "More"));
+    if (d.extra.length) { tr.append(el("th", null, "More")); tb.classList.add("keep-last"); }
     thead.append(tr); tb.append(thead);
     const body = el("tbody");
     for (const r of d.rows) {

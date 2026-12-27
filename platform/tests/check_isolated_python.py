@@ -9,6 +9,7 @@ deploy/stale_files.py isolated() for the Python code, deploy/pycache.sh (LG_PYX,
    left. (hostname -I and ssh-keygen -I are not Python.)
 2. Shell scripts, unit templates, install.sh and uninstall.sh: every line that starts Python with -I gives -X right
    after it.
+   Every file started so finds the modules it loads at its start (-I leaves its folder off the path).
 3. The two definitions agree (NO_PYCACHE in stale_files.py, LG_NO_PYCACHE in pycache.sh and the pipeline's fallback).
 4. isolated(): the caller's own folder when it has one, else NO_PYCACHE; a run as another account always NO_PYCACHE; a
    forged compiled file beside a module is not read by python -I -X pycache_prefix=NO_PYCACHE (and is by python -I).
@@ -83,6 +84,32 @@ for p in shipped((".sh", ".template")):
             if not m.group("rest").lstrip().startswith("-X"):
                 bad.append(f"{os.path.relpath(p, TOP)}:{n}: {s[:100]}")
 ok(f"every python -I launch ({seen}) gives -X pycache_prefix right after -I", seen and not bad, bad)
+# -I leaves the file's own folder off the path: a file started so must find the modules beside it by itself (2026-12-24)
+started, by_name = set(), {}
+for p in shipped((".py",)):
+    by_name.setdefault(os.path.basename(p), []).append(p)
+    if re.search(r"isolated\([^\n]*(\n[^\n]*)?abspath\(__file__\)", open(p, encoding="utf-8").read()):
+        started.add(p)
+for p in shipped((".sh", ".template")):
+    for ln in open(p, encoding="utf-8", errors="replace"):
+        for m in ([] if ln.lstrip().startswith("#") else LAUNCH.finditer(ln)):
+            name = re.search(r"((?:deploy|manage)/)?(\w+\.py)\b", m.group("rest"))
+            for f in by_name.get(name[2], []) if name else []:
+                if os.path.dirname(f).endswith((name[1] or "").rstrip("/")):
+                    started.add(f)
+# as a program, up to its last import (a try counts only when it holds nothing but imports): nothing of the program itself runs
+LOAD = """import ast, sys
+p = sys.argv[1]; t = ast.parse(open(p, encoding="utf-8").read())
+IMP = (ast.Import, ast.ImportFrom)
+last = max(i for i, n in enumerate(t.body) if isinstance(n, IMP) or isinstance(n, ast.Try) and all(isinstance(x, IMP) for x in n.body))
+t.body = t.body[:last + 1]
+exec(compile(t, p, "exec"), {"__name__": "__main__", "__file__": p})"""
+bad = []
+for f in sorted(started):
+    r = subprocess.run([sys.executable, "-I", "-B", "-c", LOAD, f], capture_output=True, text=True, cwd="/", timeout=60)
+    if r.returncode:
+        bad.append(f"{os.path.relpath(f, TOP)}: {(r.stderr.strip().splitlines() or ['?'])[-1][:120]}")
+ok(f"every file started with python -I ({len(started)}) finds the modules it loads at its start", started and not bad, bad)
 
 print("\n3. One definition")
 import stale_files as SF  # noqa: E402
@@ -169,6 +196,11 @@ for p in code_files((".py",)):
 ok(f"every Python entry point ({n_py}: the #! lines and the tests' exec headers) carries the one token {TOKEN}",
    n_py and not bad_py,
    bad_py[:15] + [f"... {len(bad_py)} in all"])
+again = [(os.path.relpath(p, TOP), m[2]) for p in code_files((".py",)) for m in re.finditer(
+    r"os\.execve?\((\w+), \[\1, (.*?)os\.path\.abspath\((?:__file__|script)\)", open(p, encoding="utf-8", errors="replace").read())]
+bad = [name for name, given in again if "'-B'" not in given.replace('"', "'") and "pycache_prefix" not in given]
+ok(f"every file that runs itself again with another Python ({len(again)}) gives it -B or -X pycache_prefix: its #! line is not read then",
+   again and not bad, bad)
 bad_sh, n_sh = [], 0
 PYRUN = re.compile(r"""(\bpython[0-9.]*\b|"\$PY"|\$PY\b|\$\{PY\}|\.venv/bin/python)""")
 for p in code_files((".sh",)) + [os.path.join(TOP, f) for f in ("install.sh", "uninstall.sh")

@@ -11,7 +11,7 @@ import re
 import time
 
 FIELDS = {"src_ip": 1, "src_asn": 1, "src_port": 1, "dst_ip": 1, "dst_asn": 1, "ip": 1, "asn": 1, "filename": 1,
-          "timestamp": 1, "infection": 1, "tag": 1}
+          "timestamp": 1, "infection": 1, "tag": 1, "device_type": 1}
 # the collections that are not reports (connectors_worker.report_collections' rule; tests/check_combo_pattern.py
 # compares the two)
 NOT_REPORTS = ("lg_", "system.", "files_", "discovered_fields_")

@@ -140,6 +140,41 @@ ok("4. hero(): a share is LGShare text, 1 device of 2,000 reads '<1%'", out["her
 ok("5. Explain all: exactly the issues the list shows (11 issues; the 12th row, the hosts' infection, explains under its row)",
    len(out["explain"]) == 11 and "examplebot" not in out["explain"], out["explain"])
 
+# 2026-12-23: a card whose title is its badge ("No source knows this name") says it once, here and on the shared name cards
+mp_src = open(pick("mp-cards.js", "static/js/mp-cards.js"), encoding="utf-8").read()
+CARDS = HARNESS.split("const el = ")[0] + "E.prototype.prepend = function (...k) { this.children.unshift(...k); };\nE.prototype.querySelector = () => null;\n" \
+    + "globalThis.document = { createElement: (t) => new E(t), createTextNode: (t) => new E(\"#text\", \"\", t) };\n" + mp_src + r"""
+const el = (tag, cls, text) => new E(tag, cls, text), all = (e) => [e.textContent, ...e.children.flatMap(all)];
+const state = { plat: "comms" }, fmt = String;
+""" + fn("card") + r"""
+const NS = "No source knows this name", said = (e) => all(e).filter((t) => t === NS).length;
+const plain = { found: false, nosource: true, title: NS, text: "MADE-UP WORDS", advice: "MADE-UP ADVICE" }, bot = { ...plain, title: "Probably malware" };
+console.log(JSON.stringify([plain, bot].map((x) => ({ map: said(window.LGMp.mpCard(x, "madeup")), exec: said(card(x, "madeup")),
+  advice: [card(x, "madeup"), window.LGMp.mpCard(x, "madeup")].map((c) => all(c).filter((t) => t === "What to do: MADE-UP ADVICE").length).join(),
+  csv: window.LGMp.mpCell?.("madeup", x),
+  text: all(card(x, "madeup")).includes("MADE-UP WORDS") && all(window.LGMp.mpCard(x, "madeup")).includes("MADE-UP WORDS"),
+  title: all(card(x, "madeup")).includes(x.title) && all(window.LGMp.mpCard(x, "madeup")).includes(x.title), short: window.LGMp.mpShort(x) }))));
+"""
+r = subprocess.run([node, "-e", CARDS], capture_output=True, text=True, timeout=30)
+got = json.loads(r.stdout) if r.returncode == 0 else [{}, {}]
+ok("8. a name no source knows: said once on each card, with its words, and once in the table",
+   got[0] == {"map": 1, "exec": 1, "advice": "1,1", "csv": "madeup = no source knows this name. What to do: MADE-UP ADVICE", "text": True,
+              "title": True, "short": "no source knows this name"}, got[0] or r.stderr[-400:])
+ok("…a title that says more stays beside the badge", got[1] == {"map": 1, "exec": 1, "advice": "1,1", "text": True, "title": True,
+   "csv": "madeup = no source knows this name: Probably malware. What to do: MADE-UP ADVICE",
+   "short": "no source knows this name: Probably malware"}, got[1])
+# the map's note on a name can already say what to do about it: the card under that note leaves its own advice out
+app_src = open(pick("app.js", "static/js/app.js"), encoding="utf-8").read()
+render = re.search(r"^  function renderMalpedia\(wrap, r, value\) \{.*?^  \}\n", app_src, re.M | re.S)
+BESIDE = CARDS.split("const NS = ")[0] + "const { mpCard } = window.LGMp, kbEntry = (n) => ({ known: { action: 'Clean the device.' } })[n];\n" + (render.group(0) if render else "") + r"""
+const wrapIn = (note) => { const w = new E("div"); w.parentElement = { querySelector: () => (note ? { textContent: `Recommended action: ${note}` } : null) }; return w; };
+const shown = (note, name) => { const w = wrapIn(note); renderMalpedia(w, { card: { nosource: true, title: "t", text: "WORDS", advice: "ADVICE" } }, name);
+  return all(w).includes("WORDS") && all(w).filter((t) => t === "What to do: ADVICE").length; };
+console.log(JSON.stringify([shown("Clean the device.", "known"), shown("Clean the device.", "another"), shown("", "known")]));
+"""
+r = subprocess.run([node, "-e", BESIDE], capture_output=True, text=True, timeout=30)
+ok("…the advice is left out only under a note that says what to do about the same name", r.stdout.strip() == "[0,1,1]", r.stdout or r.stderr[-400:])
+
 # 2026-12-11 (the user: "services shouldnt list infections"; a finding's code lost on the switch to the other side)
 mgpy = open(pick("management.py", "management.py"), encoding="utf-8").read()     # the held copy too, as rows 1-5
 ok("6. Exposure lists its own issues only: management.py asks no infections_of for the services top list",

@@ -15,8 +15,9 @@ to hundreds of megabytes. Each can be changed in .env:
                                file passes ZIP_RATIO_FROM_MB, since tiny files can compress far more harmlessly
   ZIP_RATIO_FROM_MB     10
   ZIP_MAX_FILES         100    files in one zip (Shadowserver sends one CSV per zip)
-  ZIP_KEEP_FREE_MB      1024   disk space that must stay free while unpacking (when it runs out the zip is not
-                               quarantined: it is the disk, not the zip, so it is tried again next run)
+  ZIP_KEEP_FREE_MB      1024   disk space that must stay free; when it runs out, zips (not quarantined: it is
+                               the disk, not the zip) and attachments are tried again next run
+  QUARANTINE_MAX_MB     20480  files of held e-mails, all together (Room below, not a limit of a zip)
 """
 from __future__ import annotations
 
@@ -48,22 +49,57 @@ class Limits:
     ratio_from: int = 10 * MB
     max_files: int = 100
     keep_free: int = 1024 * MB
+    max_held: int = 20480 * MB
 
     @classmethod
     def from_env(cls, get=os.environ.get) -> "Limits":
         def num(name, default, kind=int):
             try:
                 v = kind(str(get(name, "") or default).strip())
-                return v if v > 0 else kind(default)
+                return v if 0 < v < float("inf") else kind(default)
             except ValueError:
                 return kind(default)
         return cls(max_unpacked=num("ZIP_MAX_UNPACKED_MB", 2048) * MB, max_ratio=num("ZIP_MAX_RATIO", 200, float),
                    ratio_from=num("ZIP_RATIO_FROM_MB", 10) * MB, max_files=num("ZIP_MAX_FILES", 100),
-                   keep_free=num("ZIP_KEEP_FREE_MB", 1024) * MB)
+                   keep_free=num("ZIP_KEEP_FREE_MB", 1024) * MB,
+                   max_held=num("QUARANTINE_MAX_MB", 20480) * MB)
+
+
+class Room:
+    """What a folder that anybody's e-mails can fill may still take, asked before a file is written. measure(): the bytes of
+    its files, read at the first question only (a run that holds nothing pays nothing). most: its total; what no signature
+    vouches for leaves the rest of UNVOUCHED free, so strangers never use up the room of signed e-mails. setting: the
+    name of `most` in .env."""
+    UNVOUCHED = 0.75
+
+    def __init__(self, folder: Path, measure, most: int, keep_free: int, setting: str):
+        self.folder, self.measure, self.most, self.keep_free, self.setting = folder, measure, most, keep_free, setting
+        self.used = None
+
+    def refuse(self, more: int, vouched: bool) -> str:
+        """Why `more` bytes are not written, or "": they are, and count from now on."""
+        if more <= 0:
+            return ""
+        if self.used is None:
+            self.used = self.measure()
+        if self.used + more > self.most * (1 if vouched else self.UNVOUCHED):
+            return f"no room for them within {self.setting}"
+        try:
+            need_free(self.folder, self.keep_free, more)
+        except LowDisk as why:
+            return str(why)
+        self.used += more
+        return ""
 
 
 class LowDisk(Exception):
-    """Not the zip's fault: the disk is nearly full. The zip stays where it is and is tried again next run."""
+    """Not the file's fault: the disk is nearly full. A zip stays where it is, an attachment in its e-mail: tried again next run."""
+
+
+def need_free(folder: Path, keep_free: int, more: int = 0) -> None:
+    """LowDisk when less than keep_free would stay free on the folder's disk beside `more` bytes; asked before they are written."""
+    if shutil.disk_usage(folder).free - more < keep_free:
+        raise LowDisk(f"less than {keep_free // MB} MB of disk would stay free (ZIP_KEEP_FREE_MB)")
 
 
 class Budget:
@@ -77,8 +113,7 @@ class Budget:
         self.look()
 
     def look(self) -> None:
-        if shutil.disk_usage(self.folder).free < self.limits.keep_free:
-            raise LowDisk(f"less than {self.limits.keep_free // MB} MB of disk free (ZIP_KEEP_FREE_MB)")
+        need_free(self.folder, self.limits.keep_free)
         self.next_look = self.written + self.FREE_EVERY
 
     def take(self, n: int) -> None:

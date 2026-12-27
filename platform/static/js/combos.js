@@ -17,7 +17,7 @@
   const FINDING = (new URLSearchParams(location.search).get("finding") || "").match(/^\d{1,9}$/)?.[0] || "";
   let againP = null;
   const againOf = () => (againP ||= FINDING ? fetch(`/api/findings/${encodeURIComponent(FINDING)}/again`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null));
-  let entry = null, job = null, timer = null, autoDownload = null, lookSeq = 0, drawSeq = 0;
+  let entry = null, job = null, timer = null, asked = 0, autoDownload = null, lookSeq = 0, drawSeq = 0;
 
   function say(node, text, kind) { node.textContent = text; node.className = `cb-msg ${kind || ""}`; }
   const iso = (d) => d.toISOString().slice(0, 10);
@@ -90,19 +90,19 @@
       issues: ["Publicly accessible services · issue", "the record carries these associated tags and CVEs and no other."],
       services: ["Publicly accessible services · report", "the record carries these indicators and no other of the report's pattern fields (the values 5 or more hosts share)."],
     };
-    const [platform, exactly] = WORDS[d.section] || WORDS.infections;
+    const [platform, exactly] = WORDS[d.section] || WORDS.infections, titled = (n) => d.titles?.[n] || n;      // a services report by its title
     const h = el("div", "cb-entry-h");
     h.append(el("code", "cb-code", d.code), el("span", `cb-kind ${d.kind}`, d.kind === "x" ? "Across reports" : "One report"),
       el("span", "cb-sec", platform));
-    box.append(h, el("div", "cb-name", d.name));
+    box.append(h, el("div", "cb-name", titled(d.name)));
     if (d.kind === "r") {
-      const p = el("div", "cb-part"); p.append(el("span", "cb-rep", d.report), chips(d.items)); box.append(p);
-    } else for (const [rep, items] of d.parts) { const p = el("div", "cb-part"); p.append(el("span", "cb-rep", rep), chips(items)); box.append(p); }
+      const p = el("div", "cb-part"); p.append(el("span", "cb-rep", titled(d.report)), chips(d.items)); box.append(p);
+    } else for (const [rep, items] of d.parts) { const p = el("div", "cb-part"); p.append(el("span", "cb-rep", titled(rep)), chips(items)); box.append(p); }
     box.append(el("p", "cb-hint", d.set ? "Exactly these reports: the device was in each of them and in no other report of the day, over both platforms."
       : "Exactly: " + exactly
       + (d.kind === "x" ? " Across reports: the device carried, in each of these reports, exactly what is listed." : "")
       + (d.first ? ` First shown to a researcher on ${d.first}.` : "")));
-    if (d.notes?.length) box.append(notesBox(d, `Researchers' notes on ${d.name} (${fmt(d.notes.length)})`, "points at this combination"));
+    if (d.notes?.length) box.append(notesBox(d, `Researchers' notes on ${titled(d.name)} (${fmt(d.notes.length)})`, "points at this combination"));
   }
   function notesBox(d, title, tag) {
     // the first 6, then how many more and a button for every one (2026-11-26: the rest went unsaid)
@@ -172,7 +172,7 @@
     $("cbProgress").hidden = false; $("cbLog").replaceChildren(); $("cbBar").style.width = "2%";
     // the previous search is let go before the new one starts: its next poll would otherwise still count as the current
     // search while this request is on its way, finish it, and switch Search back on (review 2026-11-13)
-    clearTimeout(timer); job = null;
+    clearTimeout(timer); job = null; asked = 0;
     let r;
     try {
       r = await fetch("/api/combos/search", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: JSON.stringify(body) });
@@ -205,7 +205,7 @@
     if (!r.ok) { $("cbLog").append(el("li", "bad", d.error || "The search was lost.")); failed(); return; }
     $("cbBar").style.width = `${Math.max(2, Math.round((d.done / Math.max(1, d.total)) * 100))}%`;
     const log = $("cbLog"); log.replaceChildren(); for (const l of d.log.slice(-12)) log.append(el("li", null, l));
-    if (d.state === "running") { timer = setTimeout(follow, 700); return; }
+    if (d.state === "running") { timer = setTimeout(follow, asked++ < 2 ? 150 : 700); return; }     // a short search is shown at once: asked at 150 and 300 ms, then every 700
     done();
     if (d.state === "failed") { log.append(el("li", "bad", d.error)); failed(); return; }
     show(d);
@@ -248,6 +248,9 @@
     const s = d.summary || {};
     full = s;
     $("cbStep3Box").hidden = false;
+    // the devices are of another day than the report day: said first, above every figure and the list
+    $("cbNewest")?.remove();
+    if (s.newest) { const n = el("p", "cb-again-banner hot", s.newest); n.id = "cbNewest"; $("cbStep3").after(n); }
     filterBar(s);
     figures(s);
     const days = $("cbDays");
@@ -259,7 +262,7 @@
     afterShow(s);
   }
   function figures(s) {
-    const tiles = $("cbTiles"); tiles.replaceChildren();
+    const tiles = $("cbTiles"), across = s.across || {}; tiles.replaceChildren();
     const known = (s.regions || []).filter((r) => r.value !== "Unknown region");
     for (const [v, l, sub] of [[s.devices, "devices", entry?.code?.startsWith("LG-KP-") ? "carry every item of it" : s.code_split ? "carry this" : "carry exactly this"], [s.records, "records", s.devices ? `${(s.records / s.devices).toFixed(1)} per device` : ""],
       [s.repeat, "repeating it", s.devices ? `${window.LGShare.of(s.repeat || 0, s.devices)} of the devices, on more than one day` : ""],
@@ -270,7 +273,7 @@
         ? [s !== full ? ["–", "also in other reports", "see Across every category (the whole search)"]
           : !s.devices ? [0, "also in other reports", ""]
           : [s.enrich ? s.enrich.multi_hosts || 0 : "…", "also in other reports", s.enrich ? "see Across every category" : "being worked out below"]]
-        : [[(s.across || {}).multi, "also in other reports", "see Across reports"]]),
+        : [[across.also === undefined ? across.multi : across.also, "also in other reports", across.also === null ? "not counted: several names" : "see Across reports"]]),
       [s.networks, "networks", ""], [known.length, "regions", window.LGShare.count(s.cities, "city", "cities")],
       [s.peak_hour == null ? "–" : `${String(s.peak_hour).padStart(2, "0")}:00`, "peak hour (UTC)", ""]]) {
       const t = el("div", "cb-tile"); t.append(el("b", null, typeof v === "number" ? fmt(v) : v ?? "–"), el("span", null, l));
@@ -287,9 +290,10 @@
     }
     if (s.code_split) days.append(el("p", "cb-hint", `${s.code_split}.`));      // who carries one more value (across_tally.exactly)
     // across reports: what the devices found carried in the name's other reports, each pattern with its own code
-    const x = s.across || {};
+    const x = across;
     if (x.patterns?.length) {
-      days.append(el("h3", null, `Across reports: ${fmt(x.multi)} of these devices ${x.multi === 1 ? "was" : "were"} also seen in other reports`), window.lgDeviceNote());
+      days.append(el("h3", null, x.own ? `Across reports: ${fmt(x.multi)} of these devices ${x.multi === 1 ? "was" : "were"} seen in two or more reports`
+        : `Across reports: ${fmt(x.multi)} of these devices ${x.multi === 1 ? "was" : "were"} also seen in other reports`), window.lgDeviceNote());
       const ul = el("ul", "cb-x");
       for (const p of x.patterns) {
         const li = el("li"); const parts = el("div", "cb-x-parts");
@@ -323,7 +327,7 @@
     ns.onchange = () => { $("cbDlNote").hidden = true; setHref(); }; setHref();
     $("cbDlNote").hidden = true;
     $("cbDownload").hidden = !s.devices && !s.records;
-    if (asked !== null && asked === ns.value) { $("cbDownload").dataset.again = "1"; $("cbDownload").click(); return; }
+    if (asked !== null && asked === ns.value) { void downloadReport(true); return; }
     $("cbStep3Box").scrollIntoView({ behavior: "smooth", block: "start" });
     // the network is not in the new result: said, and no other file is downloaded in its place
     if (asked !== null) {
@@ -495,7 +499,7 @@
         if (repDay) {
           const td = el("td", "cb-also cb-other");
           if (!(x.earlier || []).length) td.textContent = "–";
-          for (const n of x.earlier || []) td.append(el("div", n.same ? "cb-same" : "cb-changed", n.text));
+          for (const n of x.earlier || []) td.append(window.lgWhole(el("div", n.same ? "cb-same" : "cb-changed", n.text)));
           tr.append(td);
         }
         t.append(tr);
@@ -527,9 +531,9 @@
 
   // the download goes through the platform's one helper (LGLoader.download): the file keeps its name, an expired search
   // is run again, and a search waiting for management's decision says so instead of a broken file
-  $("cbDownload").addEventListener("click", async () => {
-    const a = $("cbDownload"), net = $("cbNet").value, again = a.dataset.again;
-    delete a.dataset.again;
+  $("cbDownload").addEventListener("click", () => downloadReport(false));
+  async function downloadReport(again) {
+    const a = $("cbDownload"), net = $("cbNet").value;
     if (a.dataset.busy || !a.dataset.href) return;      // a double click: one download (and at most one re-run)
     a.dataset.busy = "1";
     try {
@@ -551,7 +555,7 @@
       }
       await window.LGConfirmList.tell({ title: "Nothing was downloaded", text: res.message });
     } finally { delete a.dataset.busy; }
-  });
+  }
   // ---------------- the analysts' codes: a searchable drop-down list to revisit one and report on it again
   let acodes = [];
   async function loadAcodes() {

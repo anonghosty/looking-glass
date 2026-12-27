@@ -11,6 +11,7 @@
    entry outside its cap, an unhashed line or an added source fails.
 3. This computer: Ubuntu 24.04, 25.04, 25.10 and 26.04 accepted with Python 3.12, 3.13, 3.14 on x86_64 and aarch64;
    Debian, Ubuntu 22.04, Fedora, Python 3.11 and 3.15, i686 and armv7 refused.
+   An Ubuntu that is no LTS release is accepted with one warning, said once in a run of the guided installer.
 4. A local package index (http.server on 127.0.0.1, tiny made-up wheels; nothing leaves this computer): each Python
    and processor gets its own files; a clean install switches .venv; PyPI poisoned but the library repository or the
    local copy clean installs, flags and reports it; every source poisoned stops with nothing changed; a library the
@@ -20,6 +21,7 @@ No database, no network beyond 127.0.0.1. Run from the platform's folder: .venv/
 """
 import base64
 import functools
+import glob
 import hashlib
 import http.server
 import json
@@ -93,6 +95,12 @@ def unsafe_pip(text, allow_pinned_tools=False):
     return bad
 
 
+def workflow_rules(files):
+    """What the GitHub workflows ({name: text}) install without hashes, or a pip upgraded from outside, each with its file."""
+    return [f"{name}: {ln}" for name, text in sorted(files.items())
+            for ln in unsafe_pip(text, allow_pinned_tools=True) + (["--upgrade pip"] if "--upgrade pip" in text else [])]
+
+
 def tool_rules(src):
     """What the tool must keep doing ([] when it does)."""
     out = []
@@ -103,7 +111,7 @@ def tool_rules(src):
         out.append("it may fetch source packages (no --only-binary=:all:)")
     if not re.search(r"if got in x\[\"hashes\"\]", src):
         out.append("it no longer checks each file against the lock's hashes")
-    call = src.rfind("\n        switch(venv, new)\n")              # the call, not the function's own line
+    call = src.rfind("\n        before = switch(venv, new)\n")              # the call, not the function's own line
     if call < 0 or call < src.find('"pip", "install", "--no-index"'):
         out.append("it no longer switches only after the install")
     return out
@@ -152,10 +160,15 @@ if INSTALLER:
     ok("install.sh: Debian is no longer accepted", not re.search(r"debian:\*|\*debian\*|Debian 13", inst, re.I))
     ok("install.sh: refused library files are reported in its folder", "LG_SUPPLY_REPORT_DIR" in inst and "suspected-packages" in inst)
 if ROOT_FILES:
-    wf = read(os.path.join(ROOT_FILES, ".github", "workflows", "checks.yml"))
-    ok("GitHub checks: libraries from the locks with --require-hashes; tools pinned; pip not upgraded from outside",
-       wf and not unsafe_pip(wf, allow_pinned_tools=True) and "--upgrade pip" not in wf
-       and "-r platform/requirements.lock" in wf and "-r database/requirements.lock" in wf, unsafe_pip(wf, True))
+    wfs = {os.path.basename(p): read(p) for p in glob.glob(os.path.join(ROOT_FILES, ".github", "workflows", "*.yml"))}
+    wf = wfs.get("checks.yml", "")
+    ok("GitHub checks: libraries from the locks with --require-hashes",
+       "-r platform/requirements.lock" in wf and "-r database/requirements.lock" in wf)
+    ok(f"every GitHub workflow ({len(wfs)} files): installs with --require-hashes; tools pinned; pip not upgraded from outside",
+       {"checks.yml", "dependencies.yml"} <= set(wfs) and not workflow_rules(wfs), workflow_rules(wfs))
+    planted = {**wfs, "dependencies.yml": wfs.get("dependencies.yml", "") + "\n          python -m pip install pip-audit\n"}
+    ok("...and an install without hashes planted in dependencies.yml is found",
+       workflow_rules(planted) == ["dependencies.yml: python -m pip install pip-audit"], workflow_rules(planted))
     ok("GitHub checks: this check runs in the unit job", "check_installer_supply" in wf)
     rtd = read(os.path.join(ROOT_FILES, ".readthedocs.yaml"))
     ok("Read the Docs' build file names docs/requirements.lock (docs.p-l-g.org's build command is in Cloudflare, not checked)", "requirements: docs/requirements.lock" in rtd)
@@ -237,6 +250,38 @@ try:
         r = subprocess.run([sys.executable, TOOL, "check-machine", "--os-release", made("os-release", text), "--python-version", py,
                             "--machine", m], capture_output=True, text=True)
         ok(f"check-machine from an os-release file: {label} -> exit {code}", r.returncode == code, (r.stdout + r.stderr)[-300:])
+        ok(f"\u2026{label}: no warning of a release that is no LTS", "Warning" not in r.stdout + r.stderr, r.stdout + r.stderr)
+
+    def checked(ver, name, version=""):
+        """check-machine on a made-up os-release: (exit code, how often it warns, what it says)."""
+        text = f'ID=ubuntu\nVERSION_ID="{ver}"\nPRETTY_NAME="{name}"\n' + (f'VERSION="{version}"\n' if version else "")
+        r = subprocess.run([sys.executable, "-B", TOOL, "check-machine", "--os-release", made("os-release", text), "--python-version", "3.14",
+                            "--machine", "x86_64"], capture_output=True, text=True, env=clean)
+        return r.returncode, (r.stdout + r.stderr).count("Warning:"), r.stdout + r.stderr
+    clean = {k: v for k, v in os.environ.items() if k != "LG_LTS_SAID"}
+    for ver in ("25.04", "25.10", "26.10", "27.04"):
+        got = checked(ver, f"Ubuntu {ver}")
+        ok(f"Ubuntu {ver}: accepted as before, with one warning that it is no LTS release", got[:2] == (0, 1)
+           and f"Ubuntu {ver} is not an LTS release" in got[2], got)
+    for ver, name, version, why in (("24.04", "Ubuntu 24.04.3 LTS", "24.04.3 LTS (Noble Numbat)", "an LTS release"),
+                                    ("26.04", "Ubuntu 26.04 LTS", "26.04 LTS (Resolute Raccoon)", "an LTS release"),
+                                    ("26.04", "Ubuntu 26.04", "", "the word LTS missing in the file"),
+                                    ("29.10", "Ubuntu 29.10 LTS", "", "it calls itself LTS")):
+        got = checked(ver, name, version)
+        ok(f"Ubuntu {ver} ({why}): accepted, no warning", got[:2] == (0, 0), got)
+    m = re.search(r"^machine_ok\(\) \{.*?^\}", read(INSTALLER) if INSTALLER else "", re.S | re.M)
+    if INSTALLER:                                             # the installer's own function, then what it starts later
+        stand = made("machine.py", "import runpy, sys\n"
+                     f"sys.argv = [{TOOL!r}, *sys.argv[1:], '--os-release', {made('os-release', 'ID=ubuntu' + chr(10) + 'VERSION_ID=26.10')!r}, "
+                     "'--python-version', '3.14', '--machine', 'x86_64']\n"
+                     f"runpy.run_path({TOOL!r}, run_name='__main__')\n")
+        later = "\nfor part in deploy.sh deploy/install.sh; do python3 \"$SAFE_LIBS\" check-machine || exit 1; done\n"
+        r = subprocess.run(["bash", "-c", (m.group(0) if m else "exit 9") + "\nmachine_ok" + later], capture_output=True, text=True,
+                           env={**clean, "SAFE_LIBS": stand, "PYTHONDONTWRITEBYTECODE": "1"})
+        ok("a whole run of the guided installer on Ubuntu 26.10 warns once", r.returncode == 0 and (r.stdout + r.stderr).count("Warning:") == 1
+           and r.stdout.count("This computer is supported") == 3, (r.returncode, r.stdout + r.stderr))
+        ok("…and every other check of this computer in install.sh comes after it or says nothing",
+           read(INSTALLER).count("machine_ok") == 3 and len(re.findall(r"check-machine (?!>/dev/null)", read(INSTALLER))) == 2)
 
     # -------------------------------------------------------------------------------------------- 4. a local index
     print("\n4. Installing from a local package index (127.0.0.1)")

@@ -7,7 +7,9 @@ the user, 2026-11-18). Made-up findings only, in a temporary folder:
 2. it only covers what the person sees: a change in someone else's channel leaves theirs as it was
 3. the route: signed in only, the fingerprint and nothing else (no title, name or person), never cached
 4. an administrator's steps name the role they played; everyone else's role stays as it is
-5. the page scripts: the Findings page, the advisor's portal, the review and the advisory pages watch it
+5. two people who opened the same finding: the second one's change of its status is refused, nothing of theirs is written, and
+   the file keeps the form an older version reads
+6. the page scripts: the Findings page, the advisor's portal, the review and the advisory pages watch it
 Run: .venv/bin/python tests/check_findings_live.py"""
 import os
 import re
@@ -152,6 +154,60 @@ const L = () => IDS.fdList;
     ok("busy while someone has typed a reply (the change waits for them)", R2.get("typing") is True)
     ok("...and not once the box is empty again", R2.get("cleared") is False)
     ok("a refused background read keeps what is on the page", R2.get("quietRefused") is True)
+    # a code's meaning still looked for (looking): the page reads the list again until it is in, not while someone types
+    ljs = "const LATER = []; window.setTimeout = (f, ms) => { if (ms === 4000) LATER.push(f); return 1; };\n" \
+        + fjs.split("const tick = ")[0].replace("setTimeout(", "window.setTimeout(") + r"""
+const tick = () => new Promise((r) => globalThis.REAL(r, 5));
+(async () => {
+  const R = {}; let asks = 0; const answer = async () => { if (gate) { const g = gate; gate = null; asks++; g(); } await tick(); };
+  D.looking = true; await tick(); await answer(); R.first = { asks, later: LATER.length };
+  const ta = IDS.fdList.querySelector("textarea"); ta.value = "half a reply"; for (const f of IDS.fdList.on.input || []) f({ target: ta });
+  LATER.shift()(); await tick(); await answer(); R.typing = { asks, later: LATER.length }; ta.value = "";
+  D.looking = false; LATER.shift()(); await tick(); await answer(); R.done = { asks, later: LATER.length };
+  console.log(JSON.stringify(R));
+})().catch((e) => console.log(JSON.stringify({ fatal: String(e && e.stack) })));
+"""
+    RL, rawl = H.run("globalThis.REAL = setTimeout;\n" + ljs)
+    RL = RL or {}
+    ok("a code's meaning still being worked out: the page asks again a little later", RL.get("first") == {"asks": 1, "later": 1}, str(RL) if RL else rawl[-300:])
+    ok("...not over a reply being typed, only later again", RL.get("typing") == {"asks": 1, "later": 1}, str(RL.get("typing")))
+    ok("...and no more once it is in", RL.get("done") == {"asks": 2, "later": 0}, str(RL.get("done")))
+    # the list drawn anew (that reread, someone else's change): what the person opened or closed stays so
+    ojs = fjs.split("const tick = ")[0] + r"""
+const tick = () => new Promise((r) => setTimeout(r, 5));
+(async () => {
+  const R = {}, part = (c) => IDS.fdList.querySelector(`details.${c}`), set = (d, v) => { d.open = v; d.fire("toggle"); };
+  const again = async () => { W.refresh(); await tick(); gate(); await tick(); };
+  await tick(); gate(); await tick(); const h = part("fd-more"), p = part("fd-replybox");
+  R.first = [!!h.open, !!p.open]; set(h, true); set(p, true);
+  await again(); R.anew = part("fd-more") !== h && part("fd-replybox") !== p; R.opened = [!!part("fd-more").open, !!part("fd-replybox").open];
+  set(part("fd-more"), false); set(part("fd-replybox"), false); await again(); R.closed = [!!part("fd-more").open, !!part("fd-replybox").open];
+  console.log(JSON.stringify(R));
+})().catch((e) => console.log(JSON.stringify({ fatal: String(e && e.stack) })));
+"""
+    RO, rawo = H.run(ojs)
+    RO = RO or {}
+    ok("a finding's history and its reply box start closed", RO.get("first") == [False, False], str(RO) if RO else rawo[-300:])
+    ok("...opened, both stay open when the list is drawn anew", RO.get("anew") is True and RO.get("opened") == [True, True], str(RO))
+    ok("...and closed again, both stay closed", RO.get("closed") == [False, False], str(RO.get("closed")))
+    pjs = r"""
+let DRAWN = null, SEES = null; globalThis.MutationObserver = class { constructor(f) { DRAWN = f; } observe(n, o) { SEES = o; } };
+const find = N.prototype.querySelector; N.prototype.querySelector = function (s) { return find.call(this, s.replace(":scope > ", "")); };
+let reads = 0; const myFetch = async (url) => { const one = String(url).endsWith("/1/pattern"); if (one) reads++;
+  return { ok: true, status: 200, json: async () => (one ? { kept: true, total: 7, floor: 5 } : { patterns: { 1: "LG-O-0001" } }) }; };
+((fetch) => {""" + H.page_src("finding-pattern.js") + r"""})(myFetch);
+const tick = () => new Promise((r) => setTimeout(r, 5));
+(async () => {
+  const R = {}; await tick(); const d = IDS.f1.querySelector(".fp-pat"); d.open = true; d.fire("toggle"); await tick();
+  IDS.f1 = Object.assign(new N("article"), { id: "f1" }); DRAWN(); await tick(); const e = IDS.f1.querySelector(".fp-pat");
+  R.kept = { open: !!(e && e.open), text: e ? lines(e).some((x) => x.startsWith("7 hosts")) : false, reads }; R.deep = !!(SEES && SEES.subtree);
+  console.log(JSON.stringify(R));
+})().catch((e) => console.log(JSON.stringify({ fatal: String(e && e.stack) })));
+"""
+    RP, rawp = H.run(pjs)
+    RP = RP or {}
+    ok("an opened pattern panel stays open with its counts, not read again", RP.get("kept") == {"open": True, "text": True, "reads": 1}, str(RP) if RP else rawp[-300:])
+    ok("...also in a card drawn anew deep in its case", RP.get("deep") is True, str(RP))
     ejs = fjs.split("const tick = ")[0] + r"""
 const tick = () => new Promise((r) => setTimeout(r, 5));
 (async () => {
@@ -278,6 +334,28 @@ try:
     ok("everyone else keeps their role", F.shown(F.get(a["id"]))["role"] == "Researcher/TI"
        and F.shown(F.get(other["id"]))["history"][-1]["role"] == "Analyst")
 
+    print("5. Two people, the same finding")
+    two = F.create({"id": "n5", "text": "Opened twice", "codes": []}, "infections", "w", "Twice", RES, "researcher", MAN)
+    keys = lambda: (sorted(F.get(two["id"])), sorted({k for h in F.get(two["id"])["history"] for k in h}))   # noqa: E731
+    form, saw = keys(), F.shown(F.get(two["id"])).get("rev")
+
+    def move(status, comment, rev):
+        try:
+            return F.set_status(two["id"], status, comment, MAN, "management", is_manager=True, rev=rev)
+        except TypeError as e:                       # an older version: it does not ask what the person saw
+            return F.set_status(two["id"], status, comment, MAN, "management", is_manager=True)[0], f"not asked: {e}"
+
+    done, why = move("management", "The first one's words", saw)
+    ok("the first one's change is made", done and why == "" and isinstance(saw, int), (saw, why))
+    done, why = move("closed", "The second one's words", saw)
+    now = F.get(two["id"])
+    ok("the second one's, made on what they saw before it, is refused and says why", done is None and why == getattr(FM, "CHANGED", None), why)
+    ok("...nothing of it is in the finding or its history", now["status"] == "management" and [h["comment"] for h in now["history"]][-1] == "The first one's words",
+       [h["comment"] for h in now["history"]])
+    done, why = move("closed", "After a reload", F.shown(now).get("rev"))
+    ok("...after a reload it is made", done and done["status"] == "closed" and why == "", why)
+    ok("the finding and its history hold the same fields as before", keys() == form, (form, keys()))
+
     print("4b. Case → finding → sub-findings")
     G = FM.Findings(os.path.join(tmp, "group.json"), People())
     G.people_of = F.people_of
@@ -298,7 +376,7 @@ try:
     R = {x["id"]: x for x in G.list(False, user=RES, admin=False)}
     ok("someone outside the request's channel sees the finding without the request", req["id"] not in R and R[top["id"]]["requests"] == [])
 
-    print("5. The pages watch it (node runs the page files that ship: the held copies in $LG_HELD_DIR when there are)")
+    print("6. The pages watch it (node runs the page files that ship: the held copies in $LG_HELD_DIR when there are)")
     live_checks()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

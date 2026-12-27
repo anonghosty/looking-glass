@@ -4,12 +4,12 @@
 # Update the Python libraries after `git pull`, from the locks only (deploy/safe_libraries.py): the platform's .venv
 # and, when the database pipeline is beside it (../database), the pipeline's .venv. Each is built anew beside the
 # running one and switched to only when every file matched its requirements.lock and installed; the running service
-# keeps its libraries until it is reloaded. A lock that did not change is left alone. Then code files the release no
+# keeps its libraries until it is reloaded. One made from the same lock for this Python stays. Then code files the release no
 # longer ships are moved aside to backups/stale-<time>/ (LG_KEEP_STALE=1 keeps them).
 #
 #   deploy/update_libraries.sh            then: deploy/reload.sh (the platform); the pipeline uses its new libraries on
 #                                         its next run
-#   deploy/update_libraries.sh --force    build both again even when their lock did not change
+#   deploy/update_libraries.sh --force    build both again in any case
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 project="$(pwd)"
@@ -43,9 +43,22 @@ elif [[ -d data ]] && [[ "$(stat -c %a data)" != 700 ]]; then
     echo "WARNING: data/ is $dm and belongs to $(stat -c %U data), not $(id -un): not changed."
   fi
 fi
+# the pipeline beside the platform (its older folder name too): nothing there is started or changed when an account other than the
+# two could change its code (service_unit.py pipeline-code); said here, and in the bell until it is put right
+db="$(dirname "$project")/database"; sv="$(dirname "$project")/shadowserver"; pipes=()
+for d in "$db" "$sv"; do
+  asked=0; said="$(python3 -I -X "$LG_PYX" deploy/service_unit.py pipeline-code shadowserver_pipeline.py --folder "$d")" || asked=$?
+  if [[ "$asked" = 0 && "${said##*/}" = shadowserver_pipeline.py && ! -w "$d" ]]; then      # two accounts
+    echo "NOTE: $(id -un) cannot change $d (it belongs to $(stat -c %U "$d")): left as it is, the update goes on. If its libraries"
+    echo "      are due, as $(stat -c %U "$d"): cd $d && python3 safe_libraries.py install --lock requirements.lock --venv .venv --part database \\"
+    echo "      --import requests,pymongo,cryptography,dns"
+  elif [[ "$asked" = 0 && "${said##*/}" = shadowserver_pipeline.py ]]; then pipes+=("$d")
+  elif [[ "$asked" != 6 ]]; then echo "WARNING: $d was left as it is, its libraries too: ${said:-no answer ($asked)}."; fi
+done
+is_pipe() { local p; for p in "${pipes[@]}"; do [[ "$p" != "$1" ]] || return 0; done; return 1; }  # FOLDER
 # copies of .env an earlier release or tool left beside .env (.env.before-*: the database administrator account can be
 # in them) move once into env_backups/ (700, files 600), which the web service's unit hides from it; never deleted
-python3 deploy/env_backups.py --record "$project/data/env_backups_moved.json" "$project" "$(dirname "$project")/database" "$(dirname "$project")/shadowserver" \
+python3 deploy/env_backups.py --record "$project/data/env_backups_moved.json" "$project" "${pipes[@]}" \
   || echo "WARNING: copies of .env beside it were not moved into env_backups/ (see above); the update goes on."
 python3 deploy/safe_libraries.py check-machine
 flagged=0
@@ -57,8 +70,7 @@ update() {  # FOLDER PART IMPORTS
   elif [[ "$rc" != 0 ]]; then echo "Stopped: the $2 libraries were not changed (see above)."; exit "$rc"; fi
 }
 update "$project" platform flask,pymongo,dotenv,gunicorn,reportlab
-db="$(dirname "$project")/database"
-if [[ -f "$db/requirements.lock" ]] && [[ -f "$db/shadowserver_pipeline.py" ]]; then
+if is_pipe "$db" && [[ -f "$db/requirements.lock" ]]; then
   update "$db" database requests,pymongo,cryptography,dns
 fi
 # code files the new release no longer ships: moved aside to backups/stale-<time>/ in each folder, never deleted
@@ -86,15 +98,14 @@ old_lock() {  # PIPELINE_FOLDER
   fi
 }
 # a pipeline beside it under its older folder name, ../shadowserver (pipeline_link.find_dir): its old lock too
-sv="$(dirname "$project")/shadowserver"
-if [[ -f "$sv/requirements.lock" ]] && [[ -f "$sv/shadowserver_pipeline.py" ]] && has_shared "$sv"; then old_lock "$sv"; fi
-if [[ -f "$db/requirements.lock" ]] && [[ -f "$db/shadowserver_pipeline.py" ]]; then
+if is_pipe "$sv" && [[ -f "$sv/requirements.lock" ]] && has_shared "$sv"; then old_lock "$sv"; fi
+if is_pipe "$db" && [[ -f "$db/requirements.lock" ]]; then
   stale "$db" database
   if has_shared "$db"; then old_lock "$db"; fi
   # shared/, the one folder of the pipeline the platform's services read (database/shared_files.py): filled now, so
   # the platform shows the pipeline at once; else at the pipeline's next run (until then the pages say so)
   if [[ -f "$db/shared_files.py" ]]; then
-    ( cd "$db" && { [[ -x .venv/bin/python ]] && .venv/bin/python -I -X "$LG_PYX" shared_files.py || python3 -I -X "$LG_PYX" shared_files.py; } ) \
+    ( cd "$db" && python3 -I -X "$LG_PYX" shared_files.py ) \
       || echo "NOTE: the pipeline's shared/ folder was not filled now; its next run fills it."
   fi
 fi
@@ -103,7 +114,12 @@ fi
 # check --all), and every one it ships that is MISSING here: never uses sudo, only says what to run (install --all,
 # or deploy/update.sh --units-only) and writes data/units_state.json for the administrators' bell and Security ->
 # Service files; nothing to say in a developer copy without installed units
-python3 deploy/service_unit.py check --all | grep -E 'OUT OF DATE|MISSING|out of date|install --all' || true
+units_rc=0; units="$(python3 deploy/service_unit.py check --all)" || units_rc=$?
+grep -E 'OUT OF DATE|MISSING|out of date|install --all' <<< "$units" || true
+case "$units_rc" in
+  0|3|4|5) ;;
+  *) echo "WARNING: the service files could not all be compared with this release's (exit $units_rc). To see why: deploy/service_unit.py check --all" ;;
+esac
 if [[ "$flagged" = 1 ]]; then
   echo "WARNING: a library file from one source did not match its lock and was refused; matching copies were installed."
   echo "         See suspected-packages.txt and report it (docs/INSTALLATION.md, 'When a library file does not match')."

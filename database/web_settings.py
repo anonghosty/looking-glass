@@ -87,25 +87,22 @@ def _shared_files():
 
 def write(env_file=None, out_dir=None):
     """Write the copy for env_file (default: .env in this folder) into out_dir (default: shared/ beside env_file, the
-    one folder of the pipeline the platform's services read; made 755 when missing). Atomic. Returns its
+    one folder of the pipeline the platform's services read; made 700 when missing). Atomic. Returns its
     path. OSError when .env cannot be read or the copy cannot be written."""
     env_file = Path(env_file) if env_file else HERE / ".env"
     folder = Path(out_dir) if out_dir else env_file.parent / SHARED
     data = json.dumps(build(read_env(env_file)), indent=1, sort_keys=True) + "\n"
     if folder.is_symlink():
         raise OSError(f"{folder} is a symbolic link: not written")
+    shared_files = _shared_files()
     if not folder.exists():
-        old = os.umask(0o022)
-        try:
-            folder.mkdir(mode=0o755)
-        finally:
-            os.umask(old)
+        shared_files.made(folder, os.stat(folder.parent))
     fd, tmp = tempfile.mkstemp(dir=str(folder), prefix=".web_settings.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
             fh.flush()
-            _shared_files().finish(fh.fileno(), folder)
+            shared_files.finish(fh.fileno(), folder)
             os.fsync(fh.fileno())
         os.replace(tmp, folder / NAME)       # a symlink in its place is replaced, never followed
     except BaseException:

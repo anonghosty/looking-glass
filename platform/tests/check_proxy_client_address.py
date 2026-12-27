@@ -16,10 +16,13 @@ X-Forwarded-For. The address rule and the device-bound session (dbsc.py) both re
   refused (401), the session kept;
 - a request from this computer without X-Forwarded-For (the proxy's header) is refused (400) on every route of the
   app, signed in or not; only /healthz answers; the same for 127.0.0.1 written as ::ffff:127.0.0.1;
+- the service's request log (gunicorn's own line, in gunicorn.conf.py's form) names the visitor the proxy saw, not the
+  proxy and not an address the visitor wrote, and holds no query string;
 - that refusal is the plain 400 any visitor gets (n22): status, body and headers equal an unknown host name's 400,
   not cached, naming no product, setting, header or docs page; with X-Forwarded-For the app answers.
 Run: .venv/bin/python tests/check_proxy_client_address.py"""
-import atexit, base64, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import ast, atexit, base64, datetime, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+from types import SimpleNamespace
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
@@ -66,7 +69,10 @@ import auth  # noqa: E402
 import proxy_guard  # noqa: E402
 import neutral  # noqa: E402
 PLAIN400 = neutral.plain_page(400)
+from gunicorn.config import Config  # noqa: E402
+from gunicorn.glogging import Logger  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
+from werkzeug.test import EnvironBuilder  # noqa: E402
 
 print("The platform with TRUST_PROXY=1")
 ok("the app is wrapped by the guard (ProxyFix inside it)", isinstance(A.app.wsgi_app, proxy_guard.ForwardedGuard))
@@ -133,7 +139,27 @@ def new_session():
     return session_client(tok), auth._h(tok)
 
 
+def log_line(environ):
+    """The line gunicorn writes for a request once it is answered, from the environ it handed to the app."""
+    with open(os.path.join(ROOT, "gunicorn.conf.py"), encoding="utf-8") as fh:
+        form = next(ast.literal_eval(n.value) for n in ast.parse(fh.read()).body
+                    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "access_log_format")
+    answer = SimpleNamespace(status="200 OK", headers=[], sent=0)
+    return form % Logger(Config()).atoms(answer, SimpleNamespace(headers=[]), environ, datetime.timedelta(0))
+
+
 try:
+    print("The service's request log behind the proxy")
+    asked = "/login?made-up=" + OTHER
+    environ = EnvironBuilder(path=asked, base_url="https://localhost", environ_base={"REMOTE_ADDR": PROXY, "RAW_URI": asked}, headers={
+        "User-Agent": UA, "X-Forwarded-For": f"{WRITTEN}, {VISITOR}", "X-Forwarded-Proto": "https"}).get_environ()
+    before = log_line(environ)
+    list(A.app(environ, lambda *_a, **_k: None))
+    after = log_line(environ)
+    ok("the proxy's address stands in the environ until the app has read the proxy's header", before.startswith(PROXY + " "), before)
+    ok("the line names the visitor the proxy saw", after.startswith(VISITOR + " ") and '"GET /login ' in after, after)
+    ok("…not the proxy, not the address the visitor wrote, no query string", not any(x in after for x in (PROXY, WRITTEN, OTHER, "?")), after)
+
     print("A real sign-in through the proxy, the visitor writing another address in front")
     while not (1 <= time.time() % 30 <= 27):
         time.sleep(0.5)

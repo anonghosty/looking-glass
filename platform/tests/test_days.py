@@ -3,7 +3,8 @@
 """Check which day the replay uses, and how each collection behaves for several days (read-only).
 
 For each test day it loads every registered collection the same way the server does and prints the
-row counts, so you can see that collections without rows for that day are simply absent.
+row counts, so you can see that collections without rows for that day are simply absent. A printing tool, not a check: it judges
+nothing and no suite runs it.
 """
 import os
 import sys

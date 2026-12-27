@@ -233,6 +233,26 @@ ok("a long address is drawn in full over several lines, every line a link", join
    f"{links.count(long_)} linked lines")
 d1.done()
 
+print("7. No heading alone at a page's end (2026-12-24)")
+alone = []
+for n in range(1, 40):                                   # the last heading of a page at every height
+    at = []
+    dn = doc()
+    t1 = dn.text
+    dn.text = lambda x, y, t, *a, **k: (at.append((dn.page, str(t).strip())), t1(x, y, t, *a, **k))[1]
+    R.draw(dn, R.groups([(f"name{i}", {"url": U + f"n{i}", "references": [U + f"r{i}"] * (i == 0) + [U + f"q{i}{j}" for j in range(n % 3)]}) for i in range(n)], {},
+                        [{"title": f"Report {i}", "url": U + f"p{i}", "where": "Section"} for i in range(3)]), "intro")
+    said_at = [(p, t) for p, t in at if t.startswith(("name", "Report ", "Shadowserver reports", "1. "))]
+    alone += [(n, t) for (p, t), (q, _u) in zip(said_at, said_at[1:]) if p != q and not t.startswith("1. ")]
+ok("a name, a report and the reports' title each stand with their first address", not alone, alone[:4])
+missing = []
+try:
+    R.report_entries(["No such report of any map"], missing=missing)
+except TypeError:                                        # the earlier code dropped it without a word
+    pass
+ok("a report no page is known for is given back by its name", missing == ["No such report of any map"], missing)
+
+
 said.clear(); images.clear()
 pv = doc({"advisory": {"tlp": "TLP:AMBER", "preview": {"who": "Grace Mensah", "at": "2026-11-19 09:14 UTC", "ref": "ADV-2026-009"}}})
 pv.new_page("Advisory"); pv.new_page("References"); pv.footer()

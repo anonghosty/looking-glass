@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Looking Glass · the review page (review.js): management's final look at an analyst's request */
-.rv-main { max-width: none; margin: 0 auto; display: grid; gap: 16px; padding: 0 clamp(12px, 2vw, 32px) 60px; }
+.rv-main { max-width: none; margin: 0 auto; display: grid; gap: 16px; padding: 22px clamp(12px, 2vw, 32px) 60px; }
 .rv-main > * { width: 100%; box-sizing: border-box; }     /* every section across the full width, like the views */
 .rv-hero { display: grid; gap: 8px; padding: 22px 24px; border-radius: 20px; border: 1px solid rgba(177, 140, 245, .35);
   background: radial-gradient(circle at 10% 0, rgba(177, 140, 245, .14), transparent 55%), linear-gradient(180deg, #15131c, #111114); }
@@ -21,7 +21,7 @@
 .rv-tab[aria-selected="true"].r { border-color: rgba(124, 156, 255, .6); background: rgba(124, 156, 255, .12); }
 .rv-tab[aria-selected="true"].a { border-color: rgba(177, 140, 245, .6); background: rgba(177, 140, 245, .12); }
 .rv-tab[aria-selected="true"].b { border-color: rgba(43, 176, 127, .6); background: rgba(43, 176, 127, .1); }
-.rv-pats { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.rv-pats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 8px; }
 .rv-pat { display: grid; gap: 2px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(177, 140, 245, .3); background: rgba(177, 140, 245, .05); font-size: 12.5px; }
 .rv-pat b { color: #e6d9ff; } .rv-pat span { color: var(--text-2); } .rv-pat code { font: 600 11.5px "Geist Mono", ui-monospace, monospace; color: #d2b8ff; }
 .rv-pane { min-width: 0; }

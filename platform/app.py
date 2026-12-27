@@ -14,6 +14,7 @@ existing `filename` index: filenames start with the report date, e.g.
 import bisect
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -46,6 +47,7 @@ import reqjson
 import security
 import services_api
 from schedule import ReplaySchedule
+from report_map import shown_title
 from services import report_info
 from sources import INTERNAL, STD_FIELDS, Registry, normalise
 
@@ -78,6 +80,8 @@ db = client[os.environ.get("MONGO_DB", "shadowserver")]
 
 app = Flask(__name__)
 app.json.sort_keys = False   # keep breakdown order (most relevant first)
+import stopping  # noqa: E402  (work that a stop reaches: one plain line, not a failure)
+stopping.install(app.logger, logging.getLogger("management"))
 
 
 @app.url_defaults
@@ -143,6 +147,7 @@ request_tracker.install_tag(app)     # after the sign-in check: the running requ
 # heavy views per person: at most HEAVY_PER_USER at once (the rest wait their turn), HEAVY_PER_MINUTE a minute
 # (request_limits.py; review of d82a436: one person could hold every thread)
 import request_limits  # noqa: E402
+import much_viewed  # noqa: E402  (how many different hosts one person was shown in an hour)
 HEAVY_LIMITS = request_limits.install(
     app, ("/api/stats", "/api/geo", "/api/insight", "/api/insight/drill", "/api/svc/stats", "/api/svc/insight",
           "/api/svc/drill", "/api/svc/regions", "/api/svc/hosts.csv", "/api/mgmt/report", "/api/insight/report",
@@ -750,6 +755,10 @@ def api_sources():
     ])
 
 
+def _saw_events(events, day=None):
+    much_viewed.saw((e["src_ref"] for e in events), is_demo(), day and ("map", day, "src_ip"))
+
+
 @app.route("/api/events")
 def api_events():
     """Events with extracted_date in [from, to) (replay-clock times), filtered and capped."""
@@ -769,12 +778,15 @@ def api_events():
         hi = bisect.bisect_left(day.keys, t_to.timestamp())
         matched = [e for e in day.events[:hi] if matches(e, flt)]
         events = matched[-limit:]
+        _saw_events(events, day)
         return jsonify(events=[public(e) for e in events], total=len(matched), returned=len(events), sampled=False,
                        **{"from": events[0]["extracted_date"] if events else iso(t_to), "to": iso(t_to)})
     events = [e for e in window(t_from, t_to) if matches(e, flt)]
     total = len(events)
     if total > limit:
         events = sorted(random.sample(events, limit), key=lambda e: e["_t"])
+    if not much_viewed.live_edge(t_from, t_to, rn):
+        _saw_events(events, store.get(t_from))
     return jsonify(events=[public(e) for e in events], total=total, returned=len(events),
                    sampled=total > limit, **{"from": iso(t_from), "to": iso(t_to)})
 
@@ -1023,7 +1035,7 @@ def api_replayed():
 def _report_def(name):
     """Shadowserver's report name, rating and our plain-language definition (reference/service_reports.json)."""
     info = report_info(name) or {}
-    return {"title": info.get("title", ""), "rating": info.get("severity", ""), "def": info.get("def", ""),
+    return {"title": shown_title(name, info.get("title", "")), "rating": info.get("severity", ""), "def": info.get("def", ""),
             "why": info.get("why", ""), "url": info.get("url", "")}
 
 
@@ -1113,6 +1125,7 @@ def api_related():
     demo = is_demo()
     day = store.get(rn)
     mine = [e for e in day.events if e["src_ip"] == ip] if ip else []
+    much_viewed.saw_ips([ip] if mine else [], demo)
     m = (lambda s: _privacy.free_text(s, "http_host")) if demo else (lambda s: s)
     inf = Counter((_privacy.kept_value("infection", e["infection"]) if demo else e["infection"]) or "unknown" for e in mine)
     doms = Counter(e["http_host"] for e in mine if e["http_host"])
@@ -1175,7 +1188,7 @@ from analytics_api import _breakdown, _day_hosts, _view_key, _drill_core  # noqa
 import report_downloads as _mod_report_downloads  # noqa: E402
 _mod_report_downloads.install(app, sys.modules[__name__])
 from report_downloads import SOURCES_TEXT, _bd_rows, _enrich_names, _file_base, _pdf_label, _pdf_rows, _report_response, _scope_text, _short, _value_label, _view_json, api_insight, api_insight_report_pdf, api_svc_report_pdf  # noqa: E402,F401
-from report_downloads import _bd_title, _rest, _with_rest, _insight_core  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
+from report_downloads import _bd_title, _rest, _with_rest, _insight_core, _signs, _printed_intro, _sources, _malpedia_on  # noqa: E402,F401  (report_downloads.py: Top N of M, Other rows, 2026-11-26)
 # ---------------------------------------------------------------- infection knowledge base
 import reference_data as _reference_data  # noqa: E402  (the shipped reference files: platform/reference/, read-only)
 KB_PATH = _reference_data.path(BASE_DIR, "infections.json")
@@ -1247,6 +1260,7 @@ SEEN = SeenIndex(os.path.join(BASE_DIR, "data", "seen_names.json"), logger=app.l
 from lookup_jobs import _name_evidence  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import _build_name_evidence  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import _last_seen  # noqa: E402,F401  (lookup_jobs.py)
+from lookup_jobs import _given_as_infection  # noqa: E402,F401  (lookup_jobs.py)
 from lookup_jobs import malpedia_explain  # noqa: E402,F401  (lookup_jobs.py)
 
 
@@ -1425,7 +1439,7 @@ import advisory as _advisory_mod  # noqa: E402
 _IMPACT = _advisory_mod.Impact(BASE_DIR)    # the reports' impact flags (reference/report_impact.json), for the analysts' PDF
 
 COMBOS = _combos.install(app, {
-    "intel": INTEL, "store": store, "svc_store": svc["store"],
+    "intel": INTEL, "store": store, "svc_store": svc["store"], "days_loaded": lambda: not _SERVING or _warmup.FIRST_DONE.is_set(),
     "labels": lambda: {**{x["name"]: x["label"] for x in registry.get()}, **{x["name"]: x["label"] for x in svc["registry"].get()}},
     "fetch": _combo_fetch, "network": lambda asn: asn_registry.company(asn, False) if asn else "",
     "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "is_demo": is_demo, "audit": AUTH["audit"],
@@ -1447,8 +1461,8 @@ NOTES.codes = COMBOS            # notes carry combination codes; their meaning i
 # findings: notes the team follows up, researcher -> management -> analyst -> advisory (findings.py, /findings)
 import findings as _findings  # noqa: E402
 FINDINGS = _findings.install(app, {"people": people, "audit": AUTH["audit"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "csrf_ok": AUTH["csrf_ok"],
-                                   "has_perm": AUTH["has_perm"], "describe": COMBOS.describe, "base_dir": BASE_DIR,
-                                   "known": lambda c: bool(COMBOS.resolve_any(c)), "logger": app.logger})
+                                   "has_perm": AUTH["has_perm"], "describe": COMBOS.describe_soon, "looking": COMBOS.looking,
+                                   "base_dir": BASE_DIR, "known": lambda c: bool(COMBOS.resolve_any(c)), "logger": app.logger})
 NOTES.findings = FINDINGS
 from intel_match_api import _people_of, _stepped_out, _role_does, _in_peace, _candidates  # noqa: E402,F401  (intel_match_api.py)
 
@@ -1494,7 +1508,7 @@ COMBOS.acode_allowed = ACODES.allowed          # …only those of the channels t
 
 # management decides which views an analyst's report carries: the researcher's, or the across-report views too
 import combo_review as _combo_review  # noqa: E402
-_combo_review.install(app, {"book": COMBOS, "findings": FINDINGS, "notes": NOTES, "describe": COMBOS.describe,
+_combo_review.install(app, {"book": COMBOS, "findings": FINDINGS, "notes": NOTES, "describe": COMBOS.describe_soon,
                             "base_dir": BASE_DIR, "day": _day_for, "svc_matcher": lambda entry: SVC_INTEL.matcher(entry),
                             "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"],
                             "fresh": AUTH["fresh"], "old_session": AUTH["old_session"], "is_demo": is_demo, "audit": AUTH["audit"],
@@ -1529,6 +1543,7 @@ _audit_portal.install(app, {"has_perm": AUTH["has_perm"], "users": AUTH["users"]
                             "signer": lambda: AUDIT_SIGNER, "throttle": AUTH["throttle"],
                             "audit": AUTH["audit"], "people": people, "perms_catalog": auth.PERMS, "auditor_role": auth.AUDITOR_ROLE,
                             "access_mode": security.access_mode,
+                            "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
                             "tls": lambda: os.path.exists(os.path.join(BASE_DIR, "data", "tls", "cert.pem")) or switches.plainly_on("TRUST_PROXY")})
 # Audit portal → Sender check (sender_audit.py, read only) and Settings → Workers (pipeline_settings.py): the pipeline's
 # DKIM sender check, its quarantine and its settings; mailbox and database passwords are never shown or edited
@@ -1576,7 +1591,7 @@ ORG = _organisation.install(app, {"base_dir": BASE_DIR, "has_perm": AUTH["has_pe
 ADVISORIES = _advisory.install(app, {"base_dir": BASE_DIR, "findings": FINDINGS, "book": COMBOS, "org": ORG,
                                      "has_perm": AUTH["has_perm"], "csrf_ok": AUTH["csrf_ok"], "fresh": AUTH["fresh"], "old_session": AUTH["old_session"],
                                      "is_demo": _site_demo, "audit": AUTH["audit"], "people_name": lambda u: people.name(u, ""),
-                                     "title_of": lambda n: SVC_KB["title_of"](n), "describe": COMBOS.describe,
+                                     "title_of": lambda n: SVC_KB["title_of"](n), "describe": COMBOS.describe_soon,
                                      "network": lambda asn: asn_registry.company(asn, False) if asn else "",
                                      "scope_text": lambda: _scope_text(), "attack": ATTACK})
 
@@ -2027,6 +2042,7 @@ def _combo_filter(code, section, events, day=None):
 import data_access as _data_access  # noqa: E402
 DATA_ACCESS = _data_access.register(app, lambda event, **kw: AUTH["audit"].add(event, **kw),
                                     lambda: (getattr(g, "user", None) or {}).get("user", ""), host_refs.ref)
+much_viewed.install(DATA_ACCESS.add, DATA_DIR, app.logger, host_refs.mark)
 
 _mgmt = management.register(app, {
     "data_dir": DATA_DIR, "combo_filter": _combo_filter,
@@ -2122,7 +2138,8 @@ import features as _features  # noqa: E402
 FEATURES = _features.install(app, {"db": db, "registry": registry, "svc": svc, "replay_now": replay_now,
                                    "day_start": day_start, "AUTH": AUTH, "app_logger": app.logger,
                                    "store": store, "settings": settings, "findings": FINDINGS, "acodes": ACODES,
-                                   "asns": asn_registry, "serving": _SERVING, "attack": ATTACK})
+                                   "asns": asn_registry, "serving": _SERVING, "attack": ATTACK,
+                                   "visitor": {"host_ref": host_refs.mark, "public_demo": lambda: PUBLIC_DEMO}})
 
 if __name__ == "__main__":
     # `python app.py` (tests, development) listens on this computer only unless BIND_HOST says otherwise; the service

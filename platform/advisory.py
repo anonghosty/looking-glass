@@ -40,6 +40,7 @@ import advisory_attack
 import data_access              # names_masked: addresses, e-mail and host names in audit details as fingerprints
 import finding_rules
 import issue_tags
+import much_viewed
 import reqjson
 import tlp
 from organisation import BRANDS, LOOKS      # the advisory PDF's looks and page names (the advisor chooses per advisory)
@@ -566,7 +567,8 @@ def install(app, ctx):
         add = lambda lst, v: v and v not in lst and lst.append(v)
         devs = devices_of(x, network) if k else []
         ips = {d["ip"] for d in devs}
-        entry = (k or {}).get("entry") or (book.resolve_any(rv.get("source") or ((x.get("codes") or [""])[0])) if hasattr(book, "resolve_any") else None) or {}
+        entry_of = getattr(book, "entry_soon", None) or getattr(book, "resolve_any", lambda code: None)
+        entry = (k or {}).get("entry") or entry_of(rv.get("source") or ((x.get("codes") or [""])[0])) or {}
         if CVE_RX.fullmatch(str(entry.get("name") or "")):
             add(cves, entry["name"].upper())
         if entry.get("section") == "infections" and entry.get("name"):
@@ -672,6 +674,7 @@ def install(app, ctx):
         description and recommended actions through findings.staff_text (masked by the rules, or hidden), the finding's
         name and network kept. The PDF for the organisation is made from the stored text, never from this."""
         import findings as _findings
+        much_viewed.saw_ips((d["ip"] for d in v.get("devices") or ()), False)
         if _findings.viewer_sees_hosts():
             return v
         mode = _findings.masked_mode()
@@ -1195,15 +1198,15 @@ def install(app, ctx):
             return jsonify(error=SENT_LOCKED.format(day=sent_day(adv))), 409
         if not adv["description"] or not adv["actions"]:
             return jsonify(error="Write the Description and the Recommended Actions first."), 400
-        att_now = attack_of(adv, auto_of(x, network))
-        if advisory_attack.pending_text(att_now):         # never send unreviewed ATT&CK mappings silently
-            return jsonify(error=advisory_attack.pending_text(att_now)), 409
         # the rule (the user, 2026-11-18): Generate report always gives the advisory AND its devices CSV. A finding with no
         # kept search has no devices to put in the CSV, so it is refused, never sent as a PDF alone
         if not kept(x):
             return jsonify(error="This finding keeps no devices, so there is no devices CSV to send with the advisory. Ask the "
                                  "analyst to send the combination to management again from the Combinations page; its "
                                  "devices are then kept with the new finding."), 409
+        att_now = attack_of(adv, auto_of(x, network))
+        if advisory_attack.pending_text(att_now):         # never send unreviewed ATT&CK mappings silently
+            return jsonify(error=advisory_attack.pending_text(att_now)), 409
         out, err = build(x, adv, network)
         if not out:
             return jsonify(error=err), 409

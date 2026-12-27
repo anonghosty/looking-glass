@@ -239,7 +239,7 @@ CALLERS = {
 }
 found = {}
 for root, dirs, files in os.walk(HERE):
-    dirs[:] = [d for d in dirs if d not in ("tests", ".venv", "venv", "static", "templates", "node_modules", "__pycache__", "data")]
+    dirs[:] = [d for d in dirs if d not in ("tests", ".venv", "venv", "static", "templates", "node_modules", "__pycache__", "data", "backups")]
     for fn in files:
         if not fn.endswith(".py") or fn == "beacon_decode.py":
             continue

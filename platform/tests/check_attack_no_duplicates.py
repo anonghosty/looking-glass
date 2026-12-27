@@ -10,6 +10,7 @@ listed: the advisory PDF (and its guard), the names' cards (Technical Details, E
 plain-text lines (PDFs, CSV), the Executive's tactic view and short IDs, and the advisory page.
 Usage: tests/check_attack_no_duplicates.py"""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -157,6 +158,54 @@ two = {"version": "20.1", "techniques": [
 line = AM.attack_lines(two)[0]
 ok("a CVE's technique in two roles: once, with both roles (the release check found T1059.001 twice on one line)",
    line.count("T1059.001") == 1 and "T1059.001 PowerShell (what attackers gain first; how attackers exploit it)" in line, line)
+
+both = {"version": "2.0", "software": "Quietbot", "groups": ["Example Group"],
+        "techniques": [tech("T1071.001"), tech("T1071.001", cert="known"), tech("T1071.004", cert="known")]}
+lines = AM.attack_lines(both)
+ok("a technique the report saw that is also known for the malware: once, its line says both; the other known one and the groups stay listed",
+   " ".join(lines).count("T1071.001") == 1 and "Observed, known for this malware" in lines[0] and "T1071.004" in lines[1] and "Example Group" in lines[-1], lines)
+only = AM.attack_lines(dict(both, techniques=both["techniques"][:2]))
+ok("…every known one said above: no empty line for them, the groups kept", " ".join(only).count("T1071.001") == 1 and "Known for this malware" not in " ".join(only)
+   and "Example Group" in only[-1], only)
+import reports_pdf as RP  # noqa: E402
+entry = RP.attack_groups([("quietbot", {"attack": both})])[0]
+ok("the PDF's ATT&CK section (\"Each technique once\"): the same entry holds it once", [(i, t.count(i)) for i, t, _names in entry] == [("T1071.001", 1), ("T1071.004", 1)], entry)
+# a name stands only after a certainty its own card gives the technique (2026-12-24: "Observed" stood before names only
+# known for it). Made-up names: seen; seen and known; only known; possible
+three = [("seenbot", {"attack": {"version": "2.0", "techniques": [tech("T1071.001")]}}), ("quietbot", {"attack": both}),
+         ("knownbot", {"attack": {"version": "2.0", "software": "Knownbot", "techniques": [tech("T1071.001", cert="known")]}}),
+         ("maybebot", {"attack": {"version": "2.0", "techniques": [tech("T1071.001", cert="possible")]}})]
+own = {name: {t["certainty"] for t in x["attack"]["techniques"] if t["id"] == "T1071.001"} for name, x in three}
+
+
+def wrongly_said(said):
+    """The names of [(words before the names, [names])] that miss, come twice, or stand after a certainty their card has not."""
+    names = [n for _words, ns in said for n in ns]
+    return sorted(n for n in own if names.count(n) != 1) + [
+        f"{n} after {c}" for words, ns in said for n in ns for c in ("observed", "possible", "known") if c in words.lower() and c not in own[n]]
+
+
+said = [(text, names) for i, text, names in RP.attack_groups(three)[0] if i == "T1071.001"]
+ok("the PDF's ATT&CK section, four names: each only after a certainty of its own card", not wrongly_said(said), (wrongly_said(said), said))
+printed = [p.getPlainText() for p in RP.attack_section(three, RP.styles()) if hasattr(p, "getPlainText") and "T1071.001" in p.getPlainText()]
+said = [(words, names.split(", ")) for words, names in re.findall(r"([^:]*)Mapped for: ([^.]*)\.", " ".join(printed))]
+ok("…as printed too: one line, the code once", len(printed) == 1 and printed[0].count("T1071.001") == 1 and not wrongly_said(said), (wrongly_said(said), printed))
+import executive_pdf as XP  # noqa: E402
+block = [text for head, text in XP.attack_block(three)[1] if head.startswith("T1071.001")]
+said = [(words, names.split(", ")) for words, names in re.findall(r"(Observed|Possible|Known)(?: for this malware:| for) ([^.]*)\.", " ".join(block))]
+ok("…the Executive report's list: the same", len(block) == 1 and not wrongly_said(said), (wrongly_said(said), block))
+roles = [(c, {"attack": {"version": "2.0", "source": "x", "techniques": [dict(tech("T1190", cert="possible"), kind=k)]}})
+         for c, k in (("CVE-2099-0001", "how attackers exploit it"), ("CVE-2099-0002", "what attackers gain first"))]
+said = {names[0]: text for i, text, names in RP.attack_groups(roles)[0] if len(names) == 1}
+ok("…two CVEs with a role each: each only after its own role", all(k in said.get(c, "") and said[c].count("attackers") == 1 for c, k in
+   (("CVE-2099-0001", "how attackers exploit it"), ("CVE-2099-0002", "what attackers gain first"))), said)
+sent = APDF.group_techniques([tech("T1071.001", "Report A"), tech("T1071.001", "Report B", cert="possible")])
+ok("the advisory's list: no name in the technique's heading, each source's own reason below it", len(sent) == 1
+   and not any("Report" in str(sent[0].get(k)) for k in ("name", "certainty_label")) and [r in " ".join(sent[0]["whys"]) for r in ("Report A", "Report B")] == [True, True], sent)
+cards = open(os.path.join(HERE, "static", "js", "mp-cards.js"), encoding="utf-8").read()
+rows = open(os.path.join(HERE, "static", "js", "app.js"), encoding="utf-8").read()
+ok("the page's card and its CSV: the same, not a second time under Known for this malware",
+   "more = known.filter((t) => !seen.has(t.id));" in cards and ".filter((t) => t.certainty === \"known\" && !main.some((m) => m.id === t.id))" in rows)
 
 print("3. The advisory page")
 S = os.environ.get("LG_HELD_DIR", "")

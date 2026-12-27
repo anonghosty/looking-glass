@@ -115,17 +115,13 @@ FOLDER = ("the platform's former folder name beside the pipeline: an older insta
           "PLATFORM_DIR")
 HISTORIC = {
     "platform/deploy/reload.sh": (2, SERVICE + " (reloaded when LG_SERVICE is not set)"),
-    "platform/deploy/make_tls_cert.sh": (1, SERVICE + " (restarted after a new certificate)"),
-    "database/check.sh": (1, FOLDER), "database/confirm_purge.sh": (1, FOLDER),
-    "database/confirm_request.sh": (1, FOLDER), "database/deploy.sh": (1, FOLDER),
-    "database/run.sh": (2, FOLDER + " (its checker, and the comment that says so)"),
-    "database/store_mongo_admin.sh": (4, FOLDER + " (the shared helper, the copies of .env beside it, and the "
-                                         "blanking loop's env_backups/ and data/ copies of that folder)"),
-    "platform/tests/check_env_backups_data.py": (2, FOLDER + " (the test that the blanking loop covers that folder's "
-                                                    "data/ copies: its made-up file there, and its docstring)"),
+    "platform/deploy/make_tls_cert.sh": (2, SERVICE + " (restarted after a new certificate, and named in the command to do so)"),
+    "platform/tests/check_env_backups_data.py": (2, FOLDER + " (the test that copies in that folder's data/ are blanked: its "
+                                                    "made-up file there, and the folders given to env_backups.py)"),
     "platform/tests/check_quarantine_run.py": (1, FOLDER + " (its made-up installation's platform folder)"),
     "database/shared_files.py": (2, FOLDER + " (the platform's folder, and its docstring)"),
-    "database/worker_settings.py": (1, FOLDER), "database/shadowserver_pipeline.py": (1, FOLDER),
+    "database/store_mongo_admin.sh": (1, FOLDER + " (the warning that a folder beside the pipeline is left as it is)"),
+    "database/tests/test_shared_files.py": (1, FOLDER + " (the test with a platform of each of two accounts there)"),
     "database/tests/test_quarterly_purge.py": (1, FOLDER + " (the test finds the platform's quarterly.py there)"),
     "database/README.md": (1, FOLDER + " (PLATFORM_DIR, documented)"),
     "docs/CONFIGURATION.md": (1, FOLDER + " (PLATFORM_DIR, documented)"),

@@ -61,7 +61,7 @@
     const t = el("table", "hosts adm-table"); const th = el("thead"); const tr = el("tr");
     head.forEach((h) => tr.append(el("th", null, h))); th.append(tr); t.append(th);
     const tb = el("tbody");
-    for (const r of rows) { const row = el("tr"); r.forEach((c) => row.append(el("td", null, c))); tb.append(row); }
+    for (const r of rows) { const row = el("tr"); r.forEach((c) => row.append(el("td", /^\d{4}-\d\d-\d\d \d\d:\d\d( UTC)?$/.test(c) ? "one-line" : null, c))); tb.append(row); }
     t.append(tb); const w = el("div", "table-wrap"); w.append(t); return w;
   }
 
@@ -111,7 +111,7 @@
       });
       qbar.append(b);
     }
-    box.append(qbar, el("small", "muted", `${fmt(d.quarantined || 0)} quarantined e-mail(s) in the period, with each attachment's SHA-256 and a weak algorithm where it applies.`), qmsg);
+    box.append(qbar, el("small", "muted", `${window.LGShare.count(d.quarantined, "quarantined e-mail")} in the period, with each attachment's SHA-256 and a weak algorithm where it applies.`), qmsg);
 
     box.append(el("h3", "au-sub-h", "Results per day"), chart(d.per_day));
     // reports from Shadowserver that another domain signed again, last 7 days (the bell says the same; text only)
@@ -147,6 +147,7 @@
 
     // the server sends the newest 100 changes; their full count when it gives one, else "the newest 100" at the cap
     const chN = d.totals?.changes ?? d.changes.length;
+    if (d.log_unread) box.append(el("p", "st-banner err", d.log_unread));
     box.append(el("h3", "au-sub-h", "Settings and releases in the period" + (chN > d.changes.length ? ` (${fmt(chN)}: the newest ${fmt(d.changes.length)} are listed)`
       : d.changes.length >= 100 ? ` (the newest ${fmt(d.changes.length)}; choose a shorter period to see the earlier ones)` : "")),
       d.changes.length ? table(["When (UTC)", "What", "By", "Detail"], d.changes.map((x) => [x.at, x.event.replace(/_/g, " "), x.by_name || "an administrator", x.detail]))

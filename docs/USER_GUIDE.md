@@ -58,8 +58,7 @@ group tiles, then **Open the records**, **Export CSV**, or make an analyst code 
 
 **Add a colleague:** they use **Create an account** (where sign-up is open) and an administrator approves them in
 **Admin → Users** with a role (until then, signing in answers as for a wrong password); or **Admin → Users → Add a
-person** makes a one-time sign-up link. A sign-up with a name or e-mail address already taken makes no account and
-shows in **Admin → Sign-up conflicts**.
+person** makes a one-time sign-up link ([Administration](#8-administration)).
 
 ---
 
@@ -120,7 +119,7 @@ section opens with Enter on its heading.
 **Sign in** asks for your user name and password, then the 6-digit authenticator code, or your **passkey** where the
 administrators chose passkeys (see [Your account and passkeys](#your-account-and-passkeys)). Tick **Stay signed in**
 only on a computer only you use (up to 5 days); otherwise the session ends when the browser closes, after an hour
-without use, or after 12 hours. After 5 failed attempts the account waits 15 minutes.
+without use, or after 12 hours. After several failed attempts, wait or ask an administrator.
 
 **Page addresses.** `/` is the Overview, `/network-communications` the map and `/publicly-accessible-services` the
 services page; old links (`/services`, `/` with map filters) lead there.
@@ -161,8 +160,8 @@ Your account says when that is not the case.
 it on **this computer**, **a security key**, or **a phone** (*Use a phone or tablet*, scan the code; Bluetooth on,
 on both).
 
-**Rename** or **Remove** a passkey after confirming it's you. Your bell tells you when one is added or removed (except
-your first two). Lost all your devices? An administrator uses **Reset passkeys** (Admin → Users); you register new ones
+**Rename** or **Remove** a passkey after confirming it's you. Your bell tells you when a further passkey is added, or one
+is removed. Lost all your devices? An administrator uses **Reset passkeys** (Admin → Users); you register new ones
 at your next sign-in. (For the first administrator: a command on the server.)
 
 ### Changing your password
@@ -170,15 +169,20 @@ at your next sign-in. (For the first administrator: a command on the server.)
 your last five passwords can be reused (also for **Forgot password?** and an expired password). Your bell tells you of
 the change. External accounts can change their own password too.
 
+### Known browsers
+After each sign-in with your code or passkey, that browser is known to your account for 90 days, by itself. If sign-in is
+locked at your address, you can still sign in with it, as always with password and code.
+**Your account → Known browsers → Forget them all** ends it: do that after using a computer you share.
+
 ### Confirming it's you
 Before a high-value action, Looking Glass asks you to confirm with a passkey (sign-in check Passkey) or a fresh
 authenticator code (or a passkey, if you added one). One confirmation covers 10 minutes of: downloading a complete or
 unmasked list; showing leaked accounts unmasked; tracing a leak; changing the constituency or the configuration;
-running the quarterly purge; generating or sending an advisory.
+generating or sending an advisory.
 
-These ask **every time**: changing accounts, roles or sign-up links, turning on or changing a connector, adding or
-removing a passkey, and changing the sign-in check. Each confirmation, and each failed one, is audited; wrong codes
-count towards the sign-in lock.
+Every other high-value action asks **every time**, such as changing accounts, passkeys, connectors, the password policy
+or the pipeline's API key, and turning the quarterly purge on or off. Each confirmation, and each failed one, is
+audited; wrong codes count towards the sign-in lock. Press the button yourself: simple scripted clicks are refused.
 
 ### Roles
 | Role | Sees | Can |
@@ -384,10 +388,11 @@ source never overwrites it; every change is audited. Site definitions are in `da
 upgrades, in backups).
 
 **One card per name, every source side by side** (also in the advisories' **Technical Details**): the researchers'
-definition, **Malpedia** (with a token), **MISP Galaxy** and **MITRE ATT&CK** (local copies of the last two). Names
-match by name or alternative name, ignoring case; only entries with a description count; activities, general labels
-and old software never match. The first that knows the name is the headline; **Also described by** lists the others.
-When none does, the card says **No source knows this name** and explains it from the reports. Licences: Malpedia **CC
+definition, **Malpedia** (with a token), **MISP Galaxy** and **MITRE ATT&CK** (local copies). Names
+match by name or alternative name, ignoring case; entries need a description; activities, general labels, report names
+and old software never match. The first match is the headline; **Also described by** lists the others.
+When none does: **No source knows this name** (an issue: **No definition yet**); the card explains it from the reports and what to do (advisories:
+Recommended Actions). Licences: Malpedia **CC
 BY-NC-SA 3.0**; MISP Botnet and Tool clusters CC0 1.0 / BSD 2-Clause; ATT&CK carries MITRE's notice (© The MITRE
 Corporation, reproduced and distributed with its permission).
 
@@ -402,10 +407,8 @@ Shadowserver's ratings are never changed, and win once it rates a name. CVEs are
 **The advisory's preview** carries "PREVIEW · NOT FOR DISTRIBUTION · name · date and time · reference" on every page
 and a faint watermark, so a screenshot shows who took it. The generated report carries none of it.
 
-**Keeping the copies current.** The local copies refresh weekly (Mondays 04:17); a bad or much smaller download is
-refused and the old copy kept. The line above the Definitions table shows each copy's entries, date and ATT&CK
-version; administrators have **Refresh sources** (at most once an hour). Command line (`manage/fetch_offline_names.py`
-with `--status`, `--force`, `--full`) and files: [OPERATIONS.md](OPERATIONS.md#reference-data).
+**Keeping the copies current.** The line above the Definitions table shows each copy's entries, date and ATT&CK
+version. The weekly refresh, **Refresh sources** and the command line: [OPERATIONS.md](OPERATIONS.md#reference-data).
 
 **MITRE ATT&CK techniques.** Cards, documents and the Definitions page show the techniques a name, report or CVE stands
 for, with how sure that is (PDFs show only **Observed** or **Possible**):
@@ -480,9 +483,8 @@ else its issuer's title, else its description's first sentence.
 
 ### Combination codes, the combination search and findings
 
-The researcher names what was found, management decides it matters, the analyst pulls exactly those devices, and the
-advisor writes the approved advisory. Who does what: [Use case scenarios: Who does what](USE_CASES.md#3-who-does-what);
-two walk-throughs: [Use case scenarios: a needle through the haystack](USE_CASES.md).
+Who does what: [Use case scenarios: Who does what](USE_CASES.md#3-who-does-what); two walk-throughs:
+[Use case scenarios: a needle through the haystack](USE_CASES.md).
 
 **Combination codes.** Each combination carries a code: **`LG-C-…`** (one combination in one
 report), **`LG-X-…`** (a cross-report pattern or set of reports) or **`LG-B-…`** (decoded beacons under a name). A code carries no
@@ -522,10 +524,10 @@ address, and takes replies (text and codes) from everyone on it.
 may export:
 1. Paste the code and **Look up**: what it stands for, the name, the report(s) and the researchers' notes.
 2. Choose where to look: **the report day** (default: exactly the devices the researcher counted), **the days in
-   memory**, or **a date range of the stored history** (up to 31 days). A device counts on a day when it carried the
-   whole combination that day. The report day is answered from memory: the network communications reports beside a
-   services code can be another day's. Other days not in memory are read whole, which takes longer; a date range leaves
-   out a day one platform has not loaded. The result says all this.
+   memory**, or **a date range of the stored history** (up to 31 days). A device counts on a day it carried the whole
+   combination. If the report day is not loaded, the newest day is searched and its date stands above the devices.
+   Network communications beside a services code can be another day's. Stored days take longer; a date range leaves out
+   a day one platform has not loaded. The result says so.
 3. The result: key figures, a regions **map**, **the busiest devices** (**infections**, **issues** and **CVEs** of
    the last day with the code) and **across reports**, each pattern with its `LG-X` code. A **pattern code** (`LG-O`,
    `LG-XO`, `LG-AB`, `LG-KP`) runs the analysis **across every category**, with the organisations to tick; a **Known
@@ -537,7 +539,7 @@ may export:
    groups by). Across-report patterns add `_patterns.csv`: its last column, `devices_split`, says how a code's devices
    divide. A search older than an hour is run again before download.
 5. **A report for one network provider**: choose it in **Report for**, or click it in the *Networks* card.
-6. **Send to management** (when the devices turn up in other reports, the download waits for this): tick the
+6. **Send to management** (devices in two or more reports: the download waits for this): tick the
    across-report patterns, write a title and comment, name the manager, **pick the networks**. None: an overview, and
    the advisor picks the organisations later. One: a finding for that organisation. Several: a **case** with one
    sub-finding per organisation, each decided on its own. Under **every category for these devices** you can also tick
@@ -768,8 +770,7 @@ exploited list, abnormal issue counts, and a pattern at 2 or more networks. Rese
 **Indicators in the asks.** Management sees an indicator only as its kind ("An indicator (C2 domain)") and how many
 names and reports.
 
-**Where the asks are.** On the research page (Definitions) and on Unusual activity, in the patterns card's asks tab.
-The Overview has no asks card, for any role.
+**Where the asks are.** In the patterns card's asks tab. The Overview has no asks card, for any role.
 
 ## Management portal (Executive)
 
@@ -800,10 +801,10 @@ undoes it. **Demo** replaces network names with aliases.
 
 ![The 7-day baseline and how changes are graded](media/screens/40-executive-comms-baseline.png)
 
-Every figure is compared with its average over the **7 days before the report day**: figure tiles, the **7-day
+Figures are compared with their average over the **7 days before the report day**: figure tiles, the **7-day
 baseline** card and every row of **Top infections** / **Top issues** show a trend line, the average and a grade, and
-the **key findings** name every flagged infection or issue. Filters and combinations get their own baseline. The
-executive report has a **7-day baseline** page and a `seven-day-trend` CSV.
+the **key findings** name each flagged one. A day without reports is left out. Filters and combinations have
+their own baseline. The report has a **7-day baseline** page and a `seven-day-trend` CSV.
 
 **Grades:** change = (today − 7-day average) ÷ 7-day average.
 
@@ -819,8 +820,7 @@ executive report has a **7-day baseline** page and a `seven-day-trend` CSV.
 ### Unusual this week
 
 The **Unusual this week** card shows, per day of the week, how many networks and reports were well above their normal,
-and the strongest of the latest day in words, for the whole constituency whatever the filters. Analysts confirm or
-dismiss them (see Unusual activity).
+and the strongest of the latest day in words, for the whole constituency whatever the filters.
 
 ## Advisories (the advisor)
 
@@ -862,8 +862,8 @@ name at the top of its pages** (*Looking Glass*, *the organisation's name*, or *
 mail the **PDF** and the **devices CSV** as two attachments, never the archive (a zipped attachment looks like
 phishing). **Export JSON** is for your own tools.
 
-**Mark as sent** on Findings once it has gone out. If two people change an advisory at once, the second is refused
-("changed meanwhile"): reopen it and redo the change.
+**Mark as sent** on Findings once it has gone out. If two people change an advisory or a
+finding's status at once, the second is refused ("changed meanwhile"): reopen it, redo it.
 
 ### TLP: how far an advisory may travel
 
@@ -882,12 +882,12 @@ The Traffic Light Protocol 2.0 (FIRST):
 The **bell** counts changes in the findings you take part in (sent to you, a decision, a reply, an advisory sent);
 click one to go there. **Clear all** clears your own list. Peace of mind stops findings notifications. Management,
 advisors and administrators are told when a quarter's reports are ready ([Quarterly reports](#quarterly-reports));
-everyone is told when a passkey is added to or removed from their account.
+everyone is told when a further passkey is added to their account, or one removed.
 
 Administrators also get platform alerts: a report run with problems, in the pipeline's words (a report refused,
 failed, quarantined or not downloaded, or the mailbox unreadable); **The last report run has something to check**;
-daily, while the mailbox is not read because `IMAP_VERIFY_TLS` still stands switched off, or while the mail server's
-certificate has expired or an expired one is accepted for now (**Settings → Workers**); and:
+daily, while the mailbox is not read because `IMAP_VERIFY_TLS` is still off, or the mail server's
+certificate has expired, is accepted expired, or ends soon (first said 14 days before; **Settings → Workers**); and:
 
 - **A sign-up used a name or e-mail address that already has an account**: leads to **Admin → Sign-up conflicts**
   ([Administration](#8-administration)).
@@ -923,7 +923,7 @@ platforms can no longer show those days. Quarterly reports, findings, cases and 
 
 ![Demo mode](media/screens/26-comms-demo.png)
 
-**Demo** in the top bar masks the data on the server: IP addresses lose their 1st and 3rd parts, network names become
+**Demo** in the top bar masks the data on the server: IP addresses become opaque labels (`Host 3f9a2c41b07e`), network names become
 stable aliases ("Telco 1", "Bank 2"), host names disappear. External accounts are always masked; `PUBLIC_DEMO=1` masks
 everyone. Masked filters accept only aliases and opaque host references.
 
@@ -986,8 +986,8 @@ password policy, the code check and the service files.
 **Security → Sign-in check**: **Passkey** (recommended on the internet) or **Authenticator code** (recommended on an
 internal network), then **Save the sign-in check**. Passkeys can be chosen only on the site's host name over HTTPS,
 once you have registered your own two; each person then registers two at their next sign-in ([Your account and
-passkeys](#your-account-and-passkeys)). `SIGNIN_CHECK` in `.env` wins over the page; if nobody can register a passkey
-(for example the site is reached by IP address), set `SIGNIN_CHECK=code` and run `deploy/reload.sh`. Audited.
+passkeys](#your-account-and-passkeys)). `SIGNIN_CHECK` in `.env` wins over the page and is the way back when nobody can
+register a passkey ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)). Audited.
 
 ### Sign-in page name
 
@@ -1030,13 +1030,12 @@ Unconfirmed, a request is refused after 7 days.
 
 - **Getting the reports:** *By e-mail* or *Shadowserver report API* (save the API key first); if your choice cannot be
   used, a run uses the other way when it is set up. *Days back per run* defaults to 7.
-- **The mail server's certificate**: grey while it is good. Expired, and a renewal cannot wait:
-  [MAIL_SETUP.md](MAIL_SETUP.md), D.
+- **The mail server's certificate**: grey while good, with the last check. Expired: [MAIL_SETUP.md](MAIL_SETUP.md), D.
 - **Sender check (DKIM)**: *Check the sender of every report* verifies each e-mail's signature (Audit portal → Sender
-  check). *Block reports that do not pass* also holds back a report not validly signed by the *Expected signer*
-  (`shadowserver.org`) until an administrator releases it; start with blocking off, as a footer or forwarding rule
-  breaks genuine signatures. An e-mail **neither validly signed by the expected signer nor sent From its domain** is
-  always quarantined, and its links are never fetched. *Days the quarantine keeps files* (`QUARANTINE_KEEP_DAYS`, 10)
+  check). First let it run for 7 days and correct what breaks genuine signatures (a footer, a forwarding rule); then
+  turn on *Block reports that do not pass*, which holds back a report not validly signed by the *Expected signer*
+  (`shadowserver.org`) until an administrator releases it. An e-mail the check finds to be **not from Shadowserver** is
+  quarantined, and its links are never fetched. *Days the quarantine keeps files* (`QUARANTINE_KEEP_DAYS`, 10)
   applies to every quarantined e-mail; after it, a held-back report can no longer be released.
 - **Sender check, last 7 days:** per day, passed, not passed and not checkable, with what each failure usually means.
   After 7 clean days with blocking off, a button ticks blocking. **The check is not working** means neither this
@@ -1059,12 +1058,10 @@ own `.env`.
 
 ### Quarterly (reports and the purge)
 
-**The quarterly purge** is **off** until an administrator turns it on; the card shows what it would delete and when.
-**Turn on the quarterly purge** asks for your sign-in password; **Turn off the quarterly purge** stops it. While it is off and a VALID report
-exists, administrators get one bell alert per quarter. Below: every kept quarter with its purge CSV, **VALID** or **NOT
-VALID**, its checks and its purge. **Make it again** (click twice) recounts an ended quarter of the last four that was
-not purged. The cycle, and what to do with a NOT VALID report:
-[OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
+The card turns the quarterly purge on and off, and shows what it would delete and when. While it is off and a VALID
+report exists, administrators get one bell alert per quarter. Below: every kept quarter with its purge CSV, **VALID** or
+**NOT VALID**, its checks and its purge. **Make it again** needs two clicks. The switch, the cycle, and what to do with
+a NOT VALID report: [OPERATIONS.md](OPERATIONS.md#the-quarterly-report-and-the-purge).
 
 ### Update
 
@@ -1073,8 +1070,8 @@ v…**: it backs up, checks the maintainer's signature, installs, restarts and c
 fails, the release you have now is kept or put back, or the result says what to do. What is left to do on the server
 stands under it. Only a signed, newer release is installed; each run is audited.
 
-**Verify against the signed release** shows files changed or added on this server. It changes nothing, and is no proof
-for a server someone else already controls.
+**Verify against the signed release** shows files changed or added on this server. It changes nothing.
+If you suspect the server itself, do not rely on this page alone.
 
 A helper does the work as the installation's own user, never root. Until installed, the tab shows the command:
 `deploy/update_helper.sh install` (it asks for sudo). Updating by hand: [INSTALLATION.md](INSTALLATION.md#updating).
@@ -1110,7 +1107,7 @@ A helper does the work as the installation's own user, never root. Until install
 For the **Auditor** role and administrators (permission *audit*); **read only**. The **period** at the top (7 days, 30
 days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
 
-- **Overview:** key figures (sign-ins and failures, lockouts, privileged changes, exports, sign-ins outside working
+- **Overview:** key figures (sign-ins, failed or refused, privileged changes, exports, sign-ins outside working
   hours), charts, and the **control checks** LG-01 to LG-15: automated checks of Looking Glass's own controls,
   **mapped to the NIST SP 800-53 Rev. 5 (Release 5.2.0) controls** they support (for example LG-06 → AC-7), and
   through CIS's official mapping to the **CIS Critical Security Controls v8.1 safeguards** (**LG → NIST → CIS**), with
@@ -1123,31 +1120,37 @@ days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
   ![Control checks: NIST controls, CIS's safeguards as published, and Looking Glass's own reading beside each](media/screens/57-audit-cis.png)
 - **One tab per kind of event:** Authentication, Accounts and access, Sessions, Configuration changes, Data access and
   exports, Workflow, and System and self-test, each with a search, *Alerts only*, *Include self-test events* and
-  **Export CSV**. **Suspicious** (Authentication) lists what may need a look, with the reasons: a
-  right password whose sign-in has no recorded finish after 15 minutes (someone may know it, or the person gave up: ask
-  them, and have the password changed if it was not them), and many wrong tries on one account or with names that do not
-  exist, which anyone can make. Those names are never kept: people type passwords into the name field.
-  Repeats are one line, *look at this first* on top. It blocks nobody, and the CSV carries the reasons.
-  **Data access and exports** holds every export and every **view of host-level data** (who, when, from
-  where, every filter; hosts by reference). The same view within 10 minutes is logged once; `DATA_ACCESS_LOG=0` in
-  `.env` stops this for views, never for downloads.
+  **Export CSV**. **Suspicious** (Authentication) lists what may need a look, with reasons, under two
+  headings. **Signs of an attack**: a try at a [decoy name](SECURITY.md#decoy-names); many tries with unknown names, or
+  on one account with no sign-in from there after them; unfinished sign-ins of several accounts from one address; a
+  right password, then a wrong or locked second step, from an address new to the account. **Worth a look**: the rest,
+  often a person's own mistake. For a right password without a recorded finish, ask the person; if it was not them,
+  have it changed. When it looks like an attack, the names tried can be listed, with how many tries used a weak
+  password; an administrator removes such a list on Admin → Locked sign-ins. Repeats are one line; *look at this first*
+  also stays 7 days in the administrators' bell. The numbers are set in `.env` ([Configuration](CONFIGURATION.md)).
+  **Data access and exports** holds exports and **views of host-level data** (who, when, from where, every filter;
+  hosts by reference). Repeated views share an entry; every download has its own.
 - **Copies:** every copy made with a copy button (who, what, how many lines and addresses, page, time, seal reference
   S-…; never the text), and every leak traced.
 - **Trace a leak:** text or a file found outside (even renamed) is matched against the seals of
-  every copy and download: who, when, what, how closely. A match is exact, or at least half the lines or addresses
-  (partial: up to 1,000 lines and 1,000 addresses). The input is not kept; at most 5 traces a minute and 100 a
-  day per person. 20 small traces by one person within 24 hours (`SMALL_TRACE_ALERT`) alert the administrators.
-- **Access review:** every account with its role and permissions, authenticator, last sign-in, who approved it and
-  flags (no authenticator, dormant, pending too long, every permission), and the roles matrix.
+  every copy and download: who, when, what, how closely. It finds exact and partial matches; no match does not prove
+  that nothing was copied. The input is not kept, searches are limited per person, and unusual use can alert the
+  administrators.
+- **Access review:** each account's role, permissions, authenticator, last sign-in, approver or origin and
+  flags (no authenticator, no approval recorded, dormant, long pending, every permission), and roles matrix.
 - **Signed in now:** every session with its address, location, browser and expiry.
 - **Sign-up conflicts:** the sign-ups that made no account because the sign-in name or e-mail address already had one,
   always over the keeping time below (not the period at the top): how many, for a name and for an e-mail address, with a
-  one-time sign-up link, per day, the most in any one hour (10 or more in an hour is pointed out: someone may be testing
-  which names have accounts), and how many matched an active, pending, disabled or deleted account. Each is listed
-  with its time, why no account was made, with what was typed. The tab covers `SIGNUP_CONFLICT_KEEP_DAYS` (90 days by
-  default, 7 to 400); what was typed is then removed, as is any entry beyond the newest 200. An entry that cannot be tied to
-  one audit entry is listed as "no matching audit entry", one without a usable time as "time unknown". Opening the tab
-  is audited (who and how many rows, never what was typed), even with `DATA_ACCESS_LOG=0`. Self-test entries are left out.
+  one-time sign-up link, per day, the most in any one hour (an unusual number is pointed out), and how many matched an
+  active, pending, disabled or deleted account. Each is listed with its time, why no account was made, with what was
+  typed. The tab covers `SIGNUP_CONFLICT_KEEP_DAYS` (90 days by default, 7 to 400); what was typed is then removed, as
+  is any entry beyond the newest 200. An entry that cannot be tied to one audit entry is listed as "no matching audit
+  entry", one without a usable time as "time unknown". Opening the tab is audited (who and how many rows, never what was
+  typed), even with `DATA_ACCESS_LOG=0`. Self-test entries are left out.
+- **Visitors:** who asked for what from outside, from Caddy's own log (30 days at most, not the period at the top), whether or
+  not anyone signed in. Each address with its requests, refusals and pages that do not exist, and whether someone signed in
+  from it; those *Worth a look* come first, with the reason. Press an address for its newest 200 requests. It blocks nobody.
+  Without Looking Glass's Caddy in front, the tab says so.
 - **Sender check:** the pipeline's DKIM results for the period: mode, reports checked, passed, failed, held back or
   released, per day, the signing keys seen, and settings changes. **Not from Shadowserver** counts the quarantined
   e-mails apart. **Quarantined e-mail (PDF)** (the newest 2,000) and **Quarantined e-mail (CSV)** list each with its
@@ -1155,8 +1158,8 @@ days, 90 days, 12 months, or any two dates, in UTC) applies to every tab.
   the day each first arrived. Evidence only, no verdict.
 - **Data sent out:** each OpenCTI or MISP target (Settings → Connectors) as set up, then every send, resend, revocation
   and failure of the period. Looking Glass's own analysis only: never raw report rows, findings, notes, names or keys.
-- **Integrity and evidence:** **Verify the audit log** walks the chain (each entry carries the SHA-256 of the one
-  before) and says where it breaks. It shows the **head** (hash@entry) and the **signed checkpoints**
+- **Integrity and evidence:** **Verify the audit log** walks the chain and says where it breaks. Orange: whole now, with
+  a past event. It shows the **head** (hash@entry) and the **signed checkpoints**
   ([AUDIT_LOG_PROOF.md](AUDIT_LOG_PROOF.md#between-audits-signed-checkpoints)). Download the **evidence report (PDF)**
   or **every event (CSV)** for the period, with the file's SHA-256.
 - **Proof to take away:** the **proof package (ZIP)** lets the auditor check the log without trusting Looking Glass:
@@ -1180,6 +1183,3 @@ Changes need a recent sign-in: in a 5-day session older than 12 hours, Looking G
 - Use an **external** account for anything shown to people outside the CSIRT.
 - Treat CSV exports as confidential: they contain unmasked addresses.
 - Never share recovery codes or the authenticator key; sign out on shared computers.
-- "Looking Glass could not be reached just now (it may be restarting)": the server did not answer. Pages retry on
-  their own and offer Retry. If you had just saved or sent something, reopen the page at http://localhost:<your port>
-  to check before trying again.

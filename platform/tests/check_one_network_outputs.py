@@ -11,6 +11,7 @@ called. The same for a finding an earlier version stored, an analyst code, and A
 numbers are above and below 4. NEGATIVE rows: the whole search does hold every marker and figure, and each route does
 name Alpha Net's own. And what is said of a device is of the day searched, in memory or not. DB-free, made-up people and documentation addresses.
 Run: tests/check_one_network_outputs.py (its own #! line keeps byte code out of the tree)"""
+import collections
 import copy
 import csv
 import io
@@ -32,12 +33,14 @@ TMP = tempfile.mkdtemp(prefix="lg-one-network-")
 os.environ["LG_PERSON_CODE_DIR"] = TMP                    # never the installation's own key
 from flask import Flask, g  # noqa: E402
 
+import across_tally  # noqa: E402
 import acodes  # noqa: E402
 import advisory  # noqa: E402
 import combo_pdf  # noqa: E402
 import combo_review  # noqa: E402
 import combos  # noqa: E402
 import combos_pattern  # noqa: E402
+import counting_keys  # noqa: E402
 import finding_watch  # noqa: E402
 import findings  # noqa: E402
 import intel  # noqa: E402
@@ -401,9 +404,9 @@ def kept_before(inst, fid="1"):
     return had
 
 
-def drawn_figures(inst):
-    """The really drawn report of the review: ({tile: its number} of page 1, (number, words) of the Across reports page)."""
-    inst.zip(ADV, "/review/1/report")
+def drawn_figures(inst, who=ADV, path="/review/1/report"):
+    """The really drawn report (of the review): ({tile: its number} of page 1, (number, words) of the Across reports page)."""
+    inst.zip(who, path)
     data, meta = inst.drawn[-1]
     doc, tiles, heroes = combo_pdf.AnalystDoc, [], []
     kpis, hero = doc.kpis, doc.hero                        # the parent class's: put on this one for the moment, then taken off
@@ -416,9 +419,9 @@ def drawn_figures(inst):
     return {t[1]: t[0] for t in tiles}, heroes[0] if heroes else None
 
 
-def drawn_words(inst, path="/review/1/report"):
+def drawn_words(inst, path="/review/1/report", who=ADV):
     """Every line the really drawn PDF at this address (the report of the review) writes as text."""
-    inst.zip(ADV, path)
+    inst.zip(who, path)
     doc, said, text = combo_pdf.AnalystDoc, [], combo_pdf.AnalystDoc.text
     doc.text = lambda self, x, y, t, *a, **k: said.append(str(t)) or text(self, x, y, t, *a, **k)
     try:
@@ -1262,6 +1265,7 @@ try:
     named = {q["report"]: q.get("title") for p in x["patterns"] for q in p["parts"]}
     ok("each report has its title beside its name", (named.get("scan_ssh"), named.get("scan_http")) == ("Accessible SSH", "Accessible HTTP"), named)
     ok("a report without a title is named by its own name", named.get("scan_made_up") == "scan_made_up", named)
+    ok("the page's patterns carry counts, not their devices' addresses", len(x["patterns"]) == 2 and not any("ips" in p for p in x["patterns"]), [sorted(p) for p in x["patterns"]])
     ok("the codes are made of the reports' names, never of their titles, and the numbers are the devices'",
        sorted((p["devices"], p["code"] == intel.cross_code("services", "scan_ssh", [(q["report"], tuple(q["items"])) for q in p["parts"]])) for p in x["patterns"])
        == [(2, True), (3, True)] and (x["multi"], x["patterns_total"]) == (5, 2), x)
@@ -1272,6 +1276,222 @@ try:
     lines = list(csv.DictReader(io.StringIO(next(t for n, t in texts.items() if n.startswith("report:") and n.endswith("_patterns.csv")).split("\n", 1)[1])))
     ok("the patterns CSV has the same columns, codes and numbers", [(r["cross_report_code"], int(r["devices"]), int(r["reports"])) for r in lines]
        == [(p["code"], p["devices"], 2) for p in x["patterns"]] and list(lines[0]) == ["cross_report_code", "devices", "reports", "pattern", "ip_addresses", "devices_split"], lines)
+
+    print("17. One search sent to several organisations: each gets what it gets alone, cut once, and nothing of another's")
+    THIRD, NONE = "Example Third Net", "Unknown"
+    both, third, none = MINE[0], [f"203.0.113.{n}" for n in range(201, 206)], ["203.0.113.250"]     # both: a device seen in two networks
+    more = [dict(e, id=f"m{e['id']}", src_asn=a) for hosts, a in (([both], "64500"), (third, "64502"), (none, "")) for e in seen_on(hosts, D20)]
+    beside = [dict(e, src_asn="64502") for e in seen_on(third[:3], D20, "otherbot")] + [dict(e, id=f"o{e['id']}", source="event4_sinkhole_dns") for e in more[:4]]
+
+    def in_network(inst, entry, found, net):
+        """The records themselves of one organisation, "Unknown" for those without a network, and the devices' field."""
+        comms = entry["section"] == "infections"
+        return [e for e in found if (inst.names.get(str(e["src_asn" if comms else "asn"])) or NONE) == net], "src_ip" if comms else "ip", "dst_port" if comms else "port"
+
+    def not_its_own(inst, entry, found, subs):
+        """{organisation: (what its stored finding says, what its records say)} where the two differ, or there is no record."""
+        wrong = {}
+        for sub in subs:
+            evs, host, port = in_network(inst, entry, found, sub["network"])
+            res = inst.F.data["items"][sub["finding"][1:]]["review"]["researcher"]
+            says = (res["devices"], res["records"], {d: n for d, n in res["per_day"] if n}, sum(r["devices"] for r in res["regions"]), {p["label"].split("/")[0]: p["records"] for p in res["ports"]})
+            own_ = (len({e[host] for e in evs}), len(evs), dict(collections.Counter(across_tally.day_of(e) for e in evs)), len({e[host] for e in evs}),
+                    dict(collections.Counter(str(e[port]) for e in evs if e.get(port))))
+            if says != own_ or not evs:
+                wrong[sub["network"]] = (says, own_)
+        return wrong
+
+    def counted_send(inst, jid, nets):
+        """The search sent through the route: (its answer, the records given to the report for all organisations, the texts made)."""
+        given, texts_, whole, pv = [], [], inst.book.package, inst.book.jobs[jid]["preview"]
+
+        def counted(f):
+            """json's own f, each text it makes counted."""
+            return lambda x, *a, **k: texts_.append(1) or getattr(json, f)(x, *a, **k)
+        inst.book.package = lambda *a, **k: given.append(len(a[2])) or whole(*a, **k)
+        combo_review.json = types.SimpleNamespace(load=json.load, **{f: counted(f) for f in ("dump", "dumps")})
+        try:
+            r = inst.js(ANA, f"/api/combos/search/{jid}/review", {"networks": nets, "title": "Made-up title", "text": "", "to": MAN, "codes": [x["code"] for x in pv["cross"]],
+                                                                  "infections": [x["name"] for x in pv["infections"]], "issues": [x["name"] for x in pv["issues"]]})
+        finally:
+            combo_review.json, inst.book.package = json, whole
+        return r, sum(given), len(texts_)
+    for kind in ("an infection", "a services report", "a services code across reports", "an issue", "a known pattern"):
+        days_ = [D20] if kind == "a known pattern" else [D18, D20]      # the made-up pattern is of one day
+        inst = Install({d: COMMS[d] + (more + beside if d == D20 else []) for d in days_}, {**{d: [] for d in days_}, D20: [dict(e, issues=[*e["issues"], "open-issue"]) for e in SVC[D20]]
+                                                                      + [dict(e, asn="64502") for e in service_on(third, D20, issues=["open-issue"])]
+                                                                      + [dict(e, asn="") for e in service_on(none, D20, issues=["open-issue"])]})
+        inst.names["64502"] = THIRD
+        code = code_for(inst, kind)
+        if kind == "a known pattern":
+            hosts_ = {h: ["inf:examplebot", "rep:scan_ssh"] for h in MINE[:9] + THEIRS[:20] + third + none}
+            combos_pattern.HOOKS.update(days=lambda hosts_=hosts_: [{"day": "2026-12-20", "items_of": hosts_}], find=lambda c, ds, _q: (ds[0], {"items": ["inf:examplebot", "rep:scan_ssh"]}, [], "KP"))
+        jid, _ = inst.search(code, where="memory")
+        j = inst.book.jobs[jid]
+        nets, (entry, found, per_day, days, around, m) = [n["network"] for n in j["networks"]], j["inputs"]
+        cut = getattr(inst.book, "cut_by_network", lambda _j: {})(j)
+        own = {n: [json.dumps(inst.book.package(j, entry, evs, per_day, days, ar, m=m, network=n, summary_only=True), default=sorted)
+                   for evs, ar in ((found, around), cut.get(n, ((), ())))] for n in nets}
+        ok(f"{kind}: {len(nets)} networks, each one's figures are the same, byte for byte, from its own records and from the whole search's",
+           len(nets) > 2 and all(a == b for a, b in own.values()), {n: [len(x) for x in v] for n, v in own.items()})
+        before = len(inst.F.data["items"]) if inst.F.data else 0
+        r, given, _t = counted_send(inst, jid, [*nets, counting_keys.UNKNOWN_NET])
+        ok("...asked with the page's other name for those without a network: refused, nothing sent", NONE in nets and (r["_status"], r["error"]) == (400, f"Not a network of this search: {counting_keys.UNKNOWN_NET}.")
+           and len((inst.F.data or {"items": {}})["items"]) == before and not given, r)
+        r, given, texts_ = counted_send(inst, jid, nets)
+        ok(f"...the records are read once for all of them, and the kept search is written out once ({len(found)} records)",
+           r["_status"] == 200 and given == len(found) and texts_ == 1, (r["_status"], given, texts_))
+        wrong = not_its_own(inst, entry, found, r["subs"])
+        ok("...every organisation's stored finding, those without a network too, has the devices, records, days, regions and ports its own records have", not wrong and {s_["network"] for s_ in r["subs"]} == set(nets), wrong)
+        kept = [open(os.path.join(inst.book.review_paths["store"], f"{sub['finding'][1:]}.json"), "rb").read() for sub in r["subs"]]
+        ok("...every finding's kept search is the same file", len(kept) == len(nets) and len(set(kept)) == 1 and json.loads(kept[0])["by_day"], len(kept))
+        host = "src_ip" if entry["section"] == "infections" else "ip"
+        asn = "src_asn" if entry["section"] == "infections" else "asn"
+        ips = {n: {e[host] for e in found if (inst.names.get(str(e[asn])) or NONE) == n} for n in nets}
+        others = {sub["network"]: sorted(set(re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", json.dumps(inst.F.data["items"][sub["finding"][1:]]["review"]))) - ips[sub["network"]]) for sub in r["subs"]}
+        ok("...and no organisation's finding holds a device of another's", set(others) == set(nets) and not any(others.values()), others)
+
+    print("18. Sent to many organisations, the report reads each record once and one text is kept: counted, not timed")
+
+    def sixty():
+        """A finished search of 60 organisations, one device each: (the installation, its number, its job)."""
+        inst = Install({D20: [dict(e, id=f"w{i}-{e['id']}", src_asn=str(65000 + i)) for i in range(60) for e in seen_on([f"198.51.100.{i + 1}"], D20)]}, {D20: []})
+        inst.names.update({str(65000 + i): f"Example Net {i}" for i in range(60)})
+        jid, _ = inst.search(CODE, where="memory")
+        return inst, jid, inst.book.jobs[jid]
+
+    WORK = {}
+    for n_ in (10, 60):
+        inst, jid, j = sixty()
+        r, given, texts_ = counted_send(inst, jid, [n["network"] for n in j["networks"]][:n_])
+        WORK[n_] = (r["_status"], len(r.get("subs") or []), given // (len(j["inputs"][1]) // 60), texts_)
+    ok("10 and 60 organisations: each organisation's own records read once for the report, one text kept", WORK == {10: (200, 10, 10, 1), 60: (200, 60, 60, 1)}, WORK)
+    inst, jid, j = sixty()
+    inst.book.cut_by_network = lambda job, cut=inst.book.cut_by_network: {n: x for n, x in cut(job).items() if n != "Example Net 7"}
+    r, _g, _t = counted_send(inst, jid, ["Example Net 6", "Example Net 7"])
+    ok("NEGATIVE: an organisation the cut leaves out is seen", list(not_its_own(inst, j["inputs"][0], j["inputs"][1], r["subs"])) == ["Example Net 7"], r)
+
+    print("19. A finding sent before the days were counted one by one says how its number was counted; records without a day name none")
+    COUNTED = "Counted when it was sent, over all the days in memory together (2026-12-18, 2026-12-20): two reports can be of two different days."
+    for what, networks, days_, old, said_ in (("two days, an earlier version", (OWN,), ["2026-12-18", "2026-12-20"], True, True), ("no single organisation", (), ["2026-12-18", "2026-12-20"], True, True),
+                                              ("NEGATIVE: one day, an earlier version", (OWN,), ["2026-12-20"], True, False), ("NEGATIVE: this version", (OWN,), None, False, False)):
+        inst = Install().send(networks=networks)
+        if old:
+            with inst.F.lock:
+                inst.F._load()
+                an = inst.F.data["items"]["1"]["review"]["analyst"]
+                an.pop("tally"), an.pop("any_of")
+                an.update(days=days_)
+                inst.F._save()
+        inst.decide()
+        kept = json.dumps(inst.F.get("1")["review"]["analyst"], sort_keys=True)
+        t = inst.report()
+        line = next(p for p in json.loads(t["report: the PDF's text"])[0][0][0]["findings"] if p.startswith("Across reports:"))
+        rows_ = [r for r in csv.reader(io.StringIO(next(x for n, x in t.items() if n.startswith("report:") and "_other_categories" in n).split("\n", 1)[1])) if "Counted when" in " ".join(r)]
+        adv = inst.advisory(lists=not networks)
+        ok(f"{what}: the sentence is {'' if said_ else 'not '}in the report's line and one row of its CSV, and the advisory's line has it as the report has",
+           (line.endswith(COUNTED), [r[2] for r in rows_]) == (said_, [COUNTED] if said_ else []) and (COUNTED in adv["advisory: preview, the PDF's text"]) == said_, (line, rows_))
+        ok("... no figure and nothing kept changes", json.dumps(inst.F.get("1")["review"]["analyst"], sort_keys=True) == kept and re.search(r"Across reports: (\d+)", line).group(1) == str(json.loads(kept)["multi_hosts"]), line)
+        page = inst.js(ANA, "/api/combos/search/" + inst.search(CODE)[0])["review"]
+        ok("... and the search's page gets the same words", page.get("counted") == (COUNTED if said_ else ""), page.get("counted"))
+    inst = Install()
+    jid, _ = inst.search(inst.acodes.make_selection("comms", COMMS[D18] + COMMS[D20], CODE, "two days"))
+    for blank in (True, False):
+        for e in inst.book.jobs[jid]["inputs"][1]:
+            if blank and e["src_ip"] in MINE:
+                e.update(extracted_date="", timestamp="")
+            elif not blank:
+                e.update(extracted_date="2026-12-20")
+        q = f"?network={OWN.replace(' ', '%20')}"
+        s = inst.js(ANA, f"/api/combos/search/{jid}/summary{q}")["summary"]
+        inst.drawn.clear()
+        t = inst.files("undated", inst.zip(ANA, f"/api/combos/search/{jid}/download{q}"))
+        said = " ".join(t.values())
+        real = " ".join(drawn_words(inst, f"/api/combos/search/{jid}/download{q}", ANA)) if blank else ""
+        dev = next(csv.DictReader(io.StringIO(next(x for n, x in t.items() if "_devices" in n).split("\n", 1)[1])))
+        no = "The day of these records is not known."
+        ok(f"{'' if blank else 'NEGATIVE, the same with their day: '}records without a day: the page, the report and the devices file {'' if blank else 'do not '}say so, and no day is named as theirs",
+           ((no in (s.get("days_said") or [])), no in said, dev.get("days_not_known") == "all", not re.search(r"2026-12-(?:18|20)", said + real + json.dumps(s))) == (blank,) * 4 and s["devices"] == 14
+           and (no in real or not blank), (s.get("days_said"), re.findall(r".{60}2026-12-(?:18|20).{20}", said + real + json.dumps(s))[:4], dev))
+
+    print("20. 'In other reports' counts the others: never a code's own reports")
+    pair, trio = [("scan_http", []), ("scan_ssh", [])], service_on(MINE[:3], D20) + service_on(MINE[:3], D20, "scan_http")
+    of_set = [*pair, (services_intel.MARK, [services_intel.EVERY])]
+    set_code = intel.cross_code("services", "scan_http", of_set)
+    for what, code, svc, (also, multi, words) in (
+            ("a code across two reports", None, trio, (0, 3, "devices in two or more reports")),
+            ("a code of one exact set of reports", set_code, trio, (0, 3, "devices in two or more reports")),
+            ("NEGATIVE: one report's code, the devices are in another too", SSH, trio, (3, 3, "devices also in other reports"))):
+        inst = Install({D20: []}, {D20: svc})
+        if code is None:
+            code = inst.js(ANA, f"/api/combos/search/{inst.search(SSH)[0]}")["summary"]["across"]["patterns"][0]["code"]
+        elif code == set_code:
+            inst.book.put(code, {"code": code, "kind": "x", "section": "services", "name": "scan_http", "parts": of_set})
+        inst.send(tick=lambda name: False, code=code)
+        x = inst.js(ANA, f"/api/combos/search/{inst.jid}")["summary"]["across"]
+        inst.decide()
+        tiles, page = drawn_figures(inst)
+        found_ = " ".join(inst.drawn[-1][0]["findings"])
+        ok(f"{what}: {also} of 3 in other reports, page 1, its Across reports page, its findings and the web page alike",
+           (tiles.get("In other reports"), page) == (str(also), (str(multi), words)) and (x.get("also", x["multi"]), x["multi"]) == (also, multi)
+           and ("also seen in" in found_) == bool(also) and "listed under Across reports" in found_, (tiles, page, x.get("also"), x["multi"], found_))
+    # some of the devices are in a third report too: the list holds patterns of the code's own reports only beside one that reaches further
+    both = [e for r in ("scan_ssh", "scan_http") for e in service_on(MINE[:3], D20, r, issues=["day-issue"])]
+    inst = Install({D20: []}, {D20: both + service_on(MINE[:1], D20, "scan_telnet", 23)})
+    code = inst.sv.issue_code("scan_http", "day-issue", ["scan_http", "scan_ssh"])
+    inst.book.put(code, {"code": code, "kind": "x", "section": "services", "name": "scan_http", "parts": [*pair, (services_intel.ISSUE, ["Issue: day-issue"])]})
+    inst.send(tick=lambda name: False, code=code)
+    x = inst.js(ANA, f"/api/combos/search/{inst.jid}")["summary"]["across"]
+    inst.decide()
+    drawn_figures(inst)
+    data = inst.drawn[-1][0]
+    line = next((p for p in data["findings"] if "listed under Across reports" in p), "")
+    said_ = re.findall(r"(\d+) exact patterns?, listed under Across reports", line)
+    ok("one device of three is in another report too: the sentence's number of patterns is the number listed there, and the patterns are never all said of that device",
+       (x["also"], x["multi"], x["patterns_total"], len(data["across"]["patterns"])) == (1, 3, 2, 2) and said_ == ["2"] and "also seen in" in line + " ".join(data["findings"])
+       and not re.search(r"also seen in[^.]*exact pattern", line), (x["also"], x["multi"], x["patterns_total"], line))
+    told_ = json.dumps(inst.advisory())
+    ok("... and its advisory lists them by IP address: no code of ours is spoken of", "listed under Across reports with their devices by IP address" in told_
+       and "for a follow-up search" not in told_, re.findall(r"[^.\"]*listed under Across reports[^.\"]*", told_)[:2])
+    names_ = [w for _n, w in json.loads(inst.report()["report, plain fallback: the PDF's text"])[1][0]["kpis"]]
+    ok("the plain report counts the devices seen on more than one day once", "devices repeating it" in names_ and "devices on several days" not in names_, names_)
+    # several other reports, each device in one of them at most: never read as if every device was in all of them. After the last row on
+    # inst: a new Install takes the PDF builder over, and inst.drawn stays empty from then on
+    for what, more, in_, words in (
+            ("two other reports", service_on(MINE[:1], D20, "scan_http", 80) + service_on(MINE[1:2], D20, "scan_telnet", 23), ("scan_http", "scan_telnet", ""),
+             "2 of these devices were also seen in at least one of these reports: Accessible HTTP, Accessible Telnet, in "),
+            ("NEGATIVE: one other report", service_on(MINE[:1], D20, "scan_http", 80), ("scan_http", "", ""), "1 of these devices was also seen in Accessible HTTP, in ")):
+        far = Install({D20: []}, {D20: service_on(MINE[:3], D20) + more}).send(tick=lambda name: False, code=SSH)
+        far.decide()
+        made = far.report()
+        told_far = next((p for p in json.loads(made["report: the PDF's text"])[0][0][0]["findings"] if "also seen in" in p), "")
+        file_ = next(x for n, x in made.items() if n.startswith("report: ") and n.endswith("_devices.csv"))
+        in_file = {r["ip"]: r["also_seen_in"] for r in csv.DictReader(io.StringIO(file_.split("\n", 1)[1]))}
+        ok(f"{what}, no device in more than one of them: the devices file names each one's own, the sentence says what is true of all counted",
+           in_file == dict(zip(MINE, in_)) and told_far.startswith(words), (in_file, told_far))
+    inst = Install({D20: []}, {D20: trio})
+    inst.book.acode_allowed = lambda c: True
+    jid, s = inst.search(inst.acodes.make_selection("services", trio, SSH, "made-up selection"))
+    x = s["summary"]["across"]
+    tiles, _page = drawn_figures(inst, ANA, f"/api/combos/search/{jid}/download")
+    ok("the PDF's Regions tile counts the cities as the page does: these devices are in one", inst.drawn[-1][0]["kpis"]["cities"] == s["summary"]["cities"] == 1,
+       (inst.drawn[-1][0]["kpis"]["cities"], s["summary"]["cities"]))
+    ok("an analyst's selection has several names, so it is not counted: a dash, never a 0 that reads as none",
+       tiles.get("In other reports") == "–" and x.get("also", 0) is None, (tiles, x))
+    with open(os.path.join(ROOT, "static", "js", "combos.js"), encoding="utf-8") as fh:
+        page_js = fh.read()
+    ok("the web page's tile and its Across reports heading read the same figures", "[across.also === undefined ? across.multi : across.also, " in page_js
+       and "${x.multi === 1 ? \"was\" : \"were\"} seen in two or more reports`" in page_js)
+    # the entry sentence of the review and the gate before it: true too when a code's own reports are the only ones
+    inst = Install({D20: []}, {D20: trio})
+    inst.book.put(set_code, {"code": set_code, "kind": "x", "section": "services", "name": "scan_http", "parts": of_set})
+    jid, s = inst.search(set_code)
+    seen_in = {r for x_ in s["preview"]["cross"] for p in x_["parts"] for r in [p["report"]]}
+    refused = [inst.call(ANA, f"/api/combos/search/{jid}/{what}", body) for what, body in (("download", None), ("enrich", {}))]
+    ok("a code whose devices are in its own two reports alone: the review asked for says two or more reports, never other reports",
+       seen_in == {"scan_http", "scan_ssh"} and all(st == 409 and b"in two or more reports" in d and b"other reports" not in d for st, d in refused), (seen_in, refused))
+    with open(os.path.join(ROOT, "static", "js", "combos-enrich.js"), encoding="utf-8") as fh:
+        ok("... and the web page beside it", "These devices turn up in two or more reports (" in (js_ := fh.read()) and "turn up in other reports" not in js_)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 

@@ -20,6 +20,9 @@ test account on a RUNNING install and opens every page the role's Overview links
    bar starts above its bottom; the first event or record's connector has its label midway between the two places and
    its line spans the gap; on the Executive portal every chart element shows its value on hover, and every region the
    map shows shows its figures.
+9. the page policy (Content-Security-Policy): no page, sign-in page, refused page or error page does anything its policy
+   refuses (an inline style, say); an inline style planted on a page is refused and reported, so the row can fail; the
+   map is drawn under the policy, so a map that never loaded is no pass; the black cover after sign-in is still there.
 Needs Playwright with Chromium, a test system and its test accounts (never production, never real accounts):
     LG_BROWSER_BASE=http://127.0.0.1:5088 LG_BROWSER_ACCOUNTS=accounts.json python tests/browser_checks.py [role ...]
 accounts.json: {"analyst": {"name": "...", "pw": "...", "secret": "<TOTP secret>"}, ...}. Without Playwright in .venv
@@ -40,6 +43,8 @@ import sys
 import time
 from urllib.parse import urljoin, urlparse
 
+from sees_letters import LETTERS, letters
+
 # 8. the two platform pages (the map left "/" for /network-communications, services left "/services" for
 # /publicly-accessible-services on 2026-12-02; "/" is the Overview and "/services" a 302 since)
 LAYOUT_PATHS = ("/network-communications", "/publicly-accessible-services")
@@ -55,6 +60,36 @@ def layout_access_problems(perms, peace, statuses):
         return []
     return [f"check 8: {p} answered {statuses.get(p)} to a role with 'view' (not 200)" for p in LAYOUT_PATHS
             if statuses.get(p) != 200]
+
+
+# 9. the browser tells the page what its policy refused, in every frame and on every page; lgCspReport hands it to this run
+CSP_WATCH = """document.addEventListener('securitypolicyviolation',
+  (e) => window.lgCspReport([e.effectiveDirective, e.blockedURI, location.pathname]));"""
+MAP_PATH = LAYOUT_PATHS[0]
+
+
+def watch_policy(ctx):
+    """The list every page of this browser window adds to when its policy refuses something."""
+    reports = []
+    ctx.expose_function("lgCspReport", lambda report: reports.append(report))   # not reports.append: Playwright marks the function
+    ctx.add_init_script(CSP_WATCH)
+    return reports
+
+
+def csp_problems(reports):
+    """What the policy refused, [directive, what, page]: each is a problem but one, the WebAssembly the map library asks
+    for on the map's page, which the policy refuses on purpose (docs/SECURITY.md)."""
+    return sorted({f"the page policy refused: {rule} {what or 'inline'} on {at}" for rule, what, at in reports
+                   if (what, at) != ("wasm-eval", MAP_PATH)})
+
+
+def plant_problems(took, reports):
+    """An inline style planted on a page, as a <style> and as an attribute (CSP_PLANT: did each take effect?): both must
+    be refused and both reported, or the rows of 9 could not fail."""
+    told = {rule for rule, _what, _at in reports}
+    return [f"a planted {kind} was {'applied' if on else 'refused'} and {'reported' if rule in told else 'not reported'}"
+            for kind, rule, on in zip(("<style>", "style attribute"), ("style-src-elem", "style-src-attr"), took)
+            if on or rule not in told]
 
 
 def unmeasured(measured):
@@ -252,7 +287,8 @@ if sys.argv[1:2] == ["--layout-keys"]:
     _me = code_words(_src)
     _wired = [w for w in ("try:\n    paths, access = pages_of(pg)\nexcept Exception as e:", "if access:", "MEASURED.add(path)",
                           "rp = route_problem(n_rows, r)", "if unmeasured(MEASURED):", 'pg.wait_for_selector("#modal .m-route", state="visible"',
-                          "fails += run_pages(role, paths,")
+                          "fails += run_pages(role, paths,", "reports = watch_policy(ctx)", "+ csp_problems(reports) + load_probs",
+                          'fails += run_pages(role, ["(the page policy)"],', 'fails += run_pages("signed out", SIGNED_OUT,')
               if f" {_me} ".count(f" {code_words(w)} ") != 1]
     # the block each sits in (code_words has no depth): in the role loop (8), the page list inside its try (12)
     _wired += [f"{w} at column {code_depths(_src, w)}, not [{c}]" for w, c in
@@ -289,8 +325,32 @@ if sys.argv[1:2] == ["--layout-keys"]:
     print(f"  {'ok  ' if _pg_ok else 'FAIL'} ...a page that raises (a goto timeout) is a FAIL line for that page, counted, its window "
           f"reset ({VIEWPORT}, Escape; a reset that raises too ends nothing), and the next page still runs; a page with a problem "
           f"is counted: {(_n, _n2, _n3, _sp.went)} {_sp.reset} {_lines[:3]}")
-    _bad = bool(_new) + (len(_old) != 2) + (_nest != (True, False, False)) + (not _acc_ok) + (not _um_ok) + (not _rt_ok) + bool(_wired) + (not _pg_ok)
-    print(f"\n{8 - _bad}/8 checks passed" + (f"; {_bad} FAILED" if _bad else ""))
+    _wasm = ["script-src", "wasm-eval", MAP_PATH]
+    _csp = (csp_problems([]), csp_problems([_wasm]), csp_problems([["script-src", "wasm-eval", "/overview"]]),
+            csp_problems([["style-src-attr", "inline", MAP_PATH], _wasm]))
+    _csp_ok = [len(c) for c in _csp] == [0, 0, 1, 1]
+    print(f"  {'ok  ' if _csp_ok else 'FAIL'} 9. anything the page policy refused is a problem, on the map too; only the map's "
+          f"WebAssembly is not: {_csp}")
+    _both = [["style-src-elem", "inline", "/"], ["style-src-attr", "inline", "/"]]
+    _plant = (plant_problems([False, False], _both), plant_problems([True, True], []), plant_problems([False, False], _both[:1]))
+    _plant_ok = [len(x) for x in _plant] == [0, 2, 1]
+    print(f"  {'ok  ' if _plant_ok else 'FAIL'} ...a planted inline style that is applied, or refused without a report, fails: {_plant}")
+    class _Window:                                      # a window that marks the function it is given, as Playwright does
+        def expose_function(self, _name, function):
+            function.marked, self.function = True, function
+
+        def add_init_script(self, script):
+            self.script = script
+    _w, _seen = _Window(), None
+    try:
+        _seen = watch_policy(_w)
+        _w.function(_both[0])
+    except AttributeError as e:
+        _seen = str(e)
+    _watch_ok = _seen == _both[:1] and _w.script == CSP_WATCH
+    print(f"  {'ok  ' if _watch_ok else 'FAIL'} ...the browser takes the function that collects the reports, and a report reaches the list: {_seen}")
+    _bad = bool(_new) + (len(_old) != 2) + (_nest != (True, False, False)) + (not _acc_ok) + (not _um_ok) + (not _rt_ok) + bool(_wired) + (not _pg_ok) + (not _csp_ok) + (not _plant_ok) + (not _watch_ok)
+    print(f"\n{11 - _bad}/11 checks passed" + (f"; {_bad} FAILED" if _bad else ""))
     sys.exit(1 if _bad else 0)
 
 BASE = os.environ.get("LG_BROWSER_BASE", "")
@@ -299,18 +359,10 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    # not in .venv: run again with the test tools' Python (~/lg-shots/venv: Playwright + Chromium, test-only, never the
-    # platform's), with the system libraries Chromium needs when they were unpacked beside it without sudo
-    # (~/lg-shots/libs), as tests/pdf_pages_check.py does, so the suite runs the check instead of skipping it (2026-11-26)
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if BASE and ACC and os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1")
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, os.path.abspath(__file__)] + sys.argv[1:], _env)
+    # not in .venv: run again with the test tools' Python, so the suite runs the check instead of skipping it (2026-11-26)
+    from sees_letters import browser_tools
+    if BASE and ACC:
+        browser_tools(__file__)
 if not (BASE and ACC and os.path.exists(ACC) and sync_playwright):
     print("SKIPPED: set LG_BROWSER_BASE and LG_BROWSER_ACCOUNTS (a test system's test accounts) and install Playwright "
           "with Chromium to run the browser checks")
@@ -832,12 +884,80 @@ def layout_checks(pg, path):
     return probs
 
 
+# 9. the page policy. Both planted styles are taken off the page again
+CSP_PLANT = """() => { const s = document.createElement('style'); s.textContent = '#lgPlant { outline-style: dotted; }';
+  const d = document.createElement('div'); d.innerHTML = '<p id="lgPlant" style="color: rgb(1, 2, 3)">planted</p>';
+  document.body.append(s, d);
+  const c = getComputedStyle(document.getElementById('lgPlant')), took = [c.outlineStyle === 'dotted', c.color === 'rgb(1, 2, 3)'];
+  s.remove(); d.remove(); return took; }"""
+# the map drew something of its own (names, borders, roads), its tiles in: 60 s at most. ?debug hands the map over (app.js)
+MAP_DRAWN = """async () => { const end = performance.now() + 60000;
+  while (performance.now() < end) {
+    const m = window.__lg && window.__lg.map;
+    const n = m && m.loaded() && m.areTilesLoaded() ? m.queryRenderedFeatures().length : 0;
+    if (n) return n;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return 0; }"""
+BLACK_COVER = """() => { const h = document.documentElement; h.classList.add('lg-fadein');
+  const c = getComputedStyle(document.body, '::before'), is = [c.backgroundColor, c.position, c.zIndex].join(' ');
+  h.classList.remove('lg-fadein'); return is; }"""
+SIGNED_OUT = ("/login", "/register", "/forgot", "/no-such-page")
+REFUSABLE = ("/settings", "/definitions", "/audit", "/advisory")
+
+
+def policy_visit(pg, reports, path):
+    """One page opened and left alone for a moment: what its policy refused."""
+    reports.clear()
+    pg.goto(urljoin(BASE, path), wait_until="domcontentloaded")
+    pg.wait_for_timeout(4000)
+    return csp_problems(reports)
+
+
+def planted(pg, reports):
+    reports.clear()
+    took = pg.evaluate(CSP_PLANT)
+    pg.wait_for_timeout(500)
+    return plant_problems(took, reports)
+
+
+def policy_checks(pg, reports):
+    """9. for a signed-in role: the way in (/welcome), an error page, a refused page, the planted style, the map."""
+    status = {p: pg.request.get(urljoin(BASE, p), max_redirects=0).status for p in (MAP_PATH, *REFUSABLE)}
+    refused = next((p for p in REFUSABLE if status[p] == 403), None)
+    probs = []
+    for path in ("/no-such-page", refused, "/welcome?next=/overview", "/overview"):
+        probs += policy_visit(pg, reports, path) if path else []
+    black = pg.evaluate(BLACK_COVER)
+    if black != "rgb(0, 0, 0) fixed 2147483000":
+        probs.append(f"the black cover after sign-in has lost its look ({black})")
+    probs += planted(pg, reports)
+    drawn = "no map for this role"
+    if status[MAP_PATH] == 200:
+        probs += policy_visit(pg, reports, MAP_PATH + "?debug")
+        n = pg.evaluate(MAP_DRAWN)
+        probs += csp_problems(reports)
+        drawn = f"the map drew {n} things"
+        if not n:
+            probs.append("the map was not drawn within 60 s (no Mapbox token or no way out?): the policy was not tried on it")
+    return sorted(set(probs)), f"({f'the refused page {refused}' if refused else 'no page answers this role with a refusal'}; {drawn})"
+
+
 fails = 0
 with sync_playwright() as p:
     br = p.chromium.launch()
+    blind = letters(br.new_page())
+    if blind:
+        print(f"  FAIL {LETTERS}: {blind}"); fails += 1
+    ctx = br.new_context(ignore_https_errors=True, viewport=dict(VIEWPORT))
+    out_reports, out_page = watch_policy(ctx), ctx.new_page()
+    fails += run_pages("signed out", SIGNED_OUT,
+                       lambda path: (policy_visit(out_page, out_reports, path) + planted(out_page, out_reports), "(the page policy)"), page=out_page)
+    ctx.close()
     for role in ROLES:
         ctx = br.new_context(ignore_https_errors=True, viewport=dict(VIEWPORT))
         ctx.add_init_script(LOAD_WATCH)                   # before the page's own scripts, on every page
+        reports = watch_policy(ctx)
         # the tour's first-visit offer (tour.js) is not shown, so it never covers what is checked; the tour itself is
         # walked below on every page
         ctx.add_init_script("try { localStorage.setItem('lg.tour.never', '1') } catch (e) {}")
@@ -845,6 +965,10 @@ with sync_playwright() as p:
             pg = sign_in(ctx, ACCOUNTS[role])
         except Exception as e:                          # noqa: BLE001
             print(f"  FAIL {role}: {e}"); fails += 1; ctx.close(); continue
+        way_in = csp_problems(reports)                    # 9. the sign-in form to the first page
+        if way_in:
+            fails += 1
+            print(f"  FAIL {role} signing in: " + " | ".join(way_in))
         errs = []
         pg.on("pageerror", lambda e: errs.append(f"script error: {str(e)[:120]}"))
         pg.on("response", lambda r: errs.append(f"server error {r.status} {urlparse(r.url).path}") if r.status >= 500 else None)
@@ -858,6 +982,7 @@ with sync_playwright() as p:
             print(f"  FAIL {role}: " + " | ".join(access))
         def check(path):                                  # one page (run_pages: an exception here is that page's FAIL)
             errs.clear()
+            reports.clear()
             # arriving as a person does from a page button (LGLoader.go): the logo the last page drew carries on
             pg.evaluate("try { sessionStorage.setItem('lg.arrive', 'Opening') } catch (e) {}")
             pg.goto(urljoin(BASE, path), wait_until="domcontentloaded")
@@ -910,9 +1035,10 @@ with sync_playwright() as p:
                     ([f"list holds a non-item: {info['lists']}"] if info["lists"] else []) + \
                     ([f"cut off with '…': {info['cut']}"] if info["cut"] else []) + \
                     ([f"MITRE ATT&CK shown twice: {info['dup']}"] if info.get("dup") else []) + \
-                    (["a header button shows no hover label"] if info.get("tip") == "" else []) + load_probs + errs[:4]
+                    (["a header button shows no hover label"] if info.get("tip") == "" else []) + csp_problems(reports) + load_probs + errs[:4]
             return probs, f"({len([r for r in reached if r.isdigit()])}/{info['n']} controls by keyboard)"
         fails += run_pages(role, paths, check, page=pg)
+        fails += run_pages(role, ["(the page policy)"], lambda _p: policy_checks(pg, reports), page=pg)
         if role == "external":                            # 7. the external account's masking audit (r90)
             probs = external_audit(pg)
             if probs:

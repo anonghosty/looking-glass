@@ -3,6 +3,12 @@
 {# the sign-in card: included by login.html, and rendered alone for the sign-in page's script (auth.page in swap
    mode, ISSUES row 27): one copy of the markup, so the page's card and the JSON's card are the same bytes -#}
 {% from "_pw.html" import pw -%}
+{% if locked_minutes -%}
+<div class="auth-card">
+  <h1>Sign-in is locked</h1>
+  <div class="auth-alert err" role="alert">Too many failed sign-ins from this address. Try again in {{ locked_minutes }} minute{{ "" if locked_minutes == 1 else "s" }}, or ask an administrator to lift the lock.</div>
+</div>
+{%- else -%}
 <div class="auth-card" id="authCard" data-view="{{ view }}">
   {% if error %}<div class="auth-alert err" role="alert">{{ error }}</div>{% endif %}
   {% if notice %}<div class="auth-alert ok" role="status">{{ notice }}</div>{% endif %}
@@ -117,3 +123,4 @@
   </form>
   {% endif %}
 </div>
+{%- endif %}

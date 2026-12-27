@@ -22,8 +22,9 @@ out of date until it is copied again; this script says so and does it, with sudo
         their timers, the update helper with its path unit; exit 0 only when every one was compared and is up to
         date, 3 when any is out of date or MISSING (a unit install --all adds), 4 when none is installed here, 5 when any was not compared (it runs another
         folder, or deploy/install.sh did not write it): not confirmed, 7 when any was REFUSED (a setting in .env
-        it cannot carry, such as a relative BACKUP_DIR; install --all too). Writes what it found to
-        data/units_state.json (the administrators' bell and Settings read it)
+        it cannot carry, such as a relative BACKUP_DIR; install --all too), 1 when it did not start. Writes what it found to
+        data/units_state.json, also while the service runs: written whole by rename, read anew each time, never
+        written by the web service
   deploy/service_unit.py install --all [--name NAME] [--yes] [--dry-run] [--add-missing] [--skip-web]
         [--skip-unusual] [--skip-hostpat] [--skip-update-helper] [--skip-units]
         rewrite every out-of-date unit of those at once and ADD every missing one of the web service, the unusual
@@ -34,8 +35,8 @@ out of date until it is copied again; this script says so and does it, with sudo
         helper is never started by this). Missing units are added when this folder's web service is installed here,
         or with --add-missing (deploy/install.sh, the first installation). A kind in LG_SKIP_UNITS (.env: web,
         unusual, hostpat, update or all) or given with --skip-* is never added. --dry-run shows the changes and stops
-        (nothing written); no terminal and no --yes: shows the steps, changes nothing, exit 3. Exit 1: a step failed
-        and the old files were put back, the added ones removed; 6: an added timer is not running (named, with the fix)
+        (nothing written); no terminal and no --yes: shows the steps, changes nothing, exit 3. Exit 1: not started,
+        or a step failed and the old files were put back, the added ones removed; 6: an added timer is not running (named, with the fix)
   deploy/service_unit.py health [--name NAME]
         the state of every Looking Glass unit installed here: a unit whose start check refused it (systemd: "Skipped
         due to 'exec-condition'", ConditionResult=no) is an ERROR, with the checker's line from the journal; a failed
@@ -44,6 +45,9 @@ out of date until it is copied again; this script says so and does it, with sudo
   deploy/service_unit.py name-check [--name NAME]
         every entry point's name check (the installers, the unit scripts): exit 2 with "not a service name: ..." or
         "refused: ..." (another service's units, name_refusal); else exit 0, with a WARNING for an installed old name
+  deploy/service_unit.py pipeline-code FILE [--folder DIR]
+        may the platform start FILE of the database pipeline's folder (DIR: of that one)? Exit 0 with its full path; 5 with the
+        reason and the place when an account other than the two could change it; 6 when there is none
   deploy/service_unit.py started UNIT...
         each timer or path unit enabled, active and (a timer) with a next run; exit 0, else 6 with the fix. The
         timer scripts' install ends with it (deploy/unusual_timer.sh, hostpat_timer.sh, connectors_timer.sh,
@@ -57,6 +61,7 @@ sys.dont_write_bytecode = True        # never a compiled file beside the code, a
                                       # shebang's pycache_prefix then does not apply; the architect, 2026-12-08); before
                                       # any other import, as in deploy/quarantine_run.py
 import difflib  # noqa: E402
+import functools  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -89,10 +94,9 @@ def home_of(user):
 NO_PIPELINE = "# (no database pipeline on this computer)"
 
 
-def pipeline_dir(project):
-    """The database pipeline's folder for the platform in `project`, as the platform finds it (pipeline_link.find_dir):
-    PIPELINE_DIR in the platform's .env, else ../database or ../shadowserver, the first holding shadowserver_pipeline.py.
-    None when there is none on this computer."""
+def _pipeline_dirs(project):
+    """(PIPELINE_DIR of the platform's .env or "", [every folder that holds shadowserver_pipeline.py: that one, then ../database and
+    ../shadowserver])."""
     named = ""
     try:
         with open(os.path.join(project, ".env"), encoding="utf-8") as f:
@@ -101,11 +105,82 @@ def pipeline_dir(project):
                     named = named or line.split("=", 1)[1].strip().strip("'\"")
     except OSError:
         pass
-    parent = os.path.dirname(os.path.abspath(project))
-    for c in ([os.path.expanduser(named)] if named else []) + [os.path.join(parent, n) for n in ("database", "shadowserver")]:
-        if c and os.path.isfile(os.path.join(c, "shadowserver_pipeline.py")):
-            return os.path.realpath(c)
-    return None
+    named, parent = os.path.expanduser(named), os.path.dirname(os.path.abspath(project))
+    return named, [c for c in ([named] if named else []) + [os.path.join(parent, n) for n in ("database", "shadowserver")]
+                   if os.path.isfile(os.path.join(c, "shadowserver_pipeline.py"))]
+
+
+def pipeline_dir(project):
+    """The database pipeline's folder for the platform in `project`, as the platform finds it (pipeline_link.find_dir):
+    PIPELINE_DIR in the platform's .env, else ../database or ../shadowserver, the first holding shadowserver_pipeline.py.
+    None when there is none on this computer."""
+    there = _pipeline_dirs(project)[1]
+    return os.path.realpath(there[0]) if there else None
+
+
+PLACE = ("pipeline", "platform", "PIPELINE_DIR")     # what trusted_place.why_not_sure speaks of
+RIGHT = (". Only root, the platform's account and the pipeline's may own that place and write there; PIPELINE_DIR in the "
+         "platform's .env names the pipeline")
+
+
+def _trusted_place():
+    """deploy/trusted_place.py by its path: how a place is looked at, the same file in the pipeline."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lg_trusted_place_su", os.path.join(HERE, "trusted_place.py"))
+    tp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tp)
+    return tp
+
+
+def _pipeline_changed(tp, pdir, trusted, code):
+    """Why a further account could change what the platform reads of the pipeline's folder pdir (its shared/), and with code what it
+    starts there and builds libraries in: "" when it could not."""
+    if (pdir / "shared").is_symlink():
+        return f"{pdir / 'shared'} is a link"
+    for d in [pdir / n for n in (("shared", ".venv", ".venvs") if code else ("shared",))]:
+        if d.is_dir() and tp.others_write(d, trusted, sticky_ok=False):
+            return f"{tp.OTHERS}{d}"
+    return (tp.strange_code((pdir,), trusted, tp.LOADED + (".sh",)) or tp.strange_code((pdir / "bin",), trusted, "")) if code else ""
+
+
+def _pipeline_look(project, folder, code):
+    """(the pipeline's folder, "") or (None, why not): why is "" when there is none. folder: that one, not the one the platform
+    finds. code: what is started from it is looked at too, not only the place and its shared/."""
+    named, there = _pipeline_dirs(project)
+    first = folder or (there[0] if there else "")
+    if not os.path.isfile(os.path.join(first or "/", "shadowserver_pipeline.py")):
+        return None, ""
+    from pathlib import Path
+    pdir = Path(first).resolve()
+    try:
+        tp = _trusted_place()
+        mine, owner = os.stat(project).st_uid, os.stat(pdir).st_uid
+        if named and os.path.realpath(named) != str(pdir) and owner not in (0, mine):
+            return None, f"PIPELINE_DIR in .env names another folder than {pdir}, which belongs to another account{RIGHT}"
+        others = (os.stat(c).st_uid for c in there)
+        why = (tp.why_not_sure(PLACE, pdir, named, Path(os.path.abspath(project)).parent, (mine, owner, others))
+               or _pipeline_changed(tp, pdir, {0, mine, owner}, code))
+    except OSError as e:
+        return None, f"the pipeline's folder cannot be looked at ({e.strerror})"
+    return (None, why + RIGHT) if why else (str(pdir), "")
+
+
+def pipeline_place(project, folder=None):
+    """May the services see shared/ of the pipeline's folder? (the folder, "") or (None, why not): no when a further account
+    can change the folder or its shared/, or could have put it there."""
+    return _pipeline_look(project, folder, code=False)
+
+
+def pipeline_code(project, rel, folder=None):
+    """May the pipeline's code be started, and its folder be written in, by the platform? (the full path of its file rel, "") or
+    (None, why not): why is "" when there is no pipeline. The one place that answers it, for every program of the platform,
+    before any file there is read as code (the shell scripts ask with pipeline-code). It trusts root, the owner of the platform's
+    folder and the pipeline's, whoever asks; a further account is what it keeps out."""
+    pdir, why = _pipeline_look(project, folder, code=True)
+    if not pdir:
+        return None, why
+    path = os.path.join(pdir, rel)
+    return (path, "") if os.path.isfile(path) else (None, f"the pipeline has no {rel}")
 
 
 def _unit_path(p, what):
@@ -115,19 +190,28 @@ def _unit_path(p, what):
     return p.rstrip("/") or "/"
 
 
-def pipeline_secrets_line(pdir):
+def pipeline_folder_lines(pdir, shared=True):
     """The unit's lines for the database pipeline's folder, or a comment when there is no pipeline here: nothing of it
     is visible but shared/ (an empty read-only folder in its place, TemporaryFileSystem=, and shared/ bound back in
     read-only, as a folder so a file renamed into it shows at once; "-": no error before the pipeline made it), and
     .env, env_backups/ and secrets/ named as hidden too. (InaccessiblePaths= on the folder would not do: its mode 000
-    keeps shared/ below it out of reach as well.) Never an empty InaccessiblePaths= (that would clear the list above)."""
+    keeps shared/ below it out of reach as well.) shared=False: not bound back, for a further account can change the folder
+    (pipeline_place). Never an empty InaccessiblePaths= (that would clear the list above)."""
     if not pdir:
         return NO_PIPELINE
     pdir = _unit_path(pdir, "the pipeline's folder")
     return "\n".join((f"TemporaryFileSystem={pdir}:ro",
-                      f"BindReadOnlyPaths=-{pdir}/shared",
+                      *([f"BindReadOnlyPaths=-{pdir}/shared"] if shared else []),
                       # .env, the copies of it (env_backups/) and secrets/ (the Gmail service account's key, install.sh)
                       f"InaccessiblePaths=-{pdir}/.env -{pdir}/env_backups -{pdir}/secrets"))
+
+
+def _pipeline_lines(project, pdir):
+    """(the pipeline's folder a unit hides, its pipeline_folder_lines). pdir: as render() was given it."""
+    if pdir is not None:
+        return pdir or None, pipeline_folder_lines(pdir or None)
+    pdir = pipeline_dir(project)
+    return pdir, pipeline_folder_lines(pdir, bool(pdir and pipeline_place(project)[0]))
 
 
 def pipeline_hidden_line(pdir):
@@ -352,6 +436,30 @@ def ca_copy_source(project, user):
         return None
 
 
+@functools.lru_cache(maxsize=1)
+def _stale_files():
+    """deploy/stale_files.py beside this file, loaded once for the whole run: an update or its roll back may put another
+    one here while install --all waits for its answer."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lg_stale_files_su", os.path.join(HERE, "stale_files.py"))
+    sf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sf)
+    return sf
+
+
+def all_refusal():
+    """Why check --all and install --all do not start ('' when they do): write_state needs this release's stale_files.py,
+    so it is loaded here, before anything is asked or changed."""
+    try:
+        if hasattr(_stale_files(), "unit_templates_sha"):
+            return ""
+    except (OSError, SyntaxError):           # not there, or written only in part
+        pass
+    return ("Not started, nothing was changed: deploy/stale_files.py is missing or from another release than "
+            "deploy/service_unit.py. Wait while an update runs; else put this release's files back "
+            "(docs/TROUBLESHOOTING.md, 'Quick answers'), then run this again.")
+
+
 def ca_copy_steps(project, user):
     """The sudo step's commands for the copy: [] when nothing changes. Written again when the source's certificates
     differ from the copy; removed when MONGO_TLS_CA_FILE no longer holds a key. Only here: a source changed later is
@@ -359,12 +467,8 @@ def ca_copy_steps(project, user):
     src = ca_copy_source(project, user)
     def me():
         # run as root (sudo): python -I with no folder for compiled Python (stale_files.isolated(), the one definition)
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("lg_stale_files_su", os.path.join(HERE, "stale_files.py"))
-        sf = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sf)
-        return sf.isolated(sys.executable if os.path.isabs(sys.executable or "") else "/usr/bin/python3",
-                           os.path.abspath(__file__), other_account=True)
+        return _stale_files().isolated(sys.executable if os.path.isabs(sys.executable or "") else "/usr/bin/python3",
+                                       os.path.abspath(__file__), other_account=True)
     own = ca_copy_path(project)
     if src:
         # the computer's one old copy, when its record names this source: moved into this installation's folder first
@@ -507,9 +611,9 @@ def render(template_text, user, project, bind, pdir=None):
     # the template's licence lines (SPDX, r91) are for the source file only: the written service file stays as before,
     # so an installed one is not reported out of date for a comment
     template_text = re.sub(r"(?m)^# SPDX-[A-Za-z]+(?:-[A-Za-z]+)*:.*\n", "", template_text)
-    secrets_line = pipeline_secrets_line(pipeline_dir(project) if pdir is None else (pdir or None))
+    folder_lines = _pipeline_lines(project, pdir)[1]
     text = template_text.replace("@USER@", user).replace("@PROJECT@", project).replace("@BIND@", bind) \
-        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
+        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", folder_lines) \
         .replace("@HOME_NEEDS@", home_needs(project, user, "web")).replace("@ADDED_LIST@", added_list_line(project))
     if int(bind.rsplit(":", 1)[1]) < 1024:
         text = re.sub(r"(?m)^CapabilityBoundingSet=$", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", text)
@@ -568,14 +672,13 @@ def render_unit(template_text, kind, user, project, root=None, name=None, pdir=N
         raise ValueError(f"not a unit name: {name!r}")
     project = _unit_path(project, "the platform's folder")
     template_text = re.sub(r"(?m)^# SPDX-[A-Za-z]+(?:-[A-Za-z]+)*:.*\n", "", template_text)
-    the_pdir = pipeline_dir(project) if pdir is None else (pdir or None)
-    secrets_line = pipeline_secrets_line(the_pdir)
+    the_pdir, folder_lines = _pipeline_lines(project, pdir)
     template_text = template_text.replace("@PIPELINE_SECRETS_HIDDEN@", pipeline_hidden_line(the_pdir))
     if "@BACKUP_DIR@" in template_text:
         template_text = template_text.replace("@BACKUP_DIR@", backup_dir(project, user))
     return template_text.replace("@USER@", user).replace("@PROJECT@", project) \
         .replace("@ROOT@", _unit_path(root or project, "the Looking Glass folder")).replace("@NAME@", name or "") \
-        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", secrets_line) \
+        .replace("@HOME@", home_of(user)).replace("@PIPELINE_SECRETS@", folder_lines) \
         .replace("@HOME_NEEDS@", home_needs(project, user, kind))
 
 
@@ -1062,9 +1165,10 @@ def _systemctl():
 
 
 def _helper_root(project):
-    """The Looking Glass folder for the update helper (update_helper.sh): the parent when the pipeline is beside."""
+    """The Looking Glass folder for the update helper (update_helper.sh): the parent when the pipeline is beside, in a place no
+    further account can change (pipeline_place)."""
     parent = os.path.dirname(project)
-    return parent if os.path.isfile(os.path.join(parent, "database", "shadowserver_pipeline.py")) else project
+    return parent if pipeline_place(project, os.path.join(parent, "database"))[0] else project
 
 
 def _this_user():
@@ -1179,15 +1283,16 @@ def compare_all(name, add_missing=False, skip=()):
 
 
 def write_state(rows, now=None):
-    """data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command} (no unit text). Written
-    whole (a new file beside it, renamed over it), never through a link. In an update from Settings data/ is read-only
-    but for data/update/: the same name there (unit_check.py reads the newer)."""
+    """data/units_state.json: {at, units: [{unit, state}], out_of_date: [unit], command} (no unit text), never
+    through a link. In an update from Settings only data/update/ is writable: the same name there (unit_check.py reads
+    the newer). templates: the release compared with. pipeline: its folder is not used (pipeline_code)."""
     # a missing unit is named with the out-of-date ones: the bell and Security -> Service files give the same one
     # command for both (install --all adds it); "missing" says which of them are not installed at all
     body = {"at": round(now or time.time()), "units": [{"unit": r["unit"], "state": r["state"]} for r in rows],
             "out_of_date": [r["unit"] for r in rows if r["state"] in ("old", "missing")],
             "missing": [r["unit"] for r in rows if r["state"] == "missing"],
-            "command": "deploy/service_unit.py install --all"}
+            "pipeline": bool(pipeline_code(PROJECT, "shadowserver_pipeline.py")[1]),
+            "command": "deploy/service_unit.py install --all", "templates": _stale_files().unit_templates_sha(HERE)}
     data, name = os.path.split(STATE_FILE)
     return _write_whole(STATE_FILE, body) or _write_whole(os.path.join(data, "update", name), body)
 
@@ -1584,8 +1689,9 @@ def main(argv):
         print(__doc__)
         return 0
     # never as root (the lead, 2026-12-01): run as the installation's user, it asks for sudo itself; only ca-copy, the
-    # step its own sudo runs, is root's. --as-user NAME: the maintainer's test machines (root_as_user)
-    if os.geteuid() == 0 and argv[0] != "ca-copy":
+    # step its own sudo runs, is root's, and pipeline-code only reads (an update run as root asks it). --as-user NAME: the
+    # maintainer's test machines (root_as_user)
+    if os.geteuid() == 0 and argv[0] not in ("ca-copy", "pipeline-code"):
         if "--as-user" in argv:
             return root_as_user(argv)
         print("Refused: run it as the installation's user; it asks for your sudo password once. This release's sandbox, "
@@ -1598,6 +1704,10 @@ def main(argv):
 
     def opt(flag, default=None):
         return argv[argv.index(flag) + 1] if flag in argv and argv.index(flag) + 1 < len(argv) else default
+    if argv[0] == "pipeline-code" and len(argv) > 1:
+        found, why = pipeline_code(PROJECT, argv[1], opt("--folder"))
+        print(found or why or "no database pipeline here")
+        return 0 if found else 5 if why else 6
     if argv[0] == "render":
         user, project, bind = opt("--user"), opt("--project"), opt("--bind")
         if not (user and project and bind):
@@ -1612,7 +1722,7 @@ def main(argv):
             sys.stdout.write(text)
         return 0
     if argv[0] == "render-unit":
-        # render-unit --kind connectors|unusual|hostpat|update|backup --part service|timer|path --user U --project DIR [--root DIR]
+        # render-unit --kind connectors|unusual|hostpat|update|backup --part service|timer|path --user U --project DIR
         #             [--name NAME] --out FILE: a helper's unit file (the .timer and .path files have no placeholder
         #             but @USER@, @PROJECT@ and @NAME@)
         kind, part = opt("--kind"), opt("--part") or "service"
@@ -1621,9 +1731,15 @@ def main(argv):
             print("render-unit needs --kind connectors|unusual|hostpat|update|backup, --user, --project and --out (--part service|timer|path)")
             return 2
         with open(os.path.join(HERE, f"{HELPER_TEMPLATES[kind]}.{part}.template"), encoding="utf-8") as f:
-            text = render_unit(f.read(), kind, user, project.rstrip("/"), opt("--root"), opt("--name"))
+            project = project.rstrip("/")
+            root = _helper_root(project) if kind == "update" else None
+            text = render_unit(f.read(), kind, user, project, root, opt("--name"))
         with open(out, "w", encoding="utf-8") as f:
             f.write(text)
+        if kind == "update" and part == "service" and root == project:
+            why = pipeline_place(project, os.path.join(os.path.dirname(project), "database"))[1]
+            if why:
+                print(f"WARNING: updates from Settings can change the platform's folder only, not the one above it: {why}.")
         return 0
     if argv[0] == "ca-copy":
         # ca-copy SOURCE | --remove | --migrate SOURCE (as root, from the sudo step of install / install --all and the
@@ -1665,6 +1781,11 @@ def main(argv):
         if why:
             print(f"refused: {why}")
         return 2 if why else 0
+    if argv[0] in ("check", "install") and "--all" in argv:
+        why = all_refusal()
+        if why:
+            print(why)
+            return 1
     if argv[0] == "check":
         return refused_exit(cmd_check_all(name, skipped_kinds(argv))) if "--all" in argv else cmd_check(name)
     if argv[0] == "install":

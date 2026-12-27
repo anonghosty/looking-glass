@@ -9,7 +9,6 @@ Run: .venv/bin/python tests/check_backup_sh.py"""
 import json
 import os
 import pwd
-import re
 import shutil
 import subprocess
 import sys
@@ -37,12 +36,13 @@ try:
     for sub in ("data", "manage", "deploy", "backups/before-update-20261201-000000"):
         os.makedirs(os.path.join(proj, sub))
     for f in ("manage/backup.sh", "manage/backup_crypt.sh", "at_rest.py", "audit_checkpoint.py", "backup_files.py",
-              "backup_db.py", "db_connect.py", "audit_chain.py", "filesig.py", "deploy/pycache.sh",
-              "audit_key_place.py", "audit_queue.py", "audit_verifier.py"):
+              "backup_db.py", "db_connect.py", "audit_chain.py", "audit_verifier.py", "filesig.py", "stored_text.py", "backup_fresh.py", "deploy/pycache.sh",
+              "audit_key_place.py", "audit_queue.py"):
         if os.path.isfile(os.path.join(PLAT, f)):
             shutil.copy(os.path.join(PLAT, f), os.path.join(proj, f))
     open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\n")
-    open(os.path.join(proj, "data", "made-up.json"), "w").write("{}")
+    for n in ("made-up.json", "tried_names.json", "tried_names.json.7.tmp", "known_browsers.json"):      # .7.tmp: what a stopped write leaves
+        open(os.path.join(proj, "data", n), "w").write("{}")
     open(os.path.join(proj, "backups", "before-update-20261201-000000", "platform-old.tar.gz"), "w").write("NESTED")
     me = pwd.getpwuid(os.getuid()).pw_name
     os.makedirs(os.path.join(W, "no-system-key"))
@@ -69,6 +69,8 @@ try:
     ok("…without the in-tree backups/ (no backup nested in the next)", names and not any(
         n == "platform/backups" or n.startswith("platform/backups/") for n in names), [n for n in names if "backups" in n])
     ok("…with data/ and .env", "platform/data/made-up.json" in names and "platform/.env" in names)
+    ok("…without the browsers accounts are known to: a restored copy would bring back ended ones", names and not any("known_browsers" in n for n in names))
+    ok("…without the names an attack tried, nor what a stopped write of them leaves", names and not any("tried_names" in n for n in names), [n for n in names if "tried_names" in n])
     # NB3: data/asns.json.lock, data/connectors.json.lock and data/users.json.lock, empty lock files, one held (flock) while the backup runs
     import fcntl
     for n in ("asns.json.lock", "connectors.json.lock", "users.json.lock"):
@@ -98,18 +100,14 @@ try:
     ok("a folder with a space in its name, in quotes: that folder, not one without the space", r.returncode == 0 and os.path.isdir(spaced)
        and any(f.endswith(".tar.gz") for f in os.listdir(spaced)) and not os.path.exists(os.path.join(W, "usbdisk")), (r.returncode, r.stderr[-300:]))
     # the pipeline where the suite finds it (run_all_checks.sh, DBDIR); none: this row alone fails, the rest runs
-    places = [os.path.join(d, "run.sh") for d in (os.environ.get("LG_DB_DIR"), os.path.join(PLAT, "..", "database"),
+    places = [os.path.join(d, "web_settings.py") for d in (os.environ.get("LG_DB_DIR"), os.path.join(PLAT, "..", "database"),
                                                   os.path.join(PLAT, "..", "shadowserver")) if d]
     found = next((p for p in places if os.path.isfile(p)), "")
-    run_sh = ""
-    if found:
-        with open(found, encoding="utf-8") as fh:
-            run_sh = fh.read()
-    line = re.search(r"(?m)^if \[\[ -f \.env \]\]; then named=.*$", run_sh)
     open(os.path.join(W, ".env"), "w").write("PLATFORM_DIR='/srv/our lg/platform' \n")
-    r = subprocess.run(["bash", "-c", (line.group(0) if line else "false") + '\nprintf "%s" "$named"'], capture_output=True, text=True, timeout=30, cwd=W)
-    ok("the pipeline's run.sh reads PLATFORM_DIR the same way", r.stdout == "/srv/our lg/platform",
-       (r.stdout, r.stderr[-300:]) if found else f"no run.sh found: {', '.join(places)}")
+    read = "import runpy, sys; print(runpy.run_path(sys.argv[1])['read_env'](sys.argv[2])['PLATFORM_DIR'], end='')"
+    r = subprocess.run([sys.executable, "-I", "-B", "-c", read, found, os.path.join(W, ".env")], capture_output=True, text=True, timeout=30)
+    ok("the pipeline reads PLATFORM_DIR the same way", r.stdout == "/srv/our lg/platform",
+       (r.stdout, r.stderr[-300:]) if found else f"no web_settings.py found: {', '.join(places)}")
     open(os.path.join(proj, ".env"), "w").write("ACCESS_MODE=local\nBACKUP_DIR=relative/place\n")
     r = subprocess.run(["bash", bs, "--unencrypted"], capture_output=True, text=True, timeout=300, env=env, cwd=W)
     ok("a relative BACKUP_DIR: refused (exit 2), nothing written there", r.returncode == 2

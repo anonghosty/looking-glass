@@ -267,10 +267,14 @@ class HostRefs:
         import host_label
         host_label.use(self)               # masked views label addresses with these references
 
+    def mark(self, ip):
+        """ref() without keeping it for resolve(): to count hosts (much_viewed.py)."""
+        return hmac.digest(self.secret, ip.encode(), "sha256").hex()[:12] if ip else ""
+
     def ref(self, ip):
         if not ip:
             return ""
-        r = hmac.new(self.secret, ip.encode(), hashlib.sha256).hexdigest()[:12]
+        r = self.mark(ip)
         _keep(self.to_ip, r, ip, REFS_MAX, self._lock)
         return r
 

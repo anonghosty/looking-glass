@@ -96,7 +96,7 @@ def _kb_unresolved(db_ok):
                 # which sources know the name (Malpedia from its recorded check, MISP Galaxy / ATT&CK from the copies)
                 "sources": _A.NAME_SOURCES.known_by(n, (names.get(n.lower()) or {}).get("family", ""))}
     todo =[row(n, m) for n, m in sorted(misses.items(), key=lambda kv: -kv[1].get("count", 0))
-            if not _A._curated(n) and _A.malpedia_explain(n)["verdict"] != "activity" and not _A._is_services_report(n)]
+            if not _A._curated(n) and _A.malpedia_explain(n)["verdict"] not in ("activity", "report")]     # a report's name only
     todo = [r for r in todo if not r["sources"]]     # "No source knows": none of Malpedia, MISP Galaxy, ATT&CK
     done = [row(n) for n, e in sorted(kb.items()) if e.get("references") or e.get("malpedia")]
     new = [row(n) for n in _A._unchecked_names()]

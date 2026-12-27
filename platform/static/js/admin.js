@@ -92,7 +92,7 @@
       const pf = u.profile || {};
       if (pf.full_name) name.append(el("div", null, pf.full_name));
       if (pf.organisation || pf.country) name.append(el("div", "muted", [pf.organisation, pf.country].filter(Boolean).join(" · ")));
-      if (pf.email) { const m = el("div", "muted mono", pf.email); name.append(m); }
+      if (pf.email) name.append(window.lgBreak(el("div", "muted mono", pf.email), /([@.])/));
       const st = el("td", "adm-state"); st.append(el("span", `adm-status ${u.status}`, STATUS[u.status] || u.status));
       if (u.reset_requested) {
         const r = el("div", "adm-flag"); r.append(el("span", null, "Password reset requested"), el("span", "adm-flag-when mono", fmtT(u.reset_requested.at)));
@@ -191,7 +191,7 @@
     const names = Object.keys(roles).sort((a, b) => (a === "admin") - (b === "admin") || a.localeCompare(b));
     const th = el("tr"); th.append(el("th", null, "Permission"));
     for (const r of names) {
-      const h = el("th", "adm-rolehead"); h.append(el("div", null, (rolesState.names || {})[r] || r), el("div", "muted", `${used[r] || 0} account(s)`)); h.title = (rolesState.info || {})[r] || "";
+      const h = el("th", "adm-rolehead"); h.append(el("div", null, (rolesState.names || {})[r] || r), el("div", "muted", window.LGShare.count(used[r], "account"))); h.title = (rolesState.info || {})[r] || "";
       // permanent roles (auth.FIXED_ROLES and admin): no Remove, permissions locked; the server enforces both
       const fixedRoles = new Set(rolesState.fixed || ["admin", "management", "auditor", "advisor", "researcher", "external"]);
       if (fixedRoles.has(r)) h.title = `${h.title} · A permanent role: no one can remove it or change its permissions.`;
@@ -232,16 +232,42 @@
   });
 
   // ---------------- locked sign-ins (lockouts.py): what is locked now, and lifting a lock (audited, fresh sign-in)
-  async function loadLocks(quiet) {
+  // refresh: the page's own, every 30 seconds: a table in use is not drawn again (inUse, below)
+  async function loadLocks(quiet, refresh) {
     let d; try { d = await getJSON("/api/admin/lockouts"); } catch (e) { if (!quiet) banner(`Could not load the locks: ${window.LGLoader.errorText(e)}`, true); return; }
     finally { if (!quiet) window.LGLoader?.ready(); }
-    drawLocks(d.locked || [], d.limits || {});
+    drawLocks(d.locked || [], d.limits || {}, refresh);
+    await loadTried(quiet, refresh);
+    await window.LGDecoys?.load(quiet, refresh);
   }
-  function drawLocks(rows, lim) {
+  // the names an attack tried (tried_names.py), whole: the Audit portal shows them and changes nothing, a list is removed here
+  async function loadTried(quiet, refresh) {
+    if (!$("tried")) return;
+    let rows; try { rows = (await getJSON("/api/admin/tried-names")).lists; } catch (e) { if (!quiet) banner(`Could not load the tried names: ${window.LGLoader.errorText(e)}`, true); return; }
+    if (refresh && inUse("triedTable")) return;
+    $("tried").hidden = !rows.length;
+    $("triedTable").querySelector("tbody").replaceChildren(...rows.map((t) => {
+      const tr = el("tr"), td = el("td"), b = el("button", "pill-btn", "Remove"); b.type = "button";
+      b.setAttribute("aria-label", `Remove the names tried from ${t.ip}`);
+      b.addEventListener("click", async () => {
+        if (!await window.LGConfirmList.ask({ title: "Remove these names?", danger: true, yes: "Remove",
+          text: `The names tried from ${t.ip} are deleted for good. The tries themselves stay in the audit log, without the names.` })) return;
+        b.disabled = true;
+        try { await post("/api/admin/tried-names/remove", { id: t.id }); banner(`Removed: the names tried from ${t.ip}.`); await loadTried(true); }
+        catch (e) { b.disabled = false; banner(window.LGLoader.errorText(e, true), true); }
+      });
+      td.append(b);
+      tr.append(el("td", "mono", t.ip), el("td", "mono", new Date(t.last * 1000).toISOString().slice(0, 16).replace("T", " ")),
+        el("td", null, t.names.join(", ") + (t.more ? ` and other names in ${t.more} more tries` : "")), td);
+      return tr;
+    }));
+  }
+  function drawLocks(rows, lim, refresh) {
     $("locksBadge").hidden = !rows.length; $("locksBadge").textContent = rows.length;
+    if (refresh && inUse("locksTable")) return;
     if (lim.account_fails) {
       $("locksRule").textContent = `An account is locked after ${lim.account_fails} wrong tries from one address, for ${lim.account_minutes} minutes; `
-        + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes`
+        + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes, tries at a locked account included`
         + (lim.address_max_hours ? ` (locked again within a day: twice as long each time, up to ${lim.address_max_hours} hour${lim.address_max_hours === 1 ? "" : "s"})` : "")
         + (lim.code_fails ? `; an account's authenticator codes after ${lim.code_fails} wrong codes from any address within ${lim.code_minutes} minutes (sign-in and reset page each)` : "")
         + ". Lift a lock only when you know who was trying.";
@@ -278,19 +304,19 @@
   const avail = tabs.map((b) => b.dataset.tab);
   show(avail.includes(first) ? first : avail[0]);
   if ($("locksBadge")) window.LGLoader.later(loadLocks(true));   // the badge shows locks from any tab; quiet: the tab itself says when they cannot be read
-  // the 30-second refresh never redraws the users table under the admin (audit 2026-11-27, 9-6: a role box, a button or
+  // the 30-second refresh never redraws a table under the admin (audit 2026-11-27, 9-6: a role box, a button or
   // the table's place was replaced while they used it): not while the keyboard focus or the pointer is in the table, a
   // request of theirs runs (its action button is disabled meanwhile; the first administrator's role box always is, and is
   // no request), or the page is out of sight; it follows at the next refresh
-  const usersBusy = () => {
-    const t = $("usersTable"); if (!t) return false;
-    return document.hidden || t.contains(document.activeElement) || t.matches(":hover") || !!t.querySelector(".adm-actions button:disabled")
+  const inUse = (id) => {
+    const t = $(id); if (!t) return false;
+    return document.hidden || t.contains(document.activeElement) || t.matches(":hover") || [...t.querySelectorAll("button:disabled")].some((b) => !b.closest(".lgs"))
       || !!document.querySelector(".lgs-pop");          // a role list open (lg-select.js puts it under the page's body)
   };
   setInterval(() => {
     if (document.querySelector("dialog[open]")) return;   // a question is open (confirm-list.js, lg-stepup.js): nothing is redrawn under it
-    const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !usersBusy()) window.LGLoader.later(loadUsers());
-    if ($("locksBadge")) window.LGLoader.later(loadLocks(true));
+    const t = tabs.find((b) => b.getAttribute("aria-selected") === "true")?.dataset.tab; if (t === "users" && !inUse("usersTable")) window.LGLoader.later(loadUsers());
+    if ($("locksBadge")) window.LGLoader.later(loadLocks(true, true));
     if ($("scBadge")) window.LGSignupConflicts?.load(true); }, 30000);   // its badge (and list) kept current, as the locks'
   void PERMS;
 })();

@@ -28,11 +28,6 @@
 # Looking Glass platform runs on another computer, and allow only that computer in the firewall).
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-# LG_PYX: the folder for compiled Python of a Python run with -I (the platform's deploy/pycache.sh when it is beside;
-# else nothing compiled is read or written)
-for _p in ${PLATFORM_DIR:-} ../platform ../threatmap; do [[ -n "$_p" ]] && [[ -f "$_p/deploy/pycache.sh" ]] && { . "$_p/deploy/pycache.sh"; break; }; done
-: "${LG_PYX:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
-: "${LG_PYX_OTHER:=pycache_prefix=/dev/null/looking-glass-no-pycache}"
 [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || export PYTHONDONTWRITEBYTECODE=1   # no compiled Python beside the code
 PROJECT_DIR=$(pwd)
 
@@ -82,12 +77,10 @@ done
 
 # ---------------------------------------------------------------- 0. this computer
 # The libraries are installed only by safe_libraries.py: every file checked against requirements.lock, a new
-# environment beside the running one, switched to only when everything matched (the same tool as the platform's; a
-# release keeps a copy here, the platform's deploy/ holds the original). It first checks this computer: Ubuntu 24.04 or
+# environment beside the running one, switched to only when everything matched. It first checks this computer: Ubuntu 24.04 or
 # later, Python 3.12-3.14, an x86_64 or aarch64 processor; anything else is refused before anything is installed.
 SAFE_LIBS=./safe_libraries.py
-[[ -f $SAFE_LIBS ]] || SAFE_LIBS=../platform/deploy/safe_libraries.py
-[[ -f $SAFE_LIBS ]] || die "safe_libraries.py is missing (it comes with Looking Glass, beside this script or in ../platform/deploy/): libraries are installed only through it"
+[[ -f $SAFE_LIBS ]] || die "safe_libraries.py is missing beside this script: unpack the release again. Libraries are installed only through it."
 [[ -f requirements.lock ]] || die "requirements.lock is missing: libraries are installed only from it (with their sha256 values)"
 command -v python3 >/dev/null || die "python3 is missing: sudo apt install python3 python3-venv"
 python3 "$SAFE_LIBS" check-machine || exit 1

@@ -57,7 +57,7 @@
       <p class="st-hint" id="noFirst" hidden></p>
       {# the status filter, with counts (admin.js drawFilter; item 9) #}
       <div class="st-row st-tools adm-filter" id="usersFilter" role="group" aria-label="Show accounts by status" hidden></div>
-      <div class="table-wrap"><table class="hosts adm-table" id="usersTable"><thead><tr>
+      <div class="table-wrap"><table class="hosts adm-table keep-last" id="usersTable"><thead><tr>
         <th>Name</th><th>Status</th><th>Role</th><th>MFA</th><th>Registered</th><th>Last login</th><th>Sessions</th><th></th></tr></thead><tbody></tbody></table></div>
       {# Add a person: a one-time sign-up link (invites.py, invites-admin.js; the user 2026-11-19) #}
       <div class="adm-invite" id="invBox" hidden>
@@ -77,7 +77,7 @@
           <button class="pill-btn" id="invCopy" type="button">Copy the link</button>
         </div>
         <span class="muted" id="invMsg" role="status"></span>
-        <div class="table-wrap"><table class="hosts adm-table" id="invTable"><thead><tr>
+        <div class="table-wrap"><table class="hosts adm-table keep-last" id="invTable"><thead><tr>
           <th>For</th><th>Role</th><th>Made by</th><th>Made</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
     </section>
@@ -95,8 +95,27 @@
     <section class="st-card adm-pane" id="pane-locks" hidden>
       <h2>Locked sign-ins</h2>
       <p class="muted" id="locksRule"></p>
-      <div class="table-wrap"><table class="hosts adm-table" id="locksTable"><thead><tr>
+      <div class="table-wrap"><table class="hosts adm-table keep-last" id="locksTable"><thead><tr>
         <th>What is locked</th><th>Address</th><th>Account</th><th>Failed tries</th><th>Unlocks by itself in</th><th></th></tr></thead><tbody></tbody></table></div>
+      {% if "audit" in lg_perms %}
+      <div id="tried" hidden>
+        <h2>Tried names</h2>
+        <p class="muted">What an attack typed as names, as Suspicious on the Audit portal lists it. Each list goes after 30 days; remove one at once when a name could be a password.</p>
+        <div class="table-wrap"><table class="hosts adm-table keep-last" id="triedTable"><thead><tr>
+          <th>Address</th><th>Last try (UTC)</th><th>Names</th><th></th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <div id="decoys">
+        <h2>Decoy names</h2>
+        <p class="muted">Sign-in names that belong to nobody. One try at such a name is a sign of an attack: it stands under Suspicious and rings the bell. Never use one a colleague could type by mistake. A common name such as admin also catches every passing scanner.</p>
+        <div class="table-wrap"><table class="hosts adm-table keep-last" id="decoyTable"><thead><tr>
+          <th>Name</th><th>Tries since the start</th><th>Last try (UTC)</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="st-row st-tools">
+          <input class="search adm-newrole" id="newDecoy" aria-label="New decoy name" placeholder="New decoy name" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button class="pill-btn" id="addDecoy" type="button">Add decoy</button>
+        </div>
+        <p class="muted" id="decoyNote" role="status" hidden></p>
+      </div>
+      {% endif %}
     </section>
 
     {# Sign-up conflicts: sign-ups that made no account, a name or e-mail address already in use (signup_conflicts_admin.py,
@@ -119,9 +138,11 @@
   </main>
   <script src="{{ url_for('static', filename='js/lg-select.js') }}"></script>
   <script src="{{ url_for('static', filename='js/loader.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/row-cards.js') }}"></script>
   <script src="{{ url_for('static', filename='js/confirm-list.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/peace.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/admin-decoys.js') }}"></script>
   <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/invites-admin.js') }}"></script>
   <script src="{{ url_for('static', filename='js/signup-conflicts-admin.js') }}"></script>

@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -647,6 +648,42 @@ def main():
         r = run(root, env, "--dry-run", "--remove-mongodb")
         check("…but 'taken over' always wins over 'installed by': never removed", r.returncode == 0 and "apt-get purge" not in r.stdout
               and "taken over" in r.stdout, (r.stdout + r.stderr)[-300:])
+    with tempfile.TemporaryDirectory() as t:                     # two accounts: the platform's was let into shared/ by an ACL
+        tmp = Path(t)
+        root, env, cron, log = setup(tmp)
+        shared = root / "database/shared"
+        (shared / "lib").mkdir(parents=True)
+        (shared / "held.json").write_text("{}")
+        (shared / ".pipeline.lock").write_text("")
+        for n in ("shared_files.py", "trusted_place.py"):
+            shutil.copy(HERE.parent / "database" / n, root / "database" / n)
+        paths, none = [shared, *shared.rglob("*")], 0xFFFFFFFF
+        for x in paths:
+            d = int(x.is_dir())
+            os.setxattr(x, "system.posix_acl_access", struct.pack("<I" + "HHI" * 5, 2, 1, 6 + d, none, 2, 4 + d, os.geteuid() + 1, 4, 0, none,
+                                                                  16, 4 + d, none, 32, 0, none))
+        r = run(root, env, "--yes")
+        check("the folder is kept: shared/ is this account's alone again (700 and 600), with no ACL left on it, and its files are as they were",
+              r.returncode == 0 and "kept: " in r.stdout and not any("system.posix_acl_access" in os.listxattr(x) for x in paths)
+              and all(x.stat().st_mode & 0o777 == (0o700 if x.is_dir() else 0o600) for x in paths)
+              and (shared / "held.json").read_text() == "{}", (r.stdout + r.stderr)[-300:])
+    for what in ("the lock closed to this account", "shared/ closed to this account", "a link in the lock's place"):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t); root, env, cron, log = setup(tmp)
+            stub(tmp / "stubs", "sleep", "true")
+            lock = root / LOCKS[0][0]
+            lock.parent.mkdir(parents=True, exist_ok=True); lock.write_text("")
+            if what.startswith("a link"):
+                lock.rename(tmp / "elsewhere")
+                lock.symlink_to(tmp / "elsewhere")
+            else:
+                (lock if what.startswith("the lock") else lock.parent).chmod(0)
+            r = run(root, env, "--yes", "--remove-files", "--i-understand-data-loss")
+            kept = (root / "install.sh").exists() and lock.parent.is_dir()
+            if kept:
+                lock.parent.chmod(0o700)
+            check(f"whether a run is on cannot be told ({what}): stopped, said, the folder NOT deleted", r.returncode != 0
+                  and "cannot be told" in r.stderr and kept, (r.stdout + r.stderr)[-300:])
     for rel, tag in LOCKS:
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t); root, env, cron, log = setup(tmp)

@@ -16,7 +16,7 @@ import os
 import re
 import sys
 
-SKIP_DIRS = {"tests", "tools", ".venv", "venv", "node_modules", "__pycache__", ".git", "security_testing", "data"}
+SKIP_DIRS = {"tests", "tools", "backups", ".venv", "venv", "node_modules", "__pycache__", ".git", "security_testing", "data"}
 # the folder argument names the data folder: a "data" string, or a name for it
 DATA_REF = re.compile(r"""(['"])data\1|\bdata_dir\b|\bDATA_DIR\b|\bself\.data\b|\bdata_path\b|\bDATA\b""")
 

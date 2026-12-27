@@ -5,8 +5,10 @@
 # runs on a test system, never on a live server and not here (docs/OPERATIONS.md, "Two switches for the test suite").
 # Hardened 2026-11-15 (review follow-up item 7): every action is pinned to a full commit (a moved tag cannot run new code
 # here), MongoDB runs in a container pinned to its image digest for the checks that need a database, and the libraries
-# are checked against known vulnerabilities (pip-audit). Static analysis (Bandit, ShellCheck) runs in its own job. Update a pin on purpose, with its version in the comment, and
-# confirm it is the action's own tag (a fork's commit can be reached by the same URL):
+# are checked against known vulnerabilities (pip-audit, dependencies.yml). Static analysis (Bandit, ShellCheck) runs in its own job.
+# Update a pin on purpose, with its version and nothing else in the comment: Dependabot and tools/make_sbom.py read it
+# there (the two actions here run on Node 24). Confirm that the commit is the action's own tag (a fork's
+# commit can be reached by the same URL):
 #   git ls-remote --tags https://github.com/actions/checkout | grep <commit>
 name: checks
 on:
@@ -37,8 +39,8 @@ jobs:
       # keeps its own: tests/check_compiled_python.py)
       PYTHONPYCACHEPREFIX: ${{ github.workspace }}/.ci-pycache
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       # the libraries from the locks only: exact versions, every file checked against its sha256 value; a file that does
@@ -115,7 +117,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -131,25 +133,6 @@ jobs:
               echo "::error::commit $c is not signed off by its author ($a): git commit --amend -s, or git rebase --signoff"; bad=1; fi
           done
           exit $bad
-  dependencies:
-    # known vulnerabilities in the platform's and the pipeline's libraries (PyPI advisory data, OSV)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
-        with:
-          python-version: "3.12"
-      # the exact versions that are installed (the locks), the docs site's included; read as they are, nothing installed
-      - name: pip-audit
-        run: |
-          # pip-audit==2.10.1 and what it needs, each file by its SHA-256 (.github/ci-tools/pip-audit.lock)
-          python -m pip install --require-hashes --only-binary=:all: -r .github/ci-tools/pip-audit.lock
-          # one notice is passed over, by its id: CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), Pillow 13.0.0, 2026-12-22. No fixed
-          # version exists and Looking Glass does not call the function (.github/vex/looking-glass.openvex.json). Remove it
-          # when a fixed Pillow exists: tests/check_ci_pins.py fails once the lock has another version, or after 2027-01-21
-          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock --progress-spinner off --ignore-vuln CVE-2026-137940
-          # the same locks against OSV, which also lists known-malicious packages (the call above asks PyPI)
-          pip-audit --require-hashes --disable-pip -r platform/requirements.lock -r database/requirements.lock -r docs/requirements.lock -s osv --progress-spinner off --ignore-vuln CVE-2026-137940
   static-analysis:
     # Static code analysis on every push and pull request, so on every release (OpenSSF Best Practices, 2026-11-15):
     # Bandit for the Python code (fails on medium or high severity; the low ones are listed) and ShellCheck for the
@@ -157,8 +140,8 @@ jobs:
     # "# nosec B310  # why" (Bandit) or "# shellcheck disable=SC2024  # why" (ShellCheck).
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install Bandit and ShellCheck
@@ -180,8 +163,8 @@ jobs:
   spelling:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install codespell
@@ -201,8 +184,8 @@ jobs:
       GUARD_PATH: ${{ github.workspace }}/platform/tests/no_outside
       PYTHONPYCACHEPREFIX: ${{ github.workspace }}/.ci-pycache   # as in the database job
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1, Node 24 (tag in actions/checkout)
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0, Node 24 (tag in actions/setup-python)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1      # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install the platform's and the pipeline's libraries
@@ -241,9 +224,9 @@ jobs:
                    check_first_admin_proxy check_retest_reset check_workflow_fixes check_calc_offline \
                    check_audit_portal check_device_note check_cve_titles check_ci_pins check_sbom check_audit_checkpoint check_auditor_portal check_pipeline_settings check_pipeline_link_env check_sender_quarantine check_reports_not_loaded check_scope_reload check_libraries check_requirements_complete check_suite_split \
                    check_cve_backoff check_timezones check_world_maps check_region_matches check_day_keep check_warmup check_hsts check_request_limits check_at_rest check_file_modes check_report_map \
-                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_address_lock check_first_administrator check_accounts_unreadable check_login_counters check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
+                   check_findings_ui check_notifications check_overview check_greetings check_peace check_networks_list check_wrong_types check_kb_report_names check_slow_log check_lockouts check_address_lock check_first_administrator check_sessions_end check_accounts_unreadable check_stored_text check_login_counters check_system_alerts check_response_cache check_task_monitor check_acode_chain check_acode_random check_intelligence check_code_collisions check_finding_watch check_acode_issue check_db_connect check_install_db check_install_cert check_installer_anim check_offline_names check_fetch_names_exit check_ip_nowrap check_acode_dns_items check_attack_map check_advisory_attack check_confirm_all check_cve_attack \
                    check_beacon_decode check_beacon_findings check_beacon_unknown check_spike_notice check_glossary_sync check_ai_framework check_masked_ids \
-                   check_index_refresh check_beacon_keep check_day_skip check_config_page check_findings_live check_pdf_rows check_pdf_refs pdf_pages_check check_per_key_cache check_recent_days \
+                   check_index_refresh check_beacon_keep check_day_skip check_config_page check_findings_live check_pdf_rows check_pdf_refs pdf_pages_check check_no_split_words check_per_key_cache check_recent_days \
                    check_select_enhancer check_invite_limit check_quarterly_access check_job_overlap check_feature_coverage check_installer_supply check_stale_files check_code_readonly check_code_integrity check_code_links check_data_folder_links check_venv_links check_code_specials check_units_install_all check_downloads check_error_text check_screenshots check_nav_once check_external_masking check_spdx_headers \
                    check_cov_app check_cov_auth_units check_cov_auth_routes check_dbsc check_review_past_day check_repeat_days check_bounded_memory check_exec_trend_note_once check_advisory_pdf_once check_no_generated_units check_cov_security check_cov_admin_tools check_cov_acodes check_cov_mgmt check_cov_lookups check_cov_audit check_cov_audit_portal check_cov_services_kb check_cov_finding_watch check_cov_report_map check_cov_pdf check_cov_combos check_api_no_secrets check_role_refusals check_caddy_front check_attack_audit check_shadowserver_fields check_moved_modules check_stepup check_connectors check_unusual check_signin_check check_no_signin_names check_platform_update check_docs_vs_code check_caddy_adopt_run check_mgmt_charts \
                    check_share_words check_nothing_missing_api check_exec_complete check_mgmt_lists check_cut_lists_data check_page_cut_lists check_fix_q_scroll check_cut_totals_server check_page_cuts_maps check_page_cuts_portals check_page_count_notes check_count_keys check_scope_normalise check_pipeline_problems_shown \
@@ -264,7 +247,7 @@ jobs:
           # failure here; those run on the server (platform/tests/run_all_checks.sh, LG_NO_SKIP=1). check_special_reports
           # and check_uninstall: their real-database part needs mongod, which this runner does not
           # have (the only MongoDB here is the database job's container): exit 77 here, run in full on the server
-          for t in check_special_reports check_uninstall check_account_alerts check_account_setup check_api_path_ids check_audit_event_labels \
+          for t in check_special_reports check_uninstall check_account_alerts check_account_setup check_api_path_ids check_audit_damage check_audit_event_labels \
                    check_audit_key_place check_audit_names_masked check_audit_queue check_audit_queue_display \
                    check_backup_key_place check_backup_status check_banner_min_hosts check_bare_numbers \
                    check_beacon_budget check_beacon_page_budget check_bell_contrast check_bounded_books check_c2_host_demo check_caddy_data_reads \
@@ -278,14 +261,14 @@ jobs:
                    check_installer_last_step check_installer_backup_key check_installer_firewall check_installer_mail check_installer_memory check_installer_rerun check_ip_find_spellings check_isolated_python check_js_link_schemes check_page_questions check_page_syntax \
                    check_json_body_types check_kept_fields check_key_folders_env check_library_copy \
                    check_lookup_job_masking check_lookup_jobs_cap check_loosening_switches check_map_pins_storage check_switches \
-                   check_map_tooltip_text check_outside_text check_mask_text_types check_masker_reference_text \
+                   check_map_tooltip_text check_map_one_world check_outside_text check_mask_text_types check_masker_reference_text \
                    check_mongo_ca_copy check_mongo_plaintext_env_only check_mongo_tls_mongod check_mongo_tls_rules \
                    check_nested_code check_never_mask check_no_default_db check_no_masking_stubs check_no_real_examples check_number_scope check_own_certificate check_one_network_outputs \
                    check_pages_no_store_ready check_path_lists check_path_shape_linear check_pattern_issues check_peace_recipients check_person_key_damaged \
                    check_pipeline_secret_files check_pipeline_secret_free check_pipeline_shared_reads \
                    check_pipeline_writers check_place_confirmed check_portal_text_guard check_portal_welcome \
                    check_proxy_client_address check_quarterly_pdf_pages check_quarterly_status_race \
-                   check_reference_files check_region_maps_checked check_release_links check_request_bodies \
+                   check_readers_of check_reference_files check_region_maps_checked check_release_links check_request_bodies \
                    check_reset_timing check_retest_cleanup check_retest_records check_role_wording check_safe_libraries_split \
                    check_sandbox_selfcheck check_served_build check_served_text_masked check_service_address check_signin_watch \
                    check_service_unit_as_user check_start_check_locale check_set_aside_readers check_settings_admin_only \
@@ -324,7 +307,7 @@ jobs:
           python -m unittest tests.test_mail_sources
           for t in test_dkim_strict test_download_redirects test_mongo_key_pin test_mongo_tls_pipeline \
                    test_purge_server_confirm test_reserved_names test_settings_written test_shared_files \
-                   test_web_settings test_report_names test_name_fallback test_quarterly_purge test_throwaway_target; do
+                   test_web_settings test_fuzz_inputs test_report_names test_name_fallback test_quarterly_purge test_throwaway_target; do
             # test_report_names / test_quarterly_purge: their database part needs an explicit throwaway (none in this
             # job): exit 77 here; test_throwaway_target: the no-sudo, no-default rule (stand-ins, no database)
             echo "::group::$t"; rc=0; python tests/$t.py || rc=$?; echo "::endgroup::"

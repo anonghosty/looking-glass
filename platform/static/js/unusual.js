@@ -73,7 +73,7 @@
         tr.insertCell().textContent = x.ip; tr.insertCell().textContent = x.network || "";
         const n = tr.insertCell(); n.className = "num"; n.textContent = x.records;
       }
-      box.append(el("p", "pt-by", `${d.total} device(s) on ${d.day}` + (d.more ? `; the first ${d.devices.length} shown, by records` : "")), t);
+      box.append(el("p", "pt-by", `${window.LGShare.count(d.total, "device")} on ${d.day}` + (d.more ? `; the first ${d.devices.length} shown, by records` : "")), t);
     } catch (e) {
       box.replaceChildren(el("p", "pt-empty", window.LGLoader.errorText(e, true)));
     } finally { btn.disabled = false; }
@@ -87,7 +87,7 @@
     if (c.new) meta.append(el("span", "pt-chip new", "New: normally none"));
     if (c.lift) meta.append(el("span", "pt-chip", `${c.lift}x more often together than chance`));
     if (c.first_day) meta.append(el("span", "pt-chip", `First in these weeks: ${c.first_day}`));
-    if (c.days_above != null) meta.append(el("span", "pt-chip", `${c.days_above} earlier day(s) at this size`));
+    if (c.days_above != null) meta.append(el("span", "pt-chip", `${window.LGShare.count(c.days_above, "earlier day")} at this size`));
     a.append(meta);
     if (c.history?.length) {
       a.append(chart(c.history, c.normal));
@@ -155,7 +155,7 @@
       } else {
         const bits = [`Report day ${d.day}`, `normal = the middle of the last ${d.config?.window || 28} days`,
           `suggested at ${d.config?.ratio || 2}x normal and ${d.config?.min_devices || 10}+ devices`];
-        if (d.quieted) bits.push(`${d.quieted} dismissed thread(s) kept quiet`);
+        if (d.quieted) bits.push(`${window.LGShare.count(d.quieted, "dismissed thread")} kept quiet`);
         if (d.partial_days?.length) bits.push(`still counting: ${d.partial_days.join(", ")}`);
         status.textContent = bits.join(" · ") + ".";
       }

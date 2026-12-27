@@ -61,10 +61,9 @@ The guides above are in the top-level docs/ folder.
 
 ## Requirements
 
-Ubuntu 24.04 or later, Desktop or Server, with systemd (on the computer itself, in a virtual machine or as Ubuntu on WSL 2; on Ubuntu Server, create the first administrator through an SSH tunnel: `ssh -L <your port>:127.0.0.1:<your port> user@server`, then open `http://localhost:<your port>`), Python 3.12, 3.13 or 3.14 on an x86_64 or aarch64 processor (checked first; anything else is refused), MongoDB 6+ filled by the
-pipeline, a free Mapbox token, and optionally a Malpedia token. The libraries are installed only from `requirements.lock`,
-each file checked against its sha256 value (`deploy/safe_libraries.py`). The browser needs WebGL 2 (any browser from about
-2021 on).
+Ubuntu 24.04 LTS or 26.04 LTS, [never an interim release](../docs/INSTALLATION.md#what-you-need), with systemd (on Ubuntu Server: [Quick start](../README.md#quick-start), step 4), Python 3.12 or 3.14 on an x86_64 or aarch64 processor (checked first), MongoDB 6+ filled by the
+pipeline, a free Mapbox token, and optionally a Malpedia token.
+The browser needs WebGL 2 (any browser from about 2021 on).
 
 ## Third-party data and services
 

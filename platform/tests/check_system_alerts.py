@@ -7,6 +7,7 @@ breaks the bell. Throwaway folders only; no database. Run: .venv/bin/python test
 import json, os, secrets, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import own_place  # noqa: E402,F401  (tests/own_place.py: where a stand-in pipeline is used)
 import lg_web_copy  # noqa: E402   (tests/lg_web_copy.py: the pipeline's settings for the web app, as it writes them)
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 # the pipeline whose mail_auth.py / mail_sources.py are used: LG_TEST_PIPELINE_SRC (absolute, before the platform copy
@@ -288,7 +289,8 @@ try:
     def cert_said(state, at=now, line=False, **more):
         json.dump({"finished": round(now - 600), "ok": True, "disk_low": False, "mail_cert": "good_set" if line else ""}, open(runp, "w"))
         json.dump({"state": state, "sha256": fp_, "expires": "2026-12-01", "on_since": "", "off_on": "", "seen_good": True, "known_since": "",
-                   "armed": state == "on", "serial": "", "last": {"word": "", "at": ""}, **more}, open(certp, "w"))
+                   "armed": state == "on", "serial": "", "seen": iso(now - 600), "warn_from": "", "last": {"word": "", "at": ""}, **more},
+                  open(certp, "w"))
         said = [a for a in A.current(at) if a["key"].startswith("mail-cert-")]
         ok(f"{state or 'no state'}: never a fingerprint, a link to Workers", all(fp_[:8] not in json.dumps(a) and a["link"] == "/settings#workers"
                                                                               for a in said), str(said))
@@ -320,6 +322,38 @@ try:
     f, nxt = cert_said("good", off_on=day_), cert_said("good", now + 86400, off_on=day_)
     ok("good again: said once, for a week, and no problem", len(f) == 1 and f == nxt and not f[0]["problem"] and "every day" not in f[0]["text"]
        and cert_said("good", now + 9 * 86400, off_on=day_) == [], str((f, nxt)))
+    # FAILS on the old code: a result of any age was said to be good
+    for what, seen in (("27 hours ago", iso(now - 27 * 3600)), ("tomorrow, by a wrong clock", iso(now + 86400)), ("no one knows when", "")):
+        ok(f"seen {what}: nothing says it is good", cert_said("good", line=True, off_on=day_, seen=seen) == [])
+    # before the last day. FAILS on the old code: the bell spoke only once it had expired
+    d_ = lambda n: time.strftime("%Y-%m-%d", time.gmtime(now + n * 86400))  # noqa: E731
+    ends = lambda n, state="good", **more: cert_said(state, **{"expires": d_(n), "warn_from": d_(n - 14), **more})  # noqa: E731
+    f = {n: ends(n) for n in (15, 14, 13, 8, 7, 4, 3, 2, 1, 0, -1)}
+    ok("15 days before the end: nothing; from 14 days: one, a problem, with the day and what to ask", f[15] == [] and all(len(f[n]) == 1 for n in f if n < 15)
+       and f[14][0]["problem"] and f[14][0]["title"] == f"The mail server's certificate ends on {d_(14)}"
+       and all(w in f[14][0]["text"] for w in ("in 14 days", time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now - 600)), "IMAP_TLS_CA_FILE")), str(f[14]))
+    end_ = now + 14 * 86400
+    over = [cert_said("good", end_ - n * 86400, expires=d_(14), warn_from=d_(0))[0]["key"] for n in (14, 13, 8, 7, 4, 3, 2, 1, 0, -1, -2)]
+    ok("said at once, 7 days before, and daily from 3 days before", over[0] == over[1] == over[2] != over[3] == over[4] and len(set(over)) == 8, str(over))
+    ok("…tomorrow, today, and after the day that nobody knows", "tomorrow" in f[1][0]["text"] and "today" in f[0][0]["text"]
+       and "was due to end" in f[-1][0]["title"] and "not known whether it was renewed" in f[-1][0]["text"], str(f[-1]))
+    ok("…never that it is good", not any("good" in a["title"] + a["text"] for x in f.values() for a in x))
+    ok("…it stays while no run sees the certificate, however long", len(ends(10, seen=iso(now - 9 * 86400))) == 1)
+    ok("…also when what the pipeline knew cannot be used", [a["key"].split(":")[0] for a in ends(10, "record")] == ["mail-cert-ends", "mail-cert-record"])
+    ok("…renewed, or no longer over IMAP: gone", ends(80) == [] and cert_said("unused", expires=d_(5)) == [])
+    ok("…a day or a time that is none: nothing", not any(ends(5, **{k: v}) for k in ("warn_from", "expires", "seen") for v in ("", "<b>", 7, None)))
+    ends(5)
+    ok("…in the bell of an administrator, of nobody else", len(rung(lambda p: p == "settings")) == 1 and rung(lambda p: p != "settings") == [])
+    ends(5, seen=iso(now - 9 * 86400), expires=d_(-2))
+    ok("…and so after the day", len(rung(lambda p: p == "settings")) == 1 and rung(lambda p: p != "settings") == [])
+    # one read of the shared file, warning or not: the bell's answer costs no more file calls
+    calls, real_ = [], SA.pipeline_link.shared_json
+    SA.pipeline_link.shared_json = lambda *a: calls.append(a[1]) or real_(*a)
+    try:
+        ends(5)
+        ok("…from the one read of the pipeline's file there was", calls.count("mail_cert_state.json") == 1, str(calls))
+    finally:
+        SA.pipeline_link.shared_json = real_
     last_ = {"word": "serial", "at": iso(now - 120)}
     f, nxt = cert_said("expired", last=last_), cert_said("expired", now + 86400, last=last_)
     one, two = ([a for a in x if a["key"].startswith("mail-cert-serial:")] for x in (f, nxt))
@@ -343,6 +377,15 @@ try:
        f and "the mailbox could not be read" in f[0]["text"] and "(" not in f[0]["text"].split("could not be read")[1][:3], str(f))
     json.dump({"finished": round(now - 30 * 3600), "ok": True, "disk_low": True, "free_gb": 2.1, "min_free_gb": 5}, open(stp, "w"))
     ok("no run for over 26 h, and a low disk: both", {"pipeline-stale", "disk-low"} <= keys(), str(keys()))
+    # both by the one reading of the setting. FAILS on the old code: "nan" counted as 1 hour, "inf" as no limit; "abc" was not alike
+    limit_, run_ = {}, round(now - 30 * 3600)
+    for word_ in ("abc", "nan", "inf", "0", "", "48"):
+        env_ = {"PIPELINE_STALE_HOURS": word_}
+        limit_[word_] = tuple(max((h_ for h_ in (0.5, 2, 25, 27, 47, 49) if holds(h_ * 3600, env_)), default=0) for holds in (
+            lambda ago, env: not [a for a in SA.Alerts(plat, env=env).current(run_ + ago) if a["key"].startswith("pipeline-stale")],
+            lambda ago, env: SA.pipeline_link.cert_fresh({"seen": iso(run_)}, run_ + ago, env)))
+    ok("PIPELINE_STALE_HOURS, for \"No report run lately\" and for the mail certificate alike: no number, nan, inf and empty are 26, never below 1",
+       limit_ == {**dict.fromkeys(("abc", "nan", "inf", ""), (25, 25)), "0": (0.5, 0.5), "48": (47, 47)}, limit_)
     ok("PIPELINE_STALE_HOURS is used", "pipeline-stale" not in {a["key"].split(":")[0] for a in SA.Alerts(plat, env={"PIPELINE_STALE_HOURS": "48"}).current(now)})
     print("The name refresh")
     json.dump({"at": "2026-11-14T04:17:00+00:00", "ok": False}, open(os.path.join(plat, "data", "names_refresh.json"), "w"))

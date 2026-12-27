@@ -161,15 +161,19 @@ PY
   local csvs
   csvs=$(find "$PROJECT_DIR/sorting_backup" -type f -name '*.csv' 2>/dev/null | wc -l)
   printf '%-14s %s report CSV files in sorting_backup/\n' "Files:" "$csvs"
-  # the run lock, as run.sh takes it: read-only (flock needs no write access), the file 0644 when it has to be made,
-  # never through a symbolic link; a lock file owned by root (left by sudo ./run.sh) is still read
-  local lock="$PROJECT_DIR/shared/.pipeline.lock"
-  [[ -e $lock || -L $lock ]] || (umask 022; mkdir -p "$PROJECT_DIR/shared" && : > "$lock") 2>/dev/null || true
-  if [[ ! -L $lock ]] && exec 9<"$lock" && ! flock -n 9; then
-    printf '%-14s %s\n' "Running:" "YES - a run is in progress (shadowserver logs -f)"
-  else
-    printf '%-14s %s\n' "Running:" "no"
+  # the run lock, as run.sh takes it: read-only (flock needs no write access), never made here (none: no run), never
+  # through a symbolic link; a lock file owned by root (left by sudo ./run.sh) is still read. One that cannot be opened
+  # says nothing about a run
+  local dir="$PROJECT_DIR/shared" running="no"
+  local lock="$dir/.pipeline.lock"
+  if [[ -d $dir && ! -x $dir ]] || [[ -e $lock || -L $lock ]]; then
+    if [[ -L $lock || ! -f $lock ]] || ! { exec 9<"$lock"; } 2>/dev/null; then
+      running="not known - $lock cannot be opened by this account, or is not a plain file"
+    elif ! flock -n 9 || [[ ! $lock -ef /dev/fd/9 ]]; then
+      running="YES - a run is in progress (shadowserver logs -f)"
+    fi
   fi
+  printf '%-14s %s\n' "Running:" "$running"
   exec 9>&-
   log=$(latest_log)
   if [[ -n $log ]]; then

@@ -78,6 +78,9 @@ CHECK = re.compile(r"httpUrl\(|\bsafe\(|\.protocol")
 # helpers whose callers are all pages of this site: (file, the helper's line, how each caller passes the address)
 HELPERS = {("advisory-portal.js", "const link = (href, text) =>"): re.compile(r"\blink\(`/"),
            ("findings.js", "const link = (label, href, title) =>"): re.compile(r"\blink\([^\n]*?, `/")}
+# one of two pages of this site, chosen on a line of its own: both addresses are fixed there
+PICKED = re.compile(r'const \[(\w+), \w+\] = [^;?]+ \? \["/(?![/\\])[^"]*", "[^"]*"\] : \["/(?![/\\])[^"]*", "[^"]*"\];')
+picked = lambda value, before: any(m and m[1] == value for m in map(PICKED.search, before))  # noqa: E731
 unchecked = []
 for name in NAMES:
     lines = SRC[name].split("\n")
@@ -86,7 +89,7 @@ for name in NAMES:
             target, value = m.group(1), m.group(2).strip()
             if target.endswith("location") or FIXED.match(value) or value.startswith("URL.createObjectURL("):
                 continue
-            if any(CHECK.search(x) for x in lines[max(0, i - 5):i + 1]):
+            if any(CHECK.search(x) for x in lines[max(0, i - 5):i + 1]) or picked(value, lines[max(0, i - 5):i]):
                 continue
             helper = next(((k, rx) for k, rx in HELPERS.items() if k[0] == name and k[1] in line), None)
             if helper:
@@ -95,6 +98,10 @@ for name in NAMES:
                 if calls == good:
                     continue
             unchecked.append(f"{name}:{i + 1}: {value[:60]}")
+PAIR = 'const [to, words] = home ? ["/account", "Your account"] : ["/", "Overview"];'
+ok("a link to one of two fixed pages of this site is none built from data", picked("to", [PAIR]))
+ok("NEGATIVE: ...a javascript: address, another site or data in the pair, or another name, is", not any(picked("to", [PAIR.replace('"/account"', x)]) for x in ('"javascript:x"', '"//example.org"', '"/\\example.org"', "page"))
+   and not picked("other", [PAIR]))
 ok(f"every link built from data has an http(s) check ({len(NAMES)} files)", not unchecked, "; ".join(unchecked))
 
 print(f"\n{checks - len(fails)} of {checks} checks passed" + (f"; FAILED: {fails}" if fails else ""))

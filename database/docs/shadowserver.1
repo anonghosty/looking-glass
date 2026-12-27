@@ -151,9 +151,7 @@ already in the database are skipped, so repeated runs only load new reports.
 One run at a time: run.sh and the pipeline itself take
 the lock file
 .IR shared/.pipeline.lock ,
-so a second run, also one started by hand or from another cron line, exits
-at once with exit code 1. The lock file is opened
-read-only; run.sh passes its lock to the pipeline as LG_RUN_LOCK_FD=9. A
+so a second run exits at once with exit code 1. A
 symbolic link in its place is refused. A row that cannot be read as CSV (a
 field larger than 16 MB, or a broken line) is counted (rows_bad_csv) and the
 rest of its file is loaded. A file that stops its loader process even when

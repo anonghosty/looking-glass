@@ -499,7 +499,7 @@ def cli(argv=None, today=None):
     a = ap.parse_args(argv)
     env = worker_settings.read_env(os.path.join(HERE, ".env"))
     base = os.path.realpath(os.path.expanduser(env.get("DATA_DIR") or HERE))
-    pdata = worker_settings.find_platform_data(HERE, env)
+    pdata = worker_settings.find_platform_data(HERE, env, lambda why: print(f"The platform's data is not read: {why}."))
     today = today or dt.datetime.now(dt.timezone.utc).date()
     due = due_quarter(today)
     choices = [q for q in ([due, next_quarter(*due)] if due else []) if q]

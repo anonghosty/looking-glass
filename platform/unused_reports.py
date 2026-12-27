@@ -145,7 +145,7 @@ def unused(base_dir, now, env):
         if why:
             title = str((e or {}).get("title") or "").strip() or name
             out.append((name, title, got[name], why))
-    return out
+    return out if out and not pipeline_link.not_used(pdir) else []
 
 
 def bell(base_dir, now, env, day_start):

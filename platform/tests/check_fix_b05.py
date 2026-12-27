@@ -271,7 +271,7 @@ with tempfile.TemporaryDirectory() as td:
         raise SystemExit("made-up stop")
 
     def raiser(exc):
-        def f(*_a):
+        def f(*_a, **_k):
             raise exc
         return f
 

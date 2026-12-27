@@ -97,16 +97,18 @@ CI runs the same checks on pull requests; they must pass.
 
 Installations take Python libraries only from the lock files (`platform/requirements.lock`,
 `database/requirements.lock`, `docs/requirements.lock`), each file checked against its sha256. If you add, remove or
-re-range a library in a `requirements.txt`, remake the locks in the same pull request and commit them with it:
+re-range a library in a `requirements.txt`, remake the locks in the same pull request:
 
 ```bash
-cd platform && tools/lock_requirements.sh      # needs the internet; versions already locked stay as they are
+cd platform && tools/lock_requirements.sh      # needs the internet; locked versions stay
 ```
 
-Never edit a lock by hand, and add `--upgrade` only when updating every library is the point.
-`tests/check_installer_supply.py` fails when a lock no longer fits its `requirements.txt`; GitHub's checks install from
-the locks with `--require-hashes` and run pip-audit on them. Full procedure: OPERATIONS.md, "Updating the libraries on
-purpose".
+Never edit a lock by hand; add `--upgrade` only when updating every library is the point.
+`tests/check_installer_supply.py` fails when a lock no longer fits its `requirements.txt`. Full procedure: OPERATIONS.md,
+"Updating the libraries on purpose".
+
+Dependabot's monthly pull request for GitHub Actions is a notice, never merged: a maintainer makes the change and a new
+component list (`tools/make_sbom.py`).
 
 ## Commits
 

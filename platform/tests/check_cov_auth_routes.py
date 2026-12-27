@@ -20,7 +20,7 @@ first-run code and audit log are never touched (each store is pointed at the tem
   reserved), each with its refusals (own account, last administrator, wrong kind of body, unknown role or action, CSRF,
   a 'stay signed in' session older than 12 hours); sessions (auditor reads, cannot end), the audit list, roles
 Run: .venv/bin/python tests/check_cov_auth_routes.py"""
-import base64, json, os, re, secrets, shutil, sys, tempfile, time
+import base64, calendar, json, os, re, secrets, shutil, sys, tempfile, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tests/ (lg_inproc.py)
 import lg_inproc  # noqa: E402
@@ -131,6 +131,10 @@ try:
        c.get("/static/js/app.js", headers=HD).status_code == 404 and c.get("/static/css/auth.css", headers=HD).status_code == 404)
     r = c.get("/findings?x=1", headers=HD)
     ok("signed out, a page: to the sign-in, with the page to come back to", r.status_code == 302 and "/login?next=/findings%3Fx%3D1" in r.headers["Location"], r.headers.get("Location"))
+    r = c.get("/findings?q=two%20words+%C3%A9", headers=HD)
+    asked = urllib.parse.parse_qs(urllib.parse.urlsplit(r.headers["Location"]).query)["next"]
+    ok("…a space and an accented letter in its address stay percent-encoded on the way, so the page opens as asked",
+       asked == ["/findings?q=two%20words+%C3%A9"] and auth._safe_next(asked[0]) == asked[0], r.headers["Location"])
     cA, csrfA, tokA = client(ANALYST)
     r = cA.get("/api/me", headers=HD, environ_base=FAR)
     ok("a session cookie used from another address: refused and ended", r.status_code == 401 and auth._h(tokA) not in sessions.s)
@@ -234,12 +238,44 @@ try:
     ok("revoked between the password and the code: no session (403)", r.status_code == 403 and "cannot sign in" in r.get_data(as_text=True))
     with users.lock:
         users._load(); users.data["users"][ANALYST]["status"] = "active"; users.save()
+    throttle.clear_address("127.0.0.1")                      # the failed tries above count for the address too
     for _ in range(throttle.account_fails):
         throttle.failed("127.0.0.1", MGMT)
     r = A.app.test_client().post("/login", data={"username": MGMT, "password": PW}, headers=HD)
     ok("a locked name: 429 with the minutes left, written down", r.status_code == 429 and "minute" in r.get_data(as_text=True)
        and any(e == "login_locked" for e, *_ in logged))
+    # 5 wrong and 1 refused so far: 13 more refused make 19 of the 20
+    more = [A.app.test_client().post("/login", data={"username": MGMT, "password": PW}, headers=HD).status_code
+            for _ in range(throttle.address_fails - throttle.account_fails - 2)]
+    ok("refused again and again: 429 each time, the address not locked before its limit", set(more) == {429} and not throttle.address_locked("127.0.0.1"),
+       len(throttle.fail.get(("127.0.0.1", None), [])))
+    inside, _, _ = client(ADMIN)                                 # signed in at this address before it is locked
+    r = A.app.test_client().post("/login", data={"username": MGMT, "password": PW}, headers=HD)
+    ok("the try that reaches the address's limit locks it, and the page says how long", r.status_code == 429 and throttle.address_locked("127.0.0.1")
+       and "Try again in 60 minutes" in r.get_data(as_text=True))
+    ok("…another account from that address waits too",
+       A.app.test_client().post("/login", data={"username": RESEARCH, "password": PW}, headers=HD).status_code == 429)
+    out = A.app.test_client()
+    shut = {p: out.get(p, headers=HD) for p in ("/login", "/login?form=signin", "/register", "/forgot", "/forgot?mode=ask")}
+    ok("the locked address opens no page before the sign-in: only the card with the minutes, no form",
+       all(r.status_code == 429 and "Sign-in is locked" in (t := r.get_data(as_text=True)) and "minutes, or ask" in t and "<form" not in t
+           for r in shut.values()), {p: r.status_code for p, r in shut.items()})
+    asked = users.get(RESEARCH).get("reset_requested")
+    ok("…and nothing can be sent there: no sign-up, no request to an administrator",
+       [out.post(p, data=d, headers=HD).status_code for p, d in (("/register", {"username": "cov-new-shut"}), ("/forgot", {"mode": "ask", "username": RESEARCH}))]
+       == [429, 429] and users.get(RESEARCH).get("reset_requested") == asked)
+    n_ = sum(e == "login_locked" for e, *_ in logged)
+    r = out.post("/login", data={"username": MGMT, "password": PW}, headers=HD)
+    ok("…a sign-in sent there is refused with the same card, and written down", r.status_code == 429 and "<form" not in r.get_data(as_text=True)
+       and sum(e == "login_locked" for e, *_ in logged) == n_ + 1)
+    says = re.search(r"^the whole address is locked after (\d+) failed tries, until (\d{4}-\d\d-\d\d \d\d:\d\d) UTC$", logged[-1][3])
+    ends = calendar.timegm(time.strptime(says[2], "%Y-%m-%d %H:%M")) if says else 0
+    ok("…with the reason, the whole address, and the time that lock ends", bool(says) and int(says[1]) == throttle.address_fails
+       and 0 <= ends - throttle.wait_end("127.0.0.1", MGMT) < 60, logged[-1])
+    ok("who is signed in at that address works on", inside.get("/api/me", headers=HD).status_code == 200)
+    ok("another address gets the sign-in page", "<form" in out.get("/login", headers=HD, environ_base=FAR).get_data(as_text=True))
     throttle.clear_address("127.0.0.1")
+    ok("the lock lifted: the sign-in page is back", out.get("/login", headers=HD).status_code == 200)
 
     print("The authenticator set up again (after a reset)")
     c = A.app.test_client()
@@ -393,6 +429,9 @@ try:
     for _ in range(throttle.account_fails):
         throttle.failed("127.0.0.1", RESEARCH)
     ok("a locked name: 429", f.post("/forgot", data={"username": RESEARCH, "code": "1"}, headers=HD).status_code == 429)
+    for _ in range(throttle.address_fails - throttle.account_fails - 1):
+        f.post("/forgot", data={"username": RESEARCH, "code": "1"}, headers=HD)
+    ok("…refused as often as the address's limit: the address is locked", throttle.address_locked("127.0.0.1"))
     throttle.clear_address("127.0.0.1")
 
     # security review 2026-11-28: the name box came back filled for accounts and empty for other names, so one wrong

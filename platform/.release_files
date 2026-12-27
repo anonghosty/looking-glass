@@ -1,5 +1,5 @@
 # Looking Glass: every file this release ships in this folder (deploy/stale_files.py reads it on update)
-# files: 1588
+# files: 1623
 .env.example
 .gitignore
 README.md
@@ -60,6 +60,7 @@ data_access.py
 data_mode_check.py
 db_connect.py
 dbsc.py
+decoy_names.py
 deploy/backup_timer.sh
 deploy/caddy_front.sh
 deploy/connectors_timer.sh
@@ -90,6 +91,7 @@ deploy/safe_libraries.py
 deploy/service_unit.py
 deploy/stale_files.py
 deploy/throwaway_account_root.py
+deploy/trusted_place.py
 deploy/unusual_timer.sh
 deploy/update.sh
 deploy/update_helper.sh
@@ -139,6 +141,7 @@ invites.py
 ip_find.py
 issue_tags.py
 job_schedule.py
+known_browsers.py
 library_supply.py
 load_stamps.py
 loader_gate.py
@@ -149,6 +152,7 @@ malpedia.py
 manage/asn_registry.py
 manage/backup.sh
 manage/backup_crypt.sh
+manage/check_saved_text.py
 manage/fetch_offline_names.py
 manage/fetch_world_boundaries.py
 manage/infections_missing.py
@@ -161,6 +165,7 @@ manage/unlock_signin.py
 manage/verify_backup.sh
 management.py
 masked_fields.py
+much_viewed.py
 name_definitions.py
 name_levels_catchup.py
 name_sources.py
@@ -790,6 +795,7 @@ static/js/acode-make.js
 static/js/acode.js
 static/js/across-tally.js
 static/js/address-blocks.js
+static/js/admin-decoys.js
 static/js/admin.js
 static/js/advisory-portal.js
 static/js/advisory.js
@@ -819,6 +825,7 @@ static/js/finding-pattern.js
 static/js/findings-live.js
 static/js/findings.js
 static/js/glossary.js
+static/js/hand-click.js
 static/js/header-tips.js
 static/js/hud-fit.js
 static/js/intel.js
@@ -858,6 +865,7 @@ static/js/quarterly.js
 static/js/regions.js
 static/js/reports-not-loaded.js
 static/js/review.js
+static/js/row-cards.js
 static/js/sender-audit.js
 static/js/services.js
 static/js/settings.js
@@ -870,9 +878,12 @@ static/js/tour.js
 static/js/unusual.js
 static/js/vendor/qrcode-generator-1.4.4.LICENSE.txt
 static/js/vendor/qrcode-generator-1.4.4.min.js
+static/js/visitors-audit.js
 static/js/welcome.js
 static_cache.py
 stepup.py
+stopping.py
+stored_text.py
 svc_onepass.py
 svc_patterns.py
 switches.py
@@ -964,6 +975,7 @@ tests/check_attack_mergeout_parity.py
 tests/check_attack_no_duplicates.py
 tests/check_audit_advisor_access.py
 tests/check_audit_checkpoint.py
+tests/check_audit_damage.py
 tests/check_audit_event_labels.py
 tests/check_audit_key_place.py
 tests/check_audit_names_masked.py
@@ -1019,6 +1031,8 @@ tests/check_ci_pins.py
 tests/check_ci_tool_hashes.py
 tests/check_city_row_flags.py
 tests/check_code_check_added.py
+tests/check_code_check_browser.py
+tests/check_code_check_finishes.py
 tests/check_code_collisions.py
 tests/check_code_folders_listed.py
 tests/check_code_integrity.py
@@ -1095,6 +1109,7 @@ tests/check_db_connect.py
 tests/check_dbsc.py
 tests/check_dbsc_address_rule.py
 tests/check_dbsc_every_route.py
+tests/check_decoy_names.py
 tests/check_definition_names.py
 tests/check_definition_text_roles.py
 tests/check_definitions_no_unusual.py
@@ -1103,6 +1118,7 @@ tests/check_derived_ranges.py
 tests/check_derived_ranges_routes.py
 tests/check_device_note.py
 tests/check_doc_copies_same.py
+tests/check_docs_site.py
 tests/check_docs_vs_code.py
 tests/check_download_progress.py
 tests/check_downloads.py
@@ -1168,6 +1184,7 @@ tests/check_front_door_ca_trust.py
 tests/check_front_door_not_local.py
 tests/check_glossary_sync.py
 tests/check_greetings.py
+tests/check_hand_click_browser.py
 tests/check_held_docs_truth.py
 tests/check_held_release_dialog.py
 tests/check_host_label_text.py
@@ -1225,6 +1242,7 @@ tests/check_json_body_types.py
 tests/check_kb_report_names.py
 tests/check_kept_fields.py
 tests/check_key_folders_env.py
+tests/check_known_browsers.py
 tests/check_label_fields_and_dates.py
 tests/check_layout_first.py
 tests/check_left_no_trace.py
@@ -1244,6 +1262,7 @@ tests/check_lookup_job_masking.py
 tests/check_lookup_jobs_cap.py
 tests/check_loosening_switches.py
 tests/check_management.py
+tests/check_map_one_world.py
 tests/check_map_pins_storage.py
 tests/check_map_tooltip_text.py
 tests/check_mask_text_types.py
@@ -1261,7 +1280,10 @@ tests/check_mongo_plaintext_env_only.py
 tests/check_mongo_tls_mongod.py
 tests/check_mongo_tls_rules.py
 tests/check_moved_modules.py
+tests/check_much_viewed.py
+tests/check_much_viewed_routes.py
 tests/check_n22c_messages.py
+tests/check_narrow_pages_browser.py
 tests/check_nav_menus.py
 tests/check_nav_once.py
 tests/check_nested_code.py
@@ -1276,6 +1298,7 @@ tests/check_no_outside_own_reverse.py
 tests/check_no_page_comments.py
 tests/check_no_real_examples.py
 tests/check_no_signin_names.py
+tests/check_no_split_words.py
 tests/check_notes.py
 tests/check_notes_paste_codes.py
 tests/check_notes_with_code.py
@@ -1351,6 +1374,7 @@ tests/check_quarterly_access.py
 tests/check_quarterly_pdf_pages.py
 tests/check_quarterly_purge_e2e.py
 tests/check_quarterly_status_race.py
+tests/check_readers_of.py
 tests/check_recent_days.py
 tests/check_redos_bounds.py
 tests/check_reference_files.py
@@ -1398,11 +1422,13 @@ tests/check_sender_quarantine.py
 tests/check_served_build.py
 tests/check_served_text_masked.py
 tests/check_service_address.py
+tests/check_service_log.py
 tests/check_service_unit_as_user.py
 tests/check_service_unit_as_user_root.py
 tests/check_services_consistency.py
 tests/check_services_kb.py
 tests/check_services_withchosen.py
+tests/check_sessions_end.py
 tests/check_set_aside_readers.py
 tests/check_settings_access.py
 tests/check_settings_admin_only.py
@@ -1441,6 +1467,7 @@ tests/check_stepup_grant_body.py
 tests/check_stepup_order.py
 tests/check_stepup_switch.py
 tests/check_store_unencodable.py
+tests/check_stored_text.py
 tests/check_suite_split.py
 tests/check_svc_intel_item_mask.py
 tests/check_svc_intel_stable_order.py
@@ -1466,6 +1493,7 @@ tests/check_tour.py
 tests/check_tour_walk_moment.py
 tests/check_trace_guard_full_run.py
 tests/check_trace_skips_checks.py
+tests/check_tried_names.py
 tests/check_troubleshooting_one_page.py
 tests/check_uninstall.py
 tests/check_unit_home_allowlist.py
@@ -1490,6 +1518,7 @@ tests/check_verifier_signature_run.py
 tests/check_verify_constituency_rule.py
 tests/check_verify_rules_mirror.py
 tests/check_view_cache.py
+tests/check_visitors.py
 tests/check_warm_jobs.py
 tests/check_warmup.py
 tests/check_welcome_next.py
@@ -1523,19 +1552,23 @@ tests/madeup_days.py
 tests/maintainer_checks.sh
 tests/maintainer_rows.txt
 tests/mongo_derive.py
+tests/narrow_pages_data.py
 tests/needs_db.py
 tests/no_outside/report.py
 tests/no_outside/sitecustomize.py
 tests/output_lint.py
+tests/own_place.py
 tests/page_harness.py
 tests/page_render.py
 tests/pdf_pages_check.py
 tests/pipeline_writers.txt
 tests/planted_known_maskfix.json
 tests/pycache_known.json
+tests/readers_of.py
 tests/role_access_map.json
 tests/run_admin_db_tests.sh
 tests/run_all_checks.sh
+tests/sees_letters.py
 tests/test_days.py
 tests/test_demo.py
 tests/test_new_collections.py
@@ -1579,12 +1612,14 @@ tools/resource_check.py
 tools/screens_manifest.py
 tools/show_srcdst.py
 tour_prefs.py
+tried_names.py
 unit_check.py
 unused_reports.py
 unusual.py
 unusual_detect.py
 unusual_worker.py
 user_words.py
+visitors.py
 warm_views.py
 warmup.py
 worker_freshness.py

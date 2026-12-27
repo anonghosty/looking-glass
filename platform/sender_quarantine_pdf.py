@@ -17,6 +17,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
+import shares
 from audit_report import MUTED, _p, _styles, _table
 
 
@@ -62,7 +63,7 @@ def build(d):
               "whatever the blocking setting, and no report is taken from it. With blocking on, a Shadowserver e-mail that does "
               "not pass (also one a mail gateway signed again on the way) is held back "
               "too, until an administrator releases it. Each quarantined e-mail is recorded with its attachments' names, sizes "
-              f"and SHA-256; the quarantine keeps the files for {d.get('keep_days') or 10} days (QUARANTINE_KEEP_DAYS) and then purges them, while this "
+              f"and SHA-256; the quarantine keeps the files for {shares.count(d.get('keep_days') or 10, 'day')} and then purges them, while this "
               "record stays. The mail server still holds the messages. A weak algorithm (rsa-sha1, which RFC 8301 forbids) "
               "or a key under 1024 bits is stated for each e-mail where it applies. All times are UTC.", st["b"]),
            Spacer(1, 8)]

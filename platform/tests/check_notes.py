@@ -61,9 +61,8 @@ try:
     # the PDF report: the explanation block of the name prints the note
     import reports_pdf
     from reportlab.lib.pagesizes import A4
-    blocks = reports_pdf.enrichment_block("android.badbox2", card, {}, reports_pdf.styles(), A4[0] - 80)
-    keep, rest = blocks                              # (the first lines kept together, the rest)
-    texts = [getattr(f, "text", "") for f in list(getattr(keep, "_content", [])) + list(rest)]
+    keep = reports_pdf.enrichment_block("android.badbox2", card, {}, reports_pdf.styles(), A4[0] - 80)
+    texts = [getattr(f, "text", "") for f in getattr(keep, "_content", [])]
     want = f"Notes shared by Researcher/TI: {full}"
     ok("the PDF report prints 'Notes shared by Researcher/TI: <full name> (date): text'", any(want in x and "Test finding" in x for x in texts),
        next((x[:90] for x in texts if "Notes shared" in x), "not found"))

@@ -215,7 +215,7 @@ try:
        (len(r6["full_name"]), len(r6["email"]), len(r6["username"])) == (SC.FULL_NAME_MAX, SC.EMAIL_MAX, SC.USERNAME_MAX)
        == (120, 254, 64), r6)
     ok("auth.py's sign-up hands its audit log to record() (the count entry on the way in)",
-       "username=name, state=cstate, audit=audit," in open(os.path.join(ROOT, "auth.py"), encoding="utf-8").read())
+       'username="" if conflict == "decoy" else name, state=cstate, audit=audit,' in open(os.path.join(ROOT, "auth.py"), encoding="utf-8").read())
 
     print("V6. The quarterly retention purge removes them too")
     import flask

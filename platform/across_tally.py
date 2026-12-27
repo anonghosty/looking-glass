@@ -142,6 +142,15 @@ def narrow(seen, ips, least=1):
     return {"tally": t, "sources": [{"kind": k, "reports": kinds[k]} for k in order], "multi_hosts": t["multi"]}
 
 
+def counted_before(analyst):
+    """What the number in two or more reports of a finding sent before 2026-12-21 (no "tally") is: the days in memory were
+    counted as one then, and nothing said so. "" when it is of one day, or says itself that several were counted."""
+    days = analyst.get("days") or []
+    if "tally" in analyst or analyst.get("any_of") or len(days) == 1:
+        return ""
+    return f"Counted when it was sent, over all the days in memory together{' (' + ', '.join(days) + ')' if days else ''}: two reports can be of two different days."
+
+
 def sets_text(x):
     """The reports of an infection or an issue for a file: "Accessible HTTP (8); Vulnerable HTTP + Accessible SSL (2)",
     adding up to its number; without its groups, each report's own total, or its name alone (part())."""

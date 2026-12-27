@@ -9,7 +9,8 @@
   use to reach this machine) are served. A page on attacker.example that re-points its DNS to 127.0.0.1 gets 400.
 * Cross-site writes (report #2, CSRF): every request that changes something (POST ...) must come from this site's
   own pages: a foreign Origin, or Sec-Fetch-Site "cross-site", gets 403.
-* Security headers (report #8): Content-Security-Policy with a per-request nonce for the few inline scripts,
+* Security headers (report #8): Content-Security-Policy with a per-request nonce for the few inline scripts
+  and the sign-in pages' one inline style,
   frame-ancestors 'none' (no clickjacking; the one exception: /management?embed=1 may be framed by this same site, for
   the review page), nosniff, Referrer-Policy, COOP, Permissions-Policy; Strict-Transport-Security over HTTPS
   (hsts_value()).
@@ -39,9 +40,16 @@ def form_route(path):
     return path in FORM_ROUTES or any(e.endswith("/") and path.startswith(e) for e in FORM_ROUTES)
 
 
-def json_body_or_400():
-    """The JSON body (or None); a body the parser cannot read at all is a 400 (reqjson.parsed)."""
-    return reqjson.parsed()
+# Changes that may bring more than MAX_CONTENT_LENGTH, from someone signed in (insider.BODY_LIMITS): a longer body waits
+# until the sign-in is known; insider.py then raises the limit and has it looked at by the same rule.
+LONG_BODY_ROUTES = ("/api/copy/record", "/api/audit/trace")
+
+
+def json_object_or_400():
+    """Every route takes a JSON object: a body the parser cannot read (reqjson.parsed), an array or a bare value is a 400."""
+    body = reqjson.parsed()
+    if body is not None and not isinstance(body, dict):
+        abort(400, description="Send the data as a JSON object.")
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -111,7 +119,7 @@ CSP = ("default-src 'self'; "
        # package): Mapbox GL (its own folder: it loads its plug-ins from there) and deck.gl; each page tag also carries an
        # integrity hash (the authenticator set-up's QR-code library is in its page since 2026-12-11: signin_assets.VENDOR)
        "script-src 'self' 'nonce-{nonce}' https://api.mapbox.com/mapbox-gl-js/ https://unpkg.com/deck.gl@9.1.14/dist.min.js; "
-       "style-src 'self' 'unsafe-inline' https://api.mapbox.com; "
+       "style-src 'self' 'nonce-{nonce}' https://api.mapbox.com; "
        # the two typefaces come with Looking Glass (static/fonts, 2026-12-08: they were fetched from Google Fonts)
        "font-src 'self' data:; "
        # flags come with Looking Glass (static/img/flags, 2026-11-27: they were fetched from flagcdn.com on every page)
@@ -224,9 +232,7 @@ def install(app, logger=None):
             abort(400, description="Unknown host name. Contact the administrator.")
         has_body = bool(request.content_length) or "chunked" in (request.headers.get("Transfer-Encoding") or "").lower()
         if request.method in SAFE_METHODS and request.is_json and has_body:
-            body = json_body_or_400()            # a body the parser cannot read: 400 here, on every method
-            if body is not None and not isinstance(body, dict):
-                abort(400, description="Send the data as a JSON object.")   # every method: routes read an object
+            json_object_or_400()                 # on every method: routes read an object
         if request.method not in SAFE_METHODS:
             origin = request.headers.get("Origin")
             fetch_site = request.headers.get("Sec-Fetch-Site")
@@ -251,9 +257,8 @@ def install(app, logger=None):
             # every JSON type, application/<x>+json too: get_json parses those as well, and a [1] sent as
             # application/merge-patch+json reached the routes and failed with a 500 (review 2026-11-28)
             if request.is_json and has_body:
-                body = json_body_or_400()
-                if body is not None and not isinstance(body, dict):
-                    abort(400, description="Send the data as a JSON object.")
+                if request.path not in LONG_BODY_ROUTES or (request.content_length or 0) <= app.config["MAX_CONTENT_LENGTH"]:
+                    json_object_or_400()
             # a change to the API with a body is JSON, apart from the few routes that take a file on purpose
             # (FORM_ROUTES). Asked of the requests that carry the page's form token or the automation key, so a
             # request without them still gets the route's own refusal (403) first.

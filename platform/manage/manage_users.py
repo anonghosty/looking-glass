@@ -29,8 +29,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, NEW_NAME_RE, NEW_NAME_RULE, Users, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
+from auth import LOWEST_ROLE, PASSWORD_RULES, NAME_RE, NEW_NAME_RE, NEW_NAME_RULE, Users, end_sessions, new_recovery_codes, password_problem, totp_check, totp_new_secret, totp_uri  # noqa: E402
 from auth import CHECK_PREFIX, TEST_PREFIX  # noqa: E402
+import decoy_names  # noqa: E402
 import first_administrator  # noqa: E402
 import signup_conflicts  # noqa: E402
 from system_alerts import KEPT_NAMES  # noqa: E402
@@ -102,7 +103,8 @@ def setup_mfa(name, entry=None):
     with users.lock:
         users._load(); need(name)                           # deleted while the code was typed: said in words
         u = users.data["users"][name]
-        u.update(totp=secret, totp_last=None, recovery=hashes, changed=int(time.time()))
+        u.update(totp=secret, totp_last=None, recovery=hashes)
+        end_sessions(u)
         users.save()
     if entry:
         entry("authenticator set up again on the server (manage_users.py)")
@@ -126,6 +128,10 @@ def need(name, exists=True):
         sys.exit(f"Account {name} already exists.")
     if not exists and name.lower() in KEPT_NAMES:
         sys.exit("That name is kept for Looking Glass itself. Choose another.")
+    decoys = decoy_names.Store()
+    decoys.path = os.path.join(os.path.dirname(users.path), decoy_names.FILE)
+    if not exists and decoys.holds(name):
+        sys.exit("That is a decoy name, which must belong to nobody (Admin, Locked sign-ins). Choose another, or remove it there first.")
     if not exists and name.lower().startswith(CHECK_NAMES):
         # the checks' and the security retest's names: their entries count as the checks' own, so a person's account
         # under such a name would be hidden with them (2026-11-29)
@@ -323,7 +329,7 @@ def main(a):
                     users.data.pop(first_administrator.KEY)
                 if released or stale:
                     users.save()
-            users.set_password(name, pw, role)
+            users.set_password(name, pw, role, made_by="server")
             print(f"Account {name} ({role}) created.")
             setup_mfa(name)
         except (SystemExit, KeyboardInterrupt, EOFError, OSError) as stop:
@@ -362,9 +368,13 @@ def main(a):
         except passkeys.Unreadable as e:
             sys.exit(str(e))
         with users.lock:
-            users._load(); users.data["users"][name]["changed"] = int(time.time()); users.save()
-        print(f"{n} passkey(s) removed; the account's sessions have ended.")
+            users._load(); need(name)
+            u = users.data["users"][name]
+            end_sessions(u); users.save()
+            mark = u["sessions_mark"]
         audit("passkeys_reset", name, f"{n} passkey(s) removed on the server (manage_users.py)")
+        settled((name, lambda u: u.get("sessions_mark") == mark, lambda words: audit("passkeys_reset", name, words)))
+        print(f"{n} passkey(s) removed; the account's sessions have ended.")
     elif cmd == "first":
         choose_first(name)
     elif cmd == "role":

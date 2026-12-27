@@ -12,6 +12,7 @@
 # certificate from your organisation's CA (same file names).
 # Exit 0: done. 1: no certificate made (nothing changed). 2: refused as root (nothing changed). 3: made and in use, but
 # Caddy in front (internal) could not be given it (visitors get an error, 502, until sudo deploy/caddy_front.sh sync).
+# 4: made, but the service did not restart with it: the commands left to run are printed, in order.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 me="$(id -un)"
@@ -78,16 +79,23 @@ port="$(grep -E '^LG_PORT=' .env 2>/dev/null | cut -d= -f2- || true)"; port="${p
 # the service by the name deploy/install.sh wrote into .env (LG_SERVICE), as deploy/reload.sh finds it; else the usual
 # names (2026-11-26: a service named otherwise was never reloaded, so it went on serving the old certificate)
 svc="$(grep -E '^LG_SERVICE=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r" || true)"
+caddy_here() {  # Caddy in front of this internal installation (deploy/caddy_front.sh --internal)
+  head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass' && grep -q '^# internal: ' /etc/caddy/Caddyfile 2>/dev/null
+}
 if systemctl is-active --quiet "${svc:-looking-glass}" 2>/dev/null || { [[ -z "$svc" ]] && systemctl is-active --quiet threatmap 2>/dev/null; }; then
   echo "Reloading the service on HTTPS..."
   # not on to Caddy: with the new certificate there and the old one here, every visitor would get an error (502)
-  bash deploy/reload.sh || { echo "NOT FINISHED: the new certificate is in data/tls, but the service did not restart or did not answer (above)."
-    echo "Do what it says; then, with Caddy in front: sudo deploy/caddy_front.sh sync"; exit 1; }
+  if ! bash deploy/reload.sh; then
+    [[ -n "$svc" ]] || svc="$(systemctl is-active --quiet looking-glass 2>/dev/null && echo looking-glass || echo threatmap)"
+    { echo "NOT FINISHED: the new certificate is in data/tls, but the service did not restart or did not answer (above). Run:"
+      echo "    sudo systemctl restart $svc"
+      if caddy_here; then echo "then, as Caddy is in front (visitors get an error, 502, until it has the new certificate):"; echo "    sudo deploy/caddy_front.sh sync"; fi; } >&2
+    exit 4
+  fi
 fi
-if head -1 /etc/caddy/Caddyfile 2>/dev/null | grep -q 'Managed by Looking Glass' && grep -q '^# internal: ' /etc/caddy/Caddyfile 2>/dev/null; then
-  # Caddy in front of this internal installation (deploy/caddy_front.sh --internal): it serves its own copy, and checks
-  # Looking Glass behind it against that copy, so from the reload above until Caddy has the new one every visitor gets
-  # an error (502). Given to Caddy now (audit 2026-11-27: it waited for someone to run sync by hand)
+if caddy_here; then
+  # it serves its own copy, and checks Looking Glass behind it against that copy, so from
+  # the reload above until Caddy has the new one every visitor gets an error (502). Given to Caddy now (audit 2026-11-27: it waited for someone to run sync by hand)
   port="$(sed -n 's#^https://:\([0-9]*\) {#\1#p' /etc/caddy/Caddyfile)"
   synced=0; why=""
   if [[ ! -f deploy/caddy_front.sh ]]; then why="deploy/caddy_front.sh is not in this folder"

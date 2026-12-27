@@ -123,7 +123,7 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
     if cert:
         make_cert(os.path.join(P, "data", "tls"), cert, ca=ca)
     for d in ("etc/systemd/system", "etc/caddy", "etc/apt/sources.list.d", "etc/apt/preferences.d", "etc/apt/apt.conf.d",
-              "usr/share/keyrings", "stub"):
+              "usr/share/keyrings", "var/log", "stub"):
         os.makedirs(os.path.join(T, d), exist_ok=True)
     # the installed service file, written as the installer writes it, listening on the network
     unit = os.path.join(T, "etc", "systemd", "system", f"{svc}.service")
@@ -136,7 +136,7 @@ def machine(env_lines, cert=None, ca=False, svc="lgx"):
         f.write(f"deb [signed-by=x] {repo} any-version main\n")
     script = os.path.join(T, "caddy_front.sh")
     with open(script, "w", encoding="utf-8") as f:
-        f.write(src.replace("/etc/", T + "/etc/").replace("/usr/share/keyrings", T + "/usr/share/keyrings"))
+        f.write(src.replace("/etc/", T + "/etc/").replace("/usr/share/keyrings", T + "/usr/share/keyrings").replace("/var/log/", T + "/var/log/"))
     os.chmod(script, 0o755)
     for name, body in STUBS.items():
         p = os.path.join(T, "stub", name)

@@ -15,6 +15,7 @@ A problem when:
 Without the timer and without a status nothing is said (a backup made by hand is the administrator's own plan).
 """
 import json
+import math
 import os
 import time
 
@@ -27,11 +28,17 @@ KINDS = (("platform", "The backup", ("update/backup_status.json", "backup_status
 UNREADABLE = object()
 
 
-def stale_hours():
+def finite(text, default):
+    """The number a setting holds; default when it is not set or no number (nan and inf too)."""
     try:
-        h = float(os.environ.get("BACKUP_STALE_HOURS") or STALE_HOURS_DEFAULT)
-    except ValueError:
-        return STALE_HOURS_DEFAULT
+        number = float(text)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def stale_hours():
+    h = finite(os.environ.get("BACKUP_STALE_HOURS"), STALE_HOURS_DEFAULT)
     return h if h > 0 else STALE_HOURS_DEFAULT
 
 

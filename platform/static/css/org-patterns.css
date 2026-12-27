@@ -21,10 +21,11 @@
 .op-card tr.op-click { cursor: pointer; }
 .op-card tr.op-click:hover td { background: rgba(124, 156, 255, .05); }
 .op-card .op-nets { white-space: normal; }
+#patShared .op-openbtn { white-space: normal; }
 /* intellink: an organisation's chip keeps its full name and grows as a rounded rectangle when the name wraps (a 999px
    radius made a 4-line chip an oval); every chip the same radius, so short and long ones look alike */
 .op-card .op-net { white-space: normal; border-radius: 8px; max-width: 100%; text-align: left; line-height: 1.35;
-  padding-top: 3px; padding-bottom: 3px; overflow-wrap: anywhere; }
+  padding-top: 3px; padding-bottom: 3px; overflow-wrap: break-word; }
 .op-card .op-muted, .op-card .op-other { color: var(--muted); }
 .op-card tr.op-open td { background: rgba(91, 141, 239, .07); }
 .op-card .op-note { margin: 10px 2px 0; }
@@ -35,7 +36,7 @@
 .op-card .op-count { margin: 10px 0 4px; font-weight: 600; }
 .op-card .op-sec h3 { margin: 14px 0 6px; font-size: 13px; }
 .op-card .op-ticks, .op-card .op-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
 .op-card .op-ticks li { display: flex; gap: 8px; align-items: flex-start; }
 .op-card .op-ticks label { display: flex; flex: 1; gap: 8px; justify-content: space-between; cursor: pointer; min-width: 0; }
 .op-card .op-ticks input { margin-top: 3px; }

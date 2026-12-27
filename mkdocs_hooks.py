@@ -7,11 +7,14 @@
 * A line ending in <!-- film: NAME --> (or <!-- film: NAME start=SECONDS -->) becomes a player for that film from
   extra.films in mkdocs.yml: the poster, a play button, the chapters as buttons. YouTube (the privacy-enhanced
   youtube-nocookie.com) loads only when the reader presses play. On GitHub the same line shows a clickable poster.
+* The typefaces, with their licence, are taken from the platform's folder: one copy in the repository.
 """
 import html
 import os
 import posixpath
 import re
+
+from mkdocs.structure.files import File
 
 REPO = "https://github.com/anonghosty/looking-glass"
 MD_LINK = re.compile(r"(\]\()([^)\s]+?)(\))")
@@ -28,6 +31,16 @@ def _outside(target, page_dir, root):
         return None
     kind = "tree" if os.path.isdir(os.path.join(root, repo_path)) else "blob"
     return f"{REPO}/{kind}/main/{repo_path}" + (f"#{anchor}" if anchor else "")
+
+
+FONTS = ("ui.woff2", "mono.woff2", "LICENSES.txt")
+
+
+def on_files(files, config):
+    source = os.path.join(os.path.dirname(os.path.abspath(config["config_file_path"])), "platform", "static", "fonts")
+    for name in FONTS:
+        files.append(File.generated(config, f"assets/fonts/{name}", abs_src_path=os.path.join(source, name)))
+    return files
 
 
 FILM_LINE = re.compile(r"^.*<!--\s*film:\s*([a-z0-9-]+)(?:\s+start=(\d+))?(?:\s+(compact))?\s*-->\s*$", re.M)

@@ -96,7 +96,6 @@
       const r = await fetch("/api/notifications", { cache: "no-store", credentials: "same-origin" });
       if (!r.ok) { failed = true; paint(); return; }
       const d = await r.json();
-      if (d.peace) { data = d; for (const b of bells) b.remove(); bells.length = 0; close(); finishClose(); return; }   // Peace of mind: no bell
       // the same answer as the last one changes nothing on screen: no rebuild, so nothing replays or is cut short (M4)
       const sig = JSON.stringify(d);
       if (sig === lastSig && !failed) return;
@@ -213,7 +212,8 @@
     openFor = b; panel.hidden = false; fill(false);
     const r = b.getBoundingClientRect();
     panel.style.top = `${Math.round(r.bottom + 8 + window.scrollY)}px`;
-    const width = document.documentElement.clientWidth;      // on a phone the bell stands far from the right edge: the panel stays inside the window
+    // on a phone the bell stands far from the right edge: the panel stays inside the page (clientWidth counts the place kept for a scrollbar)
+    const width = document.documentElement.getBoundingClientRect().width;
     panel.style.right = `${Math.max(8, Math.min(Math.round(width - r.right), width - panel.offsetWidth - 8))}px`;
     b.setAttribute("aria-expanded", "true");
     clearTimeout(openTimer); panel.classList.remove("opening");

@@ -164,6 +164,12 @@ except OSError:
 r = Q.drain(data, chain)
 ok("a crash before the id is remembered (and no remembered ids at all): found in the chain, not added again",
    r["added"] == 0 and sum('"v2026.12.4"' in x for x in chain.lines()) == 1, r)
+log_ = type("Log", (), {"archives": lambda _s: [], "lines": lambda _s: ['["qid"]', '{"a": ' + "[" * 200000 + '"qid"', '{"qid": "' + "f" * 32 + '"}']})()
+try:
+    found_ = Q._done_ids(data, log_)
+except (AttributeError, RecursionError) as exc_:
+    found_ = {repr(exc_)}
+ok("lines of the log that are no entry, or nested without end: passed over, the id after them is found", "f" * 32 in found_, found_)
 
 print("== 4. never trusted")
 good = json.loads(json.dumps({"id": "a" * 32, "t": round(time.time(), 3), "src": "update", "event": "update_done",
@@ -312,8 +318,9 @@ def _stop(_s):
     raise _Stop()
 
 
-# loop() also starts its every-minute thread ("audit-queue"), whose first wait meets the same planted stop: caught here
+# loop() also starts its two every-minute threads (THREADS), whose first waits meet the same planted stop: caught here
 # (never printed as a Traceback), and any other exception in a thread is kept and fails the row below
+THREADS = ["audit-queue", "signin-bell"]
 real_hook, thread_stops, thread_fails = threading.excepthook, [], []
 
 
@@ -333,7 +340,7 @@ try:
 except _Stop:
     pass
 finally:
-    left = [t for t in threading.enumerate() if t.name == "audit-queue"]
+    left = [t for t in threading.enumerate() if t.name in THREADS]
     for t in left:                                       # its wait still meets the stop: joined before the real sleep is back
         t.join(5)
     ac2.time.sleep = real_sleep
@@ -341,7 +348,7 @@ finally:
 ok("the service's audit job adds the queue at its start (before its first wait)",
    any('"v2026.12.6"' in x for x in chain.lines()) and os.path.getsize(QP) == 0)
 ok("no thread failed with anything but the planted stop", not thread_fails and not any(t.is_alive() for t in left)
-   and thread_stops == ["audit-queue"],
+   and sorted(thread_stops) == THREADS,
    f"alive before loop(): {before}; failed: {thread_fails}; still running: {[t.name for t in left if t.is_alive()]}; "
    f"stopped: {thread_stops}")
 bk = open(os.path.join(HERE, "manage", "backup.sh"), encoding="utf-8").read()

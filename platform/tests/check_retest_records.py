@@ -27,7 +27,8 @@ retest runs against it from that copy. Never a live installation.
    either switch it proceeds (it reaches a stand-in auth.py); in the source the switch comes before everything else;
 4. a run against the throwaway service (LG_LIVE_RETEST=1, on purpose): no invite, welcome or tour record of this run's accounts remains, the
    planted leftovers of an earlier run are untouched, settings.json and roles.json are byte for byte as before; no
-   session of its accounts remains, another person's stays. Without a database the run is stopped (SIGTERM) once it has
+   session of its accounts remains, another person's stays. What the service wrote to its error file is counted by
+   kind, its answers of 500 and more apart; a traceback fails. Without a database the run is stopped (SIGTERM) once it has
    saved Settings: most of its own checks need reports; the whole run is then named as not run here and this check
    exits 77 (counted as skipped), never 0. With one it goes to its end and must pass (up to 40 minutes):
    MONGO_HOST=127.0.0.1 and MONGO_PORT in the environment (never .env's, no default), LG_MONGO_ADMIN_FILE an account that
@@ -47,6 +48,7 @@ import atexit
 import shutil
 import signal
 import urllib.parse
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAT = os.path.dirname(HERE)
@@ -138,7 +140,7 @@ ok("LG_PORT=5000 and nothing else set: its own port reading gives 5000 and refus
 users_of = []                     # no file outside tests/ may use the tests' helpers (they refuse the live ports)
 for base_dir in (PLAT, os.path.join(os.path.dirname(PLAT), "database")):
     for dp, dn, fn in os.walk(base_dir):
-        dn[:] = [d for d in dn if d not in ("tests", "data", ".venv", ".venvs", "__pycache__", "node_modules", "site", ".git")]
+        dn[:] = [d for d in dn if d not in ("tests", "data", ".venv", ".venvs", "__pycache__", "node_modules", "site", ".git", "backups")]
         for n in fn:
             if not n.endswith(".py"):
                 continue
@@ -166,7 +168,7 @@ ok("the test systems' own ports (27018, 27190 to 27194) and no port set are not 
 
 print("\n2. Its clean-up (RunRecords), run on a made-up data/ folder: what a run adds goes, nothing else")
 WANT = {"_json_of", "_bytes_of", "_write_whole", "RunRecords", "RUN_NAMES", "_DATA"}
-TAKE = WANT | {"_values", "SETTINGS_KEYS", "_settings_body", "_roles_back", "req", "kept_post"}   # its helpers, taken
+TAKE = WANT | {"_values", "SETTINGS_KEYS", "_settings_body", "_roles_back", "req", "SIGNED_OUT", "kept_post"}   # its helpers, taken
 #                     when there (B11-2's rows below judge forget() by what it does; 2c runs its own kept_post and req)
 nodes = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in TAKE)
          or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in TAKE for t in n.targets))]
@@ -1036,6 +1038,48 @@ def run_retest(target, cwd, env, saved, whole):
         return p.returncode, fh.read(), did
 
 
+
+def service_errors(text):
+    """(its lines by kind, its tracebacks by the error they end in, its answers of 500 and more by route) of what the
+    service wrote to its error file: a request's line by its answer (2xx to 5xx), else by its level, else "other"."""
+    kinds, tracebacks, failed, inside = Counter(), Counter(), Counter(), False
+    for ln in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
+        asked = re.search(r'"([A-Z]+) ([^\s?"]+)[^"]*" (\d)(\d\d) ', ln)
+        if ln.startswith("Traceback (most recent call last)"):
+            inside = True
+        elif inside:                                   # its frames are set in; the first line that is not names the error
+            if ln[:1] not in ("", " "):
+                tracebacks[ln.split(":")[0]] += 1
+                inside = False
+        elif asked:
+            kinds[asked[3] + "xx"] += 1
+            if asked[3] == "5":
+                failed[f"{asked[1]} {asked[2]} {asked[3]}{asked[4]}"] += 1
+        elif ln.strip():
+            level = re.search(r"\b(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b", ln)
+            kinds[level[1] if level else "other"] += 1
+    if inside:
+        tracebacks["cut off"] += 1
+    return kinds, tracebacks, failed
+
+
+SAID = """[2026-12-20 10:00:00,000] WARNING in security: Access mode local
+127.0.0.1 - - [20/Dec/2026 10:00:01] "GET /api/clock?a=1 HTTP/1.1" 200 -
+127.0.0.1 - - [20/Dec/2026 10:00:01] "\x1b[31m\x1b[1mGET /api/none HTTP/1.1\x1b[0m" 404 -
+127.0.0.1 - - [20/Dec/2026 10:00:02] "\x1b[35m\x1b[1mPOST /api/day HTTP/1.1\x1b[0m" 503 -
+[2026-12-20 10:00:03,000] ERROR in app: Exception on /api/day [GET]
+Traceback (most recent call last):
+  File "app.py", line 1, in day
+    made_up()
+ValueError: a made-up error
+127.0.0.1 - - [20/Dec/2026 10:00:03] "\x1b[35m\x1b[1mGET /api/day HTTP/1.1\x1b[0m" 500 -
+a line of its own
+"""
+ok("what the service writes to its error file is counted by kind, its answers of 500 and more apart (made-up lines)", service_errors(SAID) == (
+    {"WARNING": 1, "2xx": 1, "4xx": 1, "5xx": 2, "ERROR": 1, "other": 1}, {"ValueError": 1}, {"POST /api/day 503": 1, "GET /api/day 500": 1}), service_errors(SAID))
+ok("...a traceback at its end is counted too, and a file without one has none", service_errors(SAID + "Traceback (most recent call last):\n  File")[1]["cut off"] == 1
+   and not service_errors("a line\n")[1], service_errors("a line\n"))
+
 ok("a stop (SIGTERM, SIGHUP) ends this check through sys.exit, so the service below is stopped and its folder removed "
    "(its handler is set)", all(signal.getsignal(x) is _exit_on_stop for x in (signal.SIGTERM, signal.SIGHUP)),
    [signal.getsignal(x) for x in (signal.SIGTERM, signal.SIGHUP)])
@@ -1220,7 +1264,11 @@ finally:
         except subprocess.TimeoutExpired:
             srv.kill()
             srv.wait()
-        print(f"  (the service wrote {os.path.getsize(ERRORS)} bytes of errors)")
+        with open(ERRORS, encoding="utf-8", errors="replace") as fh:
+            kinds, tracebacks, failed = service_errors(fh.read())
+        listed = lambda c: ", ".join(f"{k} {n:,}" for k, n in sorted(c.items())) or "none"  # noqa: E731
+        print(f"  (the service's error file, lines by kind: {listed(kinds)}; its answers of 500 and more: {listed(failed)})")
+        ok("the service wrote no traceback", not tracebacks, listed(tracebacks))
     try:
         os.remove(READY)
     except OSError:

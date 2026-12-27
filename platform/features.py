@@ -36,6 +36,10 @@ def install(app, core):
     if "sessions" in A and "audit" in A:          # a check that installs the features with a stand-in AUTH has none
         out["dbsc"] = dbsc.install(app, {"sessions": A["sessions"], "audit": A["audit"]})
 
+    if "users" in A:                              # Admin, Locked sign-ins: names that belong to nobody
+        import decoy_names
+        decoy_names.install(app, {k: A[k] for k in ("has_perm", "csrf_ok", "fresh", "old_session", "audit", "users")})
+
     # external accounts: the two platforms and Abused or Compromised only (external_access.py; the sign-in gate in
     # auth.py enforces it, the templates hide the rest with the same test)
     import external_access
@@ -146,6 +150,10 @@ def install(app, core):
         from people import People as _PeopleSCA
         out["signup_conflicts_audit"] = signup_conflicts_audit.install(app, {"has_perm": A["has_perm"], "audit": A["audit"],
                                                                              "people": _PeopleSCA(A["users"])})
+
+    if all(k in A for k in ("has_perm", "audit")) and "visitor" in core:      # Audit portal -> Visitors, from Caddy's own log
+        import visitors
+        out["visitors"] = visitors.install(app, {"has_perm": A["has_perm"], "audit": A["audit"], **core["visitor"]})
 
     # what someone not signed in can learn about the server: as little as possible (neutral.py, anti-fingerprinting):
     # plain status lines and error pages, neutral file tags, a short policy before sign-in, /healthz for this computer
@@ -284,7 +292,7 @@ def install(app, core):
         from people import People as _People
         out["stepup"] = stepup.install(app, {
             "base_dir": os.path.dirname(os.path.abspath(__file__)), "users": A["users"], "sessions": A["sessions"],
-            "audit": A["audit"], "throttle": A["throttle"], "csrf_ok": A["csrf_ok"], "fresh": A["fresh"],
+            "audit": A["audit"], "throttle": A["throttle"], "csrf_ok": A["csrf_ok"], "fresh": A["fresh"], "forget_browsers": A.get("forget_browsers"),
             "totp_check": _auth2.totp_check, "hook": _auth2.PASSKEYS, "has_perm": A.get("has_perm"),
             "people_name": _People(A["users"]).full_name})
         # how sign-in is checked, passkey or authenticator code (signin_check.py, the user 2026-11-25): one setting

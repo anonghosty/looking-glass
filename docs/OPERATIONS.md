@@ -22,7 +22,7 @@ run the others with `.venv/bin/python <script>`. Problems and fixes: [TROUBLESHO
 | Status, start, stop | `systemctl status looking-glass`, `sudo systemctl start|stop|restart looking-glass` |
 | Logs (live) | `journalctl -u looking-glass -f` |
 | Health | `curl -s localhost:<your port>/healthz` (with HTTPS: `curl -sk https://localhost:<your port>/healthz`; `<your port>` is `LG_PORT` in `.env`); this computer only |
-| HTTPS certificate for other screens | `deploy/make_tls_cert.sh [extra names or addresses]` ▶ (as the service's user; run again to renew; with Caddy in front it asks for sudo to hand Caddy the certificate, and exits with code 3, `NOT FINISHED`, when it could not) |
+| HTTPS certificate for other screens | `deploy/make_tls_cert.sh [extra names or addresses]` ▶ (as the service's user; run again to renew; with Caddy in front it asks for sudo to hand Caddy the certificate; `NOT FINISHED`: run what it prints) |
 | Caddy in front (public installations) | `sudo deploy/caddy_front.sh status`; to update now: `sudo deploy/caddy_front.sh update` |
 | MongoDB's own log | `/var/log/mongodb/mongod.log`, rotated daily (or past 100 MB), 14 kept, by `/etc/logrotate.d/looking-glass-mongod`. An older installation adds it once: `sudo database/mongo_log_rotation.sh --now` |
 
@@ -35,8 +35,8 @@ system" in its log means something tried to write elsewhere: please report it as
 background jobs and slowest requests (slower than `SLOW_REQUEST_S`, by route only); kept answers; MongoDB's memory; the
 computer's load, memory, swap and disk; the pipeline's last run; recent starts, sign-in locks and admin alerts; and
 **In front of Looking Glass**: whether Caddy is in front, or the command that puts it there
-([INSTALLATION.md, B4c](INSTALLATION.md#b4c-caddy-in-front-of-a-running-installation-security)). People show by full
-name, else person code, never sign-in name. Two actions, each with a fresh sign-in and audit-logged:
+([INSTALLATION.md, B4c](INSTALLATION.md#b4c-caddy-in-front-of-a-running-installation-security)). Two actions, each with
+a fresh sign-in and audit-logged:
 
 - **Keep heavy answers for** (off, 30 s … 30 min; default 3 min, or `CACHE_TTL_S`): the Definitions lists, Intel summary
   and leads and the ATT&CK panel are kept that long. New reports show within it; anyone's change shows at once.
@@ -63,7 +63,11 @@ bell. A run **fails** (exit code 1, "had problems") when a report, file or rows 
 | A file that stops its loader even alone (out of memory, crash) | retried once; on the second run moved to `quarantine/loader/<report>/` with a `.reason.txt`. To retry (more memory or fewer `WORKERS`), move it back to the path the `.reason.txt` names, `sorting_backup/<report>/<its own name>` (with its own name, or its rows are stored twice); stored rows are skipped |
 
 **One run at a time:** every run takes `shared/.pipeline.lock`; a second stops with "Another pipeline run is in
-progress - exiting." and exit code 1, changing nothing.
+progress - exiting." and exit code 1. Run it as the account its folder belongs to. Started from root's crontab it changes to
+that account by itself and gives it the files earlier runs as root left; with sudo at a terminal it stops and prints the
+command. If the bell says it could not go on as that account, take the line out of root's crontab, give the
+files back in the installation's folder (`sudo chown -hR --reference=database database`), and, as that account,
+`shadowserver schedule 06:30`.
 
 **To check** lists what needs a look without failing the run: unreadable or missing timestamps, rows with the same row
 hash as another, files sent again, and CSV files whose name is not a report file name. **Such a CSV is never loaded**
@@ -74,10 +78,11 @@ report file kept and not loaded.
 **The sender check's quarantine** (`quarantine/mail_auth/`) holds reports held back by `MAIL_AUTH=enforce` until an
 administrator releases them, and e-mails neither validly signed by `MAIL_AUTH_DOMAIN` nor sent From it, never loaded; and, whatever
 `MAIL_AUTH` says, a copy of each e-mail that could not be processed, to be read again ([TROUBLESHOOTING](TROUBLESHOOTING.md)).
-Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept; a confirmed release is taken first. When the same e-mail is released again, its
-earlier folder in `quarantine/mail_auth/released/` is removed, with its record and any file left in it.
+Files older than `QUARANTINE_KEEP_DAYS` (10) are purged each run, their record kept; a confirmed release is taken first. Without
+room (`QUARANTINE_MAX_MB`, `ZIP_KEEP_FREE_MB`) only the record is kept ([how to get the files](TROUBLESHOOTING.md)).
+An e-mail released again replaces its earlier folder in `quarantine/mail_auth/released/`.
 A release request not taken within the keep time lapses. A purged report, one using a reserved attachment name (`RELEASE`, `meta.json`, `held-message.eml`) or one with no file left is never
-released (`mail_auth.py release <id>` refuses too).
+released (`mail_auth.py release` refuses too).
 
 **Rows.** A file changed under a loaded name is loaded again; stored rows are refused as copies. The card accounts for
 every row read (new, already stored, repeated, same hash, unreadable timestamp, not written and retried). A row that is
@@ -94,11 +99,7 @@ audit-logged. **Use the default** undoes a kept value, as does deleting `data/co
 
 ## Accounts
 
-Normally on the **Admin** page ([USER_GUIDE.md](USER_GUIDE.md)): approve sign-ups, or invite with **Users → Add a
-person** (sign-up link valid 72 hours, `INVITE_HOURS`). **Disable** stops sign-in and keeps the account's work;
-**Enable** restores it. A deleted account's e-mail address is kept only as a keyed hash for
-`DELETED_EMAIL_KEEP_MONTHS` (24) months, so it cannot sign up again; expired hashes are removed with an audit entry.
-For recovery:
+Normally on the **Admin** page ([USER_GUIDE.md](USER_GUIDE.md#8-administration)). For recovery:
 
 ```bash
 manage/manage_users.py list                 # accounts, roles, MFA, recovery codes left
@@ -133,30 +134,32 @@ After an update from a release without it, choose one once (Admin says so until 
 sudo -u lookingglass /opt/looking-glass/src/platform/manage/manage_users.py first NAME            # manual installation
 ```
 
-Every change with this script runs as Looking Glass's own user, as written above; as root or anyone else it refuses,
-since the service could not read the file afterwards. It asks you to type the name again. `first` alone shows who it is,
-or the administrators to choose from; `first OTHER` moves the mark. To remove or demote the first administrator, name the
-next one in the same step: `remove NAME --first OTHER` or `role NAME analyst --first OTHER`.
+It runs only as Looking Glass's own user, as above, and refuses anyone else, root too. `first` alone shows who it is, or
+the administrators to choose from; `first OTHER` moves the mark. To remove or demote the first administrator, name the
+next one: `remove NAME --first OTHER` or `role NAME analyst --first OTHER`.
 
-No other administrator can help the first one who loses something, only this script: the authenticator `mfa NAME`, every
+If the first administrator loses something, only this script helps: the authenticator `mfa NAME`, every
 passkey `passkeys NAME`, the password `passwd NAME` (or themselves, with an authenticator code and a recovery code on the
 sign-in page). If the account is disabled or waiting for approval (after going back to an older version), Admin and
-the bell say so, and `first NAME` makes it active again. The protection is against removal: wrong tries can still lock
-their sign-in, and another administrator or `manage/unlock_signin.py` lifts that.
+the bell say so, and `first NAME` makes it active again. If their sign-in is locked, another administrator or
+`manage/unlock_signin.py` lifts it.
 
 ## The HTTPS certificate
 
-A bought certificate (INSTALLATION.md, B4a) is renewed with `manage/install_cert.sh` as Looking Glass's user. It checks
-the new one (key, domain, dates, chain) and changes nothing if a check fails; else it keeps the old pair in
-`data/tls/previous-<time>/`, audit-logs, reloads and checks the site. The bell warns 30, 14 and 3 days before expiry, and once expired.
-`--status` shows the days left.
+Renewing a bought certificate:
+[INSTALLATION.md, B4a](INSTALLATION.md#b4a-https-with-a-certificate-bought-for-a-domain-security).
 
 **Caddy** updates itself through Ubuntu's automatic updates. If the bell says it did not, run
 `sudo deploy/caddy_front.sh update`: it checks the repository key's pinned fingerprint (changes nothing if it differs),
 updates Caddy only and checks the site.
 
-**The report feed** is read daily after 06:30 GMT from GitHub; the last good copy stays in use. The Task monitor shows
-the last read. Bell messages: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-report-feed).
+**Who asked for what, from outside:** Caddy keeps its own log in `/var/log/looking-glass-caddy/`: `requests.log` (address,
+time, page, result, also while Looking Glass is down) and `tls-refused.log` (connections that ended before a request). It
+leaves out what follows a `?`, cookies and all other headers. At most 30 days and 130 MiB. Read it with
+`sudo less /var/log/looking-glass-caddy/requests.log`. It holds visitors' addresses: treat it as personal data.
+
+**The report feed:** [CONFIGURATION.md](CONFIGURATION.md#the-report-feed); the Task monitor shows the last read. Bell
+messages: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-report-feed).
 
 ### When the server's address changes
 
@@ -167,8 +170,8 @@ Looking Glass follows its own addresses. Two things do not; the bell warns when 
   ```bash
   deploy/make_tls_cert.sh <the name or address people use>
   ```
-  With Caddy in front, it also runs `sudo deploy/caddy_front.sh sync`. If that fails it says `NOT FINISHED`, exits 3
-  and prints the command: run it at once, as visitors get an error (502) until then.
+  With Caddy in front, it also runs `sudo deploy/caddy_front.sh sync`. If it says
+  `NOT FINISHED`, run the commands it prints at once: until then visitors get an error (502).
 - **MongoDB on a network address** (`MONGO_BIND` in the pipeline's `.env`) cannot start on an address the server no
   longer has. Give the address back, or set `MONGO_BIND` to the new one, run `database/deploy.sh`, and change
   `MONGO_HOST` in the platform's `.env`.
@@ -180,8 +183,9 @@ Best: a fixed address (a DHCP reservation) or a name.
 **Daily** at 04:40 UTC (plus up to 20 minutes), `deploy/backup_timer.sh` runs `manage/backup.sh --with-db --prune` as
 the service's user, in a sandbox that may write only the backup folder and `data/update/`. It saves the platform folder
 (not `.venv` or `backups/`) and the report database (`mongodump`, read-only account from
-`sudo deploy/backup_timer.sh db-account`), each encrypted, with a signed `.sha256`. Only this run prunes: the newest
-`BACKUP_KEEP` (7) and all younger than `BACKUP_KEEP_DAYS` (14) stay. The bell and Task monitor warn when a backup
+`sudo deploy/backup_timer.sh db-account`), each encrypted, with a signed `.sha256`. **Not saved:** the pipeline's folder
+(`.env`, `secrets/`, mail record, report files). Copy its `.env` and `secrets/` yourself, encrypted. Only this run prunes:
+the newest `BACKUP_KEEP` (7) and all younger than `BACKUP_KEEP_DAYS` (14) stay. The bell and Task monitor warn when a backup
 failed, is unsigned, not set up or older than `BACKUP_STALE_HOURS` (26)
 ([what to do](TROUBLESHOOTING.md#the-backup-needs-a-look)). `deploy/backup_timer.sh status`, `run` or `remove`.
 
@@ -197,10 +201,10 @@ failed, is unsigned, not set up or older than `BACKUP_STALE_HOURS` (26)
 ```bash
 manage/backup.sh [--with-db] [folder]                              # default BACKUP_DIR; a second one in the same second: -2
 manage/verify_backup.sh [--identity KEY] [archive] [key.pub]       # the signature and checksum; with your private key, .env and the files
-manage/restore_check.sh --identity KEY [archive] [key.pub]         # rehearse a restore, without touching this installation
+manage/restore_check.sh --identity KEY [archive] [key.pub]         # rehearse a restore
 ```
-A file that changes while being read is noted and the archive kept; any other failure or a stop leaves no half-made
-archive.
+A file that changes while being read is noted, the archive kept; any other failure or stop leaves no half-made
+one.
 
 **The key.** The server keeps only the public key; the private key stays with you, off the server: no restore without it
 ([step by step](#making-the-backup-key-step-by-step)).
@@ -212,29 +216,31 @@ checksum signed"). Keep a copy of `data/audit_signing/signing_key.pub` with your
 `restore_check.sh` elsewhere; both fail without the signature, that key or the `.sha256` (`--allow-unsigned` for an
 archive from before signing).
 
-**Rehearse the restore** after each change to the backups, and now and then: `manage/restore_check.sh --identity <your
-private key>` checks `.env`, accounts, roles, settings, the TLS certificate and the audit log in a temporary folder and
-ends with "RESULT: restorable" or what is missing.
+**Rehearse the restore** regularly and after each backup change: `manage/restore_check.sh --identity <your private key>`
+checks `.env`, accounts, roles, settings, the TLS certificate and the audit log in a temporary folder. It ends with
+"RESULT: restorable" or what is missing.
 
 **Restore.**
 1. Check the archive: `manage/verify_backup.sh --identity <your private key> <archive> <signing_key.pub>`.
 2. Stop the service (`sudo systemctl stop looking-glass`) and move the current folder aside.
 3. Unpack it in the parent folder: `age -d -i <your private key> <archive> | tar -xz` (or
    `gpg --decrypt <archive> | tar -xz`; an unencrypted one: `tar -xzf <archive>`).
-4. Run `deploy/install.sh` (it recreates `.venv` and keeps `.env`) and start the service. Then
+4. Run `deploy/install.sh` (recreates `.venv`, keeps `.env`) and start the service. Then
    `manage/manage_users.py first`: a backup from before the first administrator was chosen has none marked.
 5. Sign in, open **Audit portal → Integrity and evidence** and verify the log; note the new signing key's fingerprint.
 6. The report database, with an account that may write: `age -d -i <your private key> <name>-db-<time>.archive.gz.age |
    mongorestore --archive --gzip`.
+7. The pipeline: install it again, then put its `.env` and `secrets/` back.
 
-The audit log comes back as it was at backup time; checkpoints made later point past its end (the verifier says so).
+`data/users.json` put back signs out everyone whose account differs in it.
+The audit log comes back as at backup time; later checkpoints point past its end (the verifier says so).
 Note the restore and both key fingerprints with the audit papers.
 
 > **Caution: keep `data/person_code.key` with `data/`.** It makes the people codes pages show instead of sign-in names,
 > and the deleted accounts' address hashes. It is a secret like `.env`; never copy it elsewhere or delete it. A new key
 > (deleted, or `data/` restored from before it existed) clears everyone's map pins once, lets deleted addresses sign up
 > again, and puts "A new key for the people codes was made" in the bell and audit log. If nobody did that, treat it as
-> someone having had the server's files: check access, the audit log and `deploy/verify_install.py --fetch`. A damaged
+> the server's files taken: check access, the audit log and `deploy/verify_install.py --fetch`. A damaged
 > key: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-page-says-the-people-codes-cannot-be-read-just-now).
 
 ### Making the backup key, step by step
@@ -325,11 +331,11 @@ Without `ssh-keygen` (package `openssh-client`) checkpoints are unsigned, and th
 
 ## The code check (Security → Code check)
 
-Each release lists the SHA-256 of every file it ships. Daily at 03:45 UTC and a few minutes after each start, Looking
-Glass compares its code files (and the pipeline's, on the same computer) with that list and names files **Changed** or
-**Not in the release**. The installer scripts at the top are not checked: compare them with the release before running
-them again. Each finding is audit-logged once, with one bell alert while any stands. With their password, an
-administrator chooses per file:
+Each release lists the SHA-256 of every file it ships. A few minutes after each start, after the pipeline's next run, then
+daily, Looking Glass compares its code files (and the pipeline's on the same computer) with it and names files
+**Changed** or **Not in the release**. Before you run an installer script at the top, compare it with the signed release.
+Each finding is audit-logged once, with one bell alert while any stands. An unfinished check is said on the page, in the
+bell and daily in the audit log. With their password, an administrator chooses per file:
 
 | Button | What it does |
 |---|---|
@@ -343,11 +349,11 @@ HIGH or `live_edits/ADDED` files), **Keep all N changed files as ours** (not HIG
 release again or a new release is installed; listed under **N files kept as ours**) and **Mark all N compiled files to
 move**. Each bulk action takes one password, lists the SHA-256s and audit-logs each file.
 
-Marked files wait under **N files marked, waiting to be moved.** Run the command shown there once as the installation's
+Marked files wait under **N files marked, waiting to be moved.** Run the command shown as the installation's
 user, first with `--dry-run`: `python3 deploy/quarantine_run.py`. It moves only files whose SHA-256 is still the marked
-one, never deletes and never runs as root; then the page says **Nothing left to move**.
+one, never deletes and never runs as root.
 
-Then check the whole installation against the signed release (`deploy/verify_install.py --fetch`, see
+Then check the installation against the signed release (`deploy/verify_install.py --fetch`, see
 [Checking a release's signature](INSTALLATION.md#checking-a-releases-signature)). Put a shipped file back with
 `git checkout <tag> -- platform/<path>`, then restart. The daily check reads files only and connects nowhere.
 
@@ -369,16 +375,14 @@ or non-UTF-8 file lists nothing.
 **Compiled Python** (`__pycache__/` beside the code, from a start outside the service unit) is HIGH, with one audit
 entry (**Compiled Python beside the code**) and one bell item.
 
-A maintainer's working copy (with `tools/release_root`) leaves out `tools/release_root/`, unlisted files in `tools/` and
-`tests/`, and files named in `.maintainer_paths` (a plain file no one else can write; a bad line exempts nothing).
-Updates never move them. Without the release's lists the check says "no release lists: not checked", daily in the bell.
+Without the release's lists the check says "no release lists: not checked", daily in the bell.
 Messages: [TROUBLESHOOTING.md, Install and update](TROUBLESHOOTING.md#install-and-update).
 
 ### What the service loaded, and the services' own sandbox checks
 
-At each start the web service writes `data/served_build.json` (mode 600, shown nowhere): the fingerprint of every file
-it loads (Python modules, `templates/`, `static/js/`, `static/css/`) and one over them, which an update compares with
-its release. `tests/run_admin_db_tests.sh` writes its result to `data/admin_db_tests.json`, with the code's fingerprint.
+At each start the web service writes the fingerprints of the files it loads to `data/served_build.json` (shown nowhere),
+which an update compares with its release (**Served build** in
+[TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md#security-accounts-and-deployment)).
 
 Each service checks its own sandbox at start (`data/sandbox_selfcheck.json`). Timer workers check at their next run:
 unusual activity within 1 hour, connectors within 15 minutes, each plus 10 minutes, else a bell alert
@@ -394,8 +398,7 @@ a quarter and a month.
 **Turn on the quarterly purge** (administrators with the Settings permission) shows the purge day, the cutoff and the
 rows the newest VALID report counted, and asks for your password (a wrong one counts as a failed sign-in). It stays on.
 **Turn off the quarterly purge** also removes any waiting purge permit. Both are audit-logged. The switch is
-`data/quarterly/purge_confirmed.json`: do not edit it. Turned on after a quarter's purge day, that quarter's rows wait
-for the next purge.
+`data/quarterly/purge_confirmed.json`: do not edit it. Turned on after a purge day, it waits for the next.
 
 The cycle (example: October to December 2026):
 
@@ -404,7 +407,7 @@ The cycle (example: October to December 2026):
    marked **VALID** or **NOT VALID** and with the purge on or off.
 2. **At once:** management, advisors and administrators each get a bell alert: "2026Q4 reports ready; download before
    Thursday 21 January 2027; the raw report rows older than Tuesday 22 December 2026 are deleted on Friday 22 January
-   2027". With the purge off it says nothing is deleted, and administrators are told how to turn it on.
+   2027". With the purge off it says nothing is deleted.
 3. **15 working days (Monday to Friday, holidays not counted):** management downloads from the Executive portal,
    advisors from the advisory portal, administrators only the purge CSV from Settings → Quarterly. Each download is
    sealed, stamped and audit-logged.
@@ -413,7 +416,7 @@ The cycle (example: October to December 2026):
 5. **After:** the bell, the audit log ("Quarterly purge") and Settings → Quarterly say how many rows went, from which
    collections.
 
-The last day's reports usually arrive the next morning: use **Make it again** once they are loaded, before purge day.
+The last day's reports usually arrive the next morning: then use **Make it again**, before purge day.
 
 **Never deleted:** findings, cases, advisories, notes, the audit log, the platform's `data/` and the quarterly reports
 (`data/quarterly/<YYYYQn>/`); back up `data/` ([Backups](#backups)). `files_*` and `discovered_fields_*` stay.
@@ -431,7 +434,7 @@ purged.
 ./confirm_purge.sh 2026Q4      # shows that quarter and its VALID permit, asks, then confirms it (--yes: no question)
 ```
 
-Confirm any time the VALID permit exists; nothing is deleted until the first run on or after purge day. The
+Confirm any time; nothing is deleted before purge day. The
 confirmation (`confirmed_purges/<quarter>.json` in the pipeline's `DATA_DIR`) holds the permit's SHA-256, so after
 **Make it again** confirm again. A purge that cannot run never stops the pipeline. Status: `cat <pipeline
 DATA_DIR>/quarterly_purge_status.json` (`outcome` done, refused or failed, with `why`) and `[PURGE]` log lines.
@@ -450,6 +453,34 @@ The portal and Settings cards show the state today; the PDFs and purge CSV keep 
 card that could not reach Looking Glass:
 [TROUBLESHOOTING.md, PDFs and downloads](TROUBLESHOOTING.md#pdfs-and-downloads).
 
+## Keeping Ubuntu and MongoDB up to date
+
+Update every week, and at once when a security flaw is announced, but not while reports load:
+
+```bash
+sudo apt update && sudo apt upgrade
+[ -f /var/run/reboot-required ] && echo "Restart the computer now" || echo "No restart needed"
+```
+
+MongoDB gets its updates this way too. Looking Glass pauses while it restarts.
+
+**Upgrading to a newer Ubuntu LTS:** restart first if the line above asks for it. Looking Glass does not start until you run, after the upgrade:
+
+1. In the platform folder `deploy/update_libraries.sh`, then `deploy/reload.sh`: the libraries fit one Python version.
+2. MongoDB's own package source, which the upgrade switches off (Caddy's too: `caddy-stable.list`). Without it no security update
+   arrives; the bell says so:
+
+   ```bash
+   cd /etc/apt/sources.list.d && sudo mv mongodb-org-8.0.list.disabled mongodb-org-8.0.list
+   sudo sed -i 's/^# *deb /deb /' mongodb-org-8.0.list && sudo apt update
+   ```
+
+A mail server with an authority of its own may be refused by the newer Python: name the server's own certificate
+([MAIL_SETUP.md](MAIL_SETUP.md), D).
+
+**December 2026:** MongoDB 8.0 must be 8.0.40 or later (a security fix); `mongod --version` shows yours. New flaws:
+[MongoDB's security bulletins](https://www.mongodb.com/resources/products/mongodb-security-bulletins).
+
 ## Updating from Settings (`deploy/update_helper.sh`)
 
 Settings → Update writes `data/update/request.json`; the update helper's path unit then starts `deploy/update_run.py` as
@@ -466,35 +497,33 @@ From the server: `deploy/update_helper.sh check`; its journal: `journalctl -u <s
 
 ## Updating the libraries on purpose
 
-Installations take their Python libraries only from the lock files (`requirements.lock` of the platform and pipeline,
-`docs/requirements.lock` for the docs site), each file checked against its sha256
-([INSTALLATION.md, The libraries](INSTALLATION.md#the-libraries-only-files-that-match-the-lock)). To change a library:
+How installations use the lock files:
+[INSTALLATION.md, The libraries](INSTALLATION.md#the-libraries-only-files-that-match-the-lock). To change a library:
 
 1. **Change the range, if needed,** in the `requirements.txt` beside the lock (up to the next major version; a raised
    cap stays only once step 3 passes).
 2. **Make the locks again** (needs the internet; from the platform folder):
    ```bash
    tools/lock_requirements.sh              # adds or removes what requirements.txt changed; other versions stay
-   tools/lock_requirements.sh --upgrade    # the newest version of every library inside its range
+   tools/lock_requirements.sh --upgrade    # every library's newest version in its range
    ```
    It writes the three locks and checks them for Python 3.12, 3.13 and 3.14 on x86_64 and aarch64. Its pip-tools come
    from `tools/lock_tools.lock` (`--tools` remakes it after a change in `tools/lock_tools.in`).
-3. **Run the full release checklist**, `tests/run_all_checks.sh` among it (`tests/check_libraries.py`,
-   `tests/check_installer_supply.py`, `tests/check_requirements_complete.py`). The page sweep opens every page of every
-   role in a browser on a test installation with made-up data; it runs only while at least 5 GB of memory stays free,
-   else it waits and never counts as passed.
-4. **Check for known vulnerabilities** (GitHub's checks run the same, and pass over only what
-   `.github/vex/` records):
+3. **Run the full release checklist**, `tests/run_all_checks.sh` among it. The page sweep needs 5 GB of free memory,
+   else it waits and never counts as passed. Fuzz the sender check, 10 minutes, no network
+   (`database/tests/fuzz_readers.py`).
+4. **Check for known vulnerabilities** (GitHub checks too: last weekly `dependencies` run green,
+   under 8 days old):
    ```bash
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock
    pip-audit --require-hashes --disable-pip -r requirements.lock -r ../database/requirements.lock -r ../docs/requirements.lock -s osv   # known-malicious packages too
    ```
-5. **Build the release's library bundle** for the library repository and offline computers:
+5. **Build the release's library bundle** (offline computers too):
    ```bash
    tools/build_wheelhouse.sh <release tag> <output folder>
    ```
    It downloads the locked files for the six supported computers, checks each, writes `SHA256SUMS` and stops if one
-   lacks a ready-built file. The release attaches `looking-glass-libraries-<release>.tar.gz` in the library repository.
+   lacks a ready-built file.
 6. **Installations update** with `deploy/update_libraries.sh` (INSTALLATION.md, Updating).
 
 Withdrawing a release (the maintainer only) removes its library bundle and `.sha256` from the library repository the
@@ -507,7 +536,7 @@ Company names, network types and stable demo aliases for AS numbers:
 ```bash
 .venv/bin/python manage/asn_registry.py 7      # add the AS numbers seen in the last 7 days
 ```
-New numbers come from RIPEstat with `"reviewed": false`. To correct one, edit `name` and set `"reviewed": true`.
+New numbers come from RIPEstat (`stat.ripe.net`) with `"reviewed": false`. To correct one, edit `name` and set `"reviewed": true`.
 
 ### Infection knowledge base (`data/infections.json`)
 What each infection is and the recommended action.
@@ -524,14 +553,13 @@ Updates replace `data/infections.json` and `data/issues.json` and never touch th
 shipped definition instead of the site's, delete the site's entry.
 
 ### Researchers' notes (`data/notes.json`) and last seen (`data/seen_names.json`)
-Notes are written on the Definitions page and shown on cards and in PDFs; the author or an administrator removes them.
+Notes: [USER_GUIDE.md](USER_GUIDE.md#5-analysis-and-follow-up).
 The last-seen record fills itself from the last 14 days, then from each replay day, and keeps 30 days; to rebuild,
 delete it and `data/seen_names.json.done`.
 
 ### Combination codes (`data/combo_codes.json`) and findings (`data/findings.json`)
-The twenty thousand most recent codes shown to researchers are kept, so analysts can resolve them later. A history
-search reads at most 31 days in the background (one per analyst) and is held for an hour in `data/combo_exports/`.
-Findings are never deleted; closed ones stay under *All*.
+The twenty thousand most recent codes shown to researchers are kept, so analysts can resolve them later. Findings are
+never deleted; closed ones stay under *All*.
 
 ### Report definitions (`data/service_reports.json`)
 Each Shadowserver report's definition, severity and link. For a new report type, add an entry keyed by its collection.
@@ -539,11 +567,10 @@ Each Shadowserver report's definition, severity and link. For a new report type,
 ### Region maps (`static/data/adm1/`)
 Maps for every country and territory (`index.json`): about 200 with first-level regions (geoBoundaries ADM1), the rest
 one area (ADM0 or Natural Earth), each with its licence. `manage/fetch_world_boundaries.py --out static/data/adm1`
-downloads them again; `manage/region_aliases.py` re-links report region names (needs `iso-codes`). Unknown spellings
-are matched on the Settings page (Region names, "Match"), kept in `data/region_matches.json`.
+downloads them again; `manage/region_aliases.py` re-links report region names (needs `iso-codes`).
 
 ### Offline name sources (`data/names_misp_galaxy.json`, `data/names_attack.json`)
-MISP Galaxy and MITRE ATT&CK explain names the researchers and Malpedia do not, under "Also described by" on each card.
+What they add: [INSTALLATION.md](INSTALLATION.md#malware-name-lists-misp-galaxy-and-mitre-attck).
 ```bash
 manage/fetch_offline_names.py [--force | --status | --full | --only kev | --schedule | --unschedule]
 ```
@@ -567,9 +594,9 @@ back to "please check" (`data/attack_mappings.json`, rules in `data/attack_rules
 | Settings | the code check, the service files, the Task monitor, the MongoDB certificate and the other checks there | at once |
 
 **The security self-test** is not read only: `security_testing/security_retest.py` ▶ runs about 120 checks of every
-protection against the running service (about 2 minutes) and must end with ALL PASSED; a check it could not run fails
+protection against the running service (about 10 minutes) and must end with ALL PASSED; a check it could not run fails
 the run (exit code 1). It creates and removes its own test accounts and writes audit entries, but changes none of your
-data. The go-live check runs it after each update. By hand (it refuses without `LG_LIVE_RETEST=1` or `--live`):
+data. By hand:
 
 ```bash
 LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
@@ -582,9 +609,8 @@ LG_LIVE_RETEST=1 .venv/bin/python security_testing/security_retest.py
 | `tests/run_all_checks.sh` | every figure, statistic and filter of both platforms and the Executive portal against MongoDB, the replay, downloads, CSV formula safety, masking (fails on any leak), privacy and roles | 4 min |
 | `tests/run_admin_db_tests.sh` | the checks that need a throwaway database (the quarterly report and purge, the pipeline's database checks), with the MongoDB administrator account read once with sudo from `/etc/looking-glass/mongo-admin.env`. A skipped part, or no pipeline folder beside the platform, fails it | a few min |
 
-To run it: set `MONGO_HOST`, `MONGO_PORT` and `LG_PORT` to the test system's own database and service, set
-`LG_TEST_SYSTEM=1` (see below), then run `bash tests/run_all_checks.sh` in its platform folder, then
-`tests/run_admin_db_tests.sh`. Checks use throwaway databases and the local automation key (`data/automation.key`,
+To run them in the test system's platform folder: set `MONGO_HOST`, `MONGO_PORT` and `LG_PORT` to its own database and
+service, and `LG_TEST_SYSTEM=1` (below). Checks use throwaway databases and the local automation key (`data/automation.key`,
 accepted from this computer only).
 
 ### Two switches for the test suite
@@ -592,7 +618,7 @@ accepted from this computer only).
 **`LG_TEST_SYSTEM=1`: this machine is a test system.** The suite connects only to the database and web port set for
 the run; with nothing set it skips (exit 77, a failure in a release run with `LG_NO_SKIP=1`). MongoDB's standard port
 27017, the web ports 5000 and 5001, and any port read from an installed `platform/.env`, `database/.env` or the
-pipeline's `.env` count as live and are refused (a failed check, exit 3) unless `LG_TEST_SYSTEM=1` is set. Set it ONLY
+pipeline's `.env` count as live and are refused (a failed check, exit 3) unless it is set. Set it ONLY
 on a machine with made-up data, never on your live server.
 
 **`LG_LIVE_READONLY=1`: the go-live check after an update.** Set only by the go-live check, never by hand. It lets a

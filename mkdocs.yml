@@ -17,6 +17,7 @@ docs_dir: docs
 exclude_docs: |
   media/README.md
   requirements.txt
+  !/.well-known/
 
 hooks:
   - mkdocs_hooks.py
@@ -30,9 +31,7 @@ theme:
     scheme: slate
     primary: custom
     accent: custom
-  font:
-    text: Inter
-    code: Geist Mono
+  font: false                      # Inter and Geist Mono: looking-glass.css, mkdocs_hooks.py
   icon:
     repo: fontawesome/brands/github
   features:

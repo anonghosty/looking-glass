@@ -69,6 +69,8 @@ button { font: inherit; color: inherit; }
 .unsupported div { max-width: 640px; }
 .unsupported h1 { font-size: 28px; margin: 0 0 16px; }
 .unsupported p { font-size: 18px; line-height: 1.5; color: #b5b5bd; }
+/* a map library is missing (app.js librariesMissing): under the bar, over the empty panels */
+.unsupported.map-missing { top: calc(var(--hud-h) + var(--gutter) * 2); z-index: 5; }
 
 /* ------------------------------------------------ Lite display (smart TVs, older computers) */
 /* Blurring the panels over a constantly redrawing map is the most expensive effect on weak graphics chips. */
@@ -264,7 +266,7 @@ button { font: inherit; color: inherit; }
 .fchip b { font-weight: 500; color: var(--text-2); }
 .fchip button { border: 0; background: none; color: var(--text-2); cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1; border-radius: 4px; }
 .fchip button:hover { background: rgba(255,255,255,.1); color: var(--text); }
-.stream-cols, .row { display: grid; grid-template-columns: 84px 74px minmax(140px, 1.1fr) minmax(190px, 1.5fr) 14px minmax(180px, 1.3fr) 62px minmax(150px, 1.6fr) 28px; gap: 12px; align-items: center; }
+.stream-cols, .row { display: grid; grid-template-columns: 84px 74px minmax(0, 1.1fr) minmax(0, 1.5fr) 14px minmax(0, 1.3fr) 76px minmax(0, 1.6fr) 28px; gap: 12px; align-items: center; }
 .stream-cols { padding: 6px 14px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 500; color: var(--muted); }
 /* list hidden: only the title bar (with Pause / Show list) stays, the map gets the rest */
 .stream.collapsed { height: auto; }
@@ -308,7 +310,7 @@ body.is-paused #replayDate, body.is-paused #clockDate, body.is-waiting #replayDa
 .r-ep .top img, .r-ep .top .flag { flex: none; }
 .r-ep .place, .r-ep .sub { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .r-arrow { color: var(--muted); }
-.r-proto { font: 11px var(--mono); color: var(--muted); }
+.r-proto { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
 .r-req { display: flex; flex-direction: column; min-width: 0; }
 .r-req .host { font: 500 12px var(--mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .r-req .url { font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -502,6 +504,11 @@ a.account-btn { text-decoration: none; }
 .adm-status.disabled { color: #ffb4b6; border-color: rgba(229,72,77,.55); }
 .adm-you { color: var(--muted); font-size: 12px; }
 .adm-flag { margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: #f5d9a8; }
+.adm-flag ul { margin: 2px 0 0; padding-left: 16px; } .adm-flag li { margin-top: 3px; }      /* a reason a bullet */
+@media (min-width: 1280px) { #logTable td:has(> .adm-flag) { min-width: 300px; } }
+.au-names { margin-top: 4px; overflow-wrap: anywhere; }
+:root .au-group th { position: static; padding: 14px 10px 6px; background: none; color: var(--text); font-size: 13px; text-align: left; text-transform: none; white-space: normal; }
+#triedTable td:nth-child(3) { min-width: 150px; overflow-wrap: anywhere; } #tried, #decoys { margin-top: 24px; }
 .adm-flag-when { display: block; font-size: 11px; opacity: .9; white-space: nowrap; }
 /* Users table: the generic data-table cells (one line, 220 px, cut off) are too tight for people's details */
 #usersTable td { overflow: visible; text-overflow: clip; max-width: none; }
@@ -553,6 +560,14 @@ body.admin-page .st-main { max-width: 1560px; }
 .lg-transition-label { font-size: 15px; font-weight: 600; color: var(--text, #ededef); min-height: 1.3em; animation: lgt-rise .5s ease .25s both; }
 .lg-transition-sub { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); animation: lgt-rise .5s ease .4s both; }
 .lg-transition .lg-logo { filter: drop-shadow(0 0 18px rgba(91,141,239,.35)); }
+/* right after signing in (arrive-fade.js): the page is black from its first frame until loader.js takes the black away. It
+   also goes on its own after ~6 s (the architect, 2026-12-02): should loader.js not run, the page never stays black */
+html.lg-fadein body::before { content: ""; position: fixed; inset: 0; background: #000; z-index: 2147483000; pointer-events: none; opacity: 1; transition: opacity .7s ease; animation: lgFadeinSafety .7s ease 6s forwards; }
+html.lg-fadein.lg-fadein-go body::before { opacity: 0; }
+@keyframes lgFadeinSafety { to { opacity: 0; } }
+/* welcome.html with JavaScript off */
+.lg-noscript { color: #fff; padding: 24px; }
+.lg-noscript a { color: #9db5ff; }
 /* arriving from another page (n21): the logo is on screen from the first frame at full strength, no fade-in and its
    words already in place (arrive-fade.js); it only fades out, over --motion-out (loader.js hide(true)) */
 html.lg-arriving .lg-transition.on { opacity: 1; animation: none; }
@@ -748,7 +763,7 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
 .i-drill { margin-bottom: 12px; border-color: rgba(91,141,239,.35); }
 .drill-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .drill-head h3 { margin: 0; }
-.drill-actions { display: flex; gap: 6px; }
+.drill-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .drill-intro { margin: 8px 0 10px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 .drill-empty { margin: 8px 0 2px; color: var(--muted); font-size: 12.5px; }
 .drill-more { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; }
@@ -809,14 +824,16 @@ body.demo .pin, body.demo #mPin, body.demo #mCopy { display: none !important; }
   .drawer-tabs { display: flex; }
   .close-drawer { display: none; }
 }
-@media (max-width: 1279px) { .stream-cols, .row { grid-template-columns: 82px 72px minmax(130px, 1fr) minmax(170px, 1.4fr) 14px minmax(160px, 1.2fr) minmax(130px, 1.3fr) 28px; } .r-proto, .stream-cols span:nth-child(7) { display: none; } .level { display: none; } }
+/* the map's event list: "android.badbox2" on one line. The time and the request give the room; the services list keeps its own columns */
+@media (min-width: 1440px) { body:not(.svc) .stream :is(.stream-cols, .row) { grid-template-columns: 72px 74px minmax(126px, 1.1fr) minmax(0, 1.5fr) 14px minmax(0, 1.35fr) 76px minmax(0, 1.2fr) 28px; } }
+@media (max-width: 1279px) { .stream-cols, .row { grid-template-columns: 82px 72px minmax(0, 1fr) minmax(0, 1.4fr) 14px minmax(0, 1.2fr) minmax(0, 1.3fr) 28px; } .r-proto, .stream-cols span:nth-child(7) { display: none; } .level { display: none; } }
 @media (max-width: 1099px) {
   :root { --left-w: 0px; }
   #btnDrawer, .close-drawer { display: inline-grid; }
   .drawer { width: min(360px, 88vw); left: 0; top: 0; bottom: 0; border-radius: 0 var(--r) var(--r) 0; z-index: 8; background: var(--surface-solid);
     transform: translateX(-102%); transition: transform .22s ease; padding-top: calc(14px + env(safe-area-inset-top)); }
   .drawer.open { transform: none; }
-  .stream-cols, .row { grid-template-columns: 80px 72px minmax(120px, 1fr) minmax(160px, 1.3fr) 14px minmax(150px, 1.2fr) 28px; }
+  .stream-cols, .row { grid-template-columns: 80px 72px minmax(0, 1fr) minmax(0, 1.3fr) 14px minmax(0, 1.2fr) 28px; }
   .r-req, .stream-cols span:nth-child(8) { display: none; }
   .i-grid { grid-template-columns: 1fr; }
 }
@@ -1236,7 +1253,7 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .ac-go { background: rgba(245, 181, 74, .18) !important; border-color: rgba(245, 181, 74, .55) !important; color: #f5d9a8 !important; }
 .ac-msg { display: grid; gap: 8px; font-size: 13px; color: var(--text-2); } .ac-msg:empty { display: none; }
 .ac-msg.bad { color: #ffb4b6; } .ac-msg.ok { padding: 12px; border-radius: 12px; background: rgba(143, 240, 196, .06); border: 1px solid rgba(143, 240, 196, .25); }
-.ac-msg .pill-btn { justify-self: start; text-decoration: none; }
+.ac-msg .pill-btn { justify-self: start; } :is(.ac-msg, .lg-transition) .pill-btn { text-decoration: none; }
 .ac-code { font: 600 16px "Geist Mono", ui-monospace, monospace; color: #f5d9a8; letter-spacing: .03em; }
 .ac-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
@@ -1249,7 +1266,9 @@ details.mp-mini.kev > summary { color: #ff9a9e; }
 .lgs-opt span, .account-btn .acct-name, .intro-gear .acct-name, .fchip.part .part-open {
   white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 /* short fixed values (an IP address, a time, a count) never break mid-value: the table scrolls sideways instead (2026-12-08) */
-.hosts td.nw { white-space: nowrap; overflow-wrap: normal; }
+.hosts td.nw { white-space: nowrap; overflow-wrap: normal; max-width: none; }
+/* a label goes under its address when the column, as wide as its longest value and no more, has no room beside it */
+.hosts td.nw:has(> .hp-shared) { white-space: normal; width: 1px; }
 /* the drill lists: words stay whole ("Sinkhole", "ACCRA"), lines break between them; a list wider than the dialog scrolls */
 .drill-table td { overflow-wrap: break-word; }
 /* contrast (WCAG AA): the red of Critical and the severity labels, lighter as text on the dark cards */
@@ -1383,3 +1402,69 @@ a.i-kpi.i-pat { color: inherit; text-decoration: none; }   /* the pattern tiles 
   border: 1px solid rgba(255, 197, 61, .35); text-decoration: none; }
 .hp-shared:hover { background: rgba(255, 197, 61, .2); }
 .hp-shared:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* words, names and addresses in a table stay whole and a table wider than its frame
+   scrolls sideways in it. "anywhere" let a column shrink to one letter; long hashes and codes keep it,
+   and so does the Detail of an audit event, on a narrow window (below 1440 px) down to a smallest width */
+:root :is(.table-wrap, .it-tablewrap, .bh-scroll, .pt-devices) :is(td, th):where(:not(.adm-detail)) { overflow-wrap: break-word; }
+/* a hyphen is a place to break a line: a time in the accounts' and audit tables has room for its date, and a CVE number is one piece */
+.adm-table td.mono { min-width: calc(10ch + 16px); }
+:is(.hosts, .st-table, .dz-table, .bh-table, .svc-itab, .cb-table) :is(td.one-line, td .one-line), :is(.bh-facts, .mg-foot, .r-ep, .au-tools) .one-line { white-space: nowrap; }
+@media (max-width: 700px) { :is(.hosts, .st-table, .dz-table, .bh-table, .svc-itab, .cb-table) td .one-line:has(> .one-line) { white-space: normal; } }
+@media (max-width: 1439px) { td.adm-detail { min-width: 140px; } }
+@media (max-width: 1599px) {
+  /* .keep-last: the last column of a table, its buttons, stays in view; a line and a fade at its edge show that the text goes on
+     under it, and go once nothing is hidden (a browser without scroll-state queries keeps them). right: -1px: at the end of
+     scrolling a part of a pixel can be left over, and with 0 the column would still count as kept. Its colour is the card's: a
+     hovered or marked row's tint ends before it */
+  .keep-last :is(td, th):last-child:not([colspan]) { position: sticky; right: -1px; background: var(--surface-solid); container-type: scroll-state; }
+  .keep-last :is(td, th):last-child:not([colspan])::before { content: ""; position: absolute; inset: 0 100% 0 auto; width: 28px; pointer-events: none;
+    border-right: 1px solid var(--border-strong); background: linear-gradient(to left, var(--surface-solid), transparent) border-box; }
+  @container not scroll-state(stuck: right) { .keep-last :is(td, th):last-child:not([colspan])::before { content: none; } }
+}
+/* a narrow window: the accounts' kept column is only as wide as its longest word, so the role beside it stays in view */
+@media (max-width: 900px) {
+  #usersTable td.adm-act-cell { min-width: 126px; width: 126px; } #usersTable .adm-actions .pill-btn { white-space: normal; text-align: left; } #usersTable td.adm-name { min-width: 160px; }
+}
+/* .st-table: the titles and the room of .hosts, its cells wrap */
+.st-table { border-collapse: collapse; } .st-table :is(th, td) { padding: 6px 8px; text-align: left; } .st-table th { font-weight: 500; color: var(--muted); font-size: 11px; }
+#pkList .pill-btn + .pill-btn { margin-left: 8px; }
+/* your passkeys on a phone: a name and two whole dates fill the line, so the buttons stand under them */
+@media (max-width: 480px) {
+  #pkList tr { display: grid; grid-template-columns: minmax(0, 1fr) 86px 86px; column-gap: 8px; align-items: center; padding: 6px 0; } #pkList :is(th, td) { padding: 1px; }
+  #pkList td:last-child { grid-column: 1 / -1; position: static; background: none; } #pkList td:last-child::before { content: none; } #pkList th:last-child { display: none; }
+}
+/* phones: a button too long for its card wraps its words */
+@media (max-width: 700px) {
+  :root :is(.pill-btn, .lg-btn):not(td *) { white-space: normal; max-width: 100%; }
+  .adm-tabs button { padding: 6px 9px; }
+}
+/* .row-cards (row-cards.js: up to which width, for which tables): a row is a card, so no button lies to the side:
+   one line per column with its title before it, as in the Task monitor (.tm-tm; here row-cards.js gives data-label),
+   the buttons last. The title floats: a cell here holds several parts, and each would be a grid's own. A name has the whole line under
+   its title, so that it stays in one piece. The head stays for screen
+   readers; the titles that sort stay in view above the cards. :not(#_) names nothing: it gives a rule the weight of an id, so it stands over the tables' own */
+.dz-table:has(> .row-cards):not(.nb-grow) { max-height: 80vh; }
+:root .row-cards:not(#_) { display: block; position: relative; }
+:root .row-cards:not(#_) > tbody, :root .row-cards:not(#_) > tbody > tr { display: block; }
+:root .row-cards:not(#_) > tbody > tr { padding: 6px 0; border-bottom: 1px solid var(--border); }
+:root .row-cards:not(#_) > tbody > tr > td { display: block; max-width: none; border: 0; white-space: normal; }
+:root .row-cards:not(#_) > tbody > tr > td:not([colspan]) { width: auto; min-width: 0; padding: 3px 10px; overflow: visible; text-align: left; }
+:root .row-cards:not(#_) > tbody > tr > td:last-child:not([colspan]) { position: static; background: none; container-type: normal; }
+:root .row-cards:not(#_) > tbody > tr.adm-alert { background: rgba(229,72,77,.06); } :root .row-cards:not(#_) > tbody > tr.adm-alert > td { background: none; }      /* the whole card, not its cells */
+:root .row-cards:not(#_) > tbody > tr.au-group > th { display: block; border: 0; }
+:root .row-cards:not(#_) > tbody > tr > td:last-child:empty:not([data-label]) { display: none; }
+:root .row-cards:not(#_) > tbody > tr > td[data-label]:not(:is(.dz-act, .dz-name)) { display: flow-root; padding-left: 106px; }
+:root .row-cards:not(#_) > tbody > tr > td:last-child:not([data-label])::before { content: none; }
+:root .row-cards:not(#_) > tbody > tr > td[data-label]::before { content: attr(data-label); content: attr(data-label) / ""; position: static; float: left; width: 90px; margin-left: -96px;
+  border: 0; background: none; color: var(--muted); font-family: var(--font); font-weight: 400; }
+:root .row-cards:not(#_) > tbody > tr > td:is(.dz-act, .dz-name)[data-label]::before { float: none; display: block; width: auto; margin: 0 0 3px; }
+:root .row-cards:not(#_) > tbody > tr > td :is(.pill-btn, .lg-btn, .dz-pill) { white-space: normal; max-width: 100%; flex-wrap: wrap; }
+:root .row-cards:not(#_) > tbody > tr > td.dz-act .lg-btn { margin: 3px 6px 3px 0; }
+:root .row-cards:not(#_) > thead:not(:has(.dz-sortable)), :root .row-cards:not(#_) > thead > tr > th:not(.dz-sortable) { display: block; position: absolute; width: 1px; height: 1px;
+  right: auto; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root .row-cards:not(#_) > thead:has(.dz-sortable), :root .row-cards:not(#_) > thead:has(.dz-sortable) > tr { display: flex; flex: 1; flex-wrap: wrap; }
+:root .row-cards:not(#_) > thead > tr > th.dz-sortable { display: block; flex: 1 0 auto; position: static; }
+/* the last tile's own colour runs on to the end of its row: no empty grey field */
+.i-kpis > :last-child { position: relative; }
+.i-kpis > :last-child::after { content: ""; position: absolute; inset: 0 auto 0 calc(100% + 1px); width: 100vw; background: var(--surface-solid); pointer-events: none; }

@@ -32,6 +32,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import zip_limits
+
 API_URL = "https://transform.shadowserver.org/api2/"
 DL_URL = "https://dl.shadowserver.org/"
 FILE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}-[A-Za-z0-9_.-]{1,180}\.csv$")
@@ -203,8 +205,9 @@ def _get(url: str, timeout: int):
     raise ApiError(f"the download was redirected more than {MAX_REDIRECTS} times: refused")
 
 
-def _download(it: dict, dest_dir: Path, max_bytes: int, timeout: int = 120):
-    """(path, size, sha256) of one report file, checked, or raises ApiError. Written to .<file>.part first."""
+def _download(it: dict, dest_dir: Path, max_bytes: int, timeout: int = 120, keep_free: int = 0):
+    """(path, size, sha256) of one report file, checked, or raises ApiError. Written to .<file>.part first.
+    keep_free: so much of the disk stays free (zip_limits.need_free)."""
     import requests
     dest, part = dest_dir / it["file"], dest_dir / f".{it['file']}.part"
     h, size = hashlib.sha256(), 0
@@ -219,6 +222,7 @@ def _download(it: dict, dest_dir: Path, max_bytes: int, timeout: int = 120):
                     size += len(chunk)
                     if size > max_bytes:
                         raise ApiError(f"larger than {max_bytes // 2**20} MB (ZIP_MAX_UNPACKED_MB)")
+                    zip_limits.need_free(dest_dir, keep_free, len(chunk))
                     h.update(chunk)
                     fh.write(chunk)
         with open(part, "rb") as fh:
@@ -229,13 +233,15 @@ def _download(it: dict, dest_dir: Path, max_bytes: int, timeout: int = 120):
         return dest, size, h.hexdigest()
     except requests.RequestException as exc:
         raise ApiError(type(exc).__name__) from None
+    except zip_limits.LowDisk as exc:
+        raise ApiError(str(exc)) from None
     finally:
         if part.exists():
             part.unlink()
 
 
 def pull(base_dir: Path, attach_dir: Path, days: int, threads: int, stats, log, env=None, refetch: bool = False,
-         max_mb: int = 2048) -> int:
+         max_mb: int = 2048, keep_free: int = 0) -> int:
     """Download the reports of the last `days` days (UTC) that are not downloaded yet. Returns how many were new.
     Raises ApiError when the API cannot be used at all this run (the caller may then read the mailbox)."""
     env = env if env is not None else os.environ
@@ -287,7 +293,7 @@ def pull(base_dir: Path, attach_dir: Path, days: int, threads: int, stats, log, 
 
         def one(it):
             try:
-                _, size, digest = _download(it, attach_dir, max_mb * 2**20)
+                _, size, digest = _download(it, attach_dir, max_mb * 2**20, keep_free=keep_free)
                 return it, size, digest, ""
             except ApiError as exc:
                 return it, 0, "", str(exc)

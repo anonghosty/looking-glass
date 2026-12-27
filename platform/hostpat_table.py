@@ -46,6 +46,7 @@ import re
 from flask import abort, g, jsonify, request
 
 import hostpat_detect as hp
+import much_viewed
 import shares
 
 CODE_RX = re.compile(r"^(?:LG-(?:O|XO)-[0-9A-F]{8}|LG-AB-[0-9A-F]{10})$")
@@ -253,8 +254,8 @@ def install(app, ctx):
 
     def rows_of(res, p, hosts):
         only = set(hosts)
-        H = {ip: {"ts": [], "rep": set(), "kinds": set(), "names": set(), "infs": set(), "crit": 0, "city": "", "per": {},
-                  "x": {}} for ip in hosts}
+        H = {ip: {"ts": [], "rep": set(), "kinds": set(), "infs": set(), "crit": 0, "city": "", "per": {},
+                  "x": {}, "calls": []} for ip in hosts}
         # the pattern's infection names: their cross-report codes (LG-X) per host, as combos.Matcher matches them
         inf_names = {it[4:] for it in p["items"] if it.startswith("inf:")}
         import intel as I
@@ -273,8 +274,8 @@ def install(app, ctx):
                 k = e.get("attack_class") if comms else e.get("family")
                 if k:
                     h["kinds"].add(k)
-                h["names"].add((e.get("infection") or "unknown") if comms else rep)
-                if comms:                                  # the follow-up counts infections, as the map's window does
+                if comms:                                  # infections only: a services report is no name to explain, a scan no beacon
+                    h["calls"].append(e["_t"])
                     h["infs"].add(e.get("infection") or "unknown")
                 h["crit"] += e.get("severity") == "critical"
                 h["city"] = h["city"] or e.get(fields["city"]) or ""
@@ -289,7 +290,7 @@ def install(app, ctx):
         for ip in hosts:
             h = H[ip]
             ts = sorted(h["ts"])
-            reasons, score = followup_signs.signs(h["kinds"], h["rep"], h["infs"], followup_signs.rhythm(ts)[1], h["crit"])
+            reasons, score = followup_signs.signs(h["kinds"], h["rep"], h["infs"], followup_signs.rhythm(sorted(h["calls"]))[1], h["crit"])
             a = str(asn_of.get(ip) or "unknown")
             combo, ckey = combo_of({it: x["rep"] for it, x in h["per"].items()}, h["rep"])
             xcodes = []
@@ -300,7 +301,7 @@ def install(app, ctx):
                     xseen.setdefault(xcodes[-1], (nm.lower(), parts))
             rows.append({"combo": combo, "combo_key": ckey, "xcodes": xcodes,
                          "ip": ip, "asn": a, "network": net_name(a), "city": h["city"], "events": len(ts),
-                         "reports": sorted(h["rep"]), "kinds": sorted(h["kinds"]), "infections": sorted(h["names"]),
+                         "reports": sorted(h["rep"]), "kinds": sorted(h["kinds"]), "infections": sorted(h["infs"]),
                          "followup": reasons, "score": score, "first": hm(ts[0] if ts else 0), "last": hm(ts[-1] if ts else 0),
                          "in_memory": bool(ts),
                          "per": {it: {"events": x["events"], "first": hm(x["t0"]), "last": hm(x["t1"]), "reports": sorted(x["rep"])}
@@ -395,6 +396,7 @@ def install(app, ctx):
         res, p, orgs, kind, rows = sel["res"], sel["p"], sel["orgs"], sel["kind"], sel["rows"]
         items = sorted(p["items"], key=lambda k: ({"inf": 0, "rep": 1, "cve": 2}.get(k.split(":")[0], 3), item_text(k).lower()))
         out_rows = sel["shown"] if want_section else rows
+        much_viewed.saw_ips((r["ip"] for r in out_rows[:MAX_ROWS]), False)
         lgo = "" if kind in ("A", "pair") else (p.get("code") or hp.pattern_code(p["items"]))
         return dict(code=code or p.get("code") or "", pair=p.get("pair") or "", kind=kind, lgo=lgo, org=org, day=res["day"],
                     section=sel["section"],
@@ -456,6 +458,7 @@ def install(app, ctx):
         latest, rows = list_rows(tab, scope)
         if not latest:
             return jsonify(day=None, rows=[], total=0)
+        much_viewed.saw_ips((r.get("ip") for r in rows), False)
         return jsonify(day=latest["day"], tab=tab, rows=rows, total=len(rows), columns=LIST_COLUMNS[tab])
 
     # ---------------------------------------------------------------- the same lists scoped to another page's data
@@ -569,12 +572,12 @@ def install(app, ctx):
         one, many = ("pattern", "patterns") if tab in ("patterns", "cross") else ("address", "addresses")
         what = one if len(rows) == 1 else many
         spec = {"platform_label": "Organisational patterns", "csv_name": None if alone else f"{base}.csv", "title": title,
-                "selection": title, "day": latest["day"], "generated_by": (ctx.get("signed_by") or (lambda u: u))(me()),
+                "selection": "The whole list", "day": latest["day"], "generated_by": (ctx.get("signed_by") or (lambda u: u))(me()),
                 "scope": (ctx.get("scope_text") or (lambda: ""))(), "demo": False,
                 "intro": f"{len(rows):,} {what} in the list {title} on {latest['day']}.", "summary_points": [],
                 "kpis": [(f"{len(rows):,}", "addresses" if tab == "shared" else "patterns"),
                          (f"{len({o['asn'] for x in rows for o in x['organisations']}):,}", "organisations"),
-                         (f"{sum(x['hosts'] for x in rows):,}", "hosts")],
+                         *([] if tab == "shared" else [(f"{sum(x['hosts'] for x in rows):,}", "hosts")])],     # shared: its addresses again
                 "priorities": None, "enrichment": enr, "enrichment_stats": stats, "enrichment_note": note,
                 "columns": cols, "rows": prow, "total": len(rows), "breakdowns": [], "charts": [], "glossary": [], "sources": []}
         pdf = reports_pdf.build(spec)

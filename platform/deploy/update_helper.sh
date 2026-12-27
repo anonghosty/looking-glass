@@ -23,8 +23,6 @@ name_check() {
   else python3 -I -X "$LG_PYX" "$project/deploy/service_unit.py" name-check --name "$base" || exit 2; fi
 }
 unit_dir=/etc/systemd/system
-root="$project"
-if [[ -f "$(dirname "$project")/database/shadowserver_pipeline.py" ]]; then root="$(dirname "$project")"; fi
 case "${1:-}" in install|status|remove) name_check ;; esac
 case "${1:-}" in
   install)
@@ -36,11 +34,12 @@ case "${1:-}" in
     # the unit files from their templates (deploy/service_unit.py render-unit: the home hidden but the Looking Glass
     # folder, git with a home of its own and no login), always as the installation's user: service_unit.py refuses root,
     # and the installer runs this script with sudo (P02-1; as library_copy.py below)
+    # what an update may change (the platform's folder, or the one above with the pipeline in it) is service_unit.py's answer too
     as_user=(); pyx="$LG_PYX"
     if [[ "$(id -u)" = 0 ]]; then as_user=(sudo -u "$user"); pyx="$LG_PYX_OTHER"; fi
     for x in service path; do
       "${as_user[@]}" python3 -I -X "$pyx" "$project/deploy/service_unit.py" render-unit --kind update --part "$x" --user "$user" --project "$project" \
-        --root "$root" --name "$name" --out "$project/deploy/$name.$x"
+        --name "$name" --out "$project/deploy/$name.$x"
     done
     # the local copy of the library files moves once from the home folder into the update helper's own folder, which
     # it can write (/var/lib/<name>; it sees nothing of the home): deploy/library_copy.py, said here and in

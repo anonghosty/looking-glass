@@ -187,6 +187,10 @@ try:
     print("Small helpers")
     ok("next= keeps same-site paths only", auth._safe_next("/findings?x=1") == "/findings?x=1" and auth._safe_next("//evil.example") == "/"
        and auth._safe_next("/\\evil.example") == "/" and auth._safe_next("https://evil.example/") == "/" and auth._safe_next("") == "/")
+    odd = [chr(n) for n in (*range(33), 0x5c, *range(0x7f, 0xa1), 0x2028, 0x2029, 0x3000, 0xfeff)]
+    ok("...and none with white space, a backslash or a control character, wherever it stands",
+       [hex(ord(x)) for x in odd for n in ("/" + x + "a", "/a" + x + "b", "/a" + x) if auth._safe_next(n) != "/"] == []
+       and auth._safe_next("/findings?q=two%20words&x=\u00e9") == "/findings?q=two%20words&x=\u00e9")
     os.environ["LG_COV_INT"] = "not-a-number"
     ok("a .env number that is not a number: the default", auth._env_int("LG_COV_INT", 7, 1, 10) == 7)
     os.environ["LG_COV_INT"] = "999"

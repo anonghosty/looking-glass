@@ -168,6 +168,12 @@ if o:
    "<1% of the devices, on more than one day" in o["tiles"], o["tiles"])
     ok("researchers' notes: 6 of 9 shown, 'The first 6 of 9 notes are shown.'", o["notes0"] == 6 and "The first 6 of 9 notes are shown." in o["ntext"], o["ntext"])
     ok("...and a click shows all 9", o["notes1"] == 9, o["notes1"])
+SVC_ENTRY = {"kind": "x", "code": "LG-X-00000001", "name": "scan_rdp", "section": "services", "report": "scan_rdp", "parts": [["scan_rdp", ["a"]], ["scan_ssl", ["b"]]], "notes": []}
+for titles in ({"scan_rdp": "Accessible Remote Desktop Service", "scan_ssl": "Accessible TLS"}, None):
+    o = ran("a services code", *H.run(JS, [s, dict(SVC_ENTRY, **({"titles": titles} if titles else {}))]))
+    told = " | ".join((o or {}).get("ntext", []))
+    ok("a services code: its reports by their titles, no stored name" if titles else "NEGATIVE: a code without titles: the names it has",
+       bool(o) and (("Accessible TLS" in told and "scan_" not in told) if titles else "scan_ssl" in told), told)
 
 # ---------------------------------------------------------------- review.js (the whole page)
 SRC = H.page_src("review.js")
@@ -192,6 +198,47 @@ if o:
     ok("...and a click shows all 15", o["then"] == 15 and o["gone"], o)
     ok("a drill-down with nothing ticked, no organisation: its own view first, the whole combination as context", o["tabs"] ==
        [["The drill-down", "120 devices the analyst selected: what the report covers (last seen 2026-11-20)"], ["The whole combination (context)", "the combination LG-C-00000001"]], o)
+# the combination's meaning still being worked out: said, never "No note", and this card alone is filled in later
+JS_LATER = r"""
+const R = JSON.parse(process.argv[1]), LATER = [], real = setTimeout; document.body.dataset.fid = "7"; window.LGFindingsLive = null;
+const first = JSON.parse(JSON.stringify(R)); first.researcher = { what: "Its meaning is still being worked out.", looking: true, finding: null, notes: [], notes_total: 0 };
+let answer = first; const myFetch = async () => ({ ok: !(R.refused && answer === R), status: 200, json: async () => answer });
+((fetch, setTimeout) => {""" + SRC + r"""})(myFetch, (f, ms) => { if (ms === 4000) LATER.push(f); return 1; });
+real(async () => {
+  const main = document.getElementById("rvMain"), said = () => lines(main.querySelector(".rv-researcher")), out = { before: said(), later: LATER.length };
+  const tabs = main.querySelector(".rv-tab"); if (LATER.length) await LATER.shift()(); out.still = LATER.length;
+  answer = R; if (LATER.length) await LATER.shift()();
+  out.after = said(); out.end = LATER.length; out.same = tabs === main.querySelector(".rv-tab"); out.errs = ERRS; console.log(JSON.stringify(out));
+}, 30);
+"""
+o = ran("the review page, a meaning still being worked out", *H.run(JS_LATER, dict(rev, researcher=dict(rev["researcher"], what="What it stands for"))))
+if o:
+    ok("a review whose combination is still being worked out says so, never 'No note'", "Its meaning is still being worked out." in o["before"]
+       and "The researchers' notes show here once it is worked out." in o["before"] and not any(x.startswith("No note") for x in o["before"]), o)
+    ok("...it asks again while the answer says so, and no more after", o["later"] == 1 and o["still"] == 1 and o["end"] == 0, o)
+    ok("...then the words and the notes stand there, the rest of the page untouched", "What it stands for" in o["after"] and o["same"] and not o["errs"], o)
+o = ran("the review page, refused when it asks again", *H.run(JS_LATER, dict(rev, refused=True)))
+if o:
+    ok("...refused when it asks again (signed out): said on the card, and not asked for ever", o["end"] == 0 and o["same"] and not o["errs"]
+       and "It could not be read again. Open the page again." in o["after"], o)
+# the analyst's code turns out to lie on the other platform: the views are drawn anew, the one that is open stays open
+JS_OTHER = r"""
+const R = JSON.parse(process.argv[1]), LATER = [], real = setTimeout; document.body.dataset.fid = "7"; window.LGFindingsLive = null;
+let answer = R; const myFetch = async () => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(answer)) });
+((fetch, setTimeout) => {""" + SRC + r"""})(myFetch, (f, ms) => { if (ms === 4000) LATER.push(f); return 1; });
+real(async () => {
+  const main = document.getElementById("rvMain"), tab = (k) => main.querySelectorAll(".rv-tab").find((b) => b.dataset.k === k);
+  const now = () => ({ open: main.querySelectorAll(".rv-tab").filter((b) => b.getAttribute("aria-selected") === "true").map((b) => b.dataset.k),
+    plats: main.querySelectorAll("iframe").filter((f) => !f.hidden).map((f) => new URL(f.src, "http://x").searchParams.get("plat")), boxes: main.querySelectorAll(".rv-views").length });
+  const out = {}; tab("a").click(); out.before = now(); answer = { ...R, plat_analyst: "comms", views_looking: false };
+  if (LATER.length) await LATER.shift()(); out.after = now(); out.end = LATER.length; out.errs = ERRS; console.log(JSON.stringify(out));
+}, 30);
+"""
+o = ran("the review page, the analyst's code on the other platform", *H.run(JS_OTHER, dict(rev, plat_analyst="services", views_looking=True,
+                                                                                         finding=dict(rev["finding"], review=dict(rev["finding"]["review"], codes=["LG-X-00000002"])))))
+if o:
+    ok("the analyst's view goes to the right platform once its code is known, still open and drawn once", o["before"] == {"open": ["a"], "plats": ["services"], "boxes": 1}
+       and o["after"] == {"open": ["a"], "plats": ["comms"], "boxes": 1} and o["end"] == 0 and not o["errs"], o)
 rev["finding"]["network"] = "Net A"
 o = ran("the review page of one organisation", *H.run(JS, rev))
 if o:
@@ -227,6 +274,22 @@ if o:
     ok("Reports: 'Top 10 of 26 reports, the most first.'", "Top 10 of 26 reports, the most first." in head.get("Reports in the advisories sent", []),
        head.get("Reports in the advisories sent"))
 
+# figures still being worked out (202, being_worked.py): a page that says it can ask again, and does
+UNTIL = re.search(r"^    async untilIn\(ask, on\) \{.*?^    \},\n", H.page_src("loader.js"), re.M | re.S)
+WAITS = r"""
+const asked = [], real = setTimeout, WAIT = JSON.parse(process.argv[1]).wait; let left = 2;
+const myFetch = async (url, o) => { url = String(url); if (url.includes(WAIT)) { asked.push((o && o.headers && o.headers["X-LG-Poll"]) || "");
+  if (left-- > 0) return { ok: true, status: 202, json: async () => ({ working: true, what: "Made-up figures are being worked out", retry_after: 3 }) }; } return fetch(url); };
+Object.assign(window.LGLoader, {""" + (UNTIL.group(0).replace("setTimeout(ok, 3000)", "real(ok, 1)") if UNTIL else "") + r"""});
+"""
+o = ran("the advisory portal, its figures being worked out", *H.run(WAITS + r"""
+ROUTES.push(["/api/advisory/dashboard", 200, JSON.parse(process.argv[1]).data]);
+((fetch) => {""" + SRC + r"""})(myFetch);
+real(() => { console.log(JSON.stringify({ asked, said: lines(document.getElementById("apMain")).slice(0, 400), errs: ERRS })); }, 80);
+""", {"wait": "/api/advisory/dashboard", "data": dash}))
+if o:
+    ok("...it asks again until they are in, then shows them", o["asked"] == ["1", "1", "1"] and "Top 20 of 57 recipients, the most first." in o["said"] and not o["errs"], o)
+
 # ---------------------------------------------------------------- advisory.js (the whole page)
 SRC = H.page_src("advisory.js")
 print(f"== advisory.js ({os.path.basename(H.page_path('advisory.js'))})")
@@ -261,6 +324,26 @@ if o:
        o["again"].startswith("5 of these 900 devices were reported again") and "3 of them are among the 500 listed below" in o["again"], o["again"])
     ok("a 300-byte file reads '300 bytes', never '0 KB'", any(t.endswith("300 bytes") for t in o["files"]) and not any(t.endswith(" 0 KB") for t in o["files"]),
        (o["files"], o["errs"]))
+
+o = ran("the advisory page, a code being worked out", *H.run(WAITS + r"""
+const [IDX0, NET0, AG] = JSON.parse(process.argv[1]).data;
+document.body.dataset.fid = "7"; window.LGFindingsLive = null;
+ROUTES.push(["/again", 200, AG], ["/net?", 200, NET0], ["/api/advisory/7", 200, IDX0]);
+((fetch) => {""" + SRC + r"""})(myFetch);
+real(() => { console.log(JSON.stringify({ asked, said: lines(document.getElementById("avMain")), errs: ERRS })); }, 120);
+""", {"wait": "/net?", "data": [idx, net, again]}))
+if o:
+    ok("...it asks again until it is in, then shows the organisation's data", o["asked"] == ["1", "1", "1"] and any(x.endswith(": its data") for x in o["said"])
+       and not any("being worked out" in x for x in o["said"]) and not o["errs"], (o["asked"], o["said"][:12], o["errs"]))
+# known by reading before: the answer has each code's meaning, or a sentence in its place; the page prints neither. NEGATIVE: a page that printed them is caught
+MEANT = ("Its meaning is still being worked out.", "A made-up meaning of a code")
+coded = {**idx, "finding": {**idx["finding"], "codes": [{"code": f"LG-C-0000000{i}", "text": t} for i, t in enumerate(MEANT)]}}
+shown = []
+for more in ("", 'document.getElementById("avMain").append(...IDX0.finding.codes.map((c) => { const p = document.createElement("p"); p.textContent = c.text; return p; }));'):
+    o = ran("the advisory page, a finding with codes", *H.run(JS.replace("  const ag =", f"  {more} const ag =").replace("again: ag,", "again: ag, all: main.textContent,"), [coded, net, again]))
+    shown.append([t in (o or {}).get("all", "") for t in MEANT] if o and o["all"] else None)
+ok("the advisory page prints no code's meaning, nor that one is still being worked out", shown[0] == [False, False], shown)
+ok("...NEGATIVE: a page that did is caught", shown[1] == [True, True], shown)
 
 print()
 print(f"{passed}/{passed + failed} checks passed" + (f"; {failed} FAILED" if failed else ""))

@@ -27,20 +27,15 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from sees_letters import LETTERS, letters
+
 PLAT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1")
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], _env)
+    from sees_letters import browser_tools
+    browser_tools(__file__)
 if not sync_playwright:
     print("SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run the Escape layers' browser check")
     sys.exit(77)
@@ -275,6 +270,8 @@ def fresh(pg, origin):
 
 def run(p, origin):
     b = p.chromium.launch()
+    blind = letters(b.new_page())
+    ok(LETTERS, not blind, blind)
     ctx = b.new_context(viewport={"width": 1280, "height": 800})
     pg = ctx.new_page()
     errs = []

@@ -20,6 +20,8 @@ import shutil
 import socket
 import sys
 import tempfile
+import time
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -93,6 +95,15 @@ try:
     q = next(e for e in att["entries"] if e["name"] == "Quietbot")
     ok("ATT&CK: Markdown links and citations removed", "](" not in q["description"] and "Citation" not in q["description"]
        and q["description"].startswith("Quietbot is a made-up banking trojan used by Fixture Group."), q["description"])
+    said = ON.attack_text("One  (Citation: Made Up 2020)(Citation: " + "x" * 200 + ") two (Citation: Other). A mark (Citation: without its end")
+    ok("ATT&CK: marks one behind the other and a long one removed, one without its end stays", said == "One two. A mark (Citation: without its end", said)
+    t0 = time.monotonic()
+    ON.attack_text("(Citation:" * 10_000)
+    ok("ATT&CK: 100,000 characters of marks without their end: answered at once", time.monotonic() - t0 < 1, time.monotonic() - t0)
+    for what, text in (("brackets", "[" * 100_000), ("links", "[a](http://" * 9_000)):
+        t0 = time.monotonic()
+        said = ON.attack_text(text)
+        ok(f"ATT&CK: 100,000 characters of {what} without their end: answered at once", said and time.monotonic() - t0 < 1, time.monotonic() - t0)
     ok("ATT&CK: own page kept apart from references", q["url"] == "https://attack.mitre.org/software/S9001" and q["id"] == "S9001"
        and q["references"] == ["https://example.org/quietbot-report"], q)
     ok("ATT&CK: MITRE's notice read from the bundle", "The MITRE Corporation" in att["notice"])
@@ -231,10 +242,8 @@ try:
            NS.also_text(c2))
         import reports_pdf as RP
         S = RP.styles()
-        head, rest = RP.enrichment_block("herdbot", c2, "", S, 400)
-        # the whole card: its first lines are kept together with the heading (shorter since the references moved to
-        # the References section, 2026-11-18), the rest flows after it
-        txt = " ".join(getattr(f, "text", "") for f in list(getattr(head, "_content", None) or []) + list(rest))
+        head = RP.enrichment_block("herdbot", c2, "", S, 400)
+        txt = " ".join(getattr(f, "text", "") for f in list(getattr(head, "_content", None) or []))
         ok("analysis PDF card prints the source line and the other sources", "Also described by" in txt and "CC0 1.0" in txt, txt[:160])
         ok("Definitions: which sources know a name", A.NAME_SOURCES.known_by("herdbot") == ["MISP Galaxy · Botnet cluster", "MITRE ATT&CK"]
            and A.NAME_SOURCES.known_by("x", "win.x") == ["Malpedia"] and A.NAME_SOURCES.known_by("no-such-name-anywhere") == [])
@@ -360,6 +369,17 @@ try:
     FN.download = lambda url: (_ for _ in ()).throw(ValueError("Expecting value: line 1 column 1"))   # not JSON
     rc = FN.main(["--force", "--only", "attack"])
     ok("a download that is not valid JSON keeps the old copy", rc == 1 and ON.OfflineNames(tmp).status()["mitre-attack"]["entries"] == 3)
+    for error, plain in ((ValueError("Expecting value: line 1 column 1"), "its answer could not be read"), (OSError(28, "No space left on device"), "it could not be downloaded or saved"),
+                         (urllib.error.URLError(OSError(101, "Network is unreachable")), "the server could not be reached"),
+                         (urllib.error.HTTPError("https://example.org/", 503, "made up", {}, None), "the server answered 503")):
+        FN.download = lambda url, error=error: (_ for _ in ()).throw(error)
+        FN.main(["--force", "--only", "attack"])
+        with open(os.path.join(tmp, "names_refresh.json"), encoding="utf-8") as f:
+            said = json.load(f)["message"]
+        with open(os.path.join(tmp, "names_refresh.log"), encoding="utf-8") as f:
+            logged = f"FAILED: {error} (" in f.read()
+        ok(f"{type(error).__name__}: a plain sentence for the page, the program's own words in the refresh log only",
+           f"old copy kept: {plain})" in said and str(error) not in said and logged, said)
     ok("downloads only from GitHub over https", all(u.startswith(("https://raw.githubusercontent.com/", "https://api.github.com/repos/"))
                                                     for u in [ON.MISP_URL.format(c) for c in ON.MISP_CLUSTERS] + list(ON.ATTACK_URLS.values())
                                                     + [AMAP.KEV_TREE, AMAP.KEV_RAW]))
@@ -368,7 +388,7 @@ try:
     import subprocess
     sch = os.path.join(tmp, "my lg")
     os.makedirs(os.path.join(sch, "manage")); os.makedirs(os.path.join(sch, "bin"))
-    for f in ("offline_names.py", "attack_map.py", "filesig.py", "reqjson.py"):   # attack_map imports reqjson (JSON bodies)
+    for f in ("offline_names.py", "attack_map.py", "filesig.py", "reqjson.py", "stored_text.py"):   # what attack_map imports
         shutil.copy(os.path.join(ROOT, f), os.path.join(sch, f))
     shutil.copy(os.path.join(ROOT, "manage", "fetch_offline_names.py"), os.path.join(sch, "manage", "fetch_offline_names.py"))
     crontxt = os.path.join(tmp, "cron.txt")

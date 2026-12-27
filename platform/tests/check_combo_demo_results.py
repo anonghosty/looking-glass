@@ -123,7 +123,9 @@ try:
                     "inputs": [ENTRY, [{"src_ip": "192.0.2.10"}], None, None, None, OneHost()]}
     os.makedirs(EXPORTS, exist_ok=True)
     with open(os.path.join(EXPORTS, K + ".json"), "w") as fh:
-        json.dump({"user": ME, "name": f"{K}.zip", "at": time.time(), "summary": {"devices": 2, "top": ["192.0.2.11"]},
+        json.dump({"user": ME, "name": f"{K}.zip", "at": time.time(),
+                   "summary": {"devices": 2, "top": ["192.0.2.11"], "across": {"multi": 2, "patterns": [
+                       {"code": "LG-X-0000000C", "devices": 2, "ips": ["192.0.2.12", "192.0.2.13"], "parts": []}]}},
                    "code": ENTRY["code"]}, fh)
     with open(os.path.join(EXPORTS, K + ".zip"), "wb") as fh:
         fh.write(b"PK-kept")
@@ -161,6 +163,8 @@ try:
     ok("status: 200, the file named", c == 200 and d.get("file") == "LG-C-0000000C.zip", (c, d))
     c, d = call(f"{S}/{K}")
     ok("kept status: 200", c == 200 and d.get("state") == "done", (c, d))
+    ok("…kept by an earlier version with its patterns' addresses: served with their counts only",
+       d.get("summary", {}).get("across") == {"multi": 2, "patterns": [{"code": "LG-X-0000000C", "devices": 2, "parts": []}]}, d.get("summary"))
     c, d = call(f"{S}/{J}/download")
     ok("download: the ZIP", c == 200 and d == b"PK-made-up", (c, d))
     c, d = call(f"{S}/{K}/download")

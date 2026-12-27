@@ -40,16 +40,16 @@
         <span class="op-acode" id="patAbnSlot" hidden></span>
         <button class="lg-btn sm ghost" type="button" id="patSelClear" disabled>Clear</button>
       </div>
-      <div class="table-wrap dz-table" id="patListWrap"><table id="patTable"><thead><tr><th class="op-tick" id="patTickH" hidden></th><th>Pattern</th><th class="num" id="patCountH">Hosts</th><th>Organisations affected</th><th id="patDaysH">Days seen</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table" id="patListWrap"><table id="patTable" class="keep-last"><thead><tr><th class="op-tick" id="patTickH" hidden></th><th>Pattern</th><th class="num" id="patCountH">Hosts</th><th>Organisations affected</th><th id="patDaysH">Days seen</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
       <div class="op-kinds" id="patKinds" role="group" aria-label="Kind of ask" hidden>
         <button class="lg-btn sm ghost" type="button" data-kind="" aria-pressed="true">Every kind <b>–</b></button>
         <button class="lg-btn sm ghost" type="button" data-kind="indicator" aria-pressed="false" title="Intel gathered's indicators seen for two names or in two reports today">Indicators <b>–</b></button>
         <button class="lg-btn sm ghost" type="button" data-kind="pattern" aria-pressed="false" title="Pairs of issues well above their usual, and what is always important when new">Organisational patterns <b>–</b></button>
       </div>
-      <div class="table-wrap dz-table" id="patAsksWrap" hidden><table id="patAsks"><thead><tr><th class="op-tick" id="patAsksTickH" hidden></th><th>Seen together</th><th>Why Looking Glass asks</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table" id="patAsksWrap" hidden><table id="patAsks" class="keep-last"><thead><tr><th class="op-tick" id="patAsksTickH" hidden></th><th>Seen together</th><th>Why Looking Glass asks</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
       <div id="patAsksMore"></div>
-      <div class="table-wrap dz-table" id="patKnownWrap" hidden><table id="patKnown"><thead><tr><th class="op-tick" id="patKnownTickH" hidden></th><th>Seen together</th><th>In numbers</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
-      <div class="table-wrap dz-table" id="patSharedWrap" hidden><table id="patShared"><thead><tr id="patSharedHead"><th>Network</th><th class="num">Abnormal issue counts</th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table" id="patKnownWrap" hidden><table id="patKnown" class="keep-last"><thead><tr><th class="op-tick" id="patKnownTickH" hidden></th><th>Seen together</th><th>In numbers</th><th class="num">Hosts</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table" id="patSharedWrap" hidden><table id="patShared" class="keep-last"><thead><tr id="patSharedHead"><th>Network</th><th class="num">Abnormal issue counts</th></tr></thead><tbody></tbody></table></div>
       <p class="st-hint op-note" id="patSharedNote" hidden></p>
       <p class="st-hint op-note" id="patImportantNote" hidden></p>
       <div class="op-drill" id="patDrill" hidden aria-live="polite"></div>

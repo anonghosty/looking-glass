@@ -115,10 +115,10 @@
           ERROR "skipped due to exec condition" was refused by its start check; docs/TROUBLESHOOTING.md says what to do.</li>
       </ol>
       <p class="st-hint">This card and the bell clear once the command has run.</p>
-      {% elif u.present %}
+      {% elif u.present and not u.stale %}
       <p class="st-hint">Every Looking Glass unit file is this release's (checked {{ u.at }}). After the next update this is checked again.</p>
       {% else %}
-      <p class="st-hint">Not checked yet on this server. On the server, in the platform's folder, run
+      <p class="st-hint">{% if u.stale %}Not checked since this release's files changed (last checked {{ u.at }}){% else %}Not checked yet on this server{% endif %}. On the server, in the platform's folder, run
         <span class="mono">{{ u.check }}</span>: it compares every unit file with this release's and changes nothing.</p>
       {% endif %}
     </section>

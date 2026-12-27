@@ -107,8 +107,8 @@ def build_misp(clusters):
     return {"source": "misp-galaxy", "versions": versions, "entries": entries}
 
 
-_CITE = re.compile(r"(?<!\s)\s*\(Citation:[^)]*\)")
-_MDLINK = re.compile(r"\[([^\]]+)\]\((?:https?://[^)\s]+)\)")
+_CITE = re.compile(r"(?<!\s)\s*\(Citation:[^)]{0,1000}\)")      # bounded: a mark without its end is not looked for to the end of the text
+_MDLINK = re.compile(r"\[([^\]]{1,300})\]\((?:https?://[^)\s]{1,2000})\)")      # bounded, for the same reason
 
 
 def attack_text(d):

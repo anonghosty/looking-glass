@@ -189,8 +189,11 @@ def install(app, ctx):
         # entry is shown, not a fixed 90 days), for the audit entries and what was typed alike
         days = signup_conflicts.keep_days()
         where = os.path.dirname(users.path)
-        typed = signup_conflicts.recent(where, days=days) + signup_conflicts.untimed(where)
-        out = summary(audit.records(), label, lambda r: sel(r) or r.get("user") == "automation", days=days, typed=typed)
+        # a sign-up with a decoy name is the administrators' alone (Admin, Sign-up conflicts)
+        typed = [x for x in signup_conflicts.recent(where, days=days) + signup_conflicts.untimed(where) if x.get("reason") != "decoy"]
+        log = audit.records()
+        out = summary(log, label, lambda r: sel(r) or r.get("user") == "automation", days=days, typed=typed)
+        out["log_unread"] = getattr(log, "unread", "")
         if len(out["rows"]) > ROWS_MAX:             # the newest 1000 listed; the counts cover every entry
             out["rows"], out["cut"] = out["rows"][:ROWS_MAX], True
         if len(out["unmatched"]) > ROWS_MAX:

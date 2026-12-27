@@ -131,10 +131,15 @@ try:
     # is not env_backups>, ".env.before-..."); a bare name handed to env_backups (keep_copy, BACKUPS) is the new place
     rx = re.compile(r"(?<!env_backups)/\.env\.before-|\+\s*[\"'](?:\.env)?\.before-"
                     r"|join\((?![^)]*(?:BACKUPS|env_backups))[^)]*[\"']\.env\.before-")
-    # the two places that LOOK for an old copy in data/ to move or blank it (env_backups.py ALSO_IN, the blanking loop of
-    # store_mongo_admin.sh; tests/check_env_backups_data.py), never a read of a copy there
-    keep_ok = ("PATTERN =", "keep_aside", '"$d"/.env.before-*', 'ALSO_IN = ("data",)',
-               "./data/.env.before-* ../platform/data/.env.before-*")
+    # the place that LOOKS for an old copy in data/ to move or blank it (env_backups.py ALSO_IN; tests/check_env_backups_data.py),
+    # never a read of a copy there
+    keep_ok = ("PATTERN =", "keep_aside", '"$d"/.env.before-*', 'ALSO_IN = ("data",)')
+
+    def beside(line):
+        return rx.search(line) and not line.strip().startswith("#") and not any(k in line for k in keep_ok)
+    ok("this check sees a path outside env_backups/ (also in data/), and passes one under it", all(map(beside, (
+       'cat "$d"/keys/.env.before-*', 'cat "$d"/data/.env.before-*', "cat ../platform/.env.before-x")))
+       and not beside('cat "$d"/env_backups/.env.before-*'))
     bad = []
     for top in (os.path.join(TOP, "database"), PLAT):
         for d, dirs, files in os.walk(top):
@@ -144,9 +149,8 @@ try:
                     continue
                 p = os.path.join(d, f)
                 for i, line in enumerate(open(p, encoding="utf-8", errors="replace"), 1):
-                    s = line.strip()
-                    if rx.search(line) and not s.startswith("#") and not any(k in line for k in keep_ok):
-                        bad.append(f"{os.path.relpath(p, TOP)}:{i}: {s[:120]}")
+                    if beside(line):
+                        bad.append(f"{os.path.relpath(p, TOP)}:{i}: {line.strip()[:120]}")
     for f in ("install.sh", "uninstall.sh"):
         p = os.path.join(TOP, f)
         if os.path.isfile(p):

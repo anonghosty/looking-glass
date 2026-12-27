@@ -470,7 +470,7 @@ case "$dst" in "$LG_SYSTEMD_DIR"/*) cp -- "$src" "$dst" ;; *) echo "refused: $ds
     WANT = ["looking-glass.service", "looking-glass-unusual.service", "looking-glass-unusual.timer",
             "looking-glass-hostpat.service", "looking-glass-hostpat.timer", "looking-glass-update.service",
             "looking-glass-update.path"]
-    TMPL = ["service_unit.py", "looking-glass.service.template"] + [
+    TMPL = ["service_unit.py", "stale_files.py", "looking-glass.service.template"] + [
         f"looking-glass-{k}.{x}.template" for k, x in (("unusual", "service"), ("unusual", "timer"), ("hostpat", "service"),
                                                        ("hostpat", "timer"), ("update", "service"), ("update", "path"),
                                                        ("connectors", "service"), ("connectors", "timer"))]

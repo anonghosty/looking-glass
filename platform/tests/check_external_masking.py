@@ -343,6 +343,8 @@ try:
     body = resp.get_data(as_text=True)
     ok("…changing its own password reaches the route (not the external refusal); the route's own checks answer",
        X.REFUSED not in body and resp.status_code in (400, 401, 403), f"{resp.status_code} {body[:160]}")
+    resp = ext.get("/api/account/browsers", headers={"User-Agent": UA})
+    ok("…how many browsers know its account answers it, a number only", resp.status_code == 200 and list(resp.json) == ["browsers"])
     resp = ext.get("/account", headers={"User-Agent": UA})
     ok("…and Your account (with the Password card) opens", resp.status_code == 200 and 'id="pwNew"' in resp.get_data(as_text=True),
        resp.status_code)

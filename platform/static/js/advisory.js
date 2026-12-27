@@ -426,7 +426,7 @@
         if (other) {
           const td = el("td", "av-other");
           if (!(d.earlier || []).length) td.textContent = "–";
-          for (const n of d.earlier || []) td.append(el("div", /: changed:/.test(n) ? "av-changed" : null, n));
+          for (const n of d.earlier || []) td.append(window.lgWhole(el("div", /: changed:/.test(n) ? "av-changed" : null, n)));
           tr.append(td);
         }
         tb.append(tr);
@@ -677,7 +677,7 @@
     const wait = el("div", "st-loading", `Opening ${n || "all networks"}: its IP addresses, reports and impact…`); main.append(wait);
     let r, d;
     try {
-      r = await fetch(`/api/advisory/${encodeURIComponent(fid)}/net?${q(n)}`, { cache: "no-store" });
+      r = await window.LGLoader.untilIn(() => fetch(`/api/advisory/${encodeURIComponent(fid)}/net?${q(n)}`, { cache: "no-store", headers: { "X-LG-Poll": "1" } }), () => my === SEQ);
       d = await r.json().catch(() => ({}));
     } catch (e) {
       // a dropped connection: the page stays, with the picker and what went wrong (audit 2026-11-27, 9-4: it went blank)
@@ -686,7 +686,8 @@
       return;
     } finally { wait.remove(); }
     if (my !== SEQ) return;                      // another organisation was picked meanwhile: this one is not shown
-    if (!r.ok) { D = null; draw(); main.append(el("p", "fd-empty", d.error || `Could not open it (HTTP ${r.status})`)); return; }
+    if (d.working) d.error = `${d.what}. Open it again in a moment.`;
+    if (!r.ok || d.working) { D = null; draw(); main.append(el("p", "fd-empty", d.error || `Could not open it (HTTP ${r.status})`)); return; }
     D = d; draw(); if (pending) { sayLater(pending); pending = ""; }
     main.querySelectorAll(".av-card")[1]?.scrollIntoView({ behavior: "smooth", block: "start" });
   }

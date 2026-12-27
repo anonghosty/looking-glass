@@ -166,7 +166,7 @@ try:
     mine = JS.windows(job, d0, 31)
     hits = sorted({o["name"] for o in JS.JOBS if o["name"] not in ("backup", "pipeline_run") for w in (JS.windows(o, d0, 31) or [])
                    for a, b in mine if w[0] < b and a < w[1]})
-    ok("clear of every other clock job (tripwire, names refresh, quarterly report and purge) over a month; the "
+    ok("clear of every other clock job (names refresh, quarterly report and purge) over a month; the "
        "pipeline runs every 30 minutes all day, so no slot is clear of it",
        bool(mine) and not hits, hits)
     ok("clear of the system's logrotate (00:00 plus up to an hour) and the quarterly checks from 00:00",

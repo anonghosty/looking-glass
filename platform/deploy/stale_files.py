@@ -74,6 +74,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -122,6 +123,26 @@ class ListRefused(Exception):
 
 
 # ------------------------------------------------------------------------------------------------ the list
+def one_line(text):
+    """The text on one line, as any file and screen can hold it: a character that cannot be shown (a line break, or a
+    byte of a name that is not UTF-8) as an escape. A backslash is not doubled (that would break a command printed
+    through here), so a line break and the two characters backslash-n read alike: the SHA-256 beside the name in the
+    quarantine's moved.log tells them apart."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
+
+
+def shell_word(word):
+    """shlex.quote; a name with a character that cannot be shown by its bytes ($'...', as bash reads it), on one line."""
+    if word.isprintable():
+        return shlex.quote(word)
+    return "$'" + "".join(chr(b) if 32 <= b < 127 and b not in b"\\'" else f"\\{b:03o}" for b in os.fsencode(word)) + "'"
+
+
+def quarantine_command(tool, folder, part, rel):
+    """The command that moves <folder>/<rel> aside (deploy/verify_install.py --quarantine), as an administrator types it."""
+    return " ".join(shell_word(x) for x in ("python3", tool, "--folder", folder, "--part", part, "--quarantine", rel))
+
+
 def unsafe(rel):
     """Why a relative path may not be on a list ('' when it may): absolute, backslash, '..', '.' or empty parts."""
     if not rel or rel.startswith(("/", "\\")) or (len(rel) > 1 and rel[1] == ":") or "\\" in rel or "\0" in rel \
@@ -174,6 +195,13 @@ def sha256_of(path):
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def unit_templates_sha(deploy):
+    """One SHA-256 for all unit templates of a release (deploy/*.template). service_unit.py keeps it beside what its comparison
+    found; when it is another one now, that comparison is an earlier release's (unit_check.py)."""
+    names = sorted(n for n in os.listdir(deploy) if n.endswith(".template"))
+    return hashlib.sha256("".join(f"{sha256_of(os.path.join(deploy, n))}  {n}\n" for n in names).encode("utf-8")).hexdigest()
 
 
 def write_fingerprints(folder, rels):
@@ -1930,27 +1958,30 @@ def move_aside(folder, rels, now=None, kind="stale"):
             dst = os.path.join(dest, *rel.split("/"))
             os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
             os.rename(src, dst)                           # same file system: the file itself, its mode kept
-            log.write(rel + "\n")
+            log.write(one_line(rel) + "\n")
     return dest
 
 
 def run(folder, part, dry_run=False, keep=False, out=print):
     folder = os.path.abspath(folder)
+
+    def say(line):                                     # every name shown safely
+        out(one_line(line))
     if part == "platform":
         try:                                           # the local map record: only ever shortened here
-            reconcile_local(folder, out=out, dry_run=dry_run)
+            reconcile_local(folder, out=say, dry_run=dry_run)
         except OSError as e:
-            out(f"Local map record ({LOCAL_NAME}): could not be checked ({e}); nothing added.")
+            say(f"Local map record ({LOCAL_NAME}): could not be checked ({e}); nothing added.")
     try:
         stale, unknown, has_history, why = find_stale(folder, part)
     except ListRefused as e:
-        out(f"Old code files ({part}): NOT checked, nothing moved: {e}")
+        say(f"Old code files ({part}): NOT checked, nothing moved: {e}")
         return REFUSED
     except OSError as e:
-        out(f"Old code files ({part}): could not read the release file lists, nothing moved: {e}")
+        say(f"Old code files ({part}): could not read the release file lists, nothing moved: {e}")
         return REFUSED
     if why:
-        out(f"Old code files ({part}): not checked, nothing moved: {why}.")
+        say(f"Old code files ({part}): not checked, nothing moved: {why}.")
         return 0
     try:                                    # what the release does not list at the top and under static/: named here
         listed_now = read_list(folder) or set()
@@ -1960,13 +1991,13 @@ def run(folder, part, dry_run=False, keep=False, out=print):
             if e.get("compiled"):
                 compiled.append(e["rel"])
             elif e["rel"] not in named_already:
-                out(f"{'HIGH: ' if e['high'] else ''}Not part of Looking Glass, left in place: {e['rel']} ({e['why']}). "
+                say(f"{'HIGH: ' if e['high'] else ''}Not part of Looking Glass, left in place: {e['rel']} ({e['why']}). "
                     "Move it out unless it is yours (deploy/verify_install.py --quarantine).")
         if compiled:                        # compiled Python beside the code: moved aside (never deleted)
-            out(f"HIGH: {len(compiled)} compiled Python file(s) beside the code ({COMPILED_WHY})"
+            say(f"HIGH: {len(compiled)} compiled Python file(s) beside the code ({COMPILED_WHY})"
                 + (": listed only" if dry_run or keep else ": moved aside"))
             for rel in compiled[:20]:
-                out(f"  {rel}")
+                say(f"  {rel}")
             if not (dry_run or keep):
                 dest = move_aside(folder, compiled, kind="compiled")
                 for rel in sorted({os.path.dirname(r) for r in compiled}, key=len, reverse=True):
@@ -1975,41 +2006,41 @@ def run(folder, part, dry_run=False, keep=False, out=print):
                             os.rmdir(os.path.join(folder, *rel.split("/")))
                     except OSError:
                         pass
-                out(f"  Moved aside to {dest} (moved.log there).")
+                say(f"  Moved aside to {dest} (moved.log there).")
     except (ListRefused, OSError) as e:
-        out(f"Entries the release does not list ({part}): could not be looked at ({e}).")
+        say(f"Entries the release does not list ({part}): could not be looked at ({e}).")
     if not has_history:
-        out(f"Old code files ({part}): nothing moved: there is no list of the files earlier releases shipped "
+        say(f"Old code files ({part}): nothing moved: there is no list of the files earlier releases shipped "
             f"({HISTORY_NAME}) here, so no file can be told to be a former Looking Glass file.")
         for rel in unknown:
-            out(f"  Not on this release's list, left in place: {rel}")
+            say(f"  Not on this release's list, left in place: {rel}")
         return 0
     for rel in unknown:
-        out(f"Not part of Looking Glass, left in place: {rel}")
+        say(f"Not part of Looking Glass, left in place: {rel}")
     if unknown:
         # a contributor's new file, or an installation's own script, is expected here: say so plainly
-        out(f"  ({len(unknown)} file(s) above: no Looking Glass release has shipped them, so they are never moved. "
+        say(f"  ({len(unknown)} file(s) above: no Looking Glass release has shipped them, so they are never moved. "
             "This is normal for your own scripts and for new work not released yet.)")
     if not stale:
-        out(f"Old code files ({part}): none; "
+        say(f"Old code files ({part}): none; "
             + ("every code file here is shipped by this release." if not unknown
                else "no file an earlier release shipped is left in the code folders."))
         return 0
-    out(f"Old code files ({part}): {len(stale)} file(s) an earlier release shipped and the new one no longer does:")
+    say(f"Old code files ({part}): {len(stale)} file(s) an earlier release shipped and the new one no longer does:")
     for rel in stale:
-        out(f"  {rel}")
+        say(f"  {rel}")
     if dry_run:
-        out("  (listing only: nothing moved)")
+        say("  (listing only: nothing moved)")
         return 0
     if keep:
-        out("  Kept, because LG_KEEP_STALE=1 is set.")
+        say("  Kept, because LG_KEEP_STALE=1 is set.")
         return 0
     try:
         dest = move_aside(folder, stale)
     except OSError as e:
-        out(f"  Could not move them all aside ({e}); what was moved is listed in moved.log under {folder}/backups/.")
+        say(f"  Could not move them all aside ({e}); what was moved is listed in moved.log under {folder}/backups/.")
         return 1
-    out(f"  Moved aside to {dest} (same folders inside, listed in moved.log). Put one back with mv if it was yours.")
+    say(f"  Moved aside to {dest} (same folders inside, listed in moved.log). Put one back with mv if it was yours.")
     return 0
 
 
@@ -2021,6 +2052,8 @@ def main(argv=None):
     ap.add_argument("--write-list", action="store_true",
                     help="for a release folder being built: write its .release_files from the files in it now")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")     # a name the terminal's language has no letters for
     if not os.path.isdir(a.folder) or os.path.islink(a.folder.rstrip("/")):
         print(f"{a.folder} is not a folder; nothing done.")
         return 1

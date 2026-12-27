@@ -467,10 +467,15 @@ def check_feed_order(serial, generated, in_use_serial, in_use_generated, now=Non
 # ------------------------------------------------------------------ the placement logic
 
 def sibling(k):
-    """The IPv4 report an IPv6 one mirrors (scan6_rdp -> scan_rdp), or the name itself."""
+    """The IPv4 report an IPv6 one mirrors (scan6_rdp -> scan_rdp). Any other name, an IPv4 report's too, gives itself."""
     s = re.sub(r"^(scan|population)6_", r"\1_", k)
     s = re.sub(r"^event6_", "event4_", s).replace("device_id6", "device_id")
     return re.sub(r"^(compromised_\w+?|targeted_host)6$", r"\1", s)
+
+
+def shown_title(k, title):
+    """A report's title as people read it: an IPv6 report's says IPv6 (one that already does, or is only the key, stays)."""
+    return title if not title or sibling(k) == k or "IPv6" in title or title == k else f"{title} (IPv6)"
 
 
 def _shape(fields):

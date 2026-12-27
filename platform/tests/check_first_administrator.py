@@ -285,8 +285,9 @@ try:
 
     def command(*args, typed=""):
         """(what it printed and why it stopped, the audit entries it wrote)"""
-        if os.path.exists(LOG):
-            os.remove(LOG)
+        for p in (LOG, os.path.join(data, "audit.head")):    # a new log: without its audit.head too
+            if os.path.exists(p):
+                os.remove(p)
         out = io.StringIO()
         M.input = lambda q: typed
         with contextlib.redirect_stdout(out):

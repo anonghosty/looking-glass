@@ -105,7 +105,7 @@ REGISTRATION=no
 SERVICE_NAME=looking-glass
 RUN_CHECKS=yes
 
-# existing .env files: yes = keep a copy and replace them; no = keep them unchanged
+# existing .env files: yes = keep a copy and replace them; no = keep them (the installer says which values it still sets)
 #KEEP_DB_ENV=yes
 #KEEP_PF_ENV=yes
 # yes = continue when a check fails (fix it later in the .env files); each failure is still shown with its reason

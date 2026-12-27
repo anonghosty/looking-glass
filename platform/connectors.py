@@ -39,6 +39,7 @@ from user_words import Said, words
 KINDS = {"opencti": "OpenCTI (TAXII Push)", "misp": "MISP"}
 TLPS = ("clear", "green", "amber", "amber+strict", "red")
 PASS_SECONDS = 600
+TESTS_MAX, TESTS_WINDOW = 20, 600      # Test connection, per person: each test asks another server
 ID_RX = re.compile(r"^[a-f0-9]{8}$")
 NAME_RX = re.compile(r"[^\w .,'()\-]+")
 TAXII = "application/taxii+json;version=2.1"
@@ -336,6 +337,7 @@ def probe(kind, address, key, tlp, send_test=True):
 
 
 def install(app, ctx):
+    from insider import count_in_window      # here: the background worker imports this module without the pages
     base = ctx["base_dir"]
     data = os.path.join(base, "data")
     targets = Targets(os.path.join(data, "connectors.json"))
@@ -350,6 +352,7 @@ def install(app, ctx):
         import people
         return (full_name(u) or "").strip() or people.person_label(u)
     passes, plock = {}, threading.Lock()
+    tested, stopped = {}, {}                           # person -> [times]: their tests, and the refusals written down
     secret = secrets.token_bytes(32)
 
     def me():
@@ -426,6 +429,13 @@ def install(app, ctx):
             key = key_of(vault, tid)[0] or ""
         if not key or len(key) > 400:
             return jsonify(error="Enter the key (OpenCTI: the user's API token; MISP: the auth key)."), 400
+        with plock:                                    # counted before anything is sent
+            many = count_in_window(tested, me(), TESTS_MAX, TESTS_WINDOW)
+            said = many and count_in_window(stopped, me(), 1, TESTS_WINDOW)
+        if many:
+            if not said:
+                audit.add("connector_tested", user=me(), target=address, detail=f"not tested: more than {TESTS_MAX} tests in {TESTS_WINDOW // 60} minutes")
+            return jsonify(error=f"At most {TESTS_MAX} tests in {TESTS_WINDOW // 60} minutes per person: wait a few minutes."), 429
         ok, checks = probe(kind, address, key, tlp)
         audit.add("connector_tested", user=me(), target=address, detail=f"{kind}: {'all checks passed' if ok else checks[-1]['text'][:160]}")
         out = {"ok": ok, "checks": checks}

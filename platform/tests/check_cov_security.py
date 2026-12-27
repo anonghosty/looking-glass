@@ -110,6 +110,10 @@ try:
     ok("a page: CSP with a nonce, framing refused, nosniff, no Server header",
        "nonce-" in h.get("Content-Security-Policy", "") and "frame-ancestors 'none'" in h["Content-Security-Policy"]
        and h.get("X-Frame-Options") == "DENY" and h.get("X-Content-Type-Options") == "nosniff" and "Server" not in h)
+    styles = next(d.split()[1:] for d in h["Content-Security-Policy"].split(";") if d.split()[:1] == ["style-src"])
+    ok("…its style-src: this server, the map's style sheet and the same nonce as its scripts, no 'unsafe-inline'",
+       styles[:1] == ["'self'"] and styles[1].startswith("'nonce-") and len(styles[1]) > 20 and styles[2:] == ["https://api.mapbox.com"]
+       and h["Content-Security-Policy"].count(styles[1]) == 2 and "unsafe-inline" not in h["Content-Security-Policy"], styles)
     ok("…and its Permissions-Policy", h.get("Permissions-Policy") == "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
     ok("no HSTS over plain HTTP", "Strict-Transport-Security" not in h)
     for p, what in (("/x", "JSON"), ("/go", "a redirect")):

@@ -7,10 +7,14 @@ read from the app module when the code runs (_A.name), so it behaves exactly as 
 app.py reaches this code too. app.py calls install() where this code was, which registers the routes and hooks in the
 same order, and keeps every name defined here under its old name.
 """
+import re
+
 _A = None          # the app module (app.py), set by install()
 from shares import count, cut, pct  # noqa: E402  (shares that never mislead; "Top 8 of 23" when a list is cut)
 from analytics_api import _breakdown  # noqa: E402  (a top list with what it leaves out)
 import analytics_api as _an  # noqa: E402  (the analysis kept per day and viewer, the day's host facts; svcwarm)
+import much_viewed  # noqa: E402  (how many different hosts a person was shown)
+import name_sources  # noqa: E402  (a card's title beside its badge)
 import people as _people  # noqa: E402  (who made a download: full name and person code, never the sign-in name)
 
 
@@ -107,7 +111,8 @@ def _short(x):
     if x.get("reference"):
         return f"{x.get('name')} ({x.get('source_label')})"
     if x.get("nosource"):
-        return f"no source knows this name: {x.get('title')}"
+        title = name_sources.own_title(x)
+        return "no source knows this name" + (f": {title}" if title else "")
     return x.get("title") or "no source knows this name"
 
 
@@ -184,12 +189,25 @@ def _bd_title(lbl, rows, rest):
     return f"{lbl}: {c}" if c else lbl
 
 
+def _signs(followup):
+    """The follow-up signs as printed: the page writes them as short marks beside each other."""
+    return "; ".join({"issue": "1 issue", "critical": "critical records"}.get(s, s) for s in followup or []) or "Monitor"
+
+
+def _printed_intro(text):
+    """A figure's introduction without what only the page can do (its buttons and rows to click)."""
+    text = re.sub(r";\s+click one to analyse it(?=\.)", "", str(text or ""))
+    return text.replace(" Filter the view shows these hosts with all their reports.", "")
+
+
 def _pdf_rows(columns, rows, enr, issues=False, row_name=False):
     """Cells as printed text; plus what each infection (or issue) is, when the list has them."""
     has_inf = enr and (row_name or any(k in (("issues",) if issues else ("infections", "infection")) for k, _ in columns))
     label = "What it is (CVE: NVD / CISA KEV / EPSS; others: definition)" if issues else "What it is"
     cols = columns + ([["_explained", label]] + ([] if issues else [["_source", "Source"]]) + [["_attack", "MITRE ATT&CK"]]
                       if has_inf else [])
+    # what to do about a name no source knows: in the CSV's cells; a PDF alone says it once, on the name's card
+    alone = bool(_A.request) and _A.request.args.get("format") == "pdf"
     out = []
     for r in rows:
         x = {}
@@ -198,7 +216,8 @@ def _pdf_rows(columns, rows, enr, issues=False, row_name=False):
             if k == "_explained":
                 names = ([r.get("name")] if row_name else (r.get("issues") or [])) if issues else \
                     [n for n in ([r.get("infection")] if r.get("infection") else (r.get("infections") or [])) if n]
-                v = "; ".join(f"{n}: {_A._short(enr[n])}" for n in names if n in enr)
+                v = "; ".join(f"{n}: {_A._short(enr[n])}" + ("" if alone or not enr[n].get("advice") else
+                              f". {name_sources.advice_text(enr[n])}") for n in names if n in enr)
             elif k == "_attack":                  # the ATT&CK techniques (IDs) of each name / issue, with the version used
                 names = ([r.get("name")] if row_name else (r.get("issues") or [])) if issues else \
                     [n for n in ([r.get("infection")] if r.get("infection") else (r.get("infections") or [])) if n]
@@ -207,7 +226,7 @@ def _pdf_rows(columns, rows, enr, issues=False, row_name=False):
                 names = [n for n in ([r.get("infection")] if r.get("infection") else (r.get("infections") or [])) if n]
                 v = "; ".join(f"{n}: {', '.join(enr[n].get('sources') or []) or 'no source knows this name'}" for n in names if n in enr)
             elif k == "followup":
-                v = "; ".join(v or []) or "Monitor"
+                v = _signs(v)
             elif isinstance(v, list):
                 v = ", ".join(str(i) for i in v)
             elif isinstance(v, (int, float)):
@@ -226,16 +245,25 @@ SOURCES_TEXT = [
     "internet-wide scans). An event is one report row; one host can appear in many rows and reports.",
     "Malware families and threat actors: Malpedia (Fraunhofer FKIE), malpedia.caad.fkie.fraunhofer.de.",
     "Looking Glass definitions: written by the security researchers of the organisation that uses this platform, for "
-    "names that Malpedia does not list and for issues that are not CVEs, each with its references (evidence) and the "
-    "name of the researcher who wrote it.",
-    "Names neither Malpedia nor the researchers explain: MISP Galaxy (its Malpedia cluster is Malpedia content, "
+    "names that no other source explains and for issues that are not CVEs, each with its references (evidence) and, where "
+    "it is known, the name of the researcher who wrote it.",
+    "Names none of the above explains: MISP Galaxy (its Malpedia cluster is Malpedia content, "
     "CC BY-NC-SA 3.0; Botnet and Tool clusters CC0 1.0 / BSD 2-Clause) and MITRE ATT&CK (© The MITRE Corporation, "
     "reproduced and distributed with the permission of The MITRE Corporation), read from copies kept on the server.",
     "Vulnerabilities (CVEs): NIST National Vulnerability Database (description, CVSS score), CISA Known Exploited "
     "Vulnerabilities catalog (confirmed active exploitation) and FIRST EPSS (probability of exploitation in the next 30 days).",
-    "Figures describe the replay day up to the time of the analysis. The complete list is in the CSV file delivered "
+    "Figures describe the report day up to the time of the analysis. The complete list is in the CSV file delivered "
     "with this report.",
 ]
+
+
+def _sources():
+    """SOURCES_TEXT without Malpedia's line where it is not set up: it answered nothing then."""
+    return [s for s in _A.SOURCES_TEXT if _malpedia_on() or not s.startswith("Malware families and threat actors: Malpedia")]
+
+
+def _malpedia_on():
+    return bool(getattr(getattr(_A, "malpedia", None), "enabled", False))
 
 
 @_R.route("/api/insight/report.pdf")
@@ -269,7 +297,7 @@ def api_insight_report_pdf():
     if hostish and rows:
         top = [r for r in rows if r.get("score", 0) >= 2][:15] or rows[:10]
         priorities = (["Host IP", "Follow-up", "Events", "Infections / categories", "Reports", "Network"],
-                      [[r.get("ip"), "; ".join(r.get("followup") or []) or "Monitor", f"{r.get('events', 0):,}",
+                      [[r.get("ip"), _signs(r.get("followup")), f"{r.get('events', 0):,}",
                         ", ".join(r.get("infections") or []), ", ".join(r.get("reports") or []), r.get("network")] for r in top],
                       [0.12, 0.2, 0.07, 0.23, 0.23, 0.15])
     if enr:
@@ -278,16 +306,17 @@ def api_insight_report_pdf():
         c = sum(1 for x in enr.values() if x.get("curated"))
         o = sum(1 for x in enr.values() if x.get("reference"))      # MISP Galaxy / MITRE ATT&CK answered (name_sources.py)
         rest = len(enr) - f - a - c - o
-        pts.append(f"Of the {len(enr)} infections / categories explained in this report, {f} are malware families in Malpedia"
-                   + (f", {a} {'is a threat actor' if a == 1 else 'are threat actors'}" if a else "")
-                   + (f", {c} {'has' if c == 1 else 'have'} a Looking Glass definition" if c else "")
-                   + (f", {o} {'is' if o == 1 else 'are'} described by MISP Galaxy or MITRE ATT&CK" if o else "")
-                   + (f" and {rest} {'is' if rest == 1 else 'are'} known to no source (explained from the report evidence)"
-                      if rest else "") + ".")
+        said = ([f"{f} {'is a malware family' if f == 1 else 'are malware families'} in Malpedia"] if f or _malpedia_on() else []) \
+            + ([f"{a} {'is a threat actor' if a == 1 else 'are threat actors'}"] if a else []) \
+            + ([f"{c} {'has' if c == 1 else 'have'} a Looking Glass definition"] if c else []) \
+            + ([f"{o} {'is' if o == 1 else 'are'} described by MISP Galaxy or MITRE ATT&CK"] if o else []) \
+            + ([f"{rest} {'is' if rest == 1 else 'are'} known to no source (explained from the report evidence)"] if rest else [])
+        pts.append(f"Of the {count(len(enr), 'infection / category', 'infections / categories')} explained in this report, "
+                   + ", ".join(said[:-1]) + (" and " if len(said) > 1 else "") + said[-1] + ".")
     peak = I.get("peak_hour")
     kpis = [(f"{I.get('total', 0):,}", "events in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('all_total', 0), 'event')}"),
             (f"{I.get('hosts', 0):,}", "source hosts"), (f"{I.get('reports', 0):,}", "reports"),
-            (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports"), (f"{I.get('multi_infected', 0):,}", "hosts with several infections"),
+            (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports (whole day)"), (f"{I.get('multi_infected', 0):,}", "hosts with several infections (whole day)"),
             (f"{I.get('regular_beacons', 0):,}", "hosts beaconing regularly"), (I.get("beacon_median_label") or "", "typical repeat interval"),
             (f"{I.get('c2_hosts', 0):,}", "C2 / sinkhole domains"), (f"{I.get('dst_ips', 0):,}", "destination IPs"),
             (f"{peak:02d}:00 UTC" if peak is not None else "", "peak hour"), (f"{len(rows):,}", "entries in this list")]
@@ -323,13 +352,14 @@ def api_insight_report_pdf():
     # a PDF delivered alone (format=pdf) prints the list itself and never points to a CSV that does not come with it
     # (audit 2026-11-27: it named a CSV file "delivered with this report")
     alone = _A.request.args.get("format") == "pdf"
-    sources = _A.SOURCES_TEXT if not alone else _A.SOURCES_TEXT[:-1] + [
-        "Figures describe the replay day up to the time of the analysis. The complete list is printed in this report; "
+    sources = _sources() if not alone else _sources()[:-1] + [
+        "Figures describe the report day up to the time of the analysis. The complete list is printed in this report; "
         "download the report as a ZIP for it as a CSV file too."]
     spec = {"platform_label": "Network communications", "csv_name": None if alone else f"{base}.csv", "title": D.get("title"), "selection": sel, "day": (I.get("as_of") or "")[:10],
             "generated_by": _people.signed_by((getattr(_A.g, "user", None) or {}).get("user", "")), "scope": _A._scope_text(), "demo": _A.is_demo(),
-            "intro": D.get("intro"), "summary_points": pts, "kpis": kpis, "hours": I.get("hours"), "peak_hour": peak,
-            "priorities": priorities, "enrichment": enr, "enrichment_stats": stats, "enrichment_note": note,
+            "intro": _printed_intro(D.get("intro")), "summary_points": pts, "kpis": kpis, "hours": I.get("hours"), "peak_hour": peak,
+            "priorities": priorities, "priorities_intro": "The hosts with the most and the strongest signs first. The signs look at the whole day, the events are those of this selection.",
+            "enrichment": enr, "enrichment_stats": stats, "enrichment_note": note,
             "columns": cols, "rows": prow, "total": D.get("total", len(rows)), "breakdowns": bds, "charts": charts,
             "glossary": gl, "sources": sources}
     pdf = reports_pdf.build(spec)
@@ -355,25 +385,18 @@ def api_svc_report_pdf():
     import reports_pdf
     rows = D.get("rows") or []
     pts = list(I.get("findings") or [])
-    priorities = None
-    if D.get("row_kind") == "ip" and rows:
-        top = [r for r in rows if len(r.get("issues") or []) > 1 or "critical" in (r.get("followup") or [])][:15] or rows[:10]
-        priorities = (["Host IP", "Follow-up", "Issues", "Reports / services", "Records", "Network", "Device / product"],
-                      [[r.get("ip"), "; ".join(r.get("followup") or []) or "Monitor", ", ".join(r.get("issues") or []),
-                        ", ".join(r.get("services") or []), f"{r.get('events', 0):,}", r.get("network"), r.get("device")] for r in top],
-                      [0.11, 0.13, 0.22, 0.22, 0.06, 0.13, 0.13])
     hours = None
     hb = I.get("hours_by_family") or {}
     if hb:
         hours = [sum(v[i] for v in hb.values()) for i in range(24)]
     peak = I.get("peak_hour")
+    B = I.get("breakdowns") or {}
     kpis = [(f"{I.get('total', 0):,}", "records in this selection"), (pct(I.get("share", 0), 1), f"of the day's {count(I.get('day_total', 0), 'record')}"),
             (f"{I.get('hosts', 0):,}", "hosts"), (f"{I.get('vulnerable_hosts', 0):,}", "hosts with a concrete issue"),
-            (f"{I.get('multi_issue_hosts', 0):,}", "hosts with several issues"), (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports"),
+            (f"{I.get('multi_issue_hosts', 0):,}", "hosts with several issues (whole day)"), (f"{I.get('cross_report_hosts', 0):,}", "hosts in several reports (whole day)"),
             (f"{I.get('critical', 0):,}", "critical records"), (f"{I.get('high', 0):,}", "high-severity records"),
             (f"{I.get('services', 0):,}", "services (reports)"), (f"{I.get('networks', 0):,}", "networks"),
-            (f"{I.get('issues', 0):,}", "different issues"), (f"{I.get('regions', 0):,}", "regions")]
-    B = I.get("breakdowns") or {}
+            (f"{I.get('issues', 0):,}", "different issues"), (f"{I.get('regions', 0):,}", "regions" + (" (without Unknown region)" if any(r.get("value") == "Unknown region" for r in B.get("region") or []) else ""))]
     total = I.get("total", 0)
     titles = [("service", "Services (reports)"), ("family", "Report families"), ("issue", "Issues"), ("severity", "Severity"),
               ("network", "Networks"), ("region", "Regions"), ("city", "Cities"), ("port", "Ports"), ("tag", "Tags"),
@@ -399,8 +422,11 @@ def api_svc_report_pdf():
         counts = {}
         for r in B.get("issue") or []:
             counts[r["value"]] = (r.get("count", 0), r.get("hosts", 0))
+        by_row = {r.get("name"): r for r in rows} if D.get("row_kind") == "issue" else {}      # an issue's own row: its records and hosts
+        for i, r in by_row.items():
+            counts.setdefault(i, (r.get("events", 0), r.get("hosts", 0)))
         listed = _A.Counter(i for r in rows for i in ([r.get("name")] if D.get("row_kind") == "issue" else (r.get("issues") or [])) if i)
-        order = sorted(set(counts) | set(listed), key=lambda i: (-counts.get(i, (0, 0))[1], -listed.get(i, 0)))[:80]
+        order = sorted(set(counts) | set(listed), key=lambda i: (-counts.get(i, (0, 0))[1], -listed.get(i, 0), str(i)))[:80]
         enr = _A.issues_resolve(order, budget=20)
         for i in order:
             c = counts.get(i)
@@ -421,16 +447,30 @@ def api_svc_report_pdf():
                 "(probability of exploitation in the next 30 days). Other issues are not looked up anywhere: they are explained "
                 "from the definitions written by the security researchers of the organisation that uses this platform and the "
                 "Looking Glass knowledge base, with their references.")
+        if any(str(i).startswith("Possible CVE-") for i in (*counts, *listed)):      # its name reads like a CVE that was looked up
+            note += " An issue named Possible CVE-... is one of these."
+    priorities = None
+    if D.get("row_kind") == "ip" and rows:
+        kev = {i for i, x in enr.items() if x.get("exploited")}
+        first = sorted([r for r in rows if len(r.get("issues") or []) > 1 or "critical" in (r.get("followup") or [])],
+                       key=lambda r: (-len(kev & set(r.get("issues") or [])), -len(r.get("issues") or [])))        # the list's own order among equals
+        top = first[:15] or rows[:10]
+        priorities = (["Host IP", "Follow-up", "Issues", "Reports / services", "Records", "Network", "Device / product"],
+                      [[r.get("ip"), _signs(r.get("followup")), ", ".join(r.get("issues") or []),
+                        ", ".join(r.get("services") or []), f"{r.get('events', 0):,}", r.get("network"), r.get("device")] for r in top],
+                      [0.11, 0.13, 0.22, 0.22, 0.06, 0.13, 0.13])
     cols, prow = _A._pdf_rows(D.get("columns") or [], rows, enr, issues=True, row_name=D.get("row_kind") == "issue")
-    sel = _A._pdf_label() or "Selection"
+    sel = _A._pdf_label() or ("The whole day" if I.get("total") == I.get("day_total") else "A part of the day's records")
     base = _A._file_base([I.get("day"), sel, D.get("metric")])
     spec = {"platform_label": "Publicly accessible / vulnerable services", "title": D.get("title"), "selection": sel,
             # format=pdf: the PDF alone prints the list and names no CSV (audit 2026-11-27)
             "csv_name": None if _A.request.args.get("format") == "pdf" else f"{base}.csv", "enrichment": enr, "enrichment_stats": stats, "enrichment_note": note,
             "enrichment_title": "Issues explained",
             "day": I.get("day"), "generated_by": _people.signed_by((getattr(_A.g, "user", None) or {}).get("user", "")), "scope": _A._scope_text(),
-            "demo": _A.is_demo(), "intro": D.get("intro"), "summary_points": pts, "kpis": kpis, "hours": hours, "peak_hour": peak,
-            "priorities": priorities, "columns": cols, "rows": prow, "total": D.get("total", len(rows)), "breakdowns": bds,
+            "demo": _A.is_demo(), "intro": _printed_intro(D.get("intro")), "summary_points": pts, "kpis": kpis, "hours": hours, "peak_hour": peak,
+            "priorities": priorities, "priorities_intro": "The hosts with the most actively exploited CVEs first, then those with the most issues. Their reports are counted over "
+                                                            "the whole day, their records in this selection.",
+            "columns": cols, "rows": prow, "total": D.get("total", len(rows)), "breakdowns": bds,
             "charts": charts, "glossary": gl, "sources": [_A.SOURCES_TEXT[0], _A.SOURCES_TEXT[2], _A.SOURCES_TEXT[3], _A.SOURCES_TEXT[4]]}
     pdf = reports_pdf.build(spec)
     _A.AUTH["audit"].add("report_pdf", user=(getattr(_A.g, "user", None) or {}).get("user", ""), target=f"services:{D.get('metric')}",
@@ -460,6 +500,7 @@ def api_insight():
         lab = host_table.LABEL_OF
         if lab:
             out["top_hosts"] = [dict(h, label=x) if x else h for h, x in ((h, lab(h["ip"])) for h in out["top_hosts"])]
+    much_viewed.saw((h.get("ref") for h in out["top_hosts"]), demo)
     return _A.jsonify(out)
 
 
@@ -491,10 +532,10 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
                 sd = (sum((x - mean) ** 2 for x in d) / len(d)) ** 0.5
                 if mean and sd / mean < 0.5:
                     regular += 1
-    host_infections = {}
+    own = {}                         # the reports of each host in this selection
     for e in ev:
         if e["src_ip"]:
-            host_infections.setdefault(e["src_ip"], set()).add(e["infection"] or "unknown")
+            own.setdefault(e["src_ip"], set()).add(e["source"])
     # co-infection: hosts in this slice that show >1 infection anywhere today
     all_inf = {}
     if onepass:                      # the whole day's facts of these hosts, made once per loaded day
@@ -598,7 +639,10 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
                 host_sources.setdefault(e["src_ip"], set()).add(e["source"])
         n_reports = len({e["source"] for e in sofar})
     cross_hosts = [ip for ip, s in host_sources.items() if len(s) > 1]
-    other_src = _A.Counter(s for ip in cross_hosts for s in host_sources[ip] if not (kind == "source" and s == value))
+    # the reports of these hosts beyond this selection's own; none (a network holds every report of its hosts): the reports they share
+    elsewhere = {ip: rest for ip in cross_hosts if (rest := [s for s in host_sources[ip] if s not in own[ip]])}
+    told = elsewhere or {ip: host_sources[ip] for ip in cross_hosts}
+    other_src = _A.Counter(s for reps in told.values() for s in reps)
 
     # plain-language findings
     insights = []
@@ -620,13 +664,14 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
         if cross_hosts and kind != "src_ip":
             top_other = ", ".join(f"{labels.get(s, s)} ({k:,})" for s, k in other_src.most_common(3))
             cls = {s["name"]: s["class"] for s in _A.registry.get()}
-            mixed = sum(1 for ip in cross_hosts if len({cls.get(s) for s in host_sources[ip]}) > 1)
-            msg = f"{len(cross_hosts):,} of these hosts also {'appears' if len(cross_hosts) == 1 else 'appear'} in other reports on the same day, most often in {top_other}."
+            mixed = sum(1 for ip in told if len({cls.get(s) for s in host_sources[ip]}) > 1)
+            msg = (f"{len(told):,} of these hosts {'also ' if elsewhere else ''}{'appears' if len(told) == 1 else 'appear'} in "
+                   f"{'other reports' if elsewhere else 'more than one report'} on the same day, most often in {top_other}.")
             if mixed:
                 msg += (f" {mixed:,} of them {'shows' if mixed == 1 else 'show'} more than one kind of activity"
                         " (for example botnet C2 traffic and attacks), which strongly suggests a compromised device.")
             else:
-                msg += (f" {'It is' if len(cross_hosts) == 1 else 'Each of them is'} in reports of one kind of activity only"
+                msg += (f" {'It is' if len(told) == 1 else 'Each of them is'} in reports of one kind of activity only"
                         " (for example two sinkhole reports), which can mean several infections on the same device.")
             insights.append(msg)
         # the host's address, not its reference: host_sources is keyed by address (review 2026-11-13: the reference
@@ -635,7 +680,7 @@ def _insight_core(day, kind, value, demo, onepass=True, beacons=None):
         if kind == "src_ip" and len(host_sources.get(host_ip, ())) > 1:
             insights.append(f"This host appears in {len(host_sources[host_ip])} different reports on the same day.")
         if intervals:
-            insights.append(f"Hosts seen more than once typically repeat every {_A._fmt_dur(_A._median(intervals))} (median). "
+            insights.append(f"Hosts seen at three or more different times typically repeat every {_A._fmt_dur(_A._median(intervals))} (median). "
                             f"{regular:,} of these {count(len(intervals), 'host')} {'repeats' if regular == 1 else 'repeat'} at a regular rhythm, which points to automated beaconing or scripted attacks.")
         if multi:
             insights.append(f"{multi:,} of these hosts {'shows' if multi == 1 else 'show'} more than one infection / category on the same day, which suggests several infections on one device or proxy software bundled with malware.")

@@ -250,19 +250,15 @@ def _work_out(base_dir, pdir, key, now):
     else:
         # the pipeline's settings for the web app (REPORT_SUFFIX, DATA_DIR), never its .env
         penv = pipeline_link.settings(pdir)
-        listing = None
-        if pipeline_link.shared_mode(pdir):
-            # the pipeline's folder is out of the service's sight: its own list of the files (shared/report_files.json)
-            listing = pipeline_link.report_files(pdir)
-            if listing is None:
-                res = {"found": True, "not_written": True, "message": pipeline_link.NOT_WRITTEN, "groups": [], "total": 0,
-                       "tld_total": 0, "other_total": 0, "kinds": [], "at": now, "cut": False}
-                with _LOCK:
-                    _CACHE[key] = (now, res)
-                return res
-            files = scan(pipeline_link.data_dir(pdir), penv, listing)
-        else:
-            files = scan(pipeline_link.data_dir(pdir), penv)
+        # with shared/, the pipeline's folder is out of the service's sight: its own list of the files (shared/report_files.json)
+        listing = pipeline_link.report_files(pdir)
+        if pipeline_link.not_used(pdir) or (listing is None and pipeline_link.shared_mode(pdir)):
+            res = {"found": True, "not_written": True, "message": pipeline_link.not_written(pdir), "groups": [], "total": 0,
+                   "tld_total": 0, "other_total": 0, "kinds": [], "at": now, "cut": False}
+            with _LOCK:
+                _CACHE[key] = (now, res)
+            return res
+        files = scan(pipeline_link.data_dir(pdir), penv, listing)
         cut = len(files) > MAX_FILES or bool(listing and listing.get("cut"))
         groups = group(files[:MAX_FILES], _titles(base_dir))
         counted = {}

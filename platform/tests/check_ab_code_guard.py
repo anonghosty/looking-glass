@@ -29,7 +29,7 @@ def ok(name, cond, detail=""):
         fails.append(name)
 
 
-SKIP_DIRS = {"tests", ".venv", ".venvs", "node_modules", "data", "__pycache__", ".git", "vendor"}
+SKIP_DIRS = {"tests", ".venv", "backups", ".venvs", "node_modules", "data", "__pycache__", ".git", "vendor"}
 MAKER = re.compile(r"""(?:["']A-["']\s*\+|f["']A-\{|`A-\$\{)""")
 BARE_RX = re.compile(r"(?<![\w-])A-\[0-9A-F\]\{10\}")      # a regex source that accepts A- + 10 hex
 JS_BARE_TEST = re.compile(r"/\^A-/")

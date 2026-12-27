@@ -288,7 +288,7 @@ try:
        lg.lines)
     src_ci = open(os.path.join(PLAT, "code_integrity.py"), encoding="utf-8").read()
     ok("install(): start_links() runs when serving, and a link found makes the full check run at once",
-       "if start_links(base, log):" in src_ci and "first[0] = 0" in src_ci)
+       "first = 0 if start_links(base, log) else FIRST_AFTER\n" in src_ci and "pipeline_checked_at(base), first, log)" in src_ci)
     t0 = time.monotonic()
     for _ in range(3):
         getattr(CI, "scan_links", lambda b: None)(PLAT)
@@ -309,7 +309,7 @@ try:
     ok("stale_files.py: only the known walks list folders (write_list, code_files, _files_in, checked_links, "
        "_unit_writable, unlisted_entries, _walk_files, importable_names), none follows a link",
        walkers <= {"write_list", "code_files", "_files_in", "checked_links", "_unit_writable", "unlisted_entries",
-                   "_walk_files", "importable_names", "compiled_files", "start_refusals", "nested_code"}
+                   "_walk_files", "importable_names", "compiled_files", "start_refusals", "nested_code", "unit_templates_sha"}
        and "checked_links" in walkers, sorted(walkers))
     for name in ("code_integrity.py", "deploy/verify_install.py"):
         src = open(os.path.join(PLAT, *name.split("/")), encoding="utf-8").read()
@@ -451,7 +451,8 @@ try:
         with open(os.path.join(fake, n), "w") as fh:
             fh.write(f"#!/bin/sh\n{body}\n")
         os.chmod(os.path.join(fake, n), 0o755)
-    shutil.copy2(os.path.join(PLAT, "deploy", "service_unit.py"), os.path.join(plat, "deploy", "service_unit.py"))
+    for n in ("service_unit.py", "trusted_place.py"):
+        shutil.copy2(os.path.join(PLAT, "deploy", n), os.path.join(plat, "deploy", n))
     shutil.copy2(SU.TEMPLATE, os.path.join(plat, "deploy", "looking-glass.service.template"))
     env = dict(os.environ, LG_SYSTEMD_DIR=sysd, PATH=fake + os.pathsep + os.environ.get("PATH", ""), PIPELINE_DIR=db)
     su = os.path.join(plat, "deploy", "service_unit.py")

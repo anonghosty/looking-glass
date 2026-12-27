@@ -82,8 +82,9 @@ try:
     s = slow_log.summary(path, 7)
     ok("the summary lists each route with count and slowest time",
        any(x["route"] == "GET /api/host/<ip>" and x["count"] == 2 and x["slowest"] >= 0.2 for x in s), str(s))
-    os.environ["SLOW_REQUEST_S"] = "nonsense"
-    ok("a bad SLOW_REQUEST_S falls back to 2 s", slow_log.threshold() == 2.0)
+    for odd in ("nonsense", "nan", "inf"):
+        os.environ["SLOW_REQUEST_S"] = odd
+        ok(f"SLOW_REQUEST_S={odd} falls back to 2 s", slow_log.threshold() == 2.0, slow_log.threshold())
     os.environ.pop("SLOW_REQUEST_S", None)
 
     print("The name index: one rebuild when many requests arrive after it expired")

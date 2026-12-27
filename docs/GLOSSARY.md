@@ -7,12 +7,12 @@ the platform: the **Glossary** tab on the overview page and the **Glossary** but
 
 - [The basics](#the-basics) (8 terms)
 - [Who and where](#who-and-where) (18 terms)
-- [Threats](#threats) (28 terms)
+- [Threats](#threats) (30 terms)
 - [Numbers and measures](#numbers-and-measures) (14 terms)
 - [Using the platform](#using-the-platform) (37 terms)
 - [Accounts, roles and permissions](#accounts-roles-and-permissions) (54 terms)
 - [Publicly accessible / vulnerable services](#publicly-accessible--vulnerable-services) (14 terms)
-- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (52 terms)
+- [Security, audit and the pipeline](#security-audit-and-the-pipeline) (54 terms)
 - [Related tools](#related-tools)
 - [A–Z index](#az-index)
 
@@ -150,7 +150,13 @@ On the Definitions page (researchers' work; administrators can open every portal
 A one-time link an administrator makes on the Admin page (Users, Add a person) to add someone with a chosen role. The person opens it and sets their own password and authenticator; the account works at once. It works once, for 72 hours, and can be revoked. Making, using and revoking one are in the audit log, never the link itself.
 
 **Sign-up that made no account**  
-A sign-up on the sign-in page that used a sign-in name or an e-mail address that already has an account. The visitor sees the same pages as for any other sign-up, so nobody can find out which names are taken, but no account is made. The administrators are told in the bell, and Admin → Sign-up conflicts (its own tab, with the count of the last 7 days on it) lists those of the last 7 days: the time, the full name, e-mail address and sign-in name typed, and why, with the state of the account it matched (active, waiting for approval, disabled or deleted). A deleted account's e-mail address counts too, for 24 months (DELETED_EMAIL_KEEP_MONTHS). If one is a real person, give them a sign-up link (Add a person, on the Users tab). The auditor sees them too, with what was typed, in the Audit portal's Sign-up conflicts tab: what was typed is kept for SIGNUP_CONFLICT_KEEP_DAYS days (90 by default) and then removed, and backups made earlier still hold older entries until those backups are removed.
+A sign-up on the sign-in page that used a sign-in name or an e-mail address that already has an account. The visitor sees the same pages as for any other sign-up, so nobody can find out which names are taken, but no account is made. The administrators are told in the bell, and Admin → Sign-up conflicts (its own tab, with the count of the last 7 days on it) lists those of the last 7 days: the time, the full name, e-mail address and sign-in name typed, and why, with the state of the account it matched (active, waiting for approval, disabled or deleted). A deleted account's e-mail address counts too, for 24 months (DELETED_EMAIL_KEEP_MONTHS). If one is a real person, give them a sign-up link (Add a person, on the Users tab). The auditor sees them too, with what was typed, in the Audit portal's Sign-up conflicts tab: what was typed is kept for SIGNUP_CONFLICT_KEEP_DAYS days (90 by default) and then removed. Remove backups you no longer need: they keep what they held when they were made.
+
+**Visitors**  
+In the Audit portal (auditors and administrators): the addresses that asked this Looking Glass for something from outside, from the log Caddy keeps in front of it, whether or not anyone signed in. "Worth a look" means the address asked for files of other systems or for many pages that do not exist, was refused often, or connected often without a request. It is a sign, not proof, and blocks nobody. Needs Caddy in front.
+
+**Decoy name**  
+A sign-in name that belongs to nobody, kept by an administrator (Admin → Locked sign-ins). One try at it is a sign of an attack: it stands under Suspicious and rings the administrators' bell. Whoever tries sees nothing special.
 
 **Internal network (any computer on it)**  
 An access choice: besides this computer, any computer with a private (internal) address may reach the sign-in page, never one on the internet. For a CSIRT's operations network. In .env: VIEWER_NETWORKS=internal.
@@ -214,7 +220,7 @@ This selection's events as a percentage of all events of the replayed day. For e
 The middle value when all values are sorted from smallest to largest. Unlike an average, a few extreme values do not distort it, so it shows what is typical.
 
 **Median repeat interval**  
-For hosts seen at least three times, the typical time between their events (the median of the gaps). Short and regular intervals point to automated malware checking in, known as beaconing.
+For hosts seen at three or more different times, the typical time between their events (the median of the gaps). Short and regular intervals point to automated malware checking in, known as beaconing.
 
 **Beaconing**  
 Malware contacting its server at regular intervals to ask for instructions. Regular repeat intervals are a sign of it.
@@ -338,7 +344,7 @@ The right-hand panel of charts and top lists for all of yesterday's records (who
 Keeps an event at the top of the stream and on the map in this browser.
 
 **Demo mode**  
-For public presentations. Network names become aliases such as Telco 1, AS numbers and hostnames are hidden and IP addresses are shortened. Locations stay visible. The server applies it, so the hidden values never reach the screen.
+For public presentations. Network names become aliases such as Telco 1, AS numbers and hostnames are hidden and IP addresses become opaque labels. Locations stay visible. The server applies it, so the hidden values never reach the screen.
 
 **All of the day's connections (map)**  
 Faint lines and circles on the map that stay drawn all the time: every source place (coloured, sized by events), every destination (white rings) and every source to destination connection of the whole day, thicker for more events. They follow the filters, so filtering narrows the map to just those places, and the map zooms out if some are off screen. The bright animated arcs on top are the events playing right now. Hover over anything on the map for details, and click it to analyse it: a line opens that connection (for example Accra to The Hague), a place opens that city or destination, and a live arc opens the event. Events without a destination location (for example Sinkhole DNS) show only their source place. Turn it off under Filters > Display.
@@ -387,7 +393,7 @@ The administrator who set Looking Glass up with the setup code, marked in data/u
 An account an administrator turned off with Disable (Admin → Users). The person is signed out at once and cannot sign in; everything the account made, and its history, stays. Enable gives the account back the status it had before: one that was waiting for approval waits again.
 
 **Deleted account's e-mail address (keyed hash)**  
-When an account is deleted, its e-mail address is kept for 24 months (DELETED_EMAIL_KEEP_MONTHS) only as a keyed hash, never as the address, so a new sign-up with it makes no account and the administrators see it among the sign-ups that made no account. It covers accounts deleted from now on. Approving a waiting account whose address matches a disabled or a deleted account asks first.
+When an account is deleted, its e-mail address is kept for 24 months (DELETED_EMAIL_KEEP_MONTHS) only as a keyed hash, never as the address, so a new sign-up with it makes no account and the administrators see it among the sign-ups that made no account. Approving a waiting account whose address matches a disabled or a deleted account asks first.
 
 **Permission**  
 One thing a role allows: view (see the platforms), unmasked (real addresses and names), export (CSV files, complete lists and reports), malpedia (malware and vulnerability look-ups), settings, networks (correct network names), audit (the Audit portal), and four that belong to one role only: management (Executive portal), definitions (Researcher/TI), advisory (Advisor) and users (Admin: accounts and roles).
@@ -486,7 +492,7 @@ MITRE's Center for Threat-Informed Defense (CTID) maps the vulnerabilities in CI
 MITRE ATT&CK's name for a defence against a technique, with an ID such as M1035 (Limit Access to Resource Over Network). Advisories and cards show up to three for each technique, the ones that suit the kind of report first.
 
 **No source knows this name**  
-None of the sources (the researchers' definitions, Malpedia, MISP Galaxy, MITRE ATT&CK) describes the name. The card explains it from the evidence in the reports, and the name is listed on the Definitions page for the researchers to define.
+None of the sources (the researchers' definitions, Malpedia, MISP Galaxy, MITRE ATT&CK) describes the name. The card explains it from the reports and says what to do. The name is listed on the Definitions page for researchers to define.
 
 **Also described by**  
 On a card explaining a name: the other sources that know it, besides the one in the headline, each folded with its own text, references and licence. The researchers' definition, when there is one, is always the headline.
@@ -569,7 +575,7 @@ One bubble per report, sized by its records for the day. A dot flies into a bubb
 A sign-in key kept by your device (Windows Hello, Touch ID or Face ID, a phone, a security key), unlocked with your PIN or fingerprint. Looking Glass keeps only its public half. Your browser offers it to the real site only, so a look-alike site cannot use it. Works only on the site's host name over trusted HTTPS, never an IP address. Required at sign-in, two per person, where the sign-in check is Passkey.
 
 **Caddy in front**  
-Caddy, a web server, answers the network for Looking Glass: it reads every request in full, under strict time limits, before Looking Glass sees it, so a few deliberately slow connections cannot hold Looking Glass up for everyone. Settings → Task monitor shows whether it is in front; an installation without it gets it with one command on the server (sudo deploy/caddy_front.sh adopt), keeping its address and certificate.
+Caddy, a web server, answers the network for Looking Glass and reads every request in full first. Keep it in front: Settings → Task monitor shows whether it is, and one command on the server adds it (sudo deploy/caddy_front.sh adopt), keeping the address and certificate.
 
 **Security page**  
 The administrator's security settings on a page of their own, opened from the header's Settings menu (the gear) or its card on the Overview: the sign-in check, the sign-in page name, the password policy, the code check and the service files. They were on Settings → General before and work as before; older links to them open this page.
@@ -599,7 +605,7 @@ The short-lived cookie (10 minutes by default) of a device-bound session. It nam
 The question Looking Glass asks before a high-value action: a passkey where the sign-in check is Passkey, otherwise a fresh code from your authenticator app (or a passkey you added). It stops malware that has taken over a signed-in browser. One confirmation covers 10 minutes of high-value actions.
 
 **Every-time action**  
-A high-value action that asks you to confirm it's you each time, even within the 10 minutes: changing accounts, roles or sign-up links, turning on or changing a connector, adding or removing a passkey, changing the sign-in check, updating Looking Glass.
+A high-value action that asks you to confirm it's you each time, even within the 10 minutes: changing accounts, roles or sign-up links, the password policy, the pipeline's API key, a connector, a passkey or the sign-in check, turning the quarterly purge on or off, updating Looking Glass.
 
 **Reset passkeys**  
 An administrator's action on Admin → Users for someone who lost their devices: their passkeys are removed, and at their next sign-in they register new ones. It asks the administrator to confirm it's them, and it is in the audit log.
@@ -650,13 +656,19 @@ The auditor's page (/audit), read only: the audit log by tab (sign-ins, accounts
 A daily comparison of the installed code files with the list of fingerprints the release shipped. It names files that were changed or added, so an administrator can keep them or move them to quarantine.
 
 **Sign-in without a recorded finish**  
-A right password after which the audit log holds no finished sign-in. The person may have given up, or someone else may know the password: the log cannot tell which. Listed on the Audit portal, Authentication, Suspicious, beside tries on one account or with names that do not exist.
+A right password after which the audit log holds no finished sign-in. Ask the person; if it was not them, have the password changed. Listed on the Audit portal, Authentication, Suspicious; the ones to look at first are also in the administrators' bell.
 
 **Audit log (hash chain)**  
 The record of who did what, when and from where on Looking Glass. Each entry holds the hash of the entry before it, so changing, inserting or removing any entry breaks the chain from that point; archives and removals by the retention period are recorded in the chain too. The Audit portal checks it, and anyone can check it independently with the proof package.
 
 **Data access log**  
-The audit log's record of who looked at host-level data: the map's events, the services records, one host's activity, the hosts behind a figure, a record's details, an analysis, and every download of host lists. Each entry says who, when, from where and what was selected (every filter of the view); hosts appear by their reference, never their IP address. The same view by the same person within 10 minutes is recorded once; every download is recorded, the same list downloaded twice included.
+The audit log's record of who looked at host-level data: the map's events, the services records, one host's activity, the hosts behind a figure, a record's details, an analysis, and every download of host lists. Each entry says who, when, from where and what was selected (every filter of the view); hosts appear by their reference, never their IP address. Repeated views share an entry; every download is recorded, the same list downloaded twice included.
+
+**Unusually many hosts shown**  
+One person was shown more different hosts within an hour than the limit set in .env (VIEW_HOSTS_FLOOR, VIEW_HOSTS_SHARE). It stands in the audit log and in the administrators' bell. Nothing is refused: ask the person what they were working on.
+
+**Scripted click refused**  
+A high-value action was started by a script in the page, such as a browser extension, and not by a person's click or key. Looking Glass refuses simple scripted clicks and notes them in the audit log. Press the button yourself.
 
 **Retention note and rotation entry**  
 When the audit log grows, its older entries are moved to a compressed archive, and the move is recorded in the chain itself (the rotation entry: the archive's name, entry count, dates and last link). When the retention period removes an archive, a retention note keeps its last link, so the chain can still be checked from there. An archive that is missing with no matching note, or a note that does not match the archive's rotation entry, breaks the chain.
@@ -695,7 +707,7 @@ A report e-mail the sender check stopped: kept apart and not loaded. An administ
 The Settings tab for the pipeline's own settings: how reports are fetched, the sender check, mailbox folder, loading performance, unzip limits, the Shadowserver API key, held-back reports and the reports not loaded. It is locked behind the administrator's own password; a change is a request the pipeline checks again and applies at its next run. Passwords are never shown or changed there.
 
 **Confirmation on the server**  
-A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the API given up for e-mail, a looser unzip limit, a shorter quarantine keep time, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. So a fault in, or break-in to, the web app cannot switch the pipeline's protections off by itself. One request is the exception: to accept the mail server's expired certificate for now, which the pipeline does only for the certificate it sees itself.
+A Workers change that makes the pipeline less strict (the sender check lowered or another signer, the API given up for e-mail, a looser unzip limit, a shorter quarantine keep time, a new API key, a release) also needs someone on the server to run ./confirm_request.sh with its number on the pipeline's account. The changes listed here therefore need someone on the server as well. Accepting the mail server's expired certificate for now is asked for in Settings → Workers and checked by the pipeline itself.
 
 **New report type**  
 A Shadowserver report arriving for the first time. The pipeline notices it however it arrives and logs it, and the Audit portal's sender check lists it with whether Looking Glass's report definitions know it yet.
@@ -710,10 +722,10 @@ A Shadowserver report about the domain names under your country's top-level doma
 The Settings → Workers list of every report file the pipeline keeps but does not load: TLD reports, and CSV files that do not have a report file name. Grouped by kind and report type, with the first and last day, each file name in full, where it is kept and its size; the list can be downloaded as a CSV (recorded in the audit log). It reads file names only, never their content. The bell links here.
 
 **Re-signed report**  
-A report e-mail sent From shadowserver.org whose only valid DKIM signature is another domain's: a mail gateway or forwarder changed it on the way and signed it again, so Shadowserver's own signature no longer checks out. It is treated like any report that did not pass (loaded with blocking off, held back with blocking on), and the administrators' bell names the domain that signed it again.
+A report e-mail sent From shadowserver.org whose only valid DKIM signature is another domain's: a mail gateway or forwarder changed it on the way and signed it again, so Shadowserver's own signature no longer checks out. It did not pass the sender check, and the administrators' bell names the domain that signed it again. Turn on blocking once genuine reports pass (Settings → Workers).
 
 **Not from Shadowserver**  
-An e-mail in the report mailbox neither validly signed by shadowserver.org (nor a subdomain) nor sent From it, such as spam signed by another domain or not signed at all (shadowserver.org is the expected signer). It is not a report: while the sender check runs it is quarantined whatever the blocking setting, no report is taken from it and its links are never fetched. A report From shadowserver.org that a mail gateway signed again is not one of these (see Re-signed report). Its attachments are recorded by name, size and SHA-256. The Audit portal's Sender check counts these apart and lists them as Quarantined e-mail (PDF or CSV).
+An e-mail in the report mailbox that the sender check finds is not Shadowserver's, such as spam. It is not a report: the check quarantines it, no report is taken from it and its links are never fetched. For a report that a mail gateway signed again, see Re-signed report. Its attachments are recorded by name, size and SHA-256. The Audit portal's Sender check counts these apart and lists them as Quarantined e-mail (PDF or CSV).
 
 **Weak algorithm (DKIM)**  
 A DKIM signature made with rsa-sha1, which RFC 8301 forbids, or with an RSA key under 1024 bits. The sender check does not accept rsa-sha1, and the Audit portal's Sender check and its Quarantined e-mail PDF and CSV say so for each e-mail where it applies.
@@ -822,6 +834,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Decoded beacon](#threats) · 
 [Decoded beacons](#numbers-and-measures) · 
 [Decoding request](#accounts-roles-and-permissions) · 
+[Decoy name](#threats) · 
 [Deleted account's e-mail address (keyed hash)](#accounts-roles-and-permissions) · 
 [Demo mode](#using-the-platform) · 
 [Destination](#who-and-where) · 
@@ -937,6 +950,7 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [Revoked (OpenCTI)](#security-audit-and-the-pipeline) · 
 [Role](#accounts-roles-and-permissions) · 
 [Scanning](#threats) · 
+[Scripted click refused](#security-audit-and-the-pipeline) · 
 [Seal](#threats) · 
 [Sectors (network type)](#who-and-where) · 
 [Security page](#security-audit-and-the-pipeline) · 
@@ -971,9 +985,11 @@ Open (CC BY 4.0) boundaries of every country's first-level regions, used for the
 [TLP (Traffic Light Protocol)](#accounts-roles-and-permissions) · 
 [Trace a leak](#threats) · 
 [Unusual activity](#using-the-platform) · 
+[Unusually many hosts shown](#security-audit-and-the-pipeline) · 
 [Update (Settings)](#security-audit-and-the-pipeline) · 
 [Update helper](#security-audit-and-the-pipeline) · 
 [User agent](#who-and-where) · 
+[Visitors](#threats) · 
 [Watched thread](#using-the-platform) · 
 [Weak algorithm (DKIM)](#security-audit-and-the-pipeline) · 
 [Workers (Settings)](#security-audit-and-the-pipeline)

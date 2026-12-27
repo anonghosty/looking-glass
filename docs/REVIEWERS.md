@@ -35,7 +35,7 @@ One role per person; permissions and **masking are enforced on the server**: hid
 | Role | Sees |
 |---|---|
 | Analyst | Everything, with addresses |
-| Researcher/TI (threat intelligence) | Threat data, every constituent address and host name masked; patterns under 5 devices keep their lasting code |
+| Researcher/TI (threat intelligence) | Threat data, every constituent address and host name masked |
 | Management | Aggregates and C2 / sinkhole domains, never a constituent address |
 | Advisor | The findings sent to them for an advisory |
 | Auditor | Only the audit log and its evidence, never host data |

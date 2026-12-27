@@ -13,7 +13,9 @@
   <title>Looking Glass · Threat replay map</title>
   <meta name="description" content="Looking Glass: replay of yesterday's Shadowserver threat reports on a map.">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo-mark.svg') }}">
-  <link href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css" rel="stylesheet" integrity="sha384-GTsgKcJXGSkBp0M68qpxkz9XovzVH0PwSrjYONvkn3tXtySOSq+a14bG2gVJHwQG" crossorigin="anonymous">
+  {#- media="print": the page is painted without waiting for this file. arrive-fade.js switches it on, at this place in the
+      order, once it is in; app.js builds the map after that -#}
+  <link id="mapStyle" media="print" href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css" rel="stylesheet" integrity="sha384-GTsgKcJXGSkBp0M68qpxkz9XovzVH0PwSrjYONvkn3tXtySOSq+a14bG2gVJHwQG" crossorigin="anonymous">
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/map-ctrl.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/beacon.css') }}" rel="stylesheet">

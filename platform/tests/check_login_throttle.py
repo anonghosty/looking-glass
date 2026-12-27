@@ -62,6 +62,25 @@ try:
     ok("20 wrong tries from one address in an hour lock the address", t2.locked("10.0.0.3", "someone-else"))
     clock[0] += 3601
     ok("…and the address lock ends after an hour", not t2.locked("10.0.0.3", "someone-else"))
+
+    print("Tries at a locked name count towards the address's lock")
+    refused = getattr(auth.Throttle, "refused", lambda *_: None)           # an older program: not counted, the rows are red
+    t3 = auth.Throttle()
+    for _ in range(5):
+        t3.failed("10.0.0.5", "guess")
+    for _ in range(14):
+        refused(t3, "10.0.0.5")
+    ok("5 wrong tries and 14 refused: the address is not locked yet", not t3.address_locked("10.0.0.5"))
+    refused(t3, "10.0.0.5")
+    ok("the 20th locks the whole address, for an hour", t3.address_locked("10.0.0.5") and t3.wait_minutes("10.0.0.5") == 60, t3.wait_minutes("10.0.0.5"))
+    ok("…and no other address", not t3.address_locked("10.0.0.6"))
+    for _ in range(50):
+        refused(t3, "10.0.0.5")
+    clock[0] += 901
+    ok("the name's own lock still ends after 15 minutes, however often it was tried", not t3.account_locked("10.0.0.5", "guess"))
+    clock[0] += 2700
+    ok("tries at the locked address do not make its lock longer", not t3.address_locked("10.0.0.5"))
+
     t.failed("10.0.0.4", "rachel"); t.ok("10.0.0.4", "rachel")
     ok("a good login clears that name's count", t.left("10.0.0.4", "rachel") == 5)
 

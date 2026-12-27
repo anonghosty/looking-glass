@@ -174,8 +174,7 @@ WAIT = "const wait = () => new Promise((r) => setTimeout(r, 30));\n"
 def run(label, js, data=None):
     if not H.NODE:
         return None
-    # the page's own errors (the stand-in keeps them) are printed when node ends, so a failure says why
-    out, raw = H.run('process.on("exit", () => { for (const e of ERRS) console.error("page error:", e); });\n' + js, data)
+    out, raw = H.run(js, data)
     if out is None:
         ok(f"{label} runs", False, raw[-600:])
     return out
@@ -265,10 +264,12 @@ const typeIn = (node, v) => { node.value = v; for (const f of list().on.input ||
   MODE = "down"; if (W) await W.refresh(); await wait(); MODE = "ok";                    // a quiet refresh, connection lost
   out.cards_after_drop = list().querySelectorAll("article.fd-card").length;
   out.after_drop = replyBox() ? replyBox().value : null;
+  if (replyBox()) { replyBox().parent.open = true; replyBox().parent.fire("toggle"); }      // a browser says each opening
   const send = list().querySelectorAll("button").find((b) => b.textContent === "Send the reply");
   if (send) { send.click(); await wait(); }
   out.mine = MINE;
   out.after_send = replyBox() ? replyBox().value : null;
+  out.open_after_send = replyBox() ? !!replyBox().parent.open : null;
   console.log(JSON.stringify(out));
 })();
 """).replace("/*__SRC__*/", page("findings.js"))
@@ -281,6 +282,7 @@ if o:
     ok("10-2 run: ...and the reply being written", o["after_drop"] == "half a reply", o)
     ok("10-11 run: the person's own reply tells the live watch (no 'has changed' notice for it)", o["mine"] == 1, o)
     ok("10-3 run: a sent reply is not put back", o["after_send"] == "", o)
+    ok("10-3 run: ...and its box is closed again", o["open_after_send"] is False, o)
 
 # 10-11: findings-live.js, the person's own change while a check is on its way
 js = (r"""

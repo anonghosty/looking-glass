@@ -19,6 +19,9 @@ writes what this reads): read-only routes, each role through its own masking.
   GET /api/intel/patterns                 the latest day, as the role may see it
   GET /api/intel/patterns/<P-id or LG-O>  one pattern over the kept days; ?tick=<item> (repeated) narrows to the hosts
                                           carrying ALL ticked items (combos' all_of sense)
+
+What the analysts' answers send: the abnormal issue counts with their address (the page's table) and otherwise counts. A
+pattern's hosts come from their own routes (hostpat_more.py, hostpat_table.py), when a person opens them.
 """
 import json
 import os
@@ -27,6 +30,7 @@ import re
 from flask import abort, g, jsonify, request
 
 import hostpat_detect as hp
+import much_viewed
 # suitefix2 (the lead's live check 2026-12-10: demo=1 gave the analysts' view with addresses): demo mode as the other
 # pattern routes read it (hostpat_more._demo: PUBLIC_DEMO or the request's demo=1, as app.is_demo for an analyst) and
 # the refusal hostpat_table.guard() answers (DEMO_REFUSED); the same rule, not a second copy of its words
@@ -36,7 +40,6 @@ from hostpat_table import DEMO_REFUSED
 PID_RX = re.compile(r"^(?:P-[0-9A-F]{10}|LG-O-[0-9A-F]{8})$")
 ITEM_RX = re.compile(r"^(?:inf|rep|cve):[^\x00-\x1f]{1,200}$")
 MAX_TICKS = 20
-MAX_HOSTS_SHOWN = 2000
 
 
 def _env_int(name, default, lo, hi):
@@ -240,10 +243,11 @@ def install(app, ctx):
         return out
 
     def kept_words(f):
-        """A finding past the retention limit (hostpat_detect.drop_hosts): its count and the words, no host list."""
+        """A finding as the page gets it, without its host list ("ticked"); past the retention limit
+        (hostpat_detect.drop_hosts) with its count and the words."""
         if f.get("hosts_dropped"):
             f = dict(f, hosts=None, hosts_count=f.get("ticked_n", f.get("n")), hosts_note=hp.NOT_KEPT)
-        return f
+        return {k: v for k, v in f.items() if k != "ticked"}
 
     def clean_ticks():
         ticks = request.args.getlist("tick")[:MAX_TICKS + 1]
@@ -330,10 +334,10 @@ def install(app, ctx):
             if latest:
                 # orgx (the confirmed spec): the Organisational tab's rows (single-organisation patterns, one row per
                 # organisation) and the Cross-organisation tab's rows (exact set in 2+ organisations, ONE match count:
-                # hp.cross_tally); made before the host lists below are cut to MAX_HOSTS_SHOWN (exact counts)
+                # hp.cross_tally); made before the host lists are taken out below
                 org, cross = hp.org_rows(latest), hp.cross_rows(latest)
-                res = {k: latest.get(k) for k in ("day", "counts", "shared", "possibly_shared", "leads", "patterns",
-                                                   "operator", "cross", "thin", "partial")}
+                res = {k: latest.get(k) for k in ("day", "counts", "shared", "patterns", "cross", "thin", "partial")}
+                much_viewed.saw_ips((s.get("ip") for s in res["shared"] or []), False)
                 for s in res["shared"] or []:
                     s["network"] = net_name(s.get("asn"))
                     # lgolink3d: the row's combination (the researchers' A- key: 3c's full set, hp.abnormal_keys, as
@@ -346,7 +350,7 @@ def install(app, ctx):
                 res["shared_digest"] = shared_digest(res["shared"])
                 for p in res["patterns"] or []:
                     p["network_names"] = {n: net_name(n) for n in p.get("networks") or {}}
-                    p["hosts"] = p["hosts"][:MAX_HOSTS_SHOWN]
+                    p.pop("hosts", None)                       # "n" is their number
                     p["labels"] = [hp.item_label(i) for i in p.get("core") or p.get("items") or []]
                 for r in org + cross:
                     for o in r["organisations_affected"]:
@@ -354,9 +358,12 @@ def install(app, ctx):
                 res["org_rows"], res["cross_rows"] = org, cross
                 # E4: the day's cut-off of infection names (HOSTPAT_SHARED_NAMES) for the tab's words
                 res["shared_names"] = (latest.get("config") or hp.config())["shared_names"]
+            # an abnormal issue count's finding is keyed by its address: only those of the rows shown
+            shown = {"S:" + s["ip"] for s in (res or {}).get("shared") or []}
             return jsonify(status=status(), alarms=st.get("alarms") or [], counts=st.get("counts") or {},
-                           result=res, titles=report_titles(keys_of(res)), findings={k: [kept_words(f) for f in hp.ranked(store, k)]
-                                                 for k in ("pattern", "shared", "host")},
+                           result=res, titles=report_titles(keys_of(res)),
+                           findings={k: [kept_words(f) for f in hp.ranked(store, k) if k == "pattern" or f["key"] in shown]
+                                     for k in ("pattern", "shared")},
                            floor=hp.config()["floor"], analyst=True, kev=kev_of(keys_of(res)))
         # a researcher: counts only, through the one reduction (hostpat_detect.researcher_view); not host-level
         # data, so not in the data-access log
@@ -408,7 +415,7 @@ def install(app, ctx):
             return jsonify(pattern=pid, finding=f, ticks=ticks, total=d["total"], items=d["items"],
                            labels={k: hp.item_label(k) for k in d["items"]},
                            networks={n: {"hosts": c, "name": net_name(n)} for n, c in d["networks"].items()},
-                           days={k: v[:MAX_HOSTS_SHOWN] for k, v in d["days"].items()}, analyst=True)
+                           days={k: len(v) for k, v in d["days"].items()}, analyst=True)
         rv = hp.researcher_drill(d, floor)
         export_logged("one organisational pattern (counts, CSV)", f"{pid}" + (f", ticked {len(ticks)}" if ticks else ""))
         return jsonify(researcher_masked(dict(pattern=pid, ticks=ticks, floor=floor, analyst=False, **rv)))

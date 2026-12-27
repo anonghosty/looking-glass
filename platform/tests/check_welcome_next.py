@@ -53,7 +53,7 @@ def run(next_, reduce=False, loader=True):
 print("Only a path on this site")
 SAFE = ["/findings?state=open#f12", "/overview", "/combinations/LG-C-0000ABCD", "/%2F%2Fevil.example"]
 UNSAFE = ["//evil.example/x", "https://evil.example/", "javascript:alert(1)", "JavaScript:alert(1)", "/\\evil.example", "\\\\evil.example",
-          "/ok path", "/\t/evil.example", "/\n/evil.example", " /overview", "evil.example", "", "data:text/html,x", "///evil.example"]
+          "/ok path", "/\t/evil.example", "/\n/evil.example", " /overview", "evil.example", "", "data:text/html,x", "///evil.example", "/\x01x", "/a\x7fb"]
 for n in SAFE:
     r = run(n)
     ok(f"{n!r}: opened after the intro", r.get("went") == [[n, "Opening Looking Glass"]] and r.get("replaced") == [], str(r))

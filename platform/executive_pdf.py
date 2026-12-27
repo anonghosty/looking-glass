@@ -16,6 +16,8 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas as rl_canvas
 
+import name_sources
+import pdf_refs
 import reports_pdf as rp
 import timezones
 
@@ -46,6 +48,12 @@ def hard_lines(doc, lines, font, size, width):
     return out
 
 
+def exploited(kv):
+    """The alert of a CVE in CISA's catalog (cves.kev), whose entry can come without its date."""
+    return ("Actively exploited" + (f" since {kv['date_added']}" if kv.get("date_added") else "")
+            + ("; used in ransomware" if kv.get("ransomware") == "Known" else "") + ". ")
+
+
 class _Fit(str):
     """A text Doc.fit() could not fit at its size: drawn whole at .size (or as .lines), never cut."""
     size = None
@@ -58,7 +66,17 @@ TXT, DIM, MUTE = HexColor("#eef2fb"), HexColor("#9aa6bf"), HexColor("#6b7690")
 BLUE, VIOLET, TEAL, AMBER, RED, SLATE = (HexColor(x) for x in ("#5b8def", "#8b5cf6", "#22c3a6", "#f5b54a", "#ef5d6c", "#7d8aa8"))
 PALETTE = [HexColor(x) for x in ("#5b8def", "#8b5cf6", "#22c3a6", "#f5b54a", "#ef6f8a", "#38bdf8", "#a3e635", "#f97316", "#c084fc", "#94a3b8")]
 fmt = lambda n: f"{int(round(n or 0)):,}"
+units = lambda n, many: f"{fmt(n)} {many[:-1] if fmt(n) == '1' else many}"      # "1 device", "2 devices"
 from shares import count, cut, other, pct  # noqa: E402,F401  (one rule for every share: a part is never "0%" or "100%"; 2026-11-26)
+
+
+def region_name(name):
+    """A region's name on the map, without the word for its kind."""
+    for kind in ("Region", "Province", "State"):
+        left = name.removesuffix(kind)
+        if left != name and left != left.rstrip():
+            return left.rstrip()
+    return name
 
 
 class Doc:
@@ -164,7 +182,9 @@ class Doc:
     def bar(self, x, y, w, h, frac, colors=(BLUE, VIOLET)):
         c = self.c
         c.setFillColor(Color(1, 1, 1, .07)); c.roundRect(x, y, w, h, h / 2, stroke=0, fill=1)
-        fw = max(h, w * max(0, min(1, frac)))
+        if frac <= 0:                                   # nothing to show: the track alone, no dot
+            return
+        fw = max(h, w * min(1, frac))
         if fw <= 3 * h:                                 # a short bar: one colour (no room for a fade)
             c.setFillColor(colors[0]); c.roundRect(x, y, fw, h, h / 2, stroke=0, fill=1)
             return
@@ -391,7 +411,7 @@ class Doc:
         top = self.card(x, y, w, h, "Activity across the day", sub)
         c = self.c
         L, B, R = x + 40, y - h + 26, x + w - 16
-        T = top - 6
+        T = top - 16                                    # room for the peak's label above its dot
         mx = max(1, max(hours or [0]))
         X = lambda i: L + i * (R - L) / 23
         Y = lambda v: B + (T - B) * v / mx
@@ -419,7 +439,7 @@ class Doc:
             c.setDash(2, 2); c.setStrokeColor(Color(1, 1, 1, .3)); c.setLineWidth(.6); c.line(px, py, px, B); c.setDash()
             c.setFillColor(TXT); c.setStrokeColor(BLUE); c.setLineWidth(2); c.circle(px, py, 3.6, stroke=1, fill=1)
             anchor = "start" if px < L + 60 else "end" if px > R - 60 else "middle"
-            self.text(px + (6 if anchor == "start" else -6 if anchor == "end" else 0), min(py + 7, T + 2), f"Peak {peak:02d}:00 · {fmt(hours[peak])}", 7.6, TXT, True, anchor)
+            self.text(px + (6 if anchor == "start" else -6 if anchor == "end" else 0), py + 8, f"Peak {peak:02d}:00 · {fmt(hours[peak])}", 7.6, TXT, True, anchor)
 
     def findings(self, x, y, w, h, items):
         """Every finding in full (no "…", none dropped): the largest size, from 8.8 pt down to 7 pt, at which all of
@@ -456,9 +476,13 @@ class Doc:
         if not rows:
             self.text(x, y - 10, "Nothing for this selection.", 8.5, MUTE); return y - 20
         mx = max(r.get(metric) if r.get(metric) is not None else r["count"] for r in rows) or 1
+
+        def names(r):                                   # a word longer than its room breaks, never over the bar
+            return hard_lines(self, simpleSplit(self.s(label(r)), self.F["r"], 8.4, w * .44 - 6), self.F["r"], 8.4, w * .44 - 6) or [""]
+
         if not stack and bottom is not None:
             # the rows that fit; when not all of them do (or more exist than were sent), room for the "Top N of M" line
-            hs = [max(row_h or 17, 17 + 10 * (len(simpleSplit(self.s(label(r)), self.F["r"], 8.4, w * .44 - 6) or [""]) - 1)) for r in rows]
+            hs = [max(row_h or 17, 17 + 10 * (len(names(r)) - 1)) for r in rows]
             fit = lambda lim: next((k for k in range(len(hs)) if y - sum(hs[:k + 1]) < lim), len(hs))
             k = fit(bottom)
             if k < total:
@@ -474,7 +498,7 @@ class Doc:
                 yy -= (row_h or 26)
             else:
                 lw = w * .44
-                ll = simpleSplit(self.s(label(r)), self.F["r"], 8.4, lw - 6) or [""]
+                ll = names(r)
                 rh = max(row_h or 17, 17 + 10 * (len(ll) - 1))
                 for k, ln in enumerate(ll):
                     self.text(x, yy - 9 - 10 * k, ln, 8.4, HexColor("#d6ddee"))
@@ -598,7 +622,7 @@ class Doc:
             lx, ly = P(*reg["label"]) if reg.get("label") else ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
             if r and xs and max(xs) - min(xs) < 4 and max(ys) - min(ys) < 4:   # a region too small to see: a dot
                 dots.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, t))
-            name = re.sub(r"\s+(Region|Province|State)$", "", reg["name"])
+            name = region_name(reg["name"])
             if x <= lx <= x + w and y - h <= ly <= y:
                 labels.append((v, lx, ly, name, r))
         for dx, dy, t in dots:
@@ -630,12 +654,14 @@ class Doc:
         unit = "devices" if comms else "hosts"
         mx = max([r.get("hosts") or r["count"] for r in regions] or [1]) or 1
         yy, shown = y, 0
+        unknown = sum(r.get("hosts") or r["count"] for r in regions if r["value"] == "Unknown region")
         regions = [r for r in regions if r["value"] != "Unknown region"]
+        bottom += 12 if unknown else 0                       # room for the line that counts them
         for r in regions:
             det = details.get(r["value"]) or {}
             cities = [c for c in det.get("city_devices", []) if c[1]]
             n_cities = max(det.get("city_devices_total") or 0, len(cities))
-            cities = [c for c in cities if c[0].lower() != r["value"].lower() or len(cities) == 1][:4]
+            cities = cities[:4]
             more_c = n_cities - len(cities)                  # the cities not listed under it, said (2026-11-26)
             # the names as drawn, measured first: one fitted on two lines makes its line taller (audit 2026-11-27)
             rl = self.fit(r["label"], w * .48, 9.2, True)
@@ -651,7 +677,7 @@ class Doc:
             for t, n in cl:
                 self.c.setFillColor(HexColor("#ffd38a")); self.c.circle(x + 7, yy - 6.4, 1.8, stroke=0, fill=1)
                 ex = self.text(x + 14, yy - 9, t, 8, HexColor("#c3cbe0"))
-                self.text(x + w, yy - 9, f"{fmt(n)} {unit}", 7.8, DIM, anchor="end")
+                self.text(x + w, yy - 9, units(n, unit), 7.8, DIM, anchor="end")
                 yy -= 12 + ex
             if more_c > 0:
                 self.text(x + 14, yy - 9, f"+ {more_c:,} more cit{'ies' if more_c != 1 else 'y'}", 7.6, MUTE)
@@ -661,7 +687,11 @@ class Doc:
             shown += 1
         if shown < len(regions):
             rest = regions[shown:]
-            self.text(x, yy - 9, f"+ {len(rest)} more region{'s' if len(rest) != 1 else ''} with {fmt(sum((r.get('hosts') or r['count']) for r in rest))} {unit}", 7.8, MUTE)
+            self.text(x, yy - 9, f"+ {len(rest)} more region{'s' if len(rest) != 1 else ''} with {units(sum((r.get('hosts') or r['count']) for r in rest), unit)}", 7.8, MUTE)
+            yy -= 12
+        if unknown:
+            self.text(x, yy - 9, f"Region not known: {units(unknown, unit)}", 7.8, MUTE)
+            yy -= 12
         return yy
 
     def ranking(self, x, y, w, rows, comms, max_rows=10, bottom=None, total=None, more="", described=None):
@@ -754,11 +784,12 @@ class Doc:
             self.text(xx + gw / 2, y - 9, fmt(r["count"]), 8.6, TXT, True, "middle")
             colh = h - 32
             self.c.setFillColor(Color(1, 1, 1, .03)); self.c.roundRect(xx, y - 14 - colh, gw, colh, 5, stroke=0, fill=1)
-            bh = max(3, colh * r["count"] / mx)
+            bh = max(3, colh * r["count"] / mx) if r["count"] else 0
             c = self.c
-            c.setFillColor(BLUE); c.roundRect(xx, y - 14 - colh, gw, bh, 5, stroke=0, fill=1)
+            if bh:                                        # a low step: its corners no rounder than it is high
+                c.setFillColor(BLUE); c.roundRect(xx, y - 14 - colh, gw, bh, min(5, bh / 2), stroke=0, fill=1)
             if bh > 12:
-                c.setFillColor(Color(VIOLET.red, VIOLET.green, VIOLET.blue, .9)); c.roundRect(xx, y - 14 - colh + bh * .5, gw, bh * .5, 5, stroke=0, fill=1)
+                c.setFillColor(Color(VIOLET.red, VIOLET.green, VIOLET.blue, .9)); c.roundRect(xx, y - 14 - colh + bh * .5, gw, bh * .5, min(5, bh / 4), stroke=0, fill=1)
             self.text(xx + gw / 2, y - h + 6, self.fit(r["label"], gw, 7.2), 7.2, MUTE, anchor="middle")
         return y - h - 6
 
@@ -779,8 +810,9 @@ class Doc:
         elif x_.get("reference"):                  # MISP Galaxy / MITRE ATT&CK (offline_names.py)
             tags, title = [(x_.get("source_label") or "Reference", SLATE)], x_.get("name", "")
         else:
-            tags, title = [("No source knows this name", SLATE)], x_.get("title") or ""
-        desc = x_.get("description") or x_.get("text") or x_.get("reason") or ""
+            badge = pdf_refs.unknown_badge(x_)
+            tags, title = [(badge, SLATE)], "" if x_.get("title") == badge else name_sources.own_title(x_)
+        desc = pdf_refs.printed(x_.get("description") or x_.get("text") or x_.get("reason"))
         if kind != "cve":                          # the source first, so it is never cut off with the text
             src = x_.get("licence_short") or ("Looking Glass definition" if x_.get("curated") else "")
             also = ", ".join(a.get("source_label", "") for a in x_.get("also") or [])
@@ -794,17 +826,19 @@ class Doc:
             act = kv.get("action") or ""
             # an action several CVEs share is printed once, after the cards, naming them all
             act_t = (f"CISA's required action for {name} is listed after the explanations." if act in shared_actions
-                     else f"Required action: {act}") if act else ""
-            alert = (f"Actively exploited since {kv.get('date_added')}" + ("; used in ransomware" if kv.get("ransomware") == "Known" else "") + ". "
-                     + act_t)
+                     else f"Required action: {pdf_refs.kev_action(kv)}") if act else ""
+            alert = exploited(kv) + act_t
         # every line kept, the card as tall as its text (2026-11-18: the description stopped at six lines, the notes at
         # three and the CISA box at three, mid-sentence: "…Bitdefender Labs found it on")
         dl = simpleSplit(self.s(desc), self.F["r"], 8.2, w - 24)
-        # researchers' notes on this name (notes.py), the newest two
+        if x_.get("advice"):
+            dl += simpleSplit(self.s(name_sources.advice_text(x_)), self.F["r"], 8.2, w - 24)
+        # researchers' notes on this name (notes.py), the newest two, a note saved twice once
+        notes = {(n.get("role"), n.get("by"), n.get("date"), n.get("text")): n for n in x_.get("notes") or []}
         nt = " ".join(f"Notes shared by {n.get('role') or 'Researcher/TI'}: {n.get('by') or 'a researcher'}"
                       f"{' (' + n['date'] + ')' if n.get('date') else ''}: {n.get('text', '')}"
                       + (f" Combinations: {', '.join(c['code'] for c in n['codes'])}." if n.get("codes") else "")
-                      for n in (x_.get("notes") or [])[:2])
+                      for n in list(notes.values())[:2])
         if nt:
             dl += simpleSplit(self.s(nt), self.F["r"], 8.2, w - 24)
         al = simpleSplit(self.s(alert), self.F["r"], 7.8, w - 36) if alert else []
@@ -868,8 +902,8 @@ def build(d, enr, meta):
     tiles = [(fmt(k["devices"]), "Affected devices", "infected or attacking", BLUE), (fmt(k["infections"]), "Infections", "families and categories", VIOLET),
              (fmt(k["multi_infected"]), "Several infections", "devices to clean up first", AMBER), (fmt(k["cross_report"]), "In several reports", "devices seen by more than one report", RED),
              (fmt(k["regions"]), "Regions affected", count(k["networks"], "network"), TEAL), (fmt(k["events"]), "Events", f"{pct(k['share_of_day'], 1)} of the day", SLATE)] if comms else \
-            [(fmt(k["hosts"]), "Internet-facing hosts", f"{fmt(k['services'])} services exposed", BLUE), (fmt(k["vulnerable_hosts"]), "Hosts with an issue", f"{pct(k['vulnerable_hosts'] / max(1, k['hosts']))} of the hosts", AMBER),
-             (fmt(k["kev_hosts"]), "Actively exploited", f"{fmt(k['kev_cves'])} CVEs in CISA KEV", RED), (fmt(k["critical_cves"]), "Critical CVEs", "CVSS 9 or more", VIOLET),
+            [(fmt(k["hosts"]), "Internet-facing hosts", f"{units(k['services'], 'services')} exposed", BLUE), (fmt(k["vulnerable_hosts"]), "Hosts with an issue", f"{pct(k['vulnerable_hosts'] / max(1, k['hosts']))} of the hosts", AMBER),
+             (fmt(k["kev_hosts"]), "Actively exploited", f"{units(k['kev_cves'], 'CVEs')} in CISA KEV", RED), (fmt(k["critical_cves"]), "Critical CVEs", "CVSS 9 or more", VIOLET),
              (fmt(k["multi_issue"]), "Several issues", "largest attack surface", TEAL), (fmt(k["records"]), "Records", f"{pct(k['share_of_day'], 1)} of the day", SLATE)]
     y = doc.kpis(y, tiles)
     hgt = y - 30
@@ -952,20 +986,20 @@ def build(d, enr, meta):
     top = doc.card(M, y, cw3, hh, "Devices with several infections" if comms else "Hosts with several issues",
                    "The clean-up priority" if comms else "The largest attack surface")
     mlt = d["multi"]
-    yy = doc.hero(M + 14, top, cw3 - 28, [(fmt(mlt["devices"] if comms else mlt["hosts"]), "devices" if comms else "hosts", HexColor("#ffd38a")),
+    yy = doc.hero(M + 14, top, cw3 - 28, [(*units(mlt["devices"] if comms else mlt["hosts"], "devices" if comms else "hosts").split(" "), HexColor("#ffd38a")),
                                           (pct(mlt["share"]), "of the affected devices" if comms else "of the hosts with an issue", TXT)])
     yy = doc.steps(M + 14, yy, cw3 - 28, 92, mlt["by_count"], "devices")
-    doc.text(M + 14, yy - 4, f"Top findings · {fmt(mlt.get('combinations', len(mlt['combos'])))} combinations in all (CSV)", 8.4, DIM, True)
+    doc.text(M + 14, yy - 4, f"Top findings · {units(mlt.get('combinations', len(mlt['combos'])), 'combinations')} in all (CSV)", 8.4, DIM, True)
     doc.bars(M + 14, yy - 10, cw3 - 28, mlt["combos"], metric="count", n=5, stack=True, total=mlt.get("combinations"), noun="combinations")
     x2 = M + cw3 + 12
     top = doc.card(x2, y, cw3, hh, "Cross-report analysis", "The same " + ("device seen by different sensors" if comms else "host in several reports"))
     cr = d["cross"]
-    yy = doc.hero(x2 + 14, top, cw3 - 28, [(fmt(cr["devices"] if comms else cr["hosts"]), ("devices" if comms else "hosts") + " in several reports", HexColor("#a9c3ff")),
+    yy = doc.hero(x2 + 14, top, cw3 - 28, [(*f"{units(cr['devices'] if comms else cr['hosts'], 'devices' if comms else 'hosts')} in several reports".split(" ", 1), HexColor("#a9c3ff")),
                                            (pct(cr["share"]), "of the devices" if comms else "of the hosts", TXT)])
     from device_note import DEVICE_IP_NOTE              # devices are matched by IP address (review follow-up)
     yy = doc.wrap(x2 + 14, yy - 2, DEVICE_IP_NOTE, cw3 - 28, 7.4, DIM) + 6
     yy = doc.steps(x2 + 14, yy, cw3 - 28, 92, cr["by_count"], "devices")
-    doc.text(x2 + 14, yy - 4, f"Top findings · {fmt(cr.get('combinations', 0))} combinations in all (CSV)", 8.4, DIM, True)
+    doc.text(x2 + 14, yy - 4, f"Top findings · {units(cr.get('combinations', 0), 'combinations')} in all (CSV)", 8.4, DIM, True)
     doc.bars(x2 + 14, yy - 10, cw3 - 28, cr.get("combos") or (d["report_pairs"] if comms else cr["pairs"]), metric="count", n=5, stack=True,
              total=cr.get("combinations") if cr.get("combos") else tt.get("report_pairs" if comms else "pairs"),
              noun="combinations" if cr.get("combos") else "pairs")
@@ -979,7 +1013,7 @@ def build(d, enr, meta):
                  "Not enough repeated contacts to measure a rhythm.", cw3 - 28, 8.4, HexColor("#d6ddee"))
     else:
         top = doc.card(x3, y, cw3, h4, "Kinds of issue", "Vulnerabilities versus configuration and exposure")
-        yy = doc.hero(x3 + 14, top, cw3 - 28, [(fmt(k["cves"]), "different CVEs", HexColor("#cdb9ff")), (fmt(k["issues"] - k["cves"]), "other issues", TXT)])
+        yy = doc.hero(x3 + 14, top, cw3 - 28, [(*units(k["cves"], "different CVEs").split(" ", 1), HexColor("#cdb9ff")), (*units(k["issues"] - k["cves"], "other issues").split(" ", 1), TXT)])
         doc.bars(x3 + 14, yy, cw3 - 28, d["issue_kinds"], metric="count", n=2)
     top = doc.card(x3, y - h4 - 12, cw3, h4, "Severity", "As rated by Shadowserver")
     doc.donut(x3 + 14, top - 2, min(96, h4 - 50), d["severity"], unit, cw3 - 28, severity=True, total=n_tot,
@@ -1011,9 +1045,9 @@ def build(d, enr, meta):
             ly = cy - 9
             for ln in lines:
                 doc.text(x, ly, ln, size, HexColor("#d6ddee")); ly -= lead
-            doc.text(x + cw, cy - 9, f"{fmt(r.get('hosts') or 0)} {unit_h}", 8.6, TXT, True, "end")
-            doc.text(x + cw, cy - 19, f"{fmt(r.get('count') or 0)} {rec_w}", 7.2, MUTE, anchor="end")
-            doc.bar(x, ly + lead - 6, cw - 92, 4.5, (r.get("hosts") or 0) / mx)
+            doc.text(x + cw, cy - 9, units(r.get("hosts"), unit_h), 8.6, TXT, True, "end")
+            doc.text(x + cw, cy - 19, units(r.get("count"), rec_w), 7.2, MUTE, anchor="end")
+            doc.bar(x, ly + lead - 8.5, cw - 92, 4.5, (r.get("hosts") or 0) / mx)
             cy -= h
 
     # ---------------- explanations
@@ -1036,7 +1070,7 @@ def build(d, enr, meta):
                 else:
                     y = doc.new_page("Explained"); cols = [y, y]; ci = 0
             return ci
-        for name, x_ in order:
+        for name, x_ in name_sources.advice_once(order):
             h = doc.explanation(0, None, col_w, name, x_, stats.get(name), comms, shared)
             ci = place(h)
             doc.explanation(M + ci * (col_w + gap), cols[ci], col_w, name, x_, stats.get(name), comms, shared)
@@ -1046,7 +1080,7 @@ def build(d, enr, meta):
         blocks = []
         if shared:
             blocks.append(("CISA's required actions", "Each action once, with the vulnerabilities it applies to",
-                           [(f"For {', '.join(cves)}", act) for act, cves in shared.items()]))
+                           [(f"For {', '.join(cves)}", pdf_refs.kev_action({"action": act})) for act, cves in shared.items()]))
         techs = attack_block(order)
         if techs:
             blocks.append((f"MITRE ATT&CK v{techs[0]} techniques", "Each technique once, with the explained names it is mapped to", techs[1]))
@@ -1064,11 +1098,11 @@ def build(d, enr, meta):
                 title_ = title_ + (" (continued)" if not title_.endswith("(continued)") else "")
     # ---------------- References (pdf_refs.py, the user 2026-11-18): each explained name's references, then every report
     # of the selection with its page on shadowserver.org, ordered by criticality and flagged with it
-    import pdf_refs
-    pdf_refs.draw(doc, pdf_refs.groups(list(enr.items()) if enr else [], pdf_refs.platform_levels(meta.get("platform_label")),
-                                       pdf_refs.report_entries([r.get("value") or r.get("label") for r in reps])),
-                  "The sources behind this report: each explained name with its references, then the Shadowserver "
-                  "reports of this selection, the most critical first.")
+    missing = []
+    names = {r.get("report") or r.get("value") or r.get("label"): r.get("label") for r in reps}    # by its key, said by its name
+    gs = pdf_refs.groups(list(enr.items()) if enr else [], pdf_refs.platform_levels(meta.get("platform_label")),
+                         pdf_refs.report_entries(names, missing=missing))
+    pdf_refs.draw(doc, gs, pdf_refs.intro_text(gs, missing=[names.get(m) or m for m in missing]))
     return doc.done()
 
 
@@ -1084,7 +1118,7 @@ def shared_actions(order):
 
 def attack_block(order):
     """(version, [(heading, text)]): every MITRE ATT&CK technique of the explained names once, in code order, with the
-    names it is mapped to and its strongest certainty (attack_map.merge_by_id); None when there are none."""
+    names it is mapped to, each after the certainty that holds for it, the strongest first; None when there are none."""
     import attack_map
     items, versions = [], []
     for name, x_ in order:
@@ -1098,9 +1132,14 @@ def attack_block(order):
     out = []
     for g in attack_map.merge_by_id(items):
         tac = (g.get("tactics") or [""])[0]
-        cert = (g.get("certainty_label") or g.get("certainty") or "").split(" (")[0]
+        said, done = {}, set()                         # certainty -> the names it is the strongest for, in the cards' order
+        for x_ in sorted((x_ for x_ in items if x_.get("id") == g.get("id")), key=lambda x_: attack_map._RANK.get(x_.get("certainty"), 9)):
+            cert = f"{(x_.get('certainty_label') or x_.get('certainty') or 'Mapped').split(' (')[0]} for"
+            if x_["report"] not in done:
+                done.add(x_["report"])
+                said.setdefault("Known for this malware:" if x_.get("certainty") == "known" else cert, []).append(x_["report"])
         out.append((f"{g.get('id')} {g.get('name') or ''}" + (f" ({tac})" if tac else ""),
-                    f"{cert + ' for ' if cert else 'For '}{', '.join(g.get('reports') or [])}."))
+                    " ".join(f"{cert} {', '.join(names)}." for cert, names in said.items())))
     return ", ".join(str(v) for v in versions) or "?", out
 
 

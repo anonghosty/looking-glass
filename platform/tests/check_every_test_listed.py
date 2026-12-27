@@ -6,6 +6,7 @@
 1. Every tests/check_*.py and tests/check_*.sh is a row of tests/run_all_checks.sh, which runs an installation's checks
    and, with LG_SUITE=all, the maintainer's (tests/maintainer_rows.txt names rows of the same file, so a file in
    neither list is a file no suite runs).
+   The same for the pipeline's tests/test_*.py beside the platform (2026-12-25: five ran on GitHub only).
 2. The rule is real: a copy of run_all_checks.sh with one row taken out is caught, by name.
 No database, no network. Run: .venv/bin/python tests/check_every_test_listed.py"""
 import os
@@ -58,6 +59,12 @@ ok("every tests/check_*.py and check_*.sh is in run_all_checks.sh (an installati
    not missing, missing)
 ok("every name on maintainer_rows.txt is a row of the suite", all(f in rows_of(suite) for f in listed),
    sorted(f for f in listed if f not in rows_of(suite)))
+
+pipe = os.path.join(os.path.dirname(os.path.dirname(HERE)), "database", "tests")
+if os.path.isdir(pipe):
+    theirs = sorted(f for f in os.listdir(pipe) if re.fullmatch(r"test_\w+\.py", f))
+    missing_p = unlisted(theirs, suite)
+    ok(f"every tests/test_*.py of the pipeline ({len(theirs)}) is a row too", len(theirs) > 20 and not missing_p, missing_p)
 
 print("2. the rule catches a row taken out")
 probe = next((f for f in files if f in rows_of(suite) and f != os.path.basename(__file__)), None)

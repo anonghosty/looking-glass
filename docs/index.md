@@ -56,7 +56,7 @@ Not sure which role you are? See [Who does what](ROLES.md).
 
     ---
 
-    Ubuntu 24.04 or later, on a server, a virtual machine or WSL 2, with a guided installer.
+    Ubuntu 24.04 LTS or 26.04 LTS, on a server, virtual machine or WSL 2, with a guided installer.
 
     [Installation](INSTALLATION.md) · [Connecting the mailbox](MAIL_SETUP.md)
 

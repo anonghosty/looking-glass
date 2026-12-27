@@ -163,6 +163,9 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(os.path.join(data, "update"))
     service_unit.STATE_FILE = os.path.join(data, "units_state.json")
     row = {"unit": "looking-glass-unusual.timer", "state": "same"}
+    # what is said of the pipeline's folder has its own rows (tests/check_unit_pipeline_secrets.py); here its answer is made up
+    asked = getattr(service_unit, "pipeline_code", None)
+    service_unit.pipeline_code = lambda *_a: ("made up", "")
     try:
         service_unit.write_state([row], now=since)
         os.chmod(data, 0o500)
@@ -173,6 +176,15 @@ with tempfile.TemporaryDirectory() as t:
         os.chmod(data, 0o700)
         service_unit.write_state([row], now=since + 20)
         ok("…and gone once install --all has run by hand (the newer record)", unit_check.view(t)["out_of_date"] == [], unit_check.view(t))
+        seen = []
+        for n, why in ((22, "made up"), (24, "")):
+            service_unit.pipeline_code = lambda *_a, why=why: (None if why else "made up", why)
+            service_unit.write_state([row], now=since + n)
+            seen.append(unit_check.bell(t, now=since))
+        ok("the pipeline's folder is not used: one alert for the administrators with the command that names the place", len(seen[0]) == 1
+           and seen[0][0]["key"].startswith("pipeline-not-used:") and seen[0][0]["perms"] == ("settings",) and seen[0][0]["link"] == "/settings#workers"
+           and "service_unit.py pipeline-code shadowserver_pipeline.py names the place" in seen[0][0]["text"], seen[0])
+        ok("…put right, and checked again: gone", seen[1] == [], seen[1])
         service_unit.write_state([dict(row, state="old")], now=since + 30)
         for name, late in (("tomorrow", time.time() + 86400), ("Infinity", float("inf")), ("NaN", float("nan")), ("400 digits", 10 ** 400)):
             with open(os.path.join(data, "update", "units_state.json"), "w") as fh:
@@ -187,7 +199,7 @@ with tempfile.TemporaryDirectory() as t:
         ok("…a clock a minute ahead is still a check", unit_check.view(t)["present"] and unit_check.view(t)["out_of_date"] == [], unit_check.view(t))
     finally:
         os.chmod(data, 0o700)
-        service_unit.STATE_FILE = was
+        service_unit.STATE_FILE, service_unit.pipeline_code = was, asked
 
 # (e) the patterns worker's daily calendar timer (the lead, 2026-12-09, P2 condition (e)): its deadline is the first
 # 06:00 UTC at or after the later of the restart and the timer's install, plus its RandomizedDelaySec, plus 10 minutes
@@ -218,6 +230,21 @@ with tempfile.TemporaryDirectory() as t:
     c = WF.calendar_of(tf)
     ok("the older daily timer read as a daily calendar: 06:00 UTC, up to 1800 s later; not an interval",
        c is not None and c[:2] == (21600, 1800) and WF.interval_of(tf) is None, c)
+    with open(tf, "w", encoding="utf-8") as fh:
+        fh.write("[Timer]\n#OnUnitActiveSec=5h\nOnUnitActiveSec=1h\n  OnUnitActiveSec =  2h 30min  \n\nPersistent=true\n")
+    ok("a timer's value with blanks round it, and the last one of two", WF.interval_of(tf) == 9000, WF.interval_of(tf))
+    with open(tf, "w", encoding="utf-8") as fh:
+        fh.write("[Timer]\nOnCalendar=*-*-* 03:00:00 UTC\n OnCalendar = *-*-* 04:30 UTC \nRandomizedDelaySec = 15min \n")
+    ok("…the same for a calendar and its delay", (WF.calendar_of(tf) or ())[:2] == (16200, 900), WF.calendar_of(tf))
+    for what, text in (("empty lines", "\n" * 100_000), ("blanks inside each value", "".join(f"{k}=a{' ' * 100_000}b\n" for k in (
+            "OnUnitActiveSec", "OnCalendar"))), ("blanks inside the delay", f"OnCalendar=*-*-* 04:30 UTC\nRandomizedDelaySec=a{' ' * 100_000}b\n")):
+        with open(tf, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        t0 = time.monotonic()
+        got = WF.interval_of(tf), WF.calendar_of(tf)
+        ok(f"a unit file with 100,000 {what}: read at once", got[0] is None and time.monotonic() - t0 < 1, (got, time.monotonic() - t0))
+    open(tf, "w").write(TPL)
+    os.utime(tf, (utc("2026-12-01 00:00"), utc("2026-12-01 00:00")))
 
     def put(units_):
         json.dump({"version": 1, "units": units_}, open(os.path.join(plat, "data", "sandbox_selfcheck.json"), "w"))

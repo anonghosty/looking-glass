@@ -67,7 +67,7 @@ lim_attr = {"ZIP_MAX_UNPACKED_MB": ("max_unpacked", zip_limits.MB), "ZIP_MAX_RAT
             "ZIP_MAX_FILES": ("max_files", 1), "ZIP_KEEP_FREE_MB": ("keep_free", zip_limits.MB)}
 for name, (attr, unit) in lim_attr.items():
     bad = []
-    for v in SPELLINGS:
+    for v in SPELLINGS + ["nan", "inf"]:
         env = {} if v is None else {name: v}
         if WS.eff_zip(name, v) * unit != getattr(zip_limits.Limits.from_env(env.get), attr):
             bad.append(v)
@@ -287,9 +287,9 @@ with tempfile.TemporaryDirectory(prefix="lg-test-4242-cert-") as t4:
     env4, rd4 = base4 / ".env", pd4 / "pipeline_requests"
     rd4.mkdir(parents=True)
 
-    def forge(ago=0, tail="0123456789ab", **more):
-        """A request file written without the web app's route, `ago` seconds old by its number."""
-        made = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=ago)
+    def forge(ago=0, tail="0123456789ab", now=None, **more):
+        """A request file written without the web app's route, `ago` seconds old by its number (counted from now, when given)."""
+        made = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(seconds=ago)
         rid = f"{made:%Y%m%dT%H%M%SZ}-{tail}"
         (rd4 / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": "mailcert", "by": "someone", "at": "", "on": True, "sha256": FP, **more}))
         return rid
@@ -362,13 +362,10 @@ with tempfile.TemporaryDirectory(prefix="lg-test-4242-cert-") as t4:
         a, b = forge(ago=60), forge(ago=30, on=False)
         m, res = run()
         ok("on, then off: off", not m.asked and m.off == 1 and res.get(b, {}).get("status") == "applied" and res.get(a, {}).get("status") == "refused", str(res)[:400])
-        for _ in range(5):                               # until the clock did not move on between the two
-            a, b = forge(ago=30, tail="ffffffffffff"), forge(ago=30, tail="000000000000", on=False)
-            m, res = run()
-            if a[:16] == b[:16]:
-                break
+        now = dt.datetime.now(dt.timezone.utc)
+        a, b = forge(ago=30, tail="ffffffffffff", now=now), forge(ago=30, tail="000000000000", now=now, on=False)
+        m, res = run()
         ok("…in one second: off too", a[:16] == b[:16] and not m.asked and m.off == 1, (a, b, m.asked, m.off))
-        run()
         r = forge(ago=WS.MAIL_CERT_HOURS * 3600 * 9, on=False)
         m, res = run(settings="# mine\nIMAP_ACCEPT_EXPIRED_CERT=yes\nIMAP_USER=x@example.org\n")
         ok("off is never too old, and takes the yes in .env back", res.get(r, {}).get("status") == "applied" and m.off == 1

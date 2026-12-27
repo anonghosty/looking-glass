@@ -209,7 +209,7 @@
     });
     clear.addEventListener("click", async () => {
       clear.disabled = true;
-      try { const r = await api("/api/admin/monitor/cache", { action: "clear" }); say(`${r.cleared} kept answer(s) forgotten: the next visit computes afresh.`); void refresh(); }
+      try { const r = await api("/api/admin/monitor/cache", { action: "clear" }); say(`${window.LGShare.count(r.cleared, "kept answer")} forgotten: the next visit computes afresh.`); void refresh(); }
       catch (e) { say(window.LGLoader.errorText(e, true), true); } finally { clear.disabled = false; }
     });
     const row = el("div", "st-row st-tools tm-cache-row");
@@ -258,7 +258,7 @@
     if (!sorted.length) { const r = el("tr"); const td = el("td", "muted", empty); td.colSpan = cols.length; r.append(td); tb.append(r); }
     for (const row of sorted) {
       const r = el("tr", row._cls || null);
-      for (const c of cols) { const v = c.fmt ? c.fmt(row) : row[c.key]; const td = el("td", c.cls || null); if (v instanceof Node) td.append(v); else td.textContent = v ?? "–"; r.append(td); }
+      for (const c of cols) { const v = c.fmt ? c.fmt(row) : row[c.key]; const td = el("td", c.cls || null); td.dataset.label = c.label; if (v instanceof Node) td.append(v); else td.textContent = v ?? "–"; r.append(td); }
       tb.append(r);
     }
     t.append(thead, tb); wrap.append(t); return wrap;

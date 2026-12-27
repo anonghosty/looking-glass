@@ -148,6 +148,8 @@ ok("the Executive page says when the day asked for could not be loaded (compares
    "could not be loaded (older than the days kept" in js and "d.day !== state.day" in js)
 ce = open(os.path.join(HERE, "static", "js", "combos-enrich.js"), encoding="utf-8").read()
 ok("the full send box accepts an organisation alone", "!anyTicked() && !np.values().length" in ce)
+ok("sent with nothing ticked, neither box says With Nothing ticked yet",
+   ce.count("With ${tickCount()") == 1 and "withTicked = () => (anyTicked() ? `With ${tickCount()" in ce and ce.count("${sentText(d)}${withTicked()}Once management") == 2)
 ok("...and its refusal names the organisation choice", "Tick an organisation, or at least one pattern" in ce)
 tail = js.split("could not be loaded (older")[1].split("\n")[0] if "could not be loaded (older" in js else ""
 ok("management.js: no '…' in the new text", "…" not in tail)

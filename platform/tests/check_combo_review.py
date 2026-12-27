@@ -19,6 +19,7 @@ import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
 PLAT = lg_inproc.platform_copy("lg-test-combo-review")   # before app is imported: every write lands in a temporary copy
 import app as A  # noqa: E402
 import auth  # noqa: E402
+import much_viewed  # noqa: E402
 import secrets  # noqa: E402
 RUN = auth.CHECK_PREFIX + str(secrets.randbelow(10**9))   # this run's made-up people: lg-test-<random>-<role>
 from flask import g  # noqa: E402
@@ -71,6 +72,17 @@ audit.add = lambda *a, **k: audited.append(a[0] if a else "")
 jids = []
 
 
+def addresses(x):
+    """Every address an answer lists, wherever it stands in it: "ip" of a device, "ips" of a region or a pattern."""
+    if isinstance(x, list):
+        return set().union(*map(addresses, x))
+    if not isinstance(x, dict):
+        return set()
+    own = {x["ip"]} if isinstance(x.get("ip"), str) else set()
+    own |= {i[0] if isinstance(i, list) else i for i in x.get("ips") or []}
+    return own.union(*(addresses(v) for k, v in x.items() if k != "ips"))
+
+
 def search(code, user=f"{RUN}-analyst"):
     st, j = call("/api/combos/search", ANALYST, "POST", {"code": code}, user=user)
     jid = j.get("id"); jids.append(jid)
@@ -100,6 +112,14 @@ try:
     print(f"An analyst opens a researcher's code ({code}) whose devices turn up in other reports")
     jid, s = search(code)
     ok("the search finishes", s.get("state") == "done", s.get("error", ""))
+    counted, real_saw = set(), much_viewed.saw_ips
+    much_viewed.saw_ips = lambda ips, masked: counted.update(ips)         # what the count of viewed hosts is given
+    for path in (f"/api/combos/search/{jid}", f"/api/combos/search/{jid}/summary"):
+        counted.clear()
+        st, d = call(path, ANALYST)
+        ok(f"every address the answer lists is counted as viewed: {path.replace(jid, '<id>')}", st == 200 and bool(counted) and counted == addresses(d),
+           f"{len(counted)} counted, {len(addresses(d))} listed")
+    much_viewed.saw_ips = real_saw
     ok("…with the across-report views to tick", s.get("needs_review") and (s.get("preview") or {}).get("cross"), f"{len((s.get('preview') or {}).get('cross') or [])} patterns")
     ok("…each with its devices' IP addresses and networks, for the analyst", all(x.get("devices") and len(x["devices"]) == x["hosts"]
        and IP_RX.match(x["devices"][0]["ip"]) for x in s["preview"]["cross"]))

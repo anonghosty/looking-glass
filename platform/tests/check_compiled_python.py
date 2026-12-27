@@ -159,10 +159,15 @@ try:
     if rs is None:
         ok("the pipeline's run.sh found (beside the platform, or LG_PIPELINE_DIR)", False)
     else:
-        ok("run.sh: PYTHONPYCACHEPREFIX set, made empty at each run, and every python3 -I gets it",
-           'export PYTHONPYCACHEPREFIX="$pycache"' in rs and 'rm -rf -- "$pycache"' in rs
-           and all('-X pycache_prefix="$pycache"' in ln for ln in rs.splitlines() if re.search(r"python3 -I\b", ln)),
-           [ln for ln in rs.splitlines() if "python3 -I" in ln])
+        before, _, after = rs.partition('\npycache="$(pwd -P)/logs/.pycache"\n')
+        before, after = before.splitlines(), after.splitlines()
+        ok("run.sh: PYTHONPYCACHEPREFIX set, made empty at each run, and every python3 -I gets it", len(after) > 20
+           and 'export PYTHONPYCACHEPREFIX="$pycache"' in rs and 'rm -rf -- "$pycache"' in rs
+           and all('-X pycache_prefix="$pycache"' in ln for ln in after if re.search(r"python3 -I\b", ln)),
+           [ln for ln in after if "python3 -I" in ln])
+        # before that folder exists (a start as root in another account's folder) nothing compiled is kept at all
+        ok("...one before the folder is made keeps none", all("-X pycache_prefix=/dev/null/looking-glass-no-pycache" in ln
+                                                              for ln in before if re.search(r"python3 -I\b", ln)), before[-3:])
 
     print("\nD. A forged compiled file beside an untouched module")
     from importlib import _bootstrap_external as BE  # noqa: E402  (the standard library's own pyc writer)
@@ -407,6 +412,8 @@ try:
         spec = importlib.util.spec_from_file_location("lg_shared_files_t", sfp)
         SH = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(SH)
+        # whether the platform's code may be started has its own rows (database/tests/test_shared_files.py, part 8)
+        SH.platform_code = lambda _pdir, env: (SH.Path(env["PLATFORM_DIR"]) / "deploy" / "stale_files.py", "")
         res = SH.code_check(jd, {"PLATFORM_DIR": jp})
         fs = {f["rel"]: f for f in res["findings"]}
         ok("pymongo/__init__.py and the compiled file: HIGH findings; the report folder is not",

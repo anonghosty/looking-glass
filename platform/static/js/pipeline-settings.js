@@ -259,7 +259,6 @@
 
   // ---------------- the mail server's expired certificate, accepted for now: outside the lock, a fresh check instead
   const CERT_GREY = {
-    good: "The certificate is good. There is nothing to accept.",
     unused: "Not used: the reports are not fetched over IMAP.",
     old: "It expired more than 90 days ago. It must be renewed.",
     other: "The mail server shows another expired certificate than the one the pipeline knew while it was good. Ask whoever runs the mail server.",
@@ -297,8 +296,21 @@
       const last = Object.hasOwn(CERT_LAST, m.last.word) ? `Not accepted${m.last.at ? ` (${certTime(m.last.at)})` : ""}: ${CERT_LAST[m.last.word]}. ` : "";
       return `${last}It expired${m.expires ? ` on ${m.expires}` : ""}. No e-mail is read; the reports wait in the mailbox. Ask whoever runs the mail server to renew it.`;
     }
-    if (m.state === "good" && m.off_on) return `The certificate is good again. This turned itself off on ${m.off_on}.`;
+    if (m.state === "good") {
+      if (m.off_on) return `Good again when last checked, ${certTime(m.seen)}. This turned itself off on ${m.off_on}.`;
+      return `Good when last checked, ${certTime(m.seen)}.${m.expires ? ` Its last day is ${m.expires}.` : ""} There is nothing to accept.`;
+    }
+    if (m.state === "unchecked") {
+      if (!m.seen) return "Not known yet: the pipeline says more after its next run.";
+      return `Not checked since ${certTime(m.seen)}.${m.expires ? ` Its last day was then given as ${m.expires}.` : ""} Whether it is good now is not known.`;
+    }
     return CERT_GREY[m.state] || "";
+  }
+
+  /** when a certificate was last seen, for the states whose words do not say it */
+  function certSeen(m) {
+    if (m.waiting || !m.seen || m.state === "good" || m.state === "unchecked") return "";
+    return ` Last seen ${certTime(m.seen)}${m.state === "unused" && m.expires ? `; its last day is ${m.expires}` : ""}.`;
   }
 
   function drawCert() {
@@ -308,7 +320,7 @@
     if (certForm && !m.armed && m.state === "expired" && !m.waiting && m.sha256 === certForm) return;
     certForm = "";
     const w = el("div", "wk-sender"), line = el("div"), l = el("label", "check-row wk-check"), box = el("input");
-    const words = el("small", "muted", m.ready ? certWords(m) : "The pipeline says more after its next run.");
+    const words = el("small", "muted", m.ready ? certWords(m) + certSeen(m) : "The pipeline says more after its next run.");
     const on = m.waiting ? m.waiting.on : m.armed || m.state === "on";
     box.type = "checkbox"; box.checked = on;
     // it can always be switched off, whatever the state; on only while there is an expired certificate that may be accepted
@@ -384,6 +396,9 @@
     c.append(f, el("small", "muted", "Kept only if Shadowserver accepts it; the pipeline then saves it at its next run. Only the key and a signature made with the secret are sent to Shadowserver."));
   }
 
+  // an answer without its mode comes from a pipeline that was not read: nothing about its reports is known then, and "none" is not said
+  const notKnown = (d) => el("p", "fd-empty", `Not known: ${S?.found ? d.message || "the pipeline's sender check could not be read." : "the reason is at the top of this page."}`);
+
   // ---------------- the sender check, last 7 days: is it safe to block? (2026-11-15)
   // Day by day, how many report e-mails passed, failed or could not be checked; each kind of failure with what it
   // usually means; and, once every day passed with none failing while blocking is off, a prompt to switch it on.
@@ -393,6 +408,7 @@
     const wait = el("p", "lg-loading", "Counting the report e-mails of the last 7 days…"); c.append(wait);
     let d; try { d = await api("/api/pipeline/sender-week"); } catch (e) { wait.remove(); c.append(el("p", "fd-empty", window.LGLoader.errorText(e))); return; }
     wait.remove();
+    if (!d.mode) { c.append(notKnown(d)); return; }
     if (!d.found) { c.append(el("p", "muted", "No report e-mail has been checked yet (the sender check starts with the pipeline's next run).")); return; }
     if (d.mode === "off") { c.append(el("p", "muted", "The sender check is off, so nothing is counted. Switch on “Check the sender of every report” above.")); return; }
     // the state first, in words
@@ -420,7 +436,7 @@
       state.append(go);
     } else {
       state.append(el("b", null, `${d.days_passing} of ${d.days} days with every checked e-mail passing.`),
-        el("span", null, d.failed ? ` ${fmt(d.failed)} e-mail(s) did not pass: see why below. Keep blocking off until every day passes.`
+        el("span", null, d.failed ? ` ${window.LGShare.count(d.failed, "e-mail")} did not pass: see why below. Keep blocking off until every day passes.`
           : ` Blocking can be suggested once all ${d.days} days pass (days without mail, or with nothing checked, do not count).`));
     }
     c.append(state);
@@ -431,7 +447,7 @@
     for (const day of d.per_day) {
       const tr = el("tr");
       [day.day, fmt(day.total), fmt(day.passed), fmt(day.failed), fmt(day.unchecked)].forEach((x, i) => {
-        const td = el("td", i && i > 2 && Number(String(x).replace(/,/g, "")) ? "wk-num is-warn" : i ? "wk-num" : null, x); tr.append(td); });
+        const td = el("td", i && i > 2 && Number(String(x).replace(/,/g, "")) ? "wk-num is-warn" : i ? "wk-num" : null, x); tr.append(window.lgWhole(td)); });
       tb.append(tr);
     }
     t.append(tb); const wrap = el("div", "table-wrap"); wrap.append(t); c.append(wrap);
@@ -477,6 +493,7 @@
     const wait = el("p", "lg-loading", "Loading the reports held back…"); c.append(wait);   // never an empty card (2026-11-15)
     let d; try { d = await api("/api/pipeline/held"); } catch (e) { wait.remove(); c.append(el("p", "fd-empty", window.LGLoader.errorText(e))); return; }
     wait.remove();
+    if (!d.mode) { c.append(notKnown(d)); return; }
     if (!d.held.length) { c.append(el("p", "muted", d.mode === "enforce" ? "None held back." : `None held back (${d.mode === "off" ? "the sender check is off" : "blocking is off: reports that do not pass are recorded, not held back"}).`)); return; }
     // the user (2026-11-15): list them by their Shadowserver file names, ask before processing, one by one or all
     c.append(el("p", "muted", "Each held-back e-mail with its report files, by Shadowserver's names. Tick the ones to process, or all of them: they are loaded like any other at the pipeline's next run. Process only reports you know are genuine."));
@@ -494,7 +511,7 @@
     const t = el("table", "hosts adm-table wk-held"); const th = el("thead"); const hr = el("tr");
     ["", "Report files (Shadowserver names)", "Held since", "Why", "From", "Subject"].forEach((x) => hr.append(el("th", null, x))); th.append(hr); t.append(th);
     const tb = el("tbody"); const boxes = [];
-    const names = (h) => (h.names || []).map((n) => n.file).join(", ") || `${h.files} file(s)`;
+    const names = (h) => (h.names || []).map((n) => n.file).join(", ") || window.LGShare.count(h.files, "file");
     const sync = () => {
       const n = boxes.filter((b) => b.checked).length;
       go.disabled = !n; go.textContent = n ? `Process selected (${n})` : "Process selected";
@@ -517,14 +534,14 @@
       for (const n of h.names || []) {
         const row = el("div", `wk-file${n.shadowserver ? "" : " is-odd"}`);
         row.append(el("code", null, n.file));
-        row.append(el("small", "muted", n.shadowserver ? `${n.label} · ${n.date}` : "Not a Shadowserver report name: check this e-mail before processing it"));
+        row.append(window.lgWhole(el("small", "muted", n.shadowserver ? `${n.label} · ${n.date}` : "Not a Shadowserver report name: check this e-mail before processing it")));
         files.append(row);
       }
-      if (!(h.names || []).length) files.append(el("span", "muted", h.links ? `${h.links} download link(s), no attached file` : "No report file"));
+      if (!(h.names || []).length) files.append(el("span", "muted", h.links ? `${window.LGShare.count(h.links, "download link")}, no attached file` : "No report file"));
       tr.append(files);
-      tr.append(el("td", null, `${String(h.at || "").replace("T", " ").slice(0, 16)} UTC`));
+      tr.append(window.lgWhole(el("td", null, `${String(h.at || "").replace("T", " ").slice(0, 16)} UTC`)));
       const why = el("td", null, `${h.result}: ${h.reason}`); if (h.hint) why.append(el("small", "muted wk-hint", h.hint)); tr.append(why);   // what it usually means
-      [h.from_domain || "?", h.subject].forEach((x) => tr.append(el("td", null, x)));
+      [h.from_domain || "?", h.subject].forEach((x) => tr.append(window.lgWhole(el("td", null, x))));
       tb.append(tr);
     }
     all.addEventListener("change", () => { boxes.forEach((b) => { b.checked = all.checked; }); sync(); });
@@ -540,7 +557,7 @@
       const rows = [];
       for (const h of chosen) {
         const why = cut(`${h.result}: ${h.reason}`);
-        const files = (h.names || []).length ? h.names : [{ file: `${h.files} file(s)`, shadowserver: true }];
+        const files = (h.names || []).length ? h.names : [{ file: window.LGShare.count(h.files, "file"), shadowserver: true }];
         for (const n of files) rows.push({ title: cut(n.file), sub: n.shadowserver ? why : `NOT a Shadowserver report name · ${why}` });
       }
       const yes = await window.LGConfirmList.open({

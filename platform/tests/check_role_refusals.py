@@ -421,7 +421,7 @@ elif os.path.exists(MAP_FILE):
     fp_ref = (ref.pop("__fingerprint__", None) or {}).get("sha256")
     ok("the map was made from today's access rules (auth.py's path lists and role tables, external_access.py's lists): "
        "when they change, LG_UPDATE_ROLE_MAP=1 is run in the same change and its diff reviewed",
-       fp_ref == FP_NOW, f"map fingerprint {str(fp_ref)[:16]}, rules now {FP_NOW[:16]}: regenerate tests/role_access_map.json")
+       fp_ref == FP_NOW, f"map fingerprint {str(fp_ref)[:16]}, rules now {FP_NOW}: regenerate tests/role_access_map.json")
     def compare(now, rv):
         """(wider, narrower) of a walked map against the reviewed one. A narrowing the map was not told about fails too:
         a stale, looser entry would otherwise hide a later re-widening (the architect, 1 Dec: /api/infections/missing)."""

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
    SPDX-FileCopyrightText: the Looking Glass contributors */
 /* Looking Glass · the advisory page and the advisor's portal (advisory.js, advisory-portal.js) */
-.av-main { max-width: 1400px; margin: 0 auto; display: grid; gap: 16px; padding: 0 clamp(12px, 2vw, 32px) 60px; }
+.av-main { max-width: 1400px; margin: 0 auto; display: grid; gap: 16px; padding: 22px clamp(12px, 2vw, 32px) 60px; }
 .av-main > * { min-width: 0; }
 .av-hero { display: flex; gap: 20px; align-items: center; padding: 22px 24px; border-radius: 20px; border: 1px solid rgba(124, 156, 255, .35);
   background: radial-gradient(circle at 10% 0, rgba(124, 156, 255, .14), transparent 55%), linear-gradient(180deg, #13151c, #111114); flex-wrap: wrap; }
@@ -58,7 +58,7 @@
 .ap-kpi.amber { --c: #f5b54a; } .ap-kpi.violet { --c: #8b5cf6; } .ap-kpi.teal { --c: #22c3a6; } .ap-kpi.blue { --c: #5b8def; } .ap-kpi.slate { --c: #7d8aa8; } .ap-kpi.red { --c: #ef5d6c; }
 .ap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
 .ap-bars { display: grid; gap: 8px; }
-.ap-bar { display: grid; grid-template-columns: minmax(120px, 40%) 1fr auto; gap: 10px; align-items: center; font-size: 12.5px; }
+.ap-bar { display: grid; grid-template-columns: minmax(130px, 40%) 1fr auto; gap: 10px; align-items: center; font-size: 12.5px; }
 .ap-bar-l { color: var(--text-2); overflow-wrap: anywhere; display: grid; }
 .ap-bar-l small { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ap-bar-t { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .06); overflow: hidden; }

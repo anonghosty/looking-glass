@@ -278,9 +278,13 @@ try:
     ok("LG-01 states what sign-in enforces, not only enrolment", "requires the password and a one-time code" in C["LG-01"]["evidence"])
     ok("no check gives a verdict (no pass or fail: the auditor decides)", all("ok" not in x for x in o["checks"])
        and not any(w in x["evidence"].lower() for x in o["checks"] for w in ("passed", "attention", "within normal")))
-    ok("LG-05: the auditor role is fixed and the portal only reads", "holds exactly 'audit'" in C["LG-05"]["evidence"] and "only reads" in C["LG-05"]["evidence"])
+    writes = sorted({(m, r.rule) for r in A.app.url_map.iter_rules() if r.rule.startswith(("/audit", "/api/audit")) for m in r.methods} - {
+        (m, r.rule) for r in A.app.url_map.iter_rules() for m in ("GET", "HEAD", "OPTIONS")})
+    ok("LG-05: the auditor role is fixed and the portal only reads: its one request that is no GET is the leak trace, which looks up what it is given",
+       "holds exactly 'audit'" in C["LG-05"]["evidence"] and "only reads" in C["LG-05"]["evidence"] and writes == [("POST", "/api/audit/trace")], writes)
+    ok("LG-05: nothing is said of every request that is not so", "every request" not in C["LG-05"]["evidence"], C["LG-05"]["evidence"])
     ia1 = C["LG-06"]
-    ok("LG-06 (AC-7): the lockout, the address and day that failed most, against the alert level", " 0 lockout" not in ia1["evidence"]
+    ok("LG-06 (AC-7): the tries refused while locked, the address and day that failed most, against the alert level", f" {o['kpis']['lockouts']} refused while locked;" in ia1["evidence"] and o["kpis"]["lockouts"]
        and "203.0.113.5" in ia1["evidence"] and "AUDIT_FAIL_ALERT" in ia1["evidence"], ia1["evidence"])
     throttle = A.AUTH["throttle"]
     real_limits, lg06 = (throttle.address_window, throttle.address_lock_max), []
@@ -291,8 +295,16 @@ try:
     finally:
         throttle.address_window, throttle.address_lock_max = real_limits
     ok("LG-06: repeated locks of one address grow, up to the limit in force; not said when they cannot grow",
-       "in 60 minutes lock the address, locked again within a day twice as long each time, up to 4 hour(s) (the limits" in lg06[0]
+       "in 60 minutes lock the address, locked again within a day twice as long each time, up to 4 hours (the limits" in lg06[0]
        and "in 60 minutes lock the address (the limits" in lg06[1], lg06)
+    notes = [CM.lg_reading(chk, sg, f)["note"] for n in (1, 2) for chk, sg, f in
+             (("LG-01", "6.3", {"accounts_without_mfa": n}), ("LG-02", "5.3", {"dormant_days": 45, "dormant_active": n}), ("LG-04", "6.1", {"not_approved": n}))]
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "audit_report.py"), encoding="utf-8") as fh:
+        report = fh.read()
+    odd = [x["id"] for x in C.values() if "(s)" in x["evidence"]] + [x for x in notes if "(s)" in x] + ["the PDF"] * ("(s)" in report)
+    ok("no check, reading or line of the evidence report says 'administrator(s)' and the like: one or many", not odd, odd)
+    ok("...one reads as one, two as many", [sum(w in x for x in notes) for w in ("1 active account has", "2 active accounts have", "1 account unused for 45 days is",
+       "2 accounts unused for 45 days are", "1 active account without", "2 active accounts without")] == [1] * 6, notes)
     au2 = C["LG-11"]
     ok("LG-11 (AU-11): judged from when the system started, said in the evidence", "system started" in au2["evidence"], au2["evidence"])
     ok("…and never 'complete since' the start: it speaks of the period chosen (review 2026-11-13)",
@@ -428,7 +440,7 @@ try:
     ok("an older version's audit.log.1 is adopted as the first archive", len(ch.archives()) == 1 and not os.path.exists(os.path.join(old_dir, "audit.log.1")))
     ch.append({"t": 2.0, "event": "login", "user": RUN + "-new"})
     v = ch.verify()
-    ok("…entries from before the chain are counted, the chain starts after them", v["ok"] and v["before_chain"] == 1 and v["chained"] == 1)
+    ok("…entries from before the chain are counted, the chain starts after them", v["ok"] and v["before_chain"] == 1 and v["chained"] == 2 and len(v["past"]) == 1)
 
     print("The seal of entries written before the chain")
     sd = os.path.join(tmp, "sealed"); os.makedirs(sd)

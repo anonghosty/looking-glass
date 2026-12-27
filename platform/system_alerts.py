@@ -15,13 +15,17 @@ like them so the bell shows them as they are:
   - the weekly MISP Galaxy / ATT&CK refresh failed (data/names_refresh.json)
   - the HTTPS certificate (data/tls) expires within 30 days: again at 14 and at 3 days, and once it has expired
   - the audit log cannot be written (a full disk...), and for 7 days after, that entries were lost (auth.Audit)
+  - the audit log did not end as audit.head said, for 7 days: also for the auditor ('audit')
   - the sender check has stopped checking (DNS does not answer for the key), or, once, that blocking can be switched on;
     and report e-mails from shadowserver.org that another domain signed again (last 7 days), for administrators who
     may open the Audit portal (an alert's "perms_all": every permission its link needs)
   - people who signed up and wait for approval (one alert for all; it comes back when someone new signs up)
   - report types that arrive (last 7 days) but no page reads (unused_reports.py: one alert, back when a type is added)
   - this computer's addresses no longer match the HTTPS certificate or MongoDB's listening address (network changes)
+  - a right password without a finished sign-in, the first level, for 7 days (signin_watch.BELL)
+  - a line of the audit log that is no entry, while it is there (the same look, signin_watch.BELL)
   - a sign-in lock was lifted from an address that was locked itself, for 7 days (lock_lift_watch.py)
+  - someone was shown unusually many hosts within an hour, for 7 days; that count failed, or is off (much_viewed.py)
   - someone tried to act against the first administrator (7 days), or none is marked (first_administrator.py)
   - one person ran many small Trace a leak searches within 24 hours (insider.py: testing guesses one address at a time)
   - the quarterly report (quarterly.py): ready, for management, advisors and administrators alike (the one alert that is
@@ -53,9 +57,12 @@ import threading
 import time
 
 import lock_lift_watch
+import much_viewed
 import people
 import pipeline_link
+import signin_watch
 import signup_conflicts
+import stored_text
 import switches
 import filesig  # noqa: E402
 
@@ -194,7 +201,7 @@ def data_guard_items(data_dir, now=None, log=None):
 
 
 # The audit log's write failures (auth.Audit, review 2026-11-15), kept in memory: the disk may be what is failing.
-_AUDIT = {"failing": None, "recovered": None, "at": 0}
+_AUDIT = {"failing": None, "recovered": None, "at": 0, "past": None, "past_at": 0}
 _AUDIT_LOCK = threading.Lock()
 
 
@@ -207,10 +214,16 @@ def note_audit_write(failing, recovered=None, now=None):
             _AUDIT["recovered"], _AUDIT["at"] = dict(recovered), now or time.time()
 
 
+def note_audit_past(rec, now=None):
+    """auth.Audit tells: the entry the log's writer made when the log did not end where audit.head says (audit_chain.py)."""
+    with _AUDIT_LOCK:
+        _AUDIT["past"], _AUDIT["past_at"] = rec, now or time.time()
+
+
 def _read_json(path):
     try:
         with open(path, encoding="utf-8") as f:
-            d = json.load(f)
+            d = stored_text.load(f)
         return d if isinstance(d, dict) else None
     except (OSError, ValueError):
         return None
@@ -402,11 +415,13 @@ class Alerts:
                         "title": "Looking Glass restarted" + (f" ({len(recent)} times today)" if len(recent) > 1 else ""),
                         "text": f"the service started again at {_when(t)} (an update, a reload or the computer restarting).{more}",
                         "at": t, "link": "/settings#monitor"})
-        st = self._pipeline_status()
-        try:
-            stale_h = max(1.0, float(self.env.get("PIPELINE_STALE_HOURS", "26") or 26))
-        except ValueError:
-            stale_h = 26.0
+        pdir = pipeline_link.find_dir(self.base_dir)
+        st = pipeline_link.pipeline_status(pdir)
+        if st is None and pipeline_link.unreadable(pdir):      # asked only then: no more file calls while the last run is read
+            out.append({"key": "pipeline-unreadable:" + time.strftime("%Y-%m-%d", time.gmtime(now)), "problem": True,
+                        "title": "The pipeline's folder cannot be read", "text": pipeline_link.CANNOT_READ,
+                        "at": day_start(now), "link": "/settings#workers"})
+        stale_h = pipeline_link.stale_hours(self.env)
         if st:
             t = st.get("finished") or 0
             # the pipeline's own texts of what went wrong and what to look at (run_problems, count audit 2026-11-26:
@@ -466,6 +481,11 @@ class Alerts:
                         "text": "the old copies stay in use. The Definitions page says why.", "at": t, "link": "/definitions"})
         with _AUDIT_LOCK:
             fa, rec, rec_at = _AUDIT["failing"], _AUDIT["recovered"], _AUDIT["at"]
+            past, past_at = _AUDIT["past"], _AUDIT["past_at"]
+        if past and now - past_at < GAP_SHOW_S:
+            out.append({"key": f"audit-past:{past['t']}", "problem": True, "title": "The audit log did not end as it should",
+                        "text": f"{past['detail']}. A power cut can cause this; so can a hand. It is recorded in the audit log; tell your auditor.",
+                        "at": past_at, "link": "/audit", "perms": ("settings", "audit")})     # the auditor too
         if fa:
             out.append({"key": f"audit-write:{round(fa['since'])}", "problem": True,
                         "title": "The audit log cannot be written",
@@ -497,6 +517,7 @@ class Alerts:
         out += self._unused_reports(now)
         out += self._public_signins(now)
         out += self._no_caddy_internal(now)
+        out += self._proxy_not_trusted(now)
         out += self._config_not_applied(now)
         out += self._mail_tls_off(now)
         out += self._mail_cert(st, now)
@@ -505,6 +526,8 @@ class Alerts:
         out += self._connectors_paused(now)
         out += self._small_traces(now)
         out += self._lock_lifts(now)
+        out += self._much_viewed(now)
+        out += self._signins(now)
         out += self._addresses(now)
         out += count_alerts(now)
         out += load_alerts()
@@ -668,7 +691,8 @@ class Alerts:
         """Sign-ups that used a name or e-mail address that already has an account (security review, 2026-11-28): the
         page gave them the same steps and last page as any sign-up and made no account (signup_conflicts.py), so only
         the administrators learn of them. One alert for the last 7 days; its key changes with each new one."""
-        rows = signup_conflicts.recent(self.data, now=now)
+        # one with a decoy name has the decoys' own message (signin_watch.py)
+        rows = [r for r in signup_conflicts.recent(self.data, now=now) if r.get("reason") != "decoy"]
         if not rows:
             return []
         newest = float(rows[-1].get("at") or 0)
@@ -980,12 +1004,8 @@ class Alerts:
         mode = str(self.env.get("ACCESS_MODE") or "").strip().lower()
         if mode not in ("private", "public"):
             return []
-        try:
-            with open(self.CADDYFILE, encoding="utf-8") as f:
-                if "Managed by Looking Glass" in f.readline():
-                    return []
-        except OSError:
-            pass
+        if self._own_caddyfile():
+            return []
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         return [{"key": f"no-caddy-internal:{day}", "problem": True,
                  "title": ("This internal installation has no Caddy in front" if mode == "private"
@@ -998,25 +1018,48 @@ class Alerts:
                           "reminder comes every day until then."),
                  "at": day_start(now), "link": "/settings#monitor"}]
 
+    def _own_caddyfile(self):
+        """The Caddyfile deploy/caddy_front.sh wrote; "" when there is none, or someone else wrote it."""
+        try:
+            with open(self.CADDYFILE, encoding="utf-8", errors="replace") as f:
+                text = f.read(65536)            # ours is far smaller
+        except OSError:
+            return ""
+        return text if "Managed by Looking Glass" in text.partition("\n")[0] else ""
+
+    def _proxy_not_trusted(self, now):
+        """Looking Glass's own Caddy leads to this port and TRUST_PROXY is off, so everyone has Caddy's address and one guesser
+        locks out all. Known from that Caddyfile and the setting alone, never from a request. Said every day until it is set."""
+        port = str(self.env.get("LG_PORT") or "5000").strip()
+        if switches.on("TRUST_PROXY", self.env) or f"reverse_proxy https://127.0.0.1:{port} {{" not in self._own_caddyfile():
+            return []
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        return [{"key": f"proxy-not-trusted:{day}", "problem": True,
+                 "title": "Caddy is in front, but TRUST_PROXY is off",
+                 "text": ("Everyone counts as one address, so wrong passwords from one person can lock out all. On the server, set "
+                          "TRUST_PROXY=1 in the platform's .env, then run deploy/reload.sh. This reminder comes every day until "
+                          "then."),
+                 "at": day_start(now), "link": "/settings#monitor"}]
+
     def mail_tls_off(self):
         """True when the pipeline does not read its IMAP mailbox because IMAP_VERIFY_TLS still stands switched off in its
         .env (gone since 2026-12-22), by the pipeline's own rule (switches.py). Gmail API and Microsoft Graph never had it."""
         pdir = pipeline_link.find_dir(self.base_dir)
-        if not pdir:
-            return False
         penv = pipeline_link.settings(pdir)
-        if (penv.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap":
+        if (penv.get("MAIL_PROVIDER") or "imap").strip().lower() != "imap" or switches.on("IMAP_VERIFY_TLS", penv):
             return False
-        return not switches.on("IMAP_VERIFY_TLS", penv)
+        return not pipeline_link.not_used(pdir)               # asked last: it looks at every file there
 
     def _unclear_switches(self, now):
         """An on/off setting that switches a protection has a value that is neither: it counts as its safe side and is
         named every day until it is written plainly (switches.py). Never the value itself. Administrators only."""
-        pdir, day, out = pipeline_link.find_dir(self.base_dir), time.strftime("%Y-%m-%d", time.gmtime(now)), []
+        pdir = pipeline_link.find_dir(self.base_dir)
+        penv = pipeline_link.settings(pdir)
+        day, out = time.strftime("%Y-%m-%d", time.gmtime(now)), []
         for part, names, env, link in (("platform", switches.PLATFORM, self.env, "/settings#config"),
-                                       ("pipeline", switches.PIPELINE, pipeline_link.settings(pdir) if pdir else {}, "/settings#workers")):
+                                       ("pipeline", switches.PIPELINE, penv, "/settings#workers")):
             bad = switches.problems(names, env)
-            if bad:
+            if bad and not (part == "pipeline" and pipeline_link.not_used(pdir)):
                 out.append({"key": f"unclear-setting-{part}:{day}", "problem": True,
                             "title": f"A setting in the {part}'s .env is not clear",
                             "text": "; ".join(bad) + ". Nothing may stand behind the value: a comment goes on its own line. "
@@ -1075,6 +1118,13 @@ class Alerts:
         "serial": ("mail-cert-serial", "The mail server's expired certificate was not accepted",
                    "The serial number that was typed is not this certificate's. Ask whoever runs that mail server again before you "
                    "retry in Settings → Workers."),
+        # _mail_cert_ends: {day}, {left}, {seen}
+        "soon": ("mail-cert-ends", "The mail server's certificate ends on {day}",
+                 "That is {left} (seen by the run of {seen}). If it is not renewed by then, no e-mail is read; the reports wait in the "
+                 "mailbox. Ask whoever runs that mail server whether the renewal is planned. If IMAP_TLS_CA_FILE is set in the "
+                 "pipeline's .env, put the new certificate in that file too."),
+        "passed": ("mail-cert-ends", "The mail server's certificate was due to end on {day}",
+                   "No run has seen it since {seen}, so it is not known whether it was renewed. Ask whoever runs that mail server."),
     }
 
     def _mail_cert(self, status, now):
@@ -1083,7 +1133,8 @@ class Alerts:
         pdir = pipeline_link.find_dir(self.base_dir)
         st = (pipeline_link.shared_json(pdir, "mail_cert_state.json") if pdir else None) or {}
         state, last = str(st.get("state") or ""), st.get("last") if isinstance(st.get("last"), dict) else {}
-        since, day, out = _iso_ts(st.get("on_since")), time.strftime("%Y-%m-%d", time.gmtime(now)), []
+        since, day, out = _iso_ts(st.get("on_since")), time.strftime("%Y-%m-%d", time.gmtime(now)), self._mail_cert_ends(st, now)
+        fresh = pipeline_link.cert_fresh(st, now, self.env)           # an older "good" is not said to be good
 
         def said(which, suffix, at, daily=True):
             key, title, text = self.MAIL_CERT[which]
@@ -1096,14 +1147,28 @@ class Alerts:
             said("on_line", day, day_start(now))
         elif state in ("expired", "own_file", "other", "old", "record", "unsaved"):
             said(state, day, day_start(now))
-        if (status or {}).get("mail_cert") == "good_set":
+        if fresh and (status or {}).get("mail_cert") == "good_set":
             said("line", day, day_start(now))
         off, asked = _iso_ts(f"{st.get('off_on')}T00:00:00Z"), _iso_ts(last.get("at"))
-        if state == "good" and off and now - off < 8 * 86400:
+        if fresh and state == "good" and off and now - off < 8 * 86400:
             said("again", st["off_on"], off, daily=False)
         if last.get("word") == "serial" and asked and now - asked < 7 * 86400:
             said("serial", round(asked), asked, daily=False)
         return out
+
+    def _mail_cert_ends(self, st, now):
+        """Before the last day of a good certificate, from the day the pipeline worked out (mail_sources.WARN_DAYS): at once, 7
+        days before, and daily from 3 days before. It stays while no run sees the certificate, also after that day."""
+        start, end, seen = (_iso_ts(x) for x in (f"{st.get('warn_from')}T00:00:00Z", f"{st.get('expires')}T00:00:00Z", st.get("seen")))
+        if None in (start, end, seen) or now < start:
+            return []
+        today, date = day_start(now), lambda t: time.strftime("%Y-%m-%d", time.gmtime(t))
+        left = round((end - today) / 86400)
+        at = start if left > 7 else max(start, end - 7 * 86400) if left > 3 else today
+        key, title, text = self.MAIL_CERT["soon" if left >= 0 else "passed"]
+        return [{"key": f"{key}:{date(end)}:{date(at)}", "problem": True, "title": title.format(day=date(end)),
+                 "text": text.format(left={0: "today", 1: "tomorrow"}.get(left, f"in {left} days"), seen=_when(seen)),
+                 "at": at, "link": "/settings#workers"}]
 
     @staticmethod
     def _cert_known(st):
@@ -1153,6 +1218,19 @@ class Alerts:
         users = data.get("users") or {}
         return lock_lift_watch.bell(self.data, lambda name: _who(name, users.get(name)), _when, now,
                                     first_administrator.name_of(data), first_administrator.command(first_administrator.WAY["kick"]))
+
+    def _much_viewed(self, now):
+        """Someone was shown unusually many hosts within an hour (much_viewed.py), the person as _who says."""
+        users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        return much_viewed.bell(self.data, lambda name: _who(name, users.get(name)), _when, now)
+
+    def _signins(self, now):
+        """Right passwords without a finished sign-in, the first level, and a damaged line of the log (signin_watch.BELL, worked
+        out in its own thread)."""
+        bell, users = signin_watch.BELL, {}
+        if bell.found:                            # no finding: no file is read for it
+            users = (_read_json(os.path.join(self.data, "users.json")) or {}).get("users") or {}
+        return bell.items(now, lambda name: _who(name, users.get(name)), people.person_label, _when)
 
     def _small_traces(self, now):
         """Someone ran many small Trace a leak searches (at most 3 lines or addresses each) within 24 hours: one or two addresses at a
@@ -1205,8 +1283,11 @@ class Alerts:
         try:
             import code_integrity
             return code_integrity.bell(self.base_dir, now)
-        except Exception:                                # noqa: BLE001  never break the bell over this
-            return []
+        except Exception as e:                           # noqa: BLE001  never break the bell over this: said instead
+            return [{"key": f"code-integrity-unread:{round(day_start(now))}", "problem": True, "title": "The daily code check could not run",
+                     "text": f"what it found last could not be read ({type(e).__name__}). Check the installation with "
+                             "deploy/verify_install.py --fetch.",
+                     "at": day_start(now), "link": "/security#cardCode", "perms": ("settings",)}]
 
     def _data_guard(self, now):
         """The go-live tooling's data guard (data_guard_items(): one HIGH item per NEVER-MASK field holding address- or
@@ -1337,10 +1418,11 @@ class Alerts:
 
     def _caddy(self, now):
         """The Caddy in front of a public installation is behind its newest version, or its updates do not install by
-        themselves (caddy_watch.py, the user 2026-11-23): administrators only, asked at most once an hour."""
+        themselves (caddy_watch.py, the user 2026-11-23), or MongoDB or Caddy has no source for updates any more:
+        administrators only, looked at once an hour beside the bell."""
         try:
             import caddy_watch
-            return caddy_watch.bell(self.base_dir, now)
+            return caddy_watch.bell(self.base_dir, now, self.env)
         except Exception:                                # noqa: BLE001  never break the bell over this
             return []
 
@@ -1443,7 +1525,10 @@ class Alerts:
         live = {a["key"] for a in self.personal(user) + self.current()}
         with self.lock:
             d = self._seen()
-            mine = (set(d.get(user) or []) | keys) & live
+            before = set(d.get(user) or [])
+            mine = (before | keys) & live
+            if not signin_watch.BELL.good:        # after a start its items are not known yet: their marks stay
+                mine |= {k for k in before if k.startswith("signin-")}
             d[user] = sorted(mine)
             tmp = f"{self.seen_path}.{os.getpid()}.tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

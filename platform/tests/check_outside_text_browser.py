@@ -9,6 +9,8 @@ server on 127.0.0.1 (a free port, stopped at the end); no account, no data.
    does. The same page without the policy runs all four (so the made-up text is a real case).
 2. A name card (static/js/mp-cards.js) with such text in every field shows it as text: no element comes of it, nothing
    runs, also without the policy.
+3. An advisory's text field (static/js/advisory.js, its form drawn from a made-up answer) keeps its limit: text put in with
+   the keyboard stops at 6,000 characters, so drawing its preview takes no longer for a longer text.
 Needs Playwright with Chromium: without it in .venv the file runs itself again with the test tools' Python
 (~/lg-shots/venv), as tests/check_phone_fit_browser.py does; without either it is skipped (exit 77), which a release run
 (LG_NO_SKIP=1) counts as a failure. Run: .venv/bin/python -B tests/check_outside_text_browser.py"""
@@ -25,15 +27,8 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
-    _tools = os.path.expanduser("~/lg-shots")
-    _shots = os.path.join(_tools, "venv", "bin", "python")
-    if os.path.exists(_shots) and not os.environ.get("LG_BROWSER_REEXEC"):
-        import glob
-        _env = dict(os.environ, LG_BROWSER_REEXEC="1")
-        _libs = glob.glob(os.path.join(_tools, "libs", "usr", "lib", "*-linux-gnu"))
-        if _libs:
-            _env["LD_LIBRARY_PATH"] = os.pathsep.join(_libs + [p for p in [os.environ.get("LD_LIBRARY_PATH", "")] if p])
-        os.execve(_shots, [_shots, "-B", os.path.abspath(__file__)] + sys.argv[1:], _env)
+    from sees_letters import browser_tools
+    browser_tools(__file__)
 if not sync_playwright:
     print("SKIPPED: install Playwright with Chromium (or ~/lg-shots/venv) to run the outside text check")
     sys.exit(77)
@@ -58,6 +53,7 @@ def page_policy():
 
 NONCE = "made-up-nonce"
 POLICY = page_policy().replace("{nonce}", NONCE)
+SCRIPTS = {"/" + f: os.path.join(PLAT, "static", "js", f) for f in ("mp-cards.js", "loader.js", "advisory.js")}
 FOUR = ["attribute", "link", "script", "svg"]
 RAW = ("<script>lgRun('script')</script><img src=/none onerror=\"lgRun('attribute')\"><svg onload=\"lgRun('svg')\"></svg>"
        "<a id=\"out\" href=\"javascript:lgRun('link')\">a link</a>")
@@ -67,11 +63,24 @@ TEXT = f'outside words {RAW} " onmouseover="lgRun(1)'
 CARD = {"found": True, "name": TEXT, "family": "win.examplebot", "description": TEXT, "alt_names": [TEXT], "attribution": [TEXT],
         "url": "javascript:lgRun('link')", "references": ["javascript:lgRun('link')", "https://www.example.org/reference"]}
 HEAD = f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><script nonce="{NONCE}">{OWN}</script></head><body>'
+# the advisory page as advisory.js needs it: one organisation, so its form opens by itself; nothing in it but the two texts
+NETWORK = "Example Telecom"
+ANSWERS = {
+    "/card.json": CARD,
+    "/api/advisory/7": {"finding": {"number": 7, "title": "Made-up finding"}, "organisation": "Example CSIRT", "org_set": True, "can_edit": True,
+                        "limits": {"text": 6000, "subject": 200, "recipients": 30}, "networks": [{"network": NETWORK, "devices": 1, "records": 1}]},
+    "/api/advisory/7/net": {"devices_total": 0, "advisory": {
+        "network": NETWORK, "affected": {"devices": 1, "records": 1, "cves": [], "issues": [], "categories": []}, "data_title": "a made-up report",
+        "subject": "", "description": "", "recommended_actions": "", "reports": [], "devices": [], "impact": [], "recipients": [], "history": [],
+        "sends": [], "status": "draft"}},
+}
 PAGES = {
     "/raw": f"{HEAD}{RAW}</body></html>",
     "/card": (f'{HEAD}<main id="box"></main><script nonce="{NONCE}" src="/mp-cards.js"></script><script nonce="{NONCE}">'
               "fetch('/card.json').then((r) => r.json()).then((x) => { document.getElementById('box').append(window.LGMp.mpCard(x, 'examplebot')); });"
               "</script></body></html>"),
+    "/advisory": (HEAD.replace("<body>", '<body data-fid="7">') + '<main id="avMain"></main>'
+                  + "".join(f'<script nonce="{NONCE}" src="/{s}.js"></script>' for s in ("loader", "advisory")) + "</body></html>"),
 }
 
 
@@ -80,12 +89,12 @@ class Site(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path in PAGES:
             body, ctype = PAGES[path].encode(), "text/html; charset=utf-8"
-        elif path == "/mp-cards.js":
-            with open(os.path.join(PLAT, "static", "js", "mp-cards.js"), "rb") as fh:
+        elif path in SCRIPTS:
+            with open(SCRIPTS[path], "rb") as fh:
                 body = fh.read()
             ctype = "application/javascript"
-        elif path == "/card.json":
-            body, ctype = json.dumps(CARD).encode(), "application/json"
+        elif path in ANSWERS:
+            body, ctype = json.dumps(ANSWERS[path]).encode(), "application/json"
         else:
             self.send_response(404)
             self.end_headers()
@@ -108,6 +117,32 @@ def until(pg, words):
         pg.wait_for_function(words, timeout=10000)
     except Late:
         pass
+
+
+# how long the page takes to draw the preview of what the field holds: the best of nine, in milliseconds
+DRAWN = """(ta) => { const took = []; for (let i = 0; i < 9; i += 1) { const t = performance.now(); ta.dispatchEvent(new Event("input")); took.push(performance.now() - t); }
+  return Math.min(...took); }"""
+
+
+def text_field(pg, origin):
+    pg.goto(f"{origin}/advisory")
+    until(pg, "() => document.querySelector('textarea[data-fk=description]')")
+    field = pg.query_selector("textarea[data-fk=description]")
+    ok("the advisory's form is drawn, with its Description", field is not None, pg.evaluate("document.body.textContent"))
+    if field is None:
+        return
+
+    def put(text):
+        """The text put in with the keyboard, in place of what was there: (how much of it the field holds, the time its preview takes)."""
+        field.fill("")
+        field.focus()
+        pg.keyboard.insert_text(text)
+        return len(field.input_value()), pg.evaluate(DRAWN, field)
+
+    for label, text in (("one word", lambda n: "- " + "a" * n), ("blanks", lambda n: "- " + " " * n + "x\u2028y")):
+        (held, once), (longer, four) = put(text(5990)), put(text(24000))
+        ok(f"a line of {label}: the field holds {held:,} characters, and 6,000 of one four times as long", held in (5992, 5995) and longer == 6000, (held, longer))
+        ok(f"...the longer one's preview takes no longer ({once:.1f} and {four:.1f} ms)", four < 4 * once + 1, (once, four))
 
 
 def main():
@@ -139,6 +174,8 @@ def main():
                 ok(f"{words}: the text shown whole in its four places", got["text"].count(TEXT) == 4, got["text"])
                 ok("...no element came of it, nothing ran and nothing had to be stopped", got["made"] == 0 and got["hits"] == [] and got["stopped"] == 0, got)
                 ok("...only the http(s) reference is a link", got["links"] == ["https://www.example.org/reference"], got["links"])
+            print("3. an advisory's text field")
+            text_field(pg, origin)
             b.close()
     finally:
         srv.shutdown()

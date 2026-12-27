@@ -66,6 +66,12 @@ FEATURES = {
         "glossary": ["role_external"],
         "docs": [("docs/ROLES.md", "Abused or Compromised"), ("docs/TECHNICAL_REFERENCE.md", "external_access.py")],
     },
+    "decoy_names": {
+        "tour": [("/admin", "#decoys")],
+        "glossary": ["decoy_name"],
+        "docs": [("docs/SECURITY.md", "### Decoy names"), ("docs/USER_GUIDE.md", "SECURITY.md#decoy-names"),
+                 ("docs/TECHNICAL_REFERENCE.md", "decoy_names.py")],
+    },
     # r91: the daily code check (layer 3) and the verify command (layer 2)
     "code_integrity": {
         "tour": [("/security", "#cardCode")],
@@ -213,6 +219,11 @@ FEATURES = {
         "glossary": ["signup_conflict"],
         "docs": [("docs/USER_GUIDE.md", "**Sign-up conflicts:**"),
                  ("docs/TECHNICAL_REFERENCE.md", "signup_conflicts_audit.py")],
+    },
+    "visitors": {
+        "tour": [("/audit", "#pane-visitors")],
+        "glossary": ["visitors"],
+        "docs": [("docs/USER_GUIDE.md", "- **Visitors:**"), ("docs/TECHNICAL_REFERENCE.md", "visitors.py")],
     },
     # 2026-12-21: Audit portal -> Authentication -> Suspicious (read by audit_portal.py; not a module features.py installs)
     "signin_watch": {

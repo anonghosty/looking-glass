@@ -25,6 +25,8 @@ subject to copyright in the United States, and anyone may adopt it, for any purp
 credited as its source.
 """
 
+import shares
+
 CIS_RELEASE = "CIS Critical Security Controls v8.1"
 CIS_SOURCE = "CIS Controls v8.1 Mapping to NIST SP 800-53 Rev 5 (CIS, July 2026)"
 CIS_ATTRIBUTION = ("CIS Critical Security Controls® v8.1 © Center for Internet Security, Inc., used under CC BY-NC-ND 4.0 "
@@ -113,7 +115,7 @@ RELATION = {"Equivalent": "same scope", "Subset": "the CIS safeguard covers part
 def _mfa(f):
     if not f.get("mfa_required", True):
         return "MFA is not required on this system (MFA_REQUIRED=0)"
-    return f"{f['accounts_without_mfa']} active account(s) have no authenticator" if f.get("accounts_without_mfa") else ""
+    return f"{shares.count(f['accounts_without_mfa'], 'active account has', 'active accounts have')} no authenticator" if f.get("accounts_without_mfa") else ""
 
 
 def _dormant(f):
@@ -121,7 +123,8 @@ def _dormant(f):
     if days > 45:
         return (f"Looking Glass lists accounts unused for {days} days (AUDIT_DORMANT_DAYS) and an administrator disables "
                 f"them; CIS asks for 45 days")
-    return f"{active} account(s) unused for {days} days are still active; CIS asks for them to be disabled" if active else ""
+    return (f"{shares.count(active, 'account')} unused for {days} days {'is' if active == 1 else 'are'} still active; CIS asks for "
+            "such accounts to be disabled" if active else "")
 
 
 def _retention(f):
@@ -139,7 +142,7 @@ def _review(f):
 BACKED = {
     "LG-01": {"6.3": _mfa, "6.5": _mfa},     # sign-in to Looking Glass (an externally exposed application) needs MFA
     "LG-02": {"5.3": _dormant},              # dormant accounts: 45 days, and none left active
-    "LG-04": {"6.1": lambda f: f"{f['not_approved']} active account(s) without a recorded approval" if f.get("not_approved") else ""},
+    "LG-04": {"6.1": lambda f: f"{shares.count(f['not_approved'], 'active account')} without a recorded approval" if f.get("not_approved") else ""},
     "LG-08": {"8.2": None},                  # the audit log is collected
     "LG-09": {"8.5": None},                  # audit records hold who, what, when, where
     "LG-11": {"8.10": _retention},           # at least 90 days

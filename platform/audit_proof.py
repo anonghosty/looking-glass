@@ -27,6 +27,8 @@ import time
 import zipfile
 
 import audit_verifier
+import csvsafe
+import stored_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -38,7 +40,7 @@ Made {generated} by {by}. Head of the log in this package: entry {head_entry}
 
 What is in it
   log/                  the audit log's files exactly as Looking Glass stores them (one moment, under the log's lock)
-  audit_log.csv         every entry in log/ ({csv_rows} rows, oldest first, archives included) as a spreadsheet to
+  audit_log.csv         {csv_left_out}every entry in log/ ({csv_rows} rows, oldest first, archives included) as a spreadsheet to
                         work with: one row per entry, numbered as in the chain (the last row is the head,
                         entry {head_entry}), readable names and the detail as logged. It is made from log/ above, and MANIFEST.json holds its SHA-256, so the verifier also
                         tells you if it was changed. The proof is log/; the CSV is the readable copy of it.
@@ -54,7 +56,8 @@ First, check the verifier itself: it came from the server it checks.
 Check it on your own computer (no Looking Glass, no network needed)
   python verify_audit_log.py
   It recomputes every link of the chain, the seal of the entries written before the chain started, and the head,
-  and checks every file against MANIFEST.json. It ends with "RESULT: verified" or "RESULT: NOT verified".
+  and checks every file against MANIFEST.json. It ends with "RESULT: verified" or "RESULT: NOT verified",
+  or "verified, with 1 past event": whole now, but the log once did not end where audit.head said (exit codes 0, 1, 3).
 
 Keep for your working papers
   1. The SHA-256 of this ZIP file (shown in the portal after the download; recorded in the audit log too).
@@ -136,26 +139,32 @@ def _copy_log(chain, dest):
 def snapshot_records(log):
     """Every entry in the snapshot, oldest first: the archives (by name, as the verifier reads them), then audit.log.
     Returns (records, lines that are not an entry)."""
-    out, skipped = [], 0
-    arch = os.path.join(log, "audit_archive")
-    paths = sorted(os.path.join(arch, n) for n in os.listdir(arch) if n.startswith("audit-") and n.endswith(".log.gz")) \
-        if os.path.isdir(arch) else []
-    for p in paths + [os.path.join(log, "audit.log")]:
-        try:
-            lines = audit_verifier._lines(p)
-        except audit_verifier.Damaged:      # a damaged archive: the rest is still listed; the check reports the damage
+    lines, _archives, unreadable = audit_verifier.read_log(log)      # a damaged file: the rest is still listed
+    out, skipped = [], len(unreadable)
+    for ln in lines:
+        rec = audit_verifier.entry(ln)
+        if rec is None:
             skipped += 1
-            continue
-        for ln in lines:
-            try:
-                rec = json.loads(ln)
-            except ValueError:
-                rec = None
-            if isinstance(rec, dict):
-                out.append(rec)
-            else:
-                skipped += 1
+            rec = (audit_verifier.glued(ln) or [None])[0]
+        if rec is not None:
+            out.append(stored_text.written_out(rec, ln))
     return out, skipped
+
+
+def left_out(names):
+    """The sentence for files of the log that cannot be read, "" when there are none."""
+    return (f"NOT COMPLETE: {', '.join(names)} cannot be read, so its entries are missing here and the row numbers count only "
+            "the entries that could be read. ") if names else ""
+
+
+def say_first(data, text):
+    """The CSV with a row of its own under the column names (text), or as it is without a text."""
+    if not text:
+        return data
+    names, rest = data.split(b"\n", 1)
+    row = io.StringIO()
+    csvsafe.writer(row).writerow([text.strip()])
+    return names + b"\n" + row.getvalue().encode("utf-8") + rest
 
 
 def build(chain, generated_by, to_csv=None):
@@ -173,7 +182,7 @@ def build(chain, generated_by, to_csv=None):
             # the first row is entry head_entry - (entries kept) + 1, and the last one is the head
             first = max(1, int(r.get("head_entry") or len(recs)) - len(recs) + 1)
             with open(os.path.join(tmp, "audit_log.csv"), "wb") as f:
-                f.write(to_csv(recs, first))
+                f.write(say_first(to_csv(recs, first), left_out(r["unreadable"])))
             csv_rows = len(recs)
         files = []
         for base, _, names in os.walk(log):
@@ -191,10 +200,11 @@ def build(chain, generated_by, to_csv=None):
                     "head": r["head"], "head_entry": r["head_entry"], "entries_kept": r["kept"],
                     "removed_by_retention": r["removed_by_retention"], "chain_whole_when_made": r["ok"], "files": files}
         if to_csv:
-            manifest["csv"] = {"path": "audit_log.csv", "rows": csv_rows, "lines_not_entries": csv_skipped,
+            manifest["csv"] = {"path": "audit_log.csv", "rows": csv_rows, "lines_not_entries": csv_skipped, "files_left_out": r["unreadable"],
                                "made_from": "the log/ files in this package (same moment)"}
         readme = README.format(generated=generated, by=generated_by, head=r["head"], head_entry=r["head_entry"],
-                               verifier_sha=hashlib.sha256(verifier).hexdigest(), csv_rows=csv_rows)
+                               verifier_sha=hashlib.sha256(verifier).hexdigest(), csv_rows=csv_rows,
+                               csv_left_out=left_out(r["unreadable"]))
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for f in files:
@@ -205,7 +215,7 @@ def build(chain, generated_by, to_csv=None):
             z.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
             z.writestr("README.txt", readme)
         data = buf.getvalue()
-    return data, {"head": r["head"], "head_entry": r["head_entry"], "ok": r["ok"], "sha256": hashlib.sha256(data).hexdigest(),
+    return data, {"head": r["head"], "head_entry": r["head_entry"], "ok": r["ok"], "word": audit_verifier.word(r), "sha256": hashlib.sha256(data).hexdigest(),
                   "files": len(files), "generated": generated}
 
 
@@ -221,7 +231,7 @@ def install(app, audit, allowed, deny, who, to_csv=None):
         data, info = build(audit.chain, label or user, to_csv)
         audit.add("audit_export", user=user, target="proof",
                   detail=f"proof package · head entry {info['head_entry']} {info['head']} · {info['files']} files · "
-                         f"package SHA-256 {info['sha256']}" + ("" if info["ok"] else " · chain BROKEN"))
+                         f"package SHA-256 {info['sha256']}" + ("" if info["word"] == "whole" else f" · chain {info['word']}"))
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         return Response(data, mimetype="application/zip", headers={
             "Content-Disposition": f'attachment; filename="audit_proof_{stamp}.zip"', "Cache-Control": "no-store",

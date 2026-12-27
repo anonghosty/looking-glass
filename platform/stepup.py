@@ -15,6 +15,9 @@ A sign-in lock stops the check too, with one exception: lifting a sign-in lock (
 routes (UNLOCK_CONFIRM), which an ADDRESS lock does not stop, or it would keep an administrator there from lifting it. The
 account's own lock and its code lock stop them as anywhere, and a success is good for that one asked request only.
 
+A high-value request the page itself says a script's click started (X-LG-Scripted, static/js/hand-click.js) is refused
+before anything is asked or used up. That is a hint only: the word can refuse a request, never let one through.
+
 Also here: the passkey pages and their API (/account, /api/passkeys), the administrators' passkey reset, and the
 sign-in rule on public installations that a person registers MIN_PUBLIC passkeys before anything else.
 """
@@ -39,6 +42,7 @@ WINDOW = 600                     # seconds one confirmation covers (the user, P5
 GRANT_SECONDS = 120              # an every-time confirmation: used once, within this time, for that request only
 ASK_SECONDS = 600                # how long an asked every-time request waits for its check
 ASK_MAX = 5000                   # asked requests kept at most (the oldest go first)
+SCRIPTED_LOG_SECONDS = 60        # refused scripted clicks: one audit entry per person in this time
 # (methods, path pattern, extra test or None, kind, every time). The kinds' plain words are in WORDS.
 RULES = [
     ({"GET"}, r"/api/svc/hosts\.csv", None, "export", False),
@@ -55,6 +59,9 @@ RULES = [
     # ending one session (Admin, Sessions) and lifting a sign-in lock: account changes, every time like a kick
     ({"POST"}, r"/api/admin/sessions/[^/]+/end", None, "accounts", True),
     ({"POST"}, r"/api/admin/lockouts/unlock", None, "accounts", True),
+    # the names an attack tried (tried_names.py): whoever got in must not erase them with the open session
+    ({"POST"}, r"/api/admin/tried-names/remove", None, "names", True),
+    ({"POST"}, r"/api/admin/decoys/(add|remove)", None, "decoys", True),
     ({"POST"}, r"/api/settings", None, "settings", False),
     ({"POST"}, r"/api/settings/region-matches", None, "settings", False),
     ({"POST"}, r"/api/settings/asn-ranges", None, "settings", False),
@@ -62,16 +69,18 @@ RULES = [
     # restarting the service (Configuration): it makes saved values apply, so it is a settings change like saving them
     ({"POST"}, r"/api/admin/config/restart", None, "settings", False),
     # the whole-codebase audit (2026-11-27, the user: "add to all"): the pipeline's API key, settings and held release,
-    # the organisation printed on advisories, the password policy (forcing every account: every time), and a decided
+    # the organisation printed on advisories, the password policy, and a decided
     # review's ZIP of unmasked addresses (its in-browser PDF preview opens in the browser's viewer and stays a view)
-    ({"POST"}, r"/api/pipeline/(apikey|settings|release)", None, "settings", False),
+    ({"POST"}, r"/api/pipeline/(settings|release)", None, "settings", False),
+    # the user, 2026-12-25: a new API key, the password policy and the quarterly purge's switch ask every time
+    ({"POST"}, r"/api/pipeline/apikey", None, "apikey", True),
     # the mail server's expired certificate accepted for now: every time, so it covers that one certificate only
     ({"POST"}, r"/api/pipeline/mail-certificate", None, "mailcert", True),
     ({"POST"}, r"/api/organisation", None, "settings", False),
-    ({"POST"}, r"/api/password-policy", None, "accounts", False),
+    ({"POST"}, r"/api/password-policy", None, "policy", True),
     ({"POST"}, r"/api/password-policy/force", None, "accounts", True),
     ({"GET"}, r"/review/[^/]+/report", lambda: request.args.get("as") != "pdf", "export", False),
-    ({"POST"}, r"/api/admin/quarterly/purge", None, "purge", False),
+    ({"POST"}, r"/api/admin/quarterly/purge", None, "purge", True),
     ({"POST"}, r"/api/advisory/[^/]+/(generate|send)", None, "advisory", False),
     # every change to a target (save, on, off, scope, TLP, key, delete); testing changes nothing and needs no check
     ({"POST"}, r"/api/connectors(?!/test\Z)(/.*)?", None, "connector", True),
@@ -90,8 +99,9 @@ RULES = [
 UNLOCK = ("POST", "/api/admin/lockouts/unlock")
 UNLOCK_CONFIRM = "/api/admin/lockouts/confirm"       # + /code or /passkey
 WORDS = {"export": "download a complete or unmasked list", "reveal": "show leaked accounts unmasked",
-         "trace": "trace a leak", "accounts": "change accounts, roles or sign-up links",
-         "settings": "change the constituency or the configuration", "purge": "run the quarterly purge",
+         "trace": "trace a leak", "names": "remove a list of tried names", "decoys": "change the decoy names", "accounts": "change accounts, roles or sign-up links",
+         "settings": "change the constituency or the configuration", "purge": "turn the quarterly purge on or off",
+         "apikey": "change the pipeline's API key", "policy": "change the password policy",
          "advisory": "generate or send an advisory", "connector": "turn on or change a connector",
          "passkeys": "add or remove a passkey", "password": "change your password", "signin": "change how sign-in is checked",
          "update": "update Looking Glass", "mailcert": "accept the mail server's expired certificate"}
@@ -112,6 +122,7 @@ NEEDS_PERMS = [
     (r"/api/(pipeline/(apikey|settings|release|mail-certificate)|organisation|password-policy(/force)?)", ("settings",)),
     (r"/api/connectors(/.*)?", ("settings",)),
     (r"/api/audit/trace", ("audit",)),
+    (r"/api/admin/(tried-names/remove|decoys/(add|remove))", ("audit+users",)),
     (r"/api/advisory/[^/]+/(generate|send)", ("advisory",)),
     (r"/api/advisory/[^/]+/export", ("advisory", "settings")),
     (r"/review/[^/]+/report", ("advisory", "settings")),
@@ -187,6 +198,7 @@ def install(app, ctx):
     csrf_ok, totp_check = ctx["csrf_ok"], ctx["totp_check"]
     people_name = ctx.get("people_name") or (lambda n: n)
     has_perm = ctx.get("has_perm")
+    forget_browsers = ctx.get("forget_browsers") or (lambda name: 0)       # known_browsers.py: what a removed passkey ends too
     store = passkeys.Store(os.path.join(ctx["base_dir"], "data", "passkeys.json"))
     challenges = passkeys.Challenges()
     grants, glock = {}, threading.Lock()
@@ -194,6 +206,7 @@ def install(app, ctx):
     # query and body. A check that follows gives a grant for exactly that request: the grant is only accepted with the
     # same query and body, so it confirms the change the person was asked about and no other.
     asked = {}
+    scripted_said = {}                       # person -> when a refused scripted click was last written down
     hook = ctx.get("hook")
     if hook is not None:                     # auth.py's sign-in reads the same store (auth.PASSKEYS)
         hook.update(store=store, challenges=challenges, min_public=passkeys.MIN_PUBLIC)
@@ -240,6 +253,17 @@ def install(app, ctx):
         at = session_field("stepup_at") or 0
         return max(0, int(at + WINDOW - time.time()))
 
+    def refuse_scripted(kind, path):
+        """The refusal of a request a script's click started. A script in a loop cannot fill the audit log."""
+        name, now = me(), time.monotonic()
+        with glock:
+            say = now - scripted_said.get(name, -SCRIPTED_LOG_SECONDS) >= SCRIPTED_LOG_SECONDS
+            if say:
+                scripted_said[name] = now
+        if say:
+            audit.add("scripted_click", user=name, target=path, detail=f"{kind}: refused; reported by the page")
+        return jsonify(error="This was not started by a person. Click it yourself.", scripted=True), 403
+
     # ---------------- the gate, before every request (after auth.py's sign-in check)
     @app.before_request
     def _stepup_gate():
@@ -266,6 +290,8 @@ def install(app, ctx):
             return None
         if kind == "passkeys" and public() and session_field("needs_passkeys") and store.count(u["user"]) < passkeys.MIN_PUBLIC:
             return None                      # registering the first passkeys right after signing in
+        if request.headers.get("X-LG-Scripted") == "1":
+            return refuse_scripted(kind, p)
         if every:
             tok = request.headers.get("X-LG-Stepup") or ""
             with glock:
@@ -535,6 +561,7 @@ def install(app, ctx):
             return jsonify(error=why), 400
         audit.add("passkey_removed", user=name, detail=f"{store.count(name)} passkey(s) left")
         system_alerts.note_passkey_change(os.path.dirname(store.path), name, "removed", gone)   # beside the store
+        forget_browsers(name)                              # last: a full disk stops it, never the person's notice
         return jsonify(ok=True, passkeys=store.public_list(name))
 
     # ---------------- an administrator's reset (a person who lost every passkey): every time, audited
@@ -560,6 +587,7 @@ def install(app, ctx):
             return jsonify(error=words(e)), 400
         sessions.end_user(name)
         audit.add("passkeys_reset", user=who, target=name, detail=f"{n} passkey(s) removed; the person registers new ones at their next sign-in")
+        forget_browsers(name)
         return jsonify(ok=True, removed=n)
 
     return {"store": store, "challenges": challenges, "rule_for": rule_for, "grants": grants}

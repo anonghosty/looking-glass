@@ -33,7 +33,7 @@
     const r = el("div", "ce-row"); r.append(el("span", "ce-srck", x.label), el("span", "ce-sub2", window.LGTally.say(x))); w.append(r); } };
   const setsOf = (i) => { const w = el("div", "ce-sub"); if (i.sets) w.append(window.LGTally.draw(i.sets, { ...GROUPS, fold: 4 })); return w; };
   // the days counted; several days together: two reports are not always of the same day (services_intel.for_hosts any_of)
-  const dayWords = (e) => `In the days in memory (${((e.any_of || []).length ? e.any_of : e.days || []).join(", ")}).${(e.any_of || []).length ? " In two reports means in both on any of these days." : ""}`;
+  const dayWords = (e) => `In the days in memory (${((e.any_of || []).length ? e.any_of : e.days || []).join(", ")}).${(e.any_of || []).length ? " In two reports means in both on any of these days." : ""}${e.counted ? ` ${e.counted}` : ""}`;
   // where these devices were seen: one row per exact set of reports, adding up to every device
   function seenCard(e) {
     const w = el("article", "ce-src");
@@ -107,6 +107,7 @@
     return parts.length ? `${parts.join(", ")} ticked.` : "Nothing ticked yet.";
   };
   const anyTicked = () => ticked.size + tickedInf.size + tickedIss.size > 0;
+  const withTicked = () => (anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : "");   // for a sent finding
   // after management's decision: the infections and CVEs/issues it added to the report, as they were sent
   function addedNames(out, rv) {
     const inf = rv.sent_infections || [], iss = rv.sent_issues || [];
@@ -192,7 +193,7 @@
       return;
     }
     c.append(el("h3", null, "Across reports: management decides what the report carries"),
-      el("p", rv && rv.decision ? "cb-hint ce-intro hide" : "cb-hint", `These devices also turn up in other reports (${pl(pv.multi_hosts || 0, "device")} in 2+ reports, ${pl(pv.cross_total || 0, "exact pattern")}). ` +
+      el("p", rv && rv.decision ? "cb-hint ce-intro hide" : "cb-hint", `These devices turn up in two or more reports (${pl(pv.multi_hosts || 0, "device")}, ${pl(pv.cross_total || 0, "exact pattern")}). ` +
         "The researcher's view is the whole combination above; your view is exactly what you tick below (the devices behind the ticked patterns, infections and CVEs/issues). Send it to a manager: whichever view they choose, the report covers exactly the devices you drilled down to; an advisor writes the advisory and generates it."));
     const state = el("div", `ce-state ${rv ? (rv.decision ? "ok" : "wait") : "todo"}`);
     if (!rv) state.append(el("b", null, "Download locked"), document.createTextNode(" until management decides: tick the patterns that matter and send them."));
@@ -205,7 +206,7 @@
       const out = el("div", "ce-out"); c.append(out);
       if ((rv.decision === "both" || rv.decision === "analyst") && ((rv.sent || []).length || (rv.sent_infections || []).length || (rv.sent_issues || []).length)) {
         c.querySelector("h3").textContent = rv.decision === "analyst" ? "What the report carries: the devices you drilled down to" : "Across every category: what management added to the report";
-        if ((rv.sent || []).length) analystDraw(out, { cross: rv.sent, sources: [], days: rv.days || [], any_of: rv.any_of || [], sent: true, multi_hosts: Math.max(rv.multi_hosts || 0, rv.sent.reduce((s, x) => s + x.hosts, 0)) }, false);
+        if ((rv.sent || []).length) analystDraw(out, { cross: rv.sent, sources: [], days: rv.days || [], any_of: rv.any_of || [], counted: rv.counted, sent: true, multi_hosts: Math.max(rv.multi_hosts || 0, rv.sent.reduce((s, x) => s + x.hosts, 0)) }, false);
         addedNames(out, rv);
         out.append(el("p", "cb-hint", `Exactly what was sent to management on finding ${rv.finding}: these and their devices are in the report (summary points in the PDF, and …_other_categories.csv with every device).`));
       } else {
@@ -248,7 +249,7 @@
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
-        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}With ${tickCount().replace(/ ticked\.$/, "")}. Once management decides, the advisor they name generates the report. `));
+        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}${withTicked()}Once management decides, the advisor they name generates the report. `));
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; rmsg.append(a);
         send.hidden = true; state.className = "ce-state wait"; state.replaceChildren(el("b", null, `Waiting for management's decision on finding ${d.finding}`));
         out.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });
@@ -382,7 +383,7 @@
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
-        msg.replaceChildren(document.createTextNode(`${sentText(d)}${anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : ""}Once management approves, the advisor they name generates the report. `));
+        msg.replaceChildren(document.createTextNode(`${sentText(d)}${withTicked()}Once management approves, the advisor they name generates the report. `));
         w.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });
         if (pat) { locked = true; c.querySelectorAll(".ce-out input[type=checkbox]").forEach((x) => { x.disabled = true; }); }
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; msg.append(a);

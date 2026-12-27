@@ -309,7 +309,7 @@ ok("not in lg_inproc.SERVER_WRITES", not any(NAME in p for p in lg_inproc.SERVER
 named = []
 PDIR = os.path.dirname(HERE)
 for dp, dn, fn in os.walk(PDIR):
-    dn[:] = [x for x in dn if x not in ("tests", "data", ".venv", ".venvs", "__pycache__", "node_modules")]
+    dn[:] = [x for x in dn if x not in ("tests", "data", ".venv", ".venvs", "__pycache__", "node_modules", "backups")]
     for n in fn:
         if n.endswith((".py", ".sh", ".js", ".html")) and NAME in open(os.path.join(dp, n), encoding="utf-8", errors="replace").read():
             named.append(os.path.relpath(os.path.join(dp, n), PDIR))

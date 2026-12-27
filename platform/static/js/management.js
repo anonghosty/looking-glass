@@ -230,7 +230,7 @@
     // the chart's name for screen readers: EVERY part with its share (sweep 2026-11-14: an image without a name;
     // 2026-11-26: it named 7 and "Other", rounded to "0%")
     const svg = sv("svg", { viewBox: "0 0 160 160", class: "mg-donut-svg", role: "img",
-      "aria-label": `${fmt(tot)} ${unit || "events"}: ` + named.map((p) => `${p.label || p.value || "Unknown"} ${pct(p.count / tot)}`).join(", ") });
+      "aria-label": `${window.LGShare.count(tot, window.LGShare.one[unit])}: ` + named.map((p) => `${p.label || p.value || "Unknown"} ${pct(p.count / tot)}`).join(", ") });
     let a0 = -Math.PI / 2;
     parts.forEach((p, i) => {
       const a1 = a0 + (2 * Math.PI * p.count) / tot, large = a1 - a0 > Math.PI ? 1 : 0;
@@ -244,16 +244,17 @@
       svg.append(path); a0 = a1;
     });
     const big = sv("text", { x: C, y: C - 2, class: "dc-big", "text-anchor": "middle" }); big.textContent = fmt(tot);
-    const small = sv("text", { x: C, y: C + 15, class: "dc-small", "text-anchor": "middle" }); small.textContent = unit || "events";
+    const small = sv("text", { x: C, y: C + 15, class: "dc-small", "text-anchor": "middle" }); small.textContent = tot === 1 ? window.LGShare.one[unit] : unit;
     svg.append(big, small);
     // the legend names EVERY part, not only the 7 the ring draws apart (2026-11-26: the services platform's 11 sectors
     // showed 7 and "Other"): those past the 7th keep the grey of the "Other" slice they are drawn in
     const legend = el("ul", "mg-legend");
     named.forEach((p, i) => {
       const li = el("li"); const b = el("button"); b.type = "button";
-      b.append(el("i", null, ""), el("span", null, p.label || p.value || "Unknown"), el("b", null, pct(p.count / tot)));
+      const said = p.label || p.value || "Unknown";
+      b.append(el("i", null, ""), el("span", /[^\s/]{21,}/.test(said) ? "mg-long" : null, said), el("b", null, pct(p.count / tot)));
       b.querySelector("i").style.background = i < 7 && !p.other ? (top[i].colour || PALETTE[i % PALETTE.length]) : "#3a3f4d";
-      b.title = `${p.label || p.value || "Unknown"}: ${fmt(p.count)} ${unit || "events"} (${pct(p.count / tot, 1)})`;
+      b.title = `${said}: ${window.LGShare.count(p.count, window.LGShare.one[unit])} (${pct(p.count / tot, 1)})`;
       if (filterKey && p.value) b.addEventListener("click", () => setFilter(filterKey, p.value)); else b.disabled = true;
       if (state.filters[state.plat][filterKey] === p.value) b.classList.add("on");
       li.append(b); legend.append(li);
@@ -276,7 +277,7 @@
       const lbl = el("span", "l", labelOf ? labelOf(r) : r.label);
       const track = el("span", "t"), fill = el("i"); track.append(fill);
       b.append(lbl, track, el("b", null, `${fmt(v)}`));
-      b.title = `${labelOf ? labelOf(r) : r.label}: ${fmt(v)} ${unit} (${pct(r.share, 1)} of the ${state.plat === "comms" ? "events" : "records"})${key ? " · click to focus on it" : ""}`;
+      b.title = `${labelOf ? labelOf(r) : r.label}: ${window.LGShare.count(v, window.LGShare.one[unit], unit)} (${pct(r.share, 1)} of the ${state.plat === "comms" ? "events" : "records"})${key ? " · click to focus on it" : ""}`;
       if (key) b.addEventListener("click", () => setFilter(key, r.value)); else b.disabled = true;
       box.append(b);
       requestAnimationFrame(() => { fill.style.width = `${(100 * v) / max}%`; });
@@ -325,13 +326,13 @@
         const today = r.hosts || r.count, g = bReady(b) ? b.assess.items[r.value] : null, a = bAvg(vals);
         const tw = el("div", "mg-rank-trend");
         tw.append(spark(vals, today, { w: 120, h: 26 }), gradePill(g, b),
-          el("small", null, a != null ? `7-day avg ${fmt(Math.round(a))} ${plat === "comms" ? "devices" : "hosts"}` : ""));
+          el("small", null, a != null ? `7-day avg ${window.LGShare.count(Math.round(a), plat === "comms" ? "device" : "host")}` : ""));
         tw.title = `Last 7 days: ${vals.map((x) => (x == null ? "–" : fmt(x))).join(", ")} · report day ${fmt(today)}`;
         main.append(tw);
         // words under it for anything that is more than day-to-day variation
         if (g && g.level !== "normal") main.append(el("p", `mg-rank-note lv-${g.level}`, g.note));
       }
-      const v = el("div", "v"); v.append(el("b", null, fmt(r.hosts || r.count)), el("small", null, plat === "comms" ? "devices" : "hosts"));
+      const v = el("div", "v"); v.append(el("b", null, fmt(r.hosts || r.count)), el("small", null, `${plat === "comms" ? "device" : "host"}${(r.hosts || r.count) === 1 ? "" : "s"}`));
       const f = el("button", "mg-mini", "Focus"); f.type = "button"; f.title = "Show only this in every chart";
       f.addEventListener("click", () => setFilter(kind, r.value));
       const x = el("button", "mg-mini mg-explain-btn"); x.type = "button";
@@ -386,7 +387,7 @@
       const withDev = (det.city_devices || []).filter(([, c]) => c);
       const cities = withDev.filter(([n]) => n.toLowerCase() !== r.value.toLowerCase() || withDev.length === 1).slice(0, 4);
       for (const [n, c] of cities) {
-        const li = el("div", "mg-tree-city"); li.append(el("span", null, n), el("small", null, `${fmt(c)} ${unit}`)); g.append(li);
+        const li = el("div", "mg-tree-city"); li.append(el("span", null, n), el("small", null, window.LGShare.count(c, window.LGShare.one[unit], unit))); g.append(li);
       }
       // the cities not listed under it, said (2026-11-26: 4 of up to 6 sent, of any number, with no word)
       const moreC = Math.max(Number(det.city_devices_total) || 0, withDev.length) - cities.length;
@@ -446,7 +447,7 @@
       note.hidden = !(known.length && !byKey.size);
       if (!note.hidden) {
         const canSet = document.body.dataset.settings === "1";
-        note.querySelector("span").textContent = `None of the ${known.length} regions in these reports are on ${shapes.country || "this country"}'s map. `
+        note.querySelector("span").textContent = `${known.length === 1 ? "The one region in these reports is not" : `None of the ${known.length} regions in these reports are`} on ${shapes.country || "this country"}'s map. `
           + (canSet ? "Kindly select the right country in Settings to populate the regions."
             : "Please contact your administrator to troubleshoot this: the country chosen in Settings does not match these reports.");
         note.querySelector("a").hidden = !canSet;
@@ -470,7 +471,7 @@
       tip.replaceChildren(el("b", null, window.LGRegions.shortName(reg.name)));
       if (!r) tip.append(el("p", "muted", "Nothing reported in this region."));
       else {
-        tip.append(el("p", "big", `${fmt(d.devices ?? r.hosts)} ${comms ? "devices" : "hosts"} · ${fmt(d.events ?? r.count)} ${comms ? "events" : "records"} · ${pct(r.share, 1)}`));
+        tip.append(el("p", "big", `${window.LGShare.count(d.devices ?? r.hosts, comms ? "device" : "host")} · ${window.LGShare.count(d.events ?? r.count, comms ? "event" : "record")} · ${pct(r.share, 1)}`));
         // each short list with "and N more" when the region has more than it names (2026-11-26)
         const list = (label, rows, total, noun) => {
           if (!rows?.length) return;
@@ -503,7 +504,7 @@
       p.addEventListener("mouseleave", () => { tip.hidden = true; });
       if (r) p.addEventListener("click", () => setFilter("region", r.value));
       p.setAttribute("role", "img");
-      p.setAttribute("aria-label", `${window.LGRegions.shortName(reg.name)}: ${r ? `${fmt(v)} ${comms ? "devices" : "hosts"}` : "nothing reported"}`);
+      p.setAttribute("aria-label", `${window.LGRegions.shortName(reg.name)}: ${r ? window.LGShare.count(v, comms ? "device" : "host") : "nothing reported"}`);
       p.setAttribute("clip-path", "url(#mgClip)");
       svg.append(p);
       const bb = p.getBBox(), lab = reg.label ? P(reg.label[0], reg.label[1]) : [bb.x + bb.width / 2, bb.y + bb.height / 2];
@@ -514,15 +515,16 @@
         dot.addEventListener("click", () => setFilter("region", r.value));
         svg.append(dot);
       }
-      labels.push({ x: lab[0], y: lab[1], lines: [window.LGRegions.shortName(reg.name)], size: Object.keys(shapes.regions).length > 12 ? 9 : 10.5,
-        prio: (r ? 1e9 + v : 0) + bb.width * bb.height, n: r ? v : null });
+      labels.push({ x: lab[0], y: lab[1], lines: [window.LGRegions.shortName(reg.name), ...(r ? [fmt(v)] : [])], size: Object.keys(shapes.regions).length > 12 ? 9 : 10.5,
+        prio: (r ? 1e9 + v : 0) + bb.width * bb.height });
     }
     // every region named where it fits (the busiest first); the rest on hover
     const placed = window.LGRegions.placeLabels ? window.LGRegions.placeLabels(labels, { x0: 0, x1: W, y0: 0, y1: H }) : labels;
     for (const it of placed) {
-      const t = sv("text", { x: it.x, y: it.y + it.size * 0.35, class: "rl", "text-anchor": "middle" }); t.style.fontSize = `${it.size}px`; t.textContent = it.lines[0];
+      const figure = it.lines[1];      // the room a label takes holds its figure too, so no other name lies on it
+      const t = sv("text", { x: it.x, y: it.y + it.size * (figure == null ? 0.35 : -0.35), class: "rl", "text-anchor": "middle" }); t.style.fontSize = `${it.size}px`; t.textContent = it.lines[0];
       svg.append(t);
-      if (it.n != null) { const c = sv("text", { x: it.x, y: it.y + it.size * 1.5, class: "rn", "text-anchor": "middle" }); c.style.fontSize = `${it.size - 0.5}px`; c.textContent = fmt(it.n); svg.append(c); }
+      if (figure != null) { const c = sv("text", { x: it.x, y: it.y + it.size * 0.85, class: "rn", "text-anchor": "middle" }); c.style.fontSize = `${it.size - 0.5}px`; c.textContent = figure; svg.append(c); }
     }
     // which frame: a small link under the map switches between where the records are and the whole country
     if (fb.zoomed || state.mapWhole) {
@@ -555,13 +557,14 @@
     top.append(el("b", "mg-ex-name", name || x.name || x.title || ""), head);
     c.append(top);
     const title = x.kind === "cve" ? (x.kev?.name || "") : (x.name || x.title || "");
-    if (title && title !== name) c.append(el("h3", null, title));
+    if (title && title !== name && title !== "No source knows this name") c.append(el("h3", null, title));   // not the badge again
     if (row) c.append(el("p", "mg-ex-impact", state.plat === "comms" ? `${window.LGShare.count(row.hosts, "device")} · ${window.LGShare.count(row.count, "event")} in this selection` : `${window.LGShare.count(row.hosts, "host")} · ${window.LGShare.count(row.count, "record")} in this selection`));
     const desc = x.description || x.text || x.reason;
     if (desc) c.append(el("p", "mg-ex-desc", desc));
+    if (x.advice) c.append(el("p", "mg-ex-desc", `What to do: ${x.advice}`));
     if (x.kind === "cve" && x.kev) {
       const box = el("div", "mg-ex-alert");
-      box.append(el("b", null, "Attackers are exploiting this vulnerability."), el("p", null, `In CISA's Known Exploited Vulnerabilities catalog since ${x.kev.date_added}${x.kev.ransomware === "Known" ? "; used in ransomware campaigns" : ""}.`));
+      box.append(el("b", null, "Attackers are exploiting this vulnerability."), el("p", null, `In CISA's Known Exploited Vulnerabilities catalog${x.kev.date_added ? ` since ${x.kev.date_added}` : ""}${x.kev.ransomware === "Known" ? "; used in ransomware campaigns" : ""}.`));
       if (x.kev.action) box.append(el("p", null, `Required action: ${x.kev.action}`));
       c.append(box);
     }
@@ -720,9 +723,9 @@
       ["regions", k.regions, "Regions affected", window.LGShare.count(k.networks, "network"), "teal"],
       ["events", k.events, "Events", `${pct(k.share_of_day, 1)} of the day`, "slate"],
     ] : [
-      ["hosts", k.hosts, "Internet-facing hosts", `${fmt(k.services)} services exposed`, "blue"],
+      ["hosts", k.hosts, "Internet-facing hosts", `${window.LGShare.count(k.services, "service")} exposed`, "blue"],
       ["vulnerable_hosts", k.vulnerable_hosts, "Hosts with an issue", `${pct(k.vulnerable_hosts / Math.max(1, k.hosts))} of the hosts`, "amber"],
-      ["kev_hosts", k.kev_hosts, "Actively exploited", `${fmt(k.kev_cves)} CVEs in CISA KEV`, "red"],
+      ["kev_hosts", k.kev_hosts, "Actively exploited", `${window.LGShare.count(k.kev_cves, "CVE")} in CISA KEV`, "red"],
       ["critical_cves", k.critical_cves, "Critical CVEs", "CVSS 9 or more", "violet"],
       ["multi_issue", k.multi_issue, "Several issues", "largest attack surface", "teal"],
       ["records", k.records, "Records", `${pct(k.share_of_day, 1)} of the day`, "slate"],
@@ -800,7 +803,7 @@
       // the strongest few: how many there are in all (unusual.py sends totals.top; top_total kept as a fallback)
       const tt = window.LGShare.cut(p.top.length, Number((p.totals || {}).top ?? p.top_total) || 0, "unusual threads");
       if (tt) box.append(el("p", "mg-cut", `${tt} shown. The Unusual activity page lists every one.`));
-      if (p.confirmed) box.append(el("p", "mg-empty", `${p.confirmed} thread(s) your team watches are followed on the Unusual activity page.`));
+      if (p.confirmed) box.append(el("p", "mg-empty", `${window.LGShare.count(p.confirmed, "thread")} your team watches ${p.confirmed === 1 ? "is" : "are"} followed on the Unusual activity page.`));
     } catch (e) {
       box.replaceChildren(el("p", "mg-empty", window.LGLoader.errorText(e)));
     }
@@ -866,7 +869,7 @@
     // every report of the selection, ranked by devices (hosts), none left out; a click focuses the page on it
     const reps = d.reports || [];
     bars($("chReports"), reps, { key: comms ? "report" : "service", unit: comms ? "devices" : "hosts", n: Infinity });
-    $("tReports").textContent = `All ${fmt(reps.length)} report${reps.length === 1 ? "" : "s"} with data in this selection, ranked by ${comms ? "devices" : "hosts"} · click one to focus on it`;
+    $("tReports").textContent = `${reps.length === 1 ? "The one report" : `All ${fmt(reps.length)} reports`} with data in this selection, ranked by ${comms ? "devices" : "hosts"} · click one to focus on it`;
     devNote("tX1", comms);                                 // only this card links reports by device on comms
     if (comms) {
       $("tX1Title").textContent = "Devices in two reports"; $("tX1").textContent = "The same device seen by different sensors";
@@ -882,7 +885,7 @@
     countNotes(d);
     insight(d);
     level();
-    $("mgTook").textContent = `Data of ${d.day} · prepared in ${d.took} s.`;
+    $("mgTook").textContent = `Data of ${d.day} · prepared in ${d.took} s.`; window.lgWhole($("mgTook"));
     try { localStorage.setItem("lg.mgmt", JSON.stringify({ plat: state.plat })); } catch { /* private window */ }
   }
   // ---------------- deeper insight: the analyst figures, aggregated
@@ -896,7 +899,7 @@
     const max = Math.max(1, ...rows.map((r) => r.count));
     for (const r of rows) {
       const s = el("div", "mg-step"), col = el("i"); s.append(el("b", null, fmt(r.count)), el("span", "col"), el("small", null, r.label));
-      s.querySelector(".col").append(col); s.title = `${fmt(r.count)} ${unit} with ${r.label}`;
+      s.querySelector(".col").append(col); s.title = `${window.LGShare.count(r.count, window.LGShare.one[unit], unit)} with ${r.label}`;
       requestAnimationFrame(() => { col.style.height = `${Math.max(4, (100 * r.count) / max)}%`; });
       box.append(s);
     }
@@ -915,7 +918,7 @@
       for (const p of r.label.split(" + ")) parts.append(el("span", "mg-combo-part", p));
       const bar = el("span", "t"), fill = el("i"); bar.append(fill);
       row.append(el("span", "n", String(i + 1)), parts, el("b", null, fmt(r.count)), bar);
-      row.title = `${r.label}: ${fmt(r.count)} ${unit} with exactly this combination`
+      row.title = `${r.label}: ${window.LGShare.count(r.count, window.LGShare.one[unit], unit)} with exactly this combination`
         + (key ? (on ? " · click again to show everything" : ` · click to see a breakdown of these ${unit}`) : "");
       if (key) { row.type = "button"; row.setAttribute("aria-pressed", String(!!on)); row.addEventListener("click", () => setFilter(key, r.label)); }
       list.append(row);
@@ -923,7 +926,7 @@
     });
     box.append(list, el("p", "mg-combo-note", total > 10
       ? `Top 10 of ${fmt(total)} combinations${key ? " · click one for a breakdown" : ""}. The executive report includes every one as a CSV file.`
-      : `All ${fmt(total)} combination${total === 1 ? "" : "s"}${key ? " · click one for a breakdown" : ""}.`));
+      : `${total === 1 ? "The one combination" : `All ${fmt(total)} combinations`}${key ? " · click one for a breakdown" : ""}.`));
   }
   // the cards with several infections/issues and the cross-report analysis end level with the stacked column;
   // their top-findings lists scroll inside (wide screens only, where they sit in one row with the column)
@@ -938,37 +941,38 @@
     if (!levelObs && window.ResizeObserver) { levelObs = new ResizeObserver(apply); levelObs.observe(stack); addEventListener("resize", apply); }
     apply();
   }
+
   function insight(d) {
     const comms = d.platform === "comms";
     if (comms) {
       $("tMultiTitle").textContent = "Devices with several infections"; $("tMulti").textContent = "The clean-up priority: one device, more than one infection";
-      hero($("sMulti"), [[d.multi.devices, "devices", "amber"], [pct(d.multi.share), "of the affected devices", ""]]);
+      hero($("sMulti"), [[d.multi.devices, d.multi.devices === 1 ? "device" : "devices", "amber"], [pct(d.multi.share), "of the affected devices", ""]]);
       steps($("chMultiCount"), d.multi.by_count, "devices");
       $("tCombos").textContent = "Top findings: infections on the same device";
       comboList($("chCombos"), d.multi.combos, d.multi.combinations, "devices", "icombo");
       $("tCross").textContent = "The same device seen by different sensors"; devNote("tCross", true);
-      hero($("sCross"), [[d.cross.devices, "devices in several reports", "blue"], [pct(d.cross.share), "of the devices", ""]]);
+      hero($("sCross"), [[d.cross.devices, `device${d.cross.devices === 1 ? "" : "s"} in several reports`, "blue"], [pct(d.cross.share), "of the devices", ""]]);
       steps($("chCrossCount"), d.cross.by_count, "devices");
       $("tPairs").textContent = "Top findings: reports seeing the same device";
       comboList($("chPairs"), d.cross.combos, d.cross.combinations, "devices", "rcombo");
       $("tX3Title").textContent = "Repeat behaviour"; $("tX3").textContent = "Devices that call home again and again (beaconing)";
       hero($("sX3"), [[d.beacon.repeating, "seen three times or more", "violet"], [d.beacon.regular, "at a regular rhythm", "amber"]]);
       $("chX3").replaceChildren(el("p", "mg-note", d.beacon.typical ? `Typical repeat interval: ${d.beacon.typical}. A regular rhythm points to automated malware check-ins.` : "Not enough repeated contacts to measure a rhythm."));
-      $("tX4Title").textContent = "C2 / sinkhole domains"; $("tX4").textContent = `${fmt(d.c2.domains)} domains and ${fmt(d.c2.destinations)} destination servers contacted · devices per domain`;
+      $("tX4Title").textContent = "C2 / sinkhole domains"; $("tX4").textContent = `${window.LGShare.count(d.c2.domains, "domain")} and ${window.LGShare.count(d.c2.destinations, "destination server")} contacted · devices per domain`;
       bars($("chX4"), d.c2.top, { metric: "hosts", unit: "devices", n: 8, total: d.c2.domains, noun: "domains" });
     } else {
       $("tMultiTitle").textContent = "Hosts with several issues"; $("tMulti").textContent = "The largest attack surface: one host, more than one issue";
-      hero($("sMulti"), [[d.multi.hosts, "hosts", "amber"], [pct(d.multi.share), "of the hosts with an issue", ""]]);
+      hero($("sMulti"), [[d.multi.hosts, d.multi.hosts === 1 ? "host" : "hosts", "amber"], [pct(d.multi.share), "of the hosts with an issue", ""]]);
       steps($("chMultiCount"), d.multi.by_count, "hosts");
       $("tCombos").textContent = "Top findings: issues on the same host";
       comboList($("chCombos"), d.multi.combos, d.multi.combinations, "hosts", "icombo");
       $("tCross").textContent = "The same host in several reports"; devNote("tCross", true);
-      hero($("sCross"), [[d.cross.hosts, "hosts in several reports", "blue"], [pct(d.cross.share), "of the hosts", ""]]);
+      hero($("sCross"), [[d.cross.hosts, `host${d.cross.hosts === 1 ? "" : "s"} in several reports`, "blue"], [pct(d.cross.share), "of the hosts", ""]]);
       steps($("chCrossCount"), d.cross.by_count, "hosts");
       $("tPairs").textContent = "Top findings: services (reports) on the same host";
       comboList($("chPairs"), d.cross.combos, d.cross.combinations, "hosts", "scombo");
       $("tX3Title").textContent = "Kinds of issue"; $("tX3").textContent = "Vulnerabilities versus configuration and exposure";
-      hero($("sX3"), [[d.kpis.cves, "different CVEs", "violet"], [d.kpis.issues - d.kpis.cves, "other issues", ""]]);
+      hero($("sX3"), [[d.kpis.cves, d.kpis.cves === 1 ? "CVE" : "different CVEs", "violet"], [d.kpis.issues - d.kpis.cves, d.kpis.issues - d.kpis.cves === 1 ? "other issue" : "other issues", ""]]);
       bars($("chX3"), d.issue_kinds, { metric: "count", unit: "records" });
       $("tX4Title").textContent = "Devices"; $("tX4").textContent = "Vendor and type of the internet-facing devices identified";
       bars($("chX4"), d.devices, { metric: "count", unit: "hosts", n: 8, total: (d.totals || {}).devices, noun: "kinds of device" });
@@ -1031,7 +1035,7 @@
       const back = el("div", "mg-dlg-back"), dlg = el("div", "mg-dlg");
       dlg.setAttribute("role", "alertdialog"); dlg.setAttribute("aria-modal", "true"); dlg.setAttribute("aria-labelledby", "mgDlgT");
       const t = el("h3", null, "The data does not match the map"); t.id = "mgDlgT";
-      const p1 = el("p", null, `None of the ${mm.n} regions in these reports are on ${mm.country}'s map, so the report's map would be empty.`);
+      const p1 = el("p", null, `${mm.n === 1 ? "The one region in these reports is not" : `None of the ${mm.n} regions in these reports are`} on ${mm.country}'s map, so the report's map would be empty.`);
       const p2 = el("p", "muted", canSet
         ? "You can generate the report without the map (the regions and their cities are still listed), or select the right country in Settings first."
         : "Please contact your administrator to troubleshoot this (the country chosen in Settings does not match these reports). Meanwhile you can generate the report without the map; the regions and their cities are still listed.");

@@ -133,7 +133,7 @@ if APT:
     lock = re.search(r"(?m)^APT_LOCK=\((.+?)\)", open(os.path.join(os.path.dirname(APT), "deploy.sh"), encoding="utf-8").read())
     block = re.search(r"(?ms)^APT_LOCK=.*?^fi$", src)
     r = subprocess.run(["bash", "-c", "set -euo pipefail; B=; R=; MISSING=(example-a example-b)\nrun() { shift; \"$@\"; }\n"
-                        "sudo() { echo \"asked: $*\"; }\nrequirements() { MISSING=(); }\nfail() { exit 1; }\n"
+                        "sudo() { echo \"asked: $*\"; }\nrequirements() { MISSING=(); }\nfail() { exit 1; }\nmachine_ok() { :; }\n"
                         + (block.group(0) if block else "")], capture_output=True, text=True, timeout=30)
     want = [f"asked: DEBIAN_FRONTEND=noninteractive apt-get {lock.group(1) if lock else '?'} {what}"
             for what in ("update -qq", "install -y -qq example-a example-b")]

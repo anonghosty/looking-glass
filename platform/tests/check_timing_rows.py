@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Timing rows run alone (tests/run_all_checks.sh, TIMING_ROWS and run_row): a check that holds a time limit is not run
-beside any other row of any suite on this computer, and the speed checks take the median of at least 5 runs.
+beside any other row of any suite on this computer, and the speed check of masking takes the median of at least 5 runs.
 
 1. The rows of the suite's own runner (its row filter and run(), cut from run_all_checks.sh) in two suites at once, each
    in its own throwaway lock (LG_ROW_LOCK in a temporary folder), with a stand-in for Python that notes when it starts
    and ends: a timing row started while another suite's row runs waits for it to end; a row started while a timing row
    runs waits for that; two rows that are not timing rows run side by side.
 2. The list: every name on TIMING_ROWS is a test file and a row the suite takes for a timing row (also a pipeline row, which
-   is a bash -c text); the speed checks of masking (check_masked_event_fields.py)
-   take the median of at least 5 runs (statistics.median, TIMING_RUNS).
+   is a bash -c text); the speed check of masking (check_masked_event_fields.py)
+   takes the median of at least 5 runs (statistics.median, TIMING_RUNS).
+ 3. The browser checks of the loading screen (check_arrive_holds.py, check_arrive_logo_loop.py) judge the page's own record: a
+   machine that comes late to a read changes no verdict. With a stand-in for the page, no browser.
 Needs flock(1) (util-linux). Temporary folders only. Run: .venv/bin/python tests/check_timing_rows.py"""
 import os
 import re
@@ -127,4 +129,79 @@ try:
        (sorted(set(timing) ^ said), r.stderr[-300:]))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
+
+print("3. The loading screen's browser checks on a machine that comes late")
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import check_arrive_holds as holds  # noqa: E402
+import check_arrive_logo_loop as loop  # noqa: E402
+cover = lambda off, up=False: {"off": off, "up": up, "cover_at": 100}  # noqa: E731
+through = getattr(holds, "up_through", lambda s, _a, _ms: s["up"])
+ok("a cover that left at its limit (8 s), looked at after that: it was up at 5 s", through(cover(8200), 200, 5000) and through(cover(None, True), 200, 5000))
+ok("NEGATIVE: one that left at 3 s, and one that never came, were not", not through(cover(3200), 200, 5000) and not through(cover(None), 200, 5000))
+src = open(os.path.join(HERE, "check_arrive_holds.py"), encoding="utf-8").read()
+ok("...the row of a tab that is not shown is judged so", 'r["held while hidden"] = up_through(s0, a, 5000)' in src)
+
+
+class Page:
+    """A page on a clock of its own, its thread busy from 8.0 to 9.7 s; what is asked in the stretch is answered after it.
+    late: ms the machine loses at the second look after 4.6 s; still: its pictures are all the same."""
+
+    def __init__(self, late, still):
+        self.now, self.late, self.still, self.looks, self.told, self.since = 1000.0, late, still, 0, None, None
+        self.cdp = self.pg = self
+        self.ctx = self
+
+    def go(self, ms):
+        while self.now < ms:
+            self.now += 50
+            if self.since is not None:
+                self.told({"metadata": {"timestamp": self.now / 1000}, "data": "one" if self.still else str(self.now), "sessionId": 1})
+
+    def answered(self):
+        self.go(self.now + 10 if not 8000 <= self.now < 9700 else 9700)
+
+    def ev(self, _js, _args=None):
+        if self.now >= 4600:
+            self.looks += 1
+            if self.looks == 2:
+                self.go(self.now + self.late)
+        self.answered()
+        return {"now": round(self.now), "up": True, "an": [], "transform": str(self.now)}
+
+    def on(self, _name, fn):
+        self.told = fn
+
+    def send(self, name, _args=None):
+        if name == "Page.startScreencast":
+            self.answered()
+            self.since = self.now
+
+    def wait_for_timeout(self, ms):
+        self.go(self.now + ms)
+
+    def until(self, *_a, **_k):
+        return True
+
+    def state(self):
+        return {"off": None}
+
+    def close(self):
+        return None
+
+
+def pictures(late, still=False):
+    """The verdict on the pictures inside the busy stretch (row L2) of such a page."""
+    page, clock = Page(late, still), time.time
+    was = loop.tab, holds.arrive
+    loop.tab, holds.arrive, time.time = (lambda *_a, **_k: page), (lambda *_a, **_k: 0), lambda: page.now / 1000
+    try:
+        return loop.page_run(None, "", "", "", {}, ("/made-up", "made up", [], "s", "made-up"), say=False)["L2"]
+    finally:
+        (loop.tab, holds.arrive), time.time = was, clock
+
+
+ok("a look that comes 3.2 s late, after the stretch has begun: the moving logo's pictures are there all the same", pictures(3200), "none")
+ok("...and on time too", pictures(0))
+ok("NEGATIVE: a logo that stands still in the stretch fails, late or not", not pictures(3200, True) and not pictures(0, True))
 done()

@@ -187,10 +187,10 @@
       else status.append(pill("No source knows", "warn"));
       const def = el("td", "dz-def");
       const known = srcs.length ? `Known to: ${srcs.join(", ")}` : "";
-      if (x.defined) def.append(el("b", null, x.title || x.malpedia || "Defined"), el("small", null, `${x.malpedia ? `Malpedia ${x.malpedia} · ` : ""}${x.references.length} reference${x.references.length === 1 ? "" : "s"}${x.by ? ` · ${x.by}` : ""}${x.updated ? `, ${x.updated}` : ""}${known ? ` · also ${known.slice(10)}` : ""}`));
+      if (x.defined) def.append(window.lgWhole(el("b", null, x.title || x.malpedia || "Defined")), window.lgWhole(el("small", null, `${x.malpedia ? `Malpedia ${x.malpedia} · ` : ""}${x.references.length} reference${x.references.length === 1 ? "" : "s"}${x.by ? ` · ${x.by}` : ""}${x.updated ? `, ${x.updated}` : ""}${known ? ` · also ${known.slice(10)}` : ""}`)));
       else if (x.family_found) def.append(el("b", "mono", x.family_found.replace("actor:", "")), el("small", null, known || "found in Malpedia"));
       else if (srcs.length) def.append(el("b", null, srcs.join(", ")), el("small", null, "describe this name (open Define to see what they say)"));
-      else def.append(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "-"));
+      else def.append(window.lgWhole(el("span", "muted", x.title ? `${x.title} (no references yet)` : x.kinds?.length ? `Seen as: ${x.kinds.join(", ")}` : "-")));
       const act = el("td", "dz-act"), b = el("button", `lg-btn sm${x.defined || x.family_found || srcs.length ? "" : " primary"}`, x.defined ? "Edit" : "Define"); b.type = "button";
       b.addEventListener("click", () => openEditor(x.name, "infections"));
       act.append(intelBtn(x.name, "infections"), notesBtn(x.name, "infections"), b);
@@ -199,10 +199,10 @@
       // seen in the replay day: intel.js turns this into report cards (intel found there, or the name only)
       if (x.reports?.length) { seen.textContent = x.reports.join(", "); seen.dataset.intelName = x.name; seen.dataset.intelSection = "infections"; }
       else if (x.last_seen?.length) {
-        seen.append(el("span", "muted", "Last seen in "), document.createTextNode(x.last_seen[0].report), el("span", "muted", ` on ${x.last_seen[0].date}`));
+        seen.append(el("span", "muted", "Last seen in "), document.createTextNode(x.last_seen[0].report), window.lgWhole(el("span", "muted", ` on ${x.last_seen[0].date}`)));
         if (x.last_seen.length > 1) seen.title = x.last_seen.map((s) => `${s.report}: ${s.date}`).join("\n");
       } else seen.append(el("span", "muted", x.seen_days ? `Not seen in the last ${x.seen_days} day${x.seen_days === 1 ? "" : "s"}` : "-"));
-      tr.append(el("td", "mono dz-name", x.name), seen, status, def, acrossCell("infections", x.name), act);
+      tr.append(window.lgWhole(el("td", "mono dz-name", x.name)), seen, status, def, acrossCell("infections", x.name), act);
       tb.append(tr);
     }
     // the table draws the first 400: it says so, as the networks editor does (2026-11-26: the All tab stopped at 400
@@ -266,10 +266,10 @@
         if (x.defined) status.append(pill("Note", "ok"));
       } else status.append(pill(x.defined ? "Defined" : "Needs a definition", x.defined ? "ok" : "warn"));
       const what = el("td", "dz-def");
-      what.append(el("b", null, x.title || (x.cve ? "CVE" : "-")));
+      what.append(window.lgWhole(el("b", null, x.title || (x.cve ? "CVE" : "-"))));
       // what it is, in full: a CVE's public description (NVD / CVE.org / CISA), another issue's definition (2026-11-19)
-      if (x.description) what.append(el("p", "dz-what-d", x.description));
-      if (x.by) what.append(el("small", null, `${x.cve ? "Note" : "Definition"} by ${x.by}${x.updated ? `, ${x.updated}` : ""}`));
+      if (x.description) what.append(window.lgWhole(el("p", "dz-what-d", x.description)));
+      if (x.by) what.append(window.lgWhole(el("small", null, `${x.cve ? "Note" : "Definition"} by ${x.by}${x.updated ? `, ${x.updated}` : ""}`)));
       // a CVE is described by NVD; the organisation adds its context (affected products here…), not a definition
       const act = el("td", "dz-act"), b = el("button", `lg-btn sm${!x.cve && !x.defined ? " primary" : ""}`, x.cve ? (x.defined ? "Edit context" : "Add context") : x.defined ? "Edit" : "Define"); b.type = "button";
       b.addEventListener("click", () => openEditor(x.name, "issues"));
@@ -277,7 +277,7 @@
       // one of a thing is singular ("1 hosts", docs screenshots 2026-11-27)
       const seenIss = el("td", "dz-seen", `${fmt(x.hosts)} host${x.hosts === 1 ? "" : "s"} · ${fmt(x.records)} record${x.records === 1 ? "" : "s"}`);
       Object.assign(seenIss.dataset, { intelName: x.name, intelSection: "issues", intelMode: "append" });   // + report cards (intel.js)
-      tr.append(el("td", "mono dz-name", x.name), seenIss, status, what, acrossCell("issues", x.name), act);
+      tr.append(window.lgWhole(el("td", "mono dz-name", x.name)), seenIss, status, what, acrossCell("issues", x.name), act);
       tb.append(tr);
     }
     if (rows.length > 400) { const tr = el("tr", "dz-empty"), td = el("td", null, `Showing 400 of ${fmt(rows.length)}: search to narrow the list.`); td.colSpan = 6; tr.append(td); tb.append(tr); }

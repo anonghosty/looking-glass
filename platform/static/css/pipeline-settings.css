@@ -20,11 +20,11 @@
 .wk-field small, .wk-sender small { line-height: 1.4; }
 .wk-check { flex-direction: row; align-items: center; gap: 8px; }
 .wk-check input { width: 18px; height: 18px; }
-.wk-sender .wk-check:has(input:disabled) { opacity: .55; cursor: default; }
+:is(.wk-sender, .wk-choice, .wk-radios, .sc-row) .check-row:has(input:disabled) { opacity: .55; cursor: default; }
 .wk-radios { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 2px; }
 .wk-sender > div { margin: 10px 0 0; display: flex; flex-direction: column; gap: 3px; }
 .wk-in { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; color: inherit; padding: 8px 10px; font: inherit; min-width: 0; }
-.wk-in:disabled, .wk-field input:disabled { opacity: .55; }
+.wk-in:disabled, .wk-field input:disabled:not([type="radio"]) { opacity: .55; }   /* a radio button is dimmed with its words, above */
 .wk-acts { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 0; }
 .wk-msg { min-height: 1.4em; margin: 10px 0 0; }
 .wk-msg.bad, .wk-err { color: #ff8f8f; }
@@ -38,6 +38,7 @@
 .wk-week-state.is-bad { border-color: rgba(229, 72, 77, .6); background: rgba(229, 72, 77, .09); }
 .wk-week .wk-num, .wk-week th.wk-num { text-align: right; font-variant-numeric: tabular-nums; }
 .wk-week .is-warn { color: #f5b25a; font-weight: 600; }
+@media (max-width: 480px) { .wk-week th { white-space: normal; } .wk-week th:nth-child(2) { white-space: nowrap; } .wk-week :is(th, td) { padding-left: 3px; padding-right: 3px; } }   /* its five headings fit a phone, on two lines; "E-mails" on one */
 .wk-why { margin: 4px 0 0; padding-left: 18px; }
 .wk-why li { margin: 0 0 8px; overflow-wrap: anywhere; }
 .wk-why p { margin: 2px 0 0; }

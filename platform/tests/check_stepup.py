@@ -17,6 +17,8 @@
   time, ends the person's sessions, and cannot be done on oneself
 - lifting a sign-in lock works from an address that is itself locked, with a code or a passkey, for a signed-in
   administrator and that one asked request only; the account's own locks still refuse; audited, and the bell rings
+- a request the page says a script's click started (X-LG-Scripted): refused, uses nothing up, one audit entry a minute;
+  without the word every rule as before; no press of a button by our own pages starts a high-value request
 - external accounts reach their own passkey page and nothing more
 - the bell: sign-ins from public addresses on an internal installation
 Nothing is written outside a temporary folder; no database, no network.
@@ -25,6 +27,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -191,8 +194,8 @@ with A.app.test_request_context("/api/svc/stats"):
     ok("ordinary viewing never asks", stepup.rule_for("GET", "/api/svc/stats") is None)
 every = {k for _, _, _, k, e in stepup.RULES if e}
 ok("every time: accounts, roles, sign-up links, connectors, passkeys, one's own password, the sign-in check, updating Looking Glass, "
-   "the mail server's expired certificate",
-   every == {"accounts", "connector", "mailcert", "passkeys", "password", "signin", "update"}, every)
+   "the mail server's expired certificate, the decoy names, the pipeline's API key, the password policy, the quarterly purge",
+   every == {"accounts", "apikey", "connector", "decoys", "mailcert", "names", "passkeys", "password", "policy", "purge", "signin", "update"}, every)
 # a query string never turns an every-time action into a window action (review 2026-12-15, B15-1: POST ...?all=1 was
 # taken by the complete-list rule above the every-time rules): every every-time rule, on every real route it covers,
 # with all=1, reveal=1 and as=pdf added, still gives its own kind, every time
@@ -273,6 +276,9 @@ r = call(ad, ad_csrf, "POST", "/api/admin/roles", {}, {"X-LG-Stepup": g.get("gra
 ok("…the same grant again: asked again (used once)", asked(r)[0], r.status_code)
 r = call(ad, ad_csrf, "POST", "/api/admin/roles", {})
 ok("…the 10-minute window does not cover an every-time action", asked(r)[0], r.status_code)
+for path, kind in (("/api/admin/quarterly/purge", "purge"), ("/api/pipeline/apikey", "apikey"), ("/api/password-policy", "policy")):
+    a, j = asked(call(ad, ad_csrf, "POST", path, {}))
+    ok(f"…nor {stepup.WORDS[kind]}: asked, every time", a and j.get("every_time") is True and j.get("kind") == kind, j)
 g2 = call(ad, ad_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
 r = call(ad, ad_csrf, "POST", "/api/admin/invites", {}, {"X-LG-Stepup": g2.get("grant", "")})
 ok("a grant for one path does not open another", asked(r)[0], r.status_code)
@@ -319,6 +325,66 @@ n_asked = sum(1 for e, _ in AUDIT if e == "stepup_asked")
 r = an.open("/api/svc/hosts.csv", method="HEAD", headers={"User-Agent": UA, "X-CSRF-Token": an_csrf})
 ok("HEAD on a complete-list download without a check: refused by the step-up like GET (asked, and audited)",
    r.status_code == 403 and sum(1 for e, _ in AUDIT if e == "stepup_asked") == n_asked + 1, r.status_code)
+
+# ---------------- 3a. a script's click (static/js/hand-click.js; the user, 2026-12-25)
+print("== a request a script's click started")
+SCRIPT, WORDS_SCRIPT = {"X-LG-Scripted": "1"}, "This was not started by a person. Click it yourself."
+
+
+def said(r):
+    return r.status_code == 403 and (r.get_json(silent=True) or {}).get("error") == WORDS_SCRIPT
+
+
+def entries():
+    return [k for e, k in AUDIT if e == "scripted_click"]
+
+
+sc, sc_csrf, sc_key = client(ADMIN)
+r = call(sc, sc_csrf, "GET", "/api/svc/hosts.csv", headers=SCRIPT)
+ok("a script's click on a complete list: refused in plain words, no code asked", said(r) and not asked(r)[0], (r.status_code, r.get_json(silent=True)))
+ok("…one audit entry: who, which action, no value", len(entries()) == 1 and entries()[0]["user"] == ADMIN
+   and entries()[0]["target"] == "/api/svc/hosts.csv" and entries()[0]["detail"] == "export: refused; reported by the page", entries())
+many = [call(sc, sc_csrf, "GET", "/api/svc/hosts.csv", headers=SCRIPT) for _ in range(20)]
+ok("…20 more: each refused, no further entry within the minute", all(said(r) for r in many) and len(entries()) == 1, len(entries()))
+call(sc, sc_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "GET", "path": "/api/svc/hosts.csv"})
+ok("…refused inside the 10 minutes of a given code too", said(call(sc, sc_csrf, "GET", "/api/svc/hosts.csv", headers=SCRIPT)))
+r = call(sc, sc_csrf, "GET", "/api/svc/hosts.csv")
+ok("…and the 10 minutes are not used up: the person's own click passes", not asked(r)[0] and not said(r), (r.status_code, r.get_json(silent=True)))
+ROLE = {"role": "made-up", "perms": []}
+a, j = asked(call(sc, sc_csrf, "POST", "/api/admin/roles", ROLE))
+g7 = call(sc, sc_csrf, "POST", "/api/stepup/code", {"code": code(ADMIN), "method": "POST", "path": "/api/admin/roles"}).get_json() or {}
+grant = {"X-LG-Stepup": g7.get("grant", "")}
+ok("an every-time action with its grant, started by a script: refused", bool(g7.get("grant")) and said(call(sc, sc_csrf, "POST", "/api/admin/roles", ROLE, {**grant, **SCRIPT})), g7)
+r = call(sc, sc_csrf, "POST", "/api/admin/roles", ROLE, grant)
+ok("…its grant is not used up: the person's own click passes with it", not asked(r)[0] and not said(r), (r.status_code, r.get_json(silent=True)))
+for word in ("0", "", "true", "11"):
+    ok(f"the word {word!r} says nothing: the request passes as before", not said(call(sc, sc_csrf, "GET", "/api/svc/hosts.csv", headers={"X-LG-Scripted": word})))
+r = call(sc, sc_csrf, "GET", "/api/clock", headers=SCRIPT)
+ok("an ordinary request with the word: answered as before", r.status_code == 200, r.status_code)
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+readers = sorted(os.path.relpath(os.path.join(d, f), SRC) for d, _, fs in os.walk(SRC) if not os.path.relpath(d, SRC).startswith(("tests", ".venv", "data"))
+                 for f in fs if f.endswith((".py", ".js", ".html")) and "X-LG-Scripted" in open(os.path.join(d, f), encoding="utf-8").read())
+ok("the word is read in one place (stepup.py) and sent from one (loader.js), and by the security self-check that tries it",
+   readers == ["security_testing/security_retest.py", "static/js/loader.js", "stepup.py"], readers)
+# every place a page of ours presses a button or link by itself: (file, what it presses) -> what that does. A new one is
+# red here until it is seen that it starts no high-value request (stepup.py RULES): call the function instead
+PRESSES = {("advisory.js", "b"): "a saved draft's choice", ("app.js", '$("btnReset")'): "clears the filters", ("app.js", "li"): "a list's choice, by key",
+           ("app.js", "tile"): "opens a figure's list", ("app.js", """document.querySelector('[data-tab="filters"]')"""): "opens a tab",
+           ("config-page.js", "a"): "follows a link", ("dialog-focus.js", "btn"): "closes a window", ("dialog-focus.js", "closeButton(top)?"): "closes a window",
+           ("kb-services.js", "(/^CVE-/i.test(name) ? all : def || need)?"): "opens a list", ("kb-services.js", """document.querySelector(".ig-modal .ig-close")?"""): "closes a window",
+           ("loader.js", "a"): "saves a file already fetched", ("net-editor.js", "idb"): "Identify networks", ("net-editor.js", "save"): "saves a network, by Enter",
+           ("net-editor.js", '$("netTypeAdd")'): "adds a type, by Enter", ("org-patterns.js", "b"): "opens a code's window",
+           ("reports-not-loaded.js", "tab"): "opens a tab", ("services.js", "li"): "a list's choice, by key", ("services.js", "tile"): "opens a figure's list"}
+PRESS = re.compile(r"""(\$\("\w+"\)|document\.querySelector\((?:'[^']*'|"[^"]*")\)\??|closeButton\(top\)\?|\(/\^CVE.*?\)\?|\w+)\.click\(\)""")
+found, n_press = [], 0
+for folder in ("static/js", "templates"):
+    for f in sorted(os.listdir(os.path.join(SRC, folder))):
+        if f.endswith((".js", ".html")):
+            text = open(os.path.join(SRC, folder, f), encoding="utf-8").read()
+            found += [(f, m[1]) for m in PRESS.finditer(text)]
+            n_press += text.count(".click()")
+ok("no page of ours starts a high-value request by pressing its own button", set(found) == set(PRESSES) and len(found) == n_press,
+   (sorted(set(found) ^ set(PRESSES)), len(found), n_press))
 
 # ---------------- 3b. lifting a sign-in lock from an address that is itself locked (the user, 2026-12-21)
 print("== lifting a sign-in lock where the address itself is locked")

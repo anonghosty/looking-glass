@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -99,6 +100,23 @@ loop = {DL + "id-loop-0004": (302, "https://dl.shadowserver.org/a"), "https://dl
         "https://dl.shadowserver.org/b": (302, "https://dl.shadowserver.org/c"), "https://dl.shadowserver.org/c": (302, "https://dl.shadowserver.org/d")}
 err, kept, a = api("id-loop-0004", loop)
 ok(f"more than {RA.MAX_REDIRECTS} redirects are refused", "refused" in err and not kept, f"{err} {a}")
+real_usage = RA.zip_limits.shutil.disk_usage if hasattr(RA, "zip_limits") else None
+for label, free, want in (("room for it", 30 * 2**20, ""), ("too little room", 10 * 2**20 + 5, "would stay free")):
+    with tempfile.TemporaryDirectory(prefix="lg-test-dl-") as t:
+        ROUTES.clear()
+        try:
+            RA.zip_limits.shutil.disk_usage = lambda _p, free=free: SimpleNamespace(free=free)
+            RA._download({"file": "2026-11-11-scan_http-example-geo.csv", "id": "id-disk-0005"}, Path(t), 2**20, keep_free=10 * 2**20)
+            err = ""
+        except RA.ApiError as e:
+            err = str(e)
+        except (AttributeError, TypeError) as e:           # an older pipeline has no such limit
+            err = f"no limit: {e}"
+        finally:
+            if real_usage:
+                RA.zip_limits.shutil.disk_usage = real_usage
+        ok(f"the disk keeps its free space (ZIP_KEEP_FREE_MB), {label}: " + ("a failed download, nothing kept" if want else "downloaded"),
+           (want in err and not list(Path(t).iterdir())) if want else (not err and list(Path(t).iterdir())), err)
 ok("the allowed hosts are Shadowserver's download host only", tuple(RA.REDIRECT_HOSTS) == ("dl.shadowserver.org",))
 
 print("Link downloads")

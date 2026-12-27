@@ -321,8 +321,9 @@ class AnalystDoc(ex.Doc):
         elif x_.get("reference"):                  # MISP Galaxy / MITRE ATT&CK (offline_names.py): its notice travels with it
             tags, title = [(x_.get("source_label") or "Reference", SLATE)], x_.get("name", "")
         else:
-            tags, title = [("No source knows this name", SLATE)], x_.get("title") or ""
-        desc = x_.get("description") or x_.get("text") or x_.get("reason") or ""
+            badge = pdf_refs.unknown_badge(x_)
+            tags, title = [(badge, SLATE)], "" if x_.get("title") == badge else name_sources.own_title(x_)
+        desc = pdf_refs.printed(x_.get("description") or x_.get("text") or x_.get("reason"))
         if kind != "cve":                          # the source, its licence and the other sources (name_sources.py)
             desc = " ".join(s for s in (desc, name_sources.source_text(x_), name_sources.also_text(x_)) if s)
         if x_.get("attack"):                       # MITRE ATT&CK, with the version this document was made with
@@ -330,10 +331,11 @@ class AnalystDoc(ex.Doc):
         alert = ""
         if kind == "cve" and x_.get("kev"):
             kv = x_["kev"]
-            alert = (f"Actively exploited since {kv.get('date_added')}" + ("; used in ransomware" if kv.get("ransomware") == "Known" else "") + ". "
-                     + (f"Required action: {kv['action']}" if kv.get("action") else ""))
+            alert = ex.exploited(kv) + (f"Required action: {pdf_refs.kev_action(kv)}" if kv.get("action") else "")
         tl = ex.simpleSplit(self.s(title), self.F["b"], 8.6, w - 24) if title and title != name else []
         dl = ex.simpleSplit(self.s(desc), self.F["r"], 8.2, w - 24)
+        if x_.get("advice"):
+            dl += ex.simpleSplit(self.s(name_sources.advice_text(x_)), self.F["r"], 8.2, w - 24)
         al = ex.simpleSplit(self.s(alert), self.F["r"], 7.8, w - 36) if alert else []
         sl = ex.simpleSplit(self.s(stat or ""), self.F["r"], 7.6, w - 24) if stat else []
         ctx = self.context_of(name, x_)
@@ -440,6 +442,7 @@ def build(d, meta):
                                                  else "none on more than one day"), AMBER),
                  # a pattern spans several names: its devices in two or more of its reports (combos_pattern.across_of)
                  ((fmt(k["also"]), "In 2+ reports", "of the pattern's reports", RED) if d.get("pattern_label") else
+                  ("–", "In other reports", "not counted: several names", RED) if k["also"] is None else
                   (fmt(k["also"]), "In other reports", "of the same name", RED)),
                  (fmt(k["regions"]), "Regions", f"{fmt(k['cities'])} cit{'y' if k['cities'] == 1 else 'ies'}", TEAL),
                  (fmt(k["networks"]), "Networks", "operators", SLATE)]
@@ -454,7 +457,7 @@ def build(d, meta):
             doc.findings(M + cw + 12, y, W - 2 * M - cw - 12, hgt, d["findings"])
         else:
             # no event times on this platform: the key findings at their own height, the busiest devices beneath
-            need = 56 + sum(12 * min(3, len(ex.simpleSplit(doc.s(t), doc.F["r"], 8.8, W - 2 * M - 52))) + 6 for t in d["findings"][:7])
+            need = 67 + sum(12 * min(3, len(ex.simpleSplit(doc.s(t), doc.F["r"], 8.8, W - 2 * M - 52))) + 6 for t in d["findings"][:7])
             doc.findings(M, y, W - 2 * M, need, d["findings"])
             y -= need + 12
             if y - 30 > 90 and d["devices"]:
@@ -490,19 +493,21 @@ def build(d, meta):
         other = any(x.get("earlier") for x in d["devices"])
         flag = lambda x: "; ".join(s for s in (", ".join((x.get("flags") or {}).get("infections") or []),                # noqa: E731
                                                ", ".join(((x.get("flags") or {}).get("issues") or []) + ((x.get("flags") or {}).get("cves") or []))) if s) or "–"
-        cols = ([("IP address", .1, "l", True), ("Network", .1, "l", False), ("AS", .045, "l", False), ("Region", .075, "l", False),
-                 ("City", .065, "l", False), (unit, .05, "r", False), ("Days", .035, "r", False), ("Last seen (UTC)", .1, "l", True),
-                 ("Infections, issues, CVEs", .15, "l", False), ("Also seen in", .08, "l", False), ("Other days", .2, "l", False)] if other else
-                [("IP address", .11, "l", True), ("Network", .14, "l", False), ("AS", .05, "l", False), ("Region", .08, "l", False),
-                 ("City", .07, "l", False), (unit, .05, "r", False), ("Days", .04, "r", False), ("Last seen (UTC)", .1, "l", True),
-                 ("Infections, issues, CVEs", .22, "l", False), ("Also seen in", .14, "l", False)])
+        cols = ([("IP address", .1, "l", True), ("Network", .1, "l", False), ("AS", .08, "l", False), ("Region", .075, "l", False),
+                 ("City", .065, "l", False), (unit, .057, "r", False), ("Days", .035, "r", False), ("Last seen (UTC)", .1, "l", True),
+                 ("Infections, issues, CVEs", .15, "l", False), ("Also seen in", .08, "l", False), ("Other days", .158, "l", False)] if other else
+                [("IP address", .11, "l", True), ("Network", .14, "l", False), ("AS", .08, "l", False), ("Region", .08, "l", False),
+                 ("City", .07, "l", False), (unit, .057, "r", False), ("Days", .04, "r", False), ("Last seen (UTC)", .1, "l", True),
+                 ("Infections, issues, CVEs", .183, "l", False), ("Also seen in", .14, "l", False)])
         devs = d["devices"][:2 * DEVICE_ROWS]
         row = lambda x: ([x["ip"], x["network"], x["asn"], x["region"], x["city"], fmt(x["records"]), fmt(x["days"]), x["last"], flag(x),   # noqa: E731
                           x["also"] or "–"] + ([x.get("earlier") or "–"] if other else []))
         tw = W - 2 * M - 28
         facts = d.get("facts_day") or ""                 # a search of several days: which day a row speaks of
         foot = 46 if facts else 30
-        room = H - M - 44 - foot - 56                    # the table's height on one page
+        newest = d.get("newest") or ""                   # the devices are of another day than the report day
+        above = 20 if newest else 0
+        room = H - M - 44 - foot - 56 - above            # the table's height on one page
         pages, cur = [], []
         for x in devs:                                   # as many rows as fit (long cells wrap, so rows differ in height)
             if cur and doc.table_height(cols, tw, [row(r) for r in cur + [x]]) > room:
@@ -517,6 +522,9 @@ def build(d, meta):
         for pi, chunk in enumerate(pages):
             # the table lists IP addresses, so it says so (the user, 2026-11-18: "not devices, IP addresses")
             y = doc.new_page("IP addresses")
+            if newest:
+                doc.text(M, y - 10, newest, 12, AMBER, True)
+                y -= above
             card_h = min(y - foot, 56 + doc.table_height(cols, tw, [row(x) for x in chunk]))
             top = doc.card(M, y, W - 2 * M, card_h,
                            "The IP addresses with the most records" if pi == 0 else "The IP addresses (continued)",
@@ -540,14 +548,14 @@ def build(d, meta):
         def pats_note(shown):
             """ "8 of 23 exact patterns are drawn here ...", or "" when every pattern is drawn."""
             left = d["across"]["multi"] - sum(p["devices"] for p in d["across"]["patterns"][:shown])
-            return (f"{shown:,} of {p_total:,} exact patterns are drawn here, the most devices first; "
+            return (f"{shown:,} of {ex.units(p_total, 'exact patterns')} {'is' if shown == 1 else 'are'} drawn here, the most devices first; "
                     + (f"{left:,} more device{'s are' if left != 1 else ' is'} in the others; " if left > 0 else "") + f"{where_all()}."
                     if p_total > shown else "")
         side = []                                         # (title, subtitle, rows, bars options, row height)
         if d["report_sets"]:
             side.append(("Reports these devices were seen in", "Devices per set of reports", d["report_sets"], {"stack": True}, 47))
         if any(r["label"] != NOT_GIVEN for r in d["kinds"]):
-            side.append(("What the devices are", f"{unit} per vendor / type, as the reports name them", d["kinds"], {"metric": "count", "stack": True}, 37))
+            side.append(("What the devices are", f"{unit} per vendor, type or product, as the reports name them", d["kinds"], {"metric": "count", "stack": True}, 37))
         if d["ports"]:
             side.append(("Destination ports" if comms else "Ports", f"{unit} per port / protocol", d["ports"], {"metric": "count"}, 17))
         after = None                                       # where the explanations may start on this page (charts on their own)
@@ -578,15 +586,12 @@ def build(d, meta):
                     doc.bars(sx + 14, top, sw - 28, rows, n=n_, **opt)
         if across_on:
             pat_ = bool(d.get("pattern_label"))            # a pattern: what its devices carried in each of its reports
-            top = doc.card(M, y, lw, hh, "Across reports", ("What these devices carried in each report they were seen in: each exact pattern, with its devices by IP address"
-                                                            if pat_ and adv else
-                                                            "What these devices carried in each report they were seen in: each exact pattern, with its device count"
-                                                            if pat_ else
-                                                            "What these devices carried in the name's other reports: each exact pattern, with its devices by IP address" if adv else
-                                                  "What these devices carried in the name's other reports: each exact pattern, with its code to search next"))
-            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), "devices in two or more reports" if pat_ else
-                                                  "devices also in other services reports" if d["across"].get("services_only") else "devices also in other reports", HexColor("#a9c3ff")),
-                                                 (fmt(d["across"]["patterns_total"]), "exact patterns", TXT),
+            own = pat_ or d["across"].get("own")           # its figure counts the code's own reports too
+            top = doc.card(M, y, lw, hh, "Across reports", "What these devices carried in " + ("each report they were seen in" if own else "the name's other reports") + ": each exact pattern, with "
+                           + ("its devices by IP address" if adv else "its device count" if pat_ else "its code to search next"))
+            yy = doc.hero(M + 14, top, lw - 28, [(fmt(d["across"]["multi"]), ("device" if d["across"]["multi"] == 1 else "devices") + (" in two or more reports" if own else
+                                                  " also in other services reports" if d["across"].get("services_only") else " also in other reports"), HexColor("#a9c3ff")),
+                                                 (*ex.units(d["across"]["patterns_total"], "exact patterns").split(" ", 1), TXT),
                                                  (_share(d["across"]["multi"], k["devices"]) if d["across"]["multi"] else "none",
                                                   "of the devices", HexColor("#ffd38a"))])
             from device_note import DEVICE_IP_NOTE          # devices are matched by IP address (review follow-up)
@@ -703,10 +708,11 @@ def build(d, meta):
                     top_ = doc.new_page(EXPL); cols_y = [top_, top_]; ci = 0
             draw(M + ci * (col_w + gap), cols_y[ci])
             cols_y[ci] -= height + 10
-        for name, card in d["explained"]:
+        for name, card in name_sources.advice_once(d["explained"]):
             card = {kk: v for kk, v in card.items() if kk != "notes"}          # the notes have their own cards below
-            if adv:                                    # an advisory: the definition and its references, never the team's notes
-                card = {kk: v for kk, v in card.items() if kk not in ("note", "note_by", "note_updated", "by")}
+            # an advisory: the definition and its references, never the team's notes; what to do is its Recommended Actions
+            if adv:
+                card = {kk: v for kk, v in card.items() if kk not in ("note", "note_by", "note_updated", "by", "advice")}
             hgt = doc.explanation(0, None, col_w, name, card, d["stats"].get(name), comms)
             place(hgt, lambda x, yy, n=name, c=card: doc.explanation(x, yy, col_w, n, c, d["stats"].get(n), comms))
         # an advisory never carries the team's notes or their authors, whatever it is handed (2026-11-28: combos.py
@@ -722,7 +728,7 @@ def build(d, meta):
         # every report its pages name: the advisory's own, and the ones its devices were also seen in (2026-11-19)
         advisory_pdf.references(doc, adv, shown_cards, d.get("ref_levels") or {}, also=d.get("ref_reports") or [])
     else:
-        pdf_refs.draw(doc, pdf_refs.groups(shown_cards, d.get("ref_levels") or {}, pdf_refs.report_entries(d.get("ref_reports") or [])),
-                      "The sources behind this report: each explained name with its references, then the Shadowserver "
-                      "reports it draws on, the most critical first.")
+        missing = []
+        gs = pdf_refs.groups(shown_cards, d.get("ref_levels") or {}, pdf_refs.report_entries(d.get("ref_reports") or [], missing=missing))
+        pdf_refs.draw(doc, gs, pdf_refs.intro_text(gs, reports="the Shadowserver reports it draws on", missing=missing))
     return doc.done()

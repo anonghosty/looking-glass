@@ -55,7 +55,7 @@
         <select class="dz-select lg-enhance" id="netTypeFilter" aria-label="Show one type"><option value="">All types</option></select>
         <span class="dz-status" id="netStatus" role="status"></span>
       </div>
-      <div class="table-wrap dz-table net-table"><table id="netEdTable"><thead><tr><th>AS number</th><th>Company name</th><th>Type</th><th>Note</th><th>Registry holder</th><th class="num">Records</th><th>Status</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap dz-table net-table"><table id="netEdTable" class="keep-last"><thead><tr><th>AS number</th><th>Company name</th><th>Type</th><th>Note</th><th>Registry holder</th><th class="num">Records</th><th>Status</th><th class="dz-act"></th></tr></thead><tbody></tbody></table></div>
       {% if readonly %}
       {# ranges not tied to a listed network (settings.js; replaces the Constituency card's "Extra address ranges");
          r90: one row each with a remove button, and a box to add one #}

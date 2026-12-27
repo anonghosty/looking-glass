@@ -88,7 +88,7 @@ def install(app, ctx):
             job["enrich"] = {"cross": sent or [], "cross_total": an.get("patterns_total") or len(sent or []),
                              # every device in two or more reports, beside those in the ticked patterns (never one for the other)
                              "multi_hosts": max(sent_hosts, an.get("multi_hosts") or 0), "sent_hosts": sent_hosts,
-                             "tally": an.get("tally"), "sources": an.get("sources") or [], "days": an.get("days") or prev.get("days") or [], "any_of": an.get("any_of") or [],
+                             "tally": an.get("tally"), "sources": an.get("sources") or [], "days": an.get("days") or prev.get("days") or [], "any_of": an.get("any_of") or [], "counted": across_tally.counted_before(an),
                              "issues": s_iss, "issues_total": len(s_iss), "infections": s_inf,
                              "infections_hosts": len({d["ip"] for x in s_inf for d in x.get("devices") or []}) or sum(x["hosts"] for x in s_inf),
                              "services": [], "sent": True}
@@ -101,6 +101,7 @@ def install(app, ctx):
                           "sent_issues": s_iss if added else [],
                           "days": (rv.get("analyst") or {}).get("days") or [],
                           "any_of": (rv.get("analyst") or {}).get("any_of") or [],      # "on any of these days", as before it was sent
+                          "counted": across_tally.counted_before(rv.get("analyst") or {}),
                           "multi_hosts": (rv.get("analyst") or {}).get("multi_hosts") or 0,
                           "advisor": ctx["people_name"](review["assignee"]) if rv.get("decision") and review.get("assignee") else ""}
                          if review else None)
@@ -183,7 +184,7 @@ def install(app, ctx):
         if not job.get("needs_review") and not revs:
             return True, ""
         if not revs:
-            return False, "These devices also turn up in other reports: tick the across-report patterns that matter and send them to management first."
+            return False, "These devices turn up in two or more reports: tick the across-report patterns that matter and send them to management first."
         if not active:                                   # every one rejected: no advisory, the download is the analyst's again
             return True, ""
         waiting = [r for r in active if not r["review"].get("decision")]
@@ -216,8 +217,9 @@ def install(app, ctx):
             raise ValueError("not a finding number")
         return p
 
-    def keep_search(fid, j):
-        """The search's records (their ids, per day), so the report can be made from exactly them later (owner-only)."""
+    def keep_search(fids, j):
+        """The search's records (their ids, per day), so the report can be made from exactly them later (owner-only): one
+        text, kept with each of these findings."""
         entry, found, per_day, days, around = j["inputs"][:5]
         by_day = collections.defaultdict(lambda: {"found": [], "around": []})
         pattern = entry.get("kind") == "p"
@@ -235,21 +237,23 @@ def install(app, ctx):
                     # a pattern search holds both platforms' records: the services ones apart (lgsearch)
                     k_ = "found_svc" if pattern and e.get("_platform") == "services" else key
                     by_day[d].setdefault(k_, []).append(e["id"])
+        # with the report day's notes (the same combination, or changed, on the other days in memory) and each
+        # device's infections, issues and CVEs, so the advisory says what the search said (2026-11-17)
+        text = json.dumps({"code": entry["code"], "section": entry.get("section"), "per_day": per_day, "by_day": by_day,
+                           "report_day": j.get("flags_day"), "earlier": j.get("earlier") or {}, "flags": j.get("dev_flags") or {},
+                           "elsewhere": bool(j.get("_elsewhere")),      # a searched day whose own network communications were not looked at
+                           "not_searched": j.get("_not_searched") or [], "days": j.get("_days") or {}, "facts_day": (j.get("summary") or {}).get("facts_day") or "",
+                           # a pattern code: what it stood for when sent (no address), so its report is made after the
+                           # kept days have moved on (a pattern is known only while a kept day lists it)
+                           **({"pattern": {k: entry[k] for k in ("kind", "code", "pattern_kind", "section", "items", "orgs",
+                                                                  "row_day", "parts", "name")}} if pattern else {})})
         os.makedirs(paths["store"], mode=0o700, exist_ok=True)
-        tmp = kept_path(fid) + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            # with the report day's notes (the same combination, or changed, on the other days in memory) and each
-            # device's infections, issues and CVEs, so the advisory says what the search said (2026-11-17)
-            json.dump({"code": entry["code"], "section": entry.get("section"), "per_day": per_day, "by_day": by_day,
-                       "report_day": j.get("flags_day"), "earlier": j.get("earlier") or {}, "flags": j.get("dev_flags") or {},
-                       "elsewhere": bool(j.get("_elsewhere")),      # a searched day whose own network communications were not looked at
-                       "not_searched": j.get("_not_searched") or [], "days": j.get("_days") or {}, "facts_day": (j.get("summary") or {}).get("facts_day") or "",
-                       # a pattern code: what it stood for when sent (no address), so its report is made after the
-                       # kept days have moved on (a pattern is known only while a kept day lists it)
-                       **({"pattern": {k: entry[k] for k in ("kind", "code", "pattern_kind", "section", "items", "orgs",
-                                                              "row_day", "parts", "name")}} if pattern else {})}, fh)
-        os.replace(tmp, kept_path(fid))
+        for fid in fids:
+            tmp = kept_path(fid) + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, kept_path(fid))
 
     def pattern_records(kept, rv):
         """A pattern code's kept search loaded again (lgsearch): both platforms' records of each day, in the one shape
@@ -525,17 +529,20 @@ def install(app, ctx):
         if preview:
             r = Response(pbytes, mimetype="application/pdf",
                          headers={"Content-Disposition": f'inline; filename="{pname}"', "Cache-Control": "no-store"})
-            # the browser's own PDF viewer shows it (the page policy would block its viewer)
+            # no script; the object and the inline style are what a browser's own PDF viewer may use to show it
             r.headers["Content-Security-Policy"] = "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:"
             return r
         return Response(zbytes, mimetype="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{zname}"', "Cache-Control": "no-store"})
 
     # ---------------- the review page (/review/<id>): management's final look, with the Executive portal's components
-    def plat_of(code):
-        e = book.resolve_any(code) if hasattr(book, "resolve_any") else None
-        if not e:
-            return "comms"
+    # what the code book holds on a code, never a search over the days in memory (combos.describe_soon looks for it)
+    on_file = getattr(book, "on_file", None) or getattr(book, "resolve_any", lambda code: None)
+
+    def plat_of(code, section):
+        e = on_file(code)
+        if not e:                                          # a combination not in the book: the platform the finding was made on
+            return "services" if section != "infections" and str(code).startswith(("LG-C-", "LG-X-")) else "comms"
         if e.get("kind") == "a":
             return e.get("platform", "comms")
         return "comms" if e.get("section") == "infections" else "services"
@@ -556,7 +563,9 @@ def install(app, ctx):
         if not x or not x.get("review") or not F.sees(x, user()[0], hp("settings")):
             return jsonify(error="No such review."), 404
         rv = x["review"]
-        if not rv.get("drill") and (analyst_devices(rv) or x.get("network")):
+        import combos_pattern as CP
+        pattern_src = bool(CP.PATTERN_RX.match(str(rv.get("source") or "")))
+        if not rv.get("drill") and (analyst_devices(rv) or x.get("network")) and (pattern_src or on_file(rv["source"])):
             # a review sent before management's figures were of the drill-down (2026-11-14): worked out once from its
             # kept records and kept with the finding
             try:
@@ -564,13 +573,17 @@ def install(app, ctx):
                 x = F.get(fid); rv = x["review"]
             except Exception:                              # noqa: BLE001  (the page still opens with the combination's figures)
                 pass
-        src = book.resolve_any(rv["source"]) if hasattr(book, "resolve_any") else None
+        say = getattr(book, "describe_soon", None) or getattr(book, "describe", str)
+        what = say(rv["source"])
+        waits = getattr(book, "looking", None)
+        looking = bool(what) and what == waits             # review.js asks again: the notes come with it
+        # the first ticked code names the platform of the analyst's view: until it is known the page asks again too
+        views_looking = bool(waits) and bool(rv.get("codes")) and say(rv["codes"][0]) == waits
+        src = on_file(rv["source"])
         notes, rf = [], None
         # a pattern code (LG-O/XO/AB/KP) is no combination of one name: resolve_any knows none, so its notes are those
         # carrying the code on any name (notes.with_code, as the Combinations page lists them; walkthrough 2026-12-11:
         # the review said "No note from the researchers" under a note and a finding carrying the pattern)
-        import combos_pattern as CP
-        pattern_src = bool(CP.PATTERN_RX.match(str(rv.get("source") or "")))
         if ((src and src.get("kind") != "a") or pattern_src) and ctx.get("notes"):
             # the researcher's own finding on this combination, if any (the first that carries the code and is not a review)
             with F.lock:
@@ -596,11 +609,11 @@ def install(app, ctx):
             rf = dict(rf, title=_findings.staff_text(rf["title"], keep, mode=mode),
                       text=_findings.staff_text(rf["text"], keep, mode=mode))
         notes_total = len(notes)                       # all sent: the page shows the first 12, "The first 12 of N", and "Show all"
-        plat_r = plat_of(rv["source"])
-        plat_a = plat_of(rv["codes"][0]) if rv.get("codes") else plat_r
+        plat_r = plat_of(rv["source"], x["section"])
+        plat_a = plat_of(rv["codes"][0], x["section"]) if rv.get("codes") else plat_r
         return jsonify(finding=F.shown(x, ctx.get("describe")), researcher={"notes": notes, "notes_total": notes_total,
                        "totals": {"notes": notes_total}, "finding": rf,
-                       "what": book.describe(rv["source"]) if hasattr(book, "describe") else rv["source"]},
+                       "what": what, "looking": looking}, views_looking=views_looking,
                        plat_researcher=plat_r, plat_analyst=plat_a, can_decide=bool(hp("management") or hp("settings")),
                        can_search=bool(hp("unmasked") and hp("export")))
 
@@ -708,10 +721,12 @@ def install(app, ctx):
             # where the devices were seen: of the ticked ones, which the report covers, not of the whole search
             base["analyst"] = dict(analyst, **across_tally.narrow(j.get("_seen_in"), drilled_ips))
 
+        cut = book.cut_by_network(j) if nets else {}
+
         def for_net(net):
             """The review narrowed to one organisation: its figures, and the ticked patterns its devices are in."""
-            p = per_net[net]
-            own = book.package(j, *j["inputs"][:5], m=j["inputs"][5], network=net, summary_only=True)["summary"]
+            p, (evs, beside) = per_net[net], cut.get(net) or ((), ())
+            own = book.package(j, entry, evs, *j["inputs"][2:4], beside, m=j["inputs"][5], network=net, summary_only=True)["summary"]
             sent_n = across_tally.part(sent, p["ips"])
             of_code = {s_["code"]: s_ for s_ in sent_n}
             pats = [dict(pt, hosts=of_code[pt["code"]]["hosts"], split=of_code[pt["code"]]["split"])
@@ -740,8 +755,7 @@ def install(app, ctx):
                 for k in kids:
                     F.data["items"][k["id"]]["network_asns"] = sorted(per_net[k["network"]]["asns"])
                 F._save()
-            for k in kids:
-                keep_search(k["id"], j)                    # each organisation's report is made later from these records
+            keep_search([k["id"] for k in kids], j)        # each organisation's report is made later from these records
             j["review"] = {"finding": f"#{case['id']}", "decision": None, "status": case["status"]}
             ctx["audit"].add("combo_review_sent", user=me, target=entry["code"],
                              detail=f"case #{case['id']} to {to} · {len(kids)} organisations · {len(codes)} pattern(s)"
@@ -757,7 +771,7 @@ def install(app, ctx):
                 F.data["items"][item["id"]]["network_asns"] = sorted(per_net[nets[0]]["asns"])
                 F._save()
         j["review"] = {"finding": f"#{item['id']}", "decision": None, "status": item["status"]}
-        keep_search(item["id"], j)                         # the report is made later from exactly these records
+        keep_search([item["id"]], j)                         # the report is made later from exactly these records
         ctx["audit"].add("combo_review_sent", user=me, target=entry["code"],
                          detail=f"#{item['id']} to {to} · {len(review['codes'])} pattern(s) · {len(review.get('sent_infections') or [])} infection(s)"
                                 f" · {len(review.get('sent_issues') or [])} CVE/issue(s)" + (f" · {nets[0]}" if nets else ""))
