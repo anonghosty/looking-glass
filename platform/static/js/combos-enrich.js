@@ -107,6 +107,7 @@
     return parts.length ? `${parts.join(", ")} ticked.` : "Nothing ticked yet.";
   };
   const anyTicked = () => ticked.size + tickedInf.size + tickedIss.size > 0;
+  const withTicked = () => (anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : "");   // for a sent finding
   // after management's decision: the infections and CVEs/issues it added to the report, as they were sent
   function addedNames(out, rv) {
     const inf = rv.sent_infections || [], iss = rv.sent_issues || [];
@@ -248,7 +249,7 @@
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
-        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}${anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : ""}Once management decides, the advisor they name generates the report. `));
+        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}${withTicked()}Once management decides, the advisor they name generates the report. `));
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; rmsg.append(a);
         send.hidden = true; state.className = "ce-state wait"; state.replaceChildren(el("b", null, `Waiting for management's decision on finding ${d.finding}`));
         out.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });
@@ -382,7 +383,7 @@
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { msg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
-        msg.replaceChildren(document.createTextNode(`${sentText(d)}${anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : ""}Once management approves, the advisor they name generates the report. `));
+        msg.replaceChildren(document.createTextNode(`${sentText(d)}${withTicked()}Once management approves, the advisor they name generates the report. `));
         w.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });
         if (pat) { locked = true; c.querySelectorAll(".ce-out input[type=checkbox]").forEach((x) => { x.disabled = true; }); }
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; msg.append(a);

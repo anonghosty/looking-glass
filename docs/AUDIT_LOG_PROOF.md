@@ -37,7 +37,7 @@ The check compares each line's `prev` with the SHA-256 of the line before it.
 |---|---|
 | An entry was changed, inserted or removed | the `prev` links no longer line up: broken at that point |
 | Entries were cut from the end, or `audit.head` deleted | not verified. The next entry records it; from then on the log is *whole now, with a past event*, said for good; the last entries before it may be missing or changed: compare with your earlier head or a checkpoint, and ask the operator what happened |
-| A line was cut off while it was written | *damaged*, not verified, for good: the same advice |
+| A line was cut off while it was written | *damaged*, not verified, for good: the same advice. An older version may have counted it twice in `audit.head`: a warning says so, and the next start corrects the number, with an entry (`audit_count_corrected`) |
 | `audit.seal` deleted or rewritten, then a pre-chain entry changed | a break: the seal's count and SHA-256 are taken from its own entry in the chain (`audit_sealed`) |
 | An archive deleted, with hand-written, made-up or no retention notes | a break: every rotation entry still in the log must point to an archive that is there (same name, same last link) or to a note for exactly that archive, backed by its removal entry in the chain; a note is matched by last link as well as name, so the archive's real name and dates are judged; a note for an empty archive, or a line that is not a note, is a break |
 
@@ -76,7 +76,7 @@ A tampered server could hand out a verifier that always says "verified". So:
   PowerShell) with the current release's, published here outside the server:
 
   ```text
-  8e58106ab2fd2ab13414f4a284f0de7fbdb59d9e7f27a85b640f275ba91bce3a
+  282dcbb62b8252562ed426d6c68a05c242208a9487f22e897d70ec32efcc92af
   ```
 
   An older release ships its own verifier: compare with this guide in the repository's history at that release. The

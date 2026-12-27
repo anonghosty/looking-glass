@@ -35,6 +35,8 @@ The format it checks
   When Looking Glass finds that the log's end and audit.head do not fit, its next entry says so (event
   "audit_head_conflict") and holds what audit.head said. What fits now is whole again; that entry stays a "past event",
   unless a line that is there is not the one audit.head named: that is a change.
+  Older versions counted a cut line with the next entry behind it as two: audit.head names one entry too many. The check
+  counts it once and says so; the next start puts the number right and records it (event "audit_count_corrected").
   log/audit_checkpoints/             signed checkpoints: checkpoint-*.json {"head": hash of entry N, "entry": N, ...} and
                                      its SSH signature (.sig, namespace "looking-glass-audit"); the signing public key is
                                      recorded in the chain (event "audit_signing_key"). Each head must be the hash of the
@@ -157,16 +159,24 @@ def fits(saved, link, n):
     return isinstance(saved, dict) and saved.get("head") == link and saved.get("entries") == n
 
 
+def _counted_twice(line):
+    """Whether an older version can have counted this line as two entries: glued() behind empty bytes, which a power cut
+    leaves of an entry that audit.head already named. A line cut off in its text was not in audit.head yet: one."""
+    both = None if entry(line) else glued(line)
+    return bool(both) and line[:-len(both[1])].endswith("\0")
+
+
 def counted_once(saved, lines, gone):
-    """audit.head with every line counted once. Older versions counted a line that holds two entries (glued()) as two, and
-    their number went on from there: one too many for good, though nothing is missing. Only when audit.head names the last
-    line, or the one before it, by its hash, and never by more than there are such lines; else as it is."""
+    """audit.head with every line counted once. Older versions counted such a line (_counted_twice()) as two, and their
+    number went on from there: one too many, though nothing is missing. Only when audit.head names the last line, or the
+    one before it, by its hash, and never by more than there are such lines since the number was last put right
+    (COUNT_EVENT): after that entry they excuse nothing. Else as it is."""
     if isinstance(saved, dict):
         for n in range(len(lines), max(0, len(lines) - 2), -1):
             more = _int(saved.get("entries")) - gone - n
             if more > 0 and saved.get("head") in ends(lines[n - 1]):
-                both = sum(1 for ln in lines[:n] if ln.find('{"t": ', 1) > 0 and entry(ln) is None and glued(ln))
-                return dict(saved, entries=gone + n) if more <= both else saved
+                right = max((i for i, ln in enumerate(lines[:n]) if COUNT_EVENT in ln and (entry(ln) or {}).get("event") == COUNT_EVENT), default=-1)
+                return dict(saved, entries=gone + n) if more <= sum(map(_counted_twice, lines[right + 1:n])) else saved
     return saved
 
 
@@ -181,6 +191,7 @@ def _cut(path):
 
 
 DAMAGED_EVENT, BEHIND_EVENT, CONFLICT_EVENT = "audit_line_damaged", "audit_head_behind", "audit_head_conflict"
+COUNT_EVENT = "audit_count_corrected"
 
 
 def vouched(line, n, before, after, saved):
@@ -441,7 +452,8 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     saved = saved if isinstance(saved, dict) else None
     removed, bad_notes = _notes(os.path.join(folder, "audit_archive", "removed.jsonl"))
     gone = sum(_int(r.get("entries")) for r in removed)            # entries of archives the retention removed
-    saved = counted_once(saved, lines, gone)
+    read = saved
+    saved = counted_once(read, lines, gone)
 
     prev = removed[-1]["last_hash"] if removed else None
     before = chained = 0
@@ -453,6 +465,9 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
         brk = {"entry": gone + 1, "what": f"a file of the log cannot be read ({', '.join(x + ': unreadable' for x in unreadable[:3])}): "
                                           "damaged or changed, the check cannot tell. It counts as changed"}
     hashes, damaged, warnings, past = [], [], [], []
+    if saved != read:
+        warnings.append(f"audit.head names entry {read['entries']}, by its hash that is entry {saved['entries']}: an older version "
+                        "counted a damaged line twice. The next start of Looking Glass puts the number right and records it")
     start = prev if prev is not None else ZERO
     cut = saved if _cut(os.path.join(folder, "audit.log")) else None
     for i, ln in enumerate(lines):

@@ -63,16 +63,17 @@ def row(label, fn):
 made = iter(range(10**6))
 
 
-def rec(user):
-    return {"t": round(time.time(), 3), "event": "logout", "user": user, "target": "André", "detail": "made up", "ip": "", "location": "", "ua": ""}
+def rec(user, days=0):
+    return {"t": round(time.time() - days * 86400, 3), "event": "logout", "user": user, "target": "André", "detail": "made up",
+            "ip": "", "location": "", "ua": ""}
 
 
-def fresh(n=6):
+def fresh(n=6, days=0):
     d = os.path.join(ROOT, f"log{next(made)}")
     os.makedirs(d)
     c = AC.Chain(os.path.join(d, "audit.log"))
     for i in range(n):
-        c.append(rec(f"u{i}"))
+        c.append(rec(f"u{i}", days))
     return c, d
 
 
@@ -195,20 +196,30 @@ row("a log of an older version, the next entry behind the piece: damaged, that e
 row("…also cut inside a letter", lambda: older_version(1))
 row("…also as its last line", lambda: older_version(0, after=False))
 
-def counted_twice(then, stops=1):
-    """A log an older version went on writing after a stop left empty bytes: the next entry stands behind them on one line,
-    and audit.head counted the lost entry and that one. then(c) comes after two more entries of that version."""
-    c, d = fresh()
-    piece, text, last = "\0" * 102, raw(c), c.last
+def twice_in(c, stops=1, days=0, piece="\0" * 102):
+    """An older version goes on writing log c after a stop left empty bytes: the next entry stands behind them on one line,
+    and audit.head counts the lost entry and that one. Then two more entries of that version."""
+    text, last, n = raw(c), c.last, json.loads(raw_head(c))["entries"]
     for users in [("glued", "after")] * stops + [("last",)]:
         for u in users:
             cut = piece if u == "glued" else ""
-            line = cut + json.dumps(dict(rec(u), prev=AV.sha(cut) if cut else last), ensure_ascii=False)
+            line = cut + json.dumps(dict(rec(u, days), prev=AV.sha(cut) if cut else last), ensure_ascii=False)
             text, last = text + line.encode() + b"\n", AV.sha(line)
     write(c.path, text)
-    write(c.head_path, json.dumps({"head": last, "entries": 7 + 3 * stops}).encode())      # 7 + 2 * stops lines
+    write(c.head_path, json.dumps({"head": last, "entries": n + 3 * stops + 1}).encode())      # 2 * stops + 1 more lines
+
+
+def counted_twice(then, stops=1, days=0, **piece):
+    """Six entries, then twice_in(), then then(c): (the check, the number in audit.head)."""
+    c, d = fresh(days=days)
+    twice_in(c, stops, days, **piece)
     then(c)
     return AV.check(d), json.loads(raw_head(c))["entries"]
+
+
+def corrections(c):
+    """What the entries that put the number right say."""
+    return [json.loads(x)["detail"] for x in c.lines() if '"audit_count_corrected"' in x]
 
 
 def clean_log_one_too_high(start):
@@ -235,18 +246,29 @@ def raw_head(c):
 
 def twice_damaged(then, head):
     r, n = counted_twice(then)
-    return damaged_only(r, 7) and r["head_file"] == "matches" and n == head and "removed from the end" not in AV.told(r), (seen(r), n)
+    said = [w for w in r["warnings"] if f"audit.head names entry {head}, by its hash that is entry {head - 1}" in w]
+    return (damaged_only(r, 7) and r["head_file"] == "matches" and n == head and len(said) == 1
+            and "removed from the end" not in AV.told(r)), (seen(r), n)
 
 
-def twice_changed(then):
-    r, n = counted_twice(then)
+def twice_changed(then, **piece):
+    r, n = counted_twice(then, **piece)
     return r["break"] is not None and AV.word(r) == "BROKEN", (seen(r), n)
 
 
-def twice_stopped():
-    """The next stop: a line cut off, audit.head still with the older version's number."""
-    r, n = counted_twice(lambda c: (cut_line(AC.Chain(c.path)), again(c, "next")))
-    return damaged_only(r, 7, 10) and r["head_file"] == "matches" and n == 12, (seen(r), n)
+def stopped_again(stop, *entries):
+    """The next stop comes before the number was put right: every entry about it names what audit.head really said."""
+    def then(c):
+        stop(c)
+        again(c, "next")
+        AC.Chain(c.path).record_retention_setting()
+        told.extend(corrections(c))
+        said.extend(AV.entry(x)["detail"] for x in c.lines() if AV.entry(x) and "audit.head named" in x)
+    told, said = [], []
+    r, n = counted_twice(then)
+    good = (len(told) == 1 and len(said) == len(entries) and not r["warnings"]
+            and all("audit.head named entry 10, by its hash that is entry 9" in x for x in said))
+    return good and damaged_only(r, *entries) and r["head_file"] == "matches" and n == r["entries"], (seen(r), n, said)
 
 
 def one_less(c):
@@ -261,30 +283,79 @@ def put_right_once():
     def then(c):
         for _ in range(3):
             AC.Chain(c.path).record_retention_setting()
-        told.extend(x for x in c.lines() if '"audit_count_corrected"' in x)
+        told.extend(corrections(c))
     told = []
     r, n = counted_twice(then)
-    return damaged_only(r, 7) and n == 11 and len(told) == 1 and "named entry 10, the log ends at entry 9" in told[0], (seen(r), n, told)
+    return (damaged_only(r, 7) and not r["warnings"] and n == 11 and len(told) == 1
+            and "audit.head named entry 10, by its hash that is entry 9:" in told[0]), (seen(r), n, told)
 
 
-def goes_with_retention():
-    """The number is put right at the start, so it still fits after the archive with that line is gone."""
+def rotated(days):
+    """The number is put right at the start, then the log is archived. Entries of 500 days ago go with the retention: the
+    line is gone and the number still fits."""
+    left = []
+
     def then(c):
         c = AC.Chain(c.path)
         c.record_retention_setting()
+        c.append(rec("last", days))
         c.rotate_bytes = 1
         c.append(rec("rotated"))
+        c.rotate_bytes = 5_000_000
         c.append(rec("later"))
-    r, n = counted_twice(then)
-    return damaged_only(r, 7) and r["head_file"] == "matches" and n == r["entries"], (seen(r), n)
+        left.append(len(c.archives()))
+    r, n = counted_twice(then, days=days)
+    good = r["ok"] and not r["break"] and not r["damaged"] and left == [0] if days else damaged_only(r, 7) and left == [1]
+    return good and r["head_file"] == "matches" and n == r["entries"], (seen(r), n, left)
+
+
+def old_entry_taken_out(double):
+    """Entries from before the chain, sealed, the older ones gone with the retention; then (double) twice_in() and the start
+    that puts the number right. One of the kept entries from before the chain is taken out: changed, also after the next
+    start, and the line with two entries does not excuse it."""
+    c, d = fresh(0)
+    old, kept = ([dict(rec(f"{name}{i}", days)) for i in range(3)] for name, days in (("old", 500), ("kept", 0)))
+    write(c.path, "".join(json.dumps(x) + "\n" for x in old).encode())
+    c.retention_days = 10**5
+    c.rotate()
+    write(c.path, "".join(json.dumps(x) + "\n" for x in kept).encode())
+    write(c.head_path, json.dumps({"head": AV.sha(json.dumps(kept[-1])), "entries": 6}).encode())
+    c = again(c, "linked")
+    s = c.seal()
+    c.append(dict(rec("sealed"), event="audit_sealed", detail=f"{s['entries']} entries written before the chain sealed · SHA-256 {s['sha256']}"))
+    c.record_retention_setting()
+    c.prune()
+    c.append(rec("today"))
+    if double:
+        twice_in(c)
+    c = AC.Chain(c.path)
+    c.record_retention_setting()
+    first = AV.check(d)
+    lines = raw(c).splitlines(True)
+    write(c.path, b"".join(lines[:1] + lines[2:]))
+    out = [AV.check(d)]
+    c = AC.Chain(c.path)
+    c.record_retention_setting()
+    c.append(rec("later"))
+    out.append(AV.check(d))
+    return (first["break"] is None and first["ok"] is not double and all(AV.word(r) == "BROKEN" for r in out)
+            and len(corrections(c)) == int(double)), (seen(first), [seen(r) for r in out], corrections(c))
 
 
 row("an older version's log, one line with two entries, audit.head one too high: damaged at that line only",
     lambda: twice_damaged(lambda c: None, 10))
 row("…also after more entries", lambda: twice_damaged(lambda c: again(c, "a", "b"), 12))
 row("…the start puts the number right, with one entry that says so, and a start after that changes nothing more", put_right_once)
-row("…the next line cut off beside it: both lines told as damaged", twice_stopped)
-row("…rotated: still damaged only, the number fits", goes_with_retention)
+row("…the next line cut off beside it: both lines told as damaged, one entry names the number audit.head really held",
+    lambda: stopped_again(lambda c: cut_line(AC.Chain(c.path)), 7, 10))
+row("…only the last line end missing beside it: the number is not put right in silence",
+    lambda: stopped_again(lambda c: write(c.path, raw(c)[:-1]), 7))
+row("…archived: still damaged only, the number fits", lambda: rotated(0))
+row("…archived and gone with the retention: whole, the number fits", lambda: rotated(500))
+row("an entry from before the chain taken out: changed", lambda: old_entry_taken_out(False))
+row("…also beside a line with two entries whose number was put right", lambda: old_entry_taken_out(True))
+row("a line cut off in its text with the next entry behind it was counted once: audit.head one too high is changed",
+    lambda: twice_changed(lambda c: None, piece='{"t": 1, "event": "log'))
 row("…but its last entry removed: changed", lambda: twice_changed(one_less))
 row("…its last entry removed, then more entries: changed or a past event, never only damaged",
     lambda: (lambda r: (bool(r[0]["break"] or r[0]["past"]), seen(r[0])))(counted_twice(lambda c: (one_less(c), again(c, "a")))))
