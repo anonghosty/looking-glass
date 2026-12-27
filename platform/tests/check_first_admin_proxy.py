@@ -52,6 +52,8 @@ ok("from the proxy's address without X-Forwarded-For: refused (would look like t
 ok("/healthz still answers without it (service checks)", c.get("/healthz", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 200)
 r = c.get("/who", headers={"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "https"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
 ok("through the proxy: the visitor's real address and https", r.data == b"203.0.113.5 https", r.data.decode())
+r = c.get("/who", headers={"X-Forwarded-For": "192.0.2.99, 203.0.113.5", "X-Forwarded-Proto": "https"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+ok("an address the visitor wrote before the proxy's: not believed, so no lock falls on an address of their choosing", r.data == b"203.0.113.5 https", r.data)
 r = c.get("/who", headers={"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https"}, environ_base={"REMOTE_ADDR": "198.51.100.7"})
 ok("straight to the app port from elsewhere: forwarded headers ignored, cannot claim 127.0.0.1", r.data == b"198.51.100.7 http", r.data.decode())
 r = c.get("/who", headers={"X-Forwarded-For": "  "}, environ_base={"REMOTE_ADDR": "::1"})

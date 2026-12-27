@@ -3,14 +3,16 @@
 # SPDX-FileCopyrightText: the Looking Glass contributors
 """Repeated locks of one address grow up to a cap in hours (address_jail.py), and the offline unlock tool
 (manage/unlock_signin.py) works for administrators only, with the service stopped, and says who lifted which lock.
-1. The first lock lasts the window, the next ones twice as long each, never beyond LOGIN_ADDRESS_LOCK_MAX_HOURS and
-   never below the window; the account lock is as before; a day without a lock starts afresh.
+1. The first lock lasts the window, the next ones 4 hours, 24 hours and 7 days, never beyond LOGIN_ADDRESS_LOCK_MAX_HOURS
+   and never below the window; the account lock is as before; 30 days without a lock start afresh.
 2. The setting's range; kept across a restart; a lowered cap shortens a kept lock; lifted and cleared like any counter.
 3. A guesser over a whole year, before and now, by address and by account; one who stays just below the lock; many
    addresses on one account never lock its owner out.
 4. The clock set back or forward, also across a restart, and failures counted from many threads while one unlocks.
 5. The tool: refused while the service runs (also when it starts during the sign-in), for anyone but an active
    administrator with password and a fresh code; the audit entry; nothing written when refused.
+7. A hundred tries at a locked address: 24 hours at once; this computer's own address and a known browser's place never
+   beyond 4 hours; the bell's message, one a day, without an address.
 A clock it controls, a temporary folder, made-up accounts, documentation addresses: no service, no database.
 Run: ./tests/check_address_lock.py"""
 import atexit
@@ -76,7 +78,7 @@ def fill(t, ip=IP):
 def lock_hours(t, ip=IP):
     """How long the address stays locked from now (the clock moves to the lock's end)."""
     start = clock[0]
-    while t.locked(ip, "nobody") and clock[0] - start < 100 * H:
+    while t.locked(ip, "nobody") and clock[0] - start < 200 * H:
         clock[0] += 60
     return (clock[0] - start) / H
 
@@ -88,20 +90,23 @@ try:
     for _ in range(5):
         n = fill(t)
         got.append((n, round(lock_hours(t), 1)))
-    ok("20 failures each time; 1, 2, 4, 4, 4 hours", got == [(20, 1.0), (20, 2.0), (20, 4.0), (20, 4.0), (20, 4.0)], got)
-    clock[0] += address_jail.REMEMBER + 60
+    ok("20 failures each time; 1 hour, 4 hours, 24 hours, 7 days, 7 days", got == [(20, 1.0), (20, 4.0), (20, 24.0), (20, 168.0), (20, 168.0)], got)
+    clock[0] += 29 * 86400
     fill(t)
-    ok("after a day without a lock the first length again", round(lock_hours(t), 1) == 1.0)
+    ok("29 days later: still remembered", round(lock_hours(t), 1) == 168.0)
+    clock[0] += 30 * 86400 + 60
+    fill(t)
+    ok("after 30 days without a lock the first length again", round(lock_hours(t), 1) == 1.0)
     fill(t)
     ok("while locked: 0 tries left, for any name", t.left(IP, "nobody") == 0)
     clock[0] += 90 * 60                                # its failures are older than the window, the lock still runs
     ok("a lock longer than the window holds after the failures aged out", t.locked(IP, "nobody"))
-    ok("...the message tells the real time left", t.wait_minutes(IP, "nobody") == 30, t.wait_minutes(IP, "nobody"))
+    ok("...the message tells the real time left", t.wait_minutes(IP, "nobody") == 150, t.wait_minutes(IP, "nobody"))
     row = [x for x in t.lockouts() if x["ip"] == IP]
     ok("...and the administrators' list shows it once, as an address, with its end",
-       len(row) == 1 and row[0]["kind"] == "address" and row[0]["failures"] == 20 and row[0]["until"] == round(clock[0] + 30 * 60), row)
+       len(row) == 1 and row[0]["kind"] == "address" and row[0]["failures"] == 20 and row[0]["until"] == round(clock[0] + 150 * 60), row)
     ok("another address is not locked", not t.locked("192.0.2.11", "nobody"))
-    clock[0] += 31 * 60
+    clock[0] += 151 * 60
     ok("an ended lock leaves the list", not t.lockouts(), t.lockouts())
     for _ in range(5):
         t.failed("192.0.2.12", "grace")
@@ -112,7 +117,7 @@ try:
         t = with_env(LOGIN_ADDRESS_WINDOW_MIN=window)
         fill(t)
         lock_hours(t)
-        fill(t)                                    # the second lock is twice the window
+        fill(t)                                    # the second lock is longer than the window
         clock[0] += (window + 1) * 60              # its failures are out of the window, and nobody looked meanwhile
         first, again = t.lockouts(), t.lockouts()
         ok(f"a long lock is listed once, at the first look too (window {window} minutes)",
@@ -129,9 +134,9 @@ try:
        and t.locked(IP, "nobody") and t.lockouts() == before, (took, before, t.lockouts()))
 
     print("2. The setting, restarts, lifting")
-    ok("default 4 hours; too low is raised to 1, too high is capped at 24, nonsense is the default",
+    ok("default 7 days; too low is raised to 1 hour, too high is capped at 7 days, nonsense is the default",
        [auth.Throttle().address_lock_max / H] + [with_env(LOGIN_ADDRESS_LOCK_MAX_HOURS=v).address_lock_max / H
-                                                for v in (0, -1, 99999, "lots", "")] == [4, 1, 1, 24, 4, 4])
+                                                for v in (0, -1, 99999, "lots", "")] == [168, 1, 1, 168, 168, 168])
     t = with_env(LOGIN_ADDRESS_LOCK_MAX_HOURS=1, LOGIN_ADDRESS_WINDOW_MIN=1440)
     fill(t)
     ok("a cap below the window never shortens the lock the window gives", round(lock_hours(t)) == 24)
@@ -142,7 +147,7 @@ try:
     fill(t)
     clock[0] += 2 * H
     ok("a restart keeps a lock longer than the window", auth.Throttle(p).locked(IP, "nobody"))
-    ok("...and its length, for the next one", round(lock_hours(auth.Throttle(p)), 1) == 2.0)
+    ok("...and its length, for the next one", round(lock_hours(auth.Throttle(p)), 1) == 22.0)
     fill(t)
     ok("a lowered cap holds for a kept lock too", with_env(p, LOGIN_ADDRESS_LOCK_MAX_HOURS=1).wait_minutes(IP) <= 60)
     ok("an administrator lifts it", t.unlock(IP) >= 1 and not t.locked(IP, "nobody") and not auth.Throttle(p).locked(IP, "nobody"))
@@ -157,7 +162,7 @@ try:
     json.dump({"fail": [[address_jail.KEY, IP, [clock[0], clock[0] + 10**9]], [address_jail.KEY, "192.0.2.11", ["x"]],
                         [address_jail.KEY, "192.0.2.12", [1]]]}, open(p, "w"))
     t = auth.Throttle(p)
-    ok("a damaged file never locks an address beyond the cap, and never fails", t.wait_minutes(IP) == 240
+    ok("a damaged file never locks an address beyond the cap, and never fails", t.wait_minutes(IP) == 168 * 60
        and not t.locked("192.0.2.11", "x") and not t.locked("192.0.2.12", "x"), t.wait_minutes(IP))
 
     print("3. What a guesser gets in a year")
@@ -196,8 +201,8 @@ try:
           f"just below the lock {low / 30 * 365:,.0f}")
     ok("before: 20 an hour, 175,200 a year (and the first 20)", LIMIT * 0.95 < was <= LIMIT + 20, was)
     ok("never more than 20 tries within any 60 minutes, before and now", most[0] == 20, most[0])
-    ok("now, many names: about 20 per 4 hours, a quarter of it", many <= LIMIT / 4 + 60, many)
-    ok("now, one account: never more than before", one <= LIMIT / 4 + 60, one)
+    ok("now, many names: about 20 a week", many <= 20 * 60, many)
+    ok("now, one account: no more", one <= 20 * 60, one)
     ok("just below the lock: 19 an hour at most, fewer than before", low <= 30 * 24 * 19 + 19, low)
     t, longest = auth.Throttle(), 0
     for _ in range(3):
@@ -256,7 +261,7 @@ try:
         for repeat in (0, 2):
             p = os.path.join(TMP, f"clock-{restart}-{repeat}.json")
             t = auth.Throttle(p)
-            for _ in range(repeat):                    # longer locks first: 1 and 2 hours, then 4
+            for _ in range(repeat):                    # longer locks first: 1 and 4 hours, then 24
                 fill(t)
                 wait(t.wait_minutes(IP) * 60)
             fill(t)
@@ -264,7 +269,7 @@ try:
                 t.failed("192.0.2.12", "grace")
             for _ in range(10):
                 t.code_failed("grace")
-            full = 4 * H if repeat else H
+            full = 24 * H if repeat else H
             wait(600)
             clock[0] -= 6 * H
             if restart:
@@ -321,6 +326,98 @@ try:
     ok("two lift one lock at the same moment: one of them did it", sorted(lifted) == [0, 1], lifted)
     ok("...no failure counted meanwhile is lost, and the file says the same as the memory",
        all(len(t.fail[(f"198.51.100.{i}", None)]) == 15 for i in range(8)) and auth.Throttle(t.path).fail == t.fail)
+
+    print("7. A machine's pace, the addresses that stay short, the bell")
+    said = [address_jail.words(m) for m in (1, 60, 119, 120, 230, 1440, 2879, 2880, 10080)]
+    ok("a wait in words, rounded up", said == ["1 minute", "60 minutes", "119 minutes", "2 hours", "4 hours", "24 hours", "48 hours", "2 days", "7 days"], said)
+
+    def knock(t, n, ip=IP):
+        for _ in range(n):
+            t.refused(ip)
+        return t.wait_minutes(ip)
+    p = os.path.join(TMP, "knocks.json")
+    t = auth.Throttle(p)
+    fill(t)
+    clock[0] += 600
+    ok("99 tries while locked change nothing", knock(t, 99) == 50, t.wait_minutes(IP))
+    ok("...the hundredth makes it 24 hours from its start", knock(t, 1) == 24 * 60 - 10, t.wait_minutes(IP))
+    ok("...many more make it no longer", knock(t, 1000) == 24 * 60 - 10, t.wait_minutes(IP))
+    ok("...a restart keeps that", auth.Throttle(p).wait_minutes(IP) == 24 * 60 - 10)
+    lock_hours(t)
+    fill(t)
+    ok("...the next lock is the step after it, and a hundred tries never shorten it", knock(t, 100) == 168 * 60, t.wait_minutes(IP))
+    clock[0] += 168 * H
+    fill(t)
+    t.unlock(IP)
+    fill(t)
+    ok("lifted: the first length again, and the tries are counted anew", knock(t, 99) == 60, t.wait_minutes(IP))
+    t = auth.Throttle()
+    fill(t, "2001:db8:1:2::5")
+    ok("a public IPv6 address too, by its /64", knock(t, 100, "2001:db8:1:2:ffff::9") == 24 * 60 and t.wait_minutes("2001:db8:1:3::5") == 15, t.lockouts())
+    t = with_env(LOGIN_ADDRESS_LOCK_MAX_HOURS=2)
+    fill(t)
+    ok("a hundred tries never pass the setting", knock(t, 100) == 120, t.wait_minutes(IP))
+    for place, what in (("127.0.0.1", "this computer's own address"), ("::1", "...its IPv6 one"),
+                        ("10.0.0.7", "a private address"), ("100.64.0.7", "a carrier's shared one"), ("fd00:1::7", "a private IPv6 one"), (auth.known_browsers.seat("grace"), "a known browser's place")):
+        t, longest = auth.Throttle(), []
+        for _ in range(4):
+            fill(t, place)
+            longest.append(knock(t, 150, place))
+            lock_hours(t, place)
+        ok(f"{what}: 1 hour, then 4 at most, and 150 tries while locked change nothing", longest == [60, 240, 240, 240], longest)
+        ok("...in the bell only when it is another computer's", bool(t.told) == (what.startswith("a ") and "browser" not in what), t.told)
+    t = auth.Throttle()
+    real_kept, address_jail.KEPT = address_jail.KEPT, 50
+    try:
+        for i in range(60):
+            fill(t, f"198.51.100.{i}")
+        running = sum(1 for k in t.fail if k[0] == address_jail.KEY)
+        clock[0] += 2 * H
+        for i in range(60, 120):
+            fill(t, f"198.51.100.{i}")
+        kept = {k[1] for k in t.fail if k[0] == address_jail.KEY}
+    finally:
+        address_jail.KEPT = real_kept
+    ok("very many addresses: a running lock is never forgotten, the ended ones are, first those that ended first", running == 60
+       and kept == {f"198.51.100.{i}" for i in range(60, 120)}, (running, sorted(kept)[:5], len(kept)))
+    p = os.path.join(TMP, "bell.json")
+    clock[0] = 86400 * 20000.0 + 3600                  # one in the morning, UTC
+    t = auth.Throttle(p)
+    ok("no lock: no message", address_jail.bell(t.told, clock[0]) == [])
+    fill(t)
+    knock(t, 1500)
+    fill(t, "192.0.2.11")
+    told = address_jail.bell(json.load(open(p))["told"], clock[0])
+    ok("two locks and 1,500 refused tries: one message, with both numbers", len(told) == 1 and "2 locks of addresses" in told[0]["title"] and "at least 1,500 more tries" in told[0]["text"], told)
+    ok("...without an address, for administrators only, opening Locked sign-ins", "192.0.2." not in json.dumps(told) and told[0]["perms"] == ("users",)
+       and told[0]["perms_all"] == ("audit",) and told[0]["link"] == "/admin#locks", told)
+    key = told[0]["key"]
+    knock(t, 100)
+    ok("...more of them the same day: the same message, it does not ring again", [x["key"] for x in address_jail.bell(t.told, clock[0])] == [key])
+    t = auth.Throttle(p)
+    ok("...kept across a restart", address_jail.bell(t.told, clock[0])[0]["text"].count("1,600") == 1, t.told)
+    clock[0] += 86400
+    fill(t, "192.0.2.12")
+    ok("the next day: a message of its own", len({x["key"] for x in address_jail.bell(t.told, clock[0])}) == 2, t.told)
+    ok("a week later none is left", address_jail.bell(t.told, clock[0] + 7 * 86400) == [])
+    ahead = {**t.told, "2099-01-01": [1, 0, 4070908800.0]}
+    said = address_jail.bell(ahead, clock[0])
+    address_jail.tell(ahead, clock[0], 1)
+    ok("a day the clock was ahead: no message, and gone at the next try", len(said) == 2 and "2099-01-01" not in ahead, (said, ahead))
+    p = os.path.join(TMP, "month.json")
+    t, jail = auth.Throttle(p), (address_jail.KEY, "192.0.2.30")
+    for _ in range(4):                                 # up to the 7 days: start and end far apart
+        fill(t, "192.0.2.30")
+        end = t.fail[jail][1]
+        clock[0] = end + 1
+    clock[0] = end + 30 * 86400 - 60
+    t.failed("192.0.2.31", "someone")
+    kept = list(auth.Throttle(p).fail.get(jail, []))   # as saved and read back
+    clock[0] += 120
+    t.failed("192.0.2.31", "someone")
+    ok("a lock is remembered 30 days from its end, start and end together, then forgotten", len(kept) == 2 and kept[1] - kept[0] == 7 * 86400
+       and jail not in t.fail and jail not in auth.Throttle(p).fail, (kept, t.fail.get(jail)))
+    ok("damaged numbers in the file: no message and no error", address_jail.bell({"x": [1], "y": ["a", 1, 2], "z": None}, clock[0]) == [] and address_jail.bell([1], clock[0]) == [])
 finally:
     auth._now, auth._steady = real_now, real_steady
 

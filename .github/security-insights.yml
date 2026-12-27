@@ -3,7 +3,7 @@
 # OpenSSF Security Insights 2.2.0 (https://github.com/ossf/security-insights-spec)
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-26'
+  last-updated: '2026-12-27'
   last-reviewed: '2026-12-20'
   url: https://raw.githubusercontent.com/anonghosty/looking-glass/main/.github/security-insights.yml
   comment: >-

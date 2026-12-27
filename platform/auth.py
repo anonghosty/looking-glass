@@ -61,6 +61,7 @@ import address_jail
 import asn_lookup
 import audit_chain
 import counter_clock
+import db_connect
 import decoy_names
 import lock_lift_watch
 import much_viewed
@@ -1056,8 +1057,8 @@ class Throttle:
     office or partner behind a single public address can lock itself out; an admin can now see and lift locks):
     LOGIN_ACCOUNT_FAILS (5, 3..20) wrong tries for an account from one address lock that pair for LOGIN_ACCOUNT_LOCK_MIN
     (15, 5..240) minutes; LOGIN_ADDRESS_FAILS (20, 10..500) failures from one address within LOGIN_ADDRESS_WINDOW_MIN
-    (60, 15..1440) minutes, tries at a locked name included (refused), lock the address for that window; locked again within a day it waits twice as long each time,
-    up to LOGIN_ADDRESS_LOCK_MAX_HOURS (4, 1..24) hours (address_jail.py). An IPv6 address counts by its /64 (addr_key).
+    (60, 15..1440) minutes, tries at a locked name included (refused), lock the address for that window; locked again within 30 days it waits longer each time,
+    up to LOGIN_ADDRESS_LOCK_MAX_HOURS (168, 1..168) hours (address_jail.py). An IPv6 address counts by its /64 (addr_key).
     Wrong authenticator or recovery codes are also counted per account across every address (code_failed):
     LOGIN_CODE_FAILS (10, 5..50) within LOGIN_CODE_WINDOW_MIN (60, 15..1440) minutes stop the authenticator step of the
     sign-in and the reset with the authenticator for that account until the oldest of them is older than the window.
@@ -1097,12 +1098,13 @@ class Throttle:
         self.account_window = 60 * _env_int("LOGIN_ACCOUNT_LOCK_MIN", 15, 5, 240)
         self.address_fails = _env_int("LOGIN_ADDRESS_FAILS", 20, 10, 500)
         self.address_window = 60 * _env_int("LOGIN_ADDRESS_WINDOW_MIN", 60, 15, 1440)
-        self.address_lock_max = max(self.address_window, 3600 * _env_int("LOGIN_ADDRESS_LOCK_MAX_HOURS", 4, 1, 24))
+        self.address_lock_max = max(self.address_window, 3600 * _env_int("LOGIN_ADDRESS_LOCK_MAX_HOURS", 168, 1, 168))
+        self.knocks, self.told = {}, {}         # tries at a running address lock; what the bell says of the days (address_jail.py)
         self.code_fails = _env_int("LOGIN_CODE_FAILS", 10, 5, 50)
         self.code_window = 60 * _env_int("LOGIN_CODE_WINDOW_MIN", 60, 15, 1440)
         # old records are cleared out (throttle_prune.py), never before the longest window has passed
         self.sweeper = throttle_prune.Sweeper(longest=self._longest(), keep={
-            address_jail.KEY: self.address_lock_max + address_jail.REMEMBER})
+            address_jail.KEY: address_jail.REMEMBER})
         self.clock = counter_clock.Clock(lambda: _now(), lambda: _steady())
         self._read()
 
@@ -1195,6 +1197,7 @@ class Throttle:
             self.damaged, rows = "its list of failures is damaged", []
         self.clock.restore(kept_file.get("clock"))
         back, now, rekeyed = self.clock.back(), _now(), False
+        self.told = address_jail.told_of(kept_file.get("told"))
         tl = kept_file.get("tally")
         for k, v in (tl.items() if isinstance(tl, dict) else ()):
             try:
@@ -1208,10 +1211,9 @@ class Throttle:
         for row in rows:
             try:
                 a, b, times = row
-                keep = self.sweeper.keep_for((a, b))
-                kept = [float(t) - back for t in times if now - float(t) + back < keep]
+                kept = self.sweeper.young((a, b), [float(t) - back for t in times], now)
                 if a == address_jail.KEY:
-                    kept = address_jail.clean(kept, now, self.address_lock_max)
+                    kept = address_jail.clean(kept, now, self._longest_lock(b))
                 else:
                     kept = [min(t, now) for t in kept]      # endless, or still in the future (set back while off): from now
             except (TypeError, ValueError, OverflowError):
@@ -1245,7 +1247,7 @@ class Throttle:
             return
         self._tick()
         now = _now()
-        rows = [[k[0], k[1], [t for t in v if now - t < self.sweeper.keep_for(k)]] for k, v in self.fail.items()
+        rows = [[k[0], k[1], self.sweeper.young(k, v, now)] for k, v in self.fail.items()
                 if isinstance(k, tuple) and len(k) == 2]
         rows = [r for r in rows if r[2]]
         for k in [k for k, v in self.tally.items() if now - v["last"] >= self.TALLY_KEEP]:
@@ -1254,7 +1256,7 @@ class Throttle:
             tmp = self.path + ".tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"fail": rows, "tally": self.tally, "clock": self.clock.state()}, f)
+                json.dump({"fail": rows, "tally": self.tally, "clock": self.clock.state(), "told": self.told}, f)
             # a damaged file is kept beside the new one, moved only once the new one is written whole
             if self.damaged and os.path.exists(self.path):
                 os.replace(self.path, self.path + ".damaged")
@@ -1423,11 +1425,33 @@ class Throttle:
 
     def refused(self, ip):
         """A try refused because its name is locked counts towards the address's lock (the user, 2026-12-25), never
-        towards the name's own: that one would not end. At a locked address nothing is added: its lock keeps its length."""
+        towards the name's own: that one would not end. At a locked address it is a knock: a hundred lengthen the lock.
+        True for the one that did."""
         ip = addr_key(ip)
         with self.lock:
+            if self._jailed(ip):
+                return self._knock(ip)
             if not self._address_full(ip):
                 self._count_address(ip)
+            return False
+
+    def _longest_lock(self, ip):
+        """How long one lock of this address can last (address_jail.py)."""
+        return self.address_lock_max if _is_one_place(ip) else max(self.address_window, min(address_jail.HELD, self.address_lock_max))
+
+    def _knock(self, ip):
+        """One more try at a running address lock; whether it made the lock longer. Lock held. Saved every hundredth time: a
+        flood is no flood of writes."""
+        n = self.knocks[ip] = self.knocks.get(ip, 0) + 1
+        if _is_outside(ip):
+            address_jail.tell(self.told, _now(), 1)
+        key, longer = (address_jail.KEY, ip), False
+        if n == address_jail.MACHINE and _is_one_place(ip):
+            was, self.fail[key] = self.fail[key], address_jail.lengthened(self.fail[key], self._longest_lock(ip))
+            longer = self.fail[key] != was
+        if n % address_jail.MACHINE == 0:
+            self._save()
+        return longer
 
     def _count_address(self, ip):
         """One more failure of this address, and its lock when they are enough. ip: addr_key(ip); lock held."""
@@ -1435,7 +1459,12 @@ class Throttle:
         self.fail.setdefault((ip, None), []).append(now)
         if len(self._recent((ip, None), self.address_window)) >= self.address_fails and not self._jailed(ip):
             key = (address_jail.KEY, ip)
-            self.fail[key] = address_jail.lock(self.fail.get(key), now, self.address_window, self.address_lock_max)
+            self.fail[key] = address_jail.lock(self.fail.get(key), now, self.address_window, self._longest_lock(ip))
+            self.knocks = {k: n for k, n in self.knocks.items() if k != ip and self._jailed(k)}
+            for k in address_jail.surplus({k: v for k, v in self.fail.items() if k[0] == address_jail.KEY and len(v) == 2}, now):
+                del self.fail[k]
+            if _is_outside(ip):
+                address_jail.tell(self.told, now, 0)
         self.sweeper.maybe(self.fail, now)
         self._save()
 
@@ -1595,6 +1624,21 @@ def _is_ip(addr):
         return False
 
 
+def _is_one_place(addr):
+    """An address on the internet. Behind this computer's own and a private one (a local network, a carrier's shared
+    range) everybody can stand."""
+    if not _is_outside(addr):
+        return False
+    a = ipaddress.ip_address(addr)
+    a = getattr(a, "ipv4_mapped", None) or a
+    return not any(a in n for n in db_connect.PRIVATE_NETS)
+
+
+def _is_outside(addr):
+    """An address, and not this computer's own."""
+    return _is_ip(addr) and not _is_loopback(addr)
+
+
 def _is_loopback(addr):
     try:
         a = ipaddress.ip_address(addr or "")
@@ -1726,11 +1770,17 @@ def install(app, base_dir, logger):
         browsers, when this is one and that place is not locked as well."""
         return known_browsers.seat(name) if throttle.locked(ip, name) and name in open_seats(known_accounts()) else ip
 
+    def refused_at(ip):
+        """One refused try at this address; the one that makes its lock longer is written down, once, as an event of its
+        own: the try has its entry already."""
+        if throttle.refused(ip):
+            audit.add("lock_lengthened", detail=f"{address_jail.MACHINE} tries while locked, so for longer: {lock_reason(ip, '')}")
+
     def wrong_at(at, ip, name):
         """One wrong try, and at a known browser's place the address's too, as any refused try."""
         throttle.failed(at, name)
         if at != ip:
-            throttle.refused(ip)
+            refused_at(ip)
 
     def said_at(at, ip):
         return "" if at == ip else ", from a browser known to this account while its address was locked"
@@ -2021,8 +2071,7 @@ def install(app, base_dir, logger):
 
     def locked_msg(ip, name=None):
         """The lock message with the real time left (LOGIN_ACCOUNT_LOCK_MIN, or the address lock if longer)."""
-        m = throttle.wait_minutes(ip, name)
-        return f"Too many failed attempts. Try again in {m} minute{'s' if m != 1 else ''}."
+        return f"Too many failed attempts. Try again in {address_jail.words(throttle.wait_minutes(ip, name))}."
 
     def lock_reason(ip, name):
         """Why a try was refused, for the audit log: which lock, after how many tries, and when it ends (an entry stays
@@ -2035,7 +2084,7 @@ def install(app, base_dir, logger):
     def code_locked_msg(name):
         """The account-wide code lock (shown only after the right password): the time left, and what still works."""
         m = max(1, throttle.code_wait_minutes(name))
-        return (f"Too many wrong authenticator codes for this account. Try again in {m} minute{'s' if m != 1 else ''}"
+        return (f"Too many wrong authenticator codes for this account. Try again in {address_jail.words(m)}"
                 ", or ask an administrator to lift the lock.")
 
     def remote_needs_tls():
@@ -2060,6 +2109,7 @@ def install(app, base_dir, logger):
         shut = tpl in ("login.html", "forgot.html") and throttle.address_locked(ip)
         kw["locked_minutes"] = throttle.wait_minutes(ip) if shut and not (request.path == "/login" and open_seats(known_accounts())) else 0
         if kw["locked_minutes"]:                                # the whole address is locked: the card that says so, no form
+            kw["locked_for"] = address_jail.words(kw["locked_minutes"])
             tpl = "login.html"
         if tpl == "login.html" and swap_mode():
             # the same card the page carries (login.html includes _login_card.html), as JSON for the page's script;
@@ -2298,7 +2348,7 @@ def install(app, base_dir, logger):
                       decoy=bool(decoy) and not known)
             if not known:
                 note_unknown(ip, listed, weak, seen, decoy)
-            throttle.refused(ip)
+            refused_at(ip)
             return page("login.html", 429, next=nxt, view="signin", error=locked_msg(ip, name))
         u = users.get(name) if NAME_RE.match(name) else None
         stamp = session_stamp(u) if u else {}                   # before the check: a change during it counts as later
@@ -2730,7 +2780,7 @@ def install(app, base_dir, logger):
                                                            "Once they allow it, come back here and use your authenticator.")
         # ---- reset with the authenticator
         if throttle.locked(ip, name):
-            throttle.refused(ip)
+            refused_at(ip)
             return page("forgot.html", 429, mode=mode, error=locked_msg(ip, name))
         pw, pw2 = request.form.get("password") or "", request.form.get("password2") or ""
         u = users.get(name) if NAME_RE.match(name) else None

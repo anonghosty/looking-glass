@@ -22,20 +22,23 @@
     return j;
   }
 
+  let newest = 0;                                   // the last address pressed: an answer to an earlier press is not shown
   async function open(ip) {
+    const mine = ++newest;
     const box = $("visAsked"), body = $("visAskedTable").tBodies[0], said = $("visAskedSaid");
     box.hidden = false; body.replaceChildren(); $("visAskedTitle").textContent = `What ${ip} asked for`; said.textContent = "Reading…";
     if (ip.includes(":")) window.lgBreak($("visAskedTitle"), /(:)/);
     box.scrollIntoView({ block: "nearest" });
     try {
       const j = await ask(`/api/audit/visitors/requests?ip=${encodeURIComponent(ip)}`);
+      if (mine !== newest) return;
       said.textContent = j.total > j.rows.length ? `The newest ${fmt(j.rows.length)} of ${fmt(j.total)}.` : `${fmt(j.total)} in all.`;
       for (const r of j.rows) {
         const tr = el("tr");
         tr.append(window.lgWhole(el("td", null, r.when)), el("td", null, r.method || "–"), window.lgBreak(el("td", null, r.path || "–"), /(\/)/), el("td", null, r.result));      // a path goes on after a "/"
         body.append(tr);
       }
-    } catch (e) { said.textContent = window.LGLoader.errorText(e); }
+    } catch (e) { if (mine === newest) said.textContent = window.LGLoader.errorText(e); }
   }
 
   function draw(j) {

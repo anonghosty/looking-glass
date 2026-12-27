@@ -268,7 +268,7 @@
     if (lim.account_fails) {
       $("locksRule").textContent = `An account is locked after ${lim.account_fails} wrong tries from one address, for ${lim.account_minutes} minutes; `
         + `an address after ${lim.address_fails} failures within ${lim.address_minutes} minutes, tries at a locked account included`
-        + (lim.address_max_hours ? ` (locked again within a day: twice as long each time, up to ${lim.address_max_hours} hour${lim.address_max_hours === 1 ? "" : "s"})` : "")
+        + (lim.address_max_hours ? ` (locked again within 30 days: longer each time, up to ${lim.address_max_hours} hour${lim.address_max_hours === 1 ? "" : "s"}; 100 tries while locked: 24 hours at once, within that limit)` : "")
         + (lim.code_fails ? `; an account's authenticator codes after ${lim.code_fails} wrong codes from any address within ${lim.code_minutes} minutes (sign-in and reset page each)` : "")
         + ". Lift a lock only when you know who was trying.";
     }
@@ -283,7 +283,7 @@
       const codes = r.kind === "code" || r.kind === "code-reset";
       tr.append(el("td", null, KIND[r.kind] || r.kind),
         el("td", "mono", r.range || r.ip), el("td", null, r.name || "every account"), el("td", null, String(r.failures)),
-        el("td", null, `${r.minutes_left} min`));
+        el("td", null, r.minutes_left < 120 ? `${r.minutes_left} min` : r.minutes_left < 2880 ? `${Math.ceil(r.minutes_left / 60)} hours` : `${Math.ceil(r.minutes_left / 1440)} days`));
       const td = el("td"); const b = el("button", "pill-btn", "Unlock"); b.type = "button";
       b.addEventListener("click", async () => {
         const what = r.kind === "address" ? `every sign-in from ${r.range || r.ip}` : codes ? `the codes of ${r.name} from every address` : `${r.name} from ${r.range || r.ip}`;

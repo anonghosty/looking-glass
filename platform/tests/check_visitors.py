@@ -10,6 +10,8 @@ faces the internet.
 5 the newest part only, one reading for everybody within a minute
 6 why there is nothing to show, in words: no Caddy, no log yet, not ours to read, empty
 7 the two routes by role, in demo mode, and the audit entries: counts and a reference, never an address
+8 the page (static/js/visitors-audit.js, under node with a stand-in page): two addresses pressed one after the other show
+  the requests of the second alone, whichever answer comes first. A maintainer's part: without node 77 when the rest passed, red with LG_SUITE=all
 In-process, on a temporary copy of the platform with made-up accounts and a made-up log: no server, no database.
 Run: .venv/bin/python -B tests/check_visitors.py"""
 import json
@@ -17,6 +19,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -25,6 +28,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lg_inproc  # noqa: E402   (tests/lg_inproc.py)
+import page_harness as PH  # noqa: E402
 PLAT = lg_inproc.platform_copy("lg-test-visitors")
 os.environ.setdefault("LG_QUIET", "1")
 os.environ.setdefault("THREATMAP_SCHEDULE", "0")
@@ -34,7 +38,7 @@ import audit_portal  # noqa: E402
 import auth  # noqa: E402
 import visitors as V  # noqa: E402
 
-checks, fails = 0, []
+checks, fails, NOT_HERE = 0, [], []
 NOW = time.time()
 FRONT, ONE, TWO, SIX = "198.51.100.7", "192.0.2.10", "192.0.2.11", "2001:db8::9"
 
@@ -172,6 +176,14 @@ def main():
         got = r.view(lambda _t: set())
         ok(f"{what}: said, no row and no error", got.get("state") == ("ok" if root and want == "closed" else want) and (got.get("why") == V.WHY.get(want) or root), got)
     os.chmod(closed, 0o700)
+    late = os.path.join(tmp, "log-comes-later")
+    r = reader(late, conf=conf)
+    before = r.read(1000.0)["state"]
+    os.rename(folder(("requests.log", [asked()])), late)
+    ok("the log appears within the minute: shown at once", (before, r.read(1001.0)["state"]) == ("update", "ok"), (before, r.got["state"]))
+    r = reader(folder(("requests.log", [])))
+    first = r.read(1000.0)
+    ok("…a log without a request is kept for the minute like any reading", first["state"] == "empty" and r.read(1001.0) is first, r.got)
 
     print("7. the routes")
     prefix = f"lg-test-{random.randint(100000, 999999)}"
@@ -216,9 +228,62 @@ def main():
         ok("the folder is the one Caddy's settings name", f'LOGS="{V.FOLDER}"' in f.read())
 
 
+STUB = r"""
+const made = {}, waiting = {};
+const mk = (tag) => ({ tag, children: [], textContent: "", hidden: false, tBodies: [], press: null,
+  append(...x) { this.children.push(...x); }, replaceChildren(...x) { this.children = x; }, scrollIntoView() {}, setAttribute() {},
+  addEventListener(_kind, f) { this.press = f; } });
+const at = (id) => { if (!made[id]) { made[id] = mk("div"); made[id].tBodies = [mk("tbody")]; } return made[id]; };
+globalThis.window = globalThis;
+globalThis.document = { getElementById: at, createElement: mk };
+window.lgWhole = (e) => e; window.lgBreak = (e) => e; window.LGLoader = { errorText: (e) => e.message };
+globalThis.fetch = (u) => new Promise((done) => { waiting[new URL(u, "http://x").searchParams.get("ip") || "list"] = (status, j) => done({ ok: status === 200, status, json: async () => j }); });
+const soon = () => new Promise((r) => setTimeout(r, 5));
+"""
+DRIVE = r"""
+(async () => {
+  const [ONE, TWO] = IPS, row = (ip) => ({ ip, signs: [], requests: 0, refused: 0, missing: 0, unsaid: 1, signed_in: false, first: "", last: "" });
+  const answer = (ip) => ({ ip, total: 1, rows: [{ when: ip, method: "", path: "", result: "" }] }), out = {};
+  window.LGVisitors.load(); await soon(); waiting.list(200, { state: "ok", rows: [ONE, TWO].map(row) }); await soon();
+  const press = (n) => at("visTable").tBodies[0].children[n].children[0].children[0].press();
+  const shown = () => ({ title: at("visAskedTitle").textContent, said: at("visAskedSaid").textContent, of: at("visAskedTable").tBodies[0].children.map((tr) => tr.children[0].textContent) });
+  for (const [name, order, bad] of [["first", [ONE, TWO]], ["late", [TWO, ONE]], ["refused", [TWO, ONE], ONE]]) {
+    press(0); press(1); await soon();
+    for (const ip of order) { ip === bad ? waiting[ip](503, { error: "made-up fault" }) : waiting[ip](200, answer(ip)); await soon(); }
+    out[name] = shown();
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def page():
+    """Part 8, under node."""
+    print("8. two addresses pressed one after the other")
+    if not PH.NODE:
+        PH.no_node(ok, "node is there to run the page")
+        NOT_HERE.append("two addresses pressed one after the other")
+        return
+    with open(os.path.join(PLAT, "static", "js", "visitors-audit.js"), encoding="utf-8") as f:
+        prog = STUB + f.read() + f"\nconst IPS = {json.dumps([ONE, TWO])};\n" + DRIVE
+    r = subprocess.run([PH.NODE, "-e", prog], capture_output=True, text=True, timeout=30)
+    try:
+        got = json.loads(r.stdout)
+    except ValueError:
+        got = {}
+        ok("the page's script runs", False, r.stdout + r.stderr)
+    want = {"title": f"What {TWO} asked for", "said": "1 in all.", "of": [TWO]}
+    for name, words in (("first", "the first one's answer comes first"), ("late", "it comes last"), ("refused", "it comes last and is an error")):
+        ok(f"only the second one's requests, also when {words}", got.get(name) == want, got.get(name))
+
+
 try:
     main()
+    page()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{checks - len(fails)}/{checks} passed" + (f"; FAILED: {fails}" if fails else ""))
+if NOT_HERE and not fails:
+    print("SKIPPED: a maintainer's part: " + "; ".join(NOT_HERE))
+    sys.exit(77)
 sys.exit(1 if fails else 0)

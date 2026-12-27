@@ -51,7 +51,7 @@ SWITCHES = {
     "LOGIN_ACCOUNT_LOCK_MIN": ("shorter account lock", (ENV,), True, "clamped 5 to 240"),
     "LOGIN_ADDRESS_FAILS": ("more failed sign-ins per address", (ENV,), True, "clamped 10 to 500"),
     "LOGIN_ADDRESS_WINDOW_MIN": ("shorter address window", (ENV,), True, "clamped 15 to 1440"),
-    "LOGIN_ADDRESS_LOCK_MAX_HOURS": ("shorter repeated address locks", (ENV,), True, "clamped 1 to 24, never below the window"),
+    "LOGIN_ADDRESS_LOCK_MAX_HOURS": ("shorter repeated address locks", (ENV,), True, "clamped 1 to 168, never below the window"),
     "LOGIN_CODE_FAILS": ("more wrong authenticator codes before a lock", (ENV,), True, "clamped 5 to 50"),
     "LOGIN_CODE_WINDOW_MIN": ("shorter code window", (ENV,), True, "clamped 15 to 1440"),
     "SIGNIN_CHECK": ("code: authenticator codes instead of passkeys on a public installation", (ENV,), True,

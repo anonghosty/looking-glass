@@ -278,7 +278,7 @@ a plan with it, then run the installer again.
 | Authenticator: "illegal character" | Type the key without spaces |
 | No QR code; the log says "…qrcode-generator-1.4.4.min.js is not the file it was pinned as (sha384)" | Put the release's file back in `static/js/vendor/` (Security → Code check names it), then `deploy/reload.sh`; never another copy |
 | The code is always "wrong" | Turn on automatic time on the phone |
-| "Too many failed attempts", "Sign-in is locked" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 to 4 hours), use a [browser your account knows](SECURITY.md#known-browsers), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
+| "Too many failed attempts", "Sign-in is locked" | Wait for `LOGIN_ACCOUNT_LOCK_MIN` (15 minutes; codes: `LOGIN_CODE_WINDOW_MIN`; a whole address: 1 hour to 7 days), use a [browser your account knows](SECURITY.md#known-browsers), or an administrator lifts it on Admin → Locked sign-ins or, when none can sign in, with `manage/unlock_signin.py` ([CONFIGURATION.md](CONFIGURATION.md#access-and-security)) |
 | Everyone in one office is locked out | An administrator lifts it (row above). Many people behind one address: raise `LOGIN_ADDRESS_FAILS`. Behind a reverse proxy: set `TRUST_PROXY=1`, so visitors are told apart |
 | Signed out unexpectedly | Idle or maximum time, a password change, or another address or browser |
 

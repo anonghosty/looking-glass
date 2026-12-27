@@ -115,10 +115,10 @@ Replay details: [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md).
 | `CSP_REPORT_ONLY` | `0` | `1`: the Content-Security-Policy reports instead of blocks (diagnostics) |
 | `LOGIN_ACCOUNT_FAILS`, `LOGIN_ACCOUNT_LOCK_MIN` | `5`, `15` | wrong tries for one account from one address before it locks (3 to 20); minutes locked (5 to 240) |
 | `LOGIN_ADDRESS_FAILS`, `LOGIN_ADDRESS_WINDOW_MIN` | `20`, `60` | failures from one address, tries at a locked name included, within the window (15 to 1440 min) before it locks (10 to 500); raise it when many people share one address |
-| `LOGIN_ADDRESS_LOCK_MAX_HOURS` | `4` | longest lock of one address, in hours (1 to 24, never below the window): locked again within a day, it waits twice as long each time, up to this |
+| `LOGIN_ADDRESS_LOCK_MAX_HOURS` | `168` | longest lock of one address, in hours (1 to 168, never below the window): locked again within 30 days, it waits 4 hours, 24 hours, then 7 days, up to this; 100 tries while locked make it 24 hours at once. The server's own and private addresses: 4 hours at most, whatever the tries |
 | `LOGIN_CODE_FAILS`, `LOGIN_CODE_WINDOW_MIN` | `10`, `60` | wrong authenticator codes for one account, any address, within the window (15 to 1440 min) before that step locks (5 to 50) |
 
-Locks survive restarts (`data/login_counters.json`; a damaged one is kept as `.damaged` and audited); lifting one:
+Locks survive restarts (`data/login_counters.json`, which keeps a locked address for 30 days after its lock, until the next failed sign-in then; a damaged one is kept as `.damaged` and audited); lifting one:
 [OPERATIONS.md](OPERATIONS.md#accounts). Values out of bounds take the nearest bound. What each protection does: [SECURITY.md](SECURITY.md).
 
 ## Connectors (OpenCTI and MISP)

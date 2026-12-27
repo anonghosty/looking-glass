@@ -49,7 +49,7 @@ TABS = [("auth", "Authentication"), ("accounts", "Accounts and access"), ("sessi
         ("system", "System and self-test")]
 TAB_OF = {}
 for _tab, _events in {
-    "auth": ("login", "login_failed", "login_locked", "login_refused", "logout", "mfa_enrolled", "recovery_code_used",
+    "auth": ("login", "login_failed", "login_locked", "lock_lengthened", "login_refused", "logout", "mfa_enrolled", "recovery_code_used",
              "reset_requested", "reset_failed", "password_reset", "setup_code_wrong", "register_limited", "register_conflict", "decoy_signup"),
     "accounts": ("registered", "user_approve", "user_role", "user_revoke", "user_restore", "user_reset_mfa", "user_delete",
                  "user_allow_reset", "roles_changed", "login_unlocked", "tried_names_removed", "decoy_added", "decoy_removed", "deleted_emails_purged"),
@@ -66,7 +66,8 @@ for _tab, _events in {
 }.items():
     for _e in _events:
         TAB_OF[_e] = _tab
-LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked": "Refused: sign-in locked", "login_refused": "Sign-in refused",
+LABEL = {"login": "Signed in", "login_failed": "Failed sign-in", "login_locked": "Refused: sign-in locked", "lock_lengthened": "Address locked for longer",
+         "login_refused": "Sign-in refused",
          "login_unlocked": "Sign-in lock lifted by an admin", "tried_names_removed": "List of tried names removed",
          "decoy_added": "Decoy name added", "decoy_removed": "Decoy name removed",
          "cache_cleared": "Kept answers cleared (task monitor)", "cache_time_changed": "How long answers are kept changed (task monitor)",
@@ -325,7 +326,7 @@ for _e, _l, _t in (
 # host-level data shown, not downloaded: on the data tab, never counted as exports
 DATA_VIEWS = frozenset(("data_viewed", "intelligence_reveal", "intelligence_host", "combo_enrich", "signup_values_viewed", "visitors_viewed"))
 # "locked", not "unlocked": an admin lifting a lock is not an alert (audit 2026-11-27)
-ALERT = re.compile(r"failed|(?<!un)locked|misuse|refused|revoke|delete|limited|wrong|conflict|damaged|decoy_signup")
+ALERT = re.compile(r"failed|(?<!un)locked|lengthened|misuse|refused|revoke|delete|limited|wrong|conflict|damaged|decoy_signup")
 PRIVILEGED = {"user_role", "roles_changed", "user_approve", "user_revoke", "user_restore", "user_delete", "user_reset_mfa",
               "user_allow_reset", "settings_changed", "peace_of_mind", "kicked", "user_kick",
               "pipeline_unlock", "pipeline_settings_saved", "pipeline_apikey_saved", "sender_release",
@@ -805,9 +806,9 @@ def install(app, ctx):
                 "address_fails": th.address_fails, "address_minutes": th.address_window // 60,
                 "address_max_hours": th.address_lock_max // 3600} if th
                else {"account_fails": 5, "account_minutes": 15, "address_fails": 20, "address_minutes": 60,
-                     "address_max_hours": 4})
+                     "address_max_hours": 168})
         # repeated locks of one address grow up to this, when it is above the window (as lockouts.py tells Admin)
-        longer = (f", locked again within a day twice as long each time, up to {shares.count(lim['address_max_hours'], 'hour')}"
+        longer = (f", locked again within 30 days longer each time, up to {shares.count(lim['address_max_hours'], 'hour')}"
                   if not th or th.address_lock_max > th.address_window else "")
         ia1 = (f"{k['failed']} failed of {k['signins'] + k['failed']} attempts ({k['failure_rate']} %), {k['lockouts']} refused while locked; "
                + (f"most from one address in a day: {worst['n']} ({worst['ip']}, {worst['day']})" if worst else "no failure")

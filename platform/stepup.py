@@ -30,6 +30,7 @@ import time
 
 from flask import g, jsonify, redirect, render_template, request
 
+import address_jail
 import first_administrator
 import lockouts
 import passkeys
@@ -377,10 +378,10 @@ def install(app, ctx):
         return None
 
     def locked_answer(ip, name, own, codes=0):
-        """The 429 of a locked check, with the minutes left of the locks that run: own (words) when it is this account's
+        """The 429 of a locked check, with the time left of the locks that run: own (words) when it is this account's
         lock, else that the address is locked and who can lift that. codes: the minutes of the account's own code lock."""
         m = max(1, codes, throttle.wait_minutes(ip, name) if throttle.locked(ip, name) else 0)
-        wait = f"Try again in {m} minute{'s' if m != 1 else ''}"
+        wait = f"Try again in {address_jail.words(m)}"
         if throttle.address_locked(ip):
             return jsonify(error=f"Sign-ins from this address are locked after too many failed ones. {wait}. An administrator "
                            "can lift the lock on Admin > Locked sign-ins."), 429
@@ -458,8 +459,7 @@ def install(app, ctx):
         if not ctx["fresh"]():                         # the unlock would refuse it: said before a code is used up
             return jsonify(error=lockouts.old_session(throttle, ip), reauth=True), 403
         if throttle.account_locked(ip, name) or throttle.code_locked(name):
-            m = throttle.own_wait_minutes(ip, name)
-            return jsonify(error=f"Too many wrong codes for your account. Try again in {m} minute{'s' if m != 1 else ''}, "
+            return jsonify(error=f"Too many wrong codes for your account. Try again in {address_jail.words(throttle.own_wait_minutes(ip, name))}, "
                            "or ask another administrator."), 429
         choose = jsonify(error="Choose the lock to lift first."), 409
         with glock:

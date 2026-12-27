@@ -56,6 +56,7 @@ import re
 import threading
 import time
 
+import address_jail
 import lock_lift_watch
 import much_viewed
 import people
@@ -528,6 +529,7 @@ class Alerts:
         out += self._lock_lifts(now)
         out += self._much_viewed(now)
         out += self._signins(now)
+        out += address_jail.bell((_read_json(os.path.join(self.data, "login_counters.json")) or {}).get("told"), now)
         out += self._addresses(now)
         out += count_alerts(now)
         out += load_alerts()

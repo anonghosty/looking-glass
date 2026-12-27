@@ -811,6 +811,7 @@ case "$cmd" in
     in_step update_steps
     [[ "$STEP_RC" = 0 ]] || die "Caddy does not answer as it should after the update: its Caddyfile is put back as it was (journalctl -u caddy)"
     if [[ "$before" = "$after" ]]; then echo "Caddy $after is the newest version in its repository"; else echo "Caddy updated: $before -> $after"; fi
+    echo "Caddy keeps its log in $LOGS"
     auto_updates || true ;;
   sync)
     need_root

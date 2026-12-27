@@ -48,9 +48,10 @@ password replaced during sign-in, before any session exists; it cannot be reused
 ### Signing in
 Password, then the app's 6-digit code or a recovery code (each works once; 30 seconds of clock drift either side), then
 a new session ID. Wrong names and passwords get the same answer and timing; letter case does not make a new name.
-Repeated failures lock the account for that address, then the address itself, for longer when it happens again within a
-day; values: [CONFIGURATION.md](CONFIGURATION.md). Where many people share one address, raise `LOGIN_ADDRESS_FAILS` or
-lower `LOGIN_ADDRESS_LOCK_MAX_HOURS`, so that one person's mistakes do not hold up the others;
+Repeated failures lock the account for that address, then the address itself, for longer each time it happens again
+within 30 days, up to 7 days (4 hours for a private address); the bell tells administrators. The server remembers a
+locked address for 30 days after its lock; the first failed sign-in after that removes it. Values: [CONFIGURATION.md](CONFIGURATION.md). Where many people share one
+address, raise `LOGIN_ADDRESS_FAILS` or lower `LOGIN_ADDRESS_LOCK_MAX_HOURS`, so that one person's mistakes do not hold up the others;
 [known browsers](#known-browsers) can still sign in. A locked address gets only a page that says so; people signed in
 there work on. The page shows no text from its address but its own notices. Disabled accounts are told so only after the
 right password. TOTP is offline and seen by no outside service.

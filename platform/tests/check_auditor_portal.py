@@ -295,7 +295,7 @@ try:
     finally:
         throttle.address_window, throttle.address_lock_max = real_limits
     ok("LG-06: repeated locks of one address grow, up to the limit in force; not said when they cannot grow",
-       "in 60 minutes lock the address, locked again within a day twice as long each time, up to 4 hours (the limits" in lg06[0]
+       "in 60 minutes lock the address, locked again within 30 days longer each time, up to 4 hours (the limits" in lg06[0]
        and "in 60 minutes lock the address (the limits" in lg06[1], lg06)
     notes = [CM.lg_reading(chk, sg, f)["note"] for n in (1, 2) for chk, sg, f in
              (("LG-01", "6.3", {"accounts_without_mfa": n}), ("LG-02", "5.3", {"dormant_days": 45, "dormant_active": n}), ("LG-04", "6.1", {"not_approved": n}))]
