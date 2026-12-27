@@ -157,6 +157,19 @@ def fits(saved, link, n):
     return isinstance(saved, dict) and saved.get("head") == link and saved.get("entries") == n
 
 
+def counted_once(saved, lines, gone):
+    """audit.head with every line counted once. Older versions counted a line that holds two entries (glued()) as two, and
+    their number went on from there: one too many for good, though nothing is missing. Only when audit.head names the last
+    line, or the one before it, by its hash, and never by more than there are such lines; else as it is."""
+    if isinstance(saved, dict):
+        for n in range(len(lines), max(0, len(lines) - 2), -1):
+            more = _int(saved.get("entries")) - gone - n
+            if more > 0 and saved.get("head") in ends(lines[n - 1]):
+                both = sum(1 for ln in lines[:n] if ln.find('{"t": ', 1) > 0 and entry(ln) is None and glued(ln))
+                return dict(saved, entries=gone + n) if more <= both else saved
+    return saved
+
+
 def _cut(path):
     """Whether the file's last line has no line end."""
     try:
@@ -428,6 +441,7 @@ def check(folder, earlier=None, gap_days=30, checkpoints=None, extra_keys=None):
     saved = saved if isinstance(saved, dict) else None
     removed, bad_notes = _notes(os.path.join(folder, "audit_archive", "removed.jsonl"))
     gone = sum(_int(r.get("entries")) for r in removed)            # entries of archives the retention removed
+    saved = counted_once(saved, lines, gone)
 
     prev = removed[-1]["last_hash"] if removed else None
     before = chained = 0

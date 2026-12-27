@@ -71,8 +71,12 @@ from shares import count, cut, other, pct  # noqa: E402,F401  (one rule for ever
 
 
 def region_name(name):
-    """A region's name on the map, without the word for its kind. A run of blanks is read once, from its start."""
-    return re.sub(r"(?<!\s)\s+(Region|Province|State)$", "", name)
+    """A region's name on the map, without the word for its kind."""
+    for kind in ("Region", "Province", "State"):
+        left = name.removesuffix(kind)
+        if left != name and left != left.rstrip():
+            return left.rstrip()
+    return name
 
 
 class Doc:

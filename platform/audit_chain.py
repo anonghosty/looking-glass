@@ -62,6 +62,7 @@ def _utc(t):
 
 
 RETENTION_EVENT = "audit_retention_set"
+COUNT_EVENT = "audit_count_corrected"
 ARCHIVED_EVENT = "audit_archived"
 
 
@@ -477,6 +478,7 @@ class Chain:
             return
         kept = self.lines()
         n = len(kept) + self._gone()                         # the number of the last line
+        saved = audit_verifier.counted_once(saved, kept, n - len(kept))
         if saved is None and not kept and not self._gone() and not self.archives():
             self.count = n                                   # a new log: no entry yet, so no audit.head either
             return
@@ -485,7 +487,7 @@ class Chain:
         if self._cut:
             self._end_line()
         self.count = n                                       # what is there; what audit.head said stays in the entry
-        if line and _rec(line) and named == self._link(line) and audit_verifier._int(saved.get("entries")) == n:
+        if line and _rec(line) and named == self._link(line) and audit_verifier._int((saved or {}).get("entries")) == n:
             return                                           # only the line end was missing
         self._write_missing_rotation()
         self._write(self._found_entry(line, n, before, saved, torn))
@@ -569,7 +571,16 @@ class Chain:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             self._settle()
             self._write_missing_rotation()
-            hist = retention_history(self.lines())
+            kept = self.lines()
+            now = {"head": self._link(self._end), "entries": self.count}
+            once = audit_verifier.counted_once(now, kept, self._gone())
+            if once != now:                   # an older version's number: put right once, and an entry says so
+                self.count = once["entries"]
+                self._write({"t": round(time.time(), 3), "event": COUNT_EVENT, "user": "Looking Glass",
+                             "target": f"entry {self.count}", "ip": "", "location": "", "ua": "",
+                             "detail": f"audit.head named entry {now['entries']}, the log ends at entry {self.count}, with the same "
+                                       "hash: an older version counted a damaged line twice"})
+            hist = retention_history(kept)
             if hist and hist[-1][1] == self.retention_days:
                 return None
             return self._write(self._retention_entry(hist))

@@ -76,7 +76,7 @@ A tampered server could hand out a verifier that always says "verified". So:
   PowerShell) with the current release's, published here outside the server:
 
   ```text
-  ffc40043b7b9090ec5987389bb9d9e90e2392b93f1d1d0b0cdd63ef3537d7131
+  8e58106ab2fd2ab13414f4a284f0de7fbdb59d9e7f27a85b640f275ba91bce3a
   ```
 
   An older release ships its own verifier: compare with this guide in the repository's history at that release. The

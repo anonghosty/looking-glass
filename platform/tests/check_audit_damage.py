@@ -195,6 +195,105 @@ row("a log of an older version, the next entry behind the piece: damaged, that e
 row("…also cut inside a letter", lambda: older_version(1))
 row("…also as its last line", lambda: older_version(0, after=False))
 
+def counted_twice(then, stops=1):
+    """A log an older version went on writing after a stop left empty bytes: the next entry stands behind them on one line,
+    and audit.head counted the lost entry and that one. then(c) comes after two more entries of that version."""
+    c, d = fresh()
+    piece, text, last = "\0" * 102, raw(c), c.last
+    for users in [("glued", "after")] * stops + [("last",)]:
+        for u in users:
+            cut = piece if u == "glued" else ""
+            line = cut + json.dumps(dict(rec(u), prev=AV.sha(cut) if cut else last), ensure_ascii=False)
+            text, last = text + line.encode() + b"\n", AV.sha(line)
+    write(c.path, text)
+    write(c.head_path, json.dumps({"head": last, "entries": 7 + 3 * stops}).encode())      # 7 + 2 * stops lines
+    then(c)
+    return AV.check(d), json.loads(raw_head(c))["entries"]
+
+
+def clean_log_one_too_high(start):
+    c, d = fresh()
+    head_says(7)(c)
+    if start:
+        c = AC.Chain(c.path)
+        c.record_retention_setting()
+        again(c, "a")
+    r = AV.check(d)
+    return r["break"] is not None and AV.word(r) == "BROKEN" and not any("audit_count_corrected" in x for x in c.lines()), seen(r)
+
+
+def two_stops():
+    r, n = counted_twice(lambda c: None, stops=2)
+    s, m = counted_twice(lambda c: (AC.Chain(c.path).record_retention_setting(), again(c, "a")), stops=2)
+    return damaged_only(r, 7, 9) and n == 13 and damaged_only(s, 7, 9) and m == s["entries"] == 14, (seen(r), n, seen(s), m)
+
+
+def raw_head(c):
+    with open(c.head_path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def twice_damaged(then, head):
+    r, n = counted_twice(then)
+    return damaged_only(r, 7) and r["head_file"] == "matches" and n == head and "removed from the end" not in AV.told(r), (seen(r), n)
+
+
+def twice_changed(then):
+    r, n = counted_twice(then)
+    return r["break"] is not None and AV.word(r) == "BROKEN", (seen(r), n)
+
+
+def twice_stopped():
+    """The next stop: a line cut off, audit.head still with the older version's number."""
+    r, n = counted_twice(lambda c: (cut_line(AC.Chain(c.path)), again(c, "next")))
+    return damaged_only(r, 7, 10) and r["head_file"] == "matches" and n == 12, (seen(r), n)
+
+
+def one_less(c):
+    write(c.path, b"".join(raw(c).splitlines(True)[:-1]))
+
+
+def head_says(n):
+    return lambda c: write(c.head_path, json.dumps(dict(json.loads(raw_head(c)), entries=n)).encode())
+
+
+def put_right_once():
+    def then(c):
+        for _ in range(3):
+            AC.Chain(c.path).record_retention_setting()
+        told.extend(x for x in c.lines() if '"audit_count_corrected"' in x)
+    told = []
+    r, n = counted_twice(then)
+    return damaged_only(r, 7) and n == 11 and len(told) == 1 and "named entry 10, the log ends at entry 9" in told[0], (seen(r), n, told)
+
+
+def goes_with_retention():
+    """The number is put right at the start, so it still fits after the archive with that line is gone."""
+    def then(c):
+        c = AC.Chain(c.path)
+        c.record_retention_setting()
+        c.rotate_bytes = 1
+        c.append(rec("rotated"))
+        c.append(rec("later"))
+    r, n = counted_twice(then)
+    return damaged_only(r, 7) and r["head_file"] == "matches" and n == r["entries"], (seen(r), n)
+
+
+row("an older version's log, one line with two entries, audit.head one too high: damaged at that line only",
+    lambda: twice_damaged(lambda c: None, 10))
+row("…also after more entries", lambda: twice_damaged(lambda c: again(c, "a", "b"), 12))
+row("…the start puts the number right, with one entry that says so, and a start after that changes nothing more", put_right_once)
+row("…the next line cut off beside it: both lines told as damaged", twice_stopped)
+row("…rotated: still damaged only, the number fits", goes_with_retention)
+row("…but its last entry removed: changed", lambda: twice_changed(one_less))
+row("…its last entry removed, then more entries: changed or a past event, never only damaged",
+    lambda: (lambda r: (bool(r[0]["break"] or r[0]["past"]), seen(r[0])))(counted_twice(lambda c: (one_less(c), again(c, "a")))))
+row("two such lines, audit.head two too high: damaged at those two only, and put right the same way", two_stops)
+row("a log without such a line, audit.head one too high: changed", lambda: clean_log_one_too_high(False))
+row("…also after a start and one more entry, and nothing is put right", lambda: clean_log_one_too_high(True))
+row("one such line, audit.head two too high: changed", lambda: twice_changed(head_says(11)))
+row("…audit.head too low: changed", lambda: twice_changed(head_says(8)))
+
 print("2. A change is never called damaged")
 
 

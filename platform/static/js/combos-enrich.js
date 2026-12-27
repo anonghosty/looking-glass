@@ -248,7 +248,7 @@
           networks: np.values(), title: t.value.trim(), text: n.value.trim(), to: toM ? toM.value() : "" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { rmsg.textContent = d.error || `Refused (HTTP ${r.status})`; send.disabled = false; return; }
-        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}With ${tickCount().replace(/ ticked\.$/, "")}. Once management decides, the advisor they name generates the report. `));
+        rmsg.replaceChildren(document.createTextNode(`${sentText(d)}${anyTicked() ? `With ${tickCount().replace(/ ticked\.$/, "")}. ` : ""}Once management decides, the advisor they name generates the report. `));
         const a = el("a", null, "Open it on the Findings page"); a.href = `/findings#f${d.finding.slice(1)}`; rmsg.append(a);
         send.hidden = true; state.className = "ce-state wait"; state.replaceChildren(el("b", null, `Waiting for management's decision on finding ${d.finding}`));
         out.querySelectorAll("input[type=checkbox]").forEach((x) => { x.disabled = true; });

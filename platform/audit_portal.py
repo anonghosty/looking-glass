@@ -189,6 +189,7 @@ LABEL["audit_archived"] = "Audit log archived (rotation recorded)"
 TAB_OF["audit_archived"] = "system"
 for _e, _l in (("audit_line_damaged", "A line of the audit log was cut off (a crash, or a hand)"),
                ("audit_head_behind", "Audit log: an entry audit.head did not know yet, counted"),
+               ("audit_count_corrected", "Audit log: an older version's count of the entries corrected"),
                ("audit_head_conflict", "The audit log did not end where audit.head says")):
     LABEL[_e], TAB_OF[_e] = _l, "system"
 LABEL["audit_retention_set"] = "Audit log retention setting recorded"

@@ -65,13 +65,13 @@ Everyone: update now, to exactly this version (v2026.12.26). It has security fix
 - Patterns: a host that was only scanned is no longer said to beacon, and a day of more than 2,000 hosts shows its exact number.
 - Pages: the lists of patterns and a combination's across-report patterns load their counts only.
 - Combinations: a code that no loaded day holds is looked for in new days only, and in all of them once an hour.
-- Combinations: a services report's code shows the report's title, in the PDF too.
+- Combinations: a services report's code shows the report's title, in the PDF too. The line shown after a finding is sent with nothing ticked reads correctly.
 - Regions map: a figure no longer stands under another region's name.
 - Settings: a value that is not a number counts as the default in more places, for example `PIPELINE_STALE_HOURS`.
 - An update from Settings no longer empties the lists of held and not loaded reports when the pipeline has its own `DATA_DIR`.
 - Peace of mind: the bell stays, with the system's messages and your own; only the findings' stop, as the page says.
 - Administration: the half-minute refresh waits while the keyboard or the mouse is in the locks or the tried names.
-- A damaged line of the audit log no longer stops the exports.
+- A damaged line of the audit log no longer stops the exports, and an older version's count of such a line is put right once, with an entry.
 - Installer: run again, it no longer stops because reports are loaded, or because the malware name lists were downloaded within the last week. Another port for people, while Caddy stands in front on the earlier one, is refused before anything of Looking Glass is changed, with what to do; it stopped near the end.
 - Evidence report: no heading stands alone at the end of a page, and LG-05 no longer says that every request of the Audit portal is a GET: the leak trace is not, though it changes nothing.
 - Executive PDF of the exposed services: the References link the page of every report that has one; many were left out.
