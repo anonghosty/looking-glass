@@ -277,6 +277,20 @@ try:
     throttle.clear_address("127.0.0.1")
     ok("the lock lifted: the sign-in page is back", out.get("/login", headers=HD).status_code == 200)
 
+    many = {"environ_base": {"REMOTE_ADDR": "192.0.2.77"}, "headers": HD, "base_url": "https://localhost"}
+    for i in range(throttle.address_fails):
+        throttle.failed("192.0.2.77", f"cov-no-{i}")
+    for _ in range(98):
+        throttle.refused("192.0.2.77")
+    found = []
+    for _ in range(3):                                           # the 99th, the 100th and the 101st try while locked
+        n_ = len(logged)
+        r = out.post("/login", data={"username": MGMT, "password": PW}, **many)
+        found.append([x[3].split(":")[0] for x in logged[n_:] if x[0] == "lock_lengthened" and x[3].startswith("100 tries")])
+    ok("a hundred tries at a locked address: 24 hours, one entry says so, the page only the time left", [len(x) for x in found] == [0, 1, 0]
+       and throttle.wait_minutes("192.0.2.77") == 1440 and r.status_code == 429 and "Try again in 24 hours" in r.get_data(as_text=True), (found, r.status_code))
+    throttle.clear_address("192.0.2.77")
+
     print("The authenticator set up again (after a reset)")
     c = A.app.test_client()
     r = c.post("/login", data={"username": NOTOTP, "password": PW}, headers=HD)

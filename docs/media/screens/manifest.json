@@ -2,9 +2,9 @@
  "about": "The page files each documentation screenshot shows, with the SHA-256 of each file and of the image as they were when the screenshot was taken or confirmed. Made by platform/tools/screens_manifest.py; checked by platform/tests/check_screenshots.py.",
  "screens": {
   "00-login.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
-    "platform/templates/_login_card.html": "5bd2540dca1483ad353bc0b0a84132543baa9b0bb9d87282cbeea0dc0dd12b0d",
+    "platform/templates/_login_card.html": "f23cbbdee77ad3a1a51d23d2a35c35c59bd3616331a015c475ea1b7eb438abd7",
     "platform/templates/auth_base.html": "0584fd9f6a8b9bc5a01661e0253027d75f4ec739561609949601cd9a6e3eccca",
     "platform/templates/login.html": "24f163c36171c41b8ba554786fee6df8c59e3ffa4ce59f844422965e8537aebb"
    },
@@ -386,13 +386,13 @@
    "page": "/management"
   },
   "50-admin-users.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
     "platform/static/js/admin-decoys.js": "d7d97659fb92cdca42f3fd9eca97e89d895a155e9abd3574ec7e6d47784802f5",
-    "platform/static/js/admin.js": "bff2125db71201c23507c0e68cb96ffb3304573e99aa84d3a7d767fddb1fb45c",
+    "platform/static/js/admin.js": "b24318b36928bfca46dbbe232f89cba72df42781f035cd7ce63155732415da07",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/confirm-list.js": "760289bb3f285b33d856ddf73abc6ccead46eed32b4e5faf1709a133e39b1f36",
     "platform/static/js/invites-admin.js": "41c6ad7f826703ba295a64653d01528aafe1a9a6c022f0509d6ca33089daeefa",
@@ -409,7 +409,7 @@
    "page": "/admin"
   },
   "52-admin-audit.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
@@ -424,7 +424,7 @@
     "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "65ee69ea53197a577908b12e079fd837bfc6832651257572bc1bdb4596d2527d",
+    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
     "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
    },
@@ -432,13 +432,13 @@
    "page": "/audit"
   },
   "53-admin-roles.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/notifications.css": "cc30fab07eef552b8e0ee7d8b060feef9cead01f1819677a10e6bfba465f527e",
     "platform/static/css/settings.css": "4a43771d58731f0e9e47b19149b60f71fb9ca53fa3802035478faad3406b35ca",
     "platform/static/js/admin-decoys.js": "d7d97659fb92cdca42f3fd9eca97e89d895a155e9abd3574ec7e6d47784802f5",
-    "platform/static/js/admin.js": "bff2125db71201c23507c0e68cb96ffb3304573e99aa84d3a7d767fddb1fb45c",
+    "platform/static/js/admin.js": "b24318b36928bfca46dbbe232f89cba72df42781f035cd7ce63155732415da07",
     "platform/static/js/arrive-fade.js": "56cc006d2fa89e96f9d4210b557d6705cf210208aba66bfa78543385adc63b19",
     "platform/static/js/confirm-list.js": "760289bb3f285b33d856ddf73abc6ccead46eed32b4e5faf1709a133e39b1f36",
     "platform/static/js/invites-admin.js": "41c6ad7f826703ba295a64653d01528aafe1a9a6c022f0509d6ca33089daeefa",
@@ -455,7 +455,7 @@
    "page": "/admin"
   },
   "55-audit-sessions.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
@@ -470,7 +470,7 @@
     "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "65ee69ea53197a577908b12e079fd837bfc6832651257572bc1bdb4596d2527d",
+    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
     "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
    },
@@ -512,7 +512,7 @@
    "page": "/"
   },
   "57-audit-cis.png": {
-   "confirmed": "2026-12-26",
+   "confirmed": "2026-12-27",
    "files_sha256": {
     "platform/static/css/app.css": "d1d3ce9cf4d463d7b8bf7c0bb6841e94035c41a26f2d4f5561c568f34a9b2d06",
     "platform/static/css/audit.css": "3acd982ad45bac370a968921240610717222639848e945a5d121256a4a7982fc",
@@ -527,7 +527,7 @@
     "platform/static/js/row-cards.js": "d3d9380377b3719418b66823a00901a29b031f2537e0fc581c505944f9110c67",
     "platform/static/js/sender-audit.js": "3d346e7e205a52717cd8803bdc3d4730b156b199be755bda8d7ef4ad5d92e5e6",
     "platform/static/js/signup-conflicts-audit.js": "ec7c5f722d699aa81e36bce6299530bf9c029118b86fa5bb3e9095349c65350c",
-    "platform/static/js/visitors-audit.js": "65ee69ea53197a577908b12e079fd837bfc6832651257572bc1bdb4596d2527d",
+    "platform/static/js/visitors-audit.js": "7ebc81c7aee67edb59906f562c3d56f2bd8641f80b4d047623e05394085546fc",
     "platform/templates/_page_nav.html": "3e149f60c8090924e836ea7be18531cc8d0abe0f728e0e3ba32e64be0dcfb519",
     "platform/templates/audit.html": "b0ce08d979f93053cf326d08d4879972173d62983ea4ef81be394e2ab033b745"
    },

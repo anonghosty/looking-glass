@@ -121,6 +121,8 @@ for e, tab in (("passkeys_reset", "accounts"), ("signin_check_changed", "config"
        f"{e in AP.PRIVILEGED} {AP.TAB_OF.get(e)}")
 ok("a lock lifted by an admin is not an alert; a lockout still is",
    not AP.ALERT.search("login_unlocked") and AP.ALERT.search("login_locked"))
+ok("an address locked for longer is an alert too, on the sign-in tab, named",
+   AP.ALERT.search("lock_lengthened") and AP.TAB_OF.get("lock_lengthened") == "auth" and "lock_lengthened" in AP.LABEL)
 
 # ------------------------------------------------------------------ 2-4, 2-9
 print("2-4 / 2-9: the evidence PDF's lists")

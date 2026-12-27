@@ -3,7 +3,7 @@
   "@id": "https://github.com/anonghosty/looking-glass/blob/main/.github/vex/looking-glass.openvex.json",
   "author": "The Looking Glass maintainers",
   "timestamp": "2026-12-22T09:00:00Z",
-  "last_updated": "2026-12-26T00:00:00Z",
+  "last_updated": "2026-12-27T00:00:00Z",
   "version": 3,
   "statements": [
     {
@@ -22,6 +22,10 @@
         },
         {
           "@id": "pkg:github/anonghosty/looking-glass@v2026.12.26",
+          "subcomponents": [{ "@id": "pkg:pypi/pillow@13.0.0" }]
+        },
+        {
+          "@id": "pkg:github/anonghosty/looking-glass@v2026.12.27",
           "subcomponents": [{ "@id": "pkg:pypi/pillow@13.0.0" }]
         }
       ],

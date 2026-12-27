@@ -6,7 +6,7 @@
 {% if locked_minutes -%}
 <div class="auth-card">
   <h1>Sign-in is locked</h1>
-  <div class="auth-alert err" role="alert">Too many failed sign-ins from this address. Try again in {{ locked_minutes }} minute{{ "" if locked_minutes == 1 else "s" }}, or ask an administrator to lift the lock.</div>
+  <div class="auth-alert err" role="alert">Too many failed sign-ins from this address. Try again in {{ locked_for }}, or ask an administrator to lift the lock.</div>
 </div>
 {%- else -%}
 <div class="auth-card" id="authCard" data-view="{{ view }}">

@@ -2,6 +2,20 @@
 
 Notable changes, newest first. Releases are named by date (2026-11-15 is tagged `v2026.11.15`, a second one that day `v2026.11.15.2`); notes are on GitHub's [Releases](https://github.com/anonghosty/looking-glass/releases) page. To update, follow [Updating](docs/INSTALLATION.md#updating).
 
+## 2026-12-27
+
+### Before updating
+- **How long an address stays locked:** without a setting of your own, an internet address that is locked again and again now stays locked for up to 7 days instead of 4 hours. If your `.env` says `LOGIN_ADDRESS_LOCK_MAX_HOURS=4`, it stays at 4 hours: set 168 for the new steps. If many people share one internet address, read [the sign-in lock](docs/CONFIGURATION.md) first.
+- **From v2026.12.23 or earlier:** read the notes of 2026-12-26 below too, *Before updating* and *After updating*.
+
+### Changed
+- Sign-in: an internet address that is locked again within 30 days stays locked longer each time: 1 hour, 4 hours, 24 hours, 7 days. Many tries while locked make it 24 hours at once, and the audit log says so. Addresses of a local network and the server's own stay at 4 hours at most.
+- The administrators' bell says when addresses were locked: one message a day, with how many locks.
+- Audit portal, Suspicious: how many of the tries a lock refused without a look at the password or code.
+- The time left of a lock is said in hours and days when it is long.
+- Audit portal, Visitors: two quick presses no longer show one address's requests under another; the list is read anew at once when Caddy's log begins.
+- `caddy_front.sh update` says where Caddy keeps its log.
+
 ## 2026-12-26
 
 ### Before updating

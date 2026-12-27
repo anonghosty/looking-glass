@@ -20,8 +20,11 @@ class Sweeper:
         """keep: {label: seconds} for the keys (label, address) kept longer than the rest (address_jail.py)."""
         self.longest, self.every, self.last, self.keep = longest, every, 0.0, keep or {}
 
-    def keep_for(self, key):
-        return self.keep.get(key[0], self.longest)
+    def young(self, key, times, now):
+        """The times to keep. Those of a key in keep stand or go together, by the last one: a lock's start and end."""
+        if key[0] in self.keep:
+            return times if times and now - times[-1] < self.keep[key[0]] else []
+        return [t for t in times if now - t < self.longest]
 
     def due(self, now):
         return now - self.last >= self.every
@@ -31,7 +34,7 @@ class Sweeper:
         self.last = now
         gone = 0
         for key in list(fail):
-            kept = [t for t in fail[key] if now - t < self.keep_for(key)]
+            kept = self.young(key, fail[key], now)
             if kept:
                 fail[key] = kept
             else:

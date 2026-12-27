@@ -108,7 +108,7 @@ The web app reaches the pipeline only through Settings → Workers requests (`da
 |---|---|
 | Reach pages without signing in | Password (scrypt) plus authenticator code, or a passkey, everywhere |
 | Replay an authenticator or recovery code | Each works once |
-| Guess passwords | Repeated failures lock the account for that address, then the address itself, for longer when it happens again within a day ([Configuration](CONFIGURATION.md)); same answer and timing |
+| Guess passwords | Repeated failures lock the account for that address, then the address itself, for longer each time it happens again within 30 days ([Configuration](CONFIGURATION.md)); same answer and timing |
 | Lock everyone out behind a shared address | A browser that completed a sign-in in the last 90 days may still sign in to its account, with password and code ([Security](SECURITY.md#known-browsers)). An administrator can lift a lock |
 | Use a stolen password | The second factor; a suspicious unfinished sign-in shows in the bell for 7 days |
 | Steal or plant a session | Hashed server-side sessions, new ID at sign-in; HttpOnly, SameSite=Strict, Secure, `__Host-`; bound to the browser; DBSC |

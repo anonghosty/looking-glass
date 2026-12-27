@@ -173,7 +173,7 @@ class Visitors:
     def read(self, now=None):
         with self.lock:                                          # a second asker waits and gets the same reading
             now = time.monotonic() if now is None else now
-            if self.at is None or now - self.at >= KEEP_READ:
+            if self.at is None or now - self.at >= KEEP_READ or self.got["state"] in ("update", "none", "closed"):      # nothing was read: asked again
                 self.got, self.at = {**self._make(), "read": when(time.time())}, now
             return self.got
 

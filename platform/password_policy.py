@@ -26,6 +26,7 @@ import time
 from flask import g, jsonify, request
 from werkzeug.security import check_password_hash
 
+import address_jail
 import reqjson
 
 PASSWORD_DAYS_MIN, PASSWORD_DAYS_MAX, PASSWORD_DAYS_DEFAULT = 1, 3650, 90
@@ -98,7 +99,7 @@ def check_own_password(ctx, failed_event, failed_detail, need="This needs a sign
         return jsonify(error=need), 403
     throttle = ctx["throttle"]
     if throttle.locked(ip, name):
-        return jsonify(error=f"Too many wrong passwords. Try again in {throttle.wait_minutes(ip, name)} minutes."), 429
+        return jsonify(error=f"Too many wrong passwords. Try again in {address_jail.words(throttle.wait_minutes(ip, name))}."), 429
     pw = str(reqjson.body().get("password") or "")
     if not (u.get("hash") and check_password_hash(u["hash"], pw)):
         throttle.failed(ip, name)

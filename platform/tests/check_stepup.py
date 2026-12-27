@@ -61,6 +61,7 @@ from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
+import address_jail  # noqa: E402
 import app as A  # noqa: E402
 import auth  # noqa: E402
 import lock_lift_watch  # noqa: E402
@@ -412,9 +413,9 @@ def lock_address(ip):
 
 
 def says_locked(r, ip):
-    """The refusal says the ADDRESS is locked, its real minutes, and who can lift that."""
+    """The refusal says the ADDRESS is locked, its real time, and who can lift that."""
     said = (r.get_json(silent=True) or {}).get("error", "")
-    return ("this address" in said and f"in {throttle.wait_minutes(ip)} minute" in said and "administrator" in said
+    return ("this address" in said and f"in {address_jail.words(throttle.wait_minutes(ip))}." in said and "administrator" in said
             and "Admin > Locked sign-ins" in said and "wrong code" not in said)
 
 
@@ -449,7 +450,7 @@ for _ in range(throttle.code_fails):
 r = here("/api/stepup/code", {"code": "000000"})
 said = (r.get_json(silent=True) or {}).get("error", "")
 ok("only the account's codes locked: the minutes of that lock, not of the shorter one, and no word about the address",
-   r.status_code == 429 and f"Too many wrong codes. Try again in {throttle.code_wait_minutes(ADMIN2)} minutes." == said
+   r.status_code == 429 and f"Too many wrong codes. Try again in {address_jail.words(throttle.code_wait_minutes(ADMIN2))}." == said
    and throttle.code_wait_minutes(ADMIN2) > throttle.account_window // 60, said)
 throttle.fail.clear()
 throttle.fail.update(kept)

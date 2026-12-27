@@ -185,6 +185,7 @@ def _read(records, own):
     starts, done, tried, unknown, decoys = (collections.defaultdict(list) for _ in range(5))
     ended, refused, locked, wrong, holes, before = set(), set(), set(), collections.Counter(), [], None
     claims = {}                                            # position -> the tool that entry's browser text names
+    shut = set()                                           # positions of the tries a lock refused
     for i, r in enumerate(records):
         e, user, t = r.get("event"), str(r.get("user") or ""), _t(r)
         if e == "audit_write_failed":                      # nothing was written between the entry before it and this one
@@ -197,6 +198,8 @@ def _read(records, own):
         said = claim(str(r.get("ua") or "")[:40])
         if said:
             claims[i] = said
+        if e == "login_locked":
+            shut.add(i)
         if not user:
             ip = str(r.get("ip") or "")
             network = _network(ip) if e in UNKNOWN else ""
@@ -225,7 +228,7 @@ def _read(records, own):
                 locked.add((user, flow))
         elif e in TRIED:
             tried[user].append((t, i, ip, bool(own(r))))
-    return starts, done, tried, unknown, decoys, ended, refused, locked, wrong, holes, claims
+    return starts, done, tried, unknown, decoys, ended, refused, locked, wrong, holes, claims, shut
 
 
 def _open(user, starts, done, ended, refused, cfg, now):
@@ -268,7 +271,7 @@ def _open(user, starts, done, ended, refused, cfg, now):
 def judge(records, now, own=lambda _r: False):
     """records: audit entries, oldest first (any iterable, read once)."""
     cfg = config()
-    starts, done, tried, unknown, decoys, ended, refused, locked, wrong, holes, claims = _read(records, own)
+    starts, done, tried, unknown, decoys, ended, refused, locked, wrong, holes, claims, shut = _read(records, own)
     left = {u: _open(u, s, done.get(u, ()), ended, refused, cfg, now) for u, s in starts.items()}
     # per address, the accounts with an unfinished sign-in from it, the self-tests' counted apart
     at = collections.defaultdict(list)
@@ -290,6 +293,9 @@ def judge(records, now, own=lambda _r: False):
     out += _outside(tried, unknown, done, cfg)
     out += [_decoyed(run) for xs in decoys.values() for run in _runs(sorted(xs), cfg["window"])]
     for f in out:                                          # last, and words only: the level stands
+        held = sum(i in shut for i in f["rows"])
+        if held:
+            f["reasons"].append(f"A lock refused {held} of the {len(f['rows'])} tries without a look at the password or code")
         said = sorted({claims[i] for i in f["rows"] if i in claims})
         if said:
             f["reasons"].append(f"Tried with a program that calls itself {', '.join(said)}; anyone can write that")
